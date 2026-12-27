@@ -30,6 +30,7 @@ export function installDailyStatistics(db: Database.Database) {
       requests INTEGER,tool_calls INTEGER,tool_rounds INTEGER,${tokenColumns.map(k=>k+' INTEGER')},
       amount REAL,priced INTEGER,evidence TEXT,PRIMARY KEY(day,source,template)
     ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS statistics_daily_by_source ON statistics_daily(source,day);
     CREATE TABLE IF NOT EXISTS statistics_day_changes(
       day INTEGER,source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
       PRIMARY KEY(day,source)

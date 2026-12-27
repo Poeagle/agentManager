@@ -3,8 +3,17 @@ import {readAgentManagement} from './management-store.js';
 import {getAgent} from './registry.js';
 
 export interface EnvironmentRecord {id:string;agent_id:string;name:string;kind:string;enabled:number;config:string;allowed_user_ids:string|null}
+// The execution index checks many bindings per page. Reuse only the SQL
+// statement so a revoked or replaced account takes effect on the next read.
+function environmentQuery(db:ReturnType<typeof getDb>) {
+  return db.prepare<[string],EnvironmentRecord>('SELECT * FROM agent_environments WHERE id=?');
+}
+const environmentQueries=new WeakMap<ReturnType<typeof getDb>,ReturnType<typeof environmentQuery>>();
 export function environmentRecord(id:string):EnvironmentRecord|undefined {
-  return getDb().prepare('SELECT * FROM agent_environments WHERE id=?').get(id) as EnvironmentRecord|undefined;
+  const db=getDb();
+  let query=environmentQueries.get(db);
+  if (!query) environmentQueries.set(db,query=environmentQuery(db));
+  return query.get(id);
 }
 export function environmentGrant(id:string,userId:string) {
   const row=getDb().prepare('SELECT allowed,can_control FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').get(id,userId) as {allowed:number;can_control:number}|undefined;

@@ -12,7 +12,7 @@ import {
   listUsers, createUserAsync, findUserById, findUserByUsername,
   getUserTabUsage, setUserPasswordAsync, destroyUserSessions, verifyPasswordAsync,
   passwordLengthError, createSession as createAuthSession, setSessionCookie,SESSION_TTL_DAYS,
-  managedTabTransport,
+  managedTabTransport, selectsOnly,
 } from '../auth.js';
 import { getTracker } from '../services/session-state.js';
 import { getSessionProcessRootPid, killSession } from '../services/session-manager.js';
@@ -202,7 +202,8 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   app.get('/admin/monitor', async (req, reply) => {
     if (!requirePermission(req, reply, 'monitor')) return;
     reply.header('Cache-Control', 'no-store');
-    const serverResourcesPromise = serverResourceSampler.read();
+    const countsOnly=selectsOnly(req,'active_users','active_sessions');
+    const serverResourcesPromise = countsOnly ? undefined : serverResourceSampler.read();
     const db = getDb();
     const users = db.prepare(`
       SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.max_tabs,
@@ -220,7 +221,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       max_tabs: number;
       last_seen_at: string | null;
     }>;
-    const loginRows=db.prepare(`SELECT token,user_id,created_at AS login_at,last_seen_at,login_ip,last_ip,user_agent
+    const loginRows=countsOnly ? [] : db.prepare(`SELECT token,user_id,created_at AS login_at,last_seen_at,login_ip,last_ip,user_agent
       FROM auth_sessions WHERE expires_at>datetime('now') AND session_kind='browser' ORDER BY last_seen_at DESC,created_at DESC`).all() as Array<{
         token:string;user_id:string;login_at:string;last_seen_at:string;login_ip:string|null;last_ip:string|null;user_agent:string|null;
       }>;
@@ -349,8 +350,24 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       created_at: string;
       updated_at: string;
     }>;
-    const sessionRows=rawSessionRows.filter(session=>canUseSessionEnvironment(session,req.user!.id));
     const activeStatuses = new Set(['pending', 'launching', 'running', 'detached', 'released']);
+    const environments=new Map<string,boolean>();
+    const sessionRows=rawSessionRows.filter(session=>{
+      if (countsOnly && !activeStatuses.has(session.status)) return false;
+      const key=JSON.stringify([session.agent_id,session.cli_type,session.agent_environment_id]);
+      if (!environments.has(key)) environments.set(key,canUseSessionEnvironment(session,req.user!.id));
+      return environments.get(key);
+    });
+    const sessionOwner = (session:typeof sessionRows[number]) => {
+      if (session.created_by_user_id || !session.project_id) return session.created_by_user_id;
+      const owners=sessionTabOwners.get(session.id)?.get(session.project_id);
+      return owners?.size===1 ? owners.values().next().value! : null;
+    };
+    if (countsOnly) {
+      const known=new Set(users.map(user=>user.id));
+      const owners=sessionRows.map(sessionOwner).filter(id=>id && known.has(id));
+      return {active_users:new Set(owners).size,active_sessions:owners.length};
+    }
     const processSnapshot = await readProcessSnapshot();
     const children = indexProcessChildren(processSnapshot);
     const recentOutput = db.prepare('SELECT created_at FROM pty_output WHERE session_id = ? ORDER BY seq DESC LIMIT 1');
@@ -359,9 +376,6 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       const isActive = activeStatuses.has(session.status);
       const live = isActive ? getTracker(session.id)?.state : undefined;
       const output = recentOutput.get(session.id) as { created_at: string } | undefined;
-      const owners = session.created_by_user_id || !session.project_id
-        ? undefined : sessionTabOwners.get(session.id)?.get(session.project_id);
-      const inferredUser = owners?.size === 1 ? owners.values().next().value! : null;
       const linked = Boolean(session.native_session_id || session.codex_session_id || session.claude_session_id);
       const [sandbox, runtime, preview] = await Promise.all([
         isActive ? measureSandboxCgroup(session.id) : null,
@@ -373,7 +387,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       const agentState = runtime && runtime.state !== 'unknown' ? runtime.state : null;
       return {
         ...session,
-        created_by_user_id: session.created_by_user_id ?? inferredUser,
+        created_by_user_id: sessionOwner(session),
         ...resources,
         last_activity_at: latestActivity(
           live?.lastActivity ? new Date(live.lastActivity).toISOString() : null,

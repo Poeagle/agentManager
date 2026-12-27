@@ -13,7 +13,7 @@ export const platformApiExtras = [
 
 // Catalog dispatch must match the registered template. Internal tool calls
 // already know the concrete URL and are valid for one request to that URL.
-type Invocation = { userId:string; consumed?:boolean } & (
+type Invocation = { userId:string; consumed?:boolean; select?:readonly string[] } & (
   {endpoint:string; internalUrl?:never} | {endpoint?:never; internalUrl:string}
 );
 export const platformInvocationRoute = new AsyncLocalStorage<Invocation | undefined>();

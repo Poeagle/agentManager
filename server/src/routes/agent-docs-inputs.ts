@@ -124,7 +124,7 @@ export const selection = z.array(z.string().max(160).regex(/^[a-zA-Z_]\w*(?:\.[a
     !paths.some((other,j) => i !== j && (path === other || path.startsWith(other+'.')))));
 
 export const platformInvocation = z.strictObject({
-  select: selection.optional().describe('GET only. Choose up to 16 data paths, e.g. ["tasks.id","tasks.title"]. Arrays keep order and page cursors are retained.'),
+  select: selection.optional().describe('GET only. Choose up to 16 data paths, e.g. ["tasks.id","tasks.title"]. Arrays keep order and page cursors are retained. Request live fields explicitly to probe runtime state.'),
   endpoint_id: z.string().min(1).max(160).optional(),
   resource: apiName.optional(),
   operation: apiName.optional(),

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { selectResult } from '../services/agent-docs-selection.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { dreamCommand } from './dream-inputs.js';
@@ -573,6 +574,12 @@ function invokeCapability(tool: AgentCapability, raw: unknown) {
   return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint,fields);
 }
 
+// An internal hint, scoped to this one validated list call, including in a batch.
+// Only omit derived fields. The final projection still checks the requested paths.
+const tabIdentityReads = new AsyncLocalStorage<boolean>();
+export const readingTabIdentities = () => tabIdentityReads.getStore() === true;
+const tabIdentityFields = new Set(['tabs.tab_id','tabs.project_id','tabs.agent_id','tabs.parent_tab_id','tabs.session_status','next_cursor']);
+
 function agentCapabilityRegistry(call: TabApi) {
   const tools = new Map<string, AgentCapability>();
   const register = <Schema extends z.ZodObject>(name: keyof typeof actionContracts, config: {
@@ -585,7 +592,10 @@ function agentCapabilityRegistry(call: TabApi) {
       // Generic calls project inside the authorized route, before the size cap.
       const {select,...args} = input as Fields;
       if (!select || (name==='platform_api' && args.action==='call')) return invoke(input as z.output<Schema>);
-      const response = await invoke(args as z.output<Schema>);
+      const read = () => invoke(args as z.output<Schema>);
+      const identities = name==='agents' && args.action==='list' &&
+        (select as string[]).every(path => tabIdentityFields.has(path));
+      const response = await (identities ? tabIdentityReads.run(true,read) : read());
       if (response.isError || !response.structuredContent) return response;
       const projected = selectResult(response.structuredContent,select as string[]);
       return projected ? toolResult(projected.data as Fields)

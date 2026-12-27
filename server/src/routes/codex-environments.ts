@@ -7,7 +7,7 @@ import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '..
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
-import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
+import {environmentTabs,environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
@@ -16,7 +16,7 @@ import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
 import {claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
-import {isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
@@ -283,12 +283,20 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string}}>('/codex/environments/:id/details',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings',req.params.id==='native'?'read':'write'))return;
   try {
+   if (selectsOnly(req,'details.id')) {
+     const account=getCodexEnvironment(req.params.id);
+     if (account.enabled && !account.retired && (account.kind==='native' || account.kind==='account')) {
+       return reply.header('Cache-Control','private, no-store').send({details:{id:account.id}});
+     }
+   }
    const details=await readCodexAccountDetails(req.params.id);
    if(req.params.id==='native'&&!canControlEnvironment('native',req.user!.id))details.authentication={...details.authentication,email:null,plan:null};
    reply.header('Cache-Control','private, no-store');return {details};
   }catch(error){return reply.code(errorStatus(error)).send({error:error instanceof Error?error.message:'无法读取该用户的 Codex 详情',stage:(error as {stage?:string}).stage||'account_details'});}
  });
- app.get<{Params:{id:string}}>('/codex/environments/:id/usage',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;try{getCodexEnvironment(req.params.id);return await environmentUsage(req.params.id);}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'读取占用情况失败'});}});
+ app.get<{Params:{id:string}}>('/codex/environments/:id/usage',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;try{getCodexEnvironment(req.params.id);
+   if (selectsOnly(req,'tabs.id')) return {tabs:environmentTabs(req.params.id).map(({id})=>({id}))};
+   return await environmentUsage(req.params.id);}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'读取占用情况失败'});}});
  app.post<{Params:{id:string};Querystring:{background?:string}}>('/codex/environments/:id/insights/rebuild',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings','write')||!requirePermission(req,reply,'agent_api','write'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可重建用量统计'});

@@ -10,7 +10,7 @@ import { getSession } from '../services/session-manager.js';
 import { tabArtifactDirectory,tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
 import { isProjectAttachment, isProjectUploadPath, projectUploadDirectory } from '../services/attachment-storage.js';
-import { privateResourcePath } from '../services/shared-resources/path-guard.js';
+import { privateResourceLookup, privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { createDirectoryExport } from '../services/file-export-process.js';
 import { DocumentPreviewError, previewOfficeDocumentDetailed, OFFICE_EXTENSIONS, SPREADSHEET_EXTENSIONS } from '../services/document-preview.js';
 import { BinaryUploadError, binaryUploadLength, binaryUploadParser, saveBinaryUpload } from '../services/file-upload.js';
@@ -214,10 +214,12 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(403).send({ error: '不能删除、重命名或移动项目根目录' });
       }
     }
-    const allowedProjects = new Set([...userProjectIds(req.user!.id)].filter(id=>userHasProjectLevel(req.user!.id,id,required)));
+    const outside = paths.filter(path => !userOwnsFilesystemPath(req.user!.id, path,required));
+    if (!outside.length) return;
+    const allowedProjects = userProjectIds(req.user!.id);
     const uploadProjects = getDb().prepare('SELECT id,path FROM projects').all() as Array<{id:string;path:string}>;
-    if (paths.some((path) => !userOwnsFilesystemPath(req.user!.id, path,required)
-      && !uploadProjects.some(project => allowedProjects.has(project.id) && isProjectUploadPath(path, project.path)))) {
+    if (outside.some(path => !uploadProjects.some(project => allowedProjects.has(project.id)
+      && userHasProjectLevel(req.user!.id,project.id,required) && isProjectUploadPath(path,project.path)))) {
       return reply.status(403).send({ error: 'Path is outside your assigned projects' });
     }
   });
@@ -235,21 +237,32 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const path=join(root,directory);
     const files:{name:string;path:string;size:number;modified:string}[]=[],directories:string[]=[];
     let index=0;
+    const entries:import('node:fs').Dirent[]=[];
     try{
       if(await realpath(path)!==path)return reply.code(403).send({error:'目录不可访问'});
       for await(const entry of await opendir(path)){
         if(req.raw.destroyed)break;
         if(index++<Number(offset))continue;
-        if(index>Number(offset)+256)return {files,directories,next_offset:index-1};
-        if(entry.name.startsWith('.')||entry.isSymbolicLink())continue;
-        const file=join(path,entry.name);
-        if(entry.isDirectory()){
-          if(await realpath(file).catch(()=>null)===file)directories.push(relative(root,file).split(sep).join('/'));
-        }else if(entry.isFile()&&tabUserFile(file)?.id===id){
+        if(index>Number(offset)+256)break;
+        if(!entry.name.startsWith('.')&&!entry.isSymbolicLink())entries.push(entry);
+      }
+      // Only direct entries from the validated agent directory. Check every
+      // component for links, and keep filesystem concurrency and ordering bounded.
+      for(let start=0;start<entries.length && !req.raw.destroyed;start+=16){
+        const batch=await Promise.all(entries.slice(start,start+16).map(async entry=>{
+          const file=join(path,entry.name);
+          if(await realpath(file).catch(()=>null)!==file)return;
+          if(entry.isDirectory())return relative(root,file).split(sep).join('/');
+          if(!entry.isFile())return;
           const info=await lstat(file).catch(()=>undefined);
-          if(info?.isFile())files.push({path:file,name:entry.name,modified:info.mtime.toISOString(),size:info.size});
+          if(info?.isFile())return {path:file,name:entry.name,modified:info.mtime.toISOString(),size:info.size};
+        }));
+        for(const item of batch) {
+          if(typeof item==='string')directories.push(item);
+          else if(item)files.push(item);
         }
       }
+      if(index>Number(offset)+256)return {files,directories,next_offset:index-1};
     }catch(error){
       if((error as NodeJS.ErrnoException).code!=='ENOENT')return reply.code(403).send({error:'无法读取交付物目录'});
     }
@@ -356,29 +369,25 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       const entries = await readdir(resolved, { withFileTypes: true });
       const files: FileEntry[] = [];
 
-      for (const entry of entries) {
-        // Skip hidden files/dirs starting with . (unless showHidden)
-        if (!showHidden && entry.name.startsWith('.')) continue;
-        // Keep dependency trees out of the explorer; dotfiles, including .git,
-        // follow the caller's showHidden preference above.
-        if (entry.name === 'node_modules') continue;
-
-        try {
-          const fullPath = join(resolved, entry.name);
-          if (privateResourcePath(fullPath)) continue;
-          const scope = projectScopes.get(req);
-          if (scope && !(await withinProjectScope(fullPath, scope)) && !isProjectUploadPath(fullPath,scope.realRoot)) continue;
-          const stats = await stat(fullPath);
-          files.push({
-            name: entry.name,
-            type: stats.isDirectory() ? 'directory' : 'file',
-            size: stats.size,
-            extension: stats.isDirectory() ? '' : extname(entry.name).slice(1),
-            modified_at: stats.mtime.toISOString(),
-          });
-        } catch {
-          // Skip files we can't stat (permission errors, etc.)
-        }
+      const scope = projectScopes.get(req);
+      for (let start=0; start<entries.length; start+=16) {
+        const protectedPath = privateResourceLookup();
+        const batch = entries.slice(start,start+16).filter(entry =>
+          (showHidden || !entry.name.startsWith('.')) && entry.name !== 'node_modules'
+          && !protectedPath(join(resolved,entry.name)));
+        const results = await Promise.all(batch.map(async ({name}):Promise<FileEntry|undefined> => {
+          try {
+            const fullPath = join(resolved,name);
+            if (scope && !(await withinProjectScope(fullPath, scope)) && !isProjectUploadPath(fullPath,scope.realRoot)) return;
+            const stats = await stat(fullPath);
+            return {
+              name, type: stats.isDirectory() ? 'directory' : 'file', size: stats.size,
+              extension: stats.isDirectory() ? '' : extname(name).slice(1),
+              modified_at: stats.mtime.toISOString(),
+            };
+          } catch { /* Skip inaccessible or vanished files. */ }
+        }));
+        for (const entry of results) if (entry) files.push(entry);
       }
 
       // Sort: directories first, then alphabetical

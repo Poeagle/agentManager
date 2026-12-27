@@ -99,9 +99,14 @@ export function settleNotificationResults(session:NotificationSession,messageIds
 }
 
 export function listNotifications(userId:string,query:{filter?:string;project_id?:string;before?:number}={}) {
-  // Counts inspect metadata only; large bodies are read for this page alone.
-  const rows=getDb().prepare(`SELECT id,user_id,session_id,native_id,source_id,message_id,turn_id,kind,state,title,
-    '' AS body,read_at,dismissed_at,created_at,updated_at FROM notifications WHERE user_id=? ORDER BY id DESC`).all(userId) as Notification[];
+  // The newest row of each permission class supplies through_id even when
+  // dismissed. Older closed rows cannot affect counts, pagination or visibility.
+  const rows=getDb().prepare(`SELECT id,session_id,native_id,source_id,state,read_at,dismissed_at
+    FROM notifications WHERE user_id=? AND (
+      (dismissed_at IS NULL AND state NOT IN ('resolved','submitted')) OR
+      id IN (SELECT MAX(id) FROM notifications WHERE user_id=? GROUP BY session_id,source_id=?)
+    ) ORDER BY id DESC`).all(userId,userId,tabDeletionNoticeSource) as
+    Pick<Notification,'id'|'session_id'|'native_id'|'source_id'|'state'|'read_at'|'dismissed_at'>[];
   const ids=[...new Set(rows.map(row=>row.session_id))];
   const check=sessionToolAccessLookup(ids);
   const canRead=notificationReader(userId,check);
@@ -139,10 +144,12 @@ export function listNotifications(userId:string,query:{filter?:string;project_id
     &&(!query.before||row.id<query.before)
     &&(query.filter==='pending'?row.state==='pending':query.filter==='unread'?!row.read_at&&row.state!=='recovering':true));
   const page=filtered.slice(0,50);
-  const bodies=new Map(page.length?(getDb().prepare(`SELECT id,body FROM notifications WHERE id IN (${page.map(()=>'?').join(',')})`).all(...page.map(row=>row.id)) as Pick<Notification,'id'|'body'>[]).map(row=>[row.id,row.body]):[]);
+  const details=new Map(page.length?(getDb().prepare(`SELECT id,user_id,message_id,turn_id,kind,title,body,created_at,updated_at
+    FROM notifications WHERE user_id=? AND id IN (${page.map(()=>'?').join(',')})`)
+    .all(userId,...page.map(row=>row.id)) as Notification[]).map(row=>[row.id,row]):[]);
   const notifications=page.map(row=>{
     if(!labels.has(row.session_id))labels.set(row.session_id,present(sessions.get(row.session_id)!));
-    return {...row,...labels.get(row.session_id)!,body:bodies.get(row.id)||''};
+    return {...details.get(row.id)!,...row,...labels.get(row.session_id)!};
   });
   return {notifications,has_more:filtered.length>50,unread,pending,through_id:throughId,
     unread_by_project:byProject,unread_by_session:bySession,preferences};

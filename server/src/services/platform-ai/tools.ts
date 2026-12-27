@@ -11,13 +11,13 @@ export class PlatformApiError extends Error {
     public response?: { fields?: string[]; error: string; code?: string; run?: unknown }) { super(message); }
 }
 
-export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string): Promise<any> {
+export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string, select?:readonly string[]): Promise<any> {
   if (!expectedEndpoint) {
     const user = findUserById(userId);
     if (!user || user.disabled || !userHasPermission(userId, 'agent_api', method === 'GET' ? 'read' : 'write'))
       throw new PlatformApiError('用户不可用或没有平台工具权限', 403);
   }
-  const target = expectedEndpoint ? {endpoint:expectedEndpoint,userId} : {internalUrl:method+' '+url,userId};
+  const target = expectedEndpoint ? {endpoint:expectedEndpoint,userId,select} : {internalUrl:method+' '+url,userId};
   // Fastify inject returns a lazy thenable. Start it inside the delegated
   // identity scope even when the caller runs in a Promise microtask.
   const response = await platformInvocationRoute.run(target, async () => await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,

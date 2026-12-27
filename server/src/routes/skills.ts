@@ -509,12 +509,11 @@ async function listSkillsIn(loc: SkillLocation) {
   if (!existsSync(loc.dir)) return out;
   let entries;
   try { entries = await readdir(loc.dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of entries) {
-    if (!e.isDirectory()) continue;
-    if (loc.excludeDirs?.includes(e.name)) continue;
+  async function inspect(e:import('node:fs').Dirent) {
+    if (!e.isDirectory() || loc.excludeDirs?.includes(e.name)) return;
     const skillDir = join(loc.dir, e.name);
     const skillMd = join(skillDir, 'SKILL.md');
-    if (!existsSync(skillMd)) continue; // only dirs with a SKILL.md count as skills
+    if (!existsSync(skillMd)) return; // only dirs with a SKILL.md count as skills
     let name = e.name;
     let description = '';
     let updatedAt: string | undefined;
@@ -525,7 +524,11 @@ async function listSkillsIn(loc: SkillLocation) {
       if (fm.name) name = fm.name;
       if (fm.description) description = fm.description;
     } catch {}
-    out.push({ name, dirName: e.name, description, fileCount: await countFiles(skillDir), path: skillDir, updated_at: updatedAt });
+    return { name, dirName: e.name, description, fileCount: await countFiles(skillDir), path: skillDir, updated_at: updatedAt };
+  }
+  for (let offset=0;offset<entries.length;offset+=8) {
+    const batch=await Promise.all(entries.slice(offset,offset+8).map(inspect));
+    for (const item of batch) if (item) out.push(item);
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;

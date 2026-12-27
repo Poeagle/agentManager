@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { completeDailyEvidence, dailyFact } from './daily-usage-facts.js';
 import { z } from 'zod';
 import type { AgentCostEstimate, AgentStatisticsInterval } from './agents/types.js';
 import type { NativeRequestFact, SessionTokens } from './agents/session-facts.js';
@@ -199,6 +200,30 @@ const paths = {
   models:['model','speed'],
 } as const;
 
+// An unrestricted model breakdown has no local-day boundaries. Use the
+// existing exact daily totals only for homogeneous, unmodified buckets.
+// Unknown timestamps are never in the daily table. Revisit affected receipts
+// directly, including new templates on days awaiting a rebuild.
+const modelReceipts = `clean AS MATERIALIZED (
+  SELECT d.* FROM tab_sources s CROSS JOIN statistics_daily d ON d.source=s.source
+  WHERE priced IN (0,requests) AND ${completeDailyEvidence}
+    AND NOT EXISTS (SELECT 1 FROM statistics_day_changes c WHERE c.source=d.source AND c.day=d.day)
+), facts AS (
+  SELECT ${dailyFact} AS fact,b.tool_calls,NULL AS at,b.requests,b.tool_rounds
+  FROM clean b JOIN statistics_templates t ON t.id=b.template
+  UNION ALL
+  SELECT r.fact,r.tool_calls,NULL,1,r.tool_calls>0
+  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  WHERE r.inherited IS NOT 1 AND NOT EXISTS (
+    SELECT 1 FROM clean b WHERE b.source=r.source AND b.day=r.at_ms/86400000 AND b.template=r.template
+  )
+)`;
+const detailedReceipts = `facts AS MATERIALIZED (
+  SELECT r.fact,r.tool_calls,r.at,1 AS requests,r.tool_calls>0 AS tool_rounds
+  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  WHERE r.inherited IS NOT 1
+)`;
+
 export function readTabRequestUsageReport(db: Database.Database, scope: TabUsageSourceScope, query: TabUsageReportQuery): UsageReportPage {
   if (query.view==='interval') return {rows:[],next_offset:null};
   registerUsageReportTime(db,query.timezone);
@@ -224,16 +249,16 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const at = !flat && ['period','day'].includes(dimension) && query.view!=='total' ? `NULLIF(${dimension},'')` : 'NULL';
   const expandable = !flat && depth+1<path.length;
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
-  const sql = `${tabUsageSourcesSql}, receipts AS (
-    SELECT fact, tool_calls, at AS at,
+  const source = flat && !query.from && !query.to ? modelReceipts : detailedReceipts;
+  const sql = `${tabUsageSourcesSql}, ${source}, receipts AS (
+    SELECT fact,tool_calls,at,requests,tool_rounds,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,
       COALESCE(json_extract(fact,'$.dimensions.speed'),'') AS speed
-    FROM tab_sources t JOIN statistics_request_details r ON r.source=t.source
-    WHERE inherited IS NOT 1
+    FROM facts
   ), buckets AS (
     SELECT *,tab_usage_period(at,'day') AS day,${period} AS period FROM receipts
   ), grouped AS (
-    SELECT ${groupedColumns},tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
+    SELECT ${groupedColumns},tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls),requests,tool_rounds) AS usage
     FROM buckets WHERE (@from IS NULL OR day>=@from) AND (@to IS NULL OR (day<>'' AND day<=@to))
       AND (@keyword IS NULL OR instr(lower(day||' '||${labels.period}||' '||${labels.model}||' '||${labels.speed}),lower(@keyword))>0)
       ${groupScope} GROUP BY ${groupedColumns}

@@ -52,3 +52,17 @@ describe('selected system-user Codex account details',()=>{
   const r=await app.inject({url:'/api/codex/environments/'+encodeURIComponent(id)+'/details',headers:{cookie:adminCookie}});expect(r.statusCode).toBe(409);expect(r.json()).toMatchObject({stage:'codex_executable',error:'目标用户的 Codex 安装无法读取'});expect(getCodexEnvironment(id).name).toBe('Selected account');
  });
 });
+
+it('resolves a delegated account ID without CLI probes, preserving disabled and unauthorized errors',async()=>{
+  const {platformApi}=await import('../src/services/platform-ai/tools.js');
+  const db=(await import('../src/db/index.js')).getDb();
+  const exact=(username:string)=>db.prepare('SELECT id FROM users WHERE username=?').pluck().get(username) as string;
+  const read=(user:string)=>platformApi(app,exact(user),'GET','/api/codex/environments/'+encodeURIComponent(id)+'/details',
+    undefined,'GET /api/codex/environments/:id/details',['details.id']);
+  await expect(read('details-member')).rejects.toMatchObject({statusCode:403});
+  await expect(read('details-admin')).resolves.toEqual({details:{id}});
+  expect(state.command).not.toHaveBeenCalled();
+  expect(state.rpc).not.toHaveBeenCalled();
+  db.prepare('UPDATE agent_environments SET enabled=0 WHERE id=?').run(id);
+  await expect(read('details-admin')).rejects.toMatchObject({statusCode:403});
+});

@@ -1,6 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { execFileSync } from 'child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { readFileSync, chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, userOwnsFilesystemPath } from '../src/auth.js';
@@ -123,4 +123,39 @@ describe('command execution boundaries', () => {
     expect(maliciousRevision.statusCode).toBe(500);
     expect(existsSync(markerPath)).toBe(false);
   });
+});
+
+it('keeps Git reads current across edits and branch switches without spawning Git from the Linux server', async () => {
+  const run = (...args:string[]) => execFileSync('git',args,{cwd:projectPath});
+  run('init','-q','-b','first');
+  run('add','plain.txt');
+  run('-c','user.name=Test','-c','user.email=test@example.test','commit','-qm','initial');
+  const read = async (name:string) => {
+    const res=await app.inject({url:'/api/git/'+name+'?path='+encodeURIComponent(projectPath),headers:{cookie:ownerCookie}});
+    expect(res.statusCode).toBe(200);
+    return res.json();
+  };
+  const wrapper=join(projectPath,'bin');
+  const pidLog=join(projectPath,'..','git-parents');
+  if (process.platform==='linux') {
+    mkdirSync(wrapper);
+    writeFileSync(join(wrapper,'git'),'#!/bin/sh\necho "$PPID" >> "'+pidLog+'"\nPATH="${PATH#*:}" exec git "$@"\n',{mode:0o755});
+    vi.stubEnv('PATH',wrapper+':'+process.env.PATH);
+  }
+  try {
+    expect(await read('status')).toMatchObject({branch:'first',ahead:0,behind:0});
+    expect((await read('log')).commits[0].message).toBe('initial');
+    if (process.platform==='linux') vi.unstubAllEnvs();
+    run('switch','-qc','second');
+    writeFileSync(join(projectPath,'plain.txt'),'changed\n');
+    expect((await read('branches')).current).toBe('second');
+    expect((await read('diff')).diff).toContain('+changed');
+    run('switch','--detach','-q');
+    expect((await read('status')).branch).toBe('HEAD');
+    if (process.platform==='linux') {
+      const parents=readFileSync(pidLog,'utf8').trim().split('\n');
+      expect(parents).not.toContain(String(process.pid));
+      expect(new Set(parents).size).toBe(1);
+    }
+  } finally { vi.unstubAllEnvs(); }
 });

@@ -1,26 +1,16 @@
 import { FastifyPluginAsync } from 'fastify';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import {gitConfig,safeGitEnv} from '../services/git-config.js';
-import { isAdmin, userOwnsFilesystemPath } from '../auth.js';
+import { gitReader } from '../services/git-reader.js';
+import {runGit as git,safeGitEnv} from '../services/git-config.js';
+import {selectsOnly, isAdmin, userOwnsFilesystemPath } from '../auth.js';
 import {requirePermission} from '../services/rbac.js';
 
 const execFileAsync = promisify(execFile);
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const safeArgs = gitConfig(cwd).flatMap(([key, value]) => ['-c', `${key}=${value}`]);
-  const { stdout } = await execFileAsync('git', [...safeArgs, ...args], {
-    cwd,
-    env: safeGitEnv(cwd),
-    encoding: 'utf8',
-    maxBuffer: 5 * 1024 * 1024,
-  });
-  return stdout;
-}
-
-async function isGitRepo(path: string): Promise<boolean> {
+async function isGitRepo(path: string, run = git): Promise<boolean> {
   try {
-    return (await git(path, ['rev-parse', '--is-inside-work-tree'])).trim()==='true';
+    return (await run(path, ['rev-parse', '--is-inside-work-tree'])).trim()==='true';
   } catch (error) {
     const failure=error as {stderr?:string;code?:string};
     if(/not a git repository/i.test(failure.stderr||''))return false;
@@ -47,6 +37,8 @@ function validGitRefInput(value: unknown): value is string {
 }
 
 export const gitRoutes: FastifyPluginAsync = async (app) => {
+  const {read:readGit,close} = gitReader();
+  app.addHook('onClose',close);
   app.setErrorHandler((error,_req,reply)=>{if(error instanceof Error&&(error as Error&{code?:string}).code==='GIT_REPOSITORY_UNAVAILABLE')return reply.code(503).send({error:error.message});return reply.send(error);});
   app.addHook('preHandler', async (req, reply) => {
     if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
@@ -65,14 +57,17 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { path: string } }>('/git/status', async (req, reply) => {
     const { path } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
+    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
+      const branchName = readGit(path, ['symbolic-ref', '--short', 'HEAD'])
+        .catch(()=>readGit(path, ['rev-parse', '--abbrev-ref', 'HEAD']));
+      if (selectsOnly(req,'branch')) return {branch:(await branchName).trim()};
       const [branchOut, statusOut, aheadBehindOut, remoteOut] = await Promise.all([
-        git(path, ['symbolic-ref', '--short', 'HEAD']).catch(()=>git(path, ['rev-parse', '--abbrev-ref', 'HEAD'])),
-        git(path, ['status', '--porcelain=v1']),
-        git(path, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']).catch(() => ''),
-        git(path, ['remote', 'get-url', 'origin']).catch(() => ''),
+        branchName,
+        readGit(path, ['status', '--porcelain=v1']),
+        readGit(path, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']).catch(() => ''),
+        readGit(path, ['remote', 'get-url', 'origin']).catch(() => ''),
       ]);
 
       const branch = branchOut.trim();
@@ -115,11 +110,11 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { path: string; limit?: string } }>('/git/log', async (req, reply) => {
     const { path, limit } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
+    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
       const n = Math.max(1, Math.min(parseInt(limit || '20') || 20, 100));
-      const out = await git(path, [
+      const out = await readGit(path, [
         'log',
         `-${n}`,
         '--format=%H%n%an%n%aI%n%s',
@@ -147,16 +142,16 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     const { path, hash, ignoreWhitespace, fullFile } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
     if (!hash) return reply.status(400).send({ error: 'hash is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
+    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
-      const commit = (await git(path, ['rev-parse', '--verify', '--end-of-options', `${hash}^{commit}`])).trim();
+      const commit = (await readGit(path, ['rev-parse', '--verify', '--end-of-options', `${hash}^{commit}`])).trim();
       const showArgs = ['show', '--format=', commit];
       if (ignoreWhitespace === 'true') showArgs.push('-w');
       if (fullFile === 'true') showArgs.push('-U99999');
       const [nameStatusOut, diffOut] = await Promise.all([
-        git(path, ['diff-tree', '--no-commit-id', '-r', '--name-status', commit]),
-        git(path, showArgs),
+        readGit(path, ['diff-tree', '--no-commit-id', '-r', '--name-status', commit]),
+        selectsOnly(req,'files.path','files.status') ? '' : readGit(path, showArgs),
       ]);
 
       const files = nameStatusOut
@@ -179,7 +174,7 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     async (req, reply) => {
       const { path, file, staged, ignoreWhitespace, fullFile } = req.query;
       if (!path) return reply.status(400).send({ error: 'path is required' });
-      if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
+      if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
       try {
         const args = ['diff'];
@@ -187,7 +182,7 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
         if (ignoreWhitespace === 'true') args.push('-w');
         if (fullFile === 'true') args.push('-U99999');
         if (file) args.push('--', file);
-        const diff = await git(path, args);
+        const diff = await readGit(path, args);
         return { diff };
       } catch (err: any) {
         return reply.status(500).send({ error: err.message });
@@ -258,11 +253,12 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { path: string } }>('/git/branches', async (req, reply) => {
     const { path } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
+    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
-      const out = await git(path, ['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)']);
-      const current = (await git(path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+      if (selectsOnly(req,'current')) return {current:(await readGit(path,['rev-parse','--abbrev-ref','HEAD'])).trim()};
+      const out = await readGit(path, ['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)']);
+      const current = (await readGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 
       const branches = out
         .split('\n')

@@ -96,7 +96,7 @@ const entries = [
     ['GET /api/codex/environments/:id/grok-allowance', 'codex_account.grok_allowance', '查询 Grok 订阅每周额度剩余百分比和重置时间', 'Path: id 为 provider:<providerId>。需要 agent_api 读取权限和该 Provider 的使用权限。返回 allowance.remainingPercent、usedPercent、resetsAt（Unix 秒）和 checkedAt。无订阅凭证返回 404，上游失败返回 502。'],
     ['GET /api/codex/environments/:id/config-files', 'codex_account.config', '列出或读取 Codex 账号配置文件', 'Query: file?', 'secret'],
     ['PUT /api/codex/environments/:id/config-files', 'codex_account.update_config', '按版本保存 Codex 账号配置文件', 'Body: file, content, revision', 'secret'],
-    ['GET /api/codex/environments/:id/details', 'codex_account.read', '查看 Codex 账号连接详情和运行环境'],
+    ['GET /api/codex/environments/:id/details', 'codex_account.read', '查看 Codex 账号连接详情和运行环境，单取 details.id 不探测连接'],
     ['GET /api/codex/environments/:id/usage', 'codex_account.usage', '盘点 Codex 账号占用的 agent 和忙闲状态', 'Check verified and busy together. A tab with busy=null has no confirmed status. Use projects.running for live project work.'],
     ['POST /api/codex/environments/:id/insights/rebuild', 'codex_account.rebuild_insights', '重建 Codex 账号用量分析', 'Query: background=true returns HTTP 202 after admission to the usage worker queue. Read GET /api/codex/environments/:id/insights for the rebuild state. Omit to wait for a result. Missing original receipts or unverifiable counts preserve the published data and fail reconciliation.'],
     ['POST /api/codex/environments/:id/close-tabs', 'codex_account.close_agents', '关闭占用某个 Codex 账号的指定 agent', 'Body: session_ids[]'],

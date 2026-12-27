@@ -18,7 +18,7 @@ import * as sessionManager from '../services/session-manager.js';
 import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
 import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
-import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {selectsOnly,getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
@@ -242,6 +242,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       if (!environments.has(key)) environments.set(key, canUseSessionEnvironment(s, viewer));
       return environments.get(key) || (s.created_by_user_id === viewer && ['completed','failed','cancelled'].includes(s.status));
     });
+    if (!workspaceView && selectsOnly(req,'sessions.id')) return {sessions:visible.map(({id})=>({id}))};
     const usage = includeUsage ? readSessionListUsage(visible) : undefined;
     const outputActivity = new Map<string, string>();
     if (visible.length > 0) {

@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { fileRoutes } from '../src/routes/files.js';
@@ -115,4 +115,18 @@ it('moves and renames in one scoped request without overwriting or escaping',asy
   expect((await move({dest_dir,new_name:'new.txt'})).json()).toEqual({ok:true,path:join(dest_dir,'new.txt')});
   expect(readFileSync(join(dest_dir,'new.txt'),'utf8')).toBe('inside');
   expect(existsSync(src)).toBe(false);
+});
+
+it('bounds credential lookups while checking every entry and each new listing', async () => {
+  for (let i=0;i<32;i++) writeFileSync(join(project,'entry-'+i),'text');
+  const reads=vi.spyOn(getDb(),'prepare');
+  try {
+    const result=await get('/files',project);
+    expect(result.json().files).toHaveLength(35);
+    expect(reads.mock.calls.filter(([sql])=>String(sql).includes('SELECT env_file FROM user_shared_resources')).length)
+      .toBeLessThan(10);
+  } finally { reads.mockRestore(); }
+  mkdirSync(join(project,'.octoally-shared'));
+  symlinkSync(join(project,'.octoally-shared'),join(project,'private-link'));
+  expect((await get('/files',project)).json().files).toHaveLength(35);
 });

@@ -13,7 +13,11 @@ function canonical(path: string): string {
 
 /** Deny access to instance data and legacy registered credentials through generic file routes. */
 export function privateResourcePath(path: string, includeAncestors = false): boolean {
-  const targets = [resolve(path), canonical(path)];
+  return privateResourceLookup()(path, includeAncestors);
+}
+
+/** Share root resolution only within a synchronous batch. Resolve each candidate independently. */
+export function privateResourceLookup() {
   const legacySkills = join(dirname(resolve(config.dbPath)), 'personal-skills');
   const instanceData = dirname(resolve(config.dbPath));
   const protectedRoots = [
@@ -26,7 +30,7 @@ export function privateResourcePath(path: string, includeAncestors = false): boo
     }),
   ];
   const files = (getDb().prepare("SELECT env_file FROM user_shared_resources WHERE env_file <> ''").all() as Array<{env_file:string}>).map(row=>canonical(row.env_file));
-  return targets.some(target => target.split(sep).includes('.octoally-shared')
+  return (path: string, includeAncestors = false) => [resolve(path), canonical(path)].some(target => target.split(sep).includes('.octoally-shared')
     || protectedRoots.some(root => target === root || target.startsWith(root + sep)
       || includeAncestors && (root.startsWith(target + sep) || target === '/'))
     || files.some(file=>target===file || includeAncestors && file.startsWith(target+sep)));

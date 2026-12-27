@@ -4725,3 +4725,64 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
     }
   } finally { await clients.close(); }
 });
+
+it('lists authorized tab identities without probing either runtime and keeps status reads live', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  const probes = ['claude','codex'].map(agent =>
+    vi.spyOn(getAgent(agent).runtime,'read').mockRejectedValue(Error('offline')));
+  try {
+    const client = await clients.connect('dev-one');
+    const list = async (select:string[]) => (await client.callTool({
+      name:'agents',arguments:{action:'list',project_id:'p',select},
+    })).structuredContent;
+    const identities = ['dev-one','dev-two','test'].map(tab_id => ({tab_id}));
+    expect(await list(['tabs.tab_id'])).toEqual({tabs:identities,next_cursor:null});
+    for (const probe of probes) expect(probe).not.toHaveBeenCalled();
+    expect(await list(['tabs.tab_id','tabs.state'])).toEqual({
+      tabs:identities.map(row => ({...row,state:'unknown'})),next_cursor:null,
+    });
+    for (const probe of probes) expect(probe).toHaveBeenCalled();
+    getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='dev-two'").run(other);
+    expect(await list(['tabs.tab_id'])).toEqual({tabs:[identities[0],identities[2]],next_cursor:null});
+  } finally { await clients.close(); }
+});
+
+it('projects only authorized identities without reading configuration, account runtime or conversation data', async () => {
+  const usage=await import('../src/services/agents/codex/environment-usage.js');
+  const inspect=['claude','codex'].map(id=>vi.spyOn(getAgent(id).management,'inspect').mockRejectedValue(Error('offline')));
+  const runtime=vi.spyOn(usage,'environmentUsage').mockResolvedValue({tabs:[],verified:false,busy:false});
+  const call=async(resource:string,operation:string,select:string[],params={})=>app.inject({
+    method:'POST',url:base+'/invoke',headers:header('dev-one'),
+    payload:{resource,operation,select,...params},
+  });
+  const selected=await call('agent_config','list',['agents.agent.id']);
+  expect(selected.statusCode).toBe(200);
+  expect(selected.json().data.agents).toEqual(expect.arrayContaining([{agent:{id:'claude'}},{agent:{id:'codex'}}]));
+  for (const probe of inspect) expect(probe).not.toHaveBeenCalled();
+  const params={path_params:{id:'native'}};
+  const tabs=await call('codex_account','usage',['tabs.id'],params);
+  expect(tabs.json()).toEqual({data:{tabs:[{id:'dev-two'}]}});
+  expect(runtime).not.toHaveBeenCalled();
+  expect((await call('codex_account','usage',['tabs.id','verified'],params)).json().data.verified).toBe(false);
+  expect(runtime).toHaveBeenCalledOnce();
+  const sessions=await call('session','list',['sessions.id'],{query:{project_id:'p'}});
+  expect(sessions.json().data.sessions.map((s:{id:string})=>s.id).sort()).toEqual(['dev-one','dev-two','test']);
+  await call('agent_config','list',['agents.state']);
+  for (const probe of inspect) expect(probe).toHaveBeenCalledOnce();
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('limited-reader','Reader')").run();
+  setRoleGrants('limited-reader',{agent_api:'read'});
+  setUserRoles(owner,['limited-reader']);
+  expect((await call('agent_config','list',['agents.agent.id'])).statusCode).toBeGreaterThanOrEqual(400);
+});
+
+it('reads monitor counts without collecting unrelated process or conversation details',async()=>{
+  const sampler=(await import('../src/services/server-resources.js')).serverResourceSampler;
+  const probe=vi.spyOn(sampler,'read');
+  const read=async()=>app.inject({method:'POST',url:base+'/invoke',headers:header('dev-one'),
+    payload:{resource:'monitor',operation:'read',select:['active_sessions','active_users']}});
+  expect((await read()).json()).toEqual({data:{active_sessions:5,active_users:2}});
+  expect(probe).not.toHaveBeenCalled();
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='used' WHERE created_by_user_id=?").run(other);
+  expect((await read()).json()).toEqual({data:{active_sessions:4,active_users:1}});
+});

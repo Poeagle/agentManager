@@ -59,11 +59,11 @@
 
 ## 核对已有交付
 
-已知源 agent 或历史详情页 ID 时直接读取。有进展摘要但缺原始依据时用 `agents.read` 定位目标，再以 `platform_api.call` 调用 `GET /api/sessions/:id/conversation`。在 `path_params.id` 传目标 agent ID 或可访问的历史会话记录 ID。核对 `native_id`、原需求和对应轮次的最终消息。当前 agent 自己的归档可用 `history.search` 和 `history.read`。
+当前 agent 用 `history.search` 和 `history.read` 核对自己的需求和交付。其他 agent 只提供协作摘要，可用 `agents.read` 核对进展，按协作回执查看已交付的文件。跨 agent 的历史正文由用户在网页按权限检索。
 
 从原消息取得附件引用或当时交付的文件链接。项目文件先用 `GET /api/files/stat` 核实 `path` 和 `project_id`，再按 `GET /api/files/preview` 的 HTTP 传输入口预览或下载。用文件大小、页数或完整性核对实际交付。`404`、`403`、归档待处理或找不到文件时记录具体缺项，按已有授权继续查证。
 
-例如派工回执提示「原模型当前不可用」，但目标只是验收此前已发布的 PDF。用原历史会话读到需求和最终交付消息，再从同一个授权项目打开 PDF 并核对版本和页数。历史读取独立于当前模型。原结论或附件确有缺口且任务要求补做时才核对执行权限和模型并派工。提交结果未知时先查原回执。
+例如派工回执提示「原模型当前不可用」，但目标只是验收此前已发布的 PDF。按已收到的交付链接在授权项目中打开 PDF 并核对版本和页数。历史读取独立于当前模型。原结论或附件确有缺口且任务要求补做时才核对执行权限和模型并派工。提交结果未知时先查原回执。
 
 ## history
 
@@ -83,6 +83,12 @@
 ```
 
 `platform_api.call` 只允许对 GET 使用 `select`，从 `data` 内部写路径，例如 `tasks.title`。定时任务和归档把 `select` 放在原工具的 `arguments` 中。保留分页游标和运行概览计数。空数组表示该页没有记录，部分行可缺少字段。路径没有匹配时检查字段名，不把错误当空列表。写入和操作回执保留完整结果。派工前仍须核对未回传任务。
+
+只取标识时，服务端可跳过未请求的运行状态、CLI 或文件差异检查。例如给 `agents` 传 `{"action":"list","select":["tabs.tab_id"]}`。要查实时状态，同时取 `tabs.state`。只取 `codex_account.read` 的 `details.id` 不能判断连接是否可用。核对账号占用用以下调用，只有 `verified` 为真且 `busy` 为假时才能确认空闲。
+
+```json
+{"action":"call","resource":"codex_account","operation":"usage","path_params":{"id":"ACCOUNT_ID"},"select":["tabs.id","busy","verified"]}
+```
 
 ## 批量并行调用
 

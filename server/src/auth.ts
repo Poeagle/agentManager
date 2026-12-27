@@ -367,6 +367,12 @@ const PUBLIC_PATHS = new Set([
 ]);
 
 const transportHeader = 'x-agent-docs-endpoint';
+// A hint for skipping unrequested enrichment, never an authorization decision.
+// Only the exact GET consuming a delegated identity receives it.
+const selectedReads = new WeakMap<FastifyRequest,readonly string[]>();
+export function selectsOnly(req:FastifyRequest,...fields:string[]) {
+  return selectedReads.get(req)?.every(path=>fields.includes(path)) === true;
+}
 const invokedReads = new WeakMap<FastifyRequest,boolean>();
 const tabTransportUsers = new WeakMap<FastifyRequest, () => User | undefined>();
 
@@ -426,7 +432,10 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
     return reply.code(404).send({ error: '请求没有匹配目录接口' });
   if (invocation) {
     invocation.consumed = true;
-    if (req.method==='GET') invokedReads.set(req,!!invocation.endpoint);
+    if (req.method==='GET') {
+      invokedReads.set(req,!!invocation.endpoint);
+      if (invocation.endpoint && invocation.select?.length) selectedReads.set(req,invocation.select);
+    }
   }
   let delegated = invocation ? findUserById(invocation.userId) : undefined;
   if (delegated?.disabled) delegated = undefined;

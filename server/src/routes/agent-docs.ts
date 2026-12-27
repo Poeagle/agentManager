@@ -43,7 +43,7 @@ import { effectivePermissions, userHasPermission } from '../services/rbac.js';
 import { featureLimits, routeDenial } from '../services/feature-permissions.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
-import { registerAgentDocsMcp } from './agent-docs-mcp.js';
+import { readingTabIdentities, registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { registerAgentFeedbackRoutes } from './agent-feedback.js';
 import { scheduleDirectoryScope, visibleScheduleProject, scheduledDirectoryOrder, scheduledPageDetails, scheduledSummaryPage, scheduledSummary, taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
@@ -1054,7 +1054,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const body = endpoint.method === 'POST' && ['/api/scheduled-tasks','/api/scheduled-tasks/check'].includes(path) && input.body
         ? scheduleForSender(input.body, scope.source.id)
         : paramsInput.body;
-      const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id);
+      const call = () => platformApi(app, scope.userId, endpoint.method, url, body, endpoint.endpoint_id, input.select);
       const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
         ? { data } : { truncated: true, guidance: '缩小查询范围或使用接口的分页参数' };
 
@@ -1194,7 +1194,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         .all(scope.userId,scope.userId, JSON.stringify(allowedProjects), cursor,
           ...(includeEnded ? [] : [JSON.stringify(agentDocsLiveStates)]), ...(parent ? [parent] : []), pageSize + 1) as
           Array<{ id: string; cursor: number }>;
-      const present = sessionPresenter(scope.userId);
       const page = rows.slice(0, pageSize);
       // A late revocation must also remove observations from earlier groups.
       const includeLatest = req.query.include_latest === 'true';
@@ -1202,6 +1201,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const initial=sessionToolAccessLookup(page.map(row=>row.id));
       const targets = page.map(row => accessibleOwnedTab(scope.userId,row.id,includeEnded,'read',initial))
         .filter((tab): tab is Session => !!tab);
+      if (!running && readingTabIdentities() && stamp === version.get()) {
+        const tabs = targets.map(target => ({
+          tab_id:target.id, project_id:target.project_id, agent_id:target.agent_id,
+          parent_tab_id:target.parent_session_id ?? null, session_status:target.status,
+        }));
+        return {tabs,next_cursor:rows.length>pageSize ? String(page[pageSize-1].cursor) : null};
+      }
       // Index reads are bounded by the page size. No engine/SSH probes here.
       // Coalesce file metadata checks into one wave instead of serial groups.
       const live = targets.map(target=>liveSessionExecution(target,running));
@@ -1237,7 +1243,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       }
       // A matching revision proves that every grant and binding checked above
       // still holds. Never reuse that decision outside the current request.
-      const unchanged=running && stamp===version.get();
+      const unchanged=stamp===version.get();
       const check=unchanged?initial:sessionToolAccessLookup(targets.map(target=>target.id));
       const allowed=unchanged?new Set(accessibleProjects):userProjectIds(scope.userId);
       const visible = observations.flatMap(({target,execution,progress},i) => {
@@ -1248,6 +1254,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return [{current,project_id:current.project_id,progress,
           execution:current.status===target.status ? latest : unknownSessionExecutionState}];
       });
+      const present = sessionPresenter(scope.userId);
       const next_cursor = rows.length>pageSize && (!requestedProject || allowed.has(requestedProject))
         ? String(page[pageSize-1].cursor) : null;
       if (running) {

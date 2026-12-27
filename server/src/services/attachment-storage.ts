@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { lstatSync, mkdirSync, realpathSync } from 'fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 
@@ -79,7 +79,9 @@ export function isProjectUploadPath(path: string, projectPath: string): boolean 
 export function isProjectAttachment(path: string, projectPath: string, legacy = false): boolean {
   try {
     const file = realpathSync(path);
-    if (!lstatSync(file).isFile()) return false;
+    // Project attachments always live directly in a checked pastes directory.
+    // Avoid walking every registered project for ordinary workspace files.
+    if ((!legacy && basename(dirname(file)) !== 'pastes') || !lstatSync(file).isFile()) return false;
     try { if (dirname(file) === projectAttachmentDirectory(projectPath)) return true; } catch { /* Legacy reads do not depend on the new storage configuration. */ }
     if (legacy) {
       const root = realpathSync(projectPath);

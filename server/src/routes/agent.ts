@@ -37,7 +37,7 @@ import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
 import type {SessionState} from '../services/session-state.js';
-import {stillAuthorizedRead,managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
+import {selectsOnly,stillAuthorizedRead,managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
@@ -152,7 +152,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.2.1',
+    version:'6.2.2',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1080,7 +1080,7 @@ export function getAgentApiContract() {
         response:{results:'Per-call entries in input order. Each includes index, status and a result or error. Complete results share a 10500-byte budget. Retry a truncated describe alone using its endpoint_id. Truncated receipts preserve the available state and error code, including not_started. For agents.controls they also retain the available loaded and execution.service_tier fields.'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke', resource: 'api', operations: ['call'],keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the agent’s platform user or the local scheduled program owner. The actual dashboard handler checks permissions and resources. Reads accept optional select data paths and path and query parameters and return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
         request:{resource:{type:'string',required:false,description:'Pass with operation instead of endpoint_id.'},
-          select:{type:'string[]',required:false,description:'GET only. Up to 16 non-overlapping data paths, max depth 6. Arrays keep order. Continuation fields are preserved.'},
+          select:{type:'string[]',required:false,description:'GET only. Up to 16 non-overlapping data paths, max depth 6. Arrays keep order. Continuation fields are preserved. Unselected runtime probes may be skipped. Request busy and verified to check account availability.'},
           operation:{type:'string',required:false,description:'Exact action. Omit body for pause and resume.'},
           endpoint_id:{type:'string',required:false,description:'Exact METHOD /api/path. Use alone as the selector.'},path_params:{type:'object',required:false},query:{type:'object',required:false,description:'HTTP query fields accept string, number or boolean values.'},body:{type:'object or null',required:false,description:'Accepted for writes.'},request_id:{type:'string',required:false,description:'Required for writes only.'}},
         errors:{400:'Invalid arguments. fields identifies what to fix and expected_path_params lists template keys for a path error.',401:'Invalid or expired credential',403:'Permission denied',404:'Endpoint not visible',422:'Requires a dedicated client'}},
@@ -1343,6 +1343,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.get('/agent-management',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;
     const agents=agentDescriptors();
+    if (selectsOnly(req,'agents.agent.id')) return {agents:agents.map(agent=>({agent}))};
     const management=await Promise.all(agents.map(async agent=>({
       agent,
       state:await getAgent(agent.id).management.inspect(false).catch(error=>({error:error instanceof Error?error.message:'无法读取 Agent 配置'})),

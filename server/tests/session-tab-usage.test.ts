@@ -1,3 +1,4 @@
+import {registerStatisticsCodec} from '../src/db/statistics-storage.js';
 import { unlink, writeFile } from 'node:fs/promises';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
@@ -296,4 +297,30 @@ it('groups requests in the selected timezone and totals each currency without mi
       ]}},
   ]);
   expect(report({view:'models',filters:{cost:{min:4}}}).map(row=>row.label)).toEqual(['second']);
+});
+
+it.each(['claude','codex'])('uses exact clean model totals and falls back on corrected or undated %s requests',agent=>{
+  const work=tab('report','model-report',null,'own',agent);
+  const source=receipt('model-report',0,0,'USD',agent);
+  const db=getDb();
+  const insert=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)");
+  const add=(id:string,at:string|null, inherited=false)=>insert.run(source,id,2,JSON.stringify({
+    id,at,inherited,dimensions:{model:'large',speed:'fast'},
+    tokens:{input_tokens:90,cached_input_tokens:40,output_tokens:10,total_tokens:100,reasoning_output_tokens:5},
+    cost:{unit:'USD',amount:4,complete:true,breakdown:{input:2,cache:1,output:1,reasoning:null}},
+  }));
+  const report=(filters={})=>readTabUsageReport(sessionAgentContext(work),tabUsageReportQuery.parse({view:'models',...filters}))!.rows;
+  for(let i=0;i<80;i++)add(String(i),'2026-12-03T00:00:00Z');
+  add('copy','2026-12-03T00:00:00Z',true);
+  const exact=report({from:'2026-12-01'});
+  db.function('decode_receipt',{varargs:true},()=>{throw Error('unnecessary detail read');});
+  try {
+    expect(report()).toEqual(exact);
+    expect(report()[0].usage).toMatchObject({requests:80,tool_calls:160,tool_rounds:80,tokens:{total_tokens:8000},cost:{amount:320}});
+  } finally {registerStatisticsCodec(db);}
+  db.prepare("DELETE FROM statistics_receipts WHERE source=? AND request_id='0'").run(source);
+  expect(report()[0].usage?.requests).toBe(79);
+  add('untimed',null);
+  expect(report()[0].usage?.requests).toBe(80);
+  expect(report({from:'2026-12-01'})[0].usage?.requests).toBe(79);
 });

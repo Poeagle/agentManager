@@ -33,6 +33,10 @@ describe('account history file boundaries',()=>{
   getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind) VALUES ('account:fixture','codex','Account','account')").run();
   expect(await environmentRollout(context)).toBe(fixture.path);
   const hint=()=>currentAccountRollout('account:fixture',native);
+  const prepares=vi.spyOn(getDb(),"prepare");
+  for(let i=0;i<40;i++)expect(hint()).toBe(fixture.path);
+  expect(prepares.mock.calls.filter(([sql])=>String(sql).includes("FROM agent_environments")).length).toBeLessThanOrEqual(1);
+  prepares.mockRestore();
   expect(hint()).toBe(fixture.path);
   expect(currentAccountRollout('account:other',native)).toBeUndefined();
   getDb().prepare("UPDATE agent_environments SET enabled=0 WHERE id='account:fixture'").run();

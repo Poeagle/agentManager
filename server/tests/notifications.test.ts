@@ -552,3 +552,17 @@ it('prioritizes the oldest pending run at restart and refills a released slot am
     expect(db.prepare("SELECT json_extract(execution,'$.message_id') AS answer FROM scheduled_task_runs WHERE id='run'").get()).toEqual({answer:'after-restart'});
   } finally {await watcher.stop();read.mockRestore();}
 },25000);
+
+it('keeps the read boundary when the newest notifications are closed and reads only active rows for the page',()=>{
+  const db=getDb();
+  for(let i=0;i<55;i++){
+    putNotification(notificationSession('s')!,{kind:'question',state:i?'resolved':'pending',
+      source_id:'boundary-'+i,title:'Notice',body:String(i)});
+  }
+  const newest=db.prepare("SELECT max(id) FROM notifications WHERE user_id=?").pluck().get(owner);
+  const stats=vi.spyOn(db,'prepare');
+  try {
+    expect(listNotifications(owner)).toMatchObject({through_id:newest,pending:1,unread:1,notifications:[{body:'0'}]});
+    expect(stats.mock.calls.some(([sql])=>String(sql).includes("dismissed_at IS NULL") && String(sql).includes("state NOT IN"))).toBe(true);
+  } finally {stats.mockRestore();}
+});
