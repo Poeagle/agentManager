@@ -55,13 +55,21 @@ function retireLegacyFiles(account:string){
 }
 
 function installTracking(index:Database.Database){
- index.exec('CREATE TABLE changed(account TEXT,day TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
+ index.exec('CREATE TABLE changed(account TEXT,day TEXT,first_at TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
  for(const name of archiveTables){
   const table=name==='codex_usage_records'?'codex_usage_live':name;
   for(const [action,side] of [['INSERT','NEW'],['DELETE','OLD'],['UPDATE','OLD'],['UPDATE','NEW']]){
    const day=name==='codex_usage_records'?'coalesce('+side+'.day,'+side+'.seen_day)':"''";
-   index.exec('CREATE TRIGGER dirty_'+table+'_'+action+'_'+side+' AFTER '+action+' ON '+table+
-    ' BEGIN INSERT INTO changed VALUES('+side+'.account,'+day+') ON CONFLICT DO NOTHING; END;');
+   // Track both sides of an edit. A seen-only fingerprint cannot change
+   // a quota interval. A projection with no time requires a full day check.
+   const at=name==='codex_usage_records'
+    ?`CASE WHEN ${side}.day IS NOT NULL THEN coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',${side}.at),'') END`
+    :'NULL';
+   index.exec(`CREATE TRIGGER dirty_${table}_${action}_${side} AFTER ${action} ON ${table}
+    BEGIN INSERT INTO changed VALUES(${side}.account,${day},${at})
+     ON CONFLICT(account,day) DO UPDATE SET first_at=excluded.first_at
+     WHERE excluded.first_at IS NOT NULL AND (first_at IS NULL OR excluded.first_at<first_at);
+    END;`);
   }
  }
 }

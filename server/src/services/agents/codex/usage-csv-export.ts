@@ -148,7 +148,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
   staged?.commit();
  }
  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
- pruneUsageCsvDuplicates(account);
+ pruneUsageCsvDuplicates(account,snapshot.day);
  if(active)db.transaction(()=>{
   freezePublishedDays(db,account);
   db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);

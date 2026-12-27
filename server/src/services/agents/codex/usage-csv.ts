@@ -163,7 +163,7 @@ function projectRows(rows:unknown[][],current:boolean){
 }
 
 export type ArchiveParts={
- state:string;dates:Set<string>;dirty:Set<string>;readings:Map<string,unknown[][]>;
+ tracked?:boolean;state:string;dates:Set<string>;dirty:Set<string>;readings:Map<string,unknown[][]>;
  receipts:(date:string)=>unknown[][];
 };
 type DailyExport={
@@ -211,7 +211,10 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
   const keep=prior&&increment?.from&&date<increment.from&&!archive?.dirty.has(date);
   const rows=usage.get(date)??[];
   const detail=!keep&&increment?fallbackRows(rows):rows;
-  const file=keep?prior.usage:save('usage',date,archive?
+  // With tracking enabled, quota-only ticks do not change a detailed
+  // receipt partition. Legacy summary rows must still be compared.
+  const unchanged=prior?.detailed&&detail.length===0&&increment?.from&&archive?.tracked&&!archive.dirty.has(date);
+  const file=keep||unchanged?prior.usage:save('usage',date,archive?
     encodeCsv(receiptColumns,[...archive.receipts(date),...detail.map(row=>['summary',row,...Array(receiptColumns.length-2).fill(null)])]):
     encodeCsv(columns,detail));
   const detailed=keep?prior.detailed:archive?detail.length===0:detail.every(row=>row.length===columns.length);

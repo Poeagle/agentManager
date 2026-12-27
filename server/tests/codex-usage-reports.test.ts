@@ -280,3 +280,60 @@ it('keeps only the derived report across disposal of the volatile index and reje
     fixture.cleanup();
   }
 });
+
+it('reuses the warm report worker, publishes changes and releases it on shutdown',async()=>{
+ const fixture=createTestDatabase();
+ vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+ const create=vi.spyOn(workers,'createCodexWorker');
+ try{
+  initAccountUsage();initModelPricing();
+  const db=getDb(),timezone=usageTimezone(),day='2026-01-05';
+  const target=usageReportTarget(['native'],false);
+  const write=(n:number)=>{
+   const checkpoint=day+'T00:0'+n+':00.000Z';
+   const tokens={input_tokens:n,cached_input_tokens:0,reasoning_output_tokens:0,output_tokens:0,total_tokens:n};
+   db.prepare("INSERT OR REPLACE INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
+   publishUsageCsv('native',{day,timezone,checkpoint,quota:[],history:[],current:[[day,checkpoint,'/fixture','gpt-6.2-sol',null,tokens,1]]});
+  };
+  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,timezone);
+  for(const n of [1,2,3]){
+   write(n);
+   await refreshUsageReports();
+   expect((await readUsageReport(target,'day')).rows[0].tokens.total_tokens).toBe(n);
+  }
+  expect(create.mock.calls.filter(([name])=>name==='usage-report-worker')).toHaveLength(1);
+  const child=create.mock.results[0].value as Worker;
+  await stopUsageReports();
+  expect(child.threadId).toBe(-1);
+ }finally{await stopUsageReports();create.mockRestore();vi.unstubAllEnvs();fixture.cleanup();}
+},30_000);
+
+it('transfers only changed order trees and rejects a patch based on the wrong generation',async()=>{
+ const fixture=createTestDatabase();
+ const {reportTransfer,readAccountRanking}=await import('../src/services/agents/codex/usage-reports.js');
+ const target=usageReportTarget(['native'],false);
+ const date='2026-01-01',day={date,timezone:'UTC',checked_at:date+'T12:00:00Z'};
+ const orders={userproject:{rows:[{name:'alice',requests:12}],total_rows:1}};
+ const report=(generatedAt:string)=>({key:target.key,generatedAt,bytes:1000,day:{initialized:true,rows:[]},
+  hour:{initialized:true,rows:[]},hierarchy:{dates:{[date]:{day:{...day,checked_at:generatedAt},orders,signature:'same'}},cycle:{}}}) as any;
+ const first=report(date+'T12:00:00Z'),second=report(date+'T12:01:00Z');
+ const patch=reportTransfer(second,first);
+ expect(patch.hierarchy?.dates[date].orders).toEqual({});
+ expect(second.hierarchy.dates[date].orders).toBe(orders);
+ const sequence=[first,patch,reportTransfer(report(date+'T12:02:00Z'),first)];
+ const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+  const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+  queueMicrotask(()=>{child.emit('message',structuredClone(sequence.shift()));child.emit('exit',0);});
+  return child as unknown as Worker;
+ });
+ try{
+  await refreshUsageReports();
+  await refreshUsageReports();
+  const view=()=>readAccountRanking(target,{date,dimension:'user',secondary:'project'});
+  expect(view()).toMatchObject({checked_at:second.generatedAt,rows:[{name:'alice',requests:12}]});
+  await refreshUsageReports();
+  expect(view()).toMatchObject({checked_at:second.generatedAt,partial:true,rows:[{name:'alice',requests:12}]});
+ }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});

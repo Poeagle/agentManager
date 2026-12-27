@@ -53,7 +53,7 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
  const table=active?'codex_usage_live':'codex_usage_records';
  const select=db.prepare(`SELECT ${fields} FROM ${table} WHERE account=? AND day=?
     UNION ALL SELECT ${fields} FROM ${table} WHERE account=? AND day IS NULL AND seen_day=?`).raw();
- return {dates,dirty,readings,state:encodeCsv(['relation','fields'],state),receipts(date){
+ return {tracked:active,dates,dirty,readings,state:encodeCsv(['relation','fields'],state),receipts(date){
   const file=partition?.get(account,date) as string|undefined;
   const rows:unknown[][]=file?readPart(usageCsvDirectory(account),file).filter(row=>row[0]!=='summary'):[];
   for(const row of select.iterate(account,date,account,date) as Iterable<unknown[]>){

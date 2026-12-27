@@ -21,7 +21,12 @@ export function projectedUsageAggregates(account:string,from:string|null=null,be
 export function usageAggregates(account:string,from:string|null=null,before:string|null=null):UsageAggregate[]{
  const stored=getDb().prepare(`SELECT event_key,day,cwd,model,tier,tokens FROM codex_usage_events WHERE account=?${from?' AND day>=?':''}${before?' AND day<?':''}`)
   .all(account,...(from?[from]:[]),...(before?[before]:[])) as UsageAggregate[];
- const archived=new Set((getDb().prepare('SELECT event_key FROM codex_usage_archived_aggregates WHERE account=?').all(account) as {event_key:string}[]).map(row=>row.event_key));
+ // aggregateKey starts with the ISO date. Bound the primary-key lookup
+ // before deciding whether the selected range needs receipt reconstruction.
+ const prefix=(day:string)=>JSON.stringify([day]).slice(0,-1);
+ const archived=new Set(getDb().prepare(`SELECT event_key FROM codex_usage_archived_aggregates
+   WHERE account=?${from?' AND event_key>=?':''}${before?' AND event_key<?':''}`).pluck()
+   .all(account,...(from?[prefix(from)]:[]),...(before?[prefix(before)]:[])) as string[]);
  if(!archived.size)return stored;
  const existing=new Set(stored.map(row=>aggregateKey(row,JSON.parse(row.tokens))));
  return [...stored,...projectedUsageAggregates(account,from,before).filter(row=>archived.has(row.event_key)&&!existing.has(row.event_key))];

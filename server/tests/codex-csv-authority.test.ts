@@ -226,3 +226,39 @@ it('restores only filenames for closed dates, resolves old aliases and merges la
  expect(rows()).toEqual(expected);
  expect(active()).toBe(0);
 },30000);
+
+it('keeps unchanged quota intervals intact and revisits the exact pair for a late receipt',async()=>{
+ fixture=createTestDatabase();
+ vi.stubEnv('TZ','UTC');
+ try{
+  initAccountUsage();initAccountStatus();
+  const {exportUsageCsv,markUsageCsvPending}=await import('../src/services/agents/codex/usage-csv-export.js');
+  const db=getDb(),day=new Date().toISOString().slice(0,10),account='native';
+  const at=(n:number)=>day+'T00:0'+n+':00.000Z';
+  db.prepare("INSERT INTO codex_account_status(account,identity) VALUES(?,'id')").run(account);
+  db.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run(account,at(5));
+  for(const n of [0,1,2,3])db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)')
+   .run(account,'id','fixture@example.invalid',at(n),2000000000,n);
+  startUsageArchive();
+  exportUsageCsv(account);
+  db.exec(`CREATE TEMP TRIGGER immutable_first_pair BEFORE INSERT ON account_ram.codex_usage_intervals
+    WHEN NEW.end='${at(1)}' BEGIN SELECT RAISE(ABORT,'recalculated untouched pair'); END`);
+  const add=(n:number)=>{
+   const id=Buffer.alloc(32,n);
+   db.prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)').run(account,id,day,'UTC');
+   db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run(account,id.toString('hex'),day,
+    '/data/alice/app','gpt-6-astra',null,null,JSON.stringify({_timezone:'UTC',input_tokens:50,cached_input_tokens:2,
+     output_tokens:4,reasoning_output_tokens:1,total_tokens:54}),at(0),at(n));
+   markUsageCsvPending(account,day);
+   exportUsageCsv(account);
+  };
+  const reason=(n:number)=>db.prepare("SELECT data->>'$.reason' FROM codex_usage_intervals WHERE account=? AND end=?").pluck().get(account,at(n));
+  expect(reason(2)).toBe('no_receipt');
+  add(3);
+  expect(reason(3)).not.toBe('no_receipt');
+  expect(reason(2)).toBe('no_receipt');
+  add(2);
+  expect(reason(2)).not.toBe('no_receipt');
+  expect(reason(1)).toBe('no_receipt');
+ }finally{vi.unstubAllEnvs();}
+},30000);

@@ -6,8 +6,12 @@ import {aggregateKey,projectedUsageAggregates,type UsageAggregate} from './usage
 /** Remove only closed daily summaries that have two independently verified
  * representations: the published CSV and the retained request projection.
  * Keep today/yesterday writable for normal collection and midnight recovery. */
-export function pruneUsageCsvDuplicates(account:string):number{
+export function pruneUsageCsvDuplicates(account:string,publishedDay?:string):number{
  const db=getDb();let snapshot:ReturnType<typeof readUsageCsv>;
+ // Ordinary ticks have no closed summaries to retire. Avoid reopening
+ // the manifest and decoding today's quota file for an empty operation.
+ if(publishedDay&&!db.prepare("SELECT 1 FROM codex_usage_events WHERE account=? AND day<date(?,'-1 day') LIMIT 1")
+    .get(account,publishedDay))return 0;
  try{snapshot=readUsageCsv(account,false,new Set());}catch{return 0;}
  if(!snapshot)return 0;
  const status=db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').get(account) as {checked_at:string|null}|undefined;

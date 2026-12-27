@@ -80,3 +80,11 @@ it('does not merge different physical directories just because their names match
  const left=join(fixture.dir,'left','project'),right=join(fixture.dir,'right','project');mkdirSync(left,{recursive:true});mkdirSync(right,{recursive:true});add('2026-01-01',100,false,false,left);add('2026-01-01',200,false,false,right);
  const rows=cachedAccountUsage('native').rows;expect(rows).toHaveLength(2);expect(new Set(rows.map(row=>row.cwd))).toEqual(new Set([left,right]));expect(rows.reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0)).toBe(300);
 });
+
+it('limits archive reconstruction to the requested half-open date range',()=>{
+ for(const day of ['2026-01-01','2026-01-02','2026-01-03','2026-01-05'])add(day,100);
+ exportUsageCsv('native');
+ expect(usageAggregates('native','2026-01-02','2026-01-03').map(row=>row.day)).toEqual(['2026-01-02']);
+ expect(usageAggregates('native','2026-01-05').map(row=>row.day)).toEqual(['2026-01-05']);
+ expect(usageAggregates('native',null,'2026-01-02').map(row=>row.day)).toEqual(['2026-01-01']);
+});
