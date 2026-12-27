@@ -4,7 +4,7 @@ import {PhoneUsers} from './PhoneUsers';
 import {PhonePlatforms} from './PhonePlatforms';
 import {ServerLink} from './ServerLink';
 import {usePhoneSettingsBack,useTouchPhone} from '../lib/phone-workspace';
-import {ChevronLeft, RefreshCw, Sun, UserRound} from 'lucide-react';
+import {ChevronLeft, RefreshCw, Sun, Type, UserRound} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
@@ -34,7 +34,7 @@ const sections = [
 export type PlatformSection = typeof sections[number]['id'];
 
 export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
-  agents?: AgentDescriptor[]; phoneAppearance?: ReactNode; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
+  agents?: AgentDescriptor[]; phoneAppearance?: { theme: ReactNode; fontSize: ReactNode }; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void; onLogout: () => void;
 }) {
   const query = usePermissions();
@@ -43,7 +43,7 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
   const directory = handset && !detail;
   const phoneMenu = handset && fromPhoneHome;
   const homeDirectory = directory && phoneMenu;
-  const [selected, setSelected] = useState<PlatformSection | 'appearance' | 'providers'>(initialSection);
+  const [selected, setSelected] = useState<PlatformSection | 'appearance' | 'fontSize' | 'providers'>(initialSection);
   const phoneAccount=phoneMenu && detail && selected==='account';
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
@@ -64,6 +64,7 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
   const configReadOnly = !hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write');
   const current = showProviders && selected === 'providers' ? {id:'providers', label:'Provider'} :
     phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
+    phoneMenu && selected === 'fontSize' ? {id:'fontSize', label:'字体大小'} :
     allowed.find((section) => section.id === selected) ?? allowed[0];
   const displayName = currentUser.display_name?.trim();
   function accountToolbar(createButton?: ReactNode, multiple=false) {
@@ -125,6 +126,9 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
                 <button type="button" onClick={() => { setSelected('appearance'); setDetail(true); }}>
                   <Sun size={19} />外观<ChevronRight className="ml-auto" size={16} />
                 </button>
+                <button type="button" onClick={() => { setSelected('fontSize'); setDetail(true); }}>
+                  <Type size={19} />字体大小<ChevronRight className="ml-auto" size={16} />
+                </button>
                 <button type="button" onClick={() => window.location.reload()}>
                   <RefreshCw size={19} />刷新应用
                 </button>
@@ -139,7 +143,8 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
             <div hidden={directory} className="manager-detail min-h-0 min-w-0 flex-1 flex flex-col">
               <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
-                  {current.id === 'appearance' && phoneAppearance}
+                  {current.id === 'appearance' && phoneAppearance?.theme}
+                  {current.id === 'fontSize' && phoneAppearance?.fontSize}
                   {current.id === 'account' && <div className="page-content">
                     {phoneAccount ? <PhoneUsers current={currentUser} toolbar={multiple=>accountToolbar(undefined,multiple)}/>
                       : !phoneMenu && query.data && featureAllowed(query.data,'api_keys')

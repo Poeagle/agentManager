@@ -6,18 +6,40 @@ const options = [
   ['midnight', '深色'],
   ['system', '跟随系统'],
 ] as const;
-type Mode = (typeof options)[number][0];
+const fontSizes = [14, 16, 18, 20, 22];
+const defaultSize = 16;
 
-export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?: string) {
-  const key = 'agents:phone-appearance:' + user;
-  const [choice, setChoice] = useState<Mode | undefined>(() => {
+function usePhoneChoice<T extends string | number>(key: string, values: readonly T[]) {
+  const [choice, setChoice] = useState(() => {
     try {
       const saved = localStorage.getItem(key);
-      return options.find(([value]) => value === saved)?.[0];
+      return values.find(value => String(value) === saved);
     } catch {
       return undefined;
     }
   });
+  function select(value: T) {
+    setChoice(value);
+    try {
+      localStorage.setItem(key, String(value));
+    } catch {
+      // Keep the selection for this session when storage is restricted.
+    }
+  }
+  return [choice, select] as const;
+}
+
+export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?: string) {
+  const [choice, setChoice] = usePhoneChoice('agents:phone-appearance:' + user, options.map(([value]) => value));
+  const [size, setSize] = usePhoneChoice('agents:phone-font-size:' + user, fontSizes);
+  const fontSize = size ?? defaultSize;
+  useLayoutEffect(() => {
+    if (!handset) return;
+    const style = document.documentElement.style;
+    style.setProperty('--phone-font-size', fontSize + 'px');
+    return () => { style.removeProperty('--phone-font-size'); };
+  }, [handset, fontSize]);
+
   const mode = choice ?? (desktopTheme === 'light' ? 'light' : 'midnight');
   useLayoutEffect(() => {
     if (!handset) {
@@ -34,27 +56,36 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, [handset, mode, desktopTheme]);
-  return (
-    handset && (
+  if (!handset) return undefined;
+  return {
+    theme: (
       <section className="phone-appearance" role="group" aria-label="手机外观">
         {options.map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={mode === value}
-            onClick={() => {
-              setChoice(value);
-              try {
-                localStorage.setItem(key, value);
-              } catch {
-                /* Private browsing can restrict storage. */
-              }
-            }}
-          >
+          <button type="button" key={value} aria-pressed={mode === value} onClick={() => setChoice(value)}>
             {label}
           </button>
         ))}
       </section>
-    )
-  );
+    ),
+    fontSize: (
+      <section className="phone-font-settings">
+        <div className="phone-font-label">
+          <span>正文字号（px）</span>
+          <button type="button" disabled={fontSize === defaultSize} onClick={() => setSize(defaultSize)}>恢复默认</button>
+        </div>
+        <div className="phone-appearance" role="group" aria-label="正文字号">
+          {fontSizes.map(value => (
+            <button type="button" key={value} aria-pressed={fontSize === value} onClick={() => setSize(value)}>
+              {value}
+            </button>
+          ))}
+        </div>
+        <p className="phone-font-note">仅在本机当前账号生效，不影响电脑端。</p>
+        <div className="phone-font-preview" role="group" aria-label="字体预览">
+          <p>今天有哪些安排？</p>
+          <p>上午整理项目资料，下午 3 点开会。会后我会把讨论结果发给你。</p>
+        </div>
+      </section>
+    ),
+  };
 }

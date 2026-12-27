@@ -9,7 +9,7 @@ for (const shell of [false, true]) {
       viewport: { width: 390, height: 844 },
       userAgent: 'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148' + (shell ? ' AgentsMobile/2' : ''),
     });
-    test('phone settings offers account, Provider, appearance and reload', async ({
+    test('phone settings offers account, Provider, appearance, font size and reload', async ({
       page,
     }, info) => {
       const status = await (await page.request.get('/api/auth/status')).json();
@@ -64,7 +64,7 @@ for (const shell of [false, true]) {
       const themes = nav.getByRole('button', { name: '外观', exact: true });
       const account = nav.getByRole('button', { name: '我的账户', exact: true });
       const appearance = dialog.getByRole('group', { name: '手机外观' });
-      await expect(nav.getByRole('button')).toHaveText(['我的账户','Provider','外观','刷新应用'], {timeout:1800});
+      await expect(nav.getByRole('button')).toHaveText(['我的账户','Provider','外观','字体大小','刷新应用'], {timeout:1800});
       await expect(appearance).toBeHidden();
       await expect(change).toHaveCount(0);
       await expect(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0);
@@ -83,6 +83,19 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
+      const fonts = nav.getByRole('button', { name: '字体大小', exact: true });
+      await fonts.tap();
+      const sizes = dialog.getByRole('group', { name: '正文字号' });
+      const preview = dialog.getByRole('group', { name: '字体预览' }).locator('p').last();
+      await expect(preview).toHaveCSS('font-size', '16px');
+      for (const size of [14, 18, 20, 22]) {
+        const button = sizes.getByRole('button', { name: String(size), exact: true });
+        await button.tap();
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+        await expect(preview).toHaveCSS('font-size', size + 'px');
+      }
+      await page.screenshot({ path: info.outputPath('font-night.png') });
+      await dialog.getByRole('button', { name: '返回管理分类' }).tap();
       const refresh = nav.getByRole('button', { name: '刷新应用', exact: true });
       await expect(refresh).toBeInViewport({ ratio: 1, timeout: 1500 });
       expect((await refresh.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -97,6 +110,7 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
       await tabs.getByRole('button', { name: '我的', exact: true }).tap();
+      await expect(fonts).toHaveCSS('font-size', '22px');
       await themes.tap();
       await expect(appearance.getByRole('button', { name: '深色' })).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({ path: info.outputPath('night.png'), animations: 'disabled' });
@@ -111,7 +125,7 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'light');
       await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
-      for (const name of ['我的账户', 'Provider', '外观']) {
+      for (const name of ['我的账户', 'Provider', '外观', '字体大小']) {
         await nav.getByRole('button', { name, exact: true }).tap();
         await expect(dialog.locator('.manager-navigation')).toBeHidden();
         const content = dialog.locator('.manager-content');
@@ -186,10 +200,21 @@ for (const shell of [false, true]) {
             expect(await shortcut.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
             if (width !== 844) await page.screenshot({path:info.outputPath('phone-providers-'+width+'.png')});
           }
+          if (name === '字体大小') {
+            await expect(sizes.getByRole('button', { name: '22' })).toHaveAttribute('aria-pressed', 'true');
+            for (const button of await sizes.getByRole('button').all()) {
+              expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+            }
+            await page.screenshot({ path: info.outputPath('font-' + width + '.png') });
+          }
           if (width === 390 && name === '我的账户')
             await page.screenshot({ path: info.outputPath('settings.png') });
         }
         await page.setViewportSize({ width: 390, height: 844 });
+        if (name === '字体大小') {
+          await dialog.getByRole('button', { name: '恢复默认' }).tap();
+          await expect(preview).toHaveCSS('font-size', '16px');
+        }
         const finger = touchScreen(page);
         try {
           if (name === '我的账户') {
@@ -311,8 +336,15 @@ test.describe('mobile account sessions',()=>{
     await page.goto('/');
     const me=page.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'我的',exact:true});
     const dialog=page.getByRole('dialog',{name:'平台管理'});
-    async function accounts(username:string){
+    async function accounts(username:string, expectedSize: number, newSize?: number){
       await me.tap();
+      const fontMenu = dialog.getByRole('button', { name: '字体大小', exact: true });
+      await expect(fontMenu).toHaveCSS('font-size', expectedSize + 'px');
+      if (newSize) {
+        await fontMenu.tap();
+        await dialog.getByRole('group', { name: '正文字号' }).getByRole('button', { name: String(newSize) }).tap();
+        await dialog.getByRole('button', { name: '返回管理分类' }).tap();
+      }
       if (username === other.username) {
         await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
         await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
@@ -324,7 +356,7 @@ test.describe('mobile account sessions',()=>{
       await expect(dialog.locator('.account-identity')).toContainText(username);
       await dialog.getByRole('button',{name:'切换用户'}).tap({timeout:1800});
     }
-    await accounts(login.username);
+    await accounts(login.username, 16, 20);
     const add=dialog.getByRole('button',{name:'添加用户'});
     await dialog.getByLabel('用户名',{exact:true}).fill(other.username);
     await dialog.getByLabel('密码',{exact:true}).fill('invalid-password');
@@ -333,13 +365,13 @@ test.describe('mobile account sessions',()=>{
     await expect(dialog.locator('.account-identity')).toContainText(login.username);
     await dialog.getByLabel('密码',{exact:true}).fill(other.password);
     await Promise.all([page.waitForEvent('framenavigated', {timeout:6000}),add.tap()]);
-    await accounts(other.username);
+    await accounts(other.username, 16, 18);
     const back=dialog.getByRole('button',{name:'切换到 '+login.username});
     await expect(back).toBeVisible();
     await page.screenshot({path:info.outputPath('accounts.png')});
     expect(await page.evaluate(()=>document.cookie.includes('session') || JSON.stringify(localStorage).includes('test-password'))).toBe(false);
     await Promise.all([page.waitForEvent('framenavigated',{timeout:6000}),back.tap()]);
-    await accounts(login.username);
+    await accounts(login.username, 20);
     await dialog.getByRole('button',{name:'退出 '+other.username}).tap();
     await expect(dialog.getByRole('button',{name:'切换到 '+other.username})).toHaveCount(0);
     await dialog.getByRole('button',{name:'退出登录',exact:true}).tap();
