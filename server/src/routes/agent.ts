@@ -1983,7 +1983,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
            !['running','detached'].includes(current.status)||!canUseSessionEnvironment(current,user.id)||
            nativeConversationId(current)!==nativeId||session.agent_environment_id!==current.agent_environment_id||
            current.project_id!==session.project_id||agentForSession(current)!==adapter)return;
-        void adapter.lifecycle.warmFresh(sessionAgentContext(current,{actorUserId:user.id}),'active').catch(()=>{});
+        const interest=sessionAgentContext(current,{actorUserId:user.id});
+        // Only an outstanding probe on this exact reservation can be joined.
+        adapter.lifecycle.probeFresh?.(interest);
+        void adapter.lifecycle.warmFresh(interest,'active').catch(()=>{});
         return;
       }
       if(frame?.type!=='interaction_response'||typeof frame.request_id!=='string')return;

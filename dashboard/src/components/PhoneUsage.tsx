@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import { displayTimeZone, formatDisplayTimestamp } from '../lib/display-clock';
-import { dailyBreakdown, useBeijingDay, useDailyUserUsage } from '../lib/use-daily-user-usage';
+import { dailyBreakdown, useBeijingDay, useDailyUsageScope, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
 import {TableFrame} from './table/DataTable';
 import { Dialog } from './Dialog';
@@ -32,8 +32,10 @@ function usedColor(value:number) {
 }
 
 export function PhoneDailyUsage({userId}:{userId:string}) {
-  const {data,isError} = useDailyUserUsage(userId);
+  const daily = useDailyUserUsage(userId);
+  const {data,isError} = daily;
   const [open,setOpen] = useState(false);
+  const {trigger,prepare} = usePrepareDailyBreakdown(daily,'project',open);
   const amount = amountText(data?.usage);
   const counters=data?.usage.tokens;
   const cache=data?.usage.reasons?.includes('counter_mismatch') ? null : recordedCachePercent(counters);
@@ -43,7 +45,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
     ? data.quota_by_engine.map(account=>account.estimated_quota_percent)
     : [data?.estimated_quota_percent]).filter((n): n is number => dailyQuotaText(n) != null);
   return <div className="phone-daily" role="group" aria-label="当前用户今日用量">
-    <button type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} onPointerEnter={prepare} onFocus={prepare} type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'} onClick={()=>setOpen(true)}>
       <strong className="phone-token-counts" aria-label={`总量 ${sum}，缓存率 ${hit ?? '—'}`}>
         {hit == null ? sum : `${sum} (${hit})`}
@@ -71,7 +73,7 @@ function personalRow(row:DailyUsageGroup):Row {
 }
 
 function PersonalRanking({userId,engine,onClose}:{userId:string;engine?:string}&Toggle) {
-  const {queryKey,timezone,connected}=useDailyUserUsage(userId);
+  const {queryKey,timezone,connected}=useDailyUsageScope(userId);
   const query=useQuery({...dailyBreakdown(queryKey,timezone,engine?'engine':'project'),
     refetchInterval:connected?false:30_000});
   const groups=query.data?.breakdown?.rows;

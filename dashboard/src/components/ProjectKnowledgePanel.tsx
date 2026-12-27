@@ -1,4 +1,4 @@
-import {draftQueries,dreamQueries,knowledgeQueries,preparationLimit} from '../lib/workspace-queries';
+import {draftQueries,dreamQueries,knowledgeQueries,prepareProjectBatches} from '../lib/workspace-queries';
 import { KnowledgeDreams } from './KnowledgeDreams';
 import type { Project } from '../lib/api';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -62,14 +62,18 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const key = keyFor(projectId);
   const locations = range === 'platform' ? [{ id: '', name: '全平台' }] : projects;
   const queries = useQueries({ queries: knowledgeQueries(dreams ? [] : locations,scope,kind,query,currentUserId) });
-  const prepareDreams = useCallback(() => {
-    if (dreams || range !== 'project') return;
-    for (const query of dreamQueries(projects.slice(0, preparationLimit), scope, currentUserId))
-      void client.prefetchQuery(query);
-  }, [client, projects, currentUserId, dreams, range, scope]);
+  const prepareDreams = useCallback((batch: readonly Project[]) => Promise.all(
+    dreamQueries(batch, scope, currentUserId).map(query => client.prefetchQuery(query))
+  ), [client, currentUserId, scope]);
+  const onDreamIntent = () => {
+    if (!dreams && range === 'project') void prepareDreams(projects.slice(0, 8));
+  };
   useEffect(() => {
-    if (!dreams && scope === 'project' && document.visibilityState !== 'hidden') prepareDreams();
-  }, [prepareDreams, dreams, scope]);
+    if (dreams || scope !== 'project') return;
+    let disposed = false;
+    void prepareProjectBatches(projects, () => disposed || document.visibilityState === 'hidden', prepareDreams);
+    return () => { disposed = true; };
+  }, [prepareDreams, dreams, scope, projects]);
   const results = queries.map((query,index) => ({ project: locations[index], query }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
   const items = results.flatMap(({ project, query }): ProjectKnowledgeEntry[] => (query.data?.items ?? []).map(item => ({
@@ -236,8 +240,8 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
         <div role="group" aria-label="知识类型" className="inline-flex shrink-0 rounded-md bg-[var(--bg-secondary)] p-0.5">
           {([{ value: 'memory', label: '记忆' }, { value: 'skill', label: 'Skills' }, { value: 'dreams', label: '梦境' }] as const).map(({ value, label }) =>
             <button key={value} type="button"
-              onPointerEnter={value==='dreams' ? prepareDreams : undefined}
-              onFocus={value==='dreams' ? prepareDreams : undefined}
+              onPointerEnter={value==='dreams' ? onDreamIntent : undefined}
+              onFocus={value==='dreams' ? onDreamIntent : undefined}
               aria-pressed={(dreams ? 'dreams' : kind) === value} onClick={() => {
               resetSelection(); model.reset(); setDreams(value==='dreams');
               if (value !== 'dreams') setKind(value);

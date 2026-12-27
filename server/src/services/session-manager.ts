@@ -143,10 +143,9 @@ export function createSession(
 
 async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
-  const creator = getDb().prepare('SELECT created_by_user_id FROM sessions WHERE id = ?').get(sessionId) as { created_by_user_id: string | null } | undefined;
   const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
-  const context=sessionAgentContext(session,{projectPath,sharedAccess:!creator?.created_by_user_id||isAdmin(creator.created_by_user_id),
+  const context=sessionAgentContext(session,{projectPath,sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id),
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
   const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined);

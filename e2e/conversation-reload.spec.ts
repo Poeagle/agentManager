@@ -5,14 +5,14 @@ import {createRequire} from 'module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'fs';
 import {join} from 'path';
 const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3');
-test('a legacy session without known permissions retains its client, draft and images on rejected reload',async({page},testInfo)=>{
+test('a managed session with a failed native config read retains its client, draft and images on rejected reload',async({page},testInfo)=>{
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'reload-project'),native='019ff001-dead-7bee-8bee-deadbeef1238';mkdirSync(path,{recursive:true});mkdirSync(join(root,'home/.codex/sessions'),{recursive:true});
  const version='0.167.0',record=(payload:any)=>JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload})+'\n',log=join(root,'home/.codex/sessions',`rollout-${native}.jsonl`);
  const auto='# AGENTS.md instructions for /test\n\n<INSTRUCTIONS>\n项目规则，自动上下文。\n</INSTRUCTIONS>';
  writeFileSync(log,record({type:'user_message',message:auto})+record({type:'user_message',message:'请核对这段短消息'})+record({type:'task_complete',last_agent_message:'结果已经核对。'}));
  const fake=join(path,'fake-codex.mjs');writeFileSync(fake,"process.stdout.write('Isolated reload client ready\\n');setInterval(()=>{},1000);");
- const server=createServer(),wss=new WebSocketServer({server});let inputs=0,reads=0;
- wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.id||!f.method)return;let result:any={};if(f.method==='initialize')result={userAgent:`codex_cli_rs/${version}`};if(f.method==='thread/read'){reads++;result={thread:{id:native,status:{type:'idle'},model:'model-a',reasoningEffort:'high',cwd:path,cliVersion:'0.145.0'}};}if(f.method==='thread/turns/list')result={data:[]};if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='turn/start')inputs++;socket.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(root,'codex.sock'),r));let id:string|undefined;
+ const server=createServer(),wss=new WebSocketServer({server});let inputs=0,reads=0,rejectConfig=false;
+ wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.id||!f.method)return;if(rejectConfig&&f.method==='config/read'){socket.send(JSON.stringify({id:f.id,error:{code:-32000,message:'Native config read rejected'}}));return;}let result:any={};if(f.method==='initialize')result={userAgent:`codex_cli_rs/${version}`};if(f.method==='thread/read'){reads++;result={thread:{id:native,status:{type:'idle'},model:'model-a',reasoningEffort:'high',cwd:path,cliVersion:'0.145.0'}};}if(f.method==='thread/turns/list')result={data:[]};if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='turn/start')inputs++;socket.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(root,'codex.sock'),r));let id:string|undefined;
  try {
   const status=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const {project}=await(await page.request.post('/api/projects',{data:{name:'重载与特殊图片文字',path}})).json();const {session}=await(await seedConversation(page, project.id)).json();id=session.id;
@@ -29,9 +29,12 @@ test('a legacy session without known permissions retains its client, draft and i
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect.poll(()=>reads).toBeGreaterThan(0);
   const old=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;
+  // Reconnecting the same managed thread checks the native service, without creating a new thread.
+  rejectConfig=true;
   const response=await page.request.post(`/api/sessions/${id}/reload`);
+  rejectConfig=false;
   expect(response.status()).toBe(409);
-  expect((await response.json()).error).toContain('无法确认原会话权限');
+  expect((await response.json()).error).toContain('Native config read rejected');
   expect((await (await page.request.get(`/api/sessions/${id}`)).json()).session.pid).toBe(old.pid);
   const current=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;expect(current.codex_session_id).toBe(native);expect(current.status).toBe('running');await expect(input).toContainText('保留草稿并预览图片');await expect(input.locator('[data-attachment-id][data-status=ready]')).toHaveCount(2);await expect(chat.getByText('结果已经核对。',{exact:true})).toBeVisible();expect(inputs).toBe(0);
   await page.screenshot({path:testInfo.outputPath('inline-images-retained.png')});

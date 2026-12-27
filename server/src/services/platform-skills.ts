@@ -123,6 +123,7 @@ async function provisionBuiltins(root: string, source = fileURLToPath(bundledSki
     }
     await writeFile(join(staging, 'version'), version, { mode: 0o600 });
     const hadPrevious = !!await directory(target);
+    if (scanning?.root === target) scanning = undefined;
     if (hadPrevious) await rename(target, previous);
     try {
       await rename(next, target);
@@ -271,6 +272,11 @@ export function platformSkillSummary(id: string, source: PlatformSkillSource, co
 const labels = new Map<string, { version: string; summary: SkillSummary }>();
 async function summarize(root: string, id: string, source: PlatformSkillSource): Promise<SkillSummary | undefined> {
   return withRegularFile(root, 'SKILL.md', async (stat, read) => {
+    // Personal files can be rewritten in place with identical length within
+    // one filesystem tick. Only provisioned bundles use atomic replacement.
+    if (source !== 'builtin') return {
+      ...platformSkillSummary(id, source, await read(MAX_METADATA_BYTES)), updated_at: stat.mtime.toISOString(),
+    };
     const version = [source, id, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
     const cached = labels.get(root);
     const summary = cached?.version === version ? cached.summary : {
@@ -295,6 +301,18 @@ export async function listGrantedMarketSkills(userId?: string, tabId?: string, l
   return skills.length && tabId && !claimPrivateKnowledgeTab(tabId, userId) ? [] : skills;
 }
 
+// Concurrent launches can share a single scan of the installed bundle.
+// Never retain a completed scan, tab authorization, or personal metadata.
+let scanning: {root: string; result: Promise<SkillSummary[]>} | undefined;
+function scanBuiltins(root: string, read: () => Promise<SkillSummary[]>) {
+  if (scanning?.root === root) return scanning.result;
+  const result = read().finally(() => {
+    if (scanning?.result === result) scanning = undefined;
+  });
+  scanning = {root, result};
+  return result;
+}
+
 export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number; onLimited?:(reason:'more'|'unavailable')=>void },
   privateContext: PrivateSkillContext = {}) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
@@ -313,7 +331,7 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
     return skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   const [builtins, summaries, granted, downloads] = await Promise.all([
-    list(bundled, 'builtin'),
+    scanBuiltins(bundled, () => list(bundled, 'builtin')),
     knowledgeSkillSummaries(projectId, allowed ? userId : undefined, privateContext.tabId, startupLimits),
     listGrantedMarketSkills(allowed ? userId : undefined, privateContext.tabId, startupLimits?.platform),
     allowed ? personalSkillDirectory(userId).then(root => list(root, 'personal')) : [],
@@ -321,7 +339,7 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
   const shared = summaries.map((item): SkillSummary => ({ source: item.scope, id: item.id, name: item.title, description: item.description,
       entry: 'SKILL.md', updated_at: item.published_at, ...(item.owner_id && { owner_id: item.owner_id, owner_name: item.owner_name }) }));
   const own = downloads.length && allowPersonalSkills(userId, privateContext) ? downloads : [];
-  return [...builtins, ...shared, ...granted, ...own];
+  return [...builtins.map(skill => ({...skill})), ...shared, ...granted, ...own];
 }
 
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */

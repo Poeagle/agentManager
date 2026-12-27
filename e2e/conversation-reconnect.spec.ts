@@ -28,8 +28,9 @@ test('a detached chat reconnects independently of the raw terminal and preserves
   await expect(chat.getByText('原会话历史保持不变。')).toBeVisible();await expect(chat.getByRole('alert')).toContainText('请重新连接');
   const input=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await input.fill('继续处理，不丢草稿');
   await expect(chat.getByRole('button',{name:'发送消息'})).toBeDisabled();expect(reconnects).toBe(1);
-  await expect.poll(async()=>{const response=await page.request.get(`/api/sessions/${session.id}/conversation`);return (await response.json()).session_active;}).toBe(true);
+  // A seeded transcript has no live client until the first successful reconnect.
   await chat.getByRole('button',{name:'重新连接',exact:true}).click();
+  await expect.poll(async()=>{const response=await page.request.get(`/api/sessions/${session.id}/conversation`);return (await response.json()).session_active;}).toBe(true);
   await expect(chat.getByRole('button',{name:'发送消息'})).toBeEnabled();await expect(input).toHaveText('继续处理，不丢草稿');expect(reconnects).toBe(2);
   await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.screenshot({path:testInfo.outputPath('chat-reconnected.png')});

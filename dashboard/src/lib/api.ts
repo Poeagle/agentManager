@@ -722,8 +722,8 @@ export const api = {
       }),
   },
   git: {
-    status: (path: string) =>
-      fetchJSON<GitStatus>(`/git/status?path=${encodeURIComponent(path)}`),
+    status: (path: string, signal?: AbortSignal) =>
+      fetchJSON<GitStatus>(`/git/status?path=${encodeURIComponent(path)}`, {signal}),
     log: (path: string, limit = 20) =>
       fetchJSON<{ commits: GitCommit[] }>(
         `/git/log?path=${encodeURIComponent(path)}&limit=${limit}`

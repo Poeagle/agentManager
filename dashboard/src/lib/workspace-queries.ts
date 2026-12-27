@@ -85,22 +85,31 @@ export function prepareSkills(client:QueryClient,projects:readonly Project[],use
   ]);
 }
 
-// A second batch runs only after the first settles. A click joins pending
-// reads via their ordinary, user-scoped query keys.
-export async function prepareWorkspaceSkills(client:QueryClient,projects:readonly Project[],userId:string,
-  cancelled:()=>boolean=()=>false){
-  await prepareSkills(client,projects,userId);
-  if(projects.length>batchSize&&!cancelled()){
-    const next=skillQueries(projects.slice(batchSize,2*batchSize),userId);
-    await Promise.all([
-      ...next.groups.map(query=>client.prefetchQuery(query)),
-      ...next.knowledge.filter((_, index) => next.locations[index].project.id !== '')
-        .map(query=>client.prefetchQuery(query)),
-    ]);
+// Only the current batch is in flight. Stop before early results become
+// stale, when the tab changes, or at eight batches even on a fast link.
+export async function prepareProjectBatches<T>(
+  projects: readonly T[], cancelled: () => boolean,
+  prepare: (batch: readonly T[], first: boolean) => Promise<unknown>,
+) {
+  const deadline = performance.now() + 700;
+  for (let offset = 0; offset < 8 * batchSize; offset += batchSize) {
+    if (cancelled() || (offset && (offset >= projects.length || performance.now() >= deadline))) break;
+    await prepare(projects.slice(offset, offset + batchSize), offset === 0);
   }
 }
 
-export const preparationLimit = 2*batchSize;
+export function prepareWorkspaceSkills(client: QueryClient, projects: readonly Project[], userId: string,
+  cancelled: () => boolean = () => false) {
+  return prepareProjectBatches(projects, cancelled, (batch, first) => {
+    if (first) return prepareSkills(client, batch, userId);
+    const next = skillQueries(batch, userId);
+    return Promise.all([
+      ...next.groups.map(query => client.prefetchQuery(query)),
+      ...next.knowledge.filter((_, index) => next.locations[index].project.id !== '')
+        .map(query => client.prefetchQuery(query)),
+    ]);
+  });
+}
 
 export function knowledgeQueries(projects:readonly ProjectRef[],scope:KnowledgeScope,kind:KnowledgeKind,query:string,userId?:string){
   const page=!query && kind==='memory' && (scope==='project'||scope==='private-project')?firstPage(scope,kind):undefined;

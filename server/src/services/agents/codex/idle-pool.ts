@@ -9,11 +9,29 @@ type Slot = {
   claim?: () => IdleLaunch;
   close: () => void;
   expires: number;
+  burst: boolean;
 };
 const slots=new Map<string,Slot>();
 const reservedIds=new Set<string>();
 const leases=new Set<Promise<void>>();
 const lifetime=150_000;
+const maxSlots=64, maxBatch=50, parallel=3, burstLifetime=30_000;
+const waiting=new Map<Slot,()=>void>();
+const demand=new Map<string,number[]>();
+const replenishing=new Map<string,NodeJS.Immediate>();
+let starting=0;
+let generation=0;
+
+// Only the startup phase occupies a lane. Held subscriptions stay open until
+// consumed or expired. A queued foreground preparation outranks burst refills.
+function drain(){
+  while(starting<parallel && waiting.size && leases.size<maxSlots){
+    const slot=[...waiting.keys()].find(s=>!s.burst)??waiting.keys().next().value!;
+    const start=waiting.get(slot)!;
+    waiting.delete(slot);
+    start();
+  }
+}
 const key=({userId,projectId,path,environment,preference:p}:IdleLaunchScope,index:number)=>
   JSON.stringify([userId,projectId,path,environment,p?.model,p?.provider,p?.effort,p?.service_tier,index]);
 // Native maps can arrive in a different order on each config/read. Keep
@@ -97,16 +115,19 @@ async function hold(scope:IdleLaunchScope,name:string,slot:Slot,signal:(ready:bo
 function fill(scope:IdleLaunchScope,index=0,burst=false):Promise<boolean>{
   const name=key(scope,index),existing=slots.get(name);
   if(existing&&existing.expires>Date.now()){
-    if(!burst)existing.expires=Date.now()+lifetime;
+    if(!burst){
+      existing.burst=false;
+      existing.expires=Date.now()+lifetime;
+    }
     return existing.ready;
   }
   existing?.close();
-  // Bound speculative starts across projects and account changes.
-  if(leases.size>=64||[...slots.values()].filter(s=>!s.claim).length>=3)return Promise.resolve(false);
-  let signal!:(ready:boolean)=>void,release!:()=>void;
+  if(slots.size>=maxSlots)return Promise.resolve(false);
+  let ready!:(value:boolean)=>void,release!:()=>void;
   const done=new Promise<void>(resolve=>{release=resolve;});
-  const slot:Slot={ready:new Promise(resolve=>{signal=resolve;}),expires:Date.now()+(burst?30_000:lifetime),close:()=>{
+  const slot:Slot={ready:new Promise(resolve=>{ready=resolve;}),burst,expires:Date.now()+(burst?burstLifetime:lifetime),close:()=>{
     if(slots.get(name)===slot)slots.delete(name);
+    if(waiting.delete(slot))ready(false);
     clearTimeout(timer);
     release();
   }};
@@ -115,30 +136,62 @@ function fill(scope:IdleLaunchScope,index=0,burst=false):Promise<boolean>{
     if(remaining>0)timer=setTimeout(expire,remaining).unref();
     else slot.close();
   };
-  let timer=setTimeout(expire,burst?30_000:lifetime).unref();
+  let timer=setTimeout(expire,burst?burstLifetime:lifetime).unref();
   slots.set(name,slot);
-  const lease=hold(scope,name,slot,signal,done).catch(()=>{}).finally(()=>{
-    slot.close();signal(false);leases.delete(lease);
+  waiting.set(slot,()=>{
+    starting++;
+    let settled=false;
+    const signal=(value:boolean)=>{
+      if(settled)return;
+      settled=true;
+      starting--;
+      ready(value);
+      drain();
+    };
+    const lease=hold(scope,name,slot,signal,done).catch(()=>{}).finally(()=>{
+      slot.close();
+      leases.delete(lease);
+      signal(false);
+      drain();
+    });
+    leases.add(lease);
   });
-  leases.add(lease);
+  drain();
   return slot.ready;
+}
+
+// Track successful claims in a short rolling window per exact launch scope.
+// Coalesce releases in the same event loop turn. Only slot zero is long-lived.
+function refill(scope:IdleLaunchScope){
+  const name=key(scope,0),now=Date.now();
+  const times=(demand.get(name)??[]).filter(time=>time>now-10_000).slice(1-maxBatch);
+  times.push(now);
+  demand.delete(name);
+  if(demand.size>=maxSlots)demand.delete(demand.keys().next().value!);
+  demand.set(name,times);
+  if(replenishing.has(name))return;
+  replenishing.set(name,setImmediate(()=>{
+    replenishing.delete(name);
+    const count=Math.max(2,demand.get(name)?.length??0);
+    for(let i=0;i<count;i++)void fill(scope,i,i!==0);
+  }));
 }
 
 export const idlePool={
   async warm(scope:IdleLaunchScope,count=1){
-    if(!Number.isInteger(count)||count<1||count>50)return false;
-    // Only explicit batch demand expands this pool beyond the two short
-    // burst slots. Three workers keep native startup off the event loop.
+    if(!Number.isInteger(count)||count<1||count>maxBatch)return false;
+    const epoch=generation;
+    // A new request can promote waiting burst slots to the longer explicit lease.
     const queue=Array.from({length:count},(_,i)=>i).values();
     let failed=false;
     async function worker(){
       for(const index of queue){
-        if(failed)return;
+        if(failed||generation!==epoch)return;
         if(!await fill(scope,index))failed=true;
       }
     }
-    await Promise.all(Array.from({length:Math.min(3,count)},worker));
-    if(failed)return false;
+    await Promise.all(Array.from({length:Math.min(parallel,count)},worker));
+    if(failed||generation!==epoch)return false;
     for(let i=0;i<count;i++){
       const slot=slots.get(key(scope,i));
       if(!slot?.claim||slot.expires<=Date.now())return false;
@@ -146,23 +199,28 @@ export const idlePool={
     return true;
   },
   claim(scope:IdleLaunchScope){
-    for(let i=49;i>=0;i--){
+    for(let i=maxBatch-1;i>=0;i--){
       const name=key(scope,i),slot=slots.get(name);
       if(!slot?.claim||slot.expires<=Date.now())continue;
       slots.delete(name);
-      // The foreground only consumes a ready lease. Refill one primary plus
-      // a short-lived spare for rapid repeated creations after successful use.
+      const epoch=generation;
       const lease=slot.claim();
+      let released=false;
       return {...lease,release(){
+        if(released)return;
+        released=true;
         lease.release();
-        void fill(scope);
-        void fill(scope,1,true);
+        if(epoch===generation)refill(scope);
       }};
     }
   },
 };
 
 export async function closeIdlePool(){
+  generation++;
+  for(const task of replenishing.values())clearImmediate(task);
+  replenishing.clear();
+  demand.clear();
   for(const slot of slots.values())slot.close();
   await Promise.allSettled([...leases]);
 }

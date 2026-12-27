@@ -67,3 +67,15 @@ it('paginates sorted parent records together with their expanded details', async
   await user.selectOptions(size,'all');
   expect(table.getByText('详情 12',{exact:true})).toBeVisible();
 });
+
+it('normalizes a date sort key only once per row, preserving empty dates and tie order', () => {
+  const data = Array.from({length:200}, (_, i) => ({id:i, date:i%5 ? '2026-12-'+(i%2?'03':'01') : null}));
+  const getDate = vi.fn((row: typeof data[number]) => row.date);
+  function Sorted() {
+    const model = useTableModel(data, [{key:'day',title:'日期',kind:'date',value:getDate}], {key:'day',direction:'desc'});
+    return <output>{model.rows.map(item=>item.id).join(',')}</output>;
+  }
+  const result=render(<Sorted/>);
+  expect(result.container.textContent).toBe(['2026-12-03','2026-12-01',null].flatMap(day=>data.filter(row=>row.date===day).map(row=>row.id)).join(','));
+  expect(getDate).toHaveBeenCalledTimes(data.length);
+});

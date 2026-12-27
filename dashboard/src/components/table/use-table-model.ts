@@ -31,7 +31,8 @@ export function useTableModel<T>(data: readonly T[], columns: readonly TableColu
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(defaultSort ?? null);
   const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
   const rows = useMemo(() => {
-    const filtered = data.filter((row) => columns.every((column) => {
+    const activeColumns = columns.filter(column => filters[column.key]);
+    const filtered = data.filter((row) => activeColumns.every((column) => {
       const filter = filters[column.key];
       if (!filter) return true;
       const value = column.value(row);
@@ -51,11 +52,13 @@ export function useTableModel<T>(data: readonly T[], columns: readonly TableColu
     }
     const column = columns.find((item) => item.key === sort?.key);
     if (!column || !sort) return visible;
-    return visible.map((row, index) => ({ row, index })).sort((a, b) => {
-      const rawLeft = column.value(a.row);
-      const rawRight = column.value(b.row);
-      const left = column.kind === 'date' ? tableTime(rawLeft) : rawLeft === '' ? null : rawLeft;
-      const right = column.kind === 'date' ? tableTime(rawRight) : rawRight === '' ? null : rawRight;
+    // Normalize expensive date and derived values once per row, not on every comparison.
+    return visible.map((row, index) => {
+      const raw = column.value(row);
+      const key = column.kind === 'date' ? tableTime(raw) : raw === '' ? null : raw;
+      return {row, index, key};
+    }).sort((a, b) => {
+      const left = a.key, right = b.key;
       if (left == null) return right == null ? a.index - b.index : 1;
       if (right == null) return -1;
       const comparison = column.compare ? column.compare(a.row,b.row) : typeof left === 'number' && typeof right === 'number' ? left - right

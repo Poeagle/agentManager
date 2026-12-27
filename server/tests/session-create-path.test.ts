@@ -176,6 +176,55 @@ describe('session creation project identity', () => {
     expect(idlePool.claim(scope)).toBeUndefined();
   });
 
+  it('queues independent preparation requests behind three starts and shrinks a replenished burst', async () => {
+    const {idlePool,closeIdlePool}=await import('../src/services/agents/codex/idle-pool.js');
+    const scope={projectId:'project-1',path:projectPath,userId:adminId,environment:'native'};
+    let running=0,peak=0,unblock!:()=>void;
+    const gate=new Promise<void>(resolve=>{unblock=resolve;});
+    const starts:string[]=[];
+    vi.spyOn(codexStream,'withCodexConnection').mockImplementation(async action=>{
+      const id=crypto.randomUUID();let effort:string|undefined;
+      return action(async(method,args:any)=>{
+        if(method==='thread/start'){
+          starts.push(id); effort=args?.config?.model_reasoning_effort;
+          peak=Math.max(peak,++running);
+          await gate;
+          running--;
+        }
+        if(method==='thread/queue/list')return {data:[]};
+        if(method==='thread/turns/list')throw new codexStream.CodexRpcError('thread '+id+' is not materialized yet');
+        return {thread:{id,cwd:projectPath,model:args?.model??'alpha',reasoningEffort:effort,status:{type:'idle'}}};
+      },{closed:new Promise(()=>{}),userAgent:null});
+    });
+    try{
+      const other={...scope,preference:{model:'alpha',effort:'medium'}};
+      const first=idlePool.warm(scope,6);
+      await vi.waitFor(()=>expect(starts).toHaveLength(3));
+      const second=idlePool.warm(other);
+      expect(idlePool.claim(other)).toBeUndefined();
+      unblock();
+      expect(await Promise.all([first,second])).toEqual([true,true]);
+      const leases=Array.from({length:6},()=>idlePool.claim(scope)!);
+      expect(new Set(leases.map(l=>l.sessionId)).size).toBe(6);
+      for(const lease of leases)lease.release();
+      await vi.waitFor(()=>expect(starts.length).toBeGreaterThanOrEqual(13));
+      expect(peak).toBe(3);
+      const now=Date.now();
+      vi.spyOn(Date,'now').mockReturnValue(now+31_000);
+      const remaining=idlePool.claim(scope)!;
+      expect(remaining).toBeDefined();
+      expect(idlePool.claim(scope)).toBeUndefined();
+      const before=starts.length;
+      const closed=closeIdlePool();
+      remaining.release();
+      await closed;
+      await new Promise(resolve=>setImmediate(resolve));
+      await new Promise(resolve=>setImmediate(resolve));
+      expect(starts).toHaveLength(before);
+      expect(idlePool.claim(scope)).toBeUndefined();
+    }finally{unblock();await closeIdlePool();}
+  });
+
   it('requires a ready standby, never launching inline on a miss or persisting a guessed identity',async()=>{
     const pool=getAgent('codex').launch.idlePool!;
     const warm=vi.spyOn(pool,'warm').mockResolvedValue(true);

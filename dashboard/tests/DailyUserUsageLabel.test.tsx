@@ -255,3 +255,18 @@ it('does not repeat background reconciliation on each totals update', async () =
     expect(details()).toHaveLength(2);
   } finally { view.unmount(); client.clear(); }
 });
+
+it('prepares the phone project ranking only when visible and shares it with the dialog', async () => {
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const panel=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="mobile"/></QueryClientProvider>);
+  try {
+    const button=screen.getByRole('button',{name:'查看我的今日项目排名'});
+    vi.spyOn(button,'getClientRects').mockReturnValue([new DOMRect(0,0,60,20)] as unknown as DOMRectList);
+    const projectReads=()=>vi.mocked(api.auth.dailyUsage).mock.calls.filter(args=>args[2]==='project');
+    await waitFor(()=>expect(projectReads()).toHaveLength(1));
+    expect(vi.mocked(api.auth.dailyUsage).mock.calls.some(args=>args[2]==='engine')).toBe(false);
+    await userEvent.click(button);
+    await screen.findByRole('dialog');
+    expect(projectReads()).toHaveLength(1);
+  } finally {panel.unmount();client.clear();}
+});

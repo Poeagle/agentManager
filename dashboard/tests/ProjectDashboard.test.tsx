@@ -248,3 +248,24 @@ describe('project table interactions', () => {
     expect(api.sessions.create).toHaveBeenCalledTimes(1);
   });
 });
+
+it('limits simultaneous Git reads and discards queued work after leaving the project directory', async () => {
+  const list=Array.from({length:20},(_,i)=>({...projects[0],id:'git-'+i,name:'Repo '+i,path:'/repo/'+i}));
+  vi.mocked(api.projects.list).mockResolvedValue({projects:list});
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  vi.mocked(api.git.status).mockImplementation(async()=>{
+    await gate;
+    return {branch:'main',ahead:0,behind:0,files:[],remoteUrl:null};
+  });
+  const page=render(<QueryClientProvider client={client}><ProjectDashboard projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} /></QueryClientProvider>);
+  try {
+    await screen.findByRole('button',{name:'打开项目 Repo 0'});
+    expect(api.git.status).toHaveBeenCalledTimes(4);
+  } finally {
+    page.unmount();
+    release();
+  }
+  await act(async()=>{await gate;});
+  expect(api.git.status).toHaveBeenCalledTimes(4);
+});
