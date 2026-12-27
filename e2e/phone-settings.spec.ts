@@ -152,6 +152,12 @@ for (const shell of [false, true]) {
           await content.getByRole('button',{name:'新增 Provider'}).tap();
           const editor = page.getByRole('dialog',{name:'新增 Provider'});
           await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
+          for(const id of ['opencode','deepseek']){
+            await editor.getByRole('combobox',{name:'Agent',exact:true}).selectOption(id);
+            await expect(editor.getByText(/与 Codex 共享/)).toBeVisible();
+            await expect(editor.getByLabel('API Key',{exact:true})).toBeVisible();
+            expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+          }
           await editor.getByRole('button',{name:'关闭新增 Provider'}).tap();
           const list = content.getByRole('list',{name:'Agent Provider'});
           await expect(list).toBeVisible({timeout:4000});

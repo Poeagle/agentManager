@@ -28,6 +28,10 @@ function providers(user: string) {
 
 // Read-only sharing never grants control over a source engine or subscription.
 export const sharedApi: ModelSource = {
+  sharedApi: (user) => ({
+    agent_id: 'codex',
+    provider_ids: providers(user).map(({ id }) => id.slice('provider:'.length)),
+  }),
   choices: providers,
   removed: (binding) => providerRemoved('codex', binding.slice(9)),
   route(binding) {

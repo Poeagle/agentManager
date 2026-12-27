@@ -145,6 +145,7 @@ export function stdioAdapter(
       canControl: () => false,
     },
     management: {
+      sharedApi: source.sharedApi,
       catalogProviders: () => [],
       inspect: async () => ({
         agent: descriptor,

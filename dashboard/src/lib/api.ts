@@ -839,7 +839,7 @@ export const api = {
     },
   },
   agentManagement: {
-    list: () => fetchJSON<{ agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>('/agent-management'),
+    list: () => fetchJSON<{ agents: Array<{ agent: AgentDescriptor; state: AgentManagementState; shared_api?: {agent_id:string;provider_ids:string[]} }> }>('/agent-management'),
     modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),
     provider: (agentId: string, providerId: string) =>

@@ -167,7 +167,7 @@ const entries = [
     ['POST /api/git/create-repo', 'git.create_repo', '在 GitHub 创建并关联仓库', 'Body: path, name?, owner?, private?, defaultBranch?'],
   ]),
   ...operations('Agent 模型与 Provider 管理', [
-    ['GET /api/agent-management', 'agent_config.list', '列出 Agent 运行时和服务管理能力'],
+    ['GET /api/agent-management', 'agent_config.list', '列出 Agent 运行时和服务管理能力，查询 OpenCode 和 DeepSeek Harness SDK 共享 Provider', 'Optional agents[].shared_api gives the managing agent_id and authorized provider_ids. Use the owner for API Key setup. Session launches use project.list launch_providers.'],
     ['GET /api/agent-management/model-catalog', 'agent_config.catalog', '读取平台模型价目、模型资料和每个模型的更新时间 updated_at'],
     ['GET /api/agent-management/:agentId', 'agent_config.read', '读取指定 Agent 的管理配置'],
     ['POST /api/agent-management/:agentId/detect-models', 'agent_config.detect_models', '从 Agent 服务探测可用模型', 'Body: refresh?, all?, providerId?, endpoint?, apiKey?'],

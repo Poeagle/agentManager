@@ -457,6 +457,8 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 项目的「打开」和「＋」提供 OpenCode（`opencode`）和 DeepSeek Harness SDK（`deepseek`）。两者复用已启用、有使用权限的 Codex API Provider，支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
 
+「Agent 配置 → 新增 Provider」从管理目录读取原生创建能力和可选的 `shared_api`。后者声明管理来源 `agent_id` 与当前用户已授权的 `provider_ids`。OpenCode、DeepSeek Harness SDK 共用 Codex 的 API Key 配置，列表只展示一条来源记录，并标出可使用它的引擎。探测、新增与编辑沿用来源的设置写权限和 Engine 启动流程。已有授权时可直接在项目选择，无需重复创建。DeepSeek Harness（网页）仍独立配置。
+
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
 每个原生绑定在数据库目录下的 `managed-sessions` 中使用独立的 HOME、工作状态和公开消息 SQLite 日志。原生标识只作为数据保存。程序使用受限环境变量和单独进程组，模型请求经临时回环服务转发。回环凭据只允许请求该次启动指定的模型，服务逐次检查来源授权，真实模型密钥留在平台。平台工具按当前会话提供 HTTP MCP 身份。进程隔离不提供操作系统级文件沙箱，部署时仍需限制服务账号可访问的目录。

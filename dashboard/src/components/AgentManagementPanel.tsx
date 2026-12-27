@@ -581,6 +581,11 @@ function liveProviderQuery(agentId: string, provider: AgentProviderState) {
   };
 }
 
+function refreshProviderCatalog(client: ReturnType<typeof useQueryClient>) {
+  void client.invalidateQueries({queryKey:['agent-management-list']});
+  void client.invalidateQueries({queryKey:['projects']});
+}
+
 function ProviderEditor({
   agentId,
   provider: initialProvider,
@@ -624,7 +629,7 @@ function ProviderEditor({
         setProvider(updated);
         setDisplayName(updated.name);
       }
-      void queryClient.invalidateQueries({queryKey:["agent-management-list"]});
+      refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({queryKey:["codex-environments"]});
       void queryClient.invalidateQueries({queryKey:["codex-environment-management"]});
       void queryClient.invalidateQueries({queryKey:["session-environments"]});
@@ -781,7 +786,7 @@ function ProviderEditor({
           void queryClient.invalidateQueries({queryKey:[key]});
         }
       }
-      queryClient.invalidateQueries({ queryKey: ["agent-management-list"] });
+      refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -836,9 +841,7 @@ function ProviderEditor({
         ["agent-provider", agentId, provider.id],
         result.provider,
       );
-      void queryClient.invalidateQueries({
-        queryKey: ["agent-management-list"],
-      });
+      refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -866,9 +869,7 @@ function ProviderEditor({
       queryClient.setQueryData(["agent-management", agentId], {
         state: result.state,
       });
-      void queryClient.invalidateQueries({
-        queryKey: ["agent-management-list"],
-      });
+      refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -1188,12 +1189,14 @@ function recognizedProtocol(protocol: 'responses' | 'chat_completions' | 'gemini
 
 function AddCodexProvider({
   agentId,
+  shared,
   readOnly,
   onClose,
   onEditingChange,
   onBusyChange,
 }: {
   agentId: string;
+  shared: boolean;
   readOnly: boolean;
   onClose: () => void;
   onEditingChange: (dirty: boolean) => void;
@@ -1239,6 +1242,10 @@ function AddCodexProvider({
     },
     onSuccess: (result) => {
       if(result.version!==probeVersion.current)return;
+      if(shared && result.protocol==='gemini'){
+        setModels([]);setProtocol(result.protocol);setSelectedModels([]);setDefaultModel('');
+        return;
+      }
       setModels(result.models);
       setProtocol(result.protocol);
       setSelectedModels(result.models.map((item) => item.model));
@@ -1268,7 +1275,7 @@ function AddCodexProvider({
       queryClient.setQueryData(["agent-management", agentId], {
         state: result.state,
       });
-      queryClient.invalidateQueries({ queryKey: ["agent-management-list"] });
+      refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -1300,7 +1307,9 @@ function AddCodexProvider({
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
             onChange={supportsImages=>setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model))}/>}
         />
-        {protocol&&<p role="status">已识别为 {recognizedProtocol(protocol)}。</p>}
+        {shared && protocol==='gemini'
+          ? <p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>
+          : protocol&&<p role="status">已识别为 {recognizedProtocol(protocol)}。</p>}
         {detect.isError&&probeRequestVersion.current===probeVersion.current&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={detect.error}/>}
       </section>
       <OperationStatus
@@ -1340,6 +1349,7 @@ interface ProviderRow {
   balanceId?: string;
   provider?: AgentProviderState;
   environment?: CodexEnvironment;
+  sharedWith?: string[];
   harnessProvider?: HarnessProvider;
 }
 
@@ -1454,6 +1464,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
     : !readOnly && row.balanceId ? <BalanceSummary id={row.balanceId} phone={phone}/> : null;
   const action = readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑';
   const name = provider?.name ?? row.name;
+  const agentLabels = [agent.label,...(row.sharedWith??[])].join(' · ');
   const label = action+' '+name+(row.state ? ' · '+agent.label : '');
   const state = <span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
     <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`}/>{status}
@@ -1466,7 +1477,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
     <div className="phone-provider-row">
       <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" onClick={onOpen}>
         <strong>{name}</strong>
-        <span>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</span>
+        <span>{agentLabels} · {row.auth}{rate != null && ` · ${rate}×`}</span>
         {balance && <span className="phone-provider-balance">{balance}</span>}
         {state}
         <ChevronRight size={18} aria-hidden/>
@@ -1479,7 +1490,8 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
   return <Fragment><tr>
     <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/>}</td>
     <td><strong title={name}>{name}</strong></td>
-    <td><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
+    <td title={agentLabels}><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span>
+      {!!row.sharedWith?.length && <small className="provider-shared-with">{row.sharedWith.join(' · ')}</small>}</td>
     <td>{row.auth}</td>
     <td title={row.connection}>{row.connection || '—'}</td>
     <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
@@ -1544,6 +1556,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
           : liveProvider.authentication.mode==='account' ? 'account' : null);
       return {
         key:`${state.agent.id}:${provider.id}`, state, provider:liveProvider, environment, name:liveProvider.name,
+        sharedWith:agents.filter(({shared_api})=>shared_api?.agent_id===state.agent.id && shared_api.provider_ids.includes(provider.id)).map(({agent})=>agent.label),
         connection:valueText(liveProvider.fields.find(field=>field.key==='baseUrl')?.value),
         auth:mode==='grok'?'Grok 订阅':mode==='gemini'?'Gemini 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
         authMode:mode,
@@ -1580,7 +1593,15 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
       auth: provider.baseUrl ? 'API' : 'Harness', harnessProvider: provider });
   }
   const table = useTableModel(rows, providerColumns);
-  const creatable = allStates.filter(state=>state.providerManagement?.create);
+  const owners = allStates.filter(state=>state.providerManagement?.create);
+  const sharedOptions = agents.flatMap(({agent,shared_api})=>{
+    if(!shared_api)return [];
+    const owner=owners.find(state=>state.agent.id===shared_api.agent_id);
+    if(!owner)return [];
+    return [{agent,owner,names:owner.providers.filter(p=>shared_api.provider_ids.includes(p.id)).map(p=>p.name)}];
+  });
+  const shared = sharedOptions.find(option=>option.agent.id===activeAgent);
+  const creatable = [...owners,...sharedOptions];
   const confirmDiscard = () => !dirty && !fileDirty || window.confirm('有未保存的修改，确定丢弃吗？');
   const finish = () => {
     setDialog(null);
@@ -1596,6 +1617,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
     return ()=>window.removeEventListener('beforeunload',protect);
   },[dirty,fileDirty]);
   const refresh = () => {
+    void client.invalidateQueries({queryKey:['projects']});
     void catalog.refetch();
     if (harnessUrl) void harness.query.refetch();
     if (!readOnly && agents.some(item=>item.agent.id==='codex')) void accounts.refetch();
@@ -1678,7 +1700,12 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
         <div className="agent-provider-dialog-options">
           <label className="agent-management-field"><span>Agent</span><select value={dialog.agentId} disabled={busy} onChange={event=>{
             if (confirmDiscard()) { setDirty(false); setDialog({type:'add',agentId:event.target.value,kind:'api'}); }
-          }}>{creatable.map(state=><option key={state.agent.id} value={state.agent.id}>{state.agent.label}</option>)}<option value={harnessAgent.id}>{harnessAgent.label}</option></select></label>
+          }}>{creatable.map(state=><option key={state.agent.id} value={state.agent.id}>{state.agent.label}</option>)}<option value={harnessAgent.id}>{harnessAgent.label}（网页）</option></select></label>
+          {shared && <div className="agent-management-field provider-sharing">
+            <span>API Key · 与 {shared.owner.agent.label} 共享</span>
+            {shared.names.length>0 && <span className="shared-provider-names">已可用 · {shared.names.join('、')}</span>}
+            <span>在项目中新建 agent 时选择 Provider。新增会同时启动 {shared.owner.agent.label} Engine。</span>
+          </div>}
           {dialog.agentId==='codex' && <label className="agent-management-field"><span>接入类型</span><select aria-label="Provider 接入类型" value={dialog.kind} disabled={busy} onChange={event=>{
             if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'|'gemini'}); }
           }}><option value="api">API Key</option><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option><option value="gemini">Gemini 订阅</option></select></label>}
@@ -1697,7 +1724,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
           : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
           : dialog.kind==='gemini' ? <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
-          : <AddCodexProvider key={dialog.agentId} agentId={dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
+          : <AddCodexProvider key={dialog.agentId} shared={!!shared} agentId={shared?.owner.agent.id??dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
       </> : editRow && (editRow.state ? <>
         {editRow.state.agent.id==='claude' && editProvider ?
           <ClaudeProviderEditor key={editRow.key} provider={editProvider} readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
