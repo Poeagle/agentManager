@@ -1,10 +1,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, rmdirSync, unlinkSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, findUserById, type User } from '../src/auth.js';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
-import { projectRoutes } from '../src/routes/projects.js';
+import { initProjects, projectRoutes } from '../src/routes/projects.js';
 import { userRoutes } from '../src/routes/users.js';
 import { createTestDatabase } from './helpers/database.js';
 import { config } from '../src/config.js';
@@ -181,4 +181,36 @@ it('persists all concurrently confirmed projects in one complete config snapshot
   expect(responses.map(r=>r.statusCode)).toEqual(names.map(()=>200));
   const {projects} = JSON.parse(readFileSync(join(dirname(config.dbPath), 'projects.json'), 'utf8'));
   expect(projects.map((p:{name:string})=>p.name).sort()).toEqual(names.sort());
+});
+
+it('reports committed project changes and retries the latest snapshot without repeating registration', async () => {
+  const file = join(dirname(config.dbPath), 'projects.json');
+  mkdirSync(file);
+  const first = await createProject(adminCookie);
+  expect(first.statusCode).toBe(200);
+  expect(first.json()).toMatchObject({ok:true, snapshot_warning:expect.any(String)});
+  expect((await createProject(adminCookie)).statusCode).toBe(409);
+  const update = await app.inject({method:'PATCH', url:'/api/projects/'+first.json().project.id,
+    headers:{cookie:adminCookie}, payload:{name:'Renamed'}});
+  expect(update.json()).toMatchObject({ok:true, snapshot_warning:expect.any(String)});
+  rmdirSync(file);
+  await vi.waitFor(() => {
+    expect(JSON.parse(readFileSync(file,'utf8')).projects).toEqual([expect.objectContaining({name:'Renamed'})]);
+  }, {timeout:3000});
+});
+
+it('does not reimport a stale snapshot after the last project was deleted', async () => {
+  const file = join(dirname(config.dbPath), 'projects.json');
+  const created = await createProject(adminCookie);
+  const stale = readFileSync(file);
+  unlinkSync(file);
+  mkdirSync(file);
+  const deleted = await app.inject({method:'DELETE', url:'/api/projects/'+created.json().project.id, headers:{cookie:adminCookie}});
+  expect(deleted.json()).toMatchObject({ok:true, snapshot_warning:expect.any(String)});
+  await app.close();
+  rmdirSync(file);
+  writeFileSync(file, stale);
+  await initProjects();
+  expect(getDb().prepare('SELECT id FROM projects').all()).toEqual([]);
+  expect(JSON.parse(readFileSync(file,'utf8')).projects).toEqual([]);
 });

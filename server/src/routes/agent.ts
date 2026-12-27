@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.1.3',
+    version:'7.1.4',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -199,6 +199,7 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'POST',
         path: '/api/projects', resource: 'project', operations: ['create'],
+        response: { ok: 'boolean', project: 'Project', snapshot_warning: 'Optional string. The database change is committed. Backup will retry automatically. Do not resubmit.' },
         keywords: ['添加项目', '注册项目', '创建项目'],
         description: 'Register an existing project directory. Requires the projects_create write role grant. Use project knowledge to save reusable project guidance.',
         request: {
@@ -206,12 +207,13 @@ export function getAgentApiContract() {
           path: { type: 'string', required: true, description: 'Existing directory path.' },
           description: { type: 'string', required: false },
         },
-        errors: { 400: 'Invalid name/path or a retired project prompt field', 403: 'Administrator only', 409: 'Path is already registered' },
+        errors: { 400: 'Invalid name/path or a retired project prompt field', 403: 'Project creation permission required', 409: 'Path is already registered' },
       },
       {
         category: 'Projects',
         method: 'PATCH',
         path: '/api/projects/:id', resource: 'project', operations: ['update'],
+        response: { ok: 'boolean', project: 'Project', snapshot_warning: 'Optional string. The database change is committed. Backup will retry automatically. Do not resubmit.' },
         description: 'Update name, description or color. Requires project write level. Use project knowledge to save reusable project guidance.',
         errors: { 400: 'No changes or a retired project prompt field', 404: 'Project not found or not writable' },
       },
@@ -219,6 +221,7 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'DELETE',
         path: '/api/projects/:id', resource: 'project', operations: ['delete'],
+        response: { ok: 'boolean', snapshot_warning: 'Optional string. The database change is committed. Backup will retry automatically. Do not resubmit.' },
         description: 'Stop its active sessions and remove the project registration. Requires project delete level; session history is retained.',
       },
       { category:'Projects',method:'GET',path:'/api/projects/:id/access', resource: 'project', operations: ['access'],description:'List project user grants and available Agent clients. Project owner, administrator or project_access reader only.' },
@@ -1575,7 +1578,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     updatingControls.add(id);
     try {
       if(!stillCurrent())return reply.code(409).send({error:'agent 已切换对话、账号或运行状态，请重新读取'});
-      if(req.body===null){saveModelPreference(userId,id,null);notify();return {ok:true,pending:null};}
+      if(req.body===null){
+        saveModelPreference(userId,id,null);
+        void adapter.lifecycle.warmFresh?.(context,'settings').catch(()=>{});
+        notify();
+        return {ok:true,pending:null};
+      }
       const data=await adapter.controls.read(context);
       const merged=patch?mergeExecutionSettings(data,capabilities,patch.execution,readModelPreference(userId,id)):req.body;
       const value=await adapter.controls.validate(context,merged);
@@ -1586,7 +1594,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const settingAction=beginSessionAction(context,value.service_tier!==undefined&&value.model===data.model?'speed':'model',{
         dimensions:{model:value.model,speed:value.service_tier??null,environment:session.agent_environment_id??null,account:null},
       });
-      if(!data.loaded){saveModelPreference(userId,id,value);notify();return {ok:true,pending:value,pending_status:'saved'};}
+      if(!data.loaded){
+        saveModelPreference(userId,id,value);
+        void adapter.lifecycle.warmFresh?.(context,'settings').catch(()=>{});
+        notify();
+        return {ok:true,pending:value,pending_status:'saved'};
+      }
       try {
         const applied=await adapter.controls.apply(context,value,patch?{nextTurn:true}:undefined);
         if(!stillCurrent())throw Error('设置提交后目标会话已变化，请重新读取');

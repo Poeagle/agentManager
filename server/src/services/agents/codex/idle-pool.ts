@@ -122,7 +122,14 @@ function fill(scope:IdleLaunchScope,index=0,burst=false):Promise<boolean>{
     return existing.ready;
   }
   existing?.close();
-  if(slots.size>=maxSlots)return Promise.resolve(false);
+  if(slots.size>=maxSlots){
+    // Speculation may use spare capacity, but must yield it to an explicit
+    // reservation. Claimed slots have already left the map.
+    if(burst)return Promise.resolve(false);
+    const spare=[...slots.values()].find(candidate=>candidate.burst);
+    if(!spare)return Promise.resolve(false);
+    spare.close();
+  }
   let ready!:(value:boolean)=>void,release!:()=>void;
   const done=new Promise<void>(resolve=>{release=resolve;});
   const slot:Slot={ready:new Promise(resolve=>{ready=resolve;}),burst,expires:Date.now()+(burst?burstLifetime:lifetime),close:()=>{

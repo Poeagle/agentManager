@@ -793,6 +793,13 @@ export function newSessionConversation(
         recordNew('completed',{related_native_id:fresh},afterCommit);
         const eventStored=performance.now();
         recordSessionBinding(current,fresh!,context.nativeId,afterCommit);
+        if (move) {
+          finishProjectMove(sessionId,move,afterCommit);
+          afterCommit.push(
+            () => sessionAccessChanged(sessionId),
+            () => broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:move.target}),
+          );
+        }
         return {finished,eventStored};
       })();
       const committed=performance.now();
@@ -819,12 +826,6 @@ export function newSessionConversation(
       }
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
       if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
-      if (move) {
-        checkProjectMove(current,move,true);
-        finishProjectMove(sessionId,move);
-        sessionAccessChanged(sessionId);
-        broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:move.target});
-      }
       if(checkHandoffAccess){
         accountHandoff={native_id:fresh,environment_id:targetEnvironmentId!};
         broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:session.project_id??undefined});

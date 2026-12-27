@@ -51,7 +51,7 @@ export function isSessionTabHidden(sessionId: string, userId: string, projectId:
 }
 
 /** Remove saved browser tabs after the runtime has stopped; keep conversation data. */
-export function removeSessionTabs(sessionId:string,scope?:{userId:string;projectId:string}):void {
+export function removeSessionTabs(sessionId:string,scope?:{userId:string;projectId:string},afterCommit?:Array<()=>void>):void {
  const db=getDb();
  const rows=(scope
   ?db.prepare("SELECT ? AS user_id, ? AS key, coalesce((SELECT value FROM user_ui_state WHERE user_id=? AND key=?), '{}') AS value")
@@ -76,7 +76,8 @@ export function removeSessionTabs(sessionId:string,scope?:{userId:string;project
   state.hiddenSessionIds = [...new Set([...hidden, sessionId])];
   db.prepare("INSERT INTO user_ui_state(user_id,key,value,updated_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
    .run(row.user_id, row.key, JSON.stringify(state));
-  broadcastEphemeral({session_id:sessionId,project_id:projectId,type:'user.tab_state',data:{targetUserId:row.user_id,projectId,sessionId,action:'delete'}});
+  const publish=()=>broadcastEphemeral({session_id:sessionId,project_id:projectId,type:'user.tab_state',data:{targetUserId:row.user_id,projectId,sessionId,action:'delete'}});
+  if(afterCommit)afterCommit.push(publish);else publish();
  }
 }
 

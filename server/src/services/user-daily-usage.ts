@@ -1,5 +1,5 @@
 import {tokenColumns} from '../db/statistics-storage.js';
-import {statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
+import {statisticsSchema,statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
 import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './agents/codex/usage-sources.js';
 import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
@@ -555,6 +555,35 @@ export function dailyUsageOwner(db: Database.Database, source: string) {
     SELECT binding_owner AS owner FROM bindings WHERE (receipt_source=@source OR source=@source) AND binding_owner IS NOT NULL LIMIT 1`));
   const row=read.get({source}) as {owner:string|null}|undefined;
   return row?.owner??null;
+}
+
+// Match only this scan's changed receipts. Reuse the reporting rules for
+// mixed-user turns. A binding alone cannot identify a shared tab's sender.
+function recipientQueries(db:Database.Database,schema:string) {
+  const mixed=db.prepare(`SELECT 1 FROM ${schema}.statistics_input_attempts
+    WHERE source=? AND actor IS NOT NULL AND actor IS NOT ? AND state<>'failed' LIMIT 1`);
+  let matched:Database.Statement|undefined;
+  return (source:string, owner:string|null, requests:string[])=>{
+    const fallback=owner?[owner]:[];
+    if(!mixed.get(source,owner))return fallback;
+    matched??=db.prepare(`WITH today(source) AS (SELECT @source), ${inputEvidence(db)}
+      SELECT DISTINCT CASE WHEN r.at_ms>=t.since THEN coalesce(p.actor,@owner) ELSE @owner END AS recipient
+      FROM json_each(@requests) ids
+      CROSS JOIN ${schema}.statistics_receipts r ON r.source=@source AND r.request_id=ids.value
+      LEFT JOIN tracked t ON t.source=r.source
+      LEFT JOIN proven p ON p.source=r.source AND p.message=r.input_id`);
+    const rows=matched.all({source,owner,requests:JSON.stringify(requests)}) as {recipient:string|null}[];
+    return rows.flatMap(row=>row.recipient?[row.recipient]:[]);
+  };
+}
+const recipientCache=new WeakMap<Database.Database,Map<string,ReturnType<typeof recipientQueries>>>();
+export function dailyUsageRecipients(db:Database.Database,source:string,requests:string[]) {
+  let cache=recipientCache.get(db);
+  if(!cache)recipientCache.set(db,cache=new Map());
+  const schema=statisticsSchema(db,source);
+  let read=cache.get(schema);
+  if(!read)cache.set(schema,read=recipientQueries(db,schema));
+  return read(source,dailyUsageOwner(db,source),requests);
 }
 
 export function notifyDailyUserUsage(db: Database.Database, source: string, owner=dailyUsageOwner(db,source)) {

@@ -10,6 +10,16 @@ JSON
 
 通用请求格式见[平台 API](api.md)。长连接见 [WebSocket](socket.md)。
 
+## 项目指令文件
+
+`GET /api/files/read` 在授权的项目内读取不存在的文件返回 404，403 表示拒绝访问。使用 HTTP 传输入口 `file.write` 时，`expectedContent` 传读取时的原文可检查冲突，省略时只更新已有文件。显式传 `null` 仅支持在指定项目根目录独占创建 `CLAUDE.md`、`AGENTS.md` 或 `.claude/settings.json`，需项目写权限、`project_id` 和已存在的父目录。409 时保留草稿并重新读取核对。
+
+```sh
+python3 scripts/platform_api.py call-transport --output ./project-file-result.json <<'JSON'
+{"endpoint_id":"PUT /api/files/write","query":{"project_id":"项目 ID"},"body":{"path":"/workspace/demo/AGENTS.md","content":"项目指令","expectedContent":null}}
+JSON
+```
+
 ## 交付文件
 
 将文件写入当前 agent 的 `artifact_directory`，用实际绝对路径生成 Markdown 链接，例如 `[下载清单](/workspace/agent/artifacts/report.xlsx)`。交付前用 `platform_api.call` 核对文件类型，将示例路径和项目 ID 换成实际值。

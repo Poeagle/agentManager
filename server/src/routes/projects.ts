@@ -162,9 +162,9 @@ export async function initProjects(): Promise<void> {
   const db = getDb();
   const count = (db.prepare('SELECT COUNT(*) as n FROM projects').get() as { n: number }).n;
 
-  if (count > 0) {
-    // DB has projects — make sure config file is up to date
-    await exportToConfig();
+  // An empty database after an intentional deletion must not restore stale registrations.
+  if (count > 0 || db.prepare("SELECT 1 FROM settings WHERE key='projects_empty_after_delete'").get()) {
+    await exportToConfig().catch(() => console.warn('Project snapshot unavailable, using database records'));
     return;
   }
 
@@ -216,6 +216,40 @@ export async function initProjects(): Promise<void> {
 }
 
 export const projectRoutes: FastifyPluginAsync = async (app) => {
+  let retry: NodeJS.Timeout | undefined;
+  let pending: Promise<unknown> | undefined;
+  let closed = false;
+  app.addHook('onClose', async () => {
+    closed = true;
+    clearTimeout(retry);
+    await pending;
+  });
+
+  // Retry only the derived file, always from the latest committed rows.
+  async function saveSnapshot(attempt = 0): Promise<{snapshot_warning?: string}> {
+    const db = getDb();
+    const path = projectsFile();
+    try {
+      await exportToConfig();
+      clearTimeout(retry);
+      retry = undefined;
+      return {};
+    } catch {
+      const delay = [250, 1000, 5000][attempt];
+      if (!closed && !retry && delay) {
+        retry = setTimeout(() => {
+          retry = undefined;
+          if (!closed && db.open && path === projectsFile() && db === getDb()) {
+            pending = saveSnapshot(attempt + 1);
+          }
+        }, delay);
+        retry.unref();
+      }
+      app.log.warn({attempt}, 'Project snapshot export failed');
+      return {snapshot_warning:'项目变更已保存，配置备份暂未更新。系统会自动重试备份，无需重复提交。'};
+    }
+  }
+
   // List projects
   app.get('/projects', async (req,reply) => {
     const db = getDb();
@@ -279,6 +313,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (existing) return reply.status(409).send({ error: 'Project with this path already exists' });
 
     db.transaction(() => {
+      db.prepare("DELETE FROM settings WHERE key='projects_empty_after_delete'").run();
       db.prepare('INSERT INTO projects (id, name, path, description, color, owner_id) VALUES (?, ?, ?, ?, ?, ?)')
         .run(id, name.trim(), canonicalPath, description || null, color || '', req.user!.id);
 
@@ -296,9 +331,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     await stopAllMemberSessions();
 
     const project = db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(id);
-    await exportToConfig();
-
-    return { ok: true, project };
+    return { ok: true, project, ...await saveSnapshot() };
   });
 
   // Update project
@@ -329,9 +362,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (result.changes === 0) return reply.status(404).send({ error: 'Project not found' });
 
     const project = db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(req.params.id);
-    await exportToConfig();
-
-    return { ok: true, project };
+    return { ok: true, project, ...await saveSnapshot() };
   });
 
   // Delete project
@@ -358,12 +389,15 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       db.prepare('UPDATE sessions SET project_id = NULL WHERE project_id = ?').run(projectId);
       db.prepare('UPDATE tasks SET project_id = NULL WHERE project_id = ?').run(projectId);
       db.prepare('UPDATE events SET project_id = NULL WHERE project_id = ?').run(projectId);
-      return db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+      const removed = db.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+      if (removed.changes && !db.prepare('SELECT 1 FROM projects LIMIT 1').get()) {
+        db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('projects_empty_after_delete','1')").run();
+      }
+      return removed;
     })(req.params.id);
     if (result.changes === 0) return reply.status(404).send({ error: 'Project not found' });
 
-    await exportToConfig();
-    return { ok: true };
+    return { ok: true, ...await saveSnapshot() };
   });
 
   // Read project-level tool access grants

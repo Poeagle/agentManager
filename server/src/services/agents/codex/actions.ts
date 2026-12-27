@@ -91,8 +91,8 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
   });
 }
 
-export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true,burst=false) {
-  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create,stillCurrent),burst);
+export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true,burst=false,preference?:ModelPreference) {
+  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,preference,undefined,tools,create,stillCurrent),burst);
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
@@ -120,7 +120,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     };
     // Source-specific roots and prewarmed threads cannot cross project boundaries.
     const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params,timings);
-    if(!warm&&!environmentEngine&&projectMoveBrief===undefined&&!preference&&hasDedicatedStandbySource(threadId))
+    if(!warm&&!environmentEngine&&projectMoveBrief===undefined&&hasDedicatedStandbySource(threadId))
       throw new StandbyUnavailable();
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){

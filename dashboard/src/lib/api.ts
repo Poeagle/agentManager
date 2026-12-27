@@ -599,17 +599,17 @@ export const api = {
   projects: {
     list: async () => {const data=await fetchJSON<{projects:Project[];agents?:AgentDescriptor[]}>('/projects');return {...data,projects:data.projects.map(project=>({...project,agent_catalog:data.agents}))};},
     create: (data: { name: string; path: string; description?: string; color?: string }) =>
-      fetchJSON<{ ok: boolean; project: Project }>('/projects', {
+      fetchJSON<{ ok: boolean; project: Project; snapshot_warning?: string }>('/projects', {
         method: 'POST',
         body: JSON.stringify(data),
       }),
     update: (id: string, data: { name?: string; description?: string; color?: string }) =>
-      fetchJSON<{ ok: boolean; project: Project }>(`/projects/${id}`, {
+      fetchJSON<{ ok: boolean; project: Project; snapshot_warning?: string }>(`/projects/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(data),
       }),
     delete: (id: string) =>
-      fetchJSON<{ ok: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
+      fetchJSON<{ ok: boolean; snapshot_warning?: string }>(`/projects/${id}`, { method: 'DELETE' }),
     browse: (path?: string) =>
       fetchJSON<BrowseResult>(`/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
     access: (id: string, signal?: AbortSignal) =>
@@ -690,7 +690,7 @@ export const api = {
       }
       return res;
     },
-    write: (path: string, content: string, expectedContent?: string, projectId?: string) =>
+    write: (path: string, content: string, expectedContent?: string | null, projectId?: string) =>
       fetchJSON<{ ok: boolean; size: number }>(fileEndpoint('/files/write', projectId), {
         method: 'PUT',
         body: JSON.stringify({ path, content, expectedContent }),
