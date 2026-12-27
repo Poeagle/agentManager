@@ -247,9 +247,12 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.getByRole('button',{name:'按小时'}).click();
  await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 17:00 · 1.5 点');
  await slider.press('ArrowLeft');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 16:00 · 无记录');
+ await slider.press('ArrowLeft');
+ await slider.press('ArrowLeft');
  await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 14:00 · 1.5 点');
- await expect(slider).toHaveAttribute('aria-valuemax','28');
- await slider.press('Shift+ArrowRight');
+ await expect(slider).toHaveAttribute('aria-valuemax','72');
+ await slider.press('Shift+End');
  await expect(page.getByRole('button',{name:/分摊额度/})).toContainText('3 点小时均值 1.5 点');
  await expect(page.getByText('已选 2026-11-30 14:00 至 2026-11-30 17:00')).toBeVisible();
  await slider.press('Escape');
@@ -257,7 +260,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await expect(dialog).toBeVisible();
  await slider.press('Enter');
  await expect(clear).toBeVisible();
- await expect(page.getByRole('button',{name:'上一段时间'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'上一段时间'})).toBeEnabled();
  await page.getByRole('button',{name:'近 30 天'}).click();
  await expect(slider).toHaveAttribute('aria-valuemax','72');
  await expect(clear).toHaveCount(0);
@@ -562,4 +565,37 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  await expect(page.getByRole('region',{name:'模型占比'})).toContainText('100.0%');
  expect(hourlyRequests).toHaveLength(2);
  expect(hourlyRequests[1]).toContain('view=rankings');
+});
+
+test('hourly amounts remain visible with gaps and a partial history',async({page},info)=>{
+ const rows=Array.from({length:76},(_,i)=>{
+  const hour=new Date(Date.UTC(2026,10,1,i)).toISOString();
+  return {date:hour.slice(0,10),hour,cwd:'/fixture',tokens:{total_tokens:i*2000},estimated_usd:i===75?54.44:Math.round(10+65*(1+Math.sin(i/3))),
+   usd_coverage:{covered:1,total:i===75?2:1},
+   ...(i===74?{usd_references:[{model:'gpt-5.3-codex',reason:'spark',requests:1,amount:2}]}:{})};
+ }).filter((_,i)=>i%10!==3&&i!==73);
+ await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')
+  ?{usage:{initialized:true,partial:true,timezone:'UTC',quota_range:{gaps:142},rows}}
+  :{account:{plan:'pro'},resets:null}}));
+ await page.setViewportSize({width:1490,height:850});
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await page.getByRole('button',{name:'用量分析'}).click();
+ await page.getByRole('button',{name:'按小时'}).click();
+ const slider=page.getByRole('slider');
+ await expect(slider).toHaveAttribute('aria-valuemax','72');
+ await expect(slider).toHaveAttribute('aria-valuetext',/54.44 · 仅已计价部分/);
+ const trend=page.getByRole('region',{name:'消耗趋势'});
+ for(const width of [1490,390]){
+  await page.setViewportSize({width,height:850});
+  await expect(slider.getByText('$54.44',{exact:true})).toBeVisible();
+  expect(await trend.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+  await trend.screenshot({path:info.outputPath('usage-'+width+'.png')});
+ }
+ await slider.press('ArrowLeft');
+ await expect(slider).toHaveAttribute('aria-valuetext',/含参考估价/);
+ await slider.press('ArrowLeft');
+ await expect(slider).toHaveAttribute('aria-valuetext',/无记录/);
+ await page.getByRole('button',{name:'上一段时间'}).click();
+ await expect(slider).toHaveAttribute('aria-valuemax','4');
 });

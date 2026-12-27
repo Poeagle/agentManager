@@ -1,6 +1,22 @@
 type Breakdown={input:number;cache:number;output:number;reasoning:number|null};
 export type ApiCost={amount:number|null;coverage:{covered:number;total:number};breakdown?:Breakdown};
-export type Metrics={tokens:Record<string,number|null>;estimated_credits?:number|null;estimated_usd?:number|null;usd_coverage?:{covered:number;total:number}|null;usd_breakdown?:Breakdown;actual_quota?:number|null;usd_per_quota_point?:number;credit_coverage?:{covered:number;total:number}|null;cost_breakdown?:Breakdown;api_cost?:ApiCost};
+export type UsdReference={reason:'missing_model'|'spark';model:string;requests:number;amount:number};
+export type ReferencedCost={usd_references?:UsdReference[]};
+export function mergeReferences(target:ReferencedCost,source:ReferencedCost){
+ if(!source.usd_references?.length)return;
+ const refs=target.usd_references??=[];
+ for(const item of source.usd_references){
+  const match=refs.find(r=>r.reason===item.reason&&r.model===item.model);
+  if(match){match.amount+=item.amount;match.requests+=item.requests;}
+  else refs.push({...item});
+ }
+}
+export function referenceSummary(rows:ReferencedCost[]){
+ const result:ReferencedCost={};
+ for(const row of rows)mergeReferences(result,row);
+ return result;
+}
+export type Metrics=ReferencedCost&{tokens:Record<string,number|null>;estimated_credits?:number|null;estimated_usd?:number|null;usd_coverage?:{covered:number;total:number}|null;usd_breakdown?:Breakdown;actual_quota?:number|null;usd_per_quota_point?:number;credit_coverage?:{covered:number;total:number}|null;cost_breakdown?:Breakdown;api_cost?:ApiCost};
 function aggregateBreakdown<T>(priced:T[],read:(value:T)=>Breakdown|undefined):Breakdown|undefined{
  if(!priced.length)return undefined;
  const sum:Breakdown={input:0,cache:0,output:0,reasoning:0};
@@ -31,10 +47,10 @@ export function aggregateMetrics(rows:Metrics[]):Metrics{
   return cost;
  },undefined);
  if(api_cost)api_cost.breakdown=aggregateBreakdown(rows.filter(r=>r.api_cost?.amount!=null),r=>r.api_cost?.breakdown);
- return {tokens,actual_quota:rows.some(r=>r.actual_quota!=null)?rows.reduce((n,r)=>n+(r.actual_quota??0),0):null,...commonRate?{usd_per_quota_point:rate}:{},estimated_credits:known.length?known.reduce((n,r)=>n+r.estimated_credits!,0):null,credit_coverage:{covered:rows.reduce((n,r)=>n+(r.credit_coverage?.covered??(r.estimated_credits!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.credit_coverage?.total??1),0)},estimated_usd:usdRows.length?usdRows.reduce((n,r)=>n+r.estimated_usd!,0):null,usd_coverage:{covered:rows.reduce((n,r)=>n+(r.usd_coverage?.covered??(r.estimated_usd!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.usd_coverage?.total??1),0)},...usd_breakdown?{usd_breakdown}:{},...cost_breakdown?{cost_breakdown}:{},...api_cost?{api_cost}:{}};
+ return {...referenceSummary(usdRows),tokens,actual_quota:rows.some(r=>r.actual_quota!=null)?rows.reduce((n,r)=>n+(r.actual_quota??0),0):null,...commonRate?{usd_per_quota_point:rate}:{},estimated_credits:known.length?known.reduce((n,r)=>n+r.estimated_credits!,0):null,credit_coverage:{covered:rows.reduce((n,r)=>n+(r.credit_coverage?.covered??(r.estimated_credits!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.credit_coverage?.total??1),0)},estimated_usd:usdRows.length?usdRows.reduce((n,r)=>n+r.estimated_usd!,0):null,usd_coverage:{covered:rows.reduce((n,r)=>n+(r.usd_coverage?.covered??(r.estimated_usd!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.usd_coverage?.total??1),0)},...usd_breakdown?{usd_breakdown}:{},...cost_breakdown?{cost_breakdown}:{},...api_cost?{api_cost}:{}};
 }
 
-export type UsageRank = {
+export type UsageRank = ReferencedCost & {
  kind:'project'|'model'; key:string; label:string; path?:string;
  tokens:number|null; quota:number|null; amount:number|null; api_amount:number|null;
 };

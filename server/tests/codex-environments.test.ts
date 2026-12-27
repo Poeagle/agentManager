@@ -325,7 +325,7 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  it('protects usage caches and reset details using the same account visibility boundary',async()=>{
   const e=await create();
-  for(const endpoint of ['insights','reset-credits','balance']){
+  for(const endpoint of ['insights','insights?granularity=hour&view=periods','reset-credits','balance']){
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
    expect((await app.inject({url:`/api/codex/environments/${encodeURIComponent(e.id)}/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);
    expect((await app.inject({url:`/api/codex/environments/native/${endpoint}`,headers:{cookie:cookies.other}})).statusCode).toBe(404);

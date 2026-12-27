@@ -1,4 +1,4 @@
-import type {Metrics,UsageRank} from '../../../shared/account-metrics.js';
+import {mergeReferences,type Metrics,type UsageRank} from '../../../shared/account-metrics.js';
 
 export const reportSnapshotRowLimit = 250_000;
 export const usageReportPageSize = 100;
@@ -30,6 +30,7 @@ export function accumulateRanks(groups:Map<string,UsageRank>,row:ProjectUsage&{p
       };
       add('tokens',leaf.tokens.total_tokens);
       add('amount',leaf.estimated_usd);
+      mergeReferences(group,leaf);
       add('api_amount',leaf.api_cost?.amount);
       add('quota',leaf.actual_quota);
     }
