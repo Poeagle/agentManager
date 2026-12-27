@@ -1278,6 +1278,20 @@ test.describe('mobile workspace', () => {
     await page.setViewportSize({width:320,height:844});
     await accountRanking.getByRole('button',{name:'今日'}).tap();
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（4）');
+    const periods=accountRanking.getByRole('group',{name:'统计范围'});
+    const motion=()=>periods.evaluate(el=>({
+      slider:getComputedStyle(el,'::before').transitionDuration,
+      report:getComputedStyle(el.closest('[role=dialog]')!.querySelector('.ranking-report')!).animationName,
+    }));
+    expect(await motion()).toMatchObject({slider:expect.not.stringMatching(/^0s$/),report:'ranking-enter'});
+    for(const period of ['本轮','今日','本轮','今日']){
+      await accountRanking.getByRole('button',{name:period}).tap();
+      await expect(accountRanking.getByRole('button',{name:'统计说明'})).toHaveCount(1);
+      await expect(accountRanking.getByRole('rowheader')).toHaveCount(period==='今日'?4:12);
+    }
+    await page.emulateMedia({reducedMotion:'reduce'});
+    expect(await motion()).toEqual({slider:'0s',report:'none'});
+    await page.emulateMedia({reducedMotion:'no-preference'});
     await accountRanking.getByRole('button',{name:/关闭/}).tap();
     const beforeTap=dailyReads;
     const tapTime=performance.now();
