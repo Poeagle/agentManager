@@ -74,6 +74,20 @@ describe('project table interactions', () => {
     const detail=await screen.findByRole('table',{name:'项目会话'});
     expect(detail.closest('td')).toHaveAttribute('colspan','8');
   });
+  it('checks only the settled path and loads GitHub accounts on demand', async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.click(screen.getByRole('button', { name: '新增项目', exact: true }));
+    const dialog = screen.getByRole('dialog', { name: '新增项目' });
+    vi.mocked(api.git.status).mockClear();
+    await user.type(within(dialog).getByRole('textbox', { name: '项目路径' }), '/workspace/Project');
+    await waitFor(() => expect(api.git.status).toHaveBeenCalledWith('/workspace/Project'));
+    expect(vi.mocked(api.git.status).mock.calls.map(([path]) => path).filter(p => p.startsWith('/workspace/'))).toEqual(['/workspace/Project']);
+    expect(api.git.ghAccounts).not.toHaveBeenCalled();
+    await user.click(await within(dialog).findByRole('button', { name: 'Create GitHub Remote' }));
+    await waitFor(() => expect(api.git.ghAccounts).toHaveBeenCalledTimes(1));
+  });
+
   it('opens project creation in a dialog and preserves the expanded list when cancelled', async () => {
     const user = userEvent.setup();
     await mount();

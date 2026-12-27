@@ -1,5 +1,6 @@
 import { dailyBreakdown, useDailyUserUsage } from '../lib/use-daily-user-usage';
-import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
+import {prepareWhenIdle} from '../lib/idle-preparation';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -22,10 +23,24 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
   const {data, isError, day, connected, timezone, queryKey} = useDailyUserUsage(userId);
   const [open, setOpen] = useState(false);
   const client=useQueryClient();
+  const trigger=useRef<HTMLButtonElement>(null);
   const prepare=()=>void client.prefetchQuery(dailyBreakdown(queryKey,timezone,'engine'));
+  // A totals update can evict the breakdown. Avoid starting another
+  // reconciliation for every event while the panel stays closed.
+  const mayPrepare = !!data && !isError && !open;
+  useEffect(()=>{
+    if(!mayPrepare)return;
+    return prepareWhenIdle(()=>{
+      if(!trigger.current?.getClientRects().length)return;
+      const options=dailyBreakdown(queryKey,timezone,'engine');
+      const previous=client.getQueryState(options.queryKey);
+      if(previous&&Date.now()-previous.dataUpdatedAt<options.staleTime)return;
+      void client.prefetchQuery(options);
+    },250);
+  },[client,mayPrepare,queryKey,timezone]);
 
   return <div className="conversation-daily-usage" role="group" aria-label="当前用户今日用量">
-    <button type="button" className="conversation-daily-usage-trigger" aria-label="查看今日 Token 用量"
+    <button ref={trigger} type="button" className="conversation-daily-usage-trigger" aria-label="查看今日 Token 用量"
       aria-haspopup="dialog" onPointerEnter={prepare} onFocus={prepare} aria-expanded={open} onClick={() => setOpen(true)}>
       {data?.usage.requests === 0 ? <span>0 tokens · 0 rounds | 0 calls</span>
         : data ? <UsageStatisticsLabel value={data.usage} description={`Usage recorded today for your platform account (${timezone}).`}

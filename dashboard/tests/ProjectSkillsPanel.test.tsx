@@ -164,14 +164,17 @@ it('starts project memory and dream reads on intent and reuses each read on open
   const calls=(part:string)=>vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes(part)).length;
   await user.hover(shared);
   await waitFor(()=>expect(calls('kind=memory')).toBe(1));
+  // The idle read can start before the pointer reaches the button.
+  vi.mocked(fetchJSON).mockImplementation(url => url.includes('/knowledge/dreams')
+    ? new Promise(() => {}) : Promise.resolve({items:[]}));
   await user.click(shared);
   const dreams=screen.getByRole('button',{name:'梦境'});
-  vi.mocked(fetchJSON).mockImplementationOnce(()=>new Promise(()=>{}));
   await user.hover(dreams);
   await waitFor(()=>expect(calls('/knowledge/dreams')).toBe(1));
   await user.click(dreams);
   expect(calls('kind=memory')).toBe(1);
   expect(calls('/knowledge/dreams')).toBe(1);
+  client.clear();
 });
 
 it('starts one bounded batch per scope and keeps individual project keys on intent',async()=>{
@@ -230,4 +233,46 @@ it('groups pending draft reads for eligible projects without combining their res
   const result=await Promise.all(queries.map(query=>query.queryFn({signal:new AbortController().signal})));
   expect(fetchJSON).toHaveBeenCalledTimes(1);
   expect(result).toEqual([{drafts:[{id:'mine'}]},{drafts:[]}]);
+});
+
+it('prepares two bounded groups for the workspace and only rereads invalidated skills',async()=>{
+  const {prepareWorkspaceSkills}=await import('../src/lib/workspace-queries');
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const projects=Array.from({length:19},(_,i)=>({id:'w'+i,name:'p'+i,path:'/work/'+i,description:null,color:'',created_at:''}));
+  const sizes:number[]=[];
+  vi.mocked(fetchJSON).mockImplementation(async url=>{
+    if(!url.includes('/workspace?'))return {items:[]};
+    const ids=new URL(url,'http://test.invalid').searchParams.get('project_ids')!.split(',');
+    sizes.push(ids.length);
+    return {projects:ids.map(project_id=>({project_id,data:url.startsWith('/skills')?{groups:[]}:{items:[]}}))};
+  });
+  try {
+    await prepareWorkspaceSkills(client,projects,'owner');
+    expect(sizes).toEqual([8,8,8,8,8,8]);
+    expect(client.getQueryData(['skills','w15','owner'])).toEqual({groups:[]});
+    expect(client.getQueryData(['skills','w16','owner'])).toBeUndefined();
+    expect(client.getQueryData(['skills','w15','other'])).toBeUndefined();
+    await client.invalidateQueries({queryKey:['skills','w15']});
+    await prepareWorkspaceSkills(client,projects,'owner');
+    expect(api.skills.list).toHaveBeenCalledTimes(1);
+    expect(api.skills.list).toHaveBeenCalledWith('w15');
+    expect(sizes).toHaveLength(6);
+  } finally {client.clear();}
+});
+
+it('starts the dream summary when shared memory opens even without a browser idle period', async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  vi.stubGlobal('requestIdleCallback', () => 1);
+  vi.stubGlobal('cancelIdleCallback', () => {});
+  const panel = render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  try {
+    await userEvent.click(await screen.findByRole('button', {name:'共享知识'}));
+    await screen.findByRole('button', {name:'梦境'});
+    const reads = () => vi.mocked(fetchJSON).mock.calls.filter(([url]) => url.includes('/knowledge/dreams'));
+    await waitFor(() => expect(reads()).toHaveLength(1));
+  } finally {
+    panel.unmount();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
 });

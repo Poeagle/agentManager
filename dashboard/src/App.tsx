@@ -1,4 +1,5 @@
-import {prepareSkills} from './lib/workspace-queries';
+import {prepareWhenIdle} from './lib/idle-preparation';
+import {prepareSkills,prepareWorkspaceSkills} from './lib/workspace-queries';
 import {SessionTabSwitcher} from './components/SessionTabSwitcher';
 import {PhoneDailyUsage} from './components/PhoneUsage';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
@@ -7,7 +8,7 @@ import {WorkspaceSearch} from './lib/reading-index';
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
-import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Activity, lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
 import { api, type AuthUser, type Project, type Session } from './lib/api';
@@ -641,6 +642,15 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
   const toolsModule = useQuery({...workspaceToolsModule, enabled:!!activeTool && !fileTool});
   const WorkspaceToolsPanel = toolsModule.data?.WorkspaceToolsPanel;
+  const mayWarmSkills = projectsLoaded && !permissionsQuery.isPending && !handset &&
+    availableTools.some(tool=>tool.id==='skills');
+  useEffect(()=>{
+    if(!mayWarmSkills)return;
+    return prepareWhenIdle(cancelled=>{
+      void queryClient.prefetchQuery(workspaceToolsModule);
+      void prepareWorkspaceSkills(queryClient,projects,authUser.id,cancelled);
+    },350);
+  },[mayWarmSkills,queryClient,projects,authUser.id]);
   function prepareWorkspaceTool(tool: WorkspaceTool) {
     if (tool === 'explorer' || tool === 'git' || activeTool === tool) return;
     // Data requests do not depend on the panel's code chunk.
@@ -1299,24 +1309,26 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </p>
         )}
         {(projectDirectoryVisited || showProjectDirectory) && (serverHydrated || workspaceState.isError) && (
-          <div className="h-full" hidden={!showProjectDirectory}>
-            <ErrorBoundary label="项目列表">
-              <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
-                <ProjectDashboard ownerId={handset?authUser.id:undefined}
-                  onOpenProject={handleOpenProject}
-                  onOpenHarness={openHarnessProject}
-                  onOpenSession={(projectId, sessionId) => {
-                    const project = projects.find((item) => item.id === projectId);
-                    if (!project) return;
-                    handleOpenProject(projectId, project.name);
-                    setFocusSessionId(sessionId);
-                  }}
-                  projectOrder={projectOrder}
-                  onProjectOrderChange={setProjectOrder}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
+          <Activity mode={showProjectDirectory ? 'visible' : 'hidden'}>
+            <div className="h-full">
+              <ErrorBoundary label="项目列表">
+                <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
+                  <ProjectDashboard ownerId={handset?authUser.id:undefined}
+                    onOpenProject={handleOpenProject}
+                    onOpenHarness={openHarnessProject}
+                    onOpenSession={(projectId, sessionId) => {
+                      const project = projects.find((item) => item.id === projectId);
+                      if (!project) return;
+                      handleOpenProject(projectId, project.name);
+                      setFocusSessionId(sessionId);
+                    }}
+                    projectOrder={projectOrder}
+                    onProjectOrderChange={setProjectOrder}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </Activity>
         )}
         {activeChannelTab && <ErrorBoundary key={activeChannelTab.id} label="渠道工作区">
           <Suspense fallback={<div className="h-full" />}><ChannelWorkspace active={!homeVisible} controlsHost={projectToolbarHost} target={conversationTarget} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}

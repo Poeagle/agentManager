@@ -71,18 +71,36 @@ async function isBrowsableDirectory(parent: string, entry: Dirent): Promise<bool
   }
 }
 
-/** Export current DB projects to the config file (for portability across DB resets) */
-async function exportToConfig(): Promise<void> {
+// At most one writer and one queued snapshot per destination. Once the
+// SELECT has run, later commits must wait for a new snapshot. A failed
+// write rejects its callers but cannot poison the next export.
+const exportsByPath = new Map<string, { tail: Promise<void>; queued?: Promise<void> }>();
+function exportToConfig(): Promise<void> {
   const db = getDb();
-  const rows = db.prepare('SELECT name, path, description FROM projects ORDER BY name COLLATE NOCASE').all();
   const destination = projectsFile();
+  const queue = exportsByPath.get(destination) ?? { tail: Promise.resolve() };
+  if (queue.queued) return queue.queued;
+  const write = queue.tail.catch(() => {}).then(async () => {
+    queue.queued = undefined;
+    const rows = db.prepare('SELECT name, path, description FROM projects ORDER BY name COLLATE NOCASE').all();
+    await writeProjectSnapshot(destination, rows);
+  }).finally(() => {
+    if (queue.tail === write) exportsByPath.delete(destination);
+  });
+  queue.tail = queue.queued = write;
+  exportsByPath.set(destination, queue);
+  return write;
+}
+
+async function writeProjectSnapshot(destination: string, rows: unknown[]) {
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   const temporary = `${destination}.${process.pid}.tmp`;
   try {
     await writeFile(temporary, JSON.stringify({ projects: rows }, null, 2), { encoding: 'utf-8', mode: 0o600 });
     await rename(temporary, destination);
-  } finally {
+  } catch (error) {
     await rm(temporary, { force: true }).catch(() => {});
+    throw error;
   }
 }
 

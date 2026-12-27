@@ -78,10 +78,29 @@ export function skillQueries(projects:readonly Project[],userId:string){
 
 export function prepareSkills(client:QueryClient,projects:readonly Project[],userId:string){
   const queries=skillQueries(projects.slice(0,batchSize),userId);
-  void client.prefetchQuery(queries.library);
-  for(const query of queries.groups)void client.prefetchQuery(query);
-  for(const query of queries.knowledge)void client.prefetchQuery(query);
+  return Promise.all([
+    client.prefetchQuery(queries.library),
+    ...queries.groups.map(query=>client.prefetchQuery(query)),
+    ...queries.knowledge.map(query=>client.prefetchQuery(query)),
+  ]);
 }
+
+// A second batch runs only after the first settles. A click joins pending
+// reads via their ordinary, user-scoped query keys.
+export async function prepareWorkspaceSkills(client:QueryClient,projects:readonly Project[],userId:string,
+  cancelled:()=>boolean=()=>false){
+  await prepareSkills(client,projects,userId);
+  if(projects.length>batchSize&&!cancelled()){
+    const next=skillQueries(projects.slice(batchSize,2*batchSize),userId);
+    await Promise.all([
+      ...next.groups.map(query=>client.prefetchQuery(query)),
+      ...next.knowledge.filter((_, index) => next.locations[index].project.id !== '')
+        .map(query=>client.prefetchQuery(query)),
+    ]);
+  }
+}
+
+export const preparationLimit = 2*batchSize;
 
 export function knowledgeQueries(projects:readonly ProjectRef[],scope:KnowledgeScope,kind:KnowledgeKind,query:string,userId?:string){
   const page=!query && kind==='memory' && (scope==='project'||scope==='private-project')?firstPage(scope,kind):undefined;
