@@ -404,7 +404,9 @@ platform-skills/
 
 各段按可见启动原文的 Unicode 字符数除以 3 向上取整，汇总成每组的 Token 估算值，占比以三组估算值之和为分母。沿用启动记录的去重规则，展示时补充的会话资料不计入用量。缺失的原生基础指令、完整工具定义和无记录的分组均不推算。分组、启动原文和复制均使用 `include_context=true` 首页返回的 `startup_context`，只展示首轮启动提示词。Claude 的 `history.file.startupContext` 从同一头部窗口读取首条用户消息前后写入的启动附件，在首次请求、助手回复、第二条输入或压缩边界截止。`prompt_snapshot.systemPrompt` 提供基础指令，平台追加块由已保存的启动前缀单独提供。其他附件按允许的类型读取渲染原文，指令文件限纯项目规则，工作区状态限 Git 状态。原生段用可选 `startup_kind` 标识，保留 `text` 原文供复制和计数。后续知识变更、目录刷新和环境更新可通过 `context_before` 单独追溯。旧会话以实际留存记录为准。
 
-平台指令包含「重要记录」「任务结束前主动反思」「工作要求」「平台操作」。有反馈写权限的 Agent 在交付前先补齐并复核遗漏。按[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)确认有可复用改进的证据后，通过独立 `feedback` 工具登记三项线索。既有受管会话在后续输入或恢复时接收更新，启动原文保留当时的指引。新建 MCP 连接可以发现独立工具。渠道的平台 AI 在下一次模型请求中取得新提示和工具表。
+平台默认让 agent 在对话正文中直接用 Markdown 回答。整理架构、解释流程或展示时序时，优先用独立的 `mermaid` 代码块配简短说明。用户说「用 Markdown 整理架构」时直接展示正文和图，明确要求「导出 HTML」或「保存为 .md 文件」时再按要求交付文件。文件仍使用该 agent 的产物目录和绝对路径链接。项目 agent 与渠道 superAgent 共用这条提示，已有受管会话通过后续输入或恢复取得更新。
+
+平台指令包含「回复」「重要记录」「任务结束前主动反思」「工作要求」「平台操作」。有反馈写权限的 Agent 在交付前先补齐并复核遗漏。按[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)确认有可复用改进的证据后，通过独立 `feedback` 工具登记三项线索。既有受管会话在后续输入或恢复时接收更新，启动原文保留当时的指引。新建 MCP 连接可以发现独立工具。渠道的平台 AI 在下一次模型请求中取得新提示和工具表。
 
 平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。「会话上下文 → 平台」显示 agent 和项目 ID 及平台规则。共享资源和已注入的 Skills 清单在同一组内分段展示。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
 
