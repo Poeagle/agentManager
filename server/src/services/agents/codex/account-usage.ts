@@ -1,3 +1,4 @@
+import {reopenDates,writableRecords} from './usage-partitions.js';
 import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
@@ -391,16 +392,19 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    phase='提交';
    db.transaction(()=>{
     if(configVersion()!==generation)throw Error('Environment changed');
+    const writable=writableRecords(db);
     if(rotating){
+     reopenDates(db,id);
      const archive='archived:'+randomUUID();
      db.prepare('INSERT INTO codex_usage_archives VALUES(?,?,?,?)').run(id,source!.identity,archive,new Date().toISOString());
      for(const suffix of ['records','snapshots','archived_aggregates','events','status','scan_boundary','progress','ledger','dedup_status','unassigned','file_checkpoints','origins','sources','rule_versions','csv_pending','conflicts','intervals','day_versions']){
-      db.prepare('UPDATE codex_usage_'+suffix+' SET account=? WHERE account=?').run(archive,id);
+      db.prepare('UPDATE '+(suffix==='records'?writable:'codex_usage_'+suffix)+' SET account=? WHERE account=?').run(archive,id);
      }
     }
     if(!source||rotating)db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     if(options.rebuild){
-     db.prepare('DELETE FROM codex_usage_records WHERE account=?').run(id);
+     if(accountIndex(db.name))db.prepare('DELETE FROM usage_partitions WHERE account=?').run(id);
+     db.prepare('DELETE FROM '+writable+' WHERE account=?').run(id);
      for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_ledger','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
      db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     }
@@ -412,8 +416,10 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);
      db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);
     }
+    if(rebin)reopenDates(db,id);
+    else if(repairProjection)reopenDates(db,id,new Set(result.events.map((event:{day:string})=>event.day)));
     replay?.publish();
-    const record=db.prepare(rebin?'INSERT INTO codex_usage_records(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
+    const record=db.prepare(rebin?'INSERT INTO '+writable+'(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
     for(const event of events)for(let i=0;i<event.keys.length;i+=32)record.run(id,event.keys.subarray(i,i+32),event.day,timezone);
     const insert=db.prepare('INSERT OR REPLACE INTO codex_usage_events VALUES(?,?,?,?,?,?,?)');
     for(const row of result.rows){
@@ -823,7 +829,8 @@ export async function backfillUsageHours(id:string):Promise<void>{
     if(usageIdentity(getCodexEnvironment(id))!==identity)return;
     db.transaction(()=>{
      db.prepare("INSERT OR REPLACE INTO codex_usage_day_versions VALUES(?,'*',?)").run(id,randomUUID());
-     const update=db.prepare('UPDATE codex_usage_records SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
+     reopenDates(db,id,new Set(resolved.events.map(event=>event.day)));
+     const update=db.prepare('UPDATE '+writableRecords(db)+' SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
      for(const event of resolved.events){if(typeof event.key==='string'&&/^[a-f0-9]{64}$/.test(event.key)&&typeof event.day==='string'&&typeof event.hour==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)&&event.hour.startsWith(event.day))update.run(event.hour,id,event.key,event.day);}
      if(!data.more&&data.inventory_complete)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
     })();

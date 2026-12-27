@@ -1,3 +1,4 @@
+import {receiptLookup} from './usage-partitions.js';
 import {statisticsSchema} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
 import { tokenColumns } from '../../../db/statistics-storage.js';
@@ -39,7 +40,7 @@ export function restoreVerifiedChildUsage(spawn: VerifiedSpawn, apply: boolean) 
     const rows=db.prepare(`SELECT request_id,fact FROM session_statistics_requests WHERE source=? LIMIT ?`)
       .all(source,requests+1) as Array<{request_id:string;fact:string}>;
     if (rows.length!==requests) throw Error('Child request count mismatch');
-    const match=db.prepare(`SELECT 1 FROM codex_usage_records WHERE account=@environment
+    const match=db.prepare(`SELECT 1 FROM ${receiptLookup(db,'@environment','unhex(@key)','@at')} WHERE account=@environment
       AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@parent
       AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>k+' IS @'+k).join(' AND ')}
       AND NOT EXISTS (SELECT 1 FROM statistics_receipts WHERE source=@root AND request_id=@id)

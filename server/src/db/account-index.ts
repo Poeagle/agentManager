@@ -1,3 +1,4 @@
+import {registerPartitions} from '../services/agents/codex/usage-partitions.js';
 import type Database from 'better-sqlite3';
 import {existsSync,mkdtempSync,readdirSync,rmSync,statfsSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -54,5 +55,6 @@ export function attachAccountIndex(db:Database.Database){
  const file=join(root,'index');
  if(!lstatSync(file).isFile())throw Error('Missing account index');
  db.prepare('ATTACH DATABASE ? AS account_ram').run(file);
+ registerPartitions(db);
  if(!db.readonly)db.pragma('account_ram.synchronous=NORMAL');
 }

@@ -1,3 +1,4 @@
+import {freezePublishedDays} from './usage-partitions.js';
 import {archiveParts,pendingSamples} from './usage-archive-data.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {usageAggregates} from './usage-aggregates.js';
@@ -148,7 +149,10 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  }
  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
  pruneUsageCsvDuplicates(account);
- if(active)db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
+ if(active)db.transaction(()=>{
+  freezePublishedDays(db,account);
+  db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
+ })();
 }
 
 

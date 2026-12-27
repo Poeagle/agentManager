@@ -1,3 +1,4 @@
+import {createPartitions,registerPartitions} from './usage-partitions.js';
 import Database from 'better-sqlite3';
 import {existsSync,lstatSync,readFileSync,readdirSync,unlinkSync,rmdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -55,9 +56,10 @@ function retireLegacyFiles(account:string){
 
 function installTracking(index:Database.Database){
  index.exec('CREATE TABLE changed(account TEXT,day TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
- for(const table of archiveTables){
+ for(const name of archiveTables){
+  const table=name==='codex_usage_records'?'codex_usage_live':name;
   for(const [action,side] of [['INSERT','NEW'],['DELETE','OLD'],['UPDATE','OLD'],['UPDATE','NEW']]){
-   const day=table==='codex_usage_records'?'coalesce('+side+'.day,'+side+'.seen_day)':"''";
+   const day=name==='codex_usage_records'?'coalesce('+side+'.day,'+side+'.seen_day)':"''";
    index.exec('CREATE TRIGGER dirty_'+table+'_'+action+'_'+side+' AFTER '+action+' ON '+table+
     ' BEGIN INSERT INTO changed VALUES('+side+'.account,'+day+') ON CONFLICT DO NOTHING; END;');
   }
@@ -92,7 +94,8 @@ export function restoreArchiveRows(index:Database.Database,registered:Set<string
   if(manifest.version===3&&typeof manifest.account==='string'&&usageCsvDirectory(manifest.account)===join(base,directory.name))
    accounts.add(manifest.account);
  }
- index.pragma('cache_size=-32768');
+ registerPartitions(index);
+ index.pragma('cache_size=-8192');
  index.pragma('synchronous=OFF');
  // Tracking is installed in the same commit as the last row. If a worker
  // exits after commit but before acknowledgement, retry only publication.
@@ -123,10 +126,11 @@ export function startUsageArchive(){
  try{
   index.pragma('journal_mode=WAL');
   createUsageStorage(index);
-  createUsageViews(index);
   index.exec('CREATE INDEX codex_usage_detail_days ON codex_usage_records(account,day) WHERE day IS NOT NULL');
   initCollectorTables(index);
   initSampleTable(index);
+  createPartitions(index);
+  createUsageViews(index,false,true);
   if(legacy)accounts=restoreArchiveRows(index,registered,db);
  }finally{index.close();}
  attachAccountIndex(db);

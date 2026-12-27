@@ -70,8 +70,9 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
 
 function timed(account:string,first:string,last:string){
   return getDb().prepare(`SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
-    WHERE account=? AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?)
-    ORDER BY julianday(at)`).iterate(account,first,last) as Iterable<QuotaEvent>;
+    WHERE account=? AND day>=date(?,'-1 day') AND day<=date(?,'+1 day')
+      AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?)
+    ORDER BY julianday(at)`).iterate(account,first,last,first,last) as Iterable<QuotaEvent>;
 }
 
 // Reopen the first affected pair, including the sample immediately before a

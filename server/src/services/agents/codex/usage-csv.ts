@@ -29,6 +29,7 @@ export type UsageCsvSnapshot={meter?:QuotaView;day:string;timezone:string;curren
 export function usageCsvDirectory(account:string){return join(dirname(config.dbPath),'usage-csv',createHash('sha256').update(account).digest('hex'));}
 
 type Part={detailed:boolean;usage:string;quota:string;usageStamp:string;quotaStamp:string;observed:unknown[][]};
+export {stamp as usageStamp};
 function stamp(path:string){
  const stat=statSync(path,{bigint:true});
  return [stat.ino,stat.size,stat.ctimeNs].join('/');

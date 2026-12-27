@@ -170,3 +170,59 @@ it('stages quota during restore, cancels without publishing and replays the samp
  await restoreUsageArchive(new AbortController().signal);
  expect(samples()).toEqual([27]);
 },30000);
+
+it('restores only filenames for closed dates, resolves old aliases and merges late records without copying history',async()=>{
+ fixture=createTestDatabase();
+ const {resolveTargetUsage}=await import('../src/services/agents/codex/usage-target.js');
+ const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ initAccountUsage();initAccountStatus();
+ const day='2025-01-01',account='native',zone=usageTimezone(),at=day+'T07:01:20Z';
+ const insert=(id:number)=>{
+  const db=getDb(),key=Buffer.alloc(32,id);
+  db.prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)').run(account,key,day,zone);
+  db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run(account,key.toString('hex'),day,
+    '/data/alice/交易,app','test',null,null,JSON.stringify({_session:'session',_timezone:zone,input_tokens:5,cached_input_tokens:2,
+     output_tokens:4,reasoning_output_tokens:1,total_tokens:9}),day+'T07:00:00Z',at);
+ };
+ insert(1);insert(3);
+ const rows=()=>getDb().prepare('SELECT * FROM codex_usage_records ORDER BY event_id').all();
+ const before=rows();
+ startUsageArchive();
+ const restart=async()=>{
+  closeDb();await initDb(startUsageArchive);
+  await restoreUsageArchive(new AbortController().signal);
+ };
+ await restart();
+ const active=()=>getDb().prepare('SELECT COUNT(*) FROM account_ram.codex_usage_live').pluck().get();
+ expect(active()).toBe(0);
+ const {receiptLookup}=await import('../src/services/agents/codex/usage-partitions.js');
+ const point=()=>getDb().prepare(`SELECT total_tokens FROM ${receiptLookup(getDb(),"'native'","@id","@at")}`).pluck();
+ expect(point().get({id:Buffer.alloc(32,1),at})).toBe(9);
+ expect(rows()).toEqual(before);
+ const key=Buffer.alloc(32,1).toString('hex');
+ const duplicate=resolveTargetUsage(getDb(),account,[{key,request_key:key,alias_key:null,day,cwd:'/data/alice/交易,app',model:'test',tier:null,
+    tokens:{input_tokens:5,cached_input_tokens:2,output_tokens:6,reasoning_output_tokens:1,total_tokens:11}}]);
+ expect(duplicate?.events).toHaveLength(0);
+ expect(duplicate?.conflicts).toHaveLength(1);
+ insert(2);
+ expect(point().get({id:Buffer.alloc(32,2),at})).toBe(9);
+ expect(active()).toBe(1);
+ const expected=rows();
+ flushUsageArchive(account);
+ expect(active()).toBe(0);
+ expect(rows()).toEqual(expected);
+ await restart();
+ // Unrelated incremental reads must not scan any old partition.
+ const root=usageCsvDirectory(account);
+ const file=join(root,dailyManifest(account)!.dates[day].usage);
+ const bytes=readFileSync(file);
+ writeFileSync(file,'broken');
+ try{
+  expect(getDb().prepare('SELECT * FROM codex_usage_dedup_events WHERE account=? AND day>=?').all(account,'2025-01-02')).toEqual([]);
+  const {projectedUsageAggregates}=await import('../src/services/agents/codex/usage-aggregates.js');
+  expect(projectedUsageAggregates(account,'2025-01-02')).toEqual([]);
+  expect(()=>point().get({id:Buffer.alloc(32,1),at})).toThrow(/checksum/i);
+ }finally{writeFileSync(file,bytes);}
+ expect(rows()).toEqual(expected);
+ expect(active()).toBe(0);
+},30000);

@@ -1,3 +1,4 @@
+import {receiptLookup} from './agents/codex/usage-partitions.js';
 import {tokenColumns} from '../db/statistics-storage.js';
 import {statisticsSchema,statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
 import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './agents/codex/usage-sources.js';
@@ -150,7 +151,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false) {
       SELECT DISTINCT s.source,r.request_id,s.actor
       FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
       CROSS JOIN day_receipts r ON r.source=s.source AND r.input_id=i.message
-      CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
+      CROSS JOIN ${receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND l.metadata->>'$._turn'=s.turn
         AND (EXISTS(SELECT 1 FROM projects d WHERE d.id=s.project AND d.path=l.cwd)
           OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
@@ -178,7 +179,7 @@ export function accountSenders(db:Database.Database,narrow=false){
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)
     ${dailyAttribution}
-    CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
+    CROSS JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
     WHERE l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn
     GROUP BY l.event_id HAVING count(*)=1
   )`;
@@ -268,12 +269,12 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
 };
 
 function codexLedgerProject(db: Database.Database) {
-  if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
+  if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_records'").get()) return 'NULL';
   registerUsageLedger(db);
   // Use the preserved usage receipt only when the original project binding is
   // missing. The Engine, native thread and request must all agree.
   return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
-    FROM codex_usage_records ledger JOIN projects project ON project.path=ledger.cwd
+    FROM ${receiptLookup(db,'p.environment')} ledger JOIN projects project ON project.path=ledger.cwd
     WHERE p.agent='codex' AND p.engine IS NOT NULL
       AND ledger.account=p.environment AND ledger.event_id=unhex(ledger_request_key(r.request_id)) AND ledger.day IS NOT NULL
       AND json_extract(ledger.metadata,'$._session')=p.native_id
@@ -409,7 +410,7 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
       WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
     CROSS JOIN day_receipts r USING(source)
     ${dailyAttribution}
-    CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
+    CROSS JOIN ${receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
     CROSS JOIN directories d ON d.cwd=l.cwd
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND r.amount IS NOT NULL
     GROUP BY s.environment,l.event_id HAVING count(*)=1

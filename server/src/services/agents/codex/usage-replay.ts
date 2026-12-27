@@ -97,7 +97,7 @@ export function openUsageReplay(db:Database.Database, account:string, signature:
         return (stage.prepare('SELECT data FROM matches').pluck().all() as string[]).map(data=>JSON.parse(data));
       },
       publish(){
-        db.prepare('INSERT OR REPLACE INTO codex_usage_records SELECT * FROM usage_stage.codex_usage_records WHERE account=?').run(account);
+        db.prepare('INSERT OR REPLACE INTO '+(ram?'codex_usage_live':'codex_usage_records')+' SELECT * FROM usage_stage.codex_usage_records WHERE account=?').run(account);
       },
       close(discard:boolean){
         try {if(attached)db.exec('DETACH DATABASE usage_stage');}

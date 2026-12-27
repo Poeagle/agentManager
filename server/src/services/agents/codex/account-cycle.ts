@@ -216,23 +216,11 @@ function attribution(account:string,start:number,end:number,receiptStart:number)
     UNION ALL SELECT 'platform',native_id,NULL,NULL FROM platform_sessions
     UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL,NULL FROM codex_usage_conflicts WHERE account=@account`;
   const lookup=new Map<string,string|null>(),platform=new Set<string>();
-  const assignments=new Map<string,string[]>(),conflicts:string[]=[];
   for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
     if(row.kind==='platform')platform.add(row.id);
-    else{
-      lookup.set(row.id,row.username);
-      if(row.kind==='conflict')conflicts.push(row.id);
-      else if(receiptStart>start){
-        const entries=assignments.get(row.day)??[];
-        entries.push(JSON.stringify([row.id,row.username]));
-        assignments.set(row.day,entries);
-      }
-    }
+    else lookup.set(row.id,row.username);
   }
-  const scope=JSON.stringify([[...platform].sort(),conflicts.sort()]);
   return {
-    signature:(date:string)=>createHash('sha256').update(scope)
-      .update(JSON.stringify(assignments.get(date)?.sort()??[])).digest('hex'),
     resolve:(event:string,session:string)=>({
       sender:lookup.get(event)??null,allow_directory:Number(!lookup.has(event)&&!platform.has(session)),
     }),
@@ -280,11 +268,15 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   const cutoff=latest?Date.parse(latest.checked_at):NaN;
   const openDate=latest?usageDay(cutoff,latest.timezone):'';
   const firstRecent=Math.floor(cutoff/86400000)*86400000-2*86400000;
-  const firstDate=new Date(Number.isFinite(firstRecent)?firstRecent:0).toISOString().slice(0,10);
-  const recentStart=latest?.timezone===usageTimezone()?Date.parse(firstDate+'T00:00:00')-1:firstRecent-86400000;
-  const newest=days.reduce((max,day)=>Math.max(max,Date.parse(day.date)),0);
-  const recentSenders=csv&&newest>=firstRecent
-    ?attribution(account,newest-7*86400000,newest+2*86400000,recentStart):undefined;
+  const localZone=latest?.timezone===usageTimezone();
+  // Closed days need no receipt scan on an ordinary minute tick. Check
+  // ownership of the sessions that contributed to each recent day instead.
+  const bindings=db.prepare(`SELECT DISTINCT s.native_id,t.id,t.created_by_user_id,t.project_id
+    FROM statistics_daily d JOIN session_statistics_sources s USING(source)
+    LEFT JOIN sessions t ON t.native_session_id=s.native_id AND t.agent_id=s.agent
+      AND coalesce(t.agent_environment_id,'native')=s.environment
+    WHERE s.agent='codex' AND s.environment=? AND d.day BETWEEN ? AND ?
+      AND d.last_ms>=? AND d.first_ms<? ORDER BY 1,2`);
   let history:ReturnType<typeof attribution>|undefined,low=0,high=0;
   let useLedger=!csv;
   for(const day of days){
@@ -293,8 +285,13 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const prior=previous?.dates[date];
     const utc=midnight/86400000;
     const recent=midnight>=firstRecent;
-    const signature=JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,
-      recent?recentSenders?.signature(date):[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)]]);
+    const nextDay=new Date(midnight+86400000).toISOString().slice(0,10);
+    const first=localZone?Date.parse(date+'T00:00:00'):midnight-86400000;
+    const last=localZone?Date.parse(nextDay+'T00:00:00'):midnight+2*86400000;
+    const change=recent
+      ?date<openDate?createHash('sha256').update(JSON.stringify(bindings.all(account,utc-1,utc+1,first,last))).digest('hex'):null
+      :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
+    const signature=JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,change]);
     if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||prior.cycleStart===cycleStart)){
       dates[date]={...prior,day};
       if(inCycle)cycleFacts.push(...prior.cycleFacts);
@@ -303,7 +300,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
     let facts:Fact[],part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
-      let sender=recent?recentSenders:history;
+      let sender=recent?attribution(account,midnight-7*86400000,last,first-1):history;
       if(!sender||(!recent&&(midnight-86400000<low||midnight+2*86400000>high))){
         low=midnight-7*86400000;
         high=midnight+2*86400000;
