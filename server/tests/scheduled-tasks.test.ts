@@ -69,6 +69,7 @@ describe('scheduled task API', () => {
     });
     const database = createTestDatabase();
     cleanup = database.cleanup;
+    (await import('node:fs')).mkdirSync(database.dir + '/project');
     const owner = createUser({ username: 'schedule-owner', password: 'password1' });
     const other = createUser({ username: 'schedule-other', password: 'password2' });
     const admin = createUser({ username: 'schedule-admin', password: 'password3', role: 'admin' });
@@ -76,7 +77,7 @@ describe('scheduled task API', () => {
     otherId = other.id;
     cookie = `agentmanager_session=${createAuthSession(owner.id)}`;
     getDb().prepare('INSERT INTO projects (id, name, path, owner_id) VALUES (?, ?, ?, ?)')
-      .run('project-1', 'Project', database.dir, admin.id);
+      .run('project-1', 'Project', database.dir + '/project', admin.id);
     setProjectToolAccess({
       projectId: 'project-1', userId: owner.id, canSession: true,
       canTerminal: true, sessionClients: ['claude', 'codex'], grantedBy: admin.id,
@@ -247,6 +248,92 @@ describe('scheduled task API', () => {
     return { id, base, request, run, feed };
   }
 
+  it('never interprets truncated stdout as a downstream value or report',async()=>{
+    const source=`print('x'*75000+'end')`;
+    const task=await program({source});
+    const {id,status}=await task.run();
+    expect(status).toBe('success');
+    const row=(await task.request('/runs?run_id='+id)).json().runs[0];
+    expect(row.result.stdout_truncated).toBe(true);
+    expect(row.stdout).toMatch(/end\n$/);
+    const workflow=await program({runtime:'workflow',steps:[
+      {runtime:'python',name:'输入',source},{runtime:'shell',name:'输出',source:'echo should-not-run'},
+    ]});
+    expect((await workflow.run()).status).toBe('failed');
+    const result=(await workflow.feed())[0].result;
+    expect(result.steps.map((s:{status:string})=>s.status)).toEqual(['failed','skipped']);
+  });
+
+  it('redacts split temporary credentials before publishing, preserves UTF-8 and cleans up archives',async()=>{
+    const { captureProgramLog, programLogPage, removeProgramLogs } = await import('../src/services/program-logs.js');
+    const { subscribe } = await import('../src/services/event-store.js');
+    const token='sp1.' + (await import('node:crypto')).randomUUID();
+    const events:string[]=[];
+    const stop=subscribe(event=>{if(event.type==='program-log.changed') events.push(event.data!);});
+    const log=captureProgramLog('fixture',0,ownerId,token);
+    const value=Buffer.from('中文');
+    try {
+      log.stdout(Buffer.from('first '+token.slice(0,15)));
+      log.stderr(value.subarray(0,2));
+      await vi.waitFor(()=>expect(events.length).toBe(1));
+      expect(events[0]).not.toContain('first');
+      expect((await programLogPage('fixture',0,0,true))?.entries.map(e=>e.text)).toEqual(['first ']);
+      log.stdout(Buffer.from(token.slice(15)));
+      log.stderr(value.subarray(2));
+    } finally {
+      await log.finish();
+      stop();
+    }
+    const page=await programLogPage('fixture',0,0,false);
+    expect(page?.entries.map(e=>e.text).join('')).toBe('first [redacted]中文');
+    expect((await programLogPage('fixture',0,100,false))?.reset).toBe(true);
+    await removeProgramLogs('fixture');
+    expect(await programLogPage('fixture',0,0,false)).toBeUndefined();
+  });
+
+  it('keeps a final report after verbose diagnostics instead of killing the program', async () => {
+    const task = await program({source: `import sys
+print('x'*1200000, file=sys.stderr)
+print('done', file=sys.stderr)
+print('{"summary":"still valid","level":"success"}')`});
+    const receipt = await task.run();
+    expect(receipt.status, receipt.error).toBe('success');
+    const row = (await task.request('/runs?run_id='+receipt.id)).json().runs[0];
+    expect(row.result.summary).toBe('still valid');
+    expect(row.stderr).toContain('done');
+    const log = (await task.request('/logs/'+receipt.id)).json();
+    expect(log).toMatchObject({truncated:true,more:true});
+  });
+
+  it.each(['claude','codex'])('reads live logs before exit and resumes by cursor for %s',async agent=>{
+    const task=await program({source:`import time,sys
+print("进度一")
+print("检查中",file=sys.stderr)
+time.sleep(10)`},agent);
+    const id=(await task.request('/run?background=true','POST')).json().run.id;
+    const path='/logs/'+id;
+    try {
+      await vi.waitFor(async()=>{
+        const page=await task.request(path);
+        expect(page.statusCode).toBe(200);
+        expect(page.body).toContain('进度一');
+        expect(page.body).toContain('检查中');
+      });
+      const page=(await task.request(path)).json();
+      expect((await task.request(path+'?after='+page.next)).json().entries).toEqual([]);
+      expect((await task.request(path+'?after=-1')).statusCode).toBe(400);
+      expect((await task.request(path,'GET',undefined,'agentmanager_session='+createAuthSession(otherId))).statusCode).toBe(404);
+      expect((await task.feed())[0].status).toBe('running');
+    } finally {
+      await task.request('/stop','POST',{run_id:id});
+      await vi.waitFor(async()=>expect((await task.feed())[0].status).toBe('stopped'));
+    }
+    expect((await task.request(path)).body).toContain('进度一');
+    expect(getDb().prepare('SELECT stdout,stderr FROM program_results WHERE run_id=?').get(id)).toEqual({stdout:'',stderr:''});
+    setProjectToolAccess({projectId:'project-1',userId:ownerId,canTerminal:false,canSession:true,sessionClients:[agent],grantedBy:otherId});
+    expect((await task.request(path)).statusCode).toBe(403);
+  });
+
   it.each(['claude', 'codex'])('runs a project program for %s without dispatching any model input', async (agent) => {
     const { id, request, run, feed } = await program(
       {
@@ -387,6 +474,11 @@ with tempfile.NamedTemporaryFile() as f:
     const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
     expect(detail.result.steps.map((s:any)=>s.status)).toEqual(['success','success','failed','skipped','success']);
     expect(detail.result.steps[4].output.stdout.trim()).toBe('leftright');
+    const left=await task.request('/logs/'+runId+'?stage=1');
+    expect(left.body).toContain('left');
+    expect(left.body).not.toContain('right');
+    expect((await task.request('/logs/'+runId+'?stage=2')).body).toContain('right');
+    expect((await task.request('/logs/'+runId+'?stage=4')).statusCode).toBe(404);
     expect(JSON.parse(detail.result.steps[4].input)).toEqual({1:{id:'left'},2:{id:'right'}});
     expect((await task.feed())[0].result.steps[4]).not.toHaveProperty('input');
   });
@@ -602,6 +694,7 @@ import json, sys, time
 from pathlib import Path
 context = json.load(sys.stdin)
 if not context['resumed']:
+    print('before restart', file=sys.stderr, flush=True)
     with open('request', 'x') as f:
         f.write(context['run_id'])
     time.sleep(30)
@@ -636,6 +729,9 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       stopScheduledTaskScheduler();
       startScheduledTaskScheduler();
       expect(submit).toHaveBeenCalledOnce();
+      const logs = await task.request('/logs/' + run.id);
+      expect(logs.body).toContain('before restart');
+      expect(logs.body).toContain('verified');
       expect(submit.mock.calls[0][1]).toContain(run.id);
       expect((await task.request('/runs?view=full')).json().runs).toHaveLength(1);
     } finally {

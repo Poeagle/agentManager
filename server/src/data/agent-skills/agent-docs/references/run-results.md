@@ -45,6 +45,16 @@ python3 scripts/platform_api.py scheduled-task-runs --before="$cursor" --view su
 3. Codex 订阅额度或账号模型明确拒绝时，平台可在空闲、无排队且没有最终答复时保留历史，使用授权订阅接续，无需查询余量。通过 scheduled_tasks.read 核对当前 target_session_id。接续使用新输入 ID，保留模型和推理强度。用简要历史的主题、原请求和后续轮次核对最终答复。agents.environments 按 tab_id 只能查当前绑定。
 4. 其他明确失败在原账号指数退避重试，最多五次。投递不明时只核对回执，最多五次。缺少证据时继续只读查询，禁止用重新运行来核对旧结果。
 
+## 实时日志
+
+先用 `scheduled_tasks.runs` 找到运行 ID。查询本人的程序输出用 `platform_api.call`，传任务和运行编号。单程序省略 stage，编排传从 1 开始的程序阶段编号。AI 阶段查 runs 的最终答复。
+
+```json
+{"action":"call","resource":"scheduled_task","operation":"logs","path_params":{"id":"TASK_ID","runId":"RUN_ID"},"query":{"stage":1,"after":0}}
+```
+
+返回 `data.entries`，按 seq 排列，at 是接收时间（Unix 毫秒），stream 为 stdout 或 stderr，text 是文本片段。将 next 作为同一运行、同一阶段的 after。more 为真时还有下一页。reset 为真时清空旧片段，truncated 为真时早期内容已淘汰。空页不表示结束，以 runs 的状态为准。服务仅保留每个程序阶段最新 1 MiB 或 4096 个片段，以先到者为准。原始输出预览每路保留最后 64 KiB，检查 stdout_truncated、stderr_truncated 和 log_error。400 检查阶段和游标，403 核对项目执行与会话权限，404 核对任务归属、阶段和归档是否可用。不要为查日志重跑程序。
+
 ## 程序结果与中断
 
 - `run` 使用 task_id 和新的 request_id，按 `result.status` 判断是否已受理，手动运行的 ID 取 `result.run.id`。列表中的 ID 取 `runs[].id`。用 `runs` 查近期运行状态，传 `run_id` 只读一次。成功表示退出码为零，业务异常看 level，分析派发看 analysis。`GET /api/scheduled-tasks/:id/runs` 支持 offset 翻页。按“刚才的结果”查询时先用 `GET /api/scheduled-tasks/program-results`，query.session_id 填当前 agent，按 published_at 和任务名定位。附件用带身份的 HTTP GET `/api/scheduled-tasks/:id/files/:runId/:index`，index 取内容项的 index。按任务保留最近 2000 次且总计不超过 64 MiB 的详情和附件。

@@ -145,8 +145,10 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   const settingsContent = platform.locator('.settings-panel-content');
   await expect(settingsContent).toBeVisible();
   expect((await settingsContent.boundingBox())!.width).toBeGreaterThan(900);
-  await platform.getByRole('button', { name: '服务器', exact: true }).click();
-  await expect(platform.getByLabel('内存使用率阈值（%）', { exact: true })).toBeVisible();
-  expect((await platform.getByLabel('内存使用率阈值（%）', { exact: true }).boundingBox())!.width).toBeLessThanOrEqual(160);
+  await expect(platform.getByRole('button', { name: '服务器', exact: true })).toHaveCount(0);
+  await expect(platform.getByLabel('内存使用率阈值（%）', { exact: true })).toHaveCount(0);
+  await platform.getByRole('button', { name: '外观', exact: true }).click();
+  await expect(platform.getByLabel('应用字体大小', { exact: true })).toBeVisible();
+  expect(await settingsContent.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('compact-settings.png') });
 });

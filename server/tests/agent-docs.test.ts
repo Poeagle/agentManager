@@ -1243,6 +1243,10 @@ it('restricts workflow timeout to steps in both published schedule contracts and
 });
 
 it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks its original receipt for %s', async sourceTab => {
+  // The program sandbox must not include the database or private log archives.
+  const workspace = join(dirname(config.dbPath), 'program-workspace');
+  await mkdir(workspace);
+  getDb().prepare("UPDATE projects SET path=? WHERE id='p'").run(workspace);
   const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
   try {
     const client = await clients.connect(sourceTab);

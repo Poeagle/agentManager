@@ -1,7 +1,8 @@
-import {formatDisplayTimestamp as time} from '../lib/display-clock';
+import { ProgramLog } from './ProgramLog';
+import {formatDisplayTimestamp as time, eventTimeMs, estimatedServerNow} from '../lib/display-clock';
 import { TableFrame, TableStateRow } from './table/DataTable';
 import { WorkflowGraph } from './WorkflowGraph';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, Check, CircleCheck, CircleX, Clock3, Info, Loader2, TriangleAlert } from 'lucide-react';
 import { api, type ProgramBlock, type ProgramMessage, type ScheduledTaskRun } from '../lib/api';
@@ -268,7 +269,7 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
             aria-label={'查看 ' + time(row.started_at) + ' 执行详情'}
             onClick={() => setOpen(true)}
           >
-            查看
+            {row.status === 'running' ? '实时日志' : '查看'}
           </button>
         ) : (
           '—'
@@ -291,6 +292,15 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
     </tr>
   );
 }
+function RunningTime({start}: {start:string}) {
+  const [now, setNow] = useState(estimatedServerNow());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(estimatedServerNow()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="run-duration">已运行 {duration(Math.max(0, now - eventTimeMs(start)))}</span>;
+}
+
 function ProgramLogDialog({
   taskId,
   id,
@@ -321,7 +331,7 @@ function ProgramLogDialog({
       {footer}
     </ScheduleDialog>
   );
-  const [view, setView] = useState<'result' | 'input' | 'raw'>('result');
+  const [choice, setView] = useState<'result' | 'input' | 'raw' | 'log'>();
   const [selected, select] = useState<number>();
   const detail = useQuery({
     queryKey: ['scheduled-task-runs', taskId, id],
@@ -344,15 +354,18 @@ function ProgramLogDialog({
     selected ?? (active >= 0 ? active : Math.max(0, steps?.reduce((j, s, k) => (s.output ? k : j), 0) ?? 0));
   const step = steps?.[index];
   const output = step ? step.output : { ...result, stdout: row.stdout, stderr: row.stderr };
+  const live = row.status === 'running' && (!step || step.status === 'running') && step?.runtime !== 'ai';
+  const hasLog = live || !!output?.log_bytes;
+  const view = choice === 'log' && !hasLog ? 'result' : choice ?? (live ? 'log' : 'result');
   const pendingReason = row.status === 'unknown' ? row.error || result.summary : undefined;
   const success = row.status === 'success';
   const alert = result.level === 'warning' || result.level === 'error';
   const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
-  const StatusIcon = success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
+  const StatusIcon = row.status === 'running' ? Loader2 : success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
   const actions = (
     <div className="program-run-state">
       <strong>
-        <StatusIcon size={16} color={statusColor} />
+        <StatusIcon size={16} color={statusColor} className={row.status === 'running' ? 'motion-safe:animate-spin' : undefined} />
         {programLabels[row.status]}
       </strong>
       {success && alert && (
@@ -361,6 +374,7 @@ function ProgramLogDialog({
           发现异常
         </span>
       )}
+      {row.status === 'running' && <RunningTime start={row.started_at} />}
       <span className="run-trigger">{row.trigger === 'manual' ? '手动执行' : '定时触发'}</span>
       <time dateTime={row.scheduled_for}>{time(row.scheduled_for)}</time>
       {result.duration_ms != null && <span className="run-duration">耗时 {duration(result.duration_ms)}</span>}
@@ -423,7 +437,7 @@ function ProgramLogDialog({
           selected={index}
           select={(i) => {
             select(i);
-            setView('result');
+            setView(undefined);
           }}
         />
       )}
@@ -434,9 +448,15 @@ function ProgramLogDialog({
       {result.failure && result.failure !== pendingReason && result.failure !== output?.summary && (
         <p role="alert">{result.failure}</p>
       )}
-      {(output && (row.status !== 'running' || step?.output)) || step?.input !== undefined ? (
+      {output?.log_error && <p role="alert">{output.log_error}</p>}
+      {hasLog || (output && (row.status !== 'running' || step?.output)) || step?.input !== undefined ? (
         <>
           <div className="program-output-switch" role="group" aria-label="输出视图">
+            {hasLog && (
+              <button type="button" aria-pressed={view === 'log'} onClick={() => setView('log')}>
+                {live ? '实时日志' : '运行日志'}
+              </button>
+            )}
             {step && (
               <button type="button" aria-pressed={view === 'input'} onClick={() => setView('input')}>
                 阶段输入
@@ -445,11 +465,13 @@ function ProgramLogDialog({
             <button type="button" aria-pressed={view === 'result'} onClick={() => setView('result')}>
               执行结果
             </button>
-            <button type="button" aria-pressed={view === 'raw'} onClick={() => setView('raw')}>
+            <button type="button" disabled={live} aria-pressed={view === 'raw'} onClick={() => setView('raw')}>
               原始输出
             </button>
           </div>
-          {view === 'input' && step ? (
+          {view === 'log' ? (
+            <ProgramLog key={row.id + ':' + index} task={taskId} run={row.id} stage={step ? index + 1 : 0} live={live} />
+          ) : view === 'input' && step ? (
             <section>
               <strong>
                 {step.runtime === 'ai' ? 'AI 提示词' : '标准输入'}
@@ -459,7 +481,7 @@ function ProgramLogDialog({
                 {step.input === undefined ? '没有记录输入' : step.input || '（空）'}
               </pre>
             </section>
-          ) : !output ? (
+          ) : !output || live ? (
             <p>等待执行结果…</p>
           ) : view === 'raw' ? (
             <pre tabIndex={0} aria-label="标准输出">
@@ -468,7 +490,9 @@ function ProgramLogDialog({
           ) : (
             <ResultBody key={index} run={{ id: row.id, task_id: row.task_id, result: output }} />
           )}
-          {view !== 'input' && output?.stderr && (
+          {view !== 'input' && view !== 'log' && (output?.stdout_truncated || output?.stderr_truncated) &&
+            <small>原始输出仅保留每路最后 64 KiB，更多内容见运行日志。</small>}
+          {view !== 'input' && view !== 'log' && output?.stderr && (
             <section>
               <strong>标准错误</strong>
               <pre tabIndex={0}>{output.stderr}</pre>

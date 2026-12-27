@@ -36,6 +36,7 @@ import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js
 import {serverResourceSampler} from './services/server-resources.js';
 import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
 import {migrateTabStorage,prepareSuperAgentWorkspaces} from './services/tab-storage.js';
+import {sweepProgramLogs} from './services/program-logs.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {cleanupStaleRunningSessions,startPendingSessionWatchdog,} from './services/session-manager.js';
 import {agentDescriptors,getAgent} from './services/agents/index.js';
@@ -137,6 +138,8 @@ async function start() {
   const migrated = await migrateTabStorage();
   tlog(`[STARTUP] migrateTabStorage: ${Date.now() - t}ms`);
   if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Agent storage migration');
+  void sweepProgramLogs();
+  setInterval(sweepProgramLogs, 12 * 60 * 60 * 1000).unref();
   void sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
   startPendingSessionWatchdog();

@@ -549,3 +549,97 @@ test('isolates manual plain reports and failure badges across two agents', async
     await page.request.delete('/api/projects/' + project.id);
   }
 });
+
+test('streams program logs through refresh, reconnect, and completion', async ({ page }) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  await expect(page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).resolves.toBeOK();
+  const root = join(process.cwd(), '.test-data/e2e');
+  const path = join(root, 'manual-' + randomUUID());
+  mkdirSync(path);
+  const { project } = await (await page.request.post('/api/projects', { data: { name: '发布检查', path } })).json();
+  const ids: string[] = [];
+  const tasks: string[] = [];
+  let runId = '';
+  try {
+    const {session} = await (await seedConversation(page, project.id)).json();
+    ids.push(session.id);
+    let interrupt = false;
+    let reconnects = 0;
+    await page.routeWebSocket('**/api/stream', socket => {
+      const server = socket.connectToServer();
+      reconnects++;
+      server.onMessage(message => {
+        if (interrupt && message.toString().includes('program-log.changed')) {
+          interrupt = false;
+          void server.close();
+          void socket.close();
+        } else socket.send(message);
+      });
+    });
+    const created = await page.request.post('/api/scheduled-tasks', { data: {
+      name: '实时进度', target_type: 'existing', target_session_id: ids[0], project_id: project.id, enabled: false,
+      schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
+      program: { runtime: 'python', timeout: 60, source: `import sys, time, pathlib
+for i in range(3):
+    print("进度", i, file=sys.stderr)
+    while not pathlib.Path(str(i)).exists():
+        time.sleep(0.05)
+print('{"summary":"三步完成","level":"success"}')` },
+    }});
+    await expect(created).toBeOK();
+    tasks.push((await created.json()).task.id);
+    const base = '/api/scheduled-tasks/' + tasks[0];
+    const receipt = await page.request.post(base + '/run?background=true');
+    runId = (await receipt.json()).run.id;
+    await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+    await page.request.put('/api/user-state/app', { data: { value: {
+      projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: 'project-' + project.id,
+    } } });
+    await page.request.put('/api/user-state/' + encodeURIComponent('project:' + project.id), { data: { value: {
+      terminalInstances: ids.map((id, i) => ({ id, label: '检查' + i })), activeTerminalId: ids[0], explorerInstances: [],
+    } } });
+    await page.routeWebSocket('**/conversation/stream*', socket => {
+      socket.send(JSON.stringify({ type: 'snapshot', messages: [], busy: false, stage: 'idle' }));
+    });
+    await page.goto('/');
+    const card = page.getByRole('article', {name:'程序结果 实时进度'}).filter({visible:true});
+    const dialog = page.getByRole('dialog', {name:'执行日志 · 实时进度'});
+    const output = dialog.getByRole('log');
+    await card.getByRole('button').click();
+    await expect(output).toContainText('进度 0');
+    writeFileSync(join(path,'0'),'');
+    await expect(output).toContainText('进度 1');
+    await expect(dialog).toContainText('运行中');
+    await page.setViewportSize({width:390,height:800});
+    await page.reload();
+    await card.getByRole('button').click();
+    await expect(output).toContainText('进度 1');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({path:test.info().outputPath('live-log.png')});
+    const before = reconnects;
+    interrupt = true;
+    writeFileSync(join(path,'1'),'');
+    await expect.poll(() => reconnects).toBeGreaterThan(before);
+    await expect(output).toContainText('进度 2');
+    await expect(output.getByText('进度 1',{exact:true})).toHaveCount(1);
+    writeFileSync(join(path,'2'),'');
+    await expect(dialog).toContainText('三步完成');
+    await dialog.getByRole('button',{name:'运行日志'}).click();
+    await expect(output).toContainText('进度 0');
+    await expect(output).toContainText('三步完成');
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button',{name:'下载日志'}).click();
+    expect((await download).suggestedFilename()).toBe(runId+'.log');
+  } finally {
+    if (runId) {
+      const base = '/api/scheduled-tasks/'+tasks[0];
+      await page.request.post(base+'/stop',{data:{run_id:runId}});
+      await expect.poll(async()=> (await (await page.request.get(base+'/runs?run_id='+runId)).json()).runs[0].status).not.toBe('running');
+    }
+    for (const id of tasks) await page.request.delete('/api/scheduled-tasks/' + id);
+    for (const id of ids) await page.request.delete('/api/sessions/' + id);
+    await page.request.delete('/api/projects/' + project.id);
+  }
+});

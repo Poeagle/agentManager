@@ -27,7 +27,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
     const eventFeatures:Record<string,Feature> = {
       [providerUsageEvent]:'usage',
       [dailyUsageEvent]:'usage', [codexAccountStatusUpdatedEvent]:'usage', [codexInsightsUpdatedEvent]:'usage',
-      'notification.changed':'notifications','scheduled-task.changed':'scheduled','feedback.changed':'feedback',
+      'notification.changed':'notifications','scheduled-task.changed':'scheduled','program-log.changed':'scheduled','feedback.changed':'feedback',
       'knowledge.changed':'knowledge','knowledge.published':'knowledge','session.controls':'session_controls',
     };
     const unsubscribe = subscribe((event: any) => {
@@ -57,7 +57,8 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         try{const data=JSON.parse(event.data||'{}');if(data.targetUserId===userId||data.actorUserId===userId)socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
       }
-      if(event.type==='notification.changed'||event.type==='scheduled-task.changed'){
+      if (event.type === 'program-log.changed' && (!browser || socket.bufferedAmount > 1024 * 1024)) return;
+      if(event.type==='notification.changed'||event.type==='scheduled-task.changed'||event.type==='program-log.changed'){
         try{const data=JSON.parse(event.data||'{}');if(data.user_id!==userId||!userHasPermission(userId,'agent_api'))return;socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
       }

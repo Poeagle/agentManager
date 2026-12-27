@@ -1,3 +1,4 @@
+import { storedSteps } from './program-logs.js';
 import { programRoot } from './program-execution.js';
 import type { AgentContext, AgentTurnNotice } from './agents/types.js';
 import { getDb } from '../db/index.js';
@@ -26,7 +27,7 @@ export function recordProgram(task: ScheduledTaskRow, id: string, execution: Exe
     session = task.target_session_id!,
     now = Date.now(),
     finished = new Date(now).toISOString();
-  const { files, stdout, stderr, ...result } = execution;
+  const { files, stdout, stderr, steps, ...result } = execution;
   const alert = !execution.cancelled && !execution.interrupted && ['warning', 'error'].includes(result.level);
   const previous = db
     .prepare(
@@ -34,24 +35,25 @@ export function recordProgram(task: ScheduledTaskRow, id: string, execution: Exe
     )
     .get(task.id) as { alert: number } | undefined;
   const recovery = !!previous?.alert && !alert && !result.cancelled && !result.interrupted;
-  const body = JSON.stringify({ ...result, recovery });
-  const bytes = files.reduce((n, f) => n + f.bytes.length, Buffer.byteLength(body + stdout + stderr));
+  const body = JSON.stringify({ ...result, steps: steps && storedSteps(steps), recovery });
+  const logs = steps ? steps.reduce((n, step) => n + (step.output?.log_bytes ?? 0), 0) : result.log_bytes ?? 0;
+  const bytes = files.reduce((n, f) => n + f.bytes.length, Buffer.byteLength(body) + logs);
   db.prepare(
     `INSERT INTO program_results(run_id,task_id,session_id,name,finished,visible_at,alert,result,stdout,stderr,bytes,notice_pending)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,1)
     ON CONFLICT(run_id) DO UPDATE SET finished=excluded.finished,alert=excluded.alert,result=excluded.result,
       stdout=excluded.stdout,stderr=excluded.stderr,bytes=excluded.bytes,notice_pending=1`,
-  ).run(id, task.id, session, task.name, finished, finished, +alert, body, stdout, stderr, bytes);
+  ).run(id, task.id, session, task.name, finished, finished, +alert, body, '', '', bytes);
   files.forEach((f, i) =>
     db.prepare('INSERT INTO program_files VALUES(?,?,?,?,?)').run(id, i, f.name, f.mime, f.bytes),
   );
   // Large snapshots must not grow the database without limit. Preserve lightweight run receipts.
-  db.prepare(
+  const expired = db.prepare(
     `DELETE FROM program_results WHERE run_id IN (
     SELECT run_id FROM (SELECT run_id,row_number() OVER w n,sum(bytes) OVER w size FROM program_results
-    WHERE task_id=? WINDOW w AS (ORDER BY finished DESC,rowid DESC)) WHERE n>2000 OR size>67108864)`,
-  ).run(task.id);
-  return { alert, recovery };
+    WHERE task_id=? WINDOW w AS (ORDER BY finished DESC,rowid DESC)) WHERE n>2000 OR size>67108864) RETURNING run_id`,
+  ).all(task.id) as {run_id:string}[];
+  return { alert, recovery, expired };
 }
 
 export async function notifyProgram(

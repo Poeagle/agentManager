@@ -103,7 +103,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.0.1',
+    version:'7.1.0',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -628,9 +628,19 @@ export function getAgentApiContract() {
       },
       {
         category:'Scheduled tasks',method:'GET',
+        path:'/api/scheduled-tasks/:id/logs/:runId', resource:'scheduled_task', operations:['logs'],
+        keywords:['定时程序实时日志','查看定时任务实时输出','执行中的程序日志','定时任务运行日志','live program logs'],
+        description:'Read a page of live or archived stdout and stderr for your scheduled program. Requires current project execution and target access. Never re-run a program to retrieve its logs.',
+        request:{stage:{type:'integer',required:false,description:'0 for standalone programs (default). For workflows specify a one-based program stage.'},
+          after:{type:'integer',required:false,description:'Last next cursor for this run and stage. Default 0.'}},
+        response:{entries:'Ordered chunks with seq, at (Unix ms), stream and text.',first:'Earliest retained sequence.',next:'Last sequence returned. Pass as after.',more:'Read another page now.',reset:'Discard stale entries.',truncated:'Earlier entries have expired.'},
+        errors:{400:'Invalid cursor or stage',403:'Program access revoked',404:'Task, run or archive unavailable'},
+      },
+      {
+        category:'Scheduled tasks',method:'GET',
         path: '/api/scheduled-tasks/:id/runs', resource: 'scheduled_task', operations: ['runs'],
         keywords: ['查看阶段日志','定时程序重启中断','按运行 ID 查询结果','查看定时任务最近运行记录', '定时任务运行历史','翻页查更早的定时执行记录', '计划任务执行记录', 'scheduled task run history'],
-        description: 'List 10 recent run summaries by default for one scheduled task owned by the logged-in user. For a program use run_id for structured result, stdout, stderr, analysis and exit code. Single program success means exit 0, independent of result.level. Workflow result.steps contains per-stage depends_on, status, timestamps, input (stdin or expanded prompt) and output with rendered blocks and logs. A failed stage fails the run even when a later report succeeds.',
+        description: 'List 10 recent run summaries by default for one scheduled task owned by the logged-in user. For a program use run_id for structured result, stdout, stderr, analysis and exit code. Each raw stream retains its last 64 KiB. Check stdout_truncated, stderr_truncated and log_error on the result or stage output. Use scheduled_task.logs for live output and longer history. Single program success means exit 0, independent of result.level. Workflow result.steps contains per-stage depends_on, status, timestamps, input (stdin or expanded prompt) and output with rendered blocks and logs. A failed stage fails the run even when a later report succeeds.',
         request:{view:{type:'summary | full',required:false,description:'Prefer summary for status checks. Summary is the default. Omit with run_id.'},
           limit:{type:'integer',required:false,description:'1–50. Default 10 for summary and 50 for full lists. Omit with run_id.'},
           before:{type:'string',required:false,description:'Pass next_before for older runs, without run_id.'},run_id:{type:'string',required:false,description:'Only for detail. Omit all paging and view fields.'}},

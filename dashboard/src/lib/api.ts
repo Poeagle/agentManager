@@ -580,6 +580,8 @@ export const api = {
     runs: (id: string, before?: string) =>
       fetchJSON<{ runs: ScheduledTaskRun[]; next_before?: string }>(
         `/scheduled-tasks/${id}/runs?view=full` + (before ? '&before='+encodeURIComponent(before) : '')),
+    logs: (id:string,run:string,stage:number,after:number,signal:AbortSignal) =>
+      fetchJSON<ProgramLogPage>(`/scheduled-tasks/${encodeURIComponent(id)}/logs/${encodeURIComponent(run)}?stage=${stage}&after=${after}`,{signal}),
     result: (id:string,run:string)=>fetchJSON<{runs:ScheduledTaskRun[]}>(`/scheduled-tasks/${id}/runs?run_id=${encodeURIComponent(run)}`),
     results: (session:string,before:number|null,signal:AbortSignal)=>fetchJSON<{messages:ProgramMessage[];before:number|null}>(
       '/scheduled-tasks/program-results?session_id='+encodeURIComponent(session)+(before?'&before='+before:''),{signal}),
@@ -1091,7 +1093,14 @@ export type ProgramBlock=
  | {type:'table';columns:string[];rows:ProgramCell[][]}
  | {type:'chart';title?:string;labels:string[];values:number[]}
  | {type:'file'|'image';name:string;index:number};
+export interface ProgramLogEntry {
+  seq:number; at:number; stream:'stdout'|'stderr'; text:string;
+}
+export interface ProgramLogPage {
+  entries:ProgramLogEntry[]; first:number; next:number; more:boolean; reset:boolean; truncated:boolean;
+}
 export interface ProgramResult {
+  log_bytes?:number; log_error?:string; stdout_truncated?:boolean; stderr_truncated?:boolean;
   summary:string;level:string;content:ProgramBlock[];duration_ms:number;exit_code:number|null;
   channel?:string;recovery?:boolean;steps?:StageReceipt[];failure?:string;
 }

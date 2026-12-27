@@ -5,6 +5,7 @@ import {validateNotice} from '../services/scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../services/feature-permissions.js';
 import {userHasPermission} from '../services/rbac.js';
 import {executionProject,programRoot,programSchema,validateProgram,stopProgram,type Program} from '../services/program-execution.js';
+import {programLogPage, removeProgramLogs, restoreProgramOutput} from '../services/program-logs.js';
 import {programFeed} from '../services/program-results.js';
 import {canExecuteSchedule,scheduleBusy} from '../services/scheduled-task-runner.js';
 import {assertEnvironmentUse,canUseEnvironment} from '../services/agents/environment-access.js';
@@ -328,6 +329,9 @@ const listQuery = projectQuery.partial().extend({
   limit:z.string().regex(/^(?:[1-9][0-9]?|100)$/).transform(Number).optional(),
   offset:z.string().regex(/^\d{1,9}$/).transform(Number).optional(),
 });
+const logNumber = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative());
+const programLogQuery = z.strictObject({ stage: logNumber.optional(), after: logNumber.optional() });
+
 function queryError(error:z.ZodError) {
   const fields=inputErrorFields(error);
   return {error:'缺少或无效的查询参数 '+fields.join(', '),fields};
@@ -438,6 +442,22 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
+  app.get<{ Params: { id: string; runId: string } }>('/scheduled-tasks/:id/logs/:runId', async (req, reply) => {
+    const parsed = programLogQuery.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send(queryError(parsed.error));
+    const task = taskForUser(req.params.id, req.user!.id);
+    if (!task?.program) return reply.code(404).send({error:'程序任务不存在'});
+    try { programRoot(req.user!.id, task); }
+    catch { return reply.code(403).send({error:'无权读取程序日志'}); }
+    const run = req.params.runId;
+    const receipt = getDb().prepare('SELECT finished FROM program_results WHERE run_id=? AND task_id=?')
+      .get(run,task.id) as {finished:string} | undefined;
+    if (!receipt) return reply.code(404).send({error:'运行记录不存在或已过期'});
+    const page = await programLogPage(run, parsed.data.stage ?? 0, parsed.data.after ?? 0, !receipt.finished);
+    if (!page) return reply.code(404).send({error:'没有可用的阶段日志'});
+    return reply.header('Cache-Control','private, no-store').send(page);
+  });
+
   app.get<{ Params: { id: string } }>(
     '/scheduled-tasks/:id/runs',
     async (req, reply) => {
@@ -498,17 +518,16 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         CASE WHEN @id IS NOT NULL THEN p.stderr END stderr ${range}`,
         )
         .all(args) as Array<{ id:string; error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
-      return {
-        ...(runs.length>limit && {next_before:runs[limit-1].id}),
-        runs: runs.slice(0,limit).map(({notice_policy,...run}) => ({
+      const records = runs.slice(0,limit).map(({notice_policy,...run}) => ({
           ...run,
           delivery_details:JSON.parse(run.delivery_details),
           execution: executionEvidence(run.execution),
           deliveries: JSON.parse(run.deliveries),
           result: run.result ? JSON.parse(run.result) : undefined,
           error: dispatchReason(run.error),
-        })),
-      };
+        }));
+      if (id && records[0]?.result) await restoreProgramOutput(id, records[0]);
+      return { ...(runs.length>limit && {next_before:runs[limit-1].id}), runs: records };
     },
   );
 
@@ -709,10 +728,14 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.delete<{ Params: { id: string } }>('/scheduled-tasks/:id', async (req, reply) => {
-    if(taskForUser(req.params.id,req.user!.id)&&scheduleBusy(req.params.id))return reply.code(409).send({error:'任务正在派发或执行，请等待结束'});
+    const task = taskForUser(req.params.id, req.user!.id);
+    if (!task) return reply.status(404).send({error:'定时任务不存在'});
+    if (scheduleBusy(task.id)) return reply.code(409).send({error:'任务正在派发或执行，请等待结束'});
+    const archives = getDb().prepare('SELECT run_id FROM program_results WHERE task_id=?').all(task.id) as {run_id:string}[];
     const result = getDb().prepare('DELETE FROM scheduled_tasks WHERE id = ? AND user_id = ?')
       .run(req.params.id, req.user!.id);
     if (!result.changes) return reply.status(404).send({ error: '定时任务不存在' });
+    for (const row of archives) await removeProgramLogs(row.run_id);
     scheduledTasksChanged(req.user!.id);
     return { ok: true };
   });

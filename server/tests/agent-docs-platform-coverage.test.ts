@@ -750,6 +750,12 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
       const report = history.json().runs[0];
       expect(report.status,report.stderr).toBe('success');
       expect(report.result.summary).toBe('Daily usage: 300 tokens, 4% quota');
+      const logs = {resource:'scheduled_task',operation:'logs',
+        path_params:{id:created.json().task.id,runId:run.json().run.id},query:{after:0}};
+      expect((await invocation(logs)).statusCode).toBe(404);
+      expect((await call({action:'call',...logs})).structuredContent).toMatchObject({
+        data:{entries:[{stream:'stdout',text:expect.stringContaining('Daily usage: 300 tokens')}]},
+      });
     } finally { config.port = previous; }
 
     // A newly published disk generation is only visible after a background rebuild.
@@ -1314,6 +1320,11 @@ it('discovers exact operations before paging and never substitutes a forbidden o
   const lookup = (query: Record<string,string>) => app.inject({url:'/api/agent-docs/apis',query,
     headers:{authorization:'Bearer '+memberToken}});
   const resource='scheduled_task';
+  const logs='GET /api/scheduled-tasks/:id/logs/:runId';
+  for(const query of [{resource,operation:'logs'},{q:'定时程序实时日志'}]){
+    expect((await lookup(query)).json().endpoints).toContainEqual(expect.objectContaining({endpoint_id:logs}));
+  }
+  expect((await invocation({endpoint_id:logs,path_params:{id:'missing',runId:'missing'},query:{stage:1,after:0}})).statusCode).toBe(404);
   for(const [operation,id] of [['pause','PATCH /api/scheduled-tasks/:id'],['resume','PATCH /api/scheduled-tasks/:id'],
     ['stop','POST /api/scheduled-tasks/:id/stop'],['delete','DELETE /api/scheduled-tasks/:id']]){
     const result = (await lookup({resource,operation})).json();

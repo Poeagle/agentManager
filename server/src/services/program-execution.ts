@@ -1,3 +1,4 @@
+import { captureProgramLog, priorProgramLog } from './program-logs.js';
 import { stageDependencies } from '../shared/schedule.js';
 import { fileURLToPath } from 'node:url';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
@@ -448,6 +449,10 @@ export interface Execution {
   files: Snapshot[];
   notify?:boolean;
   trigger_agent?: boolean;
+  log_bytes?: number;
+  log_error?: string;
+  stdout_truncated?: boolean;
+  stderr_truncated?: boolean;
   stdout: string;
   stderr: string;
   exit_code: number | null;
@@ -582,11 +587,11 @@ export async function executeProgram(
   runId: string,
   root: string,
   config: Program,
-  stdin = '',
-  signal?: AbortSignal,
-  resumable = false,
-  owner?: ProgramOwner,
+  owner: ProgramOwner,
+  options: { stdin: string; signal?: AbortSignal; stage?: number; resumable?: boolean; resume?: boolean },
 ): Promise<Execution> {
+  const { stdin, signal, stage = 0, resumable, resume } = options;
+  const previous = resume ? await priorProgramLog(runId) : [];
   root = realpathSync(root);
   const invocation = prepareProgram(root, config);
   const { cwd } = invocation;
@@ -594,9 +599,8 @@ export async function executeProgram(
   const start = Date.now();
   // Isolate host files, environment and descendant processes. Never fall back to a login shell.
   const mac = process.platform === 'darwin';
-  if (config.platform_api && !owner) throw Error('缺少定时任务身份');
   const sandbox = mac ? macProgram(root, invocation, !!config.platform_api) : linuxProgram(root, invocation, !!config.platform_api);
-  const connection = config.platform_api && owner ? programConnection(owner, root, config.timeout ?? 300, config.platform_api === 'read') : undefined;
+  const connection = config.platform_api ? programConnection(owner, root, config.timeout ?? 300, config.platform_api === 'read') : undefined;
   const launch = () =>
     spawn(sandbox.executable, sandbox.args, {
       cwd: mac ? cwd : undefined,
@@ -658,19 +662,14 @@ export async function executeProgram(
     kill(shutdown ? restartReason : '手动停止');
   };
   const cancel = () => stop(signal?.reason === restartReason);
-  active.set(runId, stop);
+  const processKey = stage ? runId + ':' + stage : runId;
+  active.set(processKey, stop);
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
-  const stdout: Buffer[] = [],
-    stderr: Buffer[] = [];
-  let left = 65536;
-  function collect(list: Buffer[], chunk: Buffer) {
-    if (left > 0) list.push(chunk.subarray(0, left));
-    left -= chunk.length;
-    if (left < 0 && !failure) kill('输出超过 64 KiB，较大结果请写入附件');
-  }
-  child.stdout.on('data', (chunk) => collect(stdout, chunk));
-  child.stderr.on('data', (chunk) => collect(stderr, chunk));
+  const credential = connection?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const log = captureProgramLog(runId, stage, owner.user_id, credential, previous);
+  child.stdout.on('data', log.stdout);
+  child.stderr.on('data', log.stderr);
   try {
     const code = await new Promise<number | null>((done) => {
       child.once('error', () => {
@@ -678,21 +677,21 @@ export async function executeProgram(
       });
       child.once('close', done);
     });
-    const credential = connection?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
-    const output = (chunks: Buffer[]) => {
-      const text = Buffer.concat(chunks).toString();
-      return credential ? text.replaceAll(credential, '[redacted]') : text;
-    };
-    const out = output(stdout), err = output(stderr);
+    // The child has exited. Do not target its process group during async archiving.
+    clearTimeout(timer);
+    active.delete(processKey);
+    signal?.removeEventListener('abort', cancel);
+    const captured = await log.finish();
     if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
-    const { structuredSummary, ...report } = parseOutput(out, root, cwd, credential);
+    const { structuredSummary, ...report } = captured.stdout_truncated
+      ? { summary: '标准输出超过 64 KiB，详见执行日志', content: [], level: 'info', files: [], structuredSummary: undefined }
+      : parseOutput(captured.stdout, root, cwd, credential);
     const result = failure
       ? { ...report, summary: interrupted || cancelled ? failure : structuredSummary || failure, level: 'error', trigger_agent: false }
       : report;
     return {
       ...result,
-      stdout: out,
-      stderr: err,
+      ...captured,
       exit_code: code,
       duration_ms: Date.now() - start,
       failure,
@@ -701,9 +700,6 @@ export async function executeProgram(
       interrupted: interrupted || undefined,
     };
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', cancel);
-    active.delete(runId);
     cleanup();
   }
 }
