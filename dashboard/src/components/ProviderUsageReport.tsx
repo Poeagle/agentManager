@@ -110,7 +110,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const {page,pageSize,setPage}=pagination;
  const [details,setDetails]=useState(false);
  const [expandedPage,setExpandedPage]=useState(false);
- const periods=!live&&!analysis&&!details&&!search&&(dimension==='hour'||dimension==='day');
+ const periods=!live&&!details&&!search&&(dimension==='hour'||dimension==='day');
  const url=path+(periods?(hourly?'?granularity=hour&view=periods':'?view=periods'):hourly?'?granularity=hour':'');
  const usage=useQuery({
   queryKey:[...queryKey,live?[root,page,pageSize,page?version:'']:url],
@@ -123,7 +123,29 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
   refetchInterval:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?5000:300_000,
  });
- const data=usage.isError && live ? undefined : usage.data?.usage;
+ // A trend needs the same snapshot as the calendar. Only a project
+ // search, column filter or explicit ranking request needs individual models.
+ const base=usage.isError && live ? undefined : usage.data?.usage;
+ const periodSummary=analysis&&base?.view==='periods';
+ const [rankingScope,setRankingScope]=useState('');
+ const scopeKey=JSON.stringify([path,dimension,from,to]);
+ const rankParams=new URLSearchParams({granularity:hourly?'hour':'day'});
+ if(from)rankParams.set('from',from);
+ if(to)rankParams.set('to',to);
+ const rankUrl=path+'?'+rankParams;
+ const rankingRequested=periodSummary&&rankingScope===scopeKey&&(!from||!to||from<=to);
+ const ranking=useQuery({
+   queryKey:[...queryKey,rankUrl,base?.report_generated_at,'rankings'],
+   enabled:rankingRequested,retry:false,staleTime:300_000,gcTime:60_000,
+   queryFn:({signal})=>readAccountPages(rankUrl,AbortSignal.any([signal,AbortSignal.timeout(120_000)])),
+ });
+ // Replace the complete view together. Never add a period to its own rows.
+ const data=rankingRequested&&ranking.data?.usage.report_pending===undefined&&ranking.data?.usage
+   ?ranking.data.usage:base;
+ const rankingControl=!periodSummary||data!==base?undefined:
+   rankingRequested&&ranking.isFetching?<span role="status">正在读取项目和模型占比…</span>:
+   rankingRequested?<span role="alert">项目和模型占比暂不可用。<button className="ci-button" onClick={()=>void ranking.refetch()}>重试</button></span>:
+   <button className="ci-button" onClick={()=>setRankingScope(scopeKey)}>查看项目和模型占比</button>;
  const adoptPage=useEffectEvent((index:number)=>{setPage(index);setExpansion({});setExpandedPage(false);});
  useEffect(()=>{
    if(live&&data?.version&&data.page!==undefined&&data.page!==page)adoptPage(data.page);
@@ -176,8 +198,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  };
  const remoteGroups=live&&data?.groups!==undefined;
  const calendarRows=calendar&&!from&&!to?data.rows:datedRows;
- const groups=useMemo(()=>calendar?sortGroups(calendarGroups(calendarRows,hourly),model.sort):data?.groups??local.groups,
-   [calendar,calendarRows,hourly,model.sort,data?.groups,local.groups]);
+ const groups=useMemo(()=>analysis?[]:calendar?sortGroups(calendarGroups(calendarRows,hourly),model.sort):data?.groups??local.groups,
+   [analysis,calendar,calendarRows,hourly,model.sort,data?.groups,local.groups]);
  const count=data?.total??groups.length;
  const pages=tablePageCount(count,pageSize)!;
  const currentPage=data?.page??Math.min(page,pages-1);
@@ -230,7 +252,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
-     <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
+     <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setRankingScope('');setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
     </div>
@@ -264,7 +286,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {!calendar&&rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
-      <UsageAnalysis selection={selection} onSelect={selectRange} summaryRows={summaryRows}
+      <UsageAnalysis rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
        apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}

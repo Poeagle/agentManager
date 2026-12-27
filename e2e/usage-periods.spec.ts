@@ -512,3 +512,42 @@ test('opens cached account periods and reads only expanded dates without replayi
  await expect(page.locator('tr.ci-day')).toHaveCount(10);
  expect(queries).toHaveLength(4);
 });
+
+test('hourly analysis renders all 2130 periods without requesting 7439 project rows',async({page})=>{
+ const hourlyRequests:string[]=[];
+ const metrics={tokens:{total_tokens:1000},estimated_usd:1,actual_quota:0.1};
+ const rows=Array.from({length:2130},(_,i)=>{
+  const hour=new Date(Date.UTC(2026,11,10)-i*3600000).toISOString();
+  return {...metrics,date:hour.slice(0,10),hour,project_count:4};
+ });
+ await page.route('**/api/codex/**',route=>{
+  const url=new URL(route.request().url());
+  if(!url.pathname.endsWith('/insights'))return route.fulfill({json:{account:{},resets:null}});
+  const hourly=url.searchParams.get('granularity')==='hour';
+  if(hourly)hourlyRequests.push(url.search);
+  const periods=url.searchParams.get('view')==='periods';
+  const detail={...metrics,date:'2026-12-10',cwd:'/project',models:[{...metrics,model:'test'}]};
+  const offset=Number(url.searchParams.get('offset')??0);
+  const count=offset?100:5000;
+  const total=7439;
+  return route.fulfill({json:{usage:{initialized:true,timezone:'UTC',quota_basis:'interval',partial:false,
+   ...hourly&&periods?{view:'periods',rows,total_rows:rows.length}:hourly?{
+    rows:Array.from({length:Math.min(count,total-offset)},(_,j)=>({...detail,hour:rows[(j+offset)%rows.length].hour})),
+    version:'a'.repeat(24),total_rows:total,next_offset:offset+count<total?offset+count:null
+   }:{rows:[detail]}}}});
+ });
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await page.getByRole('button',{name:'用量分析'}).click();
+ const slider=page.getByRole('slider');
+ await expect(slider).toHaveAttribute('aria-valuemax','1');
+ const start=Date.now();
+ await page.getByRole('button',{name:'按小时'}).click();
+ await expect(page.locator('.ci-average')).toContainText('2130 小时');
+ console.log('Hourly chart ms',Date.now()-start,'requests',hourlyRequests.length);
+ expect(hourlyRequests).toEqual(['?granularity=hour&view=periods']);
+ await page.getByRole('button',{name:/Token 总量/}).click();
+ await expect(slider).toHaveAttribute('aria-valuetext',/1K/);
+ await page.getByRole('button',{name:'近 7 天'}).click();
+ await expect(page.locator('.ci-average')).toContainText('145 小时');
+ expect(hourlyRequests).toHaveLength(1);
+});
