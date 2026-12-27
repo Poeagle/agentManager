@@ -64,8 +64,9 @@ function matchesManagedThread(threadId: string, thread?: RecoverableThread) {
   return thread?.id === threadId && (!provider || !thread.modelProvider || provider === thread.modelProvider);
 }
 
-async function recoverManagedCodexThread(request: CodexRequest, threadId: string, thread: RecoverableThread,
+export async function recoverManagedCodexThread(request: CodexRequest, threadId: string, thread: RecoverableThread,
   toolEnvironment?: Record<string,string>) {
+  if(!matchesManagedThread(threadId,thread))throw new CodexInputTargetChanged();
   const restored = await request('thread/resume', {
     threadId, excludeTurns:true,
     ...(typeof thread.model === 'string' ? {model:thread.model} : {}),

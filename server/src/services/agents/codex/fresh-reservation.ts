@@ -23,6 +23,23 @@ const reserved=new Map<string,Reservation>();
 const followUps=new Map<string,Reservation>();
 const limits={threads:16,followUps:2,parallel:2,queued:16,lifetime:30*60_000};
 let managed=new Set<string>();
+// Keep only the last attempted stage for managed sources. Diagnostics
+// expose aggregate counts, never thread IDs or engine error text.
+type Stage = 'source'|'recovery'|'settings'|'model'|'start'|'validation';
+const stages=new Map<string,Stage>();
+export function standbyStage(id:string,stage:Stage){
+  if(managed.has(id))stages.set(id,stage);
+}
+export function standbyGaps(){
+  const missing:Record<string,number>={};
+  for(const id of managed){
+    const slot=reserved.get(id);
+    if(slot&&!slot.claiming&&slot.expires>Date.now())continue;
+    const key=stages.get(id)??'binding';
+    missing[key]=(missing[key]??0)+1;
+  }
+  return missing;
+}
 const capacity=()=>Math.max(limits.threads,managed.size);
 const leaseLimit=()=>capacity()+limits.followUps+limits.parallel;
 
@@ -120,6 +137,7 @@ function cancelJob(source:string){
   preparing.delete(source);
 }
 export function forgetFreshCodexConversation(threadId:string) {
+  stages.delete(threadId);
   cancelJob(threadId);
   remove(reserved,threadId);
   remove(followUps,threadId);
@@ -127,6 +145,7 @@ export function forgetFreshCodexConversation(threadId:string) {
 
 export async function closeFreshCodexConversations(){
   managed.clear();
+  stages.clear();
   for(const key of queued.keys())cancelJob(key);
   preparing.clear();
   for(const key of reserved.keys())forgetFreshCodexConversation(key);
@@ -147,6 +166,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
       const started=job.starting;
       job.starting={key,ready:started?Promise.race([started.ready,available]):available};
     }
+    standbyStage(source,'start');
     const {thread}=await request('thread/start',params);
     const id=thread?.id;
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||id===source||id===reserved.get(source)?.id)return;
@@ -162,6 +182,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
     };
     try {
       // A started thread is not ready until we can prove it is idle and empty.
+      standbyStage(source,'validation');
       if(managed.has(source)&&!await blank(request,id,params,effort))return;
       const extra=reserved.has(source);
       if(current()&&(!extra||reserved.get(source)?.fingerprint===key)){
@@ -173,6 +194,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
           if(extra)remove(pool,oldest);
           else forgetFreshCodexConversation(oldest);
         }
+        stages.delete(source);
         pool.set(source,slot);
         expire();
         ready();
@@ -234,6 +256,7 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
   const current=()=>preparing.get(threadId)===job&&stillCurrent();
   const job:Job={done,finish,burst,run:async()=>{
     if(!current())return;
+    standbyStage(threadId,'source');
     await runInCodexEngine(engine,()=>plan(async(_,params)=>{
       if(!current())return;
       const start=()=>hold(threadId,params,current,job);
