@@ -36,7 +36,7 @@ export function intactParts(account:string,manifest:Manifest){
    stamp(join(root,part.quota))===part.quotaStamp);
 }
 type Manifest={
- version:2;account:string;day:string;timezone:string;source:string|null;checkpoint:string|null;
+ version:2|3;state?:string;account:string;day:string;timezone:string;source:string|null;checkpoint:string|null;
  meter?:QuotaView;liveFrom?:number;projection?:string;dates:Record<string,Part>;digest:string;
 };
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -52,7 +52,7 @@ export function dailyManifest(account:string,previous=false):Manifest|null{
  const data=JSON.parse(readFileSync(path,'utf8'));
  if(data.version===1)return null;
  const {digest,...body}=data;
- if(body.version!==2||body.account!==account||hash(JSON.stringify(body))!==digest)throw Error('Usage manifest checksum mismatch');
+ if((body.version!==2&&body.version!==3)||body.account!==account||hash(JSON.stringify(body))!==digest)throw Error('Usage manifest checksum mismatch');
  for(const [date,pair] of Object.entries(body.dates as Record<string,Part>)){
   if(!datePattern.test(date))throw Error('Invalid usage date');
   for(const kind of ['usage','quota'] as const)
@@ -61,18 +61,43 @@ export function dailyManifest(account:string,previous=false):Manifest|null{
  return data;
 }
 
-function readPart(root:string,file:string){
- if(!partPattern.test(file))throw Error('Invalid daily partition');
+export const statePattern=/^state-[a-f0-9]{64}\.csv$/;
+export function readPart(root:string,file:string){
+ if(!partPattern.test(file)&&!statePattern.test(file))throw Error('Invalid daily partition');
  const text=readFileSync(join(root,file),'utf8');
  if(!file.endsWith(hash(text)+'.csv'))throw Error('Usage CSV checksum mismatch');
  return decodeCsv(text);
+}
+
+// CSV v3 contains the original receipt (including identities without a
+// projection). Only the business fields enter the hourly and pricing views.
+export const receiptColumns=['minute','event_id','seen_day','timezone','day','cwd','model','tier','provider','hour','at',...tokenFields,'metadata','legacy_key','request_key','expanded'];
+function minuteProjection(data:unknown[][],manifest:Manifest,date:string){
+ const rows:unknown[][]=[],fallback=new Set<string>();
+ for(const row of data)if(row[0]==='summary'){
+  const summary=row[1] as unknown[];
+  rows.push(summary);
+  fallback.add(JSON.stringify(summary.slice(2,5)));
+ }
+ const watermark=date===manifest.day?manifest.liveFrom:undefined;
+ for(const row of data){
+  const [minute,id,,,day,cwd,model,tier,provider,hour,at]=row;
+  if(minute==='summary'||day==null||fallback.has(JSON.stringify([cwd,model,tier])))continue;
+  if(watermark!=null&&Date.parse(String(at))>=watermark)continue;
+  const metadata=JSON.parse(String(row[11+tokenFields.length]));
+  if(metadata._timezone&&metadata._timezone!==manifest.timezone)continue;
+  const tokens=Object.fromEntries(tokenFields.map((k,i)=>[k,row[11+i]]));
+  rows.push([day,minute,cwd,model,tier,tokens,1,metadata._session??null,provider,hour,at,typeof id==='string'?id:(id as {hex:string}).hex]);
+ }
+ return rows;
 }
 
 type Overlay=(account:string,date:string,timezone:string,start:number)=>unknown[][];
 export function readMinuteRows(account:string,date:string,manifest:Manifest,overlay?:Overlay){
  const part=manifest.dates[date];
  if(!part||manifest.account!==account)return [];
- const rows=readPart(usageCsvDirectory(account),part.usage);
+ const data=readPart(usageCsvDirectory(account),part.usage);
+ const rows=manifest.version===3?minuteProjection(data,manifest,date):data;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
   const live=overlay(account,date,manifest.timezone,manifest.liveFrom);
   const legacy=new Set(rows.filter(row=>row.length<12).map(row=>JSON.stringify(row.slice(2,5))));
@@ -120,18 +145,31 @@ function projectRows(rows:unknown[][],current:boolean){
  return [...groups.values(),...rows.filter(row=>row.length<12)];
 }
 
-type DailyExport={
- liveFrom?:number;from:string|null;
- details:(date:string,summary:unknown[][])=>unknown[][];
- samples:Map<string,unknown[][]>;
+export type ArchiveParts={
+ state:string;dates:Set<string>;dirty:Set<string>;readings:Map<string,unknown[][]>;
+ receipts:(date:string)=>unknown[][];
 };
+type DailyExport={
+ archive:ArchiveParts;
+ liveFrom?:number;from:string|null;
+};
+
+// Legacy rollups can coexist with receipts for the same reporting group.
+// Keep that entire group together if any bucket lacks a precise timestamp.
+function fallbackRows(rows:unknown[][]){
+ const key=(row:unknown[])=>JSON.stringify(row.slice(2,5));
+ const legacy=new Set(rows.filter(row=>!row[1]).map(key));
+ return legacy.size?rows.filter(row=>legacy.has(key(row))):[];
+}
 export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,projection?:string,increment?:DailyExport){
  const root=usageCsvDirectory(account);
  mkdirSync(root,{recursive:true,mode:0o700});
  let old:Manifest|null=null;
  try{old=dailyManifest(account);}catch(error){if(increment?.from)throw error;}
  const {day,timezone,source=null,checkpoint=null}=snapshot;
- const compatible=old?.timezone===timezone&&old.source===source;
+ const archive=increment?.archive;
+ const compatible=old?.timezone===timezone&&old.source===source&&old.version===(archive?3:2);
+ if(old?.version===3&&!archive)throw Error('Refusing to replace the CSV ledger with a projection');
  const dates:Record<string,Part>={};
  const usage=new Map<string,unknown[][]>(),observed=new Map<string,unknown[][]>();
  function add(map:Map<string,unknown[][]>,date:string,row:unknown[]){
@@ -141,8 +179,9 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  }
  for(const row of [...snapshot.history,...snapshot.current])add(usage,String(row[0]),row);
  for(const row of snapshot.observed??[])add(observed,String(row[0]).slice(0,10),['hour',...row,null,null]);
- const samples=increment?.samples??new Map([[day,snapshot.quota]]);
+ const samples=new Map([[day,snapshot.quota]]);
  const keys=new Set([...usage.keys(),...observed.keys(),...samples.keys(),day]);
+ if(archive)for(const date of archive.dates)keys.add(date);
  if(compatible&&increment)for(const date of Object.keys(old!.dates))keys.add(date);
  function save(kind:'usage'|'quota',date:string,text:string){
   const name=kind+'-'+date+'-'+hash(text)+'.csv',path=join(root,name);
@@ -152,32 +191,34 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  for(const date of [...keys].sort()){
   if(!datePattern.test(date))throw Error('Invalid usage date');
   const prior=compatible?old?.dates[date]:undefined;
-  const keep=prior&&increment?.from&&date<increment.from;
+  const keep=prior&&increment?.from&&date<increment.from&&!archive?.dirty.has(date);
   const rows=usage.get(date)??[];
-  const detail=!keep&&increment?increment.details(date,rows):rows;
-  const file=keep?prior.usage:save('usage',date,encodeCsv(columns,detail));
-  const detailed=keep?prior.detailed:detail.every(row=>row.length===columns.length);
+  const detail=!keep&&increment?fallbackRows(rows):rows;
+  const file=keep?prior.usage:save('usage',date,archive?
+    encodeCsv(receiptColumns,[...archive.receipts(date),...detail.map(row=>['summary',row,...Array(receiptColumns.length-2).fill(null)])]):
+    encodeCsv(columns,detail));
+  const detailed=keep?prior.detailed:archive?detail.length===0:detail.every(row=>row.length===columns.length);
   const hours=observed.get(date)??[];
   if(keep&&!samples.has(date)&&JSON.stringify(prior.observed)===JSON.stringify(hours)){
    dates[date]=prior;
    continue;
   }
-  const readings=new Map<string,unknown[]>();
-  if(prior&&increment){
-   let saved:unknown[][];
-   try{saved=readPart(root,prior.quota);}catch{
-    const backup=dailyManifest(account,true);
-    const fallback=backup?.source===source&&backup.timezone===timezone?backup.dates[date]:null;
-    saved=fallback&&fallback.quota!==prior.quota?readPart(root,fallback.quota):[];
-   }
-   for(const [kind,...row] of saved)if(kind==='sample')readings.set(String(row[0]),row);
-  }
-  for(const row of samples.get(date)??[])readings.set(String(row[0]),row);
-  const data=[...[...readings.keys()].sort().map(k=>['sample',...readings.get(k)!]),...hours];
-  const quota=save('quota',date,encodeCsv(quotaColumns,data));
+  const data=[...(samples.get(date)??[]).map(row=>['sample',...row]),...hours];
+  // An interval ending today can change yesterday's hour without changing
+  // yesterday's readings. Carry those original endpoints across publication.
+  const readings=keep?readPart(root,prior.quota).filter(row=>row[0]!=='hour'):archive?.readings.get(date);
+  const quota=save('quota',date,archive?
+    encodeCsv([...quotaColumns,'identity'],[...readings??[],...hours.map(r=>[...r,null])]):
+    encodeCsv(quotaColumns,data));
   dates[date]={detailed,usage:file,quota,usageStamp:stamp(join(root,file)),quotaStamp:stamp(join(root,quota)),observed:hours};
  }
- const body={version:2,account,day,timezone,source,checkpoint,projection,dates,meter:snapshot.meter,liveFrom:increment?.liveFrom};
+ let state:string|undefined;
+ if(archive){
+  state='state-'+hash(archive.state)+'.csv';
+  const path=join(root,state);
+  if(!existsSync(path)||readFileSync(path,'utf8')!==archive.state)writeUsageCacheFile(path,archive.state);
+ }
+ const body={version:archive?3:2,state,account,day,timezone,source,checkpoint,projection,dates,meter:snapshot.meter,liveFrom:increment?.liveFrom};
  const digest=hash(JSON.stringify(body));
  if(old?.digest===digest)return;
  // Only the manifest commits the generation. Never rewrite an active partition
@@ -186,7 +227,7 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  else if(existsSync(metadata(root,false)))writeUsageCacheFile(metadata(root,true),readFileSync(metadata(root,false),'utf8'));
  writeUsageCacheFile(metadata(root,false),JSON.stringify({...body,digest}));
  const retained=new Set([...Object.values(dates),...Object.values(old?.dates??{})].flatMap(p=>[p.usage,p.quota]));
- for(const name of readdirSync(root))if(partPattern.test(name)&&!retained.has(name)){
+ for(const name of readdirSync(root))if((partPattern.test(name)&&!retained.has(name))||(statePattern.test(name)&&name!==state&&name!==old?.state)){
   try{unlinkSync(join(root,name));}catch{/* Retry after the next successful publication. */}
  }
 }
@@ -201,9 +242,9 @@ function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay)
    for(const row of rows)(date===day?result.current:result.history).push(row);
   }
   const quota=days&&date!==day&&stamp(join(root,pair.quota))===pair.quotaStamp?pair.observed:readPart(root,pair.quota);
-  for(const [kind,at,value,reset,email] of quota){
+  for(const [kind,at,value,reset,email,identity] of quota){
    if(kind==='hour')result.observed!.push([at,value]);
-   else if(date===day)result.quota.push([at,value,reset,email]);
+   else if(kind==='sample'&&date===day&&(!source||manifest.version!==3||identity===source))result.quota.push([at,value,reset,email]);
   }
  }
  sources.set(result,manifest);

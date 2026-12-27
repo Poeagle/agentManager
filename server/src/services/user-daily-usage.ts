@@ -127,7 +127,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string) {
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end`).join(' UNION ALL ')}
   )`;
   const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
-  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_conflicts'").get())return bindings+', '+empty;
+  if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return bindings+', '+empty;
   registerUsageLedger(db);
   if(!workspaceRegistered.has(db)){
     const identify=workspaceAgentId();
@@ -231,7 +231,7 @@ export function prepareDailyUsage(db:Database.Database) {
   registerUsageAggregate(db);
   dailyStatement(db,countToday(db));
   // Account tables are optional until the first provider registration.
-  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_intervals'").get()){
+  if(db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_intervals'").get()){
     prepareQuotaMatch(db,{bindings:quotaBindings(db,false)});
   }
 }
@@ -268,7 +268,7 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
 };
 
 function codexLedgerProject(db: Database.Database) {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
+  if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
   registerUsageLedger(db);
   // Use the preserved usage receipt only when the original project binding is
   // missing. The Engine, native thread and request must all agree.
@@ -387,7 +387,7 @@ function auditAccounts(owner:string) {
   return userHasPermission(owner,'agent_api') ? visibleEngines(owner).filter(e=>e.agent==='codex'&&e.enabled&&canControlEnvironment(e.id,owner)) : [];
 }
 function projectAudit(db:Database.Database,params:{owner:string;start:number;end:number}) {
-  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_conflicts'").get())return [];
+  if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return [];
   const accounts=auditAccounts(params.owner);
   if(!accounts.length)return [];
   const projects=db.prepare('SELECT id,name,path FROM projects WHERE id IN (SELECT value FROM json_each(?))')

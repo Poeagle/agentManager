@@ -7,8 +7,7 @@ import {usageTimezone} from './usage-time.js';
 type Counters=Record<string,number|null>;
 export interface MatchedUsage {day:string;cwd:string;model:string|null;tier:string|null;legacy:boolean;requests:number;tokens:Counters}
 export const usageAggregateKey=(row:Omit<MatchedUsage,'legacy'>,legacy=false)=>JSON.stringify([row.day,row.cwd,row.model,row.tier,...legacy?[]:[tokenFields.map(k=>row.tokens[k]===null?0:1).join('')]]);
-export function initUsageTimeStorage(){
- const db=getDb();
+export function initUsageTimeStorage(db:ReturnType<typeof getDb>=getDb()){
  const columns=db.prepare('PRAGMA table_info(codex_usage_ledger)').all() as {name:string}[];
  if(!columns.some(c=>c.name==='timezone'))db.exec("ALTER TABLE codex_usage_ledger ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'");
  db.exec('CREATE TABLE IF NOT EXISTS codex_usage_unassigned(account TEXT NOT NULL,event_key TEXT NOT NULL,timezone TEXT NOT NULL,day TEXT NOT NULL,cwd TEXT NOT NULL,model TEXT,tier TEXT,tokens TEXT NOT NULL,PRIMARY KEY(account,event_key))');

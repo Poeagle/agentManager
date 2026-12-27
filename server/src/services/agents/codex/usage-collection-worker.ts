@@ -1,3 +1,4 @@
+import {flushUsageArchive} from './usage-archive.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import {refreshStoredPricing} from '../model-pricing.js';
 import {refreshDailyStatistics} from '../../../db/statistics-daily.js';
@@ -36,6 +37,7 @@ async function run(job: UsageJob) {
       await backfillUsageHours(job.account);
       break;
   }
+  if(job.kind==='backfill'||job.kind==='collect'&&job.options?.nativeId||job.kind==='publish')flushUsageArchive(job.account);
 }
 
 let current: Promise<void> | undefined;

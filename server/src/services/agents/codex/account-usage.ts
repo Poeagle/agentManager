@@ -1,3 +1,4 @@
+import {accountIndex} from '../../../db/account-index.js';
 import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
@@ -108,15 +109,37 @@ function providerHistoryIsShared(id:string,home:string):boolean {
  const group=balanceGroup(id);
  return allCodexEnvironments().some(e=>e.id!==id&&e.enabled&&e.kind!=='account'&&!!usageHome(e)&&canonical(usageHome(e))===target&&(!group||balanceGroup(e.id)!==group));
 }
-export function initAccountUsage(){initUsageProvenance();getDb().exec(`
+export function initAccountUsage(){
+ const db=getDb();
+ initUsageProvenance();
+ db.exec(`
  DROP TABLE IF EXISTS codex_usage_cursors;
- CREATE TABLE IF NOT EXISTS codex_usage_day_versions(account TEXT,day TEXT,revision TEXT NOT NULL,PRIMARY KEY(account,day)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS codex_usage_archives(account TEXT,identity TEXT,archive TEXT PRIMARY KEY,archived_at TEXT);
- CREATE TABLE IF NOT EXISTS codex_usage_conflicts(account TEXT,event_id BLOB,observed TEXT,detected_at TEXT,PRIMARY KEY(account,event_id)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS codex_usage_config_versions(account TEXT PRIMARY KEY, revision INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS track_codex_usage_config AFTER UPDATE OF config,enabled ON agent_environments
  WHEN NEW.agent_id='codex' AND (OLD.config IS NOT NEW.config OR OLD.enabled<>NEW.enabled)
  BEGIN INSERT INTO codex_usage_config_versions VALUES(NEW.id,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1; END;
+ `);
+ if(!accountIndex(db.name))initCollectorTables(db);
+ // Accounts collected before day versions have no generation marker. Seed
+ // exactly once. A rebuild or a source replacement still rotates the marker.
+ db.exec(`INSERT OR IGNORE INTO codex_usage_day_versions(account,day,revision)
+   SELECT account,'*',hex(randomblob(16)) FROM codex_usage_snapshots WHERE initialized=1`);
+ // Deleted providers no longer appear in the collector's inventory. Only a
+ // valid catalog authorizes discarding their pending exports, never the ledger.
+ db.transaction(()=>{
+  if(!db.prepare("SELECT 1 FROM settings WHERE key='agent_management_codex'").get())return;
+  const stale=db.prepare("SELECT account FROM codex_usage_csv_pending WHERE account GLOB 'provider:*'").pluck().all() as string[];
+  const remove=db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?');
+  for(const account of stale)if(providerRemoved('codex',account.slice(9)))remove.run(account);
+ })();
+}
+
+export function initCollectorTables(db:ReturnType<typeof getDb>){
+ db.exec(`
+ CREATE INDEX IF NOT EXISTS codex_usage_seen_only ON codex_usage_records(account,seen_day) WHERE day IS NULL;
+ CREATE TABLE IF NOT EXISTS codex_usage_day_versions(account TEXT,day TEXT,revision TEXT NOT NULL,PRIMARY KEY(account,day)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS codex_usage_conflicts(account TEXT,event_id BLOB,observed TEXT,detected_at TEXT,PRIMARY KEY(account,event_id)) WITHOUT ROWID;
 
  CREATE TABLE IF NOT EXISTS codex_usage_snapshots(account TEXT PRIMARY KEY,initialized INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS codex_usage_archived_aggregates(account TEXT NOT NULL,event_key TEXT NOT NULL,PRIMARY KEY(account,event_key));
@@ -133,21 +156,9 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
  CREATE INDEX IF NOT EXISTS codex_usage_target_checkpoints ON codex_usage_file_checkpoints(account,lower(json_extract(checkpoint,'$.settings[8]'))) WHERE json_valid(checkpoint);
  CREATE TABLE IF NOT EXISTS codex_usage_csv_pending(account TEXT PRIMARY KEY,from_day TEXT NOT NULL,revision INTEGER NOT NULL);
 `);
- initUsageTimeStorage();
- initQuotaLedger();
- const db=getDb();
- // Accounts collected before day versions have no generation marker. Seed
- // exactly once. A rebuild or a source replacement still rotates the marker.
- db.exec(`INSERT OR IGNORE INTO codex_usage_day_versions(account,day,revision)
-   SELECT account,'*',hex(randomblob(16)) FROM codex_usage_snapshots WHERE initialized=1`);
- // Deleted providers no longer appear in the collector's inventory. Only a
- // valid catalog authorizes discarding their pending exports, never the ledger.
- db.transaction(()=>{
-  if(!db.prepare("SELECT 1 FROM settings WHERE key='agent_management_codex'").get())return;
-  const stale=db.prepare("SELECT account FROM codex_usage_csv_pending WHERE account GLOB 'provider:*'").pluck().all() as string[];
-  const remove=db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?');
-  for(const account of stale)if(providerRemoved('codex',account.slice(9)))remove.run(account);
- })();
+ initUsageTimeStorage(db);
+ initQuotaLedger(db);
+
  if(!(db.prepare('PRAGMA table_info(codex_usage_rule_versions)').all() as {name:string}[]).some(column=>column.name==='reason'))db.exec('ALTER TABLE codex_usage_rule_versions ADD COLUMN reason TEXT');
  if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_status)').all() as {name:string}[]).some(column=>column.name==='hour_backfilled'))db.exec('ALTER TABLE codex_usage_dedup_status ADD COLUMN hour_backfilled INTEGER NOT NULL DEFAULT 0');
 }
@@ -384,12 +395,12 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const archive='archived:'+randomUUID();
      db.prepare('INSERT INTO codex_usage_archives VALUES(?,?,?,?)').run(id,source!.identity,archive,new Date().toISOString());
      for(const suffix of ['records','snapshots','archived_aggregates','events','status','scan_boundary','progress','ledger','dedup_status','unassigned','file_checkpoints','origins','sources','rule_versions','csv_pending','conflicts','intervals','day_versions']){
-      db.prepare('UPDATE main.codex_usage_'+suffix+' SET account=? WHERE account=?').run(archive,id);
+      db.prepare('UPDATE codex_usage_'+suffix+' SET account=? WHERE account=?').run(archive,id);
      }
     }
     if(!source||rotating)db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     if(options.rebuild){
-     db.prepare('DELETE FROM main.codex_usage_records WHERE account=?').run(id);
+     db.prepare('DELETE FROM codex_usage_records WHERE account=?').run(id);
      for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_ledger','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
      db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     }

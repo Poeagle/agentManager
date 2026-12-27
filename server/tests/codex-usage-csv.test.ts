@@ -101,7 +101,7 @@ it('keeps verified intervals and isolates email changes and failed archive write
  publishQuotaIntervals('one','UTC');
  const samples=(id:string)=>db.prepare('SELECT COUNT(*) FROM codex_quota_samples WHERE account=?').pluck().get(id);
  expect(samples('two')).toBe(4);
- expect(samples('one')).toBe(1);
+ expect(samples('one')).toBe(4); // CSV recovery needs both original endpoints.
  const {range}=quotaSummary('one','UTC','one',[],null);
  expect(range).toMatchObject({identity_changes:1,gaps:1,observed:2,unallocated:2,seconds:600,unallocated_reasons:{identity:2,no_receipt:0},gap_reasons:{identity:1}});
 });
