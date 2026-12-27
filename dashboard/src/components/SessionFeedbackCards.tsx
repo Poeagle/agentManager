@@ -29,10 +29,18 @@ export function useSessionFeedback(tabId: string, nativeId: string | null | unde
   });
 }
 
-function feedbackPreview(content: string) {
-  // Only reformat the generated metadata block. Quotes in the feedback body stay intact.
-  return content.replace(/^# [^\r\n]*\r?\n/, '').replace(/^> 项目 ID .*(?:\r?\n> .*)*/, metadata =>
-    metadata.replace(/^> /gm, '- ').replaceAll(' · ', '\n- '));
+function FeedbackPreview({ content }: { content: string }) {
+  // Only move the generated header. Keep quotations and lists in the body intact.
+  const text = content.replace(/^# [^\r\n]*\r?\n/, '');
+  const header = text.match(/^> 项目 ID .*(?:\r?\n> .*)*/)?.[0];
+  if (!header) return <MarkdownFilePreview content={text} />;
+  const metadata = header.replace(/^> /gm, '- ').replaceAll(' · ', '\n- ');
+  return <>
+    <MarkdownFilePreview content={text.slice(header.length).replace(/^[\r\n]+/, '')} />
+    <footer aria-label="反馈来源">
+      <MarkdownFilePreview content={metadata} />
+    </footer>
+  </>;
 }
 
 function FeedbackDetail({ tabId, nativeId, record, onClose }: {
@@ -52,7 +60,7 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
         <span>{detail.error.message}</span>
         <button type="button" className="underline" onClick={() => void detail.refetch()}>重试</button>
       </div>
-      : <MarkdownFilePreview content={feedbackPreview(detail.data.content)} />}
+      : <FeedbackPreview content={detail.data.content} />}
   </Dialog>;
 }
 

@@ -17,12 +17,13 @@ it('loads the impact and evidence only when the feedback card is opened', async 
   fireEvent.click(screen.getByRole('button', { name: /流程反馈\s*修正发布校验/ }));
   const dialog = await screen.findByRole('dialog', { name: '修正发布校验' });
   expect(await within(dialog).findByText('发布验收中断。')).toBeVisible();
+  expect(dialog.querySelector('footer')).toBeNull();
   expect(request).toHaveBeenCalledWith('/api/sessions/tab/feedback?native_id=native&record_id=feedback-id', expect.anything());
 });
 
-it('omits the feedback title from the dialog body and keeps metadata and sections', async () => {
+it('keeps the body first and moves only the generated metadata below the evidence', async () => {
   const request = vi.fn(async () => Response.json({
-    content: '# 外层滚动条反复出现\r\n> 项目 ID `demo` · 用户 ID `user` · agent ID `tab`\r\n> 记录时间 2026-12-17T01:30:00Z\r\n> 来源消息 ID `source`\r\n\r\n## 发生了什么\n\n用户重复提醒。\n\n> 保留正文引用 · 原话\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
+    content: '# 外层滚动条反复出现\r\n> 项目 ID `demo` · 用户 ID `user` · agent ID `tab`\r\n> 记录时间 2026-12-17T01:30:00Z\r\n> 来源消息 ID `source`\r\n\r\n## 发生了什么\n\n用户重复提醒。\n\n- 保留正文列表\n\n> 保留正文引用 · 原话\n\n## 实际影响\n\n布局返工。\n\n## 证据\n\n提交 2cfe6fa6 已补回归。',
   }));
   vi.stubGlobal('fetch', request);
   const client = new QueryClient();
@@ -35,7 +36,11 @@ it('omits the feedback title from the dialog body and keeps metadata and section
   const dialog = await screen.findByRole('dialog', { name: '外层滚动条反复出现' });
   const header = dialog.querySelector('header')!;
   expect(header).not.toHaveTextContent('外层滚动条反复出现');
-  const metadata = await within(dialog).findByRole('list');
+  const evidence = await within(dialog).findByText('提交 2cfe6fa6 已补回归。');
+  const footer = within(dialog).getByLabelText('反馈来源');
+  const metadata = within(footer).getByRole('list');
+  expect(within(dialog).getByText('保留正文列表').closest('footer')).toBeNull();
+  expect(evidence.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(within(metadata).getAllByRole('listitem').map(item => item.textContent)).toEqual([
     '项目 ID demo', '用户 ID user', 'agent ID tab', '记录时间 2026-12-17T01:30:00Z', '来源消息 ID source',
   ]);
