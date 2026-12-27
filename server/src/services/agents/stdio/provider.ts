@@ -79,11 +79,31 @@ export async function openGateway(
       const url = new URL(route.baseUrl);
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
+      let changed = false;
+      // Some Responses backends reject Draft 7 dependencies. Omit only the
+      // model-facing action rules. MCP still validates the full action contract.
+      if (Array.isArray(payload.tools)) {
+        for (const tool of payload.tools) {
+          const spec = chat ? tool?.function : tool;
+          const schema = spec?.parameters;
+          if (
+            tool?.type === 'function' &&
+            /^(?:mcp__agent_manager__|agent_manager_)/.test(spec?.name) &&
+            Array.isArray(schema?.dependencies?.action?.oneOf)
+          ) {
+            delete schema.dependencies.action;
+            if (!Object.keys(schema.dependencies).length) delete schema.dependencies;
+            changed = true;
+          }
+        }
+      }
       if (chat && accounting && payload.stream === true) {
         payload.stream_options = { ...payload.stream_options, include_usage: true };
-        body = Buffer.from(JSON.stringify(payload));
+        changed = true;
       }
+      if (changed) body = Buffer.from(JSON.stringify(payload));
       const key = route.key;
+      events?.progress('等待模型响应');
       const result = await fetch(url, {
         method: 'POST',
         headers: {

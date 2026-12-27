@@ -92,8 +92,8 @@ require('node:readline')
             : undefined;
     if (mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
       const target = sdk
-        ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))[0].config
-            .providers.octo
+        ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))
+            .find((entry) => entry.id === 'llm-pi-ai').config.providers.octo
         : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.octo.options;
       const key = sdk ? process.env.OCTO_KEY : target.apiKey;
       const model = sdk

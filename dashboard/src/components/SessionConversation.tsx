@@ -2313,6 +2313,11 @@ export function SessionConversation({
     const frame=requestAnimationFrame(followBottom);
     return ()=>cancelAnimationFrame(frame);
   },[pendingGroupId,liveProgress.activities,followBottom]);
+  const modelProgress = busy && !ended && !waiting && !activeError && !compaction.state &&
+    liveState === 'connected' && !reconnectable && liveTurn && !['tools', 'finishing'].includes(liveProgress.stage)
+    ? liveProgress.progress_label : undefined;
+  const progressTime = !notificationView && elapsed !== null &&
+    <time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>;
   const runningTool=progressActivities.find(item=>item.status==='running');
   const lastFinished=progressActivities.filter(item=>item.completed_at).sort((a,b)=>Date.parse(b.completed_at!)-Date.parse(a.completed_at!))[0];
   const progressPhase=liveState!=='connected'||reconnectable||(!runningTool&&!lastFinished&&liveProgress.stage==='tools')?'unknown':runningTool?'calling':'waiting';
@@ -2668,6 +2673,9 @@ export function SessionConversation({
           ? { ...message, timestamp: currentNativeRetry.started_at }
           : message.id === streamingId && streamingStatistics ? { ...message, statistics: streamingStatistics } : message}
         streaming={message.id === streamingId}
+        streamStatus={message.id === streamingId && modelProgress && (
+          <div className="session-chat-stream-status" role="status"><span>{modelProgress}</span>{progressTime}</div>
+        )}
         retrying={
           message.id === activeError?.id &&
           !!busy &&
@@ -2915,18 +2923,19 @@ export function SessionConversation({
   });
   live.push({key:'pending-'+nativeId, node:<>
     {conversationCards(null)}
-    {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
+    {((modelProgress && !streamingId) ||
+      (waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending))) && (
       <div className="session-chat-thinking" role="status">
         <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>
         <div>
           <div className="session-chat-thinking-summary"><span>
-            {continuingAfterFollowup
+            {modelProgress || (continuingAfterFollowup
               ? "Sending follow-up…"
               : liveProgress.stage === "tools"
                 ? `${agentName} is working`
-                : liveProgress.progress_label || `Waiting for ${agentName}`}
+                : `Waiting for ${agentName}`)}
           </span>
-          {!notificationView&&elapsed!==null&&<time className="session-chat-elapsed" style={{color:timeColor(elapsed)}}>{elapsed}s</time>}
+          {progressTime}
           </div>
         </div>
       </div>
@@ -3265,7 +3274,7 @@ export function SessionConversation({
                                       ? "Waiting for response…"
                                       : liveProgress.stage === "finishing"
                                         ? "Finishing turn…"
-                                        : streamingId
+                                        : streamingId && !modelProgress
                                           ? "Receiving response…"
                                           : "Processing…"
                                   : page?.session_active

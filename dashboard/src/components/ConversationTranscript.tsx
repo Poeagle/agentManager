@@ -212,6 +212,7 @@ function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof Co
 export const ConversationBubble = memo(function ConversationBubble({
   message,
   streaming,
+  streamStatus,
   retrying = false,
   autoRetry,
   quotaHandoff,
@@ -245,6 +246,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   onCancelQueued?: () => Promise<void>;
   message: ConversationMessage;
   streaming: boolean;
+  streamStatus?: ReactNode;
   compact?: boolean;
   showStatistics?:boolean;
   agent: AgentDescriptor;
@@ -323,14 +325,14 @@ export const ConversationBubble = memo(function ConversationBubble({
   const agentHeading = <>
     <MessageIdentity agent={agent} agentName={agentName}/>
     {isFinal && <StepStatus active={streaming} final={!streaming}/>}
-    {streaming && <span className="session-chat-writing">正在输出</span>}
+    {streaming && !streamStatus && <span className="session-chat-writing">正在输出</span>}
   </>;
   // The final step stays outside the disclosure so collapsing never hides it.
   const stepCount = steps ? steps.progressCount + 1 : 0;
   // A conclusion already includes the intermediate requests. An older
   // snapshot may have only progress receipts, which remain labelled as such.
   const partial = !message.statistics && steps?.usage;
-  const usage = showStatistics && partial ? (
+  const usage = streamStatus && !partial && !message.statistics ? null : showStatistics && partial ? (
     <ConversationStatisticsLabel progress statistics={{...partial,sequence:0}}/>
   ) : showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
     <ConversationStatisticsLabel
@@ -664,9 +666,9 @@ export const ConversationBubble = memo(function ConversationBubble({
               projectPath={projectPath} onOpenFile={onOpenFile} />}
           </>
         )}
-        {streaming && !isThinkingOnly(message) && (
+        {streamStatus || (streaming && !isThinkingOnly(message) && (
           <span className="session-chat-caret" aria-label="正在输出" />
-        )}
+        ))}
       {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
       {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
       {isFinal && <footer className="session-chat-metadata-row session-chat-final-meta">

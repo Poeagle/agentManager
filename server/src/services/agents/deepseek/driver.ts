@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
+import { tabArtifactDirectory } from '../../tab-storage.js';
 import { conversationQuestions } from '../../conversation-interactions.js';
 import { decision, type Driver } from '../stdio/protocol.js';
 import type { Json } from '../stdio/rpc.js';
@@ -21,7 +22,22 @@ export const deepSeek: Driver = {
           },
         }
       : {};
+    // Preserve the SDK's workspace policy. Only the platform-owned delivery
+    // directory for this session is writable in addition to the project.
+    const artifacts = context.session.id && tabArtifactDirectory(context.session.id, true);
     const profile = [
+      ...(artifacts
+        ? [
+            {
+              id: 'sandbox-policy',
+              config: {
+                mode: 'workspace-write',
+                workspaceRoot: context.projectPath,
+                additionalWritableRoots: [artifacts],
+              },
+            },
+          ]
+        : []),
       {
         id: 'llm-pi-ai',
         config: {

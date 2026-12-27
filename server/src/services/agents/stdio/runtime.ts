@@ -90,6 +90,11 @@ export class Runtime implements Events {
     return {
       type: 'snapshot',
       messages: this.output ? [...this.messages, this.output] : this.messages,
+      ...this.streamState(),
+    };
+  }
+  private streamState(): Omit<AgentStreamSnapshot, 'type' | 'messages'> {
+    return {
       interactions: [...this.interactions.values()].map((v) => v.card),
       activities: this.activities,
       compaction: null,
@@ -162,7 +167,8 @@ export class Runtime implements Events {
           progress: (label) => {
             if (this.turn !== turn || this.progress === label) return;
             this.progress = label;
-            this.publish(false);
+            const state = this.streamState();
+            for (const emit of this.listeners) emit({ type: 'patch', upserts: [], deltas: [], state });
           },
           preview: this.driver.completedMessagesOnly
             ? (text) => {
@@ -256,6 +262,7 @@ export class Runtime implements Events {
     this.appendText(value);
   }
   private appendText(value: string) {
+    const clearProgress = !!this.progress;
     this.progress = undefined;
     const previous = this.output;
     if ((previous?.text.length ?? 0) + value.length > 2 * 1024 * 1024) throw Error('输出超过上限');
@@ -273,6 +280,7 @@ export class Runtime implements Events {
         emit({
           type: 'patch',
           upserts: [],
+          ...(clearProgress ? { state: this.streamState() } : {}),
           deltas: [{ id: previous.id, offset: previous.text.length, text: value }],
         });
     } else this.publish(false);

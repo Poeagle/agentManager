@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
@@ -223,6 +223,58 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     const parent = join(homeFor(agent, randomUUID()), '..');
     expect(readdirSync(parent)).toEqual([]);
   });
+  it('sends compatible platform tool schemas while preserving fields, tool inputs and unrelated tools', async () => {
+    const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
+    const source = managedProviders(agent, sharedApi).source;
+    const send = globalThis.fetch;
+    const received: any[] = [];
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      received.push(JSON.parse(String(init?.body)));
+      return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    });
+    const parameters = {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['whoami'] }, dependencies: { type: 'string' } },
+      required: ['action'],
+      additionalProperties: false,
+    };
+    const schema = { ...parameters, dependencies: { action: { oneOf: [{ required: ['action'] }] } } };
+    const input = [{ role: 'user', content: 'dependencies' }];
+    try {
+      for (const chat of [true, false]) {
+        const progress = vi.fn();
+        const usage = new TurnUsage();
+        const gateway = await openGateway(
+          { ...source, route: (id) => ({ ...source.route(id), chat }) },
+          c,
+          'model1',
+          () => usage,
+          () => ({ progress, failed: vi.fn() }),
+        );
+        try {
+          const tools = [agent === 'deepseek' ? 'mcp__agent_manager__agents' : 'agent_manager_agents', 'external'].map(name => {
+            const spec = { name, parameters: schema };
+            return chat ? { type: 'function', function: spec } : { type: 'function', ...spec };
+          });
+          const result = await send(gateway.url + (chat ? '/chat/completions' : '/responses'), {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + gateway.token },
+            body: JSON.stringify({ model: 'model1', tools, input }),
+          });
+          expect(await result.text()).toBe('{}');
+          expect(progress).toHaveBeenCalledWith('等待模型响应');
+          const body = received.at(-1);
+          expect(body.input).toEqual(input);
+          expect(body.tools[1]).toEqual(tools[1]);
+          expect((chat ? body.tools[0].function : body.tools[0]).parameters).toEqual(parameters);
+        } finally {
+          await gateway.close();
+        }
+      }
+    } finally {
+      upstream.mockRestore();
+    }
+  });
   it('denies mismatched gateway credentials, routes, models and revoked bindings', async () => {
     const context = agentContext({
       agent_id: agent,
@@ -410,6 +462,30 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       execution: { model_id: 'model1' },
     });
     expect((await app.inject({ url, headers })).json().execution.model_id).toBe('model1');
+  });
+  if (agent === 'deepseek') it('allows writes only to this agent’s own artifact directory outside the workspace', async () => {
+    const project = join(db.dir, 'project');
+    mkdirSync(project);
+    getDb().prepare('UPDATE projects SET path=? WHERE id=?').run(project, 'test');
+    const root = join(db.dir, 'tabs');
+    vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR', root);
+    const c = agentContext({
+      id: 'same-agent',
+      agent_id: agent,
+      created_by_user_id: user,
+      agent_environment_id: binding,
+      project_id: 'test',
+      project_path: project,
+    });
+    const { nativeId } = await engine.launch.prepare(c, '');
+    const profile = JSON.parse(readFileSync(join(homeFor(agent, nativeId!), 'cordis.patch.yml'), 'utf8'));
+    const artifacts = join(root, 'same-agent', 'artifacts');
+    expect(profile.find((plugin: { id: string }) => plugin.id === 'sandbox-policy')?.config).toEqual({
+      mode: 'workspace-write',
+      workspaceRoot: project,
+      additionalWritableRoots: [artifacts],
+    });
+    expect(existsSync(artifacts)).toBe(true);
   });
   it('changes only the next turn on this binding and restores the selected model', async () => {
     const { session } = (await create(binding)).json();
@@ -703,8 +779,60 @@ describe('managed provider events', () => {
     expect(forwarded).toContain('private');
     expect(forwarded).toContain('data: [DONE]\n\n');
     expect(preview.mock.calls).toEqual([['正文😀'], ['追加']]);
-    expect(progress.mock.calls).toEqual([['模型已响应，等待正文'], ['模型正在推理'], ['正在生成工具调用']]);
+    expect(progress.mock.calls.flat()).toEqual([
+      '等待模型响应 · 上游心跳 1 次',
+      '等待模型响应 · 上游心跳 2 次',
+      '等待模型响应 · 上游心跳 3 次',
+      '模型已响应，等待正文',
+      '模型正在推理',
+      '正在生成工具参数 · 已接收 7 个字符',
+    ]);
     expect(failed).not.toHaveBeenCalled();
+  });
+  it('reports real gaps after public text, including empty keepalives, without previewing tool inputs', async () => {
+    const progress = vi.fn(), preview = vi.fn();
+    const tap = providerStream({ progress, preview, failed: vi.fn() });
+    tap.end([
+      'data: {"type":"response.output_text.delta","delta":"正文"}',
+      'data: {"type":"response.output_text.done"}',
+      ': PING',
+      'event: ping',
+      'data: {"type":"response.output_item.added","item":{"type":"custom_tool_call"}}',
+      'data: {"type":"response.custom_tool_call_input.delta","delta":"私密😀"}',
+      'data: {"type":"response.custom_tool_call_input.delta","delta":"HTML"}',
+      'data: {"type":"response.custom_tool_call_input.done","input":"私密😀HTML"}',
+      'data: [DONE]',
+      ': PING',
+    ].join('\n\n'));
+    await tap.toArray();
+    expect(preview.mock.calls).toEqual([['正文']]);
+    expect(progress.mock.calls.flat()).toEqual([
+      '等待模型继续输出',
+      '等待模型继续输出 · 上游心跳 1 次',
+      '等待模型继续输出 · 上游心跳 2 次',
+      '正在生成工具参数',
+      '正在生成工具参数 · 已接收 3 个字符',
+      '正在生成工具参数 · 已接收 7 个字符',
+    ]);
+  });
+  it('coalesces chat tool chunks and flushes the real total without repeating private data', async () => {
+    const progress = vi.fn(), preview = vi.fn();
+    const tap = providerStream({ progress, preview, failed: vi.fn() });
+    const delta = { tool_calls: [{ function: { arguments: '秘密' } }, { function: { arguments: '😀' } }] };
+    tap.end(('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n').repeat(100) + 'data: [DONE]');
+    await tap.toArray();
+    expect(preview).not.toHaveBeenCalled();
+    expect(progress.mock.calls.flat()).toEqual([
+      '正在生成工具参数 · 已接收 3 个字符',
+      '正在生成工具参数 · 已接收 300 个字符',
+    ]);
+  });
+  it('identifies provider schema failures without leaking the rejected tool payload', async () => {
+    const failed = vi.fn();
+    const tap = providerStream({ progress: vi.fn(), failed });
+    tap.end('data: {"type":"response.failed","response":{"error":{"code":"invalid_json_schema","message":"secret"}}}');
+    await tap.toArray();
+    expect(failed.mock.calls).toEqual([['Provider 不支持当前工具的参数格式']]);
   });
   it('fails on damaged model data without exposing the payload', async () => {
     const failed = vi.fn();

@@ -19,23 +19,83 @@ export function providerStream(events?: ProviderEvents) {
     if (next !== label) events?.progress(next);
     label = next;
   };
+  let heartbeats = 0;
+  let phase = '等待模型响应';
+  let characters = 0;
+  let reported = 0;
+  let lastReport = -Infinity;
+  function change(next: string) {
+    phase = next;
+    heartbeats = 0;
+    progress(next);
+  }
+  function heartbeat() {
+    if (!completed && events)
+      progress((phase || '等待模型继续输出') + ' · 上游心跳 ' + ++heartbeats + ' 次');
+  }
+  // A tool argument can contain credentials or an entire document. Count
+  // incoming fragments only, never preview or retain them, even on reconnect.
+  function reportArguments() {
+    if (reported === characters) return;
+    reported = characters;
+    lastReport = performance.now();
+    change('正在生成工具参数 · 已接收 ' + characters + ' 个字符');
+  }
+  function count(value: unknown) {
+    if (typeof value === 'string') for (const _ of value) characters++;
+  }
   function observe(event: any) {
     const delta = event.choices?.[0]?.delta;
-    if (event.type === 'response.failed' || event.type === 'error' || event.error)
-      events?.failed('Provider 返回了执行错误');
-    if (event.type === 'response.completed' || event.type === 'response.incomplete') completed = true;
-    if (event.type === 'response.created' || event.type === 'response.in_progress' || delta?.role)
-      progress('模型已响应，等待正文');
+    const type = event.type;
+    if (type === 'response.failed' || type === 'error' || event.error) {
+      const code = event.response?.error?.code ?? event.error?.code ?? event.code;
+      events?.failed(
+        code === 'invalid_json_schema'
+          ? 'Provider 不支持当前工具的参数格式'
+          : code === 'upstream_error'
+            ? 'Provider 上游执行失败，请检查本轮执行结果'
+            : 'Provider 返回了执行错误',
+      );
+      completed = true;
+      return;
+    }
+    if (type === 'response.completed' || type === 'response.incomplete') {
+      reportArguments();
+      completed = true;
+      return;
+    }
+    if (type === 'ping' || type === 'keepalive') return heartbeat();
+    if (type === 'response.created' || type === 'response.in_progress' || delta?.role)
+      change('模型已响应，等待正文');
     if (
-      event.type === 'response.function_call_arguments.delta' ||
-      (event.type === 'response.output_item.added' && event.item?.type === 'function_call') ||
-      delta?.tool_calls?.length
+      (type === 'response.output_item.added' && event.item?.type === 'reasoning') ||
+      (delta?.reasoning_content && !delta.content)
     )
-      progress('正在生成工具调用');
-    if (event.type === 'response.output_item.added' && event.item?.type === 'reasoning')
-      progress('模型正在推理');
-    const text = event.type === 'response.output_text.delta' ? event.delta : delta?.content;
-    if (typeof text === 'string' && text) events?.preview?.(text);
+      change('模型正在推理');
+    const text = type === 'response.output_text.delta' ? event.delta : delta?.content;
+    if (typeof text === 'string' && text) {
+      reportArguments();
+      phase = label = '';
+      heartbeats = 0;
+      events?.preview?.(text);
+    }
+    if (type === 'response.output_text.done') change('等待模型继续输出');
+    const item = type === 'response.output_item.added' && event.item?.type;
+    if (item === 'function_call' || item === 'custom_tool_call') change('正在生成工具参数');
+    if (type === 'response.function_call_arguments.delta' || type === 'response.custom_tool_call_input.delta')
+      count(event.delta);
+    if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) {
+      for (const call of delta.tool_calls) count(call?.function?.arguments);
+      if (!characters) change('正在生成工具参数');
+    }
+    if (
+      characters !== reported &&
+      (performance.now() - lastReport >= 250 ||
+        type === 'response.function_call_arguments.done' ||
+        type === 'response.custom_tool_call_input.done' ||
+        event.choices?.[0]?.finish_reason)
+    )
+      reportArguments();
   }
   function frame(raw: string) {
     const lines = raw.split(/\r?\n/);
@@ -43,8 +103,13 @@ export function providerStream(events?: ProviderEvents) {
       .filter((l) => l.startsWith('data:'))
       .map((l) => l.slice(5).trimStart())
       .join('\n');
-    if (!data.trim()) return ': keepalive\n\n';
+    const ping = lines.some((line) => /^(?:event:|:)\s*(?:ping|keepalive)\s*$/i.test(line));
+    if (!data.trim() || (ping && /^(ping|keepalive)$/i.test(data.trim()))) {
+      if (ping) heartbeat();
+      return ': keepalive\n\n';
+    }
     if (data.trim() === '[DONE]') {
+      reportArguments();
       completed = true;
       return 'data: [DONE]\n\n';
     }
@@ -52,11 +117,11 @@ export function providerStream(events?: ProviderEvents) {
     try {
       event = JSON.parse(data);
     } catch {
-      if (lines.some((line) => /^event:\s*(ping|keepalive)\s*$/i.test(line))) return ': keepalive\n\n';
+      if (ping) return ': keepalive\n\n';
       events?.failed('Provider 的流式响应格式无效，请检查接口协议');
       throw Error('Invalid provider event');
     }
-    if (!completed && event) observe(event);
+    if (!completed && events && event) observe(event);
     return raw + '\n\n';
   }
   function feed(chunk: string, flush: boolean) {
