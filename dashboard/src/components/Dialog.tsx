@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, X } from 'lucide-react';
-import { usePhonePreviewTap } from '../lib/phone-preview-tap';
+import { useTouchPhone } from '../lib/phone-workspace';
+import { CardPreviewContext, usePhonePreviewTap } from '../lib/phone-preview-tap';
 import './ManagerUI.css';
 
 /** Shared centered frame for workspace forms. */
-export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized,dismissOnTap=false }: {
+export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized,dismissOnTap }: {
   /** Hide the portal without unmounting draft editors or cancelling uploads. */
   open?: boolean;
   title: string; onKeyDown?:React.KeyboardEventHandler<HTMLDivElement>; hideTitle?: boolean; children: ReactNode; onClose: () => void; busy?: boolean; size?: 'md' | 'lg' | 'image';initialFocus?:RefObject<HTMLElement|null>;actions?:ReactNode;dock?:{left:number;top:number;width:number;height:number};width?:number;appearance?:'manager';wrapHeader?:boolean;maxWidth?:string;className?:string;
@@ -14,7 +15,9 @@ export function Dialog({ open = true, title, hideTitle = false, children, onClos
   maximized?: boolean;
   onToggleMaximized?: () => void;
 }) {
-  const tap = usePhonePreviewTap(dismissOnTap && open && !busy, onClose);
+  const cardPreview = useContext(CardPreviewContext);
+  const phone = useTouchPhone();
+  const tap = usePhonePreviewTap(phone && (dismissOnTap ?? cardPreview) && open && !busy && !dock, onClose);
   const titleId = useId();
   const frame = useRef<HTMLDivElement>(null);
   const windowAction = maximized ? '还原预览窗口' : '最大化预览窗口';
@@ -66,7 +69,8 @@ export function Dialog({ open = true, title, hideTitle = false, children, onClos
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, [open,busy, onClose,!!dock]);
-  return createPortal(<div className={`fixed inset-0 z-50 flex items-center justify-center p-4${dock?'':' dialog-backdrop'}${appearance==='manager'?' manager-ui-host':''}`} style={!open?{display:'none'}:dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:undefined}
+  // Nested editors and confirmations must not inherit the outer card's tap behavior.
+  return createPortal(<CardPreviewContext.Provider value={false}><div className={`fixed inset-0 z-50 flex items-center justify-center p-4${dock?'':' dialog-backdrop'}${appearance==='manager'?' manager-ui-host':''}`} style={!open?{display:'none'}:dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:undefined}
     onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div ref={frame} data-dialog-frame onKeyDown={handleFrameKey} role={dock?'complementary':'dialog'} aria-modal={open&&!dock?true:undefined} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
       className={`flex w-full min-h-0 flex-col overflow-hidden rounded-lg border ${size === 'image' ? '' : size === 'lg' ? 'max-w-4xl' : 'max-w-md'}${appearance==='manager'?' manager-ui manager-dialog':''} ${className}`}
@@ -82,5 +86,5 @@ export function Dialog({ open = true, title, hideTitle = false, children, onClos
       </header>
       <div {...tap} className={`min-h-0 overflow-y-auto px-4 pb-4${dock||maximized?' flex flex-1 flex-col':''}`}>{children}</div>
     </div>
-  </div>, document.body);
+  </div></CardPreviewContext.Provider>, document.body);
 }

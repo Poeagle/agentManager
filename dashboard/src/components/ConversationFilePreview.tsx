@@ -1,4 +1,3 @@
-import {usePhonePreviewTap} from '../lib/phone-preview-tap';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {Dialog} from './Dialog';
@@ -34,7 +33,6 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
   const [error,setError]=useState('');
   const [downloading,setDownloading]=useState(false);
   const phone = useTouchPhone();
-  const tap=usePhonePreviewTap(phone,onClose);
   const [maximized,setMaximized]=useState(false);
   const downloadController=useRef<AbortController|null>(null);
   useEffect(()=>()=>{
@@ -71,12 +69,12 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
       if(!controller.signal.aborted)setDownloading(false);
     }
   }
-  return <Dialog title={`文件预览 · ${name}`} size="image" onClose={onClose} className={phone?'phone-document':''} maximized={phone||maximized}
+  return <Dialog dismissOnTap title={`文件预览 · ${name}`} size="image" onClose={onClose} className={phone?'phone-document':''} maximized={phone||maximized}
     onToggleMaximized={!phone&&preview!==null?()=>setMaximized(value=>!value):undefined}
     actions={<button type="button" className="conversation-preview-dock" onClick={()=>void download()} disabled={downloading}>
       <Download size={15}/>{downloading?'正在下载…':'下载文件'}
     </button>}>
-    <div {...tap} className="min-h-0 flex-1 overflow-auto p-4 text-sm" style={phone||maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
+    <div className="min-h-0 flex-1 overflow-auto p-4 text-sm" style={phone||maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
       {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?(markdown
         ? <MarkdownFileView content={preview}/>
         : <PlainCodeBlock source={preview} language={name.split('.').at(-1) || 'text'}/>):preview?
@@ -120,7 +118,6 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
   },[info,rootPath,resumePath,file.position,file.fragment]);
   const dockLabel=dock?'居中显示':'显示到侧边';
   const phone = useTouchPhone();
-  const tap=usePhonePreviewTap(phone&&!directory&&!dock,onClose);
   const maximized=phone||maximizedFrom!==null;
   const fillPreview=dock||maximized;
   function toggleMaximized() {
@@ -132,7 +129,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
       if(dock)onDock?.();
     }
   }
-  return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock}
+  return <Dialog dismissOnTap={!directory} title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock}
     maximized={maximized} onToggleMaximized={!phone&&info?toggleMaximized:undefined}
     className={[(directory?'':'conversation-file-preview-dialog'),phone?'phone-document':''].join(' ')}
     actions={<>
@@ -145,7 +142,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true,initialPath,on
         {dock?<Maximize2 size={15}/>:<PanelRight size={15}/>}<span>{dockLabel}</span>
       </button>}
     </>}>
-    <div {...tap} className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:fillPreview?undefined:'min(74dvh,950px)',flex:fillPreview?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>
+    <div className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:fillPreview?undefined:'min(74dvh,950px)',flex:fillPreview?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>
       {!current&&<p role="status" className="flex items-center gap-2 p-4 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取路径信息…</p>}
       {current?.error&&<div role="alert" className="p-4 text-sm"><p>{current.error}</p><code style={{overflowWrap:'anywhere'}}>{file.source||file.path}</code><br/><button type="button" className="mt-3 hover:underline" style={{color:'var(--accent)'}} onClick={()=>setRevision(value=>value+1)}>重新加载</button></div>}
       {current?.info&&<Suspense fallback={<p role="status" className="p-4">正在加载预览…</p>}><FileExplorer key={`${directory?'directory':'file'}:${directory?current.info.path:rootPath}`} rootPath={directory?current.info.path:rootPath} projectId={file.projectId||undefined} readOnly inPreviewDialog dockedPreview={!!dock} openFileRequest={request} onPathChange={onPathChange}

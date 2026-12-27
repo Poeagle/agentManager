@@ -49,7 +49,7 @@ export function ConversationThinking({
         <ChevronRight className="session-chat-thinking-chevron" size={13} aria-hidden="true" />
       </button>
       {open && (
-        <Dialog title={label} size="lg" className="conversation-detail-dialog" onClose={() => setOpen(false)}>
+        <Dialog dismissOnTap title={label} size="lg" className="conversation-detail-dialog" onClose={() => setOpen(false)}>
           <div className="session-chat-thinking-body">{body}</div>
         </Dialog>
       )}
