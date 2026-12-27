@@ -376,13 +376,13 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   const view=render(codexHeader('a'));
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   expect(await screen.findByText('上个自然日')).toBeVisible();
-  expect(screen.getByText('12,345')).toBeVisible();
+  expect(screen.getByTitle('12,345 Token')).toHaveTextContent('12.35K');
   const row=screen.getByText('上个自然日').closest('tr')!;
   expect(row).toHaveTextContent('0.81%');
-  expect(row).toHaveTextContent('12,345 (0.50)');
+  expect(row).toHaveTextContent('12.35K (0.50)');
   expect(row).toHaveTextContent('100 (0.10)');
   expect(row).toHaveTextContent('22 (0.49)');
-  expect(row).toHaveTextContent('12,367 (0.99)');
+  expect(row).toHaveTextContent('12.37K (0.99)');
   expect(screen.getByText('已用 46%')).toBeVisible();
   expect(screen.getByText('分摊差额 44.77%')).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
@@ -404,7 +404,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
   const cycle={start_at:at(-2),reset_at:at(5),checked_at:at(0),quota_checked_at:at(0),used_percent:48,remaining_percent:52};
   const row={name:'项目',requests:23,actual_quota:48.00000000001,estimated_usd:0.99,
-    usd_coverage:{covered:23,total:23},tokens:{total_tokens:12367}};
+    usd_coverage:{covered:23,total:23},tokens:{input_tokens:33976550000,cached_input_tokens:20000000000,output_tokens:23450000,total_tokens:34000000000}};
   vi.mocked(fetchJSON).mockImplementation(async path=>{
     if(path.endsWith('/reset-credits'))return {};
     if(path.includes('dimension=user')){
@@ -425,6 +425,10 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   const dialog=await screen.findByRole('dialog',{name:'账号项目排名（1）'});
   const header=within(dialog).getByRole('heading',{name:'a'}).closest('header')!;
+  expect(within(dialog).getByText('34B Token')).toHaveAttribute('title','34,000,000,000');
+  const first=within(dialog).getByRole('rowheader',{name:'项目'}).closest('tr')!;
+  expect(within(first).getByTitle('34,000,000,000 Token')).toHaveTextContent('34B (0.99)');
+  expect(within(first).getByTitle('23,450,000 Token')).toHaveTextContent('23.45M');
   expect(within(header).getByRole('group',{name:'统计范围'})).toBeVisible();
   expect(within(header).queryByRole('group',{name:'排名维度'})).toBeNull();
   fireEvent.click(within(dialog).getByRole('button',{name:'展开 项目'}));

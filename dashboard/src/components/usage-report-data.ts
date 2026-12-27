@@ -5,6 +5,8 @@ import type {Metrics,UsageGroup,UsageRow} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 
+const compactCount=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2});
+export const formatUsageTokens=(n:number|null|undefined)=>n==null||n<0?'—':compactCount.format(n);
 const decimal=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const money=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 export const numeric=(n:number|null|undefined)=>n==null?'—':decimal.format(n);

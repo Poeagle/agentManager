@@ -13,7 +13,7 @@ import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { groupUsage,usageUserTitle,type Metrics } from './codex-usage-groups';
 import type { UsageResponse } from './ProviderUsageReport';
-import { readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
+import { formatUsageTokens, readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
 
 const compact = new Intl.NumberFormat('en', { notation:'compact', maximumFractionDigits:1 });
 type Usage = ConversationInterval & {costs?: ConversationCostEstimate[]};
@@ -240,7 +240,7 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     {difference!=null && Math.abs(difference)>=0.005 &&
       <span>{difference>0?'分摊差额':'分摊超出'} {dailyQuotaText(Math.abs(difference))}</span>}
     <div>{rows.length>0 && <>
-      <span title={exact(sum)}>{tokens(sum)} Token</span>
+      <span title={exact(sum)}>{formatUsageTokens(sum)} Token</span>
       {requests!=null && <span className="ranking-detail">{exact(requests)} 次请求</span>}
       <span>预估 <b>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
     </>}
@@ -284,8 +284,8 @@ function useRankingSwipe(onPeriod?: (cycle:boolean)=>void):ComponentProps<typeof
 function RankingTokens({metrics}:{metrics:Metrics}){
   const hit=recordedCachePercent(metrics.tokens);
   const [input,cache,,,output,total]=tokenMetrics(metrics,false);
-  const cell=({count,cost}:typeof input)=><td className="ranking-detail">
-    <span>{exact(count)}</span> <span className="ranking-cost">({cost})</span>
+  const cell=({count,cost}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
+    <span>{formatUsageTokens(count)}</span> <span className="ranking-cost">({cost})</span>
   </td>;
   return <>
     {cell(input)}{cell(cache)}
@@ -306,7 +306,7 @@ function RankingEntry({row,levels,depth=0}:{row:Row;levels:RankingDimension[];de
       </th>
       <td className="ranking-detail">{exact(row.details?.requests)}</td>
       <RankingTokens metrics={row.details!}/>
-      <td className="ranking-compact" title={exact(row.tokens)}>{tokens(row.tokens)}</td>
+      <td className="ranking-compact" title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
       <td className="ranking-compact">{formatEstimatedTokenCost(row.amount,'USD',!!row.partial)}</td>
       <td>{dailyQuotaText(row.quota)??'—'}</td>
     </tr>
@@ -344,7 +344,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
       </>}>
       {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
-        <td title={exact(row.tokens)}>{tokens(row.tokens)}</td>
+        <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
         {byQuota && <td>{dailyQuotaText(row.quota)??'—'}</td>}
       </tr>)}
