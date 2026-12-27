@@ -113,3 +113,27 @@ it('lets a foreground transaction finish before committing the next legacy recei
     expect(readSessionMetadata(context)?.totals?.tokens?.total_tokens).toBe(15);
   } finally {clearTimeout(timer);foreground.close();}
 },15000);
+
+it('resumes a busy statistics slice without losing or duplicating receipts after a long checkpoint',async()=>{
+  const {splitStatistics}=await import('../src/db/statistics-database.js');
+  const stats=splitStatistics(getDb());
+  const context=agentContext({id:'test-tab',agent_id:'codex',native_session_id:'busy'});
+  const file=join(fixture.dir,'busy.jsonl');
+  await writeFile(file,'');
+  startSessionStatistics();
+  await updateSessionFacts(context,file);
+  const lines=Array.from({length:17},(_,i)=>JSON.stringify({type:'token_usage_record',timestamp:'2026-12-23T12:00:00Z',payload:{
+    thread_id:'busy',turn_id:'turn',response_id:'busy-'+i,usage:{input_tokens:10,cached_input_tokens:3,output_tokens:5,total_tokens:15}
+  }})+'\n').join('');
+  await writeFile(file,lines);
+  const writer=new Database(stats);
+  writer.exec('BEGIN IMMEDIATE');
+  const timer=setTimeout(()=>writer.exec('ROLLBACK'),3350);
+  try{
+    await updateSessionFacts(context,file);
+    await updateSessionFacts(context,file);
+    expect(readSessionMetadata(context)?.totals?.tokens?.total_tokens).toBe(17*15);
+    expect(writer.prepare('SELECT count(*) FROM statistics_receipts').pluck().get()).toBe(17);
+    expect(writer.prepare('SELECT offset FROM session_statistics_sources').pluck().get()).toBe(Buffer.byteLength(lines));
+  } finally {clearTimeout(timer);writer.close();}
+},15000);

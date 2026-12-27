@@ -258,7 +258,11 @@ export async function scanStatisticsFile(context:AgentContext,path:string,schedu
   const slice=schedule?16:RECORDS;
   for(let remaining=RECORDS;remaining>0&&result.bytes<BATCH;remaining-=slice){
     const bytes=result.bytes;
-    const next=()=>scan(source,context,path,result,Math.min(slice,remaining));
+    const next=()=>{
+      // A retry reads the same slice again. Charge its bytes only once.
+      result.bytes=bytes;
+      return scan(source,context,path,result,Math.min(slice,remaining));
+    };
     result.more=await (schedule?schedule(next):next());
     if(!result.more||result.bytes===bytes)break;
   }

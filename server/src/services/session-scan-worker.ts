@@ -10,8 +10,8 @@ import {scanStatisticsFile,type ScanRequest,type ScanResult} from './session-sta
 
 openWorkerDatabase(workerData.path,false);
 const db=getDb();
-// A foreground transaction can outlast a disk flush. Only this worker waits.
-db.pragma('busy_timeout = 3000');
+// Keep the worker responsive while another connection holds the writer.
+db.pragma('busy_timeout = 100');
 // The platform checks both WALs every second. Keep an independent safety
 // threshold if the checkpointer is unavailable without syncing every 4 MiB.
 db.pragma('wal_autocheckpoint = 16384');
@@ -28,7 +28,7 @@ async function run({session,nativeId,projectPath,path,actor}:ScanRequest):Promis
   return scanStatisticsFile({
     session,nativeId,projectPath,
     environmentAccess:actor?environment=>canUseSessionEnvironment({...session,agent_environment_id:environment},actor):undefined,
-  },path,schedule);
+  },path,scheduleSlice);
 }
 
 // Each source gets one short transaction, then rejoins the back of the
@@ -48,6 +48,22 @@ function schedule<T>(fn:()=>Promise<T>){
   });
   queue=result.then(()=>{},()=>{});
   return result;
+}
+
+// Retry only the idempotent statistics slice. SQLite has rolled the
+// transaction back on BUSY. Release the queue while waiting and read the
+// durable source checkpoint again on the next attempt.
+async function scheduleSlice<T>(fn:()=>Promise<T>){
+  const deadline=performance.now()+5000;
+  for(let attempt=0;;attempt++){
+    try{return await schedule(fn);}
+    catch(error){
+      const code=(error as NodeJS.ErrnoException).code;
+      const wait=Math.min(500,20*2**attempt);
+      if(!code?.match(/^SQLITE_BUSY(_|$)/)||attempt>=14||performance.now()+wait>deadline)throw error;
+      await delay(wait);
+    }
+  }
 }
 
 parentPort!.on('message',async({id,query}:{id:number;query:ScannerQuery})=>{
