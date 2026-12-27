@@ -5,7 +5,7 @@ import {estimateUsageUsd,usdReferenceRateDate,usageRateVersion} from './usage-cr
 
 type Interval = {
   start:string; end:string; reset:number; change:number|null; reason:string|null;
-  rateVersion:string; weight:number|null; hours:[string,number][]; shares:[string,number][]; rate:string;
+  rateVersion:string; weight:number|null; hours:[string,number][]; rate:string;
 };
 
 export function initQuotaLedger(){
@@ -40,7 +40,7 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
   for(const {before,after,start,end,batch} of quotaBatches(samples,events)){
     const valid=validQuotaPair(before,after,start,end);
     const change=valid?after.used-before.used:null;
-    const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,rateVersion,weight:null,reason:null,hours:[],shares:[]};
+    const item:Interval={start:before.checked_at,end:after.checked_at,reset:after.reset_at,change,rate,rateVersion,weight:null,reason:null,hours:[]};
     if(change===null){
       item.reason=before.email!==after.email?'identity':end-start>900000?'gap':windowReason(before,after);
       yield item;continue;
@@ -52,19 +52,14 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
     if(!item.reason)for(const e of batch){
       const value=estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens));
       if(value==null||!Number.isFinite(value)||value<0||!e.hour){item.reason='unknown_weight';break;}
-      const key=JSON.stringify([e.day,e.hour,e.cwd,e.model]);
+      const key=e.hour;
       total+=value;
       weights.set(key,(weights.get(key)??0)+value);
     }
     if(!item.reason&&total<=0)item.reason='unknown_weight';
     if(!item.reason)item.weight=total;
     const hours=new Map<string,number>();
-    if(!item.reason)for(const [key,weight] of weights){
-      const points=change*weight/total;
-      const h=JSON.parse(key)[1];
-      item.shares.push([key,points]);
-      hours.set(h,(hours.get(h)??0)+points);
-    }
+    if(!item.reason)for(const [h,weight] of weights)hours.set(h,weights.size===1?change:change*weight/total);
     // Unknown placement is recorded once at the observation endpoint.
     if(!hours.size)hours.set(hour(end),change);
     item.hours=[...hours];
@@ -117,8 +112,8 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
 }
 
 export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
-  directory:(path:string)=>{cwd:string},legacy:unknown[][]=[]){
-  const db=getDb(),hours=new Map<string,number>(),allocation=new Map<string,number>();
+  legacy:unknown[][]=[]){
+  const db=getDb(),hours=new Map<string,number>();
   const gap_reasons={identity:0,gap:0,zero_shift:0,rollback:0,window:0};
   const unallocated_reasons={identity:0,pending:0,no_receipt:0,unknown_weight:0};
   // Older intervals stored a single 'window' category. Refine it only
@@ -144,18 +139,11 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
     }
     seconds+=(Date.parse(item.end)-Date.parse(item.start))/1000;
     observed+=item.change;
-    for(const [hour,value] of item.hours)hours.set(hour,(hours.get(hour)??0)+value);
+    if(item.reason!=='pending')for(const [hour,value] of item.hours)hours.set(hour,(hours.get(hour)??0)+value);
     if(item.reason){
       unallocated+=item.change;
       const reason=item.reason==='pending'||item.reason==='no_receipt'?item.reason:'unknown_weight';
       unallocated_reasons[reason]+=item.change;
-    }
-    for(const [key,value] of item.shares){
-      const [day,hour,path,model]=JSON.parse(key),cwd=directory(path).cwd;
-      for(const h of [hour,null]){
-        const target=JSON.stringify([day,h,cwd,model]);
-        allocation.set(target,(allocation.get(target)??0)+value);
-      }
     }
   }
   for(const raw of db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? ORDER BY end').pluck().iterate(account,source))add(JSON.parse(raw as string));
@@ -165,7 +153,6 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   }
   // A reused directory cannot prove which login owns each request.
   if(identity_changes){
-    allocation.clear();
     unallocated=observed;
     Object.assign(unallocated_reasons,{identity:observed,pending:0,no_receipt:0,unknown_weight:0});
   }
@@ -174,6 +161,6 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   for(const [h,q] of legacy)if(typeof h==='string'&&typeof q==='number'&&(!firstDay||h.slice(0,10)<firstDay)){
     hours.set(h,q);inherited+=q;
   }
-  return {hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota})),allocation,
+  return {hours:[...hours].sort(([a],[b])=>a.localeCompare(b)).map(([hour,quota])=>({hour,quota,...(!firstDay||hour.slice(0,10)<firstDay?{legacy:true}:{})})),
     range:{start:start as string|null,end:end as string|null,gaps,gap_reasons,identity_changes,seconds,observed,unallocated,unallocated_reasons,legacy:inherited}};
 }

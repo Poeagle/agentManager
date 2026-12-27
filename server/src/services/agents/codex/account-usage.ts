@@ -1,3 +1,4 @@
+import {assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
 import {deflateSync} from 'node:zlib';
@@ -485,8 +486,21 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
   finally{controllers.delete(id);replay?.close(discard);}
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
-function quotaByModel(allocation:Map<string,number>,day:string,cwd:string,model:string|null,hour?:string|null){
- return allocation.get(JSON.stringify([day,hour??null,cwd,model]))??null;
+// Re-run after merging reused dates. Quota can advance even without new receipts.
+function applyReportQuota(report:{rows:(Metrics & {date:string;hour?:string|null;models:Metrics[]})[];
+ quota_hours?:QuotaHour[];quota_range?:{identity_changes?:number;start:string|null}},hourly:boolean,truncated:boolean){
+ const samples=truncated||report.quota_range?.identity_changes?[]:report.quota_hours??[];
+ const observed=assignPeriodQuota(report.rows,samples,(date,hour)=>hourly?hour??'':date);
+ for(const row of report.rows){
+  for(const model of row.models){
+   const share=model.actual_quota;
+   if(share==null)continue;
+   const key=hourly?row.hour??'':row.date;
+   observed.set(key,(observed.get(key)??0)-share);
+  }
+ }
+ // Periods without priced usage have no project denominator.
+ return [...observed.values()].every(value=>Math.abs(value)<1e-8);
 }
 function addBreakdown(a:TokenCostBreakdown|undefined,b:TokenCostBreakdown):TokenCostBreakdown{
  return a?{input:a.input+b.input,cache:a.cache+b.cache,output:a.output+b.output,reasoning:a.reasoning===null||b.reasoning===null?null:a.reasoning+b.reasoning}:{...b};
@@ -695,7 +709,7 @@ function readUsageInput(id: string,days?:ReadonlySet<string>) {
  const projected = pendingUsageProjection(id);
  return { csv: projected === undefined ? safeUsageCsv(id,days) : projected, published: projected === undefined };
 }
-type UsageInput = ReturnType<typeof readUsageInput>;
+type UsageInput = ReturnType<typeof readUsageInput> & {deferQuota?:boolean};
 
 export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRange={},rowLimit=usageResponseRowLimit){
  const db=getDb(),timezone=usageStoredTimezone(id),timezone_pending=timezone!==usageTimezone()?usageTimezone():null;
@@ -739,24 +753,23 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   }
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
- const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,directoryFor,csv?.observed);
- const {allocation,range:quota_range}=summary;
+ const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed);
+ const {range:quota_range}=summary;
  const quota_hours=summary.hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
  const initialized=!!db.prepare('SELECT account FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(id);
- const report={quota_basis:"interval",storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
+ const report={quota_basis:"period",storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
 
   const estimate=estimates.get(JSON.stringify([row.day,row.cwd]));
   const modelRows=[...(models.get(JSON.stringify([row.day,row.cwd]))?.values()||[])];
   const knownUsd=modelRows.filter(model=>model.estimated_usd!==null),usdCoverage={covered:modelRows.reduce((sum,model)=>sum+model.usd_coverage.covered,0),total:modelRows.reduce((sum,model)=>sum+model.usd_coverage.total,0)};
-  return {...referenceSummary(knownUsd),date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:quotaByModel(allocation,row.day,row.cwd,model.model)})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
+  return {...referenceSummary(knownUsd),date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:null as number|null})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
  })};
  hourlyEstimates.set(report,officialApi.hourly);
- quotaAllocations.set(report,allocation);
+ if(!input?.deferQuota)applyReportQuota(report,false,dayRows.length>rowLimit);
  return report;
 }
 const hourlyEstimates=new WeakMap<object,ReturnType<typeof officialApiEstimates>['hourly']>();
-const quotaAllocations=new WeakMap<object,Map<string,number>>();
 /** Populate timestamps only for previously recorded event identities. Existing
  * totals remain authoritative even when a history file has been deleted. */
 export async function backfillUsageHours(id:string):Promise<void>{
@@ -921,9 +934,10 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  }
  const quota_range=singleAccountUsage&&'quota_range' in singleAccountUsage?singleAccountUsage.quota_range:{start:null,end:null};
  const quota_hours=singleAccountUsage&&'quota_hours' in singleAccountUsage?singleAccountUsage.quota_hours:[];
- const allocation=singleAccountUsage?quotaAllocations.get(singleAccountUsage)??new Map<string,number>():new Map<string,number>();
   const api_pricing=currency&&today.coverage.covered?{currency,timezone:billingTimezone,today:{...today,date:todayDate,partial:partial||unknownTodayTime||today.coverage.covered<today.coverage.total}}:undefined;
-  return {quota_basis:'interval',storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(singleAccountUsage?.error||(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录')):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...referenceSummary(money),...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
+  const report={quota_basis:'period',storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(singleAccountUsage?.error||(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录')):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:null as number|null})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...referenceSummary(money),...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
+  if(!prepared?.input.deferQuota)applyReportQuota(report,granularity==='hour',grouped.size>rowLimit);
+  return report;
  }finally{events.close();legacy.close();aliases.close();unassignedEvents.close();}
 }
 // Only reuse rows from the exact source, pricing rules, project map and
@@ -966,11 +980,11 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    const dirty=(row:unknown[])=>changed.has(String(row[0]));
    input.csv={...input.csv,history:input.csv.history.filter(dirty),current:input.csv.current.filter(dirty)};
  }
- const day=cachedAccountUsage(id,input,{},rowLimit);
- const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input,day});
+ const deferred={...input,deferQuota:true};
+ const day=cachedAccountUsage(id,deferred,{},rowLimit);
+ const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input:deferred,day});
  const recalculated=day.rows.length;
  if(incremental&&previous&&day.initialized&&hour.initialized){
-   const allocation=quotaAllocations.get(day)!;
    // Channel bindings may change without a new request on the original day.
    const channelLabel=channelWorkspaceLabels();
    for(const unit of ['day','hour'] as const){
@@ -978,8 +992,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
     const output:import('./usage-reports.js').UsageReport['rows'][number][]=next.rows;
     for(const row of previous[unit].rows){
       if(changed.has(row.date))continue;
-      const models=row.models.map(m=>({...m,
-        actual_quota:quotaByModel(allocation,row.date,row.cwd,m.model,'hour' in row?row.hour:null)}));
+      const models=row.models.map(m=>({...m}));
       const label=channelLabel(row.cwd);
       output.push({...row,...label,models});
     }
@@ -1000,18 +1013,11 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
    'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
    total===hour.rows.reduce((n,row)=>n+(row.tokens.total_tokens??NaN),0);
- if('quota_range' in day&&day.initialized){
-   const expected=day.quota_range.observed-day.quota_range.unallocated;
-   const checkPartial=reusable;
-   for(const report of [day,hour]){
-     if(!checkPartial&&report.partial)continue;
-     let assigned=0;
-     for(const row of report.rows)for(const model of row.models)assigned+=model.actual_quota??0;
-     if(Math.abs(assigned-expected)>1e-8*Math.max(1,Math.abs(expected))){
-       reusable=false;
-       report.partial=true;
-       report.error='额度核对未通过，项目分摊与账号观测不一致';
-     }
+ for(const report of [day,hour]){
+   if(!applyReportQuota(report,report===hour,report.rows.length>=rowLimit)){
+     report.partial=true;
+     report.error??='额度核对未通过，部分时段缺少预估金额或分摊与观测不一致';
+     reusable=false;
    }
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'

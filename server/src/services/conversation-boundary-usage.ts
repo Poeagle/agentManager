@@ -88,12 +88,12 @@ async function segments(context:AgentContext, current:Binding, ends:number[]) {
   for(const [end,usage] of result){
     const {from,to,timed,after}=intervals.get(end)!;
     const [cost]=usage.costs;
-    if(!timed||cost?.unit!=='credits'||!cost.complete||cost.amount==null||usage.costs.length!==1)continue;
+    if(!timed||!(cost?.unit==='credits'||cost?.unit==='USD'&&cost.basis==='public_usd_reference')||!cost.complete||cost.amount==null||usage.costs.length!==1)continue;
     const hour=3600000;
     const bounds={start_at:new Date(Math.floor(from/hour)*hour).toISOString(),
       end_at:new Date((Math.floor(to/hour)+1)*hour).toISOString()};
     usage.estimated_quota_percent=await getAgent(current.agent).statistics.estimateQuotaShare?.(
-      current.environment,bounds,cost.amount/CREDITS_PER_USD,{source:current.source,after,through:end}).catch(()=>null) ?? null;
+      current.environment,bounds,cost.unit==='credits'?cost.amount/CREDITS_PER_USD:cost.amount,{source:current.source,after,through:end}).catch(()=>null) ?? null;
   }
   return result;
 }

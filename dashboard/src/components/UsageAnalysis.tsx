@@ -315,7 +315,7 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
  if (!rate) return <p className="ci-no-chart">此范围暂无可统计的用量数据
   {selection&&<button className="ci-button" onClick={()=>onSelect(null)}>清除选区</button>}</p>;
  const metric=rate.key;
- const fullRate=overview.rates.find(item=>item.key===metric)!;
+ const fullRate=overview.rates.find(item=>item.key===metric)??rate;
  const hasPartial=incomplete.has(metric);
  const hasGaps=metric==='quota'&&hasPartial&&!!gaps;
  return <div className="ci-analysis" data-metric={metric}>
@@ -338,6 +338,6 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
    <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
    <Ranking currency={currency} title="模型占比" entries={ranking.models} metric={metric} total={totals[metric]}/>
   </div>}
-  <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
+  <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按所选时段内的预估金额占比分摊，1 点为 1 个百分点。'}</p>
  </div>;
 }

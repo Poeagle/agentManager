@@ -49,7 +49,7 @@ export function QuotaDiagnostics({range}:{range:NonNullable<Usage['quota_range']
   ['读数回退',counts.rollback],['登录身份变化',counts.identity],
  ] as const;
  return <>
-  {missing?.some(([,n])=>n>0)&&<span>历史未分摊（百分点） · {missing.filter(([,n])=>n>0).map(([label,n])=>label+' '+(n<.01?'<0.01':n.toFixed(2))).join(' · ')}</span>}
+  {missing?.some(([,n])=>n>0)&&<span>采样时未分摊（百分点） · {missing.filter(([,n])=>n>0).map(([label,n])=>label+' '+(n<.01?'<0.01':n.toFixed(2))).join(' · ')}</span>}
   {!!range.gaps&&<span>部分额度时段未覆盖{gaps&&' · '+range.gaps+' 个区间 · '+gaps.filter(([,n])=>n>0).map(([label,n])=>label+' '+n).join(' · ')}</span>}
  </>;
 }

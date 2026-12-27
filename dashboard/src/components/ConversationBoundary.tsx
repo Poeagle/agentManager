@@ -157,7 +157,7 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
           {formatConversationCost({...cost,complete:cost.complete&&usage.complete})}
         </strong> {cost.unit==='credits'?'USD 等值':cost.unit}
       </span>)}
-      {quota!=null&&<span title={details?undefined:'仅汇总有效采样区间内已匹配请求的预估周额度耗用'}>
+      {quota!=null&&<span title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
         预计周额度 {quota>0&&quota<0.01?'<0.01':decimal(quota)}%
       </span>}
       {timestamp&&<time dateTime={timestamp}>{formatConversationTimestamp(timestamp)}</time>}

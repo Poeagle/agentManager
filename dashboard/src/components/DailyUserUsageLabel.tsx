@@ -180,7 +180,7 @@ function usageFee(row: DailyUsageGroup) {
     title:[
       costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete
         ? '部分请求缺少用量或费率' : '',
-      quota ? '括号内为预估周额度耗用，仅含有效采样区间内的已匹配请求' : '',
+      quota ? '括号内为预估周额度耗用，按已匹配请求的预估金额占账号当日预估总额的比例分摊' : '',
     ].filter(Boolean).join('。'),
   };
 }

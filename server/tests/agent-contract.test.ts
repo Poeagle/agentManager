@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.2.0');
+    expect(contract.version).toBe('7.2.1');
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');
@@ -33,6 +33,7 @@ describe('Agent API contract', () => {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path==='/api/agent-docs/'+path)?.description).toMatch(/notification-only/i);
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(quota).toContain('view=cycle');
+    expect(quota).toContain('quota_basis=period');
     expect(quota).toContain('per request');
     expect(quota).toContain('unallocated_reasons');
     expect(quota).toContain('gap_reasons');

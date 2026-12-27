@@ -1,6 +1,6 @@
 import {act,renderHook} from '@testing-library/react';
 import {expect,it} from 'vitest';
-import {allocateUsagePeriods} from '../src/components/usage-period-allocation';
+import {allocateSelection,allocateUsagePeriods} from '../src/components/usage-period-allocation';
 import {useUsageTable} from '../src/components/use-usage-table';
 import type {UsageRow} from '../src/components/codex-usage-groups';
 const reference:UsageRow[]=[
@@ -30,4 +30,14 @@ it('keeps total range labels and amount denominators stable when filtering model
  expect(result.current.groups).toHaveLength(1);const group=result.current.groups[0];
  expect(group.label).toBe('2026-01-01 ~ 2026-01-31');expect(group.metrics.actual_quota).toBeCloseTo(3.4);expect(result.current.amountTotals.get(group.key)).toBe(100);
  const share=result.current.table.columns.find(column=>column.key==='share')!;expect(result.current.table.rows.map(row=>share.value(row))).toEqual([5,80]);
+});
+
+it('uses the whole brushed range across days while keeping hidden projects in the denominator',()=>{
+ const next=reference.map(row=>({...row,date:'2026-01-06'}));
+ const rows=[...reference,...next];
+ const hours=[{hour:'2026-01-05T01:00:00Z',quota:1},{hour:'2026-01-06T01:00:00Z',quota:3}];
+ const visible=[{...reference[0],estimated_usd:5},{...next[0],estimated_usd:20}];
+ expect(allocateSelection(visible,rows,hours,false,null).map(row=>row.actual_quota)).toEqual([.1,.4]);
+ const from=Date.parse('2026-01-05');
+ expect(allocateSelection(visible.slice(0,1),rows,hours,false,{from,to:from})[0].actual_quota).toBe(.05);
 });

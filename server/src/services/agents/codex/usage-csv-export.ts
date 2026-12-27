@@ -77,7 +77,7 @@ function projectQuota(account:string,timezone:string,today:string,source:string|
  if(status&&start){
   const rows=db.prepare(`SELECT h.value->>0 hour,sum(h.value->>1) quota
     FROM codex_usage_intervals i,json_each(i.data,'$.hours') h
-    WHERE i.account=? AND i.identity=? AND i.end>=? AND substr(h.value->>0,1,10)>=?
+    WHERE i.account=? AND i.identity=? AND i.end>=? AND i.data->>'$.reason' IS NOT 'pending' AND substr(h.value->>0,1,10)>=?
     GROUP BY hour ORDER BY hour`).iterate(account,status,detailFrom??'',quotaFrom??'') as Iterable<{hour:string;quota:number}>;
   for(const row of rows)hours.set(row.hour,row.quota);
  }

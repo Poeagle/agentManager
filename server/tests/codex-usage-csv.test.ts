@@ -43,7 +43,7 @@ it('rejects a stale checkpoint after an interrupted database-to-file publication
 });
 it('keeps archived observed hours visible after raw samples have expired',async()=>{
  const {initAccountUsage,cachedAccountUsage}=await import('../src/services/agents/codex/account-usage.js');initAccountUsage();const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- publishUsageCsv('native',{day:'2026-01-02',timezone,current:[],history:[],quota:[],observed:[['2025-01-01T00:00:00+00:00',2]]});expect(cachedAccountUsage('native').quota_hours).toEqual([{hour:'2025-01-01T00:00:00+00:00',quota:2}]);
+ publishUsageCsv('native',{day:'2026-01-02',timezone,current:[],history:[],quota:[],observed:[['2025-01-01T00:00:00+00:00',2]]});expect(cachedAccountUsage('native').quota_hours).toEqual([{hour:'2025-01-01T00:00:00+00:00',quota:2,legacy:true}]);
 });
 
 it('revisits the closing day when a midnight quota interval becomes eligible on the following scan',async()=>{
@@ -64,14 +64,13 @@ it('revisits the closing day when a midnight quota interval becomes eligible on 
   vi.setSystemTime(new Date('2026-01-03T00:03:00Z'));sample('2026-01-03T00:03:00Z',15);add('2026-01-03','2026-01-03T00:01:00Z',300);
   db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run('midnight','2026-01-03T00:02:00Z');exportUsageCsv('midnight');
   const {quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
-  const summary=()=>quotaSummary('midnight','UTC','identity',[],null,cwd=>({cwd}));
+  const summary=()=>quotaSummary('midnight','UTC','identity',[],null);
   expect(summary().range).toMatchObject({observed:5,seconds:600,gaps:0,unallocated:5,unallocated_reasons:{no_receipt:1,pending:4}});
   const history=readUsageCsv('midnight')!.history;expect(history).toHaveLength(1);
   vi.setSystemTime(new Date('2026-01-03T00:08:00Z'));db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run('midnight','2026-01-03T00:08:00Z');
   for(let i=0;i<2;i++){exportUsageCsv('midnight');expect(readUsageCsv('midnight')?.observed).toEqual([['2026-01-02T23:00:00+00:00',2],['2026-01-03T00:00:00+00:00',3]]);expect(readUsageCsv('midnight')?.history).toEqual(history);}
   expect(summary().range).toMatchObject({observed:5,unallocated:1});
-  const shares=[...summary().allocation.entries()].filter(([key])=>JSON.parse(key)[1]===null);
-  expect(shares.reduce((sum,[,value])=>sum+value,summary().range.unallocated)).toBeCloseTo(5);
+  expect(summary().hours.map(h=>h.quota)).toEqual([2,3]);
   vi.setSystemTime(new Date('2026-01-04T00:08:00Z'));exportUsageCsv('midnight');expect(readUsageCsv('midnight')?.observed).toEqual([['2026-01-02T23:00:00+00:00',2],['2026-01-03T00:00:00+00:00',3]]);
  }finally{vi.useRealTimers();vi.unstubAllEnvs();}
 });
@@ -95,7 +94,7 @@ it('keeps verified intervals and isolates email changes and failed archive write
  const samples=(id:string)=>db.prepare('SELECT COUNT(*) FROM codex_quota_samples WHERE account=?').pluck().get(id);
  expect(samples('two')).toBe(4);
  expect(samples('one')).toBe(1);
- const {range}=quotaSummary('one','UTC','one',[],null,cwd=>({cwd}));
+ const {range}=quotaSummary('one','UTC','one',[],null);
  expect(range).toMatchObject({identity_changes:1,gaps:1,observed:2,unallocated:2,seconds:600,unallocated_reasons:{identity:2,no_receipt:0},gap_reasons:{identity:1}});
 });
 
@@ -134,10 +133,10 @@ it('distinguishes a moving zero window, a rollback, a gap and missing prices wit
  db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)')
    .run(id,'one',at(12).slice(0,10),'/project','unknown',null,'{"input_tokens":10}',at(12),at(12));
  publishQuotaIntervals(id,'UTC');
- const summary=()=>quotaSummary(id,'UTC',id,[],null,cwd=>({cwd}));
+ const summary=()=>quotaSummary(id,'UTC',id,[],null);
  const report=summary();
  expect(report.range).toMatchObject({gaps:4,observed:2,unallocated:2,gap_reasons:{gap:1,zero_shift:1,rollback:1,window:1},unallocated_reasons:{unknown_weight:2}});
- expect(report.allocation.size).toBe(0);
+ expect(report.hours.map(h=>h.quota)).toEqual([2]);
  db.prepare("UPDATE codex_usage_intervals SET data=json_set(data,'$.reason','window') WHERE account=? AND json_extract(data,'$.change') IS NULL AND end<=?").run(id,at(10));
  expect(summary().range).toEqual(report.range);
 });

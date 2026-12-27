@@ -1,3 +1,4 @@
+import {quotaShare} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {getDb} from '../../../db/index.js';
 import type {AccountCycle,CycleProject} from '../../../shared/account-metrics.js';
@@ -11,7 +12,7 @@ export type CycleQuery={account:string;offset?:number;limit?:number};
 const counters=['input_tokens','cached_input_tokens','output_tokens','total_tokens'] as const;
 
 // The hourly report can straddle a reset. Read indexed, deduplicated receipts
-// and already published quota intervals in the same read transaction.
+// and the weekly account reading in the same read transaction.
 export function accountCycle({account,offset=0,limit=usageReportPageSize}:CycleQuery) {
   const db=getDb(),environment=getCodexEnvironment(account);
   const status=cachedAccountStatus(account,environment);
@@ -67,20 +68,14 @@ export function accountCycle({account,offset=0,limit=usageReportPageSize}:CycleQ
       row.usd_coverage.covered++;
     }
   }
-  const intervals=db.prepare(`SELECT data FROM codex_usage_intervals
-    WHERE account=? AND identity=? AND end>? AND end<=? AND start>=? ORDER BY end`)
-    .pluck().iterate(account,identity,cycle.start_at,cycle.checked_at,cycle.start_at);
-  for(const data of intervals){
-    const item=JSON.parse(String(data));
-    if(Math.abs(item.reset-quota.resetsAt)>1)continue;
-    for(const [key,points] of item.shares){
-      const row=paths.get(JSON.parse(key)[2]);
-      if(row)row.actual_quota=(row.actual_quota??0)+points;
-    }
-  }
+  // The weekly reading covers the whole cycle, including a partial first hour.
+  // Allocate before sorting or pagination, regardless of when the meter ticked.
+  let total=0;
+  for(const row of groups.values())total+=row.estimated_usd??0;
+  for(const row of groups.values())row.actual_quota=quotaShare(row.estimated_usd,total,cycle.used_percent);
   const rows=[...groups.values()].sort((a,b)=>(b.actual_quota??-1)-(a.actual_quota??-1)
     ||(b.estimated_usd??-1)-(a.estimated_usd??-1)||(b.tokens.total_tokens??-1)-(a.tokens.total_tokens??-1));
-  const partial=!!(scan.partial||scan.error||rows.some(r=>r.tokens.total_tokens==null||r.usd_coverage.covered<r.requests));
+  const partial=!!(scan.partial||scan.error||total<=0&&cycle.used_percent>0||rows.some(r=>r.tokens.total_tokens==null||r.usd_coverage.covered<r.requests));
   const version=createHash('sha256').update(JSON.stringify([account,cycle,partial,rows])).digest('hex').slice(0,24);
   return {view:'cycle',cycle,partial,version,rows:rows.slice(offset,offset+limit),total_rows:rows.length,
     next_offset:offset+limit<rows.length?offset+limit:null};

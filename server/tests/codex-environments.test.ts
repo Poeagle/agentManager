@@ -255,7 +255,7 @@ describe('Codex account environments and platform ACLs',()=>{
    expect(response.statusCode).toBe(200);
    const {usage}=response.json();
    expect(usage).toMatchObject({cycle:{start_at:at(0),reset_at:at(604800000),used_percent:41},total_rows:2,next_offset:1,
-    rows:[{name:'Project',requests:2,tokens:{total_tokens:240,input_tokens:200,cached_input_tokens:100,output_tokens:40},actual_quota:2,estimated_usd:expect.any(Number)}]});
+    rows:[{name:'Project',requests:2,tokens:{total_tokens:240,input_tokens:200,cached_input_tokens:100,output_tokens:40},actual_quota:41,estimated_usd:expect.any(Number)}]});
    expect(response.body).not.toContain('fixture@example.invalid');
    const next='&offset=1&version='+usage.version;
    expect((await read(next)).json().usage.rows).toMatchObject([{name:'other',requests:1,actual_quota:null,estimated_usd:null}]);

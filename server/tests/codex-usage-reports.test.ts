@@ -156,7 +156,11 @@ it('pages the full selection beyond both former limits and rejects a stale revis
  const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
   const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
   const rows=Array.from({length:20001},(_,i)=>({date:i<5001?'2026-12-02':'2026-12-01',cwd:String(i),tokens:{total_tokens:1}}));
-  const day={initialized:true,timezone:'UTC',rows};
+  const day={initialized:true,timezone:'UTC',rows,quota_basis:'period',quota_hours:[
+    {hour:'2026-12-02T10:00:00Z',quota:4},{hour:'2026-12-01T10:00:00Z',quota:10}]};
+  Object.assign(rows[0],{estimated_usd:1});
+  Object.assign(rows[5000],{estimated_usd:3});
+  Object.assign(rows[5001],{estimated_usd:50});
   queueMicrotask(()=>{child.emit('message',{...packReport({key:target.key,generatedAt:'2026-12-13T00:15:00Z',day,hour:{...day}} as any),bytes:1000});child.emit('exit',0);});
   return child as unknown as Worker;
  });
@@ -174,7 +178,10 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   const {readUsageRankings}=await import('../src/services/agents/codex/usage-reports.js');
   const selected=await readUsageRankings(target,'day',{from:'2026-12-02',to:'2026-12-02',limit:2});
   expect(selected).toMatchObject({view:'rankings',total_rows:5002,next_offset:2});
-  expect(selected.rows.find(r=>r.kind==='model')).toMatchObject({tokens:5001,quota:null});
+  expect(selected.rows.find(r=>r.kind==='model')).toMatchObject({tokens:5001,quota:4});
+  expect(selected.rows.find(r=>r.kind==='project')).toMatchObject({amount:1,quota:1});
+  const brush=await readUsageRankings(target,'day',{start_ms:Date.parse('2026-12-02'),end_ms:Date.parse('2026-12-02'),offset:5001,limit:1});
+  expect(brush.rows).toMatchObject([{amount:3,quota:3}]);
   await expect(readUsageRankings(target,'day',{version:selected.version!,from:'2026-12-01'})).rejects.toMatchObject({statusCode:409});
   expect(periods.rows[0]).not.toHaveProperty('cwd');
   await expect(readUsageReport(target,'day',{version:periods.version})).rejects.toThrow();
@@ -214,4 +221,14 @@ it('prepares compact hour shares with separate model leaves and excludes undated
   expect(await readUsageReport(target,'hour',{view:'periods'})).not.toHaveProperty('rankings');
   expect(await readUsageReport(target,'hour',{view:'periods',include_rankings:true,from:date})).not.toHaveProperty('rankings');
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});
+
+it('uses the entire ranked range for projects and models when daily quota jumps differ',()=>{
+ const rows=[['a',90,0.9],['b',10,0.1],['a',10,0.3],['b',90,2.7]].map(([model,estimated_usd,actual_quota],i)=>({
+   date:i<2?'2026-12-27':'2026-12-28',cwd:'/'+model,tokens:{total_tokens:1},
+   models:[{model,estimated_usd,actual_quota,tokens:{total_tokens:1}}],
+ }));
+ const day={rows,quota_basis:'period',quota_hours:[{hour:'2026-12-27T00:00:00Z',quota:1},{hour:'2026-12-28T00:00:00Z',quota:3}]};
+ const report=packReport({day,hour:{rows:[]}} as unknown as Parameters<typeof packReport>[0]);
+ expect(report.rankings?.day?.map(r=>r.quota)).toEqual([2,2,2,2]);
 });

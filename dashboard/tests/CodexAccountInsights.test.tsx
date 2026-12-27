@@ -171,7 +171,7 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  expect(screen.queryByText(/用量报表采集：/)).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
  expect(screen.getByText('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2')).toBeVisible();
- expect(screen.getByText('历史未分摊（百分点） · 缺少回执 7.00 · 估价依据不足 17.00 · 等待补采 <0.01')).toBeVisible();
+ expect(screen.getByText('采样时未分摊（百分点） · 缺少回执 7.00 · 估价依据不足 17.00 · 等待补采 <0.01')).toBeVisible();
  expect(screen.queryByText(/零读数重置时间后移|读数回退/)).toBeNull();
  expect(screen.getByText(/采样超时 32 · 窗口变化 73/)).toBeVisible();
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
@@ -327,7 +327,7 @@ it('partitions quota by displayed dollars and shows one common price per point d
  fireEvent.click(screen.getByRole('button',{name:'展开 allocation 模型'}));
  const amount=(label:string)=>within(screen.getByText(label,{exact:true}).closest('tr')!).getAllByRole('cell')[9].textContent;
  expect(amount('/allocation')).toBe('3.00 | 0.0004 (7,500)');
- expect(amount('first')).toBe('1.00 | 0.0002 (7,500)');
+ expect(amount('first')).toBe('1.00 | 0.0001 (7,500)');
  expect(amount('second')).toBe('1.00 | 0.0001 (7,500)');
  expect(amount('third')).toBe('1.00 | 0.0001 (7,500)');
 });
