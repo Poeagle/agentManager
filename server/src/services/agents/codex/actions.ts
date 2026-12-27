@@ -1,10 +1,10 @@
 import {realpathSync} from 'node:fs';
-import {hasDedicatedStandbySource,forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
+import {standbyStage,hasDedicatedStandbySource,forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
 import type {ModelPreference} from '../types.js';
-import {type CodexRequest,CodexRpcError,withCodexConnection,persistIdleCodexThread,invalidateCodexPlatformSkills} from './stream.js';
+import {type CodexRequest,CodexRpcError,withCodexConnection,recoverManagedCodexThread,persistIdleCodexThread,invalidateCodexPlatformSkills} from './stream.js';
 import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
@@ -27,10 +27,22 @@ export async function compactCodexConversation(threadId:string) {
 
 async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPreference|undefined,
   environmentEngine:CodexEngine|undefined,toolEnvironment:Record<string,string>|undefined,
-  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background=false,moving=false) {
+  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background?:()=>boolean,moving=false) {
   return withCodexConnection(async request=>{
-    const current=await request('thread/read',{threadId});
-    if(background&&(current.thread?.id!==threadId||current.thread.status?.type==='notLoaded'))throw Error('源会话未加载');
+    let current=await request('thread/read',{threadId});
+    let recovered:Awaited<ReturnType<typeof recoverManagedCodexThread>>;
+    if(background){
+      if(current.thread?.id!==threadId||!background())throw Error('原生绑定已变化');
+      if(current.thread.status?.type==='notLoaded'){
+        // Only the owner-authorized managed pool may wake a cold binding.
+        // Reuse its settings receipt. Never inject history into the source.
+        if(!hasDedicatedStandbySource(threadId)||!toolEnvironment)throw Error('源会话未加载');
+        standbyStage(threadId,'recovery');
+        recovered=await recoverManagedCodexThread(request,threadId,current.thread,toolEnvironment);
+        if(!background()||!hasDedicatedStandbySource(threadId))throw Error('原生绑定已变化');
+        current=recovered;
+      }
+    }
     if(!current.thread)throw Error('原生会话不存在，历史已保留');
     // The engine can omit model_provider in config/read even though its
     // loaded thread identifies the provider. Bind that identity only to this
@@ -50,7 +62,11 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
         throw await codexFreshModelUnavailable('原模型当前不可用，请先选择新会话的模型',current.thread.modelProvider);
       return undefined;
     };
-    const [chosen,settings]=await Promise.all([model(),request('thread/resume',{threadId,excludeTurns:true})]);
+    if(background)standbyStage(threadId,'settings');
+    const [chosen,settings]=await Promise.all([model().catch(error=>{
+      if(background)standbyStage(threadId,'model');
+      throw error;
+    }),recovered??request('thread/resume',{threadId,excludeTurns:true})]);
     const serviceTier=chosen?.service_tier??(chosen?.provider&&chosen.provider!==current.thread.modelProvider?'default':settings.serviceTier);
     const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
     if(!['read-only','workspace-write','danger-full-access'].includes(sandbox)||!settings.approvalPolicy)throw Error('无法确认原会话权限，原会话已保留');
@@ -76,7 +92,7 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
 }
 
 export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true,burst=false) {
-  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create,true),burst);
+  return reserveFresh(threadId,stillCurrent,create=>withFreshPlan(threadId,cwd,undefined,undefined,tools,create,stillCurrent),burst);
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
@@ -147,7 +163,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;
     }
-  },false,projectMoveBrief!==undefined);
+  },undefined,projectMoveBrief!==undefined);
 }
 
 /** Stop old background shells and release our subscription. Native app-server

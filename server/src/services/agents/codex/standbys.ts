@@ -8,10 +8,10 @@ import {userHasPermission} from '../../rbac.js';
 import {canControlEnvironment} from '../environment-access.js';
 import {sessionEnvironmentId} from './environments.js';
 import {codexAdapter} from './adapter.js';
-import {standbyCoverage,syncStandbySources,forgetFreshCodexConversation} from './fresh-reservation.js';
+import {standbyGaps,standbyCoverage,syncStandbySources,forgetFreshCodexConversation} from './fresh-reservation.js';
 
 // Reconcile after lifecycle changes and periodically after a lost engine
-// connection. Do not start an engine or attach an unloaded source here.
+// connection. Resolve the existing account before recovering a cold source.
 export async function reconcileStandbys(signal:AbortSignal,previousProjects=new Set<string>()){
   const rows=getDb().prepare(`SELECT id,project_id,created_by_user_id,agent_id,cli_type,native_session_id,codex_session_id,
       agent_session_host,agent_environment_id,status,mode,private_knowledge_state
@@ -45,7 +45,7 @@ export async function reconcileStandbys(signal:AbortSignal,previousProjects=new 
     }
   }
   await Promise.all([fill(),fill(),warmProjects()]);
-  return standbyCoverage();
+  return {...standbyCoverage(),missing:standbyGaps()};
 }
 
 export function startStandbys(){

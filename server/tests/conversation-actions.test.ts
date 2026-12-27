@@ -4,7 +4,7 @@ import {WebSocketServer} from 'ws';
 import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
-import {standbyCoverage,syncStandbySources,closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
+import {standbyGaps,standbyCoverage,syncStandbySources,closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
 import {warmFreshCodexConversation,compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexModelRecovery, readCodexModels, refreshCodexLaunchCatalogs, validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
@@ -21,13 +21,18 @@ let uniqueStarts=false;
 let blockedStarts:Array<()=>void>|undefined;
 let holdTurns: Array<()=>void>|undefined;
 let effort:string|null='high';
+let coldSource: 'cold'|'mismatch'|undefined;
 let reservedState:'changed'|'blank'|'queued'|'used'|'materialized'|'active'='blank';
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
-beforeEach(async()=>{blockedStarts=undefined;uniqueStarts=false;differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
+beforeEach(async()=>{coldSource=undefined;blockedStarts=undefined;uniqueStarts=false;differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
 if(f.method==='model/list'&&holdCatalog)return;
 if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread:{...thread,reasoningEffort:effort},serviceTier:differentReceipt&&f.params.threadId===fresh?'default':tier,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
 if(f.method==='thread/settings/update'&&f.params.threadId===fresh)effort=f.params.effort;
 if(f.method==='thread/read')result={thread:{...thread,reasoningEffort:effort}};
+if(coldSource&&f.params.threadId===old){
+ if(f.method==='thread/read')result.thread.status.type='notLoaded';
+ if(f.method==='thread/resume'&&coldSource==='mismatch')result.thread.id=fresh;
+}
 if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='changed')result.thread.model='other';
 if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='active')result.thread.status.type='active';
 if(blockBlankRead&&f.method==='thread/read'&&f.params.threadId===fresh){
@@ -352,4 +357,31 @@ it('keeps unchanged settings on a loaded model and rechecks explicit tier prefer
  tier='priority';
  await expect(prepareCodexModelRecovery(old,{...preference,service_tier:'default'})).rejects.toThrow('Fast');
  expect(calls.filter(c=>c.method==='thread/settings/update')).toHaveLength(1);
+});
+
+it('warms a cold managed binding using its own model and tool environment, without injecting a turn',async()=>{
+ coldSource='cold';
+ syncStandbySources(new Set([old]));
+ const tools={TEST_SCOPE:'owner'};
+ await warmFreshCodexConversation(old,'/work',tools);
+ expect(standbyCoverage()).toEqual({target:1,ready:1});
+ const resumes=calls.filter(c=>c.method==='thread/resume');
+ expect(resumes).toHaveLength(1);
+ expect(resumes[0].params).toMatchObject({threadId:old,model:'model-a',excludeTurns:true,
+   config:{model_reasoning_effort:'high',shell_environment_policy:{set:tools}}});
+ expect(calls.filter(c=>['turn/start','thread/inject_items'].includes(c.method))).toEqual([]);
+});
+
+it('never wakes an unregistered source or adopts a changed recovery receipt',async()=>{
+ coldSource='mismatch';
+ await warmFreshCodexConversation(old,'/work',{});
+ expect(calls.some(c=>c.method==='thread/resume')).toBe(false);
+ syncStandbySources(new Set([old]));
+ await warmFreshCodexConversation(old,'/work',{});
+ expect(calls.some(c=>c.method==='thread/resume')).toBe(true);
+ expect(calls.some(c=>c.method==='thread/start')).toBe(false);
+ expect(standbyCoverage()).toEqual({target:1,ready:0});
+ expect(standbyGaps()).toEqual({recovery:1});
+ syncStandbySources(new Set());
+ expect(standbyGaps()).toEqual({});
 });
