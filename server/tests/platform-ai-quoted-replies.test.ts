@@ -306,7 +306,7 @@ describe('quoted notification quick replies',()=>{
   expect(inputs).toHaveLength(1);expect(newCalls).toBe(0);expect(historyCalls).toBe(0);expect(response()).toContain('未投递');
  });
  it('notifies the user if the old conversation release could not be confirmed',async()=>{
-  const quoted=await notice();guardRejection=true;freshWarning='旧会话后台终端回收未确认';const received=reply(quoted);await process();await process();
+  const quoted=await notice();guardRejection=true;freshWarning='旧会话资源回收未确认';const received=reply(quoted);await process();await process();
   expect(inputs).toHaveLength(2);
   expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE dedupe_key=?').get('reply:'+received.message_id)).toMatchObject({content:expect.stringContaining(freshWarning)});
  });

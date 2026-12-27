@@ -824,7 +824,7 @@ export function newSessionConversation(
       if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);
       const warnings:string[]=[];
       if (usageIncomplete) warnings.push('旧会话的区间用量尚未完整保存，原始历史已保留。');
-      try{await adapter.lifecycle.release(context);}catch{warnings.push('新会话已打开，旧会话后台终端回收未确认，请在历史中检查。');}
+      try{await adapter.lifecycle.release(context);}catch{warnings.push('新会话已打开，旧会话资源回收未确认，请在历史中检查。');}
       return {ok:true,history_id:history,...handoffReceipt,...warnings.length?{warning:warnings.join(' ')}:{}};
     }
     // The old row retains its original native binding for background cleanup.

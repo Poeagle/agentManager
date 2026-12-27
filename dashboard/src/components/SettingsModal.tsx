@@ -297,7 +297,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                         <option value="custom">自定义字体</option>
                       </select>
                       {appFont==='custom'&&<label className="settings-panel-field"><span>自定义字体名称</span><input className="settings-panel-control" value={customFont} maxLength={100} placeholder="例如：LXGW WenKai 或 思源宋体" onChange={event=>{setCustomFont(event.target.value);if(validAppFont(event.target.value))applyAppFont(event.target.value);}}/></label>}
-                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>界面和对话优先使用所选字体。缺少字形时会自动回退，例如 Arial 的中文使用系统中文字体。代码和终端仍使用等宽字体。</p>
+                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>界面和对话优先使用所选字体。缺少字形时会自动回退，例如 Arial 的中文使用系统中文字体。代码仍使用等宽字体。</p>
                       {appFontError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{appFontError}</p>}
                       <div aria-label="字体预览" className="rounded-md border p-3" style={{font:'var(--prose-text)',overflowWrap:'anywhere',borderColor:'var(--border)',background:'var(--bg-secondary)'}}><p>字体预览：项目、对话与任务进展</p><p>The quick brown fox · 0123456789</p></div>
                     </div>

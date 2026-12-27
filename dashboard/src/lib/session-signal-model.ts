@@ -51,7 +51,7 @@ export function sessionSignal(status: string | undefined, live: LiveLike): Signa
       return { color: C.yellow, pulse: false, attention: true, lock: false, title };
     }
     if (live.processState === 'idle') {
-      return { color: C.green, pulse: false, attention: false, lock: false, title: '终端空闲 · 等待输入' };
+      return { color: C.green, pulse: false, attention: false, lock: false, title: '空闲 · 等待输入' };
     }
   }
 

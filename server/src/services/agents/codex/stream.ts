@@ -131,7 +131,7 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
   } finally {rejectPending(new Error('Codex 连接已关闭'));if(socket.readyState===WebSocket.CONNECTING)socket.terminate();else socket.close();}
 }
 
-/** Flush native storage without a user message or a model turn so the TUI
+/** Flush native storage without a user message or a model turn so the agent
  * can resume the otherwise empty thread after this RPC connection closes. */
 export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string,skills?:string,verify?:(settings:any)=>void):Promise<void> {
   const text = history ? (await import('../../../shared/conversation-context.js')).engineHistoryBlock(history)
@@ -145,8 +145,7 @@ export async function persistIdleCodexThread(request:CodexRequest,id:string,hist
   if(skills)rememberContextHash(platformSkillContextKey(id),contextHash(skills),skills);
 }
 
-/** Create the thread without a model turn when no initial task was supplied.
- * The terminal attaches to the same native identity. */
+/** Create the thread without a model turn when no initial task was supplied. */
 export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,skillInstructions?:string,history?:string):Promise<string> {
   return withCodexConnection(async request=>{
     if (!preference) await (await import('./controls.js')).assertCodexLaunchModel(request);
@@ -283,8 +282,6 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
   });
 }
 
-/** Conversation text goes to the same engine, independently of terminal UI
- * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
 type PlatformSkillInstructions = string | {load: () => Promise<string | undefined>; recordGuidance: string | undefined; channelRole?: string};
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();

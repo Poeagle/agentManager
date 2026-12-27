@@ -30,10 +30,10 @@ describe('session activity time', () => {
     expect(signalForSession(session)).toMatchObject({color:'#22c55e',title:'Codex 新会话已就绪 · 等待输入'});
     expect(signalForSession({...session,agent_runtime:{...session.agent_runtime!,state:'interrupted'}})).toMatchObject({color:'#6b7280',title:'Codex 本轮已中断'});
   });
-  it('uses terminal state for an open shell without an Agent binding', () => {
+  it('uses the last known state for legacy records without an Agent binding', () => {
     const session = { id: 'shell', cli_type: 'codex', mode: 'terminal', status: 'running', native_session_id: null } as Session;
     expect(signalForSession(session, { processState: 'idle', promptType: null, isPermission: false, at: 1 }))
-      .toMatchObject({ color: '#22c55e', title: '终端空闲 · 等待输入' });
+      .toMatchObject({ color: '#22c55e', title: '空闲 · 等待输入' });
     expect(signalForSession({ ...session, status: 'completed' })).toMatchObject({ color: '#6b7280', title: '已结束' });
   });
   it('shows unanswered async questions as yellow attention without falsifying the native execution state',()=>{

@@ -175,7 +175,7 @@ export const scheduledTaskFields = z.strictObject({
   timezone: z.string().min(1).max(100).describe('IANA time zone, such as Asia/Taipei.'),
   target_type: z.enum(['existing', 'new']).describe('Existing uses an agent ID. New creates an agent per run. Defaults to existing on create.'),
   target_session_id: tabId.nullable().describe('Defaults to the current agent or bound Channels session on create.'),
-  new_mode: z.enum(['session', 'terminal']).nullable(),
+  new_mode: z.literal('session').nullable(),
   new_cli_type: tabId.nullable(),
   new_environment_id: z.string().min(1).max(160).nullable(),
   new_model_preference: z.strictObject({ model: z.string().min(1).max(200), effort: z.string().max(100),

@@ -82,13 +82,16 @@ export function ScheduledTasksPanel({
     setEditor({ task });
   };
 
+  const targetName = (task: ScheduledTask) => task.target_type === 'existing'
+    ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
+    : task.new_mode === 'terminal' ? '旧终端任务（不再支持）' : '新建 agent';
   const visible = tasks.filter(task => [task.name, scopeLabel(task), tabNames.get(task.target_session_id ?? ''), task.program?.script,
     ...(task.program?.steps??[]).flatMap(s=>[s.name,s.runtime==='ai'?'':s.script]),scheduleDescription(task), scheduledTaskStatus(task)].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
   const taskTable = useTableModel(visible, [
     ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: scopeLabel }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
-    { key: 'target', title: '目标 agent', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
+    { key: 'target', title: '目标 agent', value: targetName },
     { key: 'state', title: '状态', value: scheduledTaskStatus },
     { key: 'next', title: '下次执行（北京时间）', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value)) },
   ]);
@@ -136,9 +139,7 @@ export function ScheduledTasksPanel({
                   const stopped = !!task.stop_reason;
                   const state = scheduledTaskStatus(task);
                   const dailyPaused = state === '今日暂停';
-                  const targetLabel = task.target_type === 'existing'
-                    ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
-                    : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}`;
+                  const targetLabel = targetName(task);
                   return (
                     <tr key={task.id} className="schedule-row">
                       {projects && <td>{scopeLabel(task)}</td>}

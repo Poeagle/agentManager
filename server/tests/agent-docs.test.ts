@@ -1216,6 +1216,10 @@ it('restricts workflow timeout to steps in both published schedule contracts and
         action, request_id: action + suffix, ...(action === 'update' && { task_id }),
         task: { ...(action === 'create' && task), program: config },
       });
+      const scheduled = write(program, '-new');
+      const newAgent = (new_mode:string) => ({...scheduled,task:{...scheduled.task,target_type:'new',new_mode}});
+      expect(validate(newAgent('session')).valid).toBe(true);
+      expect(validate(newAgent('terminal')).valid).toBe(false);
       const bad = write({ ...program, timeout: 400 }, '-bad');
       expect(validate(write({ runtime: 'python', source: 'print(42)', timeout: 400 }, '-script')).valid).toBe(true);
       expect.soft(validate(bad).valid).toBe(false);

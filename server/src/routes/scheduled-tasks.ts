@@ -57,7 +57,6 @@ interface ScheduledTaskInput {
 
 const scheduleKinds = new Set(['interval', 'daily', 'weekly', 'cron', 'once']);
 const targetTypes = new Set(['existing', 'new']);
-const newModes = new Set(['session']);
 
 
 function validateRawInput(raw: unknown): string | null {
@@ -198,12 +197,12 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
 
   if (input.project_id === null) return '新建 agent 需要指定项目';
   const mode = input.new_mode ?? 'session';
-  if (mode === 'session' && input.new_cli_type === 'codex') {
+  if (mode !== 'session') return '新 agent 类型无效';
+  if (input.new_cli_type === 'codex') {
     try { assertEnvironmentUse('codex', input.new_environment_id || 'native', userId); } catch { return '无权使用该 Codex Engine'; }
     if (input.new_model_preference && !input.new_environment_id) return '请选择 Engine';
   } else if (input.new_environment_id || input.new_model_preference) return 'Engine 和模型配置仅适用于 Codex Session';
   const cliType = input.new_cli_type||'claude';
-  if (!newModes.has(mode)) return '新 agent 类型无效';
   if (input.new_cli_type && !agentDescriptors().some(agent=>agent.id===input.new_cli_type)) return 'CLI 类型无效';
   if (!userCanUseToolForProject(userId, input.project_id, 'session', cliType)) {
     return '无权在该项目创建此类 agent';
@@ -596,8 +595,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.target_type === 'existing' ? input.target_session_id : null,
       input.target_type === 'new' ? (input.new_mode ?? 'session') : null,
       input.target_type === 'new' ? (input.new_cli_type ?? 'claude') : null,
-      input.target_type === 'new' && input.new_mode !== 'terminal' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
-      input.target_type === 'new' && input.new_mode !== 'terminal' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
+      input.target_type === 'new' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
+      input.target_type === 'new' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
       input.inactive_policy ?? 'resume',
       input.stop_at ?? null,
       input.daily_stop_time ?? null,
@@ -678,8 +677,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.target_type === 'existing' ? input.target_session_id : null,
       input.target_type === 'new' ? (input.new_mode ?? 'session') : null,
       input.target_type === 'new' ? (input.new_cli_type ?? 'claude') : null,
-      input.target_type === 'new' && input.new_mode !== 'terminal' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
-      input.target_type === 'new' && input.new_mode !== 'terminal' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
+      input.target_type === 'new' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
+      input.target_type === 'new' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
       input.inactive_policy ?? 'resume',
       input.stop_at ?? null,
       input.daily_stop_time ?? null,

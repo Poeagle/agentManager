@@ -119,7 +119,7 @@ function writeStoredProjectTabState(userId: string, projectId: string, state: St
 }
 
 export const userRoutes: FastifyPluginAsync = async (app) => {
-  // Lightweight header telemetry; does not query users, sessions or PTY output.
+  // Lightweight header telemetry; does not query users or sessions.
   app.get('/admin/server-resources', async (req, reply) => {
     if (!requirePermission(req, reply, 'monitor')) return;
     reply.header('Cache-Control', 'no-store');
@@ -588,8 +588,8 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       db.prepare('UPDATE users SET can_create_projects = ? WHERE id = ?').run(can_create_projects ? 1 : 0, id);
     }
 
-    // Credential revocation must also terminate already-upgraded WebSockets and
-    // PTYs. Demoting an admin restarts their unsandboxed sessions under member
+    // Credential revocation must also terminate already-upgraded WebSockets.
+    // Demoting an admin restarts their unsandboxed sessions under member
     // policy the next time they log in.
     if (disabled === true || password !== undefined || (target.role === 'admin' && role === 'member')) {
       destroyUserSessions(id);
@@ -662,7 +662,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     }
     await setUserPasswordAsync(req.user!.id, new_password as string);
     // Rotate the current login token and revoke all existing WebSockets. The
-    // underlying PTYs remain detached and reconnect under the fresh cookie.
+    // managed sessions remain available under the fresh cookie.
     destroyUserSessions(req.user!.id);
     revokeUserConnections(req.user!.id);
     if (!managedTabTransport(req)) setSessionCookie(reply, createAuthSession(req.user!.id,requestLoginMetadata(req)));

@@ -50,7 +50,7 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
     const serviceTier=chosen?.service_tier??(chosen?.provider&&chosen.provider!==current.thread.modelProvider?'default':settings.serviceTier);
     const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
     if(!['read-only','workspace-write','danger-full-access'].includes(sandbox)||!settings.approvalPolicy)throw Error('无法确认原会话权限，原会话已保留');
-    if(sandbox==='read-only'&&settings.sandbox.networkAccess===true)throw Error('此只读会话有自定义网络权限，请在原始终端新开会话');
+    if(sandbox==='read-only'&&settings.sandbox.networkAccess===true)throw Error('此只读会话使用自定义网络权限，无法沿用该配置新开会话');
     // The same provider can serve multiple accounts. For inheritance always
     // stay on the source socket, even if a provider route also exists.
     const targetEngine=environmentEngine||(!chosen?.provider||chosen.provider===current.thread.modelProvider
