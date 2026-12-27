@@ -1024,15 +1024,16 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const total=day.rows.reduce((n,r)=>n+(r.tokens.total_tokens??NaN),0);
  // Check the final merged rows, including reused dates. Never redistribute
  // a mismatch across the visible projects to force the totals to agree.
- let reusable=published&&day.initialized&&hour.initialized&&day.storage.kind==='csv'&&hour.storage.kind==='csv'&&
+ const reusable=published&&day.initialized&&hour.initialized&&day.storage.kind==='csv'&&hour.storage.kind==='csv'&&
    day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
    'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
    total===hour.rows.reduce((n,row)=>n+(row.tokens.total_tokens??NaN),0);
+ // A missing quota denominator is independent of the verified token
+ // projection. Recheck and overwrite all quota fields on every pass.
  for(const report of [day,hour]){
    if(!applyReportQuota(report,report===hour,report.rows.length>=rowLimit)){
      report.partial=true;
      report.error??='额度核对未通过，部分时段缺少预估金额或分摊与观测不一致';
-     reusable=false;
    }
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'
