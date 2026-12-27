@@ -1,3 +1,6 @@
+import { TurnUsage } from './usage.js';
+import { isAdmin } from '../../../auth.js';
+import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
@@ -25,6 +28,8 @@ export class Runtime implements Events {
   private starting?: Promise<void>;
   private stopping?: Promise<void>;
   private turn?: string;
+  private actor?: string;
+  private usage?: TurnUsage;
   private started: string | null = null;
   private ended: string | null = null;
   private failure = '';
@@ -129,7 +134,12 @@ export class Runtime implements Events {
       LANG: process.env.LANG || 'C.UTF-8',
       SHELL: process.env.SHELL || '/bin/sh',
     };
-    const gateway = (this.gateway = await openGateway(this.source, this.context, this.model));
+    const gateway = (this.gateway = await openGateway(
+      this.source,
+      this.context,
+      this.model,
+      () => this.usage,
+    ));
     try {
       const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
       const program = this.driver.program(setup);
@@ -199,7 +209,7 @@ export class Runtime implements Events {
     const previous = this.output;
     if ((previous?.text.length ?? 0) + value.length > 2 * 1024 * 1024) throw Error('输出超过上限');
     this.output = {
-      id: previous?.id ?? randomUUID(),
+      id: previous?.id ?? conversationMessageId('', 'assistant', randomUUID()),
       turn_id: this.turn,
       timestamp: previous?.timestamp ?? now(),
       role: 'assistant',
@@ -222,6 +232,13 @@ export class Runtime implements Events {
   activity(id: string, label: string, done = false, failed = false) {
     if (!this.turn || !id) return;
     const old = this.activities.find((a) => a.id === id);
+    if (!old) {
+      this.usage?.tool(id);
+      if (this.output) {
+        this.append({ ...this.output, streaming: false, phase: 'commentary' });
+        this.output = undefined;
+      }
+    }
     this.activities = [
       ...this.activities.filter((a) => a.id !== id).slice(-49),
       {
@@ -238,6 +255,27 @@ export class Runtime implements Events {
   }
   ask(rpcId: number | string, interaction: Interaction) {
     if (!this.turn || this.interactions.size >= 20) throw Error('没有可交互的任务');
+    // Only the authenticated administrator's own project input gets
+    // automatic, per-call tool approval. Native questions stay interactive.
+    if (
+      interaction.card.kind === 'command' &&
+      this.rpc &&
+      this.actor &&
+      this.context.session.project_id &&
+      this.actor === this.context.session.created_by_user_id &&
+      isAdmin(this.actor)
+    ) {
+      let result;
+      try {
+        result = interaction.answer({ decision: 'accept' });
+      } catch {
+        /* No single-use approval option. */
+      }
+      if (result) {
+        this.rpc.send({ id: rpcId, result });
+        return;
+      }
+    }
     const id = randomUUID();
     this.interactions.set(id, {
       interaction,
@@ -260,10 +298,15 @@ export class Runtime implements Events {
     this.publish();
   }
   private append(message: AgentMessage) {
-    this.journal.save(message);
+    if (message.role === 'assistant' && message.phase !== 'commentary' && message.turn_id) {
+      message.statistics = this.usage?.snapshot(message.turn_id, message.id, this.started, now());
+    }
+    const sequence = this.journal.save(message);
+    if (message.statistics) message.statistics.sequence = sequence;
+    message = { ...message, sequence };
     this.messages = [...this.messages.slice(-31), message];
   }
-  async submit(text: string, id: string) {
+  async submit(text: string, id: string, clientId: string, actor?: string) {
     const prior = this.journal.prior(id);
     if (prior) {
       if (prior.message.role !== 'user' || prior.message.text !== text)
@@ -281,7 +324,9 @@ export class Runtime implements Events {
     if (this.turn || !this.rpc || this.retired) return false;
     const turn = randomUUID();
     const timestamp = now();
-    this.append({ id, text, timestamp, role: 'user', turn_id: turn });
+    this.append({ id, text, timestamp, role: 'user', turn_id: turn, client_id: clientId });
+    this.actor = actor;
+    this.usage = new TurnUsage();
     clearTimeout(this.idleTimer);
     this.turn = turn;
     this.started = timestamp;
@@ -316,12 +361,17 @@ export class Runtime implements Events {
     clearTimeout(this.interruptTimer);
     this.failure = this.interrupted ? '' : reason || this.failure;
     try {
-      if (this.output) this.append({ ...this.output, streaming: false });
+      if (this.output)
+        this.append({
+          ...this.output,
+          streaming: false,
+          ...(this.interrupted || this.failure ? { phase: 'commentary' as const } : {}),
+        });
       if (this.failure || this.interrupted)
         this.append({
           role: 'assistant',
           turn_id: turn,
-          id: randomUUID(),
+          id: conversationMessageId('', 'assistant', randomUUID()),
           timestamp: now(),
           phase: 'error',
           text: this.interrupted ? '任务已停止' : this.failure,
@@ -333,7 +383,7 @@ export class Runtime implements Events {
         {
           role: 'assistant',
           turn_id: turn,
-          id: randomUUID(),
+          id: conversationMessageId('', 'assistant', randomUUID()),
           timestamp: now(),
           phase: 'error',
           text: this.failure,
@@ -342,6 +392,8 @@ export class Runtime implements Events {
     }
     this.output = undefined;
     this.turn = undefined;
+    this.actor = undefined;
+    this.usage = undefined;
     this.ended = now();
     this.interactions.clear();
     this.activities = this.activities.map((a) =>

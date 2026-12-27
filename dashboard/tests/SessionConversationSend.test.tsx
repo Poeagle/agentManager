@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor,within } from '@testing-library
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
+import { SessionTabTitle } from '../src/lib/session-activity';
 import { SessionConversation } from '../src/components/SessionConversation';
 import * as filePreview from '../src/lib/file-preview';
 import * as metadata from '../src/lib/conversation-timing';
@@ -1525,6 +1526,26 @@ describe('conversation send transaction', () => {
     await act(async () => send.reject(new ApiError('响应超时', 503, 'unknown')));
     expect(editor.textContent).toBe(''); expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(document.querySelectorAll('.session-chat-message.user')).toHaveLength(1);
+  });
+  it.each([false,true])('reconciles a restored draft by receipt after reload, preserving edits (%s)',async(edited)=>{
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValue(new ApiError('unknown',503,'unknown'));
+    const first=await mount();
+    fireEvent.keyDown(input('post-reset'),{key:'Enter'});
+    await screen.findByRole('alert');
+    const client_id=submit.mock.calls[0][2];
+    first.unmount();
+    await mount();
+    const editor=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+    expect(editor.textContent).toBe('post-reset');
+    if(edited)input('my new draft');
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[{id:'confirmed',client_id,role:'user',text:'post-reset'}],busy:false,stage:'idle'}));
+    await waitFor(()=>expect(editor.textContent).toBe(edited?'my new draft':''));
+    expect(submit).toHaveBeenCalledOnce();
+  });
+  it.each(['openCode','dsh','Claude','Codex'])('uses the %s product name for native activity',label=>{
+    const agent={...sessionAgent(session),id:'fixture',label};
+    render(<SessionTabTitle session={{...session,agent}} label="current" showActivity/>);
+    expect(screen.getByText('current').title).toContain(label+' 原生状态');
   });
   it('clears an uncertain delivery warning when the native receipt arrives later without resending',async()=>{
     const send=deferred<SendResult>(),submit=vi.spyOn(api.agent,'sendInput').mockReturnValue(send.promise);await mount();const editor=input('等待回执');fireEvent.keyDown(editor,{key:'Enter'});

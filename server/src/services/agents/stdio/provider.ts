@@ -1,3 +1,4 @@
+import type { TurnUsage } from './usage.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
@@ -26,12 +27,18 @@ export function provider(source: ModelSource, context: AgentContext) {
 
 // A short-lived loopback credential is scoped to one process, one model and one route.
 // Recheck source authorization on every request, including native tool continuations.
-export async function openGateway(source: ModelSource, context: AgentContext, model: string) {
+export async function openGateway(
+  source: ModelSource,
+  context: AgentContext,
+  model: string,
+  usage?: () => TurnUsage | undefined,
+) {
   const binding = provider(source, context).id;
   const { chat } = source.route(binding);
   const suffix = chat ? '/chat/completions' : '/responses';
   const token = randomBytes(32).toString('hex');
   const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
+    const accounting = usage?.();
     const controller = new AbortController();
     res.once('close', () => controller.abort());
     try {
@@ -55,8 +62,9 @@ export async function openGateway(source: ModelSource, context: AgentContext, mo
         }
         chunks.push(chunk);
       }
-      const body = Buffer.concat(chunks);
-      if (JSON.parse(body.toString()).model !== model) {
+      let body = Buffer.concat(chunks);
+      const payload = JSON.parse(body.toString());
+      if (payload.model !== model) {
         res.writeHead(403).end();
         return;
       }
@@ -65,6 +73,10 @@ export async function openGateway(source: ModelSource, context: AgentContext, mo
       const url = new URL(route.baseUrl);
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
+      if (chat && accounting && payload.stream === true) {
+        payload.stream_options = { ...payload.stream_options, include_usage: true };
+        body = Buffer.from(JSON.stringify(payload));
+      }
       const key = route.key;
       const result = await fetch(url, {
         method: 'POST',
@@ -83,7 +95,11 @@ export async function openGateway(source: ModelSource, context: AgentContext, mo
       res.writeHead(result.status, {
         'content-type': result.headers.get('content-type') || 'application/json',
       });
-      await pipeline(Readable.fromWeb(result.body as any), res);
+      const upstream = Readable.fromWeb(result.body as any);
+      const stream =
+        result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
+      if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, stream), res);
+      else await pipeline(upstream, res);
     } catch {
       if (!res.headersSent) res.writeHead(502);
       res.end();

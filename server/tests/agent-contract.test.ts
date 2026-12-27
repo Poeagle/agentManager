@@ -13,7 +13,8 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.6.1');
+    expect(contract.version).toBe('7.6.2');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.messages).toContain('client_id');
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');

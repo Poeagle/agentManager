@@ -1,8 +1,8 @@
 # Provider 协议、共享与授权
 
-## OpenCode 与 DeepSeek Harness SDK
+## openCode 与 dsh
 
-在「Agent 配置 → 新增 Provider」选择 OpenCode 或 DeepSeek Harness SDK，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
+在「Agent 配置 → 新增 Provider」选择 openCode 或 dsh，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
 
 用当前用户调用 `platform_api`。读取配置需要设置读权限，探测和写入需要设置写权限，权限不足返回 403。
 
@@ -13,7 +13,7 @@
 `state.providerManagement.editor=api` 表示在目标引擎直接管理。对 `agentId=opencode` 或 `deepseek`，用 `agent_config.detect_provider` 传已保存的 `providerId`，或通过安全客户端传 `endpoint` 和 `apiKey`。`provider.create` 接收 `id`、`name`、`kind=api`、`apiKey`、`fields`，其中包含 `baseUrl`、`protocol`（`responses` 或 `chat_completions`）、`models`，可附 `availableModels` 和已启用的 `defaultModel`。同一引擎内 ID 或名称重复返回 409，参数错误返回 400。
 
 ```json
-{"action":"call","resource":"provider","operation":"update","request_id":"<新请求 ID>","path_params":{"agentId":"opencode","providerId":"<实际 ID>"},"body":{"name":"OpenCode Provider"}}
+{"action":"call","resource":"provider","operation":"update","request_id":"rename-provider-1","path_params":{"agentId":"opencode","providerId":"<实际 ID>"},"body":{"name":"OpenCode Provider"}}
 ```
 
 用 `provider.read` 核对配置，用 `project.list` 的 `launch_providers` 选择[会话](sessions.md)环境。只有用户要求时才用 `provider.delete` 删除配置和密钥，使用中返回 409。

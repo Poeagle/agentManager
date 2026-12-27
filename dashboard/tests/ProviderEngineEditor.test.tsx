@@ -286,12 +286,14 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it.each([['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
+it.each([['opencode','openCode'],['deepseek','dsh']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
  const source={agent:state.agent,state};
  const agent={...state.agent,id,label};
  const managed={agent,state:{...state,agent,providers:[],providerManagement:{...state.providerManagement,create:true,editor:'api' as const}}};
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[source,managed]});
- const create=vi.spyOn(api.agentManagement,'createProvider').mockResolvedValue({state});
+ const create=vi.spyOn(api.agentManagement,'createProvider').mockResolvedValue({
+   state:{...managed.state,providers:[{...state.providers[0],id:'extra',name:'extra'}]},
+ });
  const refresh=vi.spyOn(client,'invalidateQueries');
  mount();
  fireEvent.click(await screen.findByRole('button',{name:'新增 Provider'}));

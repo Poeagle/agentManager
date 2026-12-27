@@ -373,7 +373,8 @@ export function SessionConversation({
   const composerRef=useRef({key:storageKey,value:composer});
   const [draft, setDraft] = useState(composer.draft);
   function persistComposer(change:Partial<ComposerState>) {
-    const next={...composerRef.current.value,...change};
+    const edited='draft' in change||'draftQuote' in change||'draftAttachments' in change;
+    const next={...composerRef.current.value,...(edited&&{restoredInput:undefined}),...change};
     try{loadComposer(composerRef.current.key);}catch{setStorageError('保存的草稿无法读取，请保留浏览器数据。');return false;}
     try{saveComposer(composerRef.current.key,next);setStorageError('');}
     catch{setStorageError('草稿保存失败，请保留此页面并复制内容备份。');return false;}
@@ -542,7 +543,7 @@ export function SessionConversation({
   }, [messages]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'>) => {
+  const changeDraft = useCallback((text: string, extra?: Pick<ComposerState, 'draftQuote'|'restoredInput'>) => {
     draftVersion.current++;
     draftRef.current = text;
     setDraft(text);
@@ -554,11 +555,18 @@ export function SessionConversation({
     readingRoot.current?.querySelector<HTMLElement>('.session-chat-editor')?.focus({preventScroll:true});
   }, []);
   useEffect(()=>{
+    // A page reload can abort HTTP after the engine accepted the input.
+    // Retire only its unedited recovery copy, never a new draft or an active retry.
+    const restored=composerRef.current.value.restoredInput;
+    if(restored && restored.nativeId===page?.native_id && !submissionIdentity.current &&
+       messages.some(m=>m.role==='user'&&!m.optimistic&&!m.queued&&m.client_id===restored.clientId)){
+      changeDraft('',{draftQuote:undefined});
+    }
     const pending=composerRef.current.value.pending;
     if(pending&&messages.some(m=>m.role==='user'&&m.client_id===pending.id&&!m.optimistic)){
       persistComposer({pending:null,entries:composerRef.current.value.entries.filter(e=>!pending.entryIds.includes(e.id))});
     }
-  },[messages]);
+  },[messages,page?.native_id,changeDraft]);
   function stageBatch(){
     if(!canWrite||sendGuard.blocking||attachments.uploading||attachments.failed||sendingRef.current)return;
     const text=draftRef.current,values=attachments.values().map((a,index)=>({...a,offset:attachmentPositions.current?.().get(attachments.items.filter(i=>i.status==='ready'&&i.path)[index]?.id)??text.length}));
@@ -1868,7 +1876,8 @@ export function SessionConversation({
           throw failure;
         }
         if (draftUnchanged) {
-          changeDraft(text,{draftQuote:quote});
+          changeDraft(text,{draftQuote:quote,...(!rejected&&sendNativeId&&!savedAttachments.length&&
+            {restoredInput:{clientId,nativeId:sendNativeId}})});
           attachments.restore(savedAttachments);
           if (requiresChoice) return requiresChoice;
         } else {

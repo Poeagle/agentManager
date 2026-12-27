@@ -15,7 +15,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
     const frame=JSON.parse(bytes.toString());
     if(!frame.id||!frame.method)return;
     socket.send(JSON.stringify({id:frame.id,result:
-      frame.method==='thread/read'?{thread:{status:{type:'idle'}}}:
+      frame.method==='thread/read'?{thread:{id:native,status:{type:'idle'}}}:
       frame.method==='thread/turns/list'||frame.method==='thread/queue/list'?{data:[]}:{}}));
   }));
   await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
@@ -50,6 +50,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
       +record('response_item',{type:'message',id:'native-answer',role:'assistant',internal_chat_message_metadata_passthrough:{turn_id:turn},content:[{type:'output_text',text:answer}]})
       +record('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:100},last_token_usage:{total_tokens:100,input_tokens:80,output_tokens:20}}})
       +record('event_msg',{type:'task_complete',turn_id:turn,last_agent_message:answer}));
+    for(const client of wss.clients)client.send(JSON.stringify({method:'turn/completed',params:{threadId:native,turn:{id:turn,status:'completed'}}}));
     const conclusions=chat.locator('article[data-phase="final"]').filter({hasText:answer});
     await expect(conclusions).toHaveCount(1);
     await expect(conclusions.getByRole('img',{name:'Final answer'})).toBeVisible();

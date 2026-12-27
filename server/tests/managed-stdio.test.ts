@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
+import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
@@ -13,48 +14,19 @@ import { detachManagedAgents } from '../src/services/agents/host.js';
 import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
+import { TurnUsage } from '../src/services/agents/stdio/usage.js';
 import { openGateway } from '../src/services/agents/stdio/provider.js';
 import { sharedApi } from '../src/services/agents/codex/shared-api.js';
-import { homeFor } from '../src/services/agents/stdio/history.js';
+import { Journal, homeFor } from '../src/services/agents/stdio/history.js';
 import { createTestDatabase } from './helpers/database.js';
 import * as manager from '../src/services/session-manager.js';
 
 // Both fake executables speak the wire protocol. No access to a local CLI or live models.
-const program = `#!${process.execPath}
-const sdk=process.argv.includes('sdk');
-const send=frame=>console.log(JSON.stringify({jsonrpc:'2.0',...frame}));
-let turn,sessionId;
-const update=update=>send({method:'session/update',params:{sessionId,update}});
-function finish(text){
- if(sdk){
-   send({method:'session.event',params:{sessionId,event:{type:'assistant/message',data:{message:{content:[{type:'text',text}]}}}}});
- }else update({sessionUpdate:'agent_message_chunk',content:{type:'text',text}});
- send({id:turn,result:sdk?{}:{stopReason:'end_turn'}});
-}
-let mode;
-require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
- const {method,id,params:p,result}=JSON.parse(line);
- if(method==='initialize')return send({id,result:sdk?{serverInfo:{name:'deepseek-harness-sdk-runtime'}}:
-   {protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}},mcpCapabilities:{http:true}}}});
- if(!method)return finish(result.outcome==='allowed-once'||result.outcome?.optionId==='once'?'approved':result.answers?.[0].custom||'denied');
- if(method==='session/new')return send({id,result:{sessionId:'opaque/remote:1'}});
- if(method==='session/resume'&&!sdk&&p.sessionId!=='opaque/remote:1')process.exit(4);
- if(method==='session/cancel')return send({id:turn,result:{stopReason:'cancelled'}});
- if(method==='session/prompt'){
-   sessionId=p.sessionId;
-   mode=(p.prompt??p.contentBlocks)[0].text.split('\\n').at(-1);
-   if(sdk&&mode==='lost')return process.exit(5);
-   if(sdk)return send({id,result:{messageId:'receipt'}});
- }else if(method!=='session/wait')return send({id,result:{}});
- turn=id;
- if(mode==='wait')return;
- if(mode==='crash')return process.exit(3);
- if(mode==='approve')return send({id:100,method:sdk?'approval/request':'session/request_permission',params:{
-   sessionId,toolName:'read',toolCall:{title:'read'},options:[{kind:'allow_once',optionId:'once'}]}});
- if(mode==='ask')return send({id:101,method:'user-question/ask',params:{sessionId,questions:[{id:'q',question:'Which?'}]}});
- finish('done');
-});
-`;
+const program =
+  '#!' +
+  process.execPath +
+  '\n' +
+  readFileSync(new URL('./helpers/managed-engine.cjs', import.meta.url), 'utf8');
 
 describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
   let db: ReturnType<typeof createTestDatabase>, app: FastifyInstance, user: string, cookie: string;
@@ -270,6 +242,111 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     }
     await expect(post('model1')).rejects.toThrow();
   });
+  it('reconciles repeated inputs and supports HTTP cursors in both directions', async () => {
+    const { session } = (await create(binding)).json();
+    const root = '/api/sessions/' + session.id;
+    const context = agentContext({ ...session, project_path: db.dir });
+    const read = (suffix = '') => app.inject({ url: root + '/conversation' + suffix, headers: { cookie } });
+    for (const id of ['first', 'second']) {
+      const post = await app.inject({
+        url: root + '/input',
+        method: 'POST',
+        headers: { cookie },
+        payload: { input: 'same', client_id: id, source: 'conversation' },
+      });
+      expect(post.statusCode).toBe(202);
+      await vi.waitFor(async () => expect((await engine.runtime.read(context)).state).toBe('idle'));
+    }
+    const rows = (await read()).json().messages;
+    expect(rows.map((m: any) => m.text)).toEqual(['same', 'done', 'same', 'done']);
+    const page = await read('?after=' + rows[0].id);
+    expect(page.statusCode).toBe(200);
+    expect(page.json().messages).toEqual(rows.slice(1));
+    expect((await read('?before=' + rows[2].id)).json().messages).toEqual(rows.slice(0, 2));
+    expect(rows.map((m: any) => m.sequence)).toEqual([1, 2, 3, 4]);
+    expect(rows.filter((m: any) => m.role === 'user').map((m: any) => m.client_id)).toEqual([
+      'first',
+      'second',
+    ]);
+    expect((await read('?after=not-a-cursor')).statusCode).toBe(400);
+  });
+  it('keeps both sides of a tool call and includes only the final reply in prompt context', async () => {
+    const { session } = (await create(binding)).json();
+    const current = { ...session, project_path: db.dir };
+    const c = agentContext(current);
+    await engine.input.submit(c, 'progress', 'progress-id');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    const rows = (await engine.history.read(c, {}))!.messages;
+    expect(rows.map((m) => [m.phase, m.text])).toEqual([
+      [undefined, 'progress'],
+      ['commentary', 'prelude'],
+      ['final', 'done'],
+    ]);
+    expect(new Set(rows.map((m) => m.id)).size).toBe(3);
+    expect(new Set(rows.map((m) => m.turn_id)).size).toBe(1);
+    expect(await loadRecentPromptContext(current, 1)).toEqual([{ user: 'progress', assistant: 'done' }]);
+  });
+  it('clears a confirmed launch preference in the composer', async () => {
+    const { session } = (await create(binding)).json();
+    const data = await app.inject({ url: '/api/sessions/' + session.id + '/controls', headers: { cookie } });
+    expect(data.json()).toMatchObject({ loaded: true, model: 'model2', pending: null, pending_status: null });
+  });
+  it('supports historic user and assistant IDs on restore without resubmission', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    await engine.lifecycle.release(c);
+    const log = new Journal(homeFor(agent, c.nativeId!));
+    try {
+      log.save({ id: 'user-old', role: 'user', text: 'previous', timestamp: null });
+      log.accept('user-old');
+      log.save({
+        id: randomUUID(),
+        role: 'assistant',
+        phase: 'final',
+        text: 'previous reply',
+        timestamp: null,
+      });
+    } finally {
+      log.close();
+    }
+    const rows = (await engine.history.read(c, {}))!.messages;
+    expect(rows[0].client_id).toBe('old');
+    expect(rows.every((m) => /^[a-f0-9]{32}$/.test(m.id))).toBe(true);
+    expect((await engine.history.read(c, { after: rows[0].id }))!.messages).toEqual(rows.slice(1));
+    expect(await engine.input.submit(c, 'previous', 'old')).toBe(true);
+    expect((await engine.history.read(c, {}))!.messages).toHaveLength(2);
+  });
+  it('pages through long legacy histories in stable order across migration batches', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    await engine.lifecycle.release(c);
+    const log = new Journal(homeFor(agent, c.nativeId!));
+    try {
+      for (let i = 0; i < 72; i++) {
+        log.save({ id: 'user-line-' + i, role: 'user', text: 'same', timestamp: null });
+        log.save({
+          id: randomUUID(),
+          role: 'assistant',
+          phase: 'final',
+          text: 'answer ' + i,
+          timestamp: null,
+        });
+      }
+    } finally {
+      log.close();
+    }
+    const read = async (before?: string) => (await engine.history.read(c, { limit: 60, before }))!;
+    const end = await read(),
+      middle = await read(end.messages[0].id),
+      start = await read(middle.messages[0].id);
+    expect([end.has_more, middle.has_more, start.has_more]).toEqual([true, true, false]);
+    const all = [...start.messages, ...middle.messages, ...end.messages];
+    expect(new Set(all.map((m) => m.id)).size).toBe(144);
+    expect(all.every((m, i) => m.sequence === i + 1 && /^[a-f0-9]{32}$/.test(m.id))).toBe(true);
+    expect((await engine.history.read(c, { after: middle.messages.at(-1)!.id }))!.messages).toEqual(
+      end.messages,
+    );
+  });
   it('creates via HTTP, streams, paginates and restores without sending on reattach', async () => {
     const response = await create(binding);
     expect(response.statusCode, response.body.slice(0, 240)).toBeLessThan(300);
@@ -304,6 +381,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     });
     try {
       expect(state?.messages).toHaveLength(2);
+      expect(state?.messages[0].client_id).toBe('hello-1');
       await engine.input.submit(context, 'next', 'next');
       await vi.waitFor(() => expect(state?.messages).toHaveLength(4));
       expect(state?.messages.map((m) => m.text)).toEqual(['hello', 'done', 'next', 'done']);
@@ -334,6 +412,25 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect(existsSync(homeFor(agent, c.nativeId!))).toBe(false);
     expect(manager.getSession(receipt.history_id!)).toBeNull();
     expect(manager.isSessionActive(session.id)).toBe(true);
+  });
+  it('requires approval on delegated or non-admin input even when the runtime is already attached', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
+    const otherAdmin = createUser({ username: 'delegate', password: 'password2', role: 'admin' }).id;
+    let frame: AgentStreamSnapshot | undefined;
+    const watch = engine.stream.observe(c, (f) => {
+      if (f.type === 'snapshot') frame = f;
+    });
+    try {
+      for (const actorUserId of [user, otherAdmin]) {
+        await engine.input.submit({ ...c, actorUserId }, 'approve');
+        await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('command'));
+        await watch.respond(frame!.interactions[0].id, { decision: 'accept' });
+        await vi.waitFor(() => expect(frame?.busy).toBe(false));
+      }
+    } finally {
+      watch();
+    }
   });
   it('round-trips interactions, cancels exactly the active turn and purges isolated storage', async () => {
     const session = {
@@ -384,5 +481,75 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       await engine.identity.purgeHistory!(c);
     }
     expect(existsSync(home)).toBe(false);
+  });
+});
+
+describe('managed model receipts', () => {
+  async function request(usage: TurnUsage, stream: boolean, body: string) {
+    const tap = usage.request('https://fixture.invalid/v1', 'gpt-6.2-sol', stream);
+    const bytes = Buffer.from(body);
+    tap.write(bytes.subarray(0, 13));
+    tap.write(bytes.subarray(13, 55));
+    tap.end(bytes.subarray(55));
+    const chunks: Buffer[] = [];
+    for await (const chunk of tap) chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
+  }
+  it('aggregates Responses and Chat Completions once per request and prices per request', async () => {
+    const usage = new TurnUsage();
+    const raw = {
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 20 },
+      output_tokens: 10,
+      output_tokens_details: { reasoning_tokens: 3 },
+    };
+    const event =
+      'data: ' + JSON.stringify({ type: 'response.completed', response: { usage: raw } }) + '\r\n\r\n';
+    await request(usage, true, 'data: not json\n' + event + event);
+    usage.tool('one');
+    usage.tool('one');
+    usage.tool('two');
+    await request(
+      usage,
+      false,
+      JSON.stringify({
+        usage: {
+          prompt_tokens: 100,
+          prompt_tokens_details: { cached_tokens: 20 },
+          completion_tokens: 10,
+          completion_tokens_details: { reasoning_tokens: 3 },
+        },
+      }),
+    );
+    const stats = usage.snapshot('turn', 'reply', null, new Date().toISOString())!;
+    expect(stats).toMatchObject({
+      complete: true,
+      requests: 2,
+      tool_calls: 2,
+      tool_rounds: 1,
+      tokens: {
+        total_tokens: 220,
+        input_tokens: 200,
+        cached_input_tokens: 40,
+        reasoning_output_tokens: 6,
+        output_tokens: 20,
+      },
+    });
+    expect(stats.cost?.amount).toBeCloseTo(0.000524, 8);
+  });
+  it('keeps unknown counters and incomplete usage distinct from zero', async () => {
+    const usage = new TurnUsage();
+    await request(usage, true, 'data: [DONE]\n');
+    await request(
+      usage,
+      true,
+      'data: ' + JSON.stringify({ usage: { prompt_tokens: 2, completion_tokens: 1 } }) + '\n',
+    );
+    expect(usage.snapshot('turn', 'reply', null, new Date().toISOString())).toMatchObject({
+      complete: false,
+      requests: 2,
+      tokens: { total_tokens: 3, cached_input_tokens: null, reasoning_output_tokens: null },
+      cost: null,
+    });
   });
 });

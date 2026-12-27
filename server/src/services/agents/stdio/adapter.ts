@@ -1,3 +1,4 @@
+import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { capabilities, type AgentContext, type AgentDefinition, type ModelPreference } from '../types.js';
@@ -128,7 +129,7 @@ export function stdioAdapter(
       throw error;
     }
   }
-  const messageId = (value: string) => 'user-' + value;
+  const messageId = (value: string) => conversationMessageId('', 'user', value);
   return {
     descriptor,
     identity: {
@@ -204,9 +205,10 @@ export function stdioAdapter(
         const runtime = await launch(c, resume);
         const nativeId = runtime.context.nativeId!;
         if (!resume && task.trim()) {
-          const initialMessageId = messageId(clientId ?? randomUUID());
+          const identity = clientId ?? randomUUID();
+          const initialMessageId = messageId(identity);
           try {
-            await runtime.submit(task, initialMessageId);
+            await runtime.submit(task, initialMessageId, identity, c.actorUserId);
           } catch (e) {
             await discard(runtime.context);
             throw e;
@@ -218,14 +220,6 @@ export function stdioAdapter(
     },
     history: {
       read: async (c, q) => readPage(id, c, q),
-      context: async (c, rounds) => {
-        const messages = readPage(id, c, { limit: rounds * 2 })?.messages ?? [];
-        return messages.flatMap((m, i) =>
-          m.role === 'user'
-            ? [{ user: m.text, assistant: messages[i + 1]?.role === 'assistant' ? messages[i + 1].text : '' }]
-            : [],
-        );
-      },
     },
     runtime: {
       read: async (c) =>
@@ -241,6 +235,12 @@ export function stdioAdapter(
       subscribe: (c, changed) => subscribe(changes, c, changed),
     },
     controls: {
+      confirmed: (_context, value, data) =>
+        data.loaded &&
+        value.model === data.model &&
+        !value.effort &&
+        !value.service_tier &&
+        (!value.provider || value.provider === data.provider),
       read: async (c) => {
         const runtime = get(c);
         const selected = provider(source, c);
@@ -282,7 +282,8 @@ export function stdioAdapter(
             { ...c, ...(await (await import('../session.js')).sessionPlatformTools(c.session)) },
             true,
           ));
-        return runtime.submit(text, messageId(clientId ?? randomUUID()));
+        const identity = clientId ?? randomUUID();
+        return runtime.submit(text, messageId(identity), identity, c.actorUserId);
       },
     },
     stream: {

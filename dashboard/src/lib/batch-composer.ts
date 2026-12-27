@@ -1,7 +1,7 @@
 import type {ConversationAttachment} from './conversation-attachments';
 import {isConversationQuote,type ConversationQuote} from './conversation-quote';
 export interface BatchEntry {createdAt?:string;id:string;text:string;attachments:ConversationAttachment[]}
-export interface ComposerState {mode:'immediate'|'batch';draft:string;draftQuote?:ConversationQuote;draftAttachments?:ConversationAttachment[];entries:BatchEntry[];pending:{id:string;entryIds:string[];nativeId:string|null}|null;briefContext?:{prefix:string;nativeId:string;inputIdentity:string}}
+export interface ComposerState {restoredInput?:{clientId:string;nativeId:string};mode:'immediate'|'batch';draft:string;draftQuote?:ConversationQuote;draftAttachments?:ConversationAttachment[];entries:BatchEntry[];pending:{id:string;entryIds:string[];nativeId:string|null}|null;briefContext?:{prefix:string;nativeId:string;inputIdentity:string}}
 export const emptyComposer=():ComposerState=>({mode:'immediate',draft:'',entries:[],pending:null});
 export const composerKey=(userId:string|undefined,sessionId:string)=>`agentmanager-composer:${JSON.stringify([userId||'anonymous',sessionId])}`;
 export function loadComposer(key:string):ComposerState {

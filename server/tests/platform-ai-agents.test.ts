@@ -13,7 +13,8 @@ it('ignores legacy shell commands without running them or installing anything',a
   const executable=join(bin,'test-agent'), sentinel=join(dir,'must-not-exist');
   writeFileSync(executable,`#!/bin/sh\ntouch '${sentinel}'\n`,{mode:0o700});
   command('codex',`'${executable}' --model test`);command('claude',join(dir,'missing-claude'));
-  expect(await detectWorkAgents(dir)).toMatchObject([{cli_type:'codex',status:'unknown'},{cli_type:'claude',status:'available'}]);
+  expect(await detectWorkAgents(dir)).toMatchObject([{cli_type:'codex',status:'unknown'},{cli_type:'claude',status:'available'},
+    {cli_type:'opencode',label:'openCode',status:'unknown'},{cli_type:'deepseek',label:'dsh',status:'unknown'}]);
   expect(existsSync(sentinel)).toBe(false);
 });
 it('rechecks before launch and does not mistake a custom wrapper for a ready Agent',async()=>{

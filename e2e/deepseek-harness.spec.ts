@@ -448,7 +448,7 @@ test('creates and edits independent API Providers and selects them in managed pr
   await page.goto('/');
   await showProviderSettings(page);
   const id='oa'+info.retry;
-  for(const [cli,label] of [['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']]){
+  for(const [cli,label] of [['opencode','openCode'],['deepseek','dsh']]){
     const path='/api/agent-management/'+cli;
     await page.route('**'+path+'/detect-provider',route=>route.fulfill({json:{
       protocol:'responses',models:[{model:'fixture-gpt',name:'Test GPT',description:'',efforts:[]}]
@@ -456,7 +456,7 @@ test('creates and edits independent API Providers and selects them in managed pr
     await page.getByRole('button',{name:'新增 Provider'}).click();
     const dialog=page.getByRole('dialog',{name:'新增 Provider'});
     const agent=dialog.getByRole('combobox',{name:'Agent',exact:true});
-    await expect(agent.locator('option')).toContainText(['Codex','Claude','OpenCode','DeepSeek Harness SDK','DeepSeek Harness（网页）']);
+    await expect(agent.locator('option')).toContainText(['Codex','Claude','openCode','dsh','DeepSeek Harness（网页）']);
     await agent.selectOption(cli);
     await expect(dialog.getByLabel('Provider 接入类型')).toHaveValue('api');
     await expect(dialog.getByText(/共享|关联已有/)).toHaveCount(0);
@@ -490,5 +490,114 @@ test('creates and edits independent API Providers and selects them in managed pr
     await provider.selectOption({label:cli+' independent'});
     await expect(provider).toHaveValue('api:'+cli+':'+id);
     await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-gpt');
+  }
+});
+
+for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
+  await prepareProjects(page);
+  const server=createServer((req,res)=>{
+    req.resume();
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    const data=JSON.stringify({type:'response.completed',response:{usage:{input_tokens:100,output_tokens:20,total_tokens:120,input_tokens_details:{cached_tokens:60},output_tokens_details:{reasoning_tokens:4}}}});
+    res.write('data: '+data.slice(0,25));
+    res.end(data.slice(25)+'\n\ndata: [DONE]\n\n');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const id='test'+cli+info.retry;
+  const path='/api/agent-management/'+cli+'/providers';
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',r=>{if(r.status()>=400&&r.url().includes('/conversation?'))errors.push(String(r.status()));});
+  try{
+    const result=await page.request.post(path,{data:{id,name:id,kind:'api',apiKey:'test-only',fields:{
+      baseUrl:'http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1',models:['model1','gpt-6.2-sol'],protocol:'responses'}}});
+    expect(result.ok()).toBeTruthy();
+    await page.goto('/');
+    await page.getByRole('button',{name:'项目列表',exact:true}).click();
+    await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
+    const dialog=page.getByRole('dialog').last();
+    await dialog.getByLabel('选择打开方式').selectOption(cli);
+    await dialog.getByLabel('Provider',{exact:true}).selectOption({label:id});
+    await dialog.getByLabel('模型',{exact:true}).selectOption('gpt-6.2-sol');
+    await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
+    const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    const send=async(value:string)=>{
+      const editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+      await expect(chat.getByText('Event stream connected')).toBeVisible();
+      await editor.fill(value);
+      await expect(chat.getByRole('button',{name:/^(发送消息|加入批量)$/})).toBeEnabled();
+      await editor.press('Enter');
+    };
+    const rows=()=>chat.locator('.session-chat-user-text,.session-chat-message.assistant .conversation-markdown').allTextContents();
+    const assertSettled=async()=>{
+      await expect(chat.getByText(/等待 Agent 接收|分页标识无效|恢复或重载时应用/)).toHaveCount(0);
+      expect(errors).toEqual([]);
+    };
+    await expect(chat.getByRole('button',{name:'新开',exact:true})).toBeEnabled();
+    await send('1');
+    await expect(chat.getByText('first reply',{exact:true})).toBeVisible();
+    await send('在不在啊');
+    await expect(chat.getByText('second reply',{exact:true})).toBeVisible();
+    const first=['1','first reply','在不在啊','second reply'];
+    await expect.poll(rows).toEqual(first);
+    await assertSettled();
+    await send('approve');
+    await expect(chat.getByText('approved',{exact:true})).toBeVisible();
+    await send('meter');
+    const stats=chat.locator('.session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
+    await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+    await page.reload();
+    await expect.poll(rows).toEqual([...first,'approve','approved','meter','measured']);
+    await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
+    await assertSettled();
+    await send('ask');
+    await page.getByRole('textbox',{name:'Which?',exact:true}).fill('chosen');
+    await page.getByRole('button',{name:'提交回答',exact:true}).click();
+    await expect(chat.getByText('chosen',{exact:true}).last()).toBeVisible();
+    await send('wait');
+    await chat.getByRole('button',{name:'停止当前执行'}).click();
+    await expect(chat.getByText('任务已停止',{exact:true}).first()).toBeVisible();
+    await send('1');
+    await expect(chat.getByText('first reply',{exact:true})).toHaveCount(2);
+    await expect(chat.getByLabel('选择推理强度')).toHaveCount(0);
+    await expect(chat.getByRole('button',{name:'开启 Fast 模式'})).toHaveCount(0);
+    await expect(chat.getByRole('button',{name:'压缩',exact:true})).toHaveCount(0);
+    await expect(chat.getByRole('button',{name:'添加附件'})).toHaveCount(0);
+    const latest=chat.locator('.session-chat-message.assistant').last();
+    await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+    await latest.getByRole('button',{name:'复制Agent 回复'}).click();
+    await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('first reply');
+    await latest.getByRole('button',{name:'引用这条消息'}).click();
+    await expect(chat.getByRole('group',{name:'待发送引用'})).toBeVisible();
+    await send('quoted');
+    await expect(chat.getByRole('button',{name:/跳到引用原消息/})).toBeVisible();
+    await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    await chat.getByRole('combobox',{name:'发送模式'}).selectOption('batch');
+    await send('batched-one');
+    await send('batched-two');
+    await page.getByRole('button',{name:'发送批量内容',exact:true}).click();
+    await expect(chat.getByText('done',{exact:true})).toHaveCount(2);
+    await chat.getByRole('combobox',{name:'发送模式'}).selectOption('immediate');
+    await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill('brief check');
+    await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
+    await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
+    await expect(chat.getByText('brief check',{exact:true}).last()).toBeVisible();
+    await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    await chat.getByRole('button',{name:'新开',exact:true}).click();
+    await expect(chat.getByRole('separator',{name:'新开会话'})).toBeVisible();
+    await send('post-reset');
+    await expect(chat.getByText('post-reset',{exact:true})).toBeVisible();
+    await page.reload();
+    await expect(chat.getByText('post-reset',{exact:true})).toHaveCount(1);
+    await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    await page.setViewportSize({width:390,height:844});
+    await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.setViewportSize({width:1280,height:720});
+    await assertSettled();
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
   }
 });
