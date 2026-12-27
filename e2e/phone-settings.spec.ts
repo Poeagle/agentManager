@@ -154,7 +154,7 @@ for (const shell of [false, true]) {
           await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
           for(const id of ['opencode','deepseek']){
             await editor.getByRole('combobox',{name:'Agent',exact:true}).selectOption(id);
-            await expect(editor.getByText(/与 Codex 共享/)).toBeVisible();
+            await expect(editor.getByLabel('Provider 接入类型')).toHaveValue('api');
             await expect(editor.getByLabel('API Key',{exact:true})).toBeVisible();
             expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
           }

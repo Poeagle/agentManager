@@ -132,9 +132,6 @@
   gap: 6px;
   vertical-align: middle;
 }
-.provider-shared-with { display:block; color:var(--text-secondary); white-space:normal; line-height:1.3; }
-.provider-sharing { overflow-wrap:anywhere; align-self:center; }
-.shared-provider-names { max-height: 4.5em; overflow:auto; }
 .agent-provider-status .agent-management-dot { flex: none; }
 .agent-provider-table .agent-provider-balance { font-variant-numeric: tabular-nums; }
 .agent-provider-rate { text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap; }

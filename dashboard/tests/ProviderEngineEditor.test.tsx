@@ -286,11 +286,10 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it.each([['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']])('adds a shared API from %s and refreshes launch choices',async(id,label)=>{
+it.each([['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
  const source={agent:state.agent,state};
  const agent={...state.agent,id,label};
- const managed={agent,state:{...state,agent,providers:[],providerManagement:{...state.providerManagement,create:false}},
-  shared_api:{agent_id:'codex',provider_ids:['fixture']}};
+ const managed={agent,state:{...state,agent,providers:[],providerManagement:{...state.providerManagement,create:true,editor:'api' as const}}};
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[source,managed]});
  const create=vi.spyOn(api.agentManagement,'createProvider').mockResolvedValue({state});
  const refresh=vi.spyOn(client,'invalidateQueries');
@@ -299,7 +298,8 @@ it.each([['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']])('adds a s
  const dialog=within(screen.getByRole('dialog',{name:'新增 Provider'}));
  expect(dialog.getByRole('option',{name:label})).toBeVisible();
  fireEvent.change(dialog.getByLabelText('Agent'),{target:{value:id}});
- expect(dialog.getByText(/已可用.*Fixture API/)).toBeVisible();
+ expect(dialog.getByLabelText('Provider 接入类型')).toHaveValue('api');
+ expect(dialog.queryByText(/共享|解除关联|关联已有/)).toBeNull();
  expect(dialog.queryByRole('option',{name:'Codex 登录账号'})).toBeNull();
  for(const [field,value] of [['Provider ID','extra'],['OpenAI 兼容 API 地址','https://fixture.invalid/v1'],['API Key','fixture']])
    fireEvent.change(dialog.getByLabelText(field),{target:{value}});
@@ -310,8 +310,8 @@ it.each([['opencode','OpenCode'],['deepseek','DeepSeek Harness SDK']])('adds a s
  fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));
  await waitFor(()=>expect(dialog.getByRole('button',{name:'添加 Provider'})).toBeEnabled());
  fireEvent.click(dialog.getByRole('button',{name:'添加 Provider'}));
- await waitFor(()=>expect(create).toHaveBeenCalledWith('codex',expect.objectContaining({id:'extra',fields:expect.objectContaining({protocol:'responses',models:['model-a','model-b']})})));
- expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',expect.anything());
+ await waitFor(()=>expect(create).toHaveBeenCalledWith(id,expect.objectContaining({id:'extra',fields:expect.objectContaining({protocol:'responses',models:['model-a','model-b']})})));
+ expect(api.agentManagement.detectProvider).toHaveBeenCalledWith(id,expect.anything());
  await waitFor(()=>expect(refresh).toHaveBeenCalledWith({queryKey:['projects']}));
  expect(screen.queryByRole('dialog',{name:'新增 Provider'})).toBeNull();
 });

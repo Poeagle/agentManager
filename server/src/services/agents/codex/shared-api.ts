@@ -1,3 +1,4 @@
+import { detectProviderProtocol } from './provider-probe.js';
 import { canUseEnvironment } from '../environment-access.js';
 import { providerRemoved, readAgentManagement } from '../management-store.js';
 import { providerApiKey, providerApiKeyConfigured } from './management.js';
@@ -28,10 +29,7 @@ function providers(user: string) {
 
 // Read-only sharing never grants control over a source engine or subscription.
 export const sharedApi: ModelSource = {
-  sharedApi: (user) => ({
-    agent_id: 'codex',
-    provider_ids: providers(user).map(({ id }) => id.slice('provider:'.length)),
-  }),
+  probe: detectProviderProtocol,
   bindingFor: (id) => 'provider:' + id,
   choices: providers,
   removed: (binding) => providerRemoved('codex', binding.slice(9)),

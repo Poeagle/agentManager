@@ -257,6 +257,7 @@ export interface AgentManagementState {
   diagnostics: Array<{ id: string; status: 'ready' | 'warning' | 'error' | 'unavailable' | 'unknown'; label: string; detail: string }>;
   actions: Array<{ id: string; label: string; kind?: 'primary' | 'secondary' | 'danger'; confirm?: string; available: boolean }>;
   providerManagement: {
+    editor?: 'api';
     create: boolean;
     update: boolean;
     delete: boolean;
@@ -839,7 +840,7 @@ export const api = {
     },
   },
   agentManagement: {
-    list: () => fetchJSON<{ agents: Array<{ agent: AgentDescriptor; state: AgentManagementState; shared_api?: {agent_id:string;provider_ids:string[]} }> }>('/agent-management'),
+    list: () => fetchJSON<{ agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>('/agent-management'),
     modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),
     provider: (agentId: string, providerId: string) =>

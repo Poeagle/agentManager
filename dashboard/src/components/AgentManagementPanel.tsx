@@ -1187,90 +1187,92 @@ function recognizedProtocol(protocol: 'responses' | 'chat_completions' | 'gemini
   return 'OpenAI Responses';
 }
 
-function AddCodexProvider({
+function ApiProviderForm({
   agentId,
-  shared,
+  direct,
+  current,
   readOnly,
   onClose,
   onEditingChange,
   onBusyChange,
 }: {
   agentId: string;
-  shared: boolean;
+  direct: boolean;
+  current?: AgentProviderState;
   readOnly: boolean;
   onClose: () => void;
   onEditingChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
   const queryClient = useQueryClient();
-  const [id, setId] = useState("");
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [models, setModels] = useState<Array<DetectedAgentModel & {supportsImages?:boolean}>>([]);
-  const [protocol, setProtocol] = useState<'responses'|'chat_completions'|'gemini'|null>(null);
-  const [selectedModels, setSelectedModels] = useState<string[]>([]);
-  const [defaultModel, setDefaultModel] = useState("");
+  const field = (key:string)=>current?.fields.find(f=>f.key===key);
+  const originalUrl=valueText(field('baseUrl')?.value);
+  const legacy=current?.kind==='shared_api';
+  const [id, setId] = useState(current?.id??'');
+  const [name, setName] = useState(current?.name??'');
+  const [enabled,setEnabled]=useState(current?.enabled??true);
+  const [baseUrl, setBaseUrl] = useState(originalUrl);
+  const [apiKey, setApiKey] = useState('');
+  const configured=!!field('envKey')?.configured && originalUrl===baseUrl;
+  const [models, setModels] = useState<Array<DetectedAgentModel & {supportsImages?:boolean}>>(()=>{
+    const available=field('availableModels')?.value;
+    const metadata=(key:string)=>{
+      try{return JSON.parse(valueText(field(key)?.value)||'{}')??{};}catch{return {};}
+    };
+    const caps=metadata('modelCapabilities'), images=metadata('modelImageOverrides');
+    return (Array.isArray(available)?available:current?.models??[]).map(model=>({
+      model,name:model,efforts:[],...caps[model],supportsImages:images[model],
+    }));
+  });
+  const [protocol, setProtocol] = useState<'responses'|'chat_completions'|'gemini'|null>(
+    current ? field('protocol')?.value==='chat_completions'?'chat_completions':'responses' : null);
+  const [selectedModels, setSelectedModels] = useState<string[]>(current?.models??[]);
+  const [defaultModel, setDefaultModel] = useState(current?.defaultModel??'');
   const probeVersion=useRef(0);
   const probeRequestVersion=useRef(0);
   const clearProbe=()=>{probeVersion.current++;setModels([]);setProtocol(null);setSelectedModels([]);setDefaultModel('');};
-  useEffect(() => {
-    onEditingChange(
-      !!(
-        id ||
-        name ||
-        baseUrl ||
-        apiKey ||
-        selectedModels.length ||
-        defaultModel
-      ),
-    );
-  }, [
-    apiKey,
-    baseUrl,
-    defaultModel,
-    id,
-    name,
-    onEditingChange,
-    selectedModels.length,
-  ]);
   const detect = useMutation({
     mutationFn: async () => {
       const version=probeRequestVersion.current;
-      const result=await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey });
+      const result=await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey, ...(current && {providerId:id}) });
       return {...result,version};
     },
     onSuccess: (result) => {
       if(result.version!==probeVersion.current)return;
-      if(shared && result.protocol==='gemini'){
+      if(direct && result.protocol==='gemini'){
         setModels([]);setProtocol(result.protocol);setSelectedModels([]);setDefaultModel('');
         return;
       }
       setModels(result.models);
       setProtocol(result.protocol);
-      setSelectedModels(result.models.map((item) => item.model));
-      setDefaultModel(result.models[0]?.model || "");
+      const ids=result.models.map(item=>item.model);
+      const retained=selectedModels.filter(model=>ids.includes(model));
+      const selected=retained.length?retained:ids;
+      setSelectedModels(selected);
+      setDefaultModel(selected.includes(defaultModel)?defaultModel:selected[0]??'');
+      onEditingChange(true);
     },
   });
   const create = useMutation({
-    mutationFn: () =>
-      api.agentManagement.createProvider(agentId, {
-        id,
-        name: name || id,
-        kind: "responses",
-        enabled: true,
-        apiKey,
+    mutationFn: (action:'save'|'delete'|'convert') => {
+      if(action==='delete')return api.agentManagement.deleteProvider(agentId,id);
+      if(action==='convert')return api.agentManagement.updateProvider(agentId,id,{kind:'api'});
+      const input={
+        name: name.trim() || id,
+        kind: direct?'api':'responses',
+        enabled,
+        ...(apiKey && {apiKey}),
         fields: {
-          baseUrl,
-          envKey: "AGENTMANAGER_PROVIDER_API_KEY",
-          models: selectedModels,
-          defaultModel,
-          protocol: protocol || 'responses',
+          baseUrl,models:selectedModels,defaultModel,protocol:protocol||'responses',
           ...modelCapabilitiesPayload(models),
           ...modelImageOverridesPayload(models),
-          codexHome: `~/.codex-agentmanager/${id}`,
+          ...(direct ? {availableModels:models.map(m=>m.model)} :
+            {envKey:'AGENTMANAGER_PROVIDER_API_KEY',codexHome:'~/.codex-agentmanager/'+id}),
         },
-      }),
+      };
+      return current ? api.agentManagement.updateProvider(agentId,id,input)
+        : api.agentManagement.createProvider(agentId,{id,...input});
+    },
     onSuccess: (result) => {
       queryClient.setQueryData(["agent-management", agentId], {
         state: result.state,
@@ -1284,13 +1286,18 @@ function AddCodexProvider({
   });
   const busy = create.isPending || detect.isPending;
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
-  const canCreate = !readOnly && !busy && !!(id && baseUrl && apiKey && selectedModels.length);
+  const canCreate = !readOnly && !busy && !!(id && baseUrl && (apiKey || configured) && selectedModels.length);
+  if(legacy)return <div>
+    <p>转换后可单独编辑地址、密钥和模型。原 Provider 保持不变。</p>
+    <button className="agent-management-button" disabled={busy||readOnly} onClick={()=>create.mutate('convert')}>转为独立 API Key 配置</button>
+    {create.isError && <OperationStatus busy={false} message="转换失败" error={create.error}/>}
+  </div>;
   return (
-    <form className="agent-management-add-provider" onSubmit={event => {
+    <form className="agent-management-add-provider" onChange={()=>onEditingChange(true)} onSubmit={event => {
       event.preventDefault();
-      if (canCreate) create.mutate();
+      if (canCreate) create.mutate('save');
     }}>
-      <ProviderConnectionFields id={id} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
+      <ProviderConnectionFields id={id} idReadOnly={!!current} configured={configured} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
         onChange={(field,value)=>{
           if(field==='id')setId(value);
           if(field==='name')setName(value);
@@ -1298,28 +1305,34 @@ function AddCodexProvider({
           if(field==='apiKey'){setApiKey(value);clearProbe();}
         }}/>
       <section className="provider-models" aria-label="Provider 模型配置">
-        <ProviderModelActions selected={selectedModels.length} total={models.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||!apiKey}
+        <ProviderModelActions selected={selectedModels.length} total={models.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||(!apiKey&&!configured)}
           onDetect={()=>{probeRequestVersion.current=probeVersion.current;detect.mutate();}}/>
         <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
           selected={selectedModels} locked={readOnly||busy} loading={detect.isPending}
-          onSelectedChange={selected=>{setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
+          onSelectedChange={selected=>{onEditingChange(true);setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
           renderContext={row=><input type="number" min={1} aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy} value={row.metadata?.context_window??''} placeholder="未提供" onChange={event=>setModels(current=>current.map(model=>model.model===row.model?{...model,context_window:event.target.value?Number(event.target.value):null}:model))}/>}
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
             onChange={supportsImages=>setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model))}/>}
         />
-        {shared && protocol==='gemini'
+        {direct && protocol==='gemini'
           ? <p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>
-          : protocol&&<p role="status">已识别为 {recognizedProtocol(protocol)}。</p>}
+          : protocol&&<p role="status">已识别为 {direct && protocol==='chat_completions'?'Chat Completions':recognizedProtocol(protocol)}。</p>}
         {detect.isError&&probeRequestVersion.current===probeVersion.current&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={detect.error}/>}
       </section>
       <OperationStatus
         busy={create.isPending}
-        message="正在创建 Provider、保存密钥并启动 Engine…"
-        successMessage="Provider 已创建，Engine 已启动"
+        message={direct?"正在保存 Provider…":"正在创建 Provider、保存密钥并启动 Engine…"}
+        successMessage={direct?"已保存":"Provider 已创建，Engine 已启动"}
         error={create.isError ? create.error : undefined}
         success={create.isSuccess}
       />
       <div className="agent-management-actions">
+        {current && <label><input type="checkbox" checked={enabled} disabled={readOnly||busy} onChange={event=>setEnabled(event.target.checked)}/>启用 Provider</label>}
+        {direct && selectedModels.length>1 && <label>默认模型 <select value={defaultModel} disabled={readOnly||busy} onChange={event=>setDefaultModel(event.target.value)}>
+          {selectedModels.map(model=><option key={model}>{model}</option>)}
+        </select></label>}
+        {current && !readOnly && <button className="agent-management-button" type="button" disabled={busy}
+          onClick={()=>{if(window.confirm('确定删除 '+current.name+'？'))create.mutate('delete');}}>删除 Provider</button>}
         <button
           type="submit"
           className="agent-management-button agent-management-button-primary"
@@ -1327,10 +1340,8 @@ function AddCodexProvider({
         >
           {create.isPending ? (
             <Loader2 size={13} className="animate-spin" />
-          ) : (
-            <Plus size={13} />
-          )}
-          添加 Provider
+          ) : !current && <Plus size={13} />}
+          {current?'保存':'添加 Provider'}
         </button>
       </div>
     </form>
@@ -1349,7 +1360,6 @@ interface ProviderRow {
   balanceId?: string;
   provider?: AgentProviderState;
   environment?: CodexEnvironment;
-  sharedWith?: string[];
   harnessProvider?: HarnessProvider;
 }
 
@@ -1464,21 +1474,20 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
     : !readOnly && row.balanceId ? <BalanceSummary id={row.balanceId} phone={phone}/> : null;
   const action = readOnly || row.harnessProvider?.editable === false ? '查看' : '编辑';
   const name = provider?.name ?? row.name;
-  const agentLabels = [agent.label,...(row.sharedWith??[])].join(' · ');
   const label = action+' '+name+(row.state ? ' · '+agent.label : '');
   const state = <span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
     <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`}/>{status}
   </span>;
   const models = expanded && (modelExpansion ?? (codexEnvironmentCatalog
     ? <CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
-    : provider?.kind==='shared_api' ? <div className="provider-model-expansion">{provider.models.join('、')}</div>
+    : row.state?.providerManagement.editor==='api' && provider ? <div className="provider-model-expansion">{provider.models.join('、')}</div>
     : provider ? <ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/> : null));
   const modelLabel = `Provider ${name} 的模型`;
   if (phone) return <li>
     <div className="phone-provider-row">
       <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" onClick={onOpen}>
         <strong>{name}</strong>
-        <span>{agentLabels} · {row.auth}{rate != null && ` · ${rate}×`}</span>
+        <span>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</span>
         {balance && <span className="phone-provider-balance">{balance}</span>}
         {state}
         <ChevronRight size={18} aria-hidden/>
@@ -1491,8 +1500,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
   return <Fragment><tr>
     <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/>}</td>
     <td><strong title={name}>{name}</strong></td>
-    <td title={agentLabels}><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span>
-      {!!row.sharedWith?.length && <small className="provider-shared-with">{row.sharedWith.join(' · ')}</small>}</td>
+    <td title={agent.label}><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
     <td>{row.auth}</td>
     <td title={row.connection}>{row.connection || '—'}</td>
     <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
@@ -1505,52 +1513,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
   {expanded&&<TableDetailRow columnCount={providerColumns.length+2}>{models}</TableDetailRow>}</Fragment>;
 }
 
-function SharedProviderForm({agentId,options,current,readOnly,onClose,onDirty,onBusy}:{
-  agentId:string;options:AgentProviderState[];current?:AgentProviderState;readOnly:boolean;
-  onClose:()=>void;onDirty:(value:boolean)=>void;onBusy:(value:boolean)=>void;
-}){
-  const client=useQueryClient();
-  const [id,setId]=useState(options[0]?.id??'');
-  const [name,setName]=useState('');
-  const selected=options.find(p=>p.id===id);
-  const mutation=useMutation({
-    mutationFn:()=>current?api.agentManagement.deleteProvider(agentId,current.id)
-      :api.agentManagement.createProvider(agentId,{id,name:name.trim(),kind:'shared_api'}),
-    onSuccess:({state})=>{
-      client.setQueryData(['agent-management',agentId],{state});
-      refreshProviderCatalog(client);
-      onClose();
-    },
-  });
-  useEffect(()=>{onBusy(mutation.isPending);},[mutation.isPending,onBusy]);
-  const submit=()=>{
-    if(readOnly||mutation.isPending)return;
-    if(current?!window.confirm('解除此关联？来源 Provider 和其他 agent 的配置会保留。'):!selected||!name.trim())return;
-    mutation.mutate();
-  };
-  return <form onSubmit={e=>{e.preventDefault();submit();}}>
-    {current?<p>来源 Provider · {valueText(current.fields.find(field=>field.key==='source')?.value)}　模型 · {current.models.join('、')}</p>
-      : <div className="agent-provider-dialog-options">
-        <label className="agent-management-field">来源 Provider
-          <select disabled={mutation.isPending} value={id} onChange={e=>setId(e.target.value)}>
-            {options.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
-          </select>
-        </label>
-        <label className="agent-management-field">关联名称
-          <input maxLength={80} disabled={mutation.isPending} value={name} onChange={e=>{setName(e.target.value);onDirty(!!e.target.value);}}/>
-        </label>
-      </div>}
-    <p>模型、密钥和权限跟随来源 Provider。解除关联会保留来源。</p>
-    {mutation.error && <p role="alert">{mutation.error.message}</p>}
-    {!readOnly && <div className="agent-management-actions">
-      <button className="agent-management-button" type="submit" disabled={mutation.isPending||(!current&&(!selected||!name.trim()))}>
-        {current?'解除关联':'添加关联'}
-      </button>
-    </div>}
-  </form>;
-}
-
-type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'shared'|'account'|'grok'|'gemini'} |
+type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'|'gemini'} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
 export function AgentManagementPanel({readOnly = false, phone = false}: {readOnly?:boolean; phone?:boolean}) {
@@ -1602,9 +1565,8 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
           : liveProvider.authentication.mode==='account' ? 'account' : null);
       return {
         key:`${state.agent.id}:${provider.id}`, state, provider:liveProvider, environment, name:liveProvider.name,
-        sharedWith:agents.filter(({shared_api})=>shared_api?.agent_id===state.agent.id && shared_api.provider_ids.includes(provider.id)).map(({agent})=>agent.label),
-        connection:valueText(liveProvider.fields.find(field=>field.key===(liveProvider.kind==='shared_api'?'source':'baseUrl'))?.value),
-        auth:liveProvider.kind==='shared_api'?'共享 API':mode==='grok'?'Grok 订阅':mode==='gemini'?'Gemini 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
+        connection:valueText(liveProvider.fields.find(field=>field.key==='baseUrl')?.value),
+        auth:mode==='grok'?'Grok 订阅':mode==='gemini'?'Gemini 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
         authMode:mode,
         balanceId:codex && mode==='api' ? environment?.id ?? (provider.id==='native'?'native':`provider:${provider.id}`) : undefined,
       };
@@ -1639,17 +1601,8 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
       auth: provider.baseUrl ? 'API' : 'Harness', harnessProvider: provider });
   }
   const table = useTableModel(rows, providerColumns);
-  const owners = allStates.filter(state=>state.providerManagement?.create);
-  const sharedOptions = agents.flatMap(({agent,shared_api})=>{
-    if(!shared_api)return [];
-    const owner=owners.find(state=>state.agent.id===shared_api.agent_id);
-    if(!owner)return [];
-    const available=owner.providers.filter(p=>shared_api.provider_ids.includes(p.id));
-    const linked=allStates.find(state=>state.agent.id===agent.id)?.providers??[];
-    return [{agent,owner,names:available.map(p=>p.name),options:available.filter(option=>!linked.some(p=>p.id===option.id))}];
-  });
-  const shared = sharedOptions.find(option=>option.agent.id===activeAgent);
-  const creatable = [...owners,...sharedOptions];
+  const creatable = allStates.filter(state=>state.providerManagement?.create);
+  const direct = creatable.find(state=>state.agent.id===activeAgent)?.providerManagement.editor==='api';
   const confirmDiscard = () => !dirty && !fileDirty || window.confirm('有未保存的修改，确定丢弃吗？');
   const finish = () => {
     setDialog(null);
@@ -1749,22 +1702,14 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
           <label className="agent-management-field"><span>Agent</span><select value={dialog.agentId} disabled={busy} onChange={event=>{
             if (confirmDiscard()) { setDirty(false); setDialog({type:'add',agentId:event.target.value,kind:'api'}); }
           }}>{creatable.map(state=><option key={state.agent.id} value={state.agent.id}>{state.agent.label}</option>)}<option value={harnessAgent.id}>{harnessAgent.label}（网页）</option></select></label>
-          {shared && <div className="agent-management-field provider-sharing">
-            <span>API Key · 与 {shared.owner.agent.label} 共享</span>
-            {(shared.options.length>0||dialog.kind==='shared') && <button type="button" disabled={busy}
-              className="agent-management-button" onClick={()=>{
-                if(confirmDiscard()){setDirty(false);setDialog({...dialog,kind:dialog.kind==='shared'?'api':'shared'});}
-              }}>{dialog.kind==='shared'?'改用新 API Key':'关联已有 Provider'}</button>}
-            {shared.names.length>0 && <span className="shared-provider-names">已可用 · {shared.names.join('、')}</span>}
-            {dialog.kind!=='shared' && <span>在项目中新建 agent 时选择 Provider。新增会同时启动 {shared.owner.agent.label} Engine。</span>}
-          </div>}
+          {direct && <label className="agent-management-field"><span>接入类型</span>
+            <select aria-label="Provider 接入类型" value="api" disabled><option value="api">API Key</option></select>
+          </label>}
           {dialog.agentId==='codex' && <label className="agent-management-field"><span>接入类型</span><select aria-label="Provider 接入类型" value={dialog.kind} disabled={busy} onChange={event=>{
             if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'|'gemini'}); }
           }}><option value="api">API Key</option><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option><option value="gemini">Gemini 订阅</option></select></label>}
         </div>
-        {dialog.kind==='shared' ? <SharedProviderForm key={dialog.agentId} agentId={dialog.agentId} options={shared?.options??[]}
-          readOnly={readOnly} onClose={finish} onBusy={setBusy} onDirty={setDirty}/>
-          : dialog.agentId===harnessAgent.id ? (!harnessUrl
+        {dialog.agentId===harnessAgent.id ? (!harnessUrl
           ? <DeepSeekHarnessSettings url={harnessUrl} onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : !harness.query.data && harness.query.isFetching ? <p role="status">正在连接 Harness…</p>
           : harness.query.data?.canCreate ? <HarnessProviderEditor key={harnessUrl} connection={harness} selection={harnessModel}
@@ -1778,10 +1723,11 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
           : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
           : dialog.kind==='gemini' ? <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
-          : <AddCodexProvider key={dialog.agentId} shared={!!shared} agentId={shared?.owner.agent.id??dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
+          : <ApiProviderForm key={dialog.agentId} direct={direct} agentId={dialog.agentId} readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>}
       </> : editRow && (editRow.state ? <>
-        {editProvider?.kind==='shared_api' ? <SharedProviderForm key={editRow.key} agentId={editRow.state.agent.id} options={[]} current={editProvider}
-          readOnly={readOnly} onClose={finish} onBusy={setBusy} onDirty={setDirty}/>
+        {editRow.state.providerManagement?.editor==='api' && editProvider ?
+          <ApiProviderForm key={editRow.key} agentId={editRow.state.agent.id} direct current={editProvider}
+            readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>
           : editRow.state.agent.id==='claude' && editProvider ?
           <ClaudeProviderEditor key={editRow.key} provider={editProvider} readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.accountDetails && (editEnvironment?.kind==='account' || editProvider?.id==='native' && !editNativeApi) ?

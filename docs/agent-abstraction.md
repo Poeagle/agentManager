@@ -455,11 +455,11 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 ## OpenCode 与 DeepSeek Harness 托管会话
 
-项目的「打开」和「＋」提供 OpenCode（`opencode`）和 DeepSeek Harness SDK（`deepseek`）。两者复用已启用、有使用权限的 Codex API Provider，支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
+项目的「打开」和「＋」提供 OpenCode（`opencode`）和 DeepSeek Harness SDK（`deepseek`）。各自的 API Provider 支持 Responses 和 Chat Completions。选择模型后新建，模型在当前原生会话内保持固定。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
 
-「Agent 配置 → 新增 Provider」从管理目录读取原生创建能力和可选的 `shared_api`。后者声明管理来源 `agent_id` 与当前用户已授权的 `provider_ids`。OpenCode、DeepSeek Harness SDK 共用 Codex 的 API Key 配置，来源记录标出可使用它的引擎。探测、新增与编辑沿用来源的设置写权限和 Engine 启动流程。已有授权时可直接在项目选择，无需重复创建。DeepSeek Harness（网页）仍独立配置。
+「Agent 配置 → 新增 Provider」按 `providerManagement.create` 提供选项，`editor=api` 复用 API Key 表单。地址、加密密钥、可选与启用模型、默认模型以及上下文与图片设置按引擎和 ID 隔离。探测与写入要求设置写权限。更换地址必须提供新密钥。删除使用中的 Provider 返回 409。DeepSeek Harness（网页）仍独立配置。
 
-共享引擎还可以通过「关联已有 Provider」为已有来源单独命名。在每个引擎下，同一个来源最多保存一条 `shared_api` 记录，ID 沿用来源 Provider ID，名称独立。项目的可选环境保留原始来源，同时提供关联选项。关联不复制密钥、模型或授权，不启动其他 Engine。每次读取、启动和请求都检查来源，撤销权限或停用来源后关联不可使用。正在使用的关联不可删除，解除关联不删除原始来源。
+项目仅列出目标引擎已启用且有权使用的 Provider。历史会话可以恢复原来源绑定。旧 `shared_api` 仅用于兼容已有数据，最后一条旧记录转换或删除后可移除转换逻辑。具有来源使用权限的管理员可以显式转换为独立配置，在同一事务内重新密封密钥，保留环境 ID 和名称，并保存转换时允许使用的用户和启用模型。之后调整来源不再影响该配置。环境 ID 是不透明标识。
 
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
