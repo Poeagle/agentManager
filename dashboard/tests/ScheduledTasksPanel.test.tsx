@@ -721,6 +721,25 @@ async function renderResult(run: ProgramMessage = programRun) {
   return userEvent.setup();
 }
 
+it('opens live logs from task history and isolates parallel workflow stages',async()=>{
+  const {ProgramHistory}=await import('../src/components/ProgramResults');
+  const user=userEvent.setup();
+  const running={...runDetail,status:'running' as const,finished:'',result:{...runDetail.result,
+    steps:['准备','同步'].map(name=>({name,status:'running' as const,runtime:'python' as const,depends_on:[]}))}};
+  vi.mocked(api.scheduledTasks.runs).mockResolvedValue({runs:[running]});
+  vi.mocked(api.scheduledTasks.result).mockResolvedValue({runs:[running]});
+  vi.mocked(api.scheduledTasks.logs).mockImplementation(async(_task,_run,stage)=>({
+    entries:[{seq:1,at:1,stream:'stdout',text:'分支 '+stage}],first:1,next:1,more:false,truncated:false,reset:false,
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><ProgramHistory taskId={task.id} name={task.name}/></QueryClientProvider>);
+  await user.click(await screen.findByText('实时日志'));
+  const log=within(await screen.findByRole('dialog'));
+  expect(await log.findByText('分支 1')).toBeVisible();
+  await user.click(log.getByRole('button',{name:/同步/}));
+  expect(await log.findByText('分支 2')).toBeVisible();
+  expect(log.queryByText('分支 1')).toBeNull();
+});
+
 it('opens running output immediately, follows pages and stops reading on close', async () => {
   const run = {...runDetail,status:'running' as const,finished:''};
   vi.mocked(api.scheduledTasks.result).mockResolvedValue({runs:[run]});

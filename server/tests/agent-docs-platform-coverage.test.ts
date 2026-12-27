@@ -750,6 +750,12 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
       const report = history.json().runs[0];
       expect(report.status,report.stderr).toBe('success');
       expect(report.result.summary).toBe('Daily usage: 300 tokens, 4% quota');
+      const logs = {resource:'scheduled_task',operation:'logs',
+        path_params:{id:created.json().task.id,runId:run.json().run.id},query:{after:0}};
+      expect((await invocation(logs)).statusCode).toBe(404);
+      expect((await call({action:'call',...logs})).structuredContent).toMatchObject({
+        data:{entries:[{stream:'stdout',text:expect.stringContaining('Daily usage: 300 tokens')}]},
+      });
     } finally { config.port = previous; }
 
     // A newly published disk generation is only visible after a background rebuild.

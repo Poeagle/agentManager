@@ -1,4 +1,4 @@
-import { captureProgramLog } from './program-logs.js';
+import { captureProgramLog, priorProgramLog } from './program-logs.js';
 import { stageDependencies } from '../shared/schedule.js';
 import { fileURLToPath } from 'node:url';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
@@ -587,12 +587,11 @@ export async function executeProgram(
   runId: string,
   root: string,
   config: Program,
-  stdin = '',
-  signal?: AbortSignal,
-  resumable = false,
-  owner?: ProgramOwner,
-  stage = 0,
+  owner: ProgramOwner,
+  options: { stdin: string; signal?: AbortSignal; stage?: number; resumable?: boolean; resume?: boolean },
 ): Promise<Execution> {
+  const { stdin, signal, stage = 0, resumable, resume } = options;
+  const previous = resume ? await priorProgramLog(runId) : [];
   root = realpathSync(root);
   const invocation = prepareProgram(root, config);
   const { cwd } = invocation;
@@ -600,9 +599,8 @@ export async function executeProgram(
   const start = Date.now();
   // Isolate host files, environment and descendant processes. Never fall back to a login shell.
   const mac = process.platform === 'darwin';
-  if (config.platform_api && !owner) throw Error('缺少定时任务身份');
   const sandbox = mac ? macProgram(root, invocation, !!config.platform_api) : linuxProgram(root, invocation, !!config.platform_api);
-  const connection = config.platform_api && owner ? programConnection(owner, root, config.timeout ?? 300, config.platform_api === 'read') : undefined;
+  const connection = config.platform_api ? programConnection(owner, root, config.timeout ?? 300, config.platform_api === 'read') : undefined;
   const launch = () =>
     spawn(sandbox.executable, sandbox.args, {
       cwd: mac ? cwd : undefined,
@@ -669,7 +667,7 @@ export async function executeProgram(
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => kill('执行超时'), (config.timeout ?? 300) * 1000);
   const credential = connection?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
-  const log = captureProgramLog(runId, stage, owner?.user_id ?? '', credential);
+  const log = captureProgramLog(runId, stage, owner.user_id, credential, previous);
   child.stdout.on('data', log.stdout);
   child.stderr.on('data', log.stderr);
   try {
@@ -679,8 +677,10 @@ export async function executeProgram(
       });
       child.once('close', done);
     });
+    // The child has exited. Do not target its process group during async archiving.
     clearTimeout(timer);
     active.delete(processKey);
+    signal?.removeEventListener('abort', cancel);
     const captured = await log.finish();
     if (code !== 0) failure ??= code === null ? '进程异常中止' : '程序退出码 ' + code;
     const { structuredSummary, ...report } = captured.stdout_truncated
@@ -700,9 +700,6 @@ export async function executeProgram(
       interrupted: interrupted || undefined,
     };
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', cancel);
-    active.delete(processKey);
     cleanup();
   }
 }

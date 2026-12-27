@@ -555,24 +555,29 @@ test('streams program logs through refresh, reconnect, and completion', async ({
   await expect(page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
   })).resolves.toBeOK();
-  const { user } = await (await page.request.get('/api/auth/status')).json();
   const root = join(process.cwd(), '.test-data/e2e');
   const path = join(root, 'manual-' + randomUUID());
   mkdirSync(path);
   const { project } = await (await page.request.post('/api/projects', { data: { name: '发布检查', path } })).json();
-  const ids = [randomUUID(), randomUUID()];
+  const ids: string[] = [];
   const tasks: string[] = [];
   let runId = '';
   try {
-    // Both agents lack native history. Only the isolated test server runs these disabled fixtures.
-    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
-    const db = new Database(join(root, 'agentmanager.db'));
-    try {
-      const insert = db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
-        VALUES (?,?,'环境检查','running','session',?,?)`);
-      insert.run(ids[0], project.id, 'codex', user.id);
-      insert.run(ids[1], project.id, 'claude', user.id);
-    } finally { db.close(); }
+    const {session} = await (await seedConversation(page, project.id)).json();
+    ids.push(session.id);
+    let interrupt = false;
+    let reconnects = 0;
+    await page.routeWebSocket('**/api/stream', socket => {
+      const server = socket.connectToServer();
+      reconnects++;
+      server.onMessage(message => {
+        if (interrupt && message.toString().includes('program-log.changed')) {
+          interrupt = false;
+          void server.close();
+          void socket.close();
+        } else socket.send(message);
+      });
+    });
     const created = await page.request.post('/api/scheduled-tasks', { data: {
       name: '实时进度', target_type: 'existing', target_session_id: ids[0], project_id: project.id, enabled: false,
       schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
@@ -613,9 +618,10 @@ print('{"summary":"三步完成","level":"success"}')` },
     await expect(output).toContainText('进度 1');
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({path:test.info().outputPath('live-log.png')});
-    await page.context().setOffline(true);
+    const before = reconnects;
+    interrupt = true;
     writeFileSync(join(path,'1'),'');
-    await page.context().setOffline(false);
+    await expect.poll(() => reconnects).toBeGreaterThan(before);
     await expect(output).toContainText('进度 2');
     await expect(output.getByText('进度 1',{exact:true})).toHaveCount(1);
     writeFileSync(join(path,'2'),'');
@@ -627,7 +633,6 @@ print('{"summary":"三步完成","level":"success"}')` },
     await dialog.getByRole('button',{name:'下载日志'}).click();
     expect((await download).suggestedFilename()).toBe(runId+'.log');
   } finally {
-    await page.context().setOffline(false);
     if (runId) {
       const base = '/api/scheduled-tasks/'+tasks[0];
       await page.request.post(base+'/stop',{data:{run_id:runId}});

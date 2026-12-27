@@ -41,6 +41,7 @@ export function ProgramLog({ task, run, stage, live }: {
           const page = await api.scheduledTasks.logs(task, run, stage, cursor.current, signal);
           if (signal.aborted) return;
           cursor.current = page.next;
+          if (page.entries.length) setCopyStatus('');
           setRows(previous => (page.reset ? [] : previous.filter(e => e.seq >= page.first)).concat(page.entries));
           setTruncated(page.truncated);
           setError('');
@@ -99,7 +100,7 @@ export function ProgramLog({ task, run, stage, live }: {
       </div>
       {error && <div role="alert">{error} <button type="button" onClick={() => setRetry(retry + 1)}>重试</button></div>}
       {truncated && <small>较早的日志已超出保留范围，复制和下载仅包含保留的部分。</small>}
-      <div role="log" aria-label="程序输出日志" aria-live="off" tabIndex={0} ref={box}
+      <div data-preview-interactive role="log" aria-label="程序输出日志" aria-live="off" tabIndex={0} ref={box}
         onScroll={({currentTarget: el}) => {
           if (el.scrollTop + el.clientHeight < el.scrollHeight - 8) setFollow(false);
         }}>

@@ -269,7 +269,7 @@ function HistoryRow({ row, manage }: { row: ScheduledTaskRun; manage: boolean })
             aria-label={'查看 ' + time(row.started_at) + ' 执行详情'}
             onClick={() => setOpen(true)}
           >
-            查看
+            {row.status === 'running' ? '实时日志' : '查看'}
           </button>
         ) : (
           '—'
@@ -361,11 +361,11 @@ function ProgramLogDialog({
   const success = row.status === 'success';
   const alert = result.level === 'warning' || result.level === 'error';
   const statusColor = success ? 'var(--success)' : row.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)';
-  const StatusIcon = success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
+  const StatusIcon = row.status === 'running' ? Loader2 : success ? CircleCheck : row.status === 'failed' ? CircleX : TriangleAlert;
   const actions = (
     <div className="program-run-state">
       <strong>
-        <StatusIcon size={16} color={statusColor} />
+        <StatusIcon size={16} color={statusColor} className={row.status === 'running' ? 'motion-safe:animate-spin' : undefined} />
         {programLabels[row.status]}
       </strong>
       {success && alert && (

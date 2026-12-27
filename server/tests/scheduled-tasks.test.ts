@@ -248,6 +248,49 @@ describe('scheduled task API', () => {
     return { id, base, request, run, feed };
   }
 
+  it('never interprets truncated stdout as a downstream value or report',async()=>{
+    const source=`print('x'*75000+'end')`;
+    const task=await program({source});
+    const {id,status}=await task.run();
+    expect(status).toBe('success');
+    const row=(await task.request('/runs?run_id='+id)).json().runs[0];
+    expect(row.result.stdout_truncated).toBe(true);
+    expect(row.stdout).toMatch(/end\n$/);
+    const workflow=await program({runtime:'workflow',steps:[
+      {runtime:'python',name:'输入',source},{runtime:'shell',name:'输出',source:'echo should-not-run'},
+    ]});
+    expect((await workflow.run()).status).toBe('failed');
+    const result=(await workflow.feed())[0].result;
+    expect(result.steps.map((s:{status:string})=>s.status)).toEqual(['failed','skipped']);
+  });
+
+  it('redacts split temporary credentials before publishing, preserves UTF-8 and cleans up archives',async()=>{
+    const { captureProgramLog, programLogPage, removeProgramLogs } = await import('../src/services/program-logs.js');
+    const { subscribe } = await import('../src/services/event-store.js');
+    const token='sp1.' + (await import('node:crypto')).randomUUID();
+    const events:string[]=[];
+    const stop=subscribe(event=>{if(event.type==='program-log.changed') events.push(event.data!);});
+    const log=captureProgramLog('fixture',0,ownerId,token);
+    const value=Buffer.from('中文');
+    try {
+      log.stdout(Buffer.from('first '+token.slice(0,15)));
+      log.stderr(value.subarray(0,2));
+      await vi.waitFor(()=>expect(events.length).toBe(1));
+      expect(events[0]).not.toContain('first');
+      expect((await programLogPage('fixture',0,0,true))?.entries.map(e=>e.text)).toEqual(['first ']);
+      log.stdout(Buffer.from(token.slice(15)));
+      log.stderr(value.subarray(2));
+    } finally {
+      await log.finish();
+      stop();
+    }
+    const page=await programLogPage('fixture',0,0,false);
+    expect(page?.entries.map(e=>e.text).join('')).toBe('first [redacted]中文');
+    expect((await programLogPage('fixture',0,100,false))?.reset).toBe(true);
+    await removeProgramLogs('fixture');
+    expect(await programLogPage('fixture',0,0,false)).toBeUndefined();
+  });
+
   it('keeps a final report after verbose diagnostics instead of killing the program', async () => {
     const task = await program({source: `import sys
 print('x'*1200000, file=sys.stderr)
@@ -431,6 +474,11 @@ with tempfile.NamedTemporaryFile() as f:
     const detail=(await task.request('/runs?run_id='+runId)).json().runs[0];
     expect(detail.result.steps.map((s:any)=>s.status)).toEqual(['success','success','failed','skipped','success']);
     expect(detail.result.steps[4].output.stdout.trim()).toBe('leftright');
+    const left=await task.request('/logs/'+runId+'?stage=1');
+    expect(left.body).toContain('left');
+    expect(left.body).not.toContain('right');
+    expect((await task.request('/logs/'+runId+'?stage=2')).body).toContain('right');
+    expect((await task.request('/logs/'+runId+'?stage=4')).statusCode).toBe(404);
     expect(JSON.parse(detail.result.steps[4].input)).toEqual({1:{id:'left'},2:{id:'right'}});
     expect((await task.feed())[0].result.steps[4]).not.toHaveProperty('input');
   });
@@ -646,6 +694,7 @@ import json, sys, time
 from pathlib import Path
 context = json.load(sys.stdin)
 if not context['resumed']:
+    print('before restart', file=sys.stderr, flush=True)
     with open('request', 'x') as f:
         f.write(context['run_id'])
     time.sleep(30)
@@ -680,6 +729,9 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       stopScheduledTaskScheduler();
       startScheduledTaskScheduler();
       expect(submit).toHaveBeenCalledOnce();
+      const logs = await task.request('/logs/' + run.id);
+      expect(logs.body).toContain('before restart');
+      expect(logs.body).toContain('verified');
       expect(submit.mock.calls[0][1]).toContain(run.id);
       expect((await task.request('/runs?view=full')).json().runs).toHaveLength(1);
     } finally {

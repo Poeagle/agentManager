@@ -1,6 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import { constants } from 'node:fs';
-import { mkdir, open, opendir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, opendir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { attachmentStorageRoot } from './attachment-storage.js';
 import { broadcastEphemeral } from './event-store.js';
@@ -38,8 +38,13 @@ async function load(run: string, stage: number): Promise<Archive> {
 }
 
 export async function removeProgramLogs(run: string) {
-  try { await rm(await directory(run), { recursive: true, force: true }); }
-  catch { /* Absent, unsafe, or deferred to the next sweep. */ }
+  try {
+    const path = await directory(run);
+    for await (const file of await opendir(path)) {
+      if (file.isFile() && /^\d+\.(json|tmp)$/.test(file.name)) await unlink(join(path, file.name));
+    }
+    await rmdir(path);
+  } catch { /* Absent, unsafe, or deferred to the next sweep. */ }
 }
 
 // Foreign-key cascades (project, user, session deletion) bypass the task route.
@@ -60,41 +65,57 @@ export async function sweepProgramLogs() {
 // including when the second half arrives after a notification has been sent.
 function pipe(stream: Channel, emit: (channel: Channel, value: string) => void, secret?: string) {
   const decoder = new StringDecoder('utf8');
-  let pending = '', tail = Buffer.alloc(0), overflow = false;
+  const tail = Buffer.allocUnsafe(rawLimit);
+  let pending = '', offset = 0, total = 0;
   function append(value: string, final: boolean) {
     let text = pending + value;
     pending = '';
-    if (secret) {
+    if (secret && !final) {
       text = text.replaceAll(secret, '[redacted]');
       for (let n = Math.min(secret.length - 1, text.length); n > 0; n--) {
         if (text.endsWith(secret.slice(0, n))) {
           pending = text.slice(-n);
-          text = text.slice(0, -n) + (final ? '[redacted]' : '');
+          text = text.slice(0, -n);
           break;
         }
       }
     }
     if (!text) return;
     const bytes = Buffer.from(text);
-    if (tail.length + bytes.length > rawLimit) overflow = true;
-    tail = Buffer.concat([tail, bytes]).subarray(-rawLimit);
+    // A fixed-size raw preview avoids copying the previous 64 KiB for every line.
+    total += bytes.length;
+    if (bytes.length >= rawLimit) {
+      bytes.copy(tail, 0, bytes.length - rawLimit);
+      offset = 0;
+    } else {
+      const written = bytes.copy(tail, offset);
+      if (written < bytes.length) bytes.copy(tail, 0, written);
+      offset = (offset + bytes.length) % rawLimit;
+    }
     emit(stream, text);
   }
   return {
     write: (chunk: Buffer) => append(decoder.write(chunk), false),
     end() {
       append(decoder.end(), true);
+      const overflow = total > rawLimit;
+      const preview = overflow ? Buffer.concat([tail.subarray(offset), tail.subarray(0, offset)]) : tail.subarray(0, total);
       let i = 0;
-      while ((tail[i] & 0xc0) === 0x80) i++;
-      return { text: tail.toString('utf8', i), overflow };
+      while ((preview[i] & 0xc0) === 0x80) i++;
+      return { text: preview.toString('utf8', i), overflow };
     },
   };
 }
 
-export function captureProgramLog(run: string, stage: number, user: string, secret?: string) {
-  const entries: Entry[] = [];
-  const sizes: number[] = [];
-  let seq = 0, size = 0;
+export async function priorProgramLog(run: string) {
+  try { return (await load(run, 0)).entries; }
+  catch { return []; }
+}
+
+export function captureProgramLog(run: string, stage: number, user: string, secret?: string, entries: Entry[] = []) {
+  // Resume the timeline, but parse only this process's stdout as its final report.
+  const sizes = entries.map(entry => Buffer.byteLength(JSON.stringify(entry)) + 1);
+  let seq = entries.at(-1)?.seq ?? 0, size = sizes.reduce((a, b) => a + b, 0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changed = () => {
     timer = undefined;
@@ -130,8 +151,15 @@ export function captureProgramLog(run: string, stage: number, user: string, secr
         const path = await directory(run, true);
         const body = JSON.stringify({ entries, stdout: out.text, stderr: err.text });
         const tmp = join(path, stage + '.tmp');
-        await writeFile(tmp, body, { mode: 0o600, flag: 'wx' });
-        await rename(tmp, join(path, stage + '.json'));
+        // A crash between writing and renaming can leave a partial temporary file.
+        await unlink(tmp).catch(error => { if (error.code !== 'ENOENT') throw error; });
+        try {
+          await writeFile(tmp, body, { mode: 0o600, flag: 'wx' });
+          await rename(tmp, join(path, stage + '.json'));
+        } catch (error) {
+          await unlink(tmp).catch(() => {});
+          throw error;
+        }
         return { ...raw, log_bytes: Buffer.byteLength(body) };
       } catch {
         return { ...raw, log_error: '日志归档失败，请检查存储空间和目录权限' };
