@@ -719,17 +719,20 @@
   margin-inline: 12px;
   padding-block: 8px;
 }
+/* Cards start the next transcript row but belong to the preceding reply. */
+.workspace-root[data-handset='true'] .session-chat-feed > div:has(+ div > :is(.session-chat-knowledge-changes, .session-chat-feedback-cards):first-child)
+  > :is(.session-chat-message.assistant, .session-chat-progress):last-child {
+  margin-bottom: 0;
+}
 .workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) {
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  margin-bottom: 4px;
+  gap: 0;
+  margin-bottom: 0;
 }
 .workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) > button {
   width: 100%;
   min-height: 36px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  background: transparent;
   font-size: 14px;
 }
 .workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) .conversation-card-title {

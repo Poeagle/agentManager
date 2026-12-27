@@ -629,10 +629,18 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
         await page.reload();
         await open();
       }
+      const answer = feed.getByText('已保存手机项目列表约定和验收步骤。', { exact: true });
+      await expect(answer).toBeVisible();
+      let previousBottom = await answer.evaluate(el => el.getBoundingClientRect().bottom);
       for (const [name] of entries) {
         const button = feed.getByRole('button', { name, exact: true });
         await expect(button).toBeInViewport({ ratio: 1, timeout: 6000 });
-        expect.soft((await button.boundingBox())!.height).toBe(36);
+        const box = (await button.boundingBox())!;
+        expect.soft(box.height).toBe(36);
+        expect.soft(box.y - previousBottom).toBeGreaterThanOrEqual(0);
+        expect.soft(box.y - previousBottom).toBeLessThanOrEqual(2);
+        expect.soft(await button.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+        previousBottom = box.y + box.height;
       }
       await expect(feed.getByText(/上轮简要压缩内容|上下文压缩内容/)).toHaveCount(0);
       await expect(feed.locator('.session-chat-boundary:visible, .conversation-brief-context:visible')).toHaveCount(0);
