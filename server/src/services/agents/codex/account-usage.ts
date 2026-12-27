@@ -7,12 +7,11 @@ import {needsUsageHourBackfill} from './usage-storage.js';
 import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
-import {usageCsvDirectory} from './usage-csv.js';
+import {usageCsvDirectory,USAGE_RULE_VERSION} from './usage-csv.js';
 import {getDb} from '../../../db/index.js';
 import {openUsageReplay,ReplayFailure} from './usage-replay.js';
 import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './usage-rule-guard.js';
-// Increment when persisted interpretation of native usage records changes.
-export const USAGE_RULE_VERSION=8;
+export {USAGE_RULE_VERSION} from './usage-csv.js';
 import {quotaSamples} from './account-status.js';
 import {initQuotaLedger,quotaSummary} from './quota-ledger.js';
 import {liveMinuteRows,exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';

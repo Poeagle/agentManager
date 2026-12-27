@@ -1,4 +1,4 @@
-import { EventEmitter, once } from 'node:events';
+import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { expect, it, vi } from 'vitest';
@@ -114,7 +114,6 @@ it('retries a failed startup report independently of usage collection', async ()
 it('restores the exact prior report before recalculating after a process restart', async () => {
   const fixture = createTestDatabase();
   vi.stubEnv('CODEX_HOME', join(fixture.dir, 'fixture-codex'));
-  let child: Worker | undefined;
   try {
     initAccountUsage();
     initModelPricing();
@@ -136,19 +135,24 @@ it('restores the exact prior report before recalculating after a process restart
     expect(prior).toHaveProperty('report_generated_at');
     await stopUsageReports();
 
-    child = workers.createCodexWorker('usage-report-worker', {targets:[target], restoreKeys:[target.key],restoreOnly:true}, 384);
-    const exited=once(child,'exit');
-    const [first] = await once(child, 'message');
-    expect(first).toMatchObject({
-      fromDisk:true, generatedAt:'report_generated_at' in prior ? prior.report_generated_at : undefined,
-      day:{rows:JSON.parse(JSON.stringify(prior.rows)),checked_at:checkpoint,partial:prior.partial},
-    });
-    expect(await exited).toEqual([0]);
+    const checkRestore=async()=>{
+      await restoreUsageReports();
+      expect(await readUsageReport(target,'day')).toMatchObject({
+        report_generated_at:'report_generated_at' in prior ? prior.report_generated_at : undefined,
+        rows:JSON.parse(JSON.stringify(prior.rows)),checked_at:checkpoint,partial:prior.partial,
+      });
+      await stopUsageReports();
+    };
+    await checkRestore();
+    // The collector can commit before the previous report worker finishes.
+    // Serve the last exact generation, preserving its original checkpoint.
+    const later=day+'T00:01:00.000Z';
+    publishUsageCsv('native',{day,timezone,checkpoint:later,quota:[],history:[],current:[]});
+    await checkRestore();
     publishUsageCsv('native', {day,timezone,checkpoint,quota:[],history:[],current:[]});
     await restoreUsageReports();
     expect(await readUsageReport(target,'day')).toMatchObject({initialized:false,report_pending:true});
   } finally {
-    await child?.terminate();
     await stopUsageReports();
     vi.unstubAllEnvs();
     fixture.cleanup();
