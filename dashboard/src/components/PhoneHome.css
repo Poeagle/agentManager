@@ -1143,7 +1143,7 @@
   padding: 6px 0;
   font-size: 15px;
 }
-.phone-switch :is(button, a), .phone-switch-row, .phone-switch form {
+.phone-switch button, .phone-switch-row, .phone-switch form {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1155,9 +1155,9 @@
 .phone-switch > button svg:last-child { margin-left: auto; }
 .phone-switch > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .phone-switch-row { color: var(--text-secondary); font-size: 14px; }
-.phone-switch-row :is(a, span) { flex: 1; overflow-wrap: anywhere; }
+.phone-switch-row span { flex: 1; overflow-wrap: anywhere; }
 .phone-switch-row button { min-width: 44px; justify-content: center; }
-.phone-switch :is(a, form button) { color: var(--accent-ink); }
+.phone-switch form button { color: var(--accent-ink); }
 .phone-switch form { margin-block: 8px; }
 .phone-switch form input {
   flex: 1;
