@@ -21,9 +21,9 @@ export async function backFromChat(page: Page) {
   const finger = touchScreen(page);
   try {
     const y = Math.round(page.viewportSize()!.height * 0.45);
-    await finger.start([285,y]);
+    await finger.start([50,y]);
     await finger.move([160,y]);
-    await finger.move([50,y]);
+    await finger.move([285,y]);
     await finger.end();
     await page.locator('.workspace-root[data-home=true]').waitFor({timeout:2400});
   } finally {

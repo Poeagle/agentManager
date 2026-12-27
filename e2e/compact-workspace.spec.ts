@@ -1334,13 +1334,16 @@ test.describe('mobile workspace', () => {
     await firstChat.tap();
     await expect(agents).toBeVisible();
 
-    // A short left drag on blank space should work just like a right drag.
-    await finger.start([220,340]);
-    await finger.move([160,343]);
-    await finger.end();
-    await expect(workspace).toHaveAttribute('data-home','true',{timeout:1600});
-    await firstChat.tap();
-    await expect(agents).toBeVisible();
+    // Left drags on the header and blank space must never preview or commit back.
+    for (const [start,end,y] of [[220,160,340],[300,35,340],[210,45,26]]) {
+      await finger.start([start,y]);
+      await finger.move([end,y+2]);
+      await expect(workspace).not.toHaveAttribute('data-swipe','',{timeout:500});
+      expect((await header.boundingBox())!.x).toBe(0);
+      await finger.end();
+      await expect(workspace).toHaveAttribute('data-home','false');
+      await expect(agents).toBeVisible();
+    }
     // Retry immediately, before the first drag has finished snapping back.
     await finger.start([180,340]);
     await finger.move([202,342]);
@@ -1365,9 +1368,9 @@ test.describe('mobile workspace', () => {
     await finger.end();
     await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(agents).toBeVisible();
-    for (const [start,end] of [[290,60],[62,310]]) {
+    for (const [start,end] of [[82,310],[62,310]]) {
       // A loading placeholder may disappear while the finger is down.
-      if (start === 290) await workspace.locator('main.workspace-tool-main').evaluate(main => {
+      if (start === 82) await workspace.locator('main.workspace-tool-main').evaluate(main => {
         const node = document.createElement('div');
         node.id = 'transient';
         node.style.cssText = 'position:fixed;inset:0;z-index:1000';
@@ -1378,7 +1381,7 @@ test.describe('mobile workspace', () => {
       await expect.soft.poll(async()=>(await header.boundingBox())!.x,{timeout:800}).toBeCloseTo(180-start,0);
       await page.screenshot({path:info.outputPath('drag-'+start+'.png')});
       await expect(nav).toBeHidden();
-      if (start === 290) await page.locator('#transient').evaluate(node => node.remove());
+      if (start === 82) await page.locator('#transient').evaluate(node => node.remove());
       await finger.move([end,333]);
       await finger.end();
       await expect(workspace).toHaveAttribute("data-home","true",{timeout:2500});

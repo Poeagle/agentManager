@@ -13,7 +13,7 @@ import { api, type AuthUser, type Project, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronDown, Ellipsis, ChevronRight, UserRound, Radio, Monitor, Search } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronDown, Ellipsis, ChevronRight, UserRound, Radio, Monitor, Search, Quote } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -1027,6 +1027,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       )}
 
       <div className="workspace-app-layout" ref={workspaceLayout} data-drawer={mobileProjectsOpen} data-tools={mobileToolsOpen}>
+        {handset && <span className="phone-quote-indicator" aria-hidden="true"><Quote size={19} strokeWidth={1.75} fill="currentColor"/></span>}
         {mobileProjectsOpen && <button type="button" className="workspace-drawer-backdrop"
           aria-label="返回当前对话" onClick={() => { setMobilePanel(null); mobileToggle.current?.focus(); }} />}
         <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航"

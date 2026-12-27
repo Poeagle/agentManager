@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import type {UsageRank} from '../../../server/src/shared/account-metrics';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
@@ -242,8 +243,12 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   const priority=(key:string)=>order.includes(key)?order.indexOf(key):order.length;
   columns.sort((a,b)=>priority(a.key)-priority(b.key));
  }
- const displayTable={...table,columns};
- const fields=columns.slice(1).map(column=>column.key);
+ const phone=useTouchPhone();
+ const [showColumns,setShowColumns]=useState(false);
+ const [showFilters,setShowFilters]=useState(false);
+ const compact=phone&&!showColumns;
+ const displayTable={...table,columns:compact?columns.filter(column=>column.key==='label'||column.key==='total'):columns};
+ const fields=displayTable.columns.slice(1).map(column=>column.key);
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
  const estimate = pricing ? <span title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
@@ -262,6 +267,11 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   const empty=usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录');
   return <section aria-label={analysis?'用量分析':'每日项目用量'} className="ci-section">
     <div className="ci-toolbar">{tabs}
+     {phone&&<>
+      <button type="button" className="ci-button" aria-expanded={showFilters} onClick={()=>setShowFilters(!showFilters)}>筛选</button>
+      {!analysis&&<button type="button" className="ci-button" aria-pressed={showColumns} onClick={()=>setShowColumns(!showColumns)}>{showColumns?'精简列':'完整明细'}</button>}
+     </>}
+     {(!phone||showFilters)&&<>
      {analysis?<div className="ci-interval">
       {(['day','hour'] as const).map(key=><button key={key} aria-pressed={chartInterval===key} onClick={()=>setChartInterval(key)}>按{dimensionLabels[key]}</button>)}
      </div>:<label className="ci-dimension"><span>统计维度</span><select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});setExpandedPage(false);}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
@@ -271,6 +281,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
+     </>}
     </div>
     {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-report-status">
       <span className={`ci-dot${data?.partial?' pending':''}`}/>
@@ -305,7 +316,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       <UsageAnalysis ranks={ranks} rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
        apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
-    <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}
+    <TableFrame label="用量统计" fitWidth={compact} className={compact?"ci-table-scroll ci-usage-table-scroll ci-phone-summary":"ci-table-scroll ci-usage-table-scroll"} tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={compact?displayTable.columns.map(column=><th key={column.key}>{column.key==='total'?'Token 总量':column.title}</th>):<TableHeaders model={displayTable}/>} pagination={false}
       footer={<div className="ci-pagination"><span>{data?.view==='periods'?`${data.rows.length} 个${hourly?'小时':'日期'}`:live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>

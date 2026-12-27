@@ -5,10 +5,9 @@ import {useEffect,type ReactNode} from 'react';
 import {api, fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api';
 import {hasPermission} from '../lib/permissions';
 import type {AgentDescriptor} from '../lib/agents';
-import {balanceError, formatWalletBalance, ProviderUrl} from './CodexEngineBalance';
+import {balanceError, formatWalletBalance, ProviderUrl, WalletOverview} from './CodexEngineBalance';
 import {ProviderDialog} from './ProviderDialog';
 import {useProviderUsage} from './ProviderUsageReport';
-import {TableFrame} from './table/DataTable';
 
 const base = (id:string) => '/claude/environments/' + encodeURIComponent(id);
 type Wallet = Omit<CodexEngineBalance,'auth_mode'>&{stale?:boolean;lastSuccessAt?:string};
@@ -58,17 +57,15 @@ function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:Us
     : data?.stale ? '过期 · 上次成功值' : data?.error ? balanceError(data.error) : data?.status==='available' ? '有效' : '未确认';
   return <div className="codex-insights ci-claude-report">
     <section className="ci-section ci-api-overview">
-      <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
-        style={{minWidth:750}} header={<><th>钱包余额</th><th>今日实际扣费</th><th>今日预估费用</th><th>Key 状态</th><th>读取时间</th><th>URL</th><th>Provider</th></>}>
-        <tr>
-          <td>{wallet.isPending ? '读取中…' : formatWalletBalance(data?.amount,undefined)}</td>
-          <td>{formatWalletBalance(data?.todayActualCost,undefined)}</td>
-          <td>{report.estimate}</td>
-          <td>{status}</td>
-          <td>{data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'}</td>
-          <td><ProviderUrl value={data?.origin}/></td><td>{name}</td>
-        </tr>
-      </TableFrame>
+      <WalletOverview minWidth={750} fields={[
+        ['钱包余额',wallet.isPending ? '读取中…' : formatWalletBalance(data?.amount,undefined)],
+        ['今日实际扣费',formatWalletBalance(data?.todayActualCost,undefined)],
+        ['今日预估费用',report.estimate],
+        ['Key 状态',status],
+        ['读取时间',data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'],
+        ['URL',<ProviderUrl value={data?.origin}/>],
+        ['Provider',name],
+      ]}/>
     </section>
     {report.tableContent({actions})}
   </div>;

@@ -1,3 +1,4 @@
+import {useTouchPhone} from '../lib/phone-workspace';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions,useQuery,useQueries,type UseQueryResult} from '@tanstack/react-query';
 import {fetchJSON,type CodexEngineBalance as Balance} from '../lib/api';
@@ -36,14 +37,33 @@ export function preferredWallet(a: UseQueryResult<Balance>, b: UseQueryResult<Ba
   const checkedAt = (data?: Balance) => Date.parse(data?.checkedAt ?? '') || 0;
   return checkedAt(b.data) > checkedAt(a.data) ? b : a;
 }
-export function BalanceSummary({id}:{id:string}){
+export function BalanceSummary({id,phone}:{id:string;phone?:boolean}){
  const balance=useEngineBalance(id),data=balance.data;
+ if(phone){
+   if(balance.isPending) return <>正在查询余额…</>;
+   if(balance.isError) return <>余额读取失败</>;
+   if(data?.amount==null) return <>{data?.error==='unsupported'?'不支持余额查询':balanceError(data?.error??'')}</>;
+   const unit=data.currency==='USD'?'$':data.currency==='CNY'?'¥':'';
+   return <>余额 {unit}{formatWalletBalance(data.amount,data.currency)}{data.status==='stale'?' · 已过期':''}</>;
+ }
  return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:errors[data?.error||'']||'暂不可用'}</span>;
 }
 type Provider = {id: string; name: string};
 
 function balanceTime(data?: Balance) {
   return data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供';
+}
+
+export function WalletOverview({fields,minWidth}:{fields:[string,React.ReactNode,string?][];minWidth:number}) {
+  const label='Provider 钱包与实际扣费';
+  const phone=useTouchPhone();
+  if(phone) return <dl aria-label={label} className="ci-wallet-list">
+    {fields.map(([key,value,title])=><div key={key}><dt>{key}</dt><dd title={title}>{value}</dd></div>)}
+  </dl>;
+  return <TableFrame label={label} className="ci-table-scroll" tableClassName="ci-table" style={{minWidth}}
+    header={fields.map(([key])=><th key={key}>{key}</th>)}>
+    <tr>{fields.map(([key,value,title])=><td key={key} title={title}>{value}</td>)}</tr>
+  </TableFrame>;
 }
 
 export function CodexEngineBalancePage({id, name}: Provider) {
@@ -57,15 +77,13 @@ export function CodexEngineBalancePage({id, name}: Provider) {
         : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
     </p>
     <section className="ci-section">
-      <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
-        style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
-        <tr>
-          <td>{name}</td><td><ProviderUrl value={data?.origin} /></td>
-          <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
-          <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
-          <td>{balanceTime(data)}</td>
-        </tr>
-      </TableFrame>
+      <WalletOverview minWidth={850} fields={[
+        ['Provider',name],
+        ['URL',<ProviderUrl value={data?.origin}/>],
+        ['今日实际扣费',formatWalletBalance(data?.todayActualCost,data?.currency)],
+        ['Key 状态',data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'],
+        ['读取时间',balanceTime(data)],
+      ]}/>
     </section>
   </section>;
   return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
@@ -84,20 +102,17 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
     return `${members[index].name} · ${status}`;
   }).join('\n');
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
-    <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
-      style={{minWidth: 960}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>{allowance === undefined ? '钱包余额' : '每周剩余'}</th><th>今日实际扣费</th><th>今日预估费用</th><th>Key 状态</th><th>读取时间</th></>}>
-      <tr>
-        <td>{members.map(member => member.name).join('、')}</td>
-        <td><ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin} /></td>
-        <td>{members.length}</td>
-        <td>{allowance ?? (data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount, data.currency)
-          + (data?.amount != null && (wallet.isError || data.status === 'stale') ? ' · 已过期' : ''))}</td>
-        <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
-        <td>{estimate}</td>
-        <td title={details}>{valid === members.length ? '有效' : `${valid}/${members.length} 有效`}</td>
-        <td>{balanceTime(data)}</td>
-      </tr>
-    </TableFrame>
+    <WalletOverview minWidth={960} fields={[
+      ['Provider',members.map(member => member.name).join('、')],
+      ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
+      ['Provider 数量',members.length],
+      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount,data.currency)
+        + (wallet.isError || data.status === 'stale' ? ' · 已过期' : ''))],
+      ['今日实际扣费',formatWalletBalance(data?.todayActualCost,data?.currency)],
+      ['今日预估费用',estimate],
+      ['Key 状态',valid === members.length ? '有效' : `${valid}/${members.length} 有效`,details],
+      ['读取时间',balanceTime(data)],
+    ]}/>
   </section>;
   return <CodexAccountInsights id={provider.id} name={provider.name} groupId={group} apiOverview={overview} />;
 }

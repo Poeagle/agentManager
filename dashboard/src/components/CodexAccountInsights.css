@@ -219,3 +219,49 @@
 }
 .ci-provider-dialog .codex-insights .ci-usage-table-scroll{min-height:100px;max-height:none;}
 .ci-provider-dialog .codex-insights .ci-api-overview{flex:none;}
+
+@media (max-width:767px), (max-height:500px) and (pointer:coarse) {
+  .manager-dialog.ci-provider-dialog > header {
+    flex-wrap:wrap;
+    gap:0;
+    padding:4px 12px 0;
+  }
+  .ci-provider-dialog > header h3 { font-size:17px; }
+  .ci-provider-dialog > header > button { min-width:44px; min-height:44px; }
+  .ci-provider-dialog .ci-provider-tabs { order:1; flex-basis:100%; gap:16px; }
+  .ci-provider-dialog .ci-provider-tabs button { min-height:44px; font-size:15px; align-items:center; }
+  .manager-dialog.ci-provider-dialog > div { padding-top:12px; font-size:14px; }
+  .ci-provider-dialog .ci-observation { flex-wrap:wrap; white-space:normal; font-size:13px; }
+  .ci-provider-dialog .ci-observation > span { max-width:100%; overflow-wrap:anywhere; }
+  .ci-provider-dialog .ci-toolbar { flex-wrap:wrap; height:auto; }
+  .ci-provider-dialog [role=tabpanel] > .codex-insights:has(.ci-usage-table-scroll) { height:auto; }
+  .ci-provider-dialog .ci-usage-table-scroll { flex:auto; }
+  .ci-provider-dialog .ci-pagination :is(button,select) { min-height:44px; min-width:44px; }
+  .manager-ui.ci-provider-dialog .ci-toolbar :is(button,select,input) { min-height:44px; font-size:14px; }
+  .manager-ui.ci-provider-dialog .ci-toolbar input { font-size:16px; }
+  .ci-provider-dialog .ci-toolbar .ci-tabs { display:flex; flex-basis:100%; min-width:0; margin:0; overflow:auto; }
+  .ci-provider-dialog .ci-toolbar .ci-tabs button { flex:1; }
+  .ci-provider-dialog .ci-toolbar > button { flex:1; }
+  .ci-provider-dialog .ci-toolbar > button:is([aria-pressed=true],[aria-expanded=true]) { color:var(--accent-ink); border-color:var(--accent); }
+  .ci-provider-dialog .ci-header-details { flex-direction:column; align-items:stretch; font-size:14px; }
+  .ci-provider-dialog .ci-header-summary { flex-direction:column; align-items:stretch; white-space:normal; overflow-wrap:anywhere; }
+  .ci-provider-dialog .ci-header-summary :is(.ci-identity,section,.ci-quota) { flex-wrap:wrap; }
+  .ci-provider-dialog .ci-token-summary { display:grid; gap:4px; }
+  .ci-provider-dialog .ci-token-summary .ci-divider { display:none; }
+  .ci-provider-dialog .ci-header-details .ci-button { height:44px; align-self:flex-end; }
+}
+.ci-wallet-list { margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--border); font-size:14px; }
+.ci-wallet-list > div { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding-block:5px; }
+.ci-wallet-list dt { flex:none; color:var(--text-secondary); }
+.ci-wallet-list dd { text-align:right; margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.ci-wallet-list dd .ci-provider-url { max-width:100%; white-space:normal; }
+.ci-phone-summary .ci-usage-table { min-width:0; table-layout:fixed; }
+.ci-phone-summary .ci-usage-table .ci-usage-col-label { width:63%; }
+.ci-phone-summary .ci-usage-table .ci-group-label { width:auto; gap:4px; }
+.ci-phone-summary .ci-usage-table .ci-group-title { white-space:normal; overflow-wrap:anywhere; }
+.manager-ui .ci-phone-summary .ci-usage-table.ci-table > :is(thead,tbody) > tr:not(.table-detail-row) > :is(th,td) { min-width:0; width:auto; font-size:14px; line-height:20px; white-space:normal; }
+.ci-phone-summary .ci-usage-table :is(th,td):last-child:not([colspan]) { position:static; text-align:right; box-shadow:none; }
+.ci-phone-summary .ci-model-toggle { width:44px; height:44px; margin-inline:-6px; }
+.ci-phone-summary .ci-model-toggle-spacer { display:none; }
+.ci-phone-summary .ci-token-cost { display:block; }
+.ci-phone-summary .ci-count { display:none; }

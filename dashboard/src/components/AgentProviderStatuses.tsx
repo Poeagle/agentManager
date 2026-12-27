@@ -1,3 +1,4 @@
+import {ChevronRight} from 'lucide-react';
 import {useState, type ReactNode} from 'react';
 import {builtinAgentDescriptors, type AgentDescriptor} from '../lib/agents';
 import {AgentQuotaIndicator} from './AgentQuotaIndicator';
@@ -15,7 +16,7 @@ function AgentStatusEntry({agent, children, phone}: {
   return <>
     <button type="button" className={phone ? undefined : "workspace-header-button workspace-header-chip workspace-provider-status font-medium"}
       aria-label={phone ? agent.label + ' 用量' : agent.label} title={agent.label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <AgentIcon session={{agent}} className="h-3 w-3"/>{phone && agent.label + ' 用量'}
+      <AgentIcon session={{agent}} className={phone ? "h-5 w-5" : "h-3 w-3"}/>{phone && <>{agent.label} 用量<ChevronRight size={16}/></>}
     </button>
     {open && children(() => setOpen(false))}
   </>;
