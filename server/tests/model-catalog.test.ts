@@ -151,3 +151,13 @@ it('lets a configured Provider add its name and fresher official tariff to a bun
  expect(noBaseline.official_context_window).toBeUndefined();
  expect(noBaseline.context_window).toBe(500_000);
 });
+
+it('lists current catalog data without invoking runtime or installation inspection',async()=>{
+ const {getAgent}=await import('../src/services/agents/index.js');
+ const {readAgentModelCatalog}=await import('../src/services/agents/model-catalog.js');
+ const probes=['claude','codex'].map(id=>vi.spyOn(getAgent(id).management,'inspect').mockRejectedValue(new Error('runtime unavailable')));
+ try{
+  expect((await readAgentModelCatalog()).length).toBeGreaterThan(0);
+  for(const probe of probes)expect(probe).not.toHaveBeenCalled();
+ }finally{for(const probe of probes)probe.mockRestore();}
+});

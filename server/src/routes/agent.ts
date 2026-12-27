@@ -152,7 +152,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'6.2.3',
+    version:'6.2.4',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1129,7 +1129,10 @@ export function getAgentApiContract() {
         description: 'Read an in-memory Codex account report by local date, project, and model. The collector generates reports in the background. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
         request: {
           id: { type: 'string', required: true, description: 'Engine ID from GET /api/codex/environments.' },
-          view: { type:'periods', required:false, description:'One total per day or hour with tokens, actual_quota (percentage points, null if unknown) and project_count. Omit for project/model details.' },
+          include_rankings:{type:'boolean',required:false,description:'For periods, include compact usage.rankings on the first unfiltered page when available. Otherwise request view=rankings.'},
+          start_ms:{type:'integer',required:false,description:'For rankings only, inclusive period timestamp in milliseconds. Supply with end_ms. Daily labels use UTC midnight.'},
+          end_ms:{type:'integer',required:false,description:'Inclusive last ranking period timestamp.'},
+          view: { type:'periods | rankings', required:false, description:'Rankings return one row per project or model with kind, key, label, optional path, tokens, amount (USD), api_amount and quota. Periods return one total per day or hour with tokens, actual_quota (percentage points, null if unknown) and project_count. Omit for project/model details.' },
           granularity: { type: 'day | hour', required: false, default: 'day' },
           from: { type: 'YYYY-MM-DD', required: false, description: 'Inclusive start date in the reported usage timezone.' },
           to: { type: 'YYYY-MM-DD', required: false, description: 'Inclusive end date in the reported usage timezone.' },
@@ -1138,7 +1141,7 @@ export function getAgentApiContract() {
           version: { type:'string',required:false,description:'Pass usage.version on subsequent pages to pin the date range, dimension and snapshot.' },
         },
         response: { usage: 'Period summaries omit cwd and models. Detail rows retain cwd. OpenAI context bands and Fast prices apply per request before daily and hourly aggregation. A retained history state preserves prior totals when historical records cannot be fully reconciled. Group rows with optional super_agent {id, name} under the virtual project superAgent, then by stable agent id across current and legacy paths. Other rows group by cwd. Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Includes summary.total_tokens across the full selected snapshot (null when unknown), total_rows, version and next_offset or null. Read until null even for the default selection. With quota_basis=interval sum model shares directly. Reset timestamps may differ by one second only before both deadlines. quota_range covers all intervals, with observed and unallocated points, seconds of coverage and gap count. unallocated_reasons breaks down points by no_receipt, unknown_weight, pending and identity. gap_reasons counts intervals by gap, window, zero_shift, rollback and identity. Unfiltered source_tokens reports platform and pending totals when available. external=null means insufficient evidence.' },
-        errors: { 409:'Snapshot expired. Discard prior pages and restart.',400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
+        errors: { 413:'Narrow the ranking range',503:'Ranking readers busy',409:'Snapshot expired. Discard prior pages and restart.',400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
       },
       {
         category: 'Agents', method: 'GET', path: '/api/codex/balance-groups/:group/insights', resource: 'codex_account', operations: ['group_insights'],
@@ -1148,11 +1151,14 @@ export function getAgentApiContract() {
           group: { type: 'string', required: true, description: 'Balance group identifier from the list of available Codex engines.' },
           from:{type:'YYYY-MM-DD',required:false},to:{type:'YYYY-MM-DD',required:false},
           version:{type:'string',required:false},offset:{type:'integer',required:false},limit:{type:'integer',required:false},
-          view: { type:'periods', required:false, description:'One total per day or hour with tokens, actual_quota (percentage points, null if unknown) and project_count. Omit for project/model details.' },
+          include_rankings:{type:'boolean',required:false,description:'For periods, include compact usage.rankings on the first unfiltered page when available. Otherwise request view=rankings.'},
+          start_ms:{type:'integer',required:false,description:'For rankings only, inclusive period timestamp in milliseconds. Supply with end_ms. Daily labels use UTC midnight.'},
+          end_ms:{type:'integer',required:false,description:'Inclusive last ranking period timestamp.'},
+          view: { type:'periods | rankings', required:false, description:'Rankings return one row per project or model with kind, key, label, optional path, tokens, amount (USD), api_amount and quota. Periods return one total per day or hour with tokens, actual_quota (percentage points, null if unknown) and project_count. Omit for project/model details.' },
           granularity: { type: 'day | hour', required: false, default: 'day' },
         },
         response: { usage: 'Period summaries omit cwd. Detail rows retain cwd. Group rows with optional super_agent {id, name} under the virtual project superAgent, then by stable agent id across current and legacy paths. Other rows group by cwd. Usage rows and coverage, summary.total_tokens, total_rows, version and next_offset. Continue with version and offset. report_generated_at identifies a completed snapshot. An initial report can return report_pending=true and empty rows.' },
-        errors: { 400:'Invalid range or page',409:'Restart pagination',403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
+        errors: { 413:'Narrow the ranking range',503:'Ranking readers busy',400:'Invalid range or page',409:'Restart pagination',403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
       },
       {
         category:'Agents',method:'GET',path:'/api/agent-quota/:agent', resource: 'agent', operations: ['quota'],

@@ -163,7 +163,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['results'],
   },
   'GET /api/codex/environments/:id/details': {
-    input: {},
+    input: {refresh:query('boolean')},
     fields: ['details'],
   },
   'GET /api/codex/environments/:id/grok-allowance': {

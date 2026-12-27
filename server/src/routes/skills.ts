@@ -506,25 +506,26 @@ async function countFiles(dir: string): Promise<number> {
 
 async function listSkillsIn(loc: SkillLocation) {
   const out: { name: string; dirName: string; description: string; fileCount: number; path: string; updated_at?: string }[] = [];
-  if (!existsSync(loc.dir)) return out;
   let entries;
   try { entries = await readdir(loc.dir, { withFileTypes: true }); } catch { return out; }
   async function inspect(e:import('node:fs').Dirent) {
     if (!e.isDirectory() || loc.excludeDirs?.includes(e.name)) return;
     const skillDir = join(loc.dir, e.name);
     const skillMd = join(skillDir, 'SKILL.md');
-    if (!existsSync(skillMd)) return; // only dirs with a SKILL.md count as skills
+    const metadata=await stat(skillMd).catch(()=>null);
+    if(!metadata)return;
+    const files=countFiles(skillDir);
     let name = e.name;
     let description = '';
     let updatedAt: string | undefined;
     try {
-      const [source, metadata] = await Promise.all([readFile(skillMd, 'utf-8'), stat(skillMd)]);
+      const source=await readFile(skillMd,'utf-8');
       const fm = parseSkillFrontmatter(source);
       updatedAt = metadata.mtime.toISOString();
       if (fm.name) name = fm.name;
       if (fm.description) description = fm.description;
     } catch {}
-    return { name, dirName: e.name, description, fileCount: await countFiles(skillDir), path: skillDir, updated_at: updatedAt };
+    return { name, dirName: e.name, description, fileCount: await files, path: skillDir, updated_at: updatedAt };
   }
   for (let offset=0;offset<entries.length;offset+=8) {
     const batch=await Promise.all(entries.slice(offset,offset+8).map(inspect));
@@ -671,20 +672,11 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     const r = resolveProjectPath(req.user!.id, req.query.project_id);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
 
-    const groups = [];
-    for (const loc of getLocations(r.path)) {
-      if (privateResourcePath(loc.dir)) continue;
-      groups.push({
-        key: loc.key,
-        tool: loc.tool,
-        toolLabel: loc.toolLabel,
-        scope: loc.scope,
-        label: loc.label,
-        dir: loc.dir,
-        readOnly: loc.readOnly,
-        skills: await listSkillsIn(loc),
-      });
-    }
+    const locations=getLocations(r.path).filter(loc=>!privateResourcePath(loc.dir));
+    const groups = await Promise.all(locations.map(async loc=>({
+      key:loc.key,tool:loc.tool,toolLabel:loc.toolLabel,scope:loc.scope,
+      label:loc.label,dir:loc.dir,readOnly:loc.readOnly,skills:await listSkillsIn(loc),
+    })));
     return { groups };
   });
 

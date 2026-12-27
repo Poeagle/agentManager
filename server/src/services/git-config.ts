@@ -19,7 +19,7 @@ export async function runGit(cwd: string, args: string[], timeout = 0): Promise<
   const safeArgs = gitConfig(cwd).flatMap(([key, value]) => ['-c', `${key}=${value}`]);
   const { stdout } = await execFileAsync('git', [...safeArgs, ...args], {
     cwd, timeout,
-    env: safeGitEnv(cwd),
+    env: args[0]==='status'?{...safeGitEnv(cwd),LC_ALL:'C'}:safeGitEnv(cwd),
     encoding: 'utf8',
     maxBuffer: 5 * 1024 * 1024,
   });

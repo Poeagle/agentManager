@@ -99,11 +99,16 @@ export function limitPromptContext(turns: PromptContextTurn[], rounds: number): 
 export {extractClaudePromptContext} from './agents/claude/prompt-context.js';
 export {extractCodexPromptContext} from './agents/codex/prompt-context.js';
 
-async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: number, scratch?:Buffer): Promise<{ entries: unknown[]; reachedStart: boolean }> {
+type ParsedTail={revision:string;start:number;entries:unknown[];reachedStart:boolean};
+async function relevantTailEntries(filePath:string,kind:CliType,maxBytes:number,scratch?:Buffer,tail?:ParsedTail):Promise<ParsedTail> {
   const entries: unknown[] = [];
-  const size = (await stat(filePath)).size;
-  const length = Math.min(size, maxBytes);
-  const offset = size - length;
+  const info=await stat(filePath,{bigint:true});
+  const revision=[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':');
+  // Reuse complete lines only within this request and only on the same revision.
+  const suffix=tail?.revision===revision?tail:undefined;
+  const size=Number(info.size),offset=Math.max(0,size-maxBytes);
+  const length=(suffix?.start??size)-offset;
+  let start=size;
   const reusable=scratch && length<=scratch.length ? scratch.subarray(0,length) : undefined;
   const buffer=reusable ?? Buffer.allocUnsafe(length);
   const file = await open(filePath, 'r');
@@ -114,6 +119,8 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
       if(!bytesRead)break;
       used+=bytesRead;
     }
+    const first=offset?buffer.subarray(0,used).indexOf(10):-1;
+    if(used===length)start=offset===0?0:first<0?size:offset+first+1;
     const codec=getAgent(kind).history.file!;
     const parse=(line:string)=>{
       if (!codec.relevant(line)) return;
@@ -130,7 +137,7 @@ async function relevantTailEntries(filePath: string, kind: CliType, maxBytes: nu
     reusable?.fill(0);
     await file.close();
   }
-  return { entries, reachedStart: offset === 0 };
+  return {revision,start,entries:suffix&&start<size?entries.concat(suffix.entries):entries,reachedStart:offset===0};
 }
 
 export type HistoryQuery = {filePath:string;kind:CliType;rounds?:number};
@@ -170,26 +177,44 @@ export async function loadAgentMessagesFromFile(filePath:string,kind:CliType):Pr
   return 'messages' in result?result.messages:[];
 }
 
-export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scratch?:Buffer):Promise<HistoryResult> {
+function recentMessages(entries:unknown[],kind:CliType,done:boolean) {
+  const messages=extractAgentMessages(entries,kind);
+  if(!done&&!messages.some(message=>message.role==='user'))return;
+  const selected:AgentTextMessage[]=[];
+  let remaining=MAX_PROMPT_CONTEXT_CHARS;
+  for(const message of messages.reverse()){
+    if(selected.length>=30||remaining<=0)break;
+    const text=message.text.slice(-remaining);
+    selected.push({...message,text});
+    remaining-=text.length;
+  }
+  return {messages:selected.reverse()};
+}
+
+export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scratch?:Buffer,
+  companion?:(result:HistoryResult)=>void):Promise<HistoryResult> {
+  let tail:ParsedTail|undefined;
   for(const budget of CONTEXT_TAIL_BUDGETS){
-    const {entries,reachedStart}=await relevantTailEntries(filePath,kind,budget,scratch);
+    tail=await relevantTailEntries(filePath,kind,budget,scratch,tail);
+    const {entries,reachedStart}=tail;
     const done=reachedStart||budget===CONTEXT_TAIL_BUDGETS.at(-1);
+    // Each projection stops at its own earliest eligible window. A longer
+    // prompt query must not enlarge the public message window.
     if(rounds!==undefined){
+      if(companion){
+        const messages=recentMessages(entries,kind,done);
+        if(messages){companion(messages);companion=undefined;}
+      }
       const turns=getAgent(kind).history.file!.turns(entries,rounds);
       if(done||turns.length>=rounds)return {turns};
-      continue;
+    }else{
+      if(companion){
+        const turns=getAgent(kind).history.file!.turns(entries,1);
+        if(done||turns.length){companion({turns});companion=undefined;}
+      }
+      const messages=recentMessages(entries,kind,done);
+      if(messages)return messages;
     }
-    const messages=extractAgentMessages(entries,kind);
-    if(!done&&!messages.some(message=>message.role==='user'))continue;
-    const selected:AgentTextMessage[]=[];
-    let remaining=MAX_PROMPT_CONTEXT_CHARS;
-    for(const message of messages.reverse()){
-      if(selected.length>=30||remaining<=0)break;
-      const text=message.text.slice(-remaining);
-      selected.push({...message,text});
-      remaining-=text.length;
-    }
-    return {messages:selected.reverse()};
   }
   return rounds===undefined?{messages:[]}:{turns:[]};
 }

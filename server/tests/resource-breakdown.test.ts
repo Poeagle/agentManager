@@ -44,3 +44,25 @@ it('scans only the selected filesystem directory and prevents escaping the mount
   await expect(readDirectoryBreakdown('/')).rejects.toThrow('outside the server disk');
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+it('reuses one short process sample across CPU and memory and coalesces refreshes',async()=>{
+ const {processReader}=await import('../src/services/resource-breakdown.js');
+ const collect=vi.fn(async()=>({rows:[
+  {pid:1,user:'test',program:'one',cpu_percent:1,memory_bytes:3},
+  {pid:2,user:'test',program:'two',cpu_percent:2,memory_bytes:2},
+ ],partial:false,sampled_at:'sample',cpu_method:'sampled' as const}));
+ const read=processReader(collect);
+ vi.useFakeTimers();
+ try{
+  expect((await read('cpu')).rows[0].pid).toBe(2);
+  expect((await read('memory')).rows[0].pid).toBe(1);
+  expect(collect).toHaveBeenCalledTimes(1);
+  await Promise.all([read('cpu',true),read('memory',true)]);
+  expect(collect).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(5001);
+  collect.mockRejectedValueOnce(Error('ps'));
+  await expect(read('memory')).rejects.toThrow('ps');
+  await read('cpu');
+  expect(collect).toHaveBeenCalledTimes(4);
+ }finally{vi.useRealTimers();}
+});

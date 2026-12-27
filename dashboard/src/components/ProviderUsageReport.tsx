@@ -1,3 +1,4 @@
+import type {UsageRank} from '../../../server/src/shared/account-metrics';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {skipToken,useQuery} from '@tanstack/react-query';
@@ -23,16 +24,16 @@ const issueLabels:Record<string,string>={
   legacy:'旧版未分类',lineage:'继承基线不可用',unknown_fork:'分支起点未知',total_missing:'缺少总量',
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
-export type Usage={
- view?:'periods';report_generated_at?:string;
+export type Usage<T=Row>={
+ rankings?:UsageRank[];view?:T extends UsageRank?'rankings':'periods';report_generated_at?:string;
  api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}};
  source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
- unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
+ unallocated_reasons?:{pending:number;no_receipt:number;unknown_weight:number;identity:number};seconds?:number;observed?:number;unallocated?:number;legacy?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:T[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{roots_available?:number;elapsed_ms?:number;transfer_bytes?:number;recalculated_daily_rows?:number;carried_errors?:number;issues?:Record<string,number>;history?:{verified_at:string;first_day:string|null;last_day:string|null;partial:boolean}|null;history_state?:string;history_error?:string|null;collection_error?:string|null;pages?:number;errors?:number;history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
 
-export type UsageResponse={
- usage:Usage&Partial<ProviderPage>;
+export type UsageResponse<T=Row>={
+ usage:Usage<T>&Partial<ProviderPage>;
  rebuild?:UsageRebuild;
  sources?:Array<{environment:string;history:string[];cache:string}>;
 };
@@ -111,7 +112,13 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const [details,setDetails]=useState(false);
  const [expandedPage,setExpandedPage]=useState(false);
  const periods=!live&&!details&&!search&&(dimension==='hour'||dimension==='day');
- const url=path+(periods?(hourly?'?granularity=hour&view=periods':'?view=periods'):hourly?'?granularity=hour':'');
+ const range=new URLSearchParams();
+ if(!live&&!periods&&(dimension==='hour'||dimension==='day')&&(!from||!to||from<=to)){
+   if(from)range.set('from',from);
+   if(to)range.set('to',to);
+ }
+ const url=path+(periods?(hourly?'?granularity=hour&view=periods':'?view=periods'):hourly?'?granularity=hour':'')+(range.size?(hourly?'&':'?')+range:'')
+   +(periods&&analysis?'&include_rankings=true':'');
  const usage=useQuery({
   queryKey:[...queryKey,live?[root,page,pageSize,page?version:'']:url],
   queryFn:({signal})=>{
@@ -123,29 +130,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
   refetchInterval:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?5000:300_000,
  });
- // A trend needs the same snapshot as the calendar. Only a project
- // search, column filter or explicit ranking request needs individual models.
- const base=usage.isError && live ? undefined : usage.data?.usage;
- const periodSummary=analysis&&base?.view==='periods';
- const [rankingScope,setRankingScope]=useState('');
- const scopeKey=JSON.stringify([path,dimension,from,to]);
- const rankParams=new URLSearchParams({granularity:hourly?'hour':'day'});
- if(from)rankParams.set('from',from);
- if(to)rankParams.set('to',to);
- const rankUrl=path+'?'+rankParams;
- const rankingRequested=periodSummary&&rankingScope===scopeKey&&(!from||!to||from<=to);
- const ranking=useQuery({
-   queryKey:[...queryKey,rankUrl,base?.report_generated_at,'rankings'],
-   enabled:rankingRequested,retry:false,staleTime:300_000,gcTime:60_000,
-   queryFn:({signal})=>readAccountPages(rankUrl,AbortSignal.any([signal,AbortSignal.timeout(120_000)])),
- });
- // Replace the complete view together. Never add a period to its own rows.
- const data=rankingRequested&&ranking.data?.usage.report_pending===undefined&&ranking.data?.usage
-   ?ranking.data.usage:base;
- const rankingControl=!periodSummary||data!==base?undefined:
-   rankingRequested&&ranking.isFetching?<span role="status">正在读取项目和模型占比…</span>:
-   rankingRequested?<span role="alert">项目和模型占比暂不可用。<button className="ci-button" onClick={()=>void ranking.refetch()}>重试</button></span>:
-   <button className="ci-button" onClick={()=>setRankingScope(scopeKey)}>查看项目和模型占比</button>;
+ const data=usage.isError && live ? undefined : usage.data?.usage;
  const adoptPage=useEffectEvent((index:number)=>{setPage(index);setExpansion({});setExpandedPage(false);});
  useEffect(()=>{
    if(live&&data?.version&&data.page!==undefined&&data.page!==page)adoptPage(data.page);
@@ -191,6 +176,37 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const summaryRows=useMemo(()=>selection
   ?rows.filter((_,index)=>stamps[index]>=selection.from&&stamps[index]<=selection.to)
   :rows,[rows,stamps,selection]);
+ // A ranking has its own rows. Never replace a plotted period with a group
+ // total, or combine an old calendar with rankings from a newer snapshot.
+ const periodSummary=analysis&&calendar;
+ const embedded=periodSummary&&!from&&!to&&!selection?data?.rankings:undefined;
+ const rankParams=new URLSearchParams({granularity:hourly?'hour':'day',view:'rankings'});
+ if(from)rankParams.set('from',from);
+ if(to)rankParams.set('to',to);
+ if(selection){
+   rankParams.set('start_ms',String(selection.from));
+   rankParams.set('end_ms',String(selection.to));
+ }
+ const rankUrl=path+'?'+rankParams;
+ const rankingRequested=periodSummary&&!embedded&&summaryRows.length>0&&(!from||!to||from<=to);
+ const [settledRange,setSettledRange]=useState('');
+ useEffect(()=>{
+   if(!rankingRequested)return;
+   const timer=setTimeout(()=>setSettledRange(rankUrl),180);
+   return ()=>clearTimeout(timer);
+ },[rankingRequested,rankUrl,selection]);
+ const moving=settledRange!==rankUrl;
+ const ranking=useQuery({
+   queryKey:[...queryKey,rankUrl,data?.report_generated_at,'rankings'],
+   enabled:rankingRequested&&!moving,retry:false,staleTime:300_000,gcTime:60_000,
+   queryFn:({signal})=>readAccountPages<UsageRank>(rankUrl,AbortSignal.any([signal,AbortSignal.timeout(120_000)])),
+ });
+ const ranked=rankingRequested?ranking.data?.usage:undefined;
+ const stale=ranked&&ranked.report_generated_at!==data?.report_generated_at;
+ const ranks=embedded??(ranked?.view==='rankings'&&!stale&&ranked.report_pending===undefined?ranked.rows:undefined);
+ const rankingControl=!rankingRequested||ranks?undefined:
+   moving||ranking.isFetching||usage.isFetching?<span role="status">正在读取项目和模型占比…</span>:
+   <span role="alert">项目和模型占比暂不可用。<button className="ci-button" onClick={()=>void (stale?usage.refetch():ranking.refetch())}>重试</button></span>;
  const model=live?remote.table:local.table;
  const table={...model,
    toggleSort(key:string){setPage(0);model.toggleSort(key);},
@@ -252,7 +268,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
-     <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setRankingScope('');setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
+     <button className="ci-button" onClick={()=>{table.reset();setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
     </div>
@@ -286,7 +302,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {!calendar&&rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
-      <UsageAnalysis rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
+      <UsageAnalysis ranks={ranks} rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
        apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} partial={data?.partial} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}

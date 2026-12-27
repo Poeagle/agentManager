@@ -11,12 +11,13 @@ afterEach(()=>{
  vi.restoreAllMocks();
  sessionStorage.clear();
 });
+type RankingFixture={usage:{view:'rankings';rows:import('../../server/src/shared/account-metrics').UsageRank[]}};
 type ReportFixture=Pick<UsageResponse,'sources'>&{
  usage:Pick<Usage,'rows'>&Partial<Omit<Usage,'rows'|'progress'>>&{
   progress?:Partial<NonNullable<Usage['progress']>>;
  };
 };
-function mockReport(report:ReportFixture|((path:string)=>ReportFixture),account:AccountStatus={account:{email:null,plan:null},resets:null}){
+function mockReport(report:ReportFixture|((path:string)=>{usage:ReportFixture['usage']|RankingFixture['usage']}),account:AccountStatus={account:{email:null,plan:null},resets:null}){
  vi.mocked(fetchJSON).mockImplementation(async path=>{
   const endpoint=path.split('?')[0];
   if(endpoint.split('?')[0].endsWith('/insights'))return typeof report==='function'?report(path):report;
@@ -445,7 +446,7 @@ it('charts the full filtered report, keeps daily quota allocation before search 
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('3 点'));
  fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-03'}});
  expect(screen.queryByRole('button',{name:/分摊额度/})).toBeNull();
- expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-03 · $20.00');
+ expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-03 · $20.00');
  fireEvent.click(screen.getByRole('button',{name:'每日项目用量'}));
  expect(screen.getByLabelText('搜索项目或目录')).toHaveValue('Alpha');
  expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveTextContent('2026-11-01');
@@ -644,7 +645,7 @@ it('groups channel usage by agent under superAgent without merging a namesake pr
  fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'project'}});
  expect((await screen.findAllByText('superAgent'))).toHaveLength(2);
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
- const ranking=within(screen.getByRole('region',{name:'项目占比'}));
+ const ranking=within(await screen.findByRole('region',{name:'项目占比'}));
  expect(ranking.getByText('70.0%')).toBeVisible();
  expect(ranking.getByText('30.0%')).toBeVisible();
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'QQ'}});
@@ -726,7 +727,7 @@ it('opens period totals before details and reuses a single authorized date acros
  expect(calls).toHaveLength(4);
 });
 
-it('shows an hourly Token chart without downloading project history and keeps it visible during drill-down',async()=>{
+it('automatically reads shares without blocking the chart or downloading project history',async()=>{
  const paths:string[]=[];
  const date='2026-12-20',hour=date+'T10:00:00+08:00';
  const metrics={tokens:{total_tokens:900},estimated_usd:5,actual_quota:2};
@@ -740,7 +741,7 @@ it('shows an hourly Token chart without downloading project history and keeps it
   if(hourly&&!periods)await pending;
   const row={...metrics,date,...hourly?{hour}:{}};
   return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
-    ...(periods?{view:'periods',rows:[{...row,project_count:1}]}:{rows:[{...row,cwd:'/fixture',models:[{...metrics,model:'test-model'}]}]})}};
+    ...(periods?{view:'periods',rows:[{...row,project_count:1}]}:{view:'rankings',rows:[{kind:'model' as const,key:'test-model',label:'test-model',tokens:900,amount:metrics.estimated_usd,quota:metrics.actual_quota}]})}};
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="chart" name="Hourly"/></QueryClientProvider>);
@@ -749,17 +750,23 @@ it('shows an hourly Token chart without downloading project history and keeps it
   await screen.findByRole('slider');
   fireEvent.click(screen.getByRole('button',{name:'按小时'}));
   const token=await screen.findByRole('button',{name:/Token 总量.*小时均值/});
-  expect(paths).toEqual(['/codex/environments/chart/insights?granularity=hour&view=periods']);
+  expect(paths).toEqual(['/codex/environments/chart/insights?granularity=hour&view=periods&include_rankings=true']);
   fireEvent.click(token);
   expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('900'));
   expect(screen.queryByText('未知模型')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'查看项目和模型占比'}));
+  expect(screen.queryByRole('button',{name:'查看项目和模型占比'})).toBeNull();
   expect(await screen.findByText('正在读取项目和模型占比…')).toBeVisible();
   expect(screen.getByRole('slider')).toBeVisible();
   finish();
   expect(await screen.findByRole('region',{name:'模型占比'})).toHaveTextContent('test-model');
   expect(screen.getByRole('button',{name:/Token 总量/})).toHaveAttribute('aria-pressed','true');
+  expect(paths[1]).toContain('view=rankings');
   expect(paths).toHaveLength(2);
+  fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
+  await screen.findByText('正在读取项目和模型占比…');
+  expect(paths).toHaveLength(2);
+  expect(await screen.findByRole('region',{name:'模型占比'})).toHaveTextContent('test-model');
+  expect(paths[2]).toContain('start_ms='+Date.parse(hour)+'&end_ms='+Date.parse(hour));
  }finally{finish();view.unmount();client.clear();}
 });
 
@@ -775,7 +782,7 @@ it('retains the chart on a failed ranking read and only requests the chosen date
      if(paths.length===1)throw Error('temporary failure');
    }
    return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
-     ...period?{view:'periods',rows:[{...row,cwd:'',project_count:1}]}:{rows:[{...row,cwd:'/project',models:[{...metrics,model:'test-model'}]}]}}};
+     ...period?{view:'periods',rows:[{...row,cwd:'',project_count:1}]}:{view:'rankings',rows:[{kind:'model' as const,key:'test-model',label:'test-model',api_amount:null,tokens:77,amount:metrics.estimated_usd,quota:metrics.actual_quota}]}}};
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="retry-chart" name="Hourly"/></QueryClientProvider>);
@@ -785,11 +792,26 @@ it('retains the chart on a failed ranking read and only requests the chosen date
    await screen.findByRole('slider');
    fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:date}});
    fireEvent.change(screen.getByLabelText('结束日期'),{target:{value:date}});
-   fireEvent.click(screen.getByRole('button',{name:'查看项目和模型占比'}));
+   expect(screen.queryByRole('button',{name:'查看项目和模型占比'})).toBeNull();
    const alert=await screen.findByRole('alert');
    expect(screen.getByRole('button',{name:/Token 总量/})).toHaveTextContent('77');
    fireEvent.click(within(alert).getByRole('button',{name:'重试'}));
    expect(await screen.findByRole('region',{name:'模型占比'})).toBeVisible();
-   expect(paths).toEqual(Array(2).fill('/codex/environments/retry-chart/insights?granularity=hour&from='+date+'&to='+date));
+   expect(paths).toEqual(Array(2).fill('/codex/environments/retry-chart/insights?granularity=hour&view=rankings&from='+date+'&to='+date));
  }finally{view.unmount();client.clear();}
+});
+
+it('reads known detail pages with bounded concurrency and preserves row order',async()=>{
+ let active=0,peak=0;
+ vi.mocked(fetchJSON).mockImplementation(async path=>{
+   const offset=Number(new URL(path,'http://fixture').searchParams.get('offset'));
+   peak=Math.max(peak,++active);
+   await new Promise(resolve=>setTimeout(resolve,offset===100?20:1));
+   active--;
+   return {usage:{version:'page',total_rows:601,rows:Array.from({length:Math.min(100,601-offset)},(_,n)=>({date:String(n+offset)})),next_offset:offset<600?offset+100:null}};
+ });
+ const {usage}=await readAccountPages('/report',new AbortController().signal);
+ expect(usage.rows.map(row=>row.date)).toEqual(Array.from({length:601},(_,i)=>String(i)));
+ expect(peak).toBeGreaterThan(1);
+ expect(peak).toBeLessThanOrEqual(4);
 });

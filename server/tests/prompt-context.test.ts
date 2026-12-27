@@ -240,3 +240,24 @@ it('wipes shared memory and keeps concurrent files and decoding policies indepen
     }));
   }finally{await stop();rmSync(root,{recursive:true,force:true});}
 },15000);
+
+it.each(['claude','codex'])('decodes %s companion summaries from the same inputs without reprocessing an expanded tail',async kind=>{
+ const dir=mkdtempSync(join(tmpdir(),'history-expand-')),filePath=join(dir,'log');
+ const {getAgent}=await import('../src/services/agents/index.js');
+ const {decodeHistoryTail}=await import('../src/services/prompt-context.js');
+ const turn=(text:string)=>kind==='codex'?[
+  {type:'event_msg',payload:{type:'user_message',message:text}},
+  {type:'event_msg',payload:{type:'task_complete',last_agent_message:'result'}},
+ ]:[
+  {type:'user',message:{role:'user',content:text}},
+  {type:'assistant',message:{role:'assistant',stop_reason:'end_turn',content:'result'}},
+ ];
+ const filter=vi.spyOn(getAgent(kind).history.file!,'relevant');
+ try{
+  writeFileSync(filePath,[...turn('earlier'),{type:'ignored',text:'x'.repeat(5*1024*1024)},...turn('recent')].map(v=>JSON.stringify(v)).join('\n'));
+  const companion=vi.fn();
+  expect(await decodeHistoryTail({kind,filePath,rounds:2},undefined,companion)).toMatchObject({turns:[{user:'earlier'},{user:'recent'}]});
+  expect(filter.mock.calls.filter(([line])=>line.includes('recent'))).toHaveLength(1);
+  expect(companion).toHaveBeenCalledWith({messages:[expect.objectContaining({text:'recent'}),expect.objectContaining({text:'result'})]});
+ }finally{filter.mockRestore();rmSync(dir,{recursive:true,force:true});}
+});

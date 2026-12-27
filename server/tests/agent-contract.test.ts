@@ -9,7 +9,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('6.2.3');
+    expect(contract.version).toBe('6.2.4');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)
       .toContain('Unselected runtime probes');
     expect(contract.authentication.login).toContain('Omit keep_user_id');

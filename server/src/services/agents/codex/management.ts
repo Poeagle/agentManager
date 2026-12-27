@@ -1611,6 +1611,23 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       }
     },
     refreshProviderBilling:async providerId=>refreshStoredProviderBilling('codex',provider=>providerApiKey(provider.id),{providerId}),
+    catalogProviders(){
+      const native=nativeCodexConnectionConfig();
+      const stored=readAgentManagement('codex').providers;
+      const providers=new Map(stored.map(provider=>[provider.id,provider]));
+      const fields=(value:string)=>[{key:'baseUrl',label:'Provider API 地址',type:'text' as const,value}];
+      const entries=[{id:'native',name:nativeProviderName(),models:native.models,fields:fields(native.baseUrl)}];
+      for(const engine of configuredCodexEngines()){
+        const id=engine.provider;
+        if(id&&id!=='native'&&!providers.has(id)&&!id.startsWith('_claude_'))
+          entries.push({id,name:id,models:engine.models??[],fields:fields('')});
+      }
+      for(const provider of stored){
+        if(provider.id!=='native')entries.push({id:provider.id,name:provider.name,models:listField(provider,'models'),
+          fields:fields(stringField(provider,'baseUrl'))});
+      }
+      return entries;
+    },
     readModelConfigs: readAllModelSettings,
     updateModelConfigs: async updates => {
       const grouped = new Map<string, AgentModelConfigUpdate[]>();

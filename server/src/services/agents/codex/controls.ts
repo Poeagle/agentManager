@@ -307,7 +307,8 @@ async function readGitInfo(cwd:string|null,force=false,projectPath?:string|null)
   gitCache.set(key,{until:Date.now()+3000,data});if(gitCache.size>64)gitCache.delete(gitCache.keys().next().value!);return data;
 }
 export async function readConversationControls(threadId:string,sharedAccess:boolean,force=false,userId?:string,projectPath?:string|null) {
-  const telemetry=await readConversationTelemetry(threadId).catch(()=>empty());
+  const telemetryRequest=readConversationTelemetry(threadId).catch(()=>empty());
+  const installedRequest=installedCodexVersion(force).catch(()=>null);
   let native:any=null,loaded=false,models:ModelChoice[]=[],warning:string|null=null,limits:Telemetry['limits']=[],engineVersion:string|null=null;
   if(sharedAccess&&process.env.AGENTMANAGER_CODEX_STREAM_SOCKET) {
     try {
@@ -330,8 +331,7 @@ export async function readConversationControls(threadId:string,sharedAccess:bool
   // Host account quotas are never exposed through an ordinary member session.
   if(!sharedAccess)limits=[];
   const cwd=typeof native?.cwd==='string'?native.cwd:null;
-  const git=await readGitInfo(cwd||projectPath||null,force,projectPath);
-  const installed=await installedCodexVersion(force).catch(()=>null);
+  const [git,installed,telemetry]=await Promise.all([readGitInfo(cwd||projectPath||null,force,projectPath),installedRequest,telemetryRequest]);
   if(!warning&&engineVersion&&installed&&engineVersion!==installed)warning=`客户端 ${installed} · 共享引擎 ${engineVersion}。重连保留当前引擎，不会重启其他会话。`;
   return {model:typeof native?.model==='string'?native.model:telemetry.model,effort:typeof native?.reasoningEffort==='string'?native.reasoningEffort:telemetry.effort,
     provider:typeof native?.modelProvider==='string'?native.modelProvider:null,cwd,cli_version:typeof native?.cliVersion==='string'?native.cliVersion:null,engine_version:engineVersion,installed_cli_version:installed,git,state:typeof native?.status?.type==='string'?native.status.type:null,

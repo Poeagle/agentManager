@@ -5,7 +5,7 @@ import {
  bundledModelRecords,modelUpdatedAt,publicApiModel,type BundledModelRecord,
 } from './model-pricing.js';
 import {deepseekCatalogModel} from './deepseek-pricing.js';
-import type {AgentModelConfig,AgentModelMetadata,AgentProviderState} from './types.js';
+import type {AgentModelConfig,AgentModelMetadata,CatalogProvider} from './types.js';
 
 export interface AgentModelCatalogEntry extends AgentModelMetadata {
  updated_at?:string;
@@ -36,7 +36,7 @@ function modelVendor(model:string):string{
  return '其他';
 }
 
-function fieldValue(provider:AgentProviderState,key:string):unknown{
+function fieldValue(provider:CatalogProvider,key:string):unknown{
  return provider.fields.find(field=>field.key===key)?.value;
 }
 
@@ -64,7 +64,7 @@ function mergeMetadata(current:AgentModelMetadata|undefined,next:AgentModelMetad
  return merged;
 }
 
-export function buildAgentModelCatalog(sources:Array<{agent:string;providers:AgentProviderState[];modelConfigs?:AgentModelConfig[]}>):AgentModelCatalogEntry[]{
+export function buildAgentModelCatalog(sources:Array<{agent:string;providers:CatalogProvider[];modelConfigs?:AgentModelConfig[]}>):AgentModelCatalogEntry[]{
  const entries=new Map<string,AgentModelCatalogEntry>();
  for(const source of sources)for(const provider of source.providers){
   const baseUrl=fieldValue(provider,'baseUrl');
@@ -201,11 +201,11 @@ export async function readAgentModelCatalog():Promise<AgentModelCatalogEntry[]>{
   loadStaticModelCatalog(),
   Promise.all(agentDescriptors().map(async agent=>{
    const management=getAgent(agent.id).management;
-   const [state,modelConfigs]=await Promise.all([
-    management.inspect(false),
+   const [providers,modelConfigs]=await Promise.all([
+    management.catalogProviders?.()??management.inspect(false).then(state=>state.providers),
     management.readModelConfigs?.().catch(()=>[])??Promise.resolve([]),
    ]);
-   return {agent:agent.id,providers:state.providers,modelConfigs};
+   return {agent:agent.id,providers,modelConfigs};
   })),
  ]);
  const dynamicEntries=buildAgentModelCatalog(dynamicSources);

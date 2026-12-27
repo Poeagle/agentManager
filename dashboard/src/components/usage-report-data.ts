@@ -1,7 +1,7 @@
 import type {UsageResponse} from './ProviderUsageReport';
 import {fetchJSON} from '../lib/api';
 import type {TablePageSize} from './table/TablePagination';
-import type {Metrics,UsageGroup} from './codex-usage-groups';
+import type {Metrics,UsageGroup,UsageRow} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 
@@ -40,10 +40,10 @@ export async function readProviderReport<T extends {usage: Partial<ProviderPage>
 
 export const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
 
-export async function readAccountPages(url:string,signal:AbortSignal){
+export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal){
  for(let attempt=0;;attempt++){
   try{
-   const result=await fetchJSON<UsageResponse>(url,{signal});
+   const result=await fetchJSON<UsageResponse<T>>(url,{signal});
    const {version,total_rows}=result.usage;
    let offset=result.usage.next_offset;
    if(offset==null){
@@ -54,13 +54,25 @@ export async function readAccountPages(url:string,signal:AbortSignal){
    const rows=result.usage.rows.slice();
    while(offset!=null){
     if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
-    const next:string=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(offset),limit:'100'});
-    const {usage}=await fetchJSON<UsageResponse>(next,{signal});
-    if(usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)throw Error('用量报表已更新，请重试');
-    partial ||= usage.partial;
-    error ??= usage.error;
-    rows.push(...usage.rows);
-    offset=usage.next_offset;
+    const start:number=offset;
+    const count=total_rows!=null&&total_rows<=250000?Math.min(4,Math.ceil((total_rows-start)/100)):1;
+    if(count<1)throw Error('用量报表分页异常，请重试');
+    const batch=new AbortController();
+    const bounded=AbortSignal.any([signal,batch.signal]);
+    try{
+     const pages=await Promise.all(Array.from({length:count},(_,i)=>{
+      const next=url+(url.includes('?')?'&':'?')+new URLSearchParams({version,offset:String(start+i*100),limit:'100'});
+      return fetchJSON<UsageResponse<T>>(next,{signal:bounded});
+     }));
+     for(const [index,{usage}] of pages.entries()){
+      if(offset!==start+index*100||offset!==rows.length||usage.version!==version||usage.total_rows!==total_rows||!usage.rows.length)
+       throw Error('用量报表已更新，请重试');
+      partial ||= usage.partial;
+      error ??= usage.error;
+      rows.push(...usage.rows);
+      offset=usage.next_offset;
+     }
+    }finally{batch.abort();}
    }
    if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
    return {...result,usage:{...result.usage,partial,error,rows,next_offset:null}};

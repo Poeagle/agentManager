@@ -49,13 +49,23 @@ async function collectProcesses() {
  }
  return {rows,partial,cpu_method,sampled_at:new Date().toISOString()};
 }
-let processInFlight:ReturnType<typeof collectProcesses>|null=null;
-export async function readProcessBreakdown(kind:'cpu'|'memory') {
- const promise=processInFlight??(processInFlight=collectProcesses().finally(()=>{processInFlight=null;}));
- const result=await promise;
- const rows=[...result.rows].sort((a,b)=>kind==='cpu'?(b.cpu_percent??-1)-(a.cpu_percent??-1):b.memory_bytes-a.memory_bytes).slice(0,MAX_ROWS);
- return {...result,rows};
+export function processReader(collect=collectProcesses){
+ let pending:ReturnType<typeof collect>|undefined;
+ let sample:{until:number;data:Awaited<ReturnType<typeof collect>>}|undefined;
+ return async(kind:'cpu'|'memory',force=false)=>{
+  if(!pending&&(force||!sample||sample.until<=Date.now())){
+   sample=undefined;
+   pending=collect().then(data=>{
+    sample={until:Date.now()+5000,data};
+    return data;
+   }).finally(()=>{pending=undefined;});
+  }
+  const result=pending?await pending:sample!.data;
+  const rows=[...result.rows].sort((a,b)=>kind==='cpu'?(b.cpu_percent??-1)-(a.cpu_percent??-1):b.memory_bytes-a.memory_bytes).slice(0,MAX_ROWS);
+  return {...result,rows};
+ };
 }
+export const readProcessBreakdown=processReader();
 export function parseDirectoryUsage(text:string,mount:string):DirectoryRow[] {
  return text.split('\n').flatMap(line=>{const match=/^\s*(\d+)\s+(.+)$/.exec(line);if(!match||match[2]===mount)return [];
   const kb=Number(match[1]);return Number.isSafeInteger(kb)&&kb>=0?[{path:clean(match[2]),bytes:kb*1024}]:[];

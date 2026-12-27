@@ -528,10 +528,17 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
   const periods=url.searchParams.get('view')==='periods';
   const detail={...metrics,date:'2026-12-10',cwd:'/project',models:[{...metrics,model:'test'}]};
   const offset=Number(url.searchParams.get('offset')??0);
+  if(url.searchParams.get('view')==='rankings')return route.fulfill({json:{usage:{view:'rankings',rows:[
+   {kind:'model',key:'test',label:'test',tokens:145000,amount:145,quota:14.5},
+   {kind:'project',key:'project',label:'project',path:'/project',tokens:145000,amount:145,quota:14.5},
+  ]}}});
   const count=offset?100:5000;
   const total=7439;
   return route.fulfill({json:{usage:{initialized:true,timezone:'UTC',quota_basis:'interval',partial:false,
-   ...hourly&&periods?{view:'periods',rows,total_rows:rows.length}:hourly?{
+   ...hourly&&periods?{view:'periods',rows,total_rows:rows.length,rankings:[
+    {kind:'model',key:'full',label:'全时段模型',tokens:2130000,amount:2130,quota:213},
+    {kind:'project',key:'project',label:'全时段项目',tokens:2130000,amount:2130,quota:213},
+   ]}:hourly?{
     rows:Array.from({length:Math.min(count,total-offset)},(_,j)=>({...detail,hour:rows[(j+offset)%rows.length].hour})),
     version:'a'.repeat(24),total_rows:total,next_offset:offset+count<total?offset+count:null
    }:{rows:[detail]}}}});
@@ -544,10 +551,15 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  await page.getByRole('button',{name:'按小时'}).click();
  await expect(page.locator('.ci-average')).toContainText('2130 小时');
  console.log('Hourly chart ms',Date.now()-start,'requests',hourlyRequests.length);
- expect(hourlyRequests).toEqual(['?granularity=hour&view=periods']);
+ await expect(page.getByRole('region',{name:'模型占比'})).toContainText('全时段模型');
+ await expect(page.getByRole('region',{name:'项目占比'})).toContainText('全时段项目');
+ expect(hourlyRequests).toEqual(['?granularity=hour&view=periods&include_rankings=true']);
  await page.getByRole('button',{name:/Token 总量/}).click();
  await expect(slider).toHaveAttribute('aria-valuetext',/1K/);
  await page.getByRole('button',{name:'近 7 天'}).click();
  await expect(page.locator('.ci-average')).toContainText('145 小时');
- expect(hourlyRequests).toHaveLength(1);
+ await expect(page.getByRole('button',{name:'查看项目和模型占比'})).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'模型占比'})).toContainText('100.0%');
+ expect(hourlyRequests).toHaveLength(2);
+ expect(hourlyRequests[1]).toContain('view=rankings');
 });

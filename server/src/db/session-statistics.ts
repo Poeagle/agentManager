@@ -118,6 +118,10 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
         SELECT source,OLD.project_id,environment,'retained',datetime('now') FROM session_statistics_sources WHERE source=OLD.source
         ON CONFLICT(source) DO UPDATE SET project_id=NULL WHERE project_id IS NOT OLD.project_id;
     END;
+    CREATE TABLE IF NOT EXISTS statistics_report_versions(
+      source TEXT PRIMARY KEY REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
+      revision BLOB NOT NULL
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS provider_usage_hours(
       source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
       hour TEXT NOT NULL,revision TEXT NOT NULL,timezone TEXT,metrics TEXT,PRIMARY KEY(source,hour)
@@ -132,6 +136,14 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
   installDailyStatistics(db);
   for(const action of ['INSERT','UPDATE','DELETE']) {
     const sides=action==='INSERT'?['NEW']:action==='DELETE'?['OLD']:['OLD','NEW'];
+    // Include undated receipts and both sides of source moves. A nonce also
+    // distinguishes deletion followed by recreation of the same source.
+    db.exec(`CREATE TRIGGER IF NOT EXISTS report_revision_${action} AFTER ${action} ON statistics_receipts BEGIN
+      INSERT INTO statistics_report_versions(source,revision)
+        SELECT source,randomblob(12) FROM session_statistics_sources
+        WHERE source IN (${sides.map(side=>side+'.source').join(',')})
+        ON CONFLICT(source) DO UPDATE SET revision=excluded.revision;
+    END;`);
     db.exec(`CREATE TRIGGER IF NOT EXISTS provider_hour_${action} AFTER ${action} ON statistics_receipts BEGIN
       ${sides.map(side=>`INSERT INTO provider_usage_hours(source,hour,revision)
         SELECT source,${side}.provider_hour,hex(randomblob(12)) FROM session_statistics_sources

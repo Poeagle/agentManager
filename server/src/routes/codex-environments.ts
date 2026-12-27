@@ -1,12 +1,12 @@
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
-import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
+import {readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
-import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
+import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentTabs,environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
@@ -61,14 +61,24 @@ const providerQuery=z.strictObject({
 }).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
- view: z.literal('periods').optional(),
+ view: z.enum(['periods','rankings']).optional(),
+ include_rankings:z.enum(['true','false']).transform(v=>v==='true').optional(),
+ start_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
+ end_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
  granularity: z.enum(['day', 'hour']).optional(),
  from: usageDate,
  to: usageDate,
  limit: usagePageNumber.pipe(z.number().min(1).max(usageReportPageSize)).optional(),
  offset: z.string().regex(/^\d{1,6}$/).transform(Number).optional(),
  version: z.string().regex(/^[a-f0-9]{24}$/).optional(),
-}).refine(q => !q.from || !q.to || q.from <= q.to);
+}).refine(q => !q.from || !q.to || q.from <= q.to)
+  .refine(q=>!q.include_rankings||q.view==='periods')
+  .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
+
+function accountReport(target:ReturnType<typeof usageReportTarget>,query:z.infer<typeof accountInsightsQuery>){
+ const {granularity='day',view,...options}=query;
+ return view==='rankings'?readUsageRankings(target,granularity,options):readUsageReport(target,granularity,{...options,view});
+}
 
 const resetCreditRequest=z.strictObject({
  expected_email:z.string().trim().min(1).max(320),
@@ -148,8 +158,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const query = accountInsightsQuery.safeParse(req.query);
   if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
   reply.header('Cache-Control','private, no-store');
-  const { granularity = 'day', ...options } = query.data;
-  const usage = readUsageReport(usageReportTarget([account.id], false), granularity, options);
+  const usage = await accountReport(usageReportTarget([account.id], false),query.data);
   return { sources: [accountUsageSources(account.id)], usage, rebuild: rebuilds.get(account.id)?.status };
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
@@ -244,8 +253,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
   const query=accountInsightsQuery.safeParse(req.query);
   if(!query.success)return reply.code(400).send({error:'无效的用量日期、粒度或分页参数'});
-  const {granularity='day',...options}=query.data;
-  const usage = readUsageReport(usageReportTarget(members.map(e=>e.id), true),granularity,options);
+  const usage = await accountReport(usageReportTarget(members.map(e=>e.id), true),query.data);
   reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
@@ -278,9 +286,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  });
  app.put<{Params:{id:string};Body:{file?:string;content?:unknown;revision?:unknown}}>('/codex/environments/:id/config-files',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings','write'))return;
-  reply.header('Cache-Control','private, no-store');try{return await accountConfigFiles(req.params.id,'write',req.body?.file,req.body?.content,req.body?.revision);}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'保存文件失败'});}
+  reply.header('Cache-Control','private, no-store');try{
+   const result=await accountConfigFiles(req.params.id,'write',req.body?.file,req.body?.content,req.body?.revision);
+   invalidateAccountProbes();
+   return result;
+  }catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'保存文件失败'});}
  });
- app.get<{Params:{id:string}}>('/codex/environments/:id/details',async(req,reply)=>{
+ app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/codex/environments/:id/details',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings',req.params.id==='native'?'read':'write'))return;
   try {
    if (selectsOnly(req,'details.id')) {
@@ -289,7 +301,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
        return reply.header('Cache-Control','private, no-store').send({details:{id:account.id}});
      }
    }
-   const details=await readCodexAccountDetails(req.params.id);
+   const details=await readCodexAccountDetails(req.params.id,req.query.refresh==='true');
    if(req.params.id==='native'&&!canControlEnvironment('native',req.user!.id))details.authentication={...details.authentication,email:null,plan:null};
    reply.header('Cache-Control','private, no-store');return {details};
   }catch(error){return reply.code(errorStatus(error)).send({error:error instanceof Error?error.message:'无法读取该用户的 Codex 详情',stage:(error as {stage?:string}).stage||'account_details'});}

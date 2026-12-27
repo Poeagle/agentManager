@@ -154,6 +154,7 @@ it('keeps Git reads current across edits and branch switches without spawning Gi
   }
   try {
     expect(await read('status')).toMatchObject({branch:'first',ahead:0,behind:0});
+    if(process.platform==='linux')expect(readFileSync(pidLog,'utf8').trim().split('\n').length).toBeLessThanOrEqual(3);
     expect((await read('log')).commits[0].message).toBe('initial');
     const reads=()=>readFileSync(pidLog,'utf8').trim().split('\n').length;
     const beforeShow=process.platform==='linux'?reads():0;
@@ -163,6 +164,10 @@ it('keeps Git reads current across edits and branch switches without spawning Gi
       vi.unstubAllEnvs();
       expect(reads()-beforeShow).toBeLessThanOrEqual(3);
     }
+    run('branch','tracking');
+    run('branch','--set-upstream-to=tracking');
+    run('-c','user.name=Test','-c','user.email=test@example.test','commit','--allow-empty','-qm','ahead');
+    expect(await read('status')).toMatchObject({branch:'first',ahead:1,behind:0});
     run('switch','-qc','second');
     writeFileSync(join(projectPath,'plain.txt'),'changed\n');
     expect((await read('branches')).current).toBe('second');

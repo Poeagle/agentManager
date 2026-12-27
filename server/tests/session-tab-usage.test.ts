@@ -407,7 +407,7 @@ it('decodes an unaggregated receipt once and never decodes a filtered-out reques
   } finally {registerStatisticsCodec(db);}
 });
 
-it('invalidates repeated heavy reports on every writer commit and isolates query dimensions',async()=>{
+it('invalidates repeated heavy reports on historical corrections and isolates query dimensions',async()=>{
   const work=tab('long','legacy');
   const source=receipt('legacy',0,0);
   const db=getDb();
@@ -433,3 +433,26 @@ it('invalidates repeated heavy reports on every writer commit and isolates query
     expect((await read())?.rows.map(r=>r.usage?.requests)).toEqual([1000,999]);
   }finally{await stop();}
 },15000);
+
+it('tracks only bound receipt changes, including undated corrections and source moves',async()=>{
+  const {tabReportRevision}=await import('../src/services/session-statistics.js');
+  const work=tab('versions','one');
+  const db=getDb(),source=receipt('one',0,0),other=receipt('two',0,0);
+  const stamp=()=>tabReportRevision(sessionAgentContext(work));
+  const before=stamp();
+  const add=db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,1,?)");
+  const fact=JSON.stringify({id:'x',at:null,dimensions:{model:'test'},tokens:{total_tokens:30}});
+  add.run(other,'x',fact);
+  expect(stamp()).toBe(before);
+  db.prepare("UPDATE statistics_receipts SET source=? WHERE source=? AND request_id='x'").run(source,other);
+  const moved=stamp();
+  expect(moved).not.toBe(before);
+  db.prepare("UPDATE statistics_receipts SET tool_calls=2 WHERE source=? AND request_id='x'").run(source);
+  const corrected=stamp();
+  expect(corrected).not.toBe(moved);
+  db.prepare("UPDATE statistics_receipts SET source=? WHERE source=? AND request_id='x'").run(other,source);
+  expect(stamp()).not.toBe(corrected);
+  const unbound=stamp();
+  db.prepare('INSERT INTO session_tab_usage_sources VALUES(?,?,NULL,?,?)').run(work.id,other,work.project_id,work.created_by_user_id);
+  expect(stamp()).not.toBe(unbound);
+});

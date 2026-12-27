@@ -12,7 +12,8 @@ import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConne
 import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
 import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
-import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
+import {useCodexAccountQuota} from './codex-account-status';
+import {CodexAccountModelExpansion,CodexAccountProvider} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
 import {BalanceSummary} from './CodexEngineBalance';
 import {CodexAccountProviderEditor} from './CodexAccountProviderEditor';

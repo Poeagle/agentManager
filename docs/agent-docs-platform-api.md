@@ -12,6 +12,10 @@
 
 `codex_account.insights` 与 `codex_account.group_insights` 支持 `view=periods`，按 `granularity=day` 或 `hour` 返回快照内的日期或小时汇总。读取最近几小时可指定 `limit=5`，用 `select` 选取 `usage.rows.hour`、`usage.rows.tokens.total_tokens`、`usage.rows.actual_quota`、`usage.partial` 及 `usage.version`。未知额度保留 null。version 为 null 时还没有快照，不能据此判断为零用量。查看项目时去掉 view，按 from 和 to 限定日期。版本仅对同一视图和范围有效，409 时从该视图的第一页重读。
 
+需要同时查看趋势和占比时，给 `view=periods` 加上 `include_rankings=true`。无日期筛选的首页可附带 `usage.rankings`。若缺少该字段，再请求占比视图。管理员可以给同一账号或余额分组传 `view=rankings`。它从同一份快照按项目和模型分别汇总，`usage.rows` 的每行含 `kind`、`key`、`label`、可选 `path`、`tokens`、`amount`（美元）、`api_amount` 和 `quota`。两种分组分别统计，不能累加。允许按日期筛选，或用成对的 `start_ms` 和 `end_ms` 选择时段起点，包含两端。日标签按 UTC 零点换算。默认每页至多 5000 项，显式 limit 在 1–100 之间。用同一视图和筛选参数携带 version 和 offset 续页。改变快照或范围返回 409，项目与模型条目合计超过 25 万返回 413，并发范围查询繁忙返回 503。
+
+`codex_account.read` 每次获取登录身份与运行配置，安装探测及文件配置后备值最多复用 10 秒。显式 `refresh=true` 重新探测并刷新模型，单选 `details.id` 仍跳过探测。`monitor.breakdown` 的 CPU 与内存排序复用 5 秒内的采样，`refresh=true` 请求新采样。
+
 今日用量在授权后按用户、角色、统计日、时区、分组及引擎可见性复用结果。缓存只在同一数据库连接生效，最多 32 项，单项上限 512 KiB。数据库变更或超过 30 秒均重新计算，事务内跳过缓存。
 
 `projects.running` 通过 `GET /api/agent-docs/tabs?view=running` 扫描有权读取的项目 agent。定时任务无名称筛选时共用按页取 ID 的摘要查询，通用列表最多 100 条，专用工具列表最多 50 条。
