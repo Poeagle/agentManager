@@ -485,7 +485,10 @@ test('publishes generated Codex images during an active stream and after reload'
     savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:index===0?portrait:index===1?landscape:distinctImage(index+2),
    },
   })).join(''));
-  const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath})`;
+  const copyPath=join(path,'download.png');
+  writeFileSync(copyPath,original);
+  writeFileSync(join(path,'different.png'),Buffer.from(distinctImage(99),'base64'));
+  const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath}) · [下载高清原图](${copyPath}) · [另一张](./different.png)`;
   emit('item/completed',{threadId,turnId:imageTurn,item:{type:'agentMessage',id:'image-answer',phase:'final',text:imageAnswer}});
   emit('turn/completed',{threadId,turn:{id:imageTurn,status:'completed'}});
   appendFileSync(log,record({type:'message',role:'assistant',id:'image-answer',phase:'final_answer',content:[{type:'output_text',text:imageAnswer}]},'response_item')+
@@ -507,6 +510,13 @@ test('publishes generated Codex images during an active stream and after reload'
     expect(rows).toEqual([4,4,4,4]);
     await expect(chat.getByRole('img',{name:'重复预览'})).toHaveCount(0);
     await expect(chat.getByRole('link',{name:'打开原图'})).toHaveAttribute('href',/generated-image-[a-f0-9]+\.png$/);
+    await expect(chat.getByRole('img',{name:'different.png'})).toBeVisible();
+    await expect(chat.getByRole('link',{name:'下载高清原图'})).toHaveAttribute('href',copyPath);
+    await expect(chat.locator('.conversation-inline-image img')).toHaveCount(17);
+    await page.setViewportSize({width:390,height:844});
+    await expect(chat.getByRole('link',{name:'下载高清原图'})).toBeVisible();
+    await expect(chat.locator('.conversation-inline-image img')).toHaveCount(17);
+    await page.setViewportSize({width:1280,height:690});
   }
   await galleryPreview(page,chat);
  } finally {

@@ -642,6 +642,7 @@ export const ConversationBubble = memo(function ConversationBubble({
                     projectId={projectId}
                     onOpenFile={onOpenFile}
                     onNavigate={onNavigate}
+                    turnId={compact ? undefined : message.turn_id}
                     generatedImages={generatedImages}
                   />
                 ),
@@ -655,6 +656,7 @@ export const ConversationBubble = memo(function ConversationBubble({
                 projectId={projectId}
                 onOpenFile={onOpenFile}
                 onNavigate={onNavigate}
+                turnId={compact ? undefined : message.turn_id}
                 generatedImages={generatedImages}
               />
             ) : null}

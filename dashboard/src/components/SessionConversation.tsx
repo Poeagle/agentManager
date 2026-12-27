@@ -100,7 +100,8 @@ import {ConversationAttachmentPicker,ConversationMessageAttachments} from "./Con
 import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
-import { ConversationArtifactDirectory, MarkdownImage } from "./ConversationMarkdown";
+import { ConversationImageCopies } from "../lib/conversation-image-copies";
+import { ConversationArtifactDirectory, ConversationImageScope, MarkdownImage } from "./ConversationMarkdown";
 import { ActiveSessionAccountStatus } from "./SessionAccountStatus";
 import { DailyUserUsageLabel } from './DailyUserUsageLabel';
 import { ConversationReadingWorkspace } from "./ConversationReadingTools";
@@ -2616,6 +2617,7 @@ export function SessionConversation({
     !latestUser.batch && !latestUser.question_replies && !latestUser.text.startsWith('/') &&
     (!latestUser.turn_id || !latestAssistant.turn_id || latestUser.turn_id === latestAssistant.turn_id) &&
     !messages.slice(lastUserIndex + 1).some(item=>item.phase==='final') ? latestUser : null;
+  const imageCopies = useMemo(() => new ConversationImageCopies(), [historyKey]);
   const bubble = (
     message: ConversationMessage,
     compact = false,
@@ -2626,7 +2628,7 @@ export function SessionConversation({
     message.generated_image ? (
       <article key={stableKey} className="session-chat-message assistant" data-chat-message-id={message.id}>
         <div className="markdown-preview conversation-markdown">
-          <MarkdownImage src={message.generated_image.path} alt={message.generated_image.name}
+          <MarkdownImage turnId={message.turn_id} src={message.generated_image.path} alt={message.generated_image.name}
             projectId={session.project_id} projectScoped />
         </div>
       </article>
@@ -3009,6 +3011,7 @@ export function SessionConversation({
   );
   const bindingPending = !!holding && (!page?.native_id || page.native_id !== nativeId);
   return (
+    <ConversationImageScope.Provider value={imageCopies}>
     <ConversationArtifactDirectory.Provider value={artifactDirectory}>
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
       {selectedTool && <ToolCallDialog key={selectedTool.id} preview={selectedTool.command_preview}
@@ -3545,5 +3548,6 @@ export function SessionConversation({
       {sendGuard.dialog}
     </ConversationImagePreviewRoot>
     </ConversationArtifactDirectory.Provider>
+    </ConversationImageScope.Provider>
   );
 }
