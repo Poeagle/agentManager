@@ -719,6 +719,22 @@
   margin-inline: 12px;
   padding-block: 8px;
 }
+.workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) > button {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  font-size: 14px;
+}
+.workspace-root[data-handset='true'] :is(.session-chat-knowledge-changes, .session-chat-feedback-cards) .conversation-card-title {
+  flex: 1;
+}
 /* WebKit's pretty wrapping shortens every line of short Chinese replies. */
 .workspace-root[data-handset='true'] .session-chat .conversation-markdown p {
   text-wrap: wrap;

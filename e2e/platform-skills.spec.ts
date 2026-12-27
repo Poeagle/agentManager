@@ -1,3 +1,4 @@
+import { BRIEF_START, BRIEF_ENDINGS } from '../server/src/shared/conversation-brief';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -505,7 +506,15 @@ for (const client of ['claude', 'codex'] as const) {
   test(`${client} agent keeps MCP knowledge notices inline through refresh and opens full files`, ({ page }) => verifyKnowledgeCard(page, client));
 }
 
-async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
+test.describe('phone conversation cards', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 }, colorScheme: 'light' });
+  for (const client of ['claude', 'codex'] as const) {
+    test(`${client} phone shows knowledge and feedback through refresh without compression cards`, ({ page }) =>
+      verifyKnowledgeCard(page, client, true));
+  }
+});
+
+async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone = false) {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -545,7 +554,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     HOME: join(root, 'home'), PATH: process.env.PATH }, encoding: 'utf8' }).trim().split('\n').at(-1);
   const fixtureCredential = credentialFor(tabId);
 
-  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
   await page.request.put('/api/user-state/app', { data: { value: {
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
   } } });
@@ -576,6 +585,70 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith(changePath + '/')) detailRequests++;
   });
+  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0,
+    keywords: string[] = [], credential = fixtureCredential, scope: 'project' | 'platform' | 'private-platform' = 'project') => {
+    const response = await page.request.post('/api/agent-docs/mcp', {
+      headers: { authorization: `Bearer ${credential}`, accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: kind, arguments: {
+        action: base_revision > 0 ? 'update' : kind === 'skill' ? 'create' : 'add',
+        scope, request_id: randomUUID(), item_id, title, content, base_revision,
+        description: 'Browser fixture', reason: '已验证设置。', keywords,
+      } },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+    expect((await response.json()).result).toMatchObject({ structuredContent: { item: { id: item_id, revision: base_revision + 1 } } });
+  };
+  if (phone) {
+    const context = {version:1, turns:[{input:'上轮简要压缩内容'}], truncated:false, older_omitted:false, omitted_turns:0};
+    const summary = { ...reply, id: 'compact', text: '上下文压缩内容', presentation: 'compaction_summary' };
+    conversationMessages = [summary, { ...input, text: BRIEF_START + JSON.stringify(context) + BRIEF_ENDINGS[0] + input.text },
+      { ...reply, text: '已保存手机项目列表约定和验收步骤。' }];
+    await page.route(url => url.pathname === `/api/sessions/${tabId}/feedback`, route =>
+      route.fulfill({ json: new URL(route.request().url()).searchParams.has('record_id')
+        ? { content: '## 实际影响\n\n保留空项目，方便继续新建 agent。' }
+        : { records: [{ id: 'sample', title: '删除最后一个 agent 后保留项目', created_at: inputTime, revision: 'one' }] } }));
+    const open = async () => {
+      await page.getByRole('button', { name: project.name, exact: true }).tap();
+      await page.getByRole('list', { name: project.name + '的 agent' }).getByRole('button', { name: project.name + ' · 知识卡片', exact: true }).tap();
+      await expect(page.getByText(input.text, { exact: true })).toBeVisible();
+    };
+    await page.goto('/');
+    await open();
+    await write('memory', 'phone-directory', '手机项目列表显示约定', '空项目显示数量 0。');
+    await write('skill', 'phone-check', '手机项目列表验收', '检查项目行对齐和左滑删除。');
+    const feed = page.locator('.session-chat-scroll:visible');
+    const entries = [
+      ['已创建记忆 手机项目列表显示约定', '空项目显示数量 0。'],
+      ['已创建 Skill 手机项目列表验收', '检查项目行对齐和左滑删除。'],
+      ['反馈 删除最后一个 agent 后保留项目', '保留空项目，方便继续新建 agent。'],
+    ];
+    for (const width of [320, 390]) {
+      if (width === 390) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.reload();
+        await open();
+      }
+      for (const [name] of entries) {
+        const button = feed.getByRole('button', { name, exact: true });
+        await expect(button).toBeInViewport({ ratio: 1, timeout: 6000 });
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(feed.getByText(/上轮简要压缩内容|上下文压缩内容/)).toHaveCount(0);
+      await expect(feed.locator('.session-chat-boundary:visible, .conversation-brief-context:visible')).toHaveCount(0);
+      expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath('phone-cards-' + width + '.png') });
+    }
+    expect(detailRequests).toBe(0);
+    for (const [name, body] of entries) {
+      await feed.getByRole('button', { name, exact: true }).tap();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByText(body, { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: /^关闭/ }).tap();
+      await expect(dialog).toBeHidden();
+    }
+    return;
+  }
   const queried = page.waitForResponse(response => new URL(response.url()).pathname === changePath);
   await page.goto('/');
   expect(await (await queried).json()).toEqual({ changes: [] });
@@ -616,20 +689,6 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     });
   }
 
-  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0,
-    keywords: string[] = [], credential = fixtureCredential, scope: 'project' | 'platform' | 'private-platform' = 'project') => {
-    const response = await page.request.post('/api/agent-docs/mcp', {
-      headers: { authorization: `Bearer ${credential}`, accept: 'application/json, text/event-stream' },
-      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: kind, arguments: {
-        action: base_revision > 0 ? 'update' : kind === 'skill' ? 'create' : 'add',
-        scope, request_id: randomUUID(), item_id, title, content, base_revision,
-        description: 'Browser fixture', reason: '已验证设置。', keywords,
-      } },
-      },
-    });
-    expect(response.ok()).toBeTruthy();
-    expect((await response.json()).result).toMatchObject({ structuredContent: { item: { id: item_id, revision: base_revision + 1 } } });
-  };
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。');
   const revision = await (await page.request.get(`${changePath}/project/skill/focus-workflow/1`)).json();
   const references = join(dirname(revision.body_path), 'references');
