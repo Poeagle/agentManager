@@ -876,6 +876,9 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   mkdirSync(path,{recursive:true});
   const {project}=await (await page.request.post('/api/projects',{data:{name:'Dream project',path}})).json();
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+  const empty=join(process.cwd(),'.test-data','e2e','Dream empty');
+  mkdirSync(empty,{recursive:true});
+  await page.request.post('/api/projects',{data:{name:'Dream empty',path:empty}});
   for (const id of ['a','b','manual']) {
     const saved=await page.request.post('/api/knowledge/revisions?scope=project&project_id='+project.id,{data:{
       request_id:'dream-'+id,item_id:id,kind:'memory',base_revision:0,operation:'write',reason:'测试',
@@ -890,7 +893,13 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
     await page.getByTitle('Skills',{exact:true}).click();
     await page.getByRole('button',{name:'共享知识',exact:true}).click();
     await panel.getByRole('button',{name:'梦境',exact:true}).click();
-    await panel.getByLabel('梦境项目').selectOption(project.id);
+    await expect(panel.getByLabel('梦境项目')).toHaveCount(0);
+    const table=panel.getByRole('table',{name:'项目梦境'});
+    await expect(table.getByRole('row').filter({hasText:'Dream empty'})).toContainText('暂无可整理记忆');
+    const row=table.getByRole('row').filter({hasText:'Dream project'});
+    await expect(row).toContainText('待首次检查');
+    await panel.screenshot({path:testInfo.outputPath('dream-table.png')});
+    await row.getByRole('button',{name:'Dream project'}).click();
   };
   await open();
   const clock = panel.getByLabel('每日整理时间');
@@ -904,18 +913,24 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await expect(panel.getByText(/暂无整理记录/)).toBeVisible();
   await expectFullWidth(clock);
   await expect(clock).toHaveValue('03:00');
+  await expect(panel.getByLabel('AI 按主题整理')).toBeChecked();
+  await panel.getByLabel('AI 按主题整理').uncheck();
   await clock.fill('04:37');
   await panel.getByRole('button',{name:'保存设置'}).click();
   await expect(panel.getByText('设置已保存')).toBeVisible();
   await open();
   await expect(clock).toHaveValue('04:37');
   await panel.getByLabel('知识可见性').selectOption('private');
+  await panel.getByRole('button',{name:'Dream project'}).click();
+  await expect(panel.getByText(/新增记忆后/)).toBeVisible();
   await expect(clock).toHaveValue('03:00');
   await panel.getByLabel('知识可见性').selectOption('shared');
+  await panel.getByRole('button',{name:'Dream project'}).click();
   await expect(clock).toHaveValue('04:37');
+  await expect(panel.getByLabel('AI 按主题整理')).not.toBeChecked();
   await panel.getByRole('button',{name:'立即整理'}).click();
   await expect(panel.getByText('已应用',{exact:true})).toBeVisible();
-  await expect(panel.getByText(/记忆 3 → 2 · Skill 0 · 应用 1 · 保留原文 1/)).toBeVisible();
+  await expect(panel.getByText(/全量检查 3 条.*记忆 3 → 2.*合并 1 组/)).toBeVisible();
   await expect(panel.getByText(/待处理|待确认|待复验|升级 Skill|逐项确认|应用建议/)).toHaveCount(0);
   await panel.getByText('已应用',{exact:true}).click();
   await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
@@ -929,6 +944,10 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   }
   await panel.getByRole('button',{name:'撤销本次整理'}).click();
   await expect(panel.getByText('已撤销',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'返回总表'}).click();
+  const table=panel.getByRole('table',{name:'项目梦境'});
+  await expect(table.getByRole('row').filter({hasText:'Dream project'})).toContainText('已撤销');
+  expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await panel.getByRole('button',{name:'记忆',exact:true}).click();
   await expect(panel.getByText('代码检查',{exact:true})).toHaveCount(2);
 });

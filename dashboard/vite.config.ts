@@ -59,7 +59,10 @@ export default defineConfig(({ command, mode }) => {
     build: {
       ...(renderer && {outDir: 'dist/diagram-renderer'}),
       rollupOptions: {
-        ...(renderer && {input: resolve(__dirname, 'diagram.html')}),
+        input: renderer ? resolve(__dirname, 'diagram.html') : {
+          index: resolve(__dirname, 'index.html'),
+          iphone: resolve(__dirname, 'iphone.html'),
+        },
         output: {
           manualChunks(id) {
             if (!id.includes('/node_modules/')) return undefined;

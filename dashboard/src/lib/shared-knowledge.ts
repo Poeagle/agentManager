@@ -1,4 +1,4 @@
-import type { DreamState, DreamCommand } from '../../../server/src/shared/knowledge-dreams';
+import type { DreamState, DreamCommand, DreamSummary } from '../../../server/src/shared/knowledge-dreams';
 import type { Preference, PreferenceSignal } from '../../../server/src/shared/preference';
 import { fetchJSON } from './api';
 
@@ -72,6 +72,8 @@ function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
 }
 
 export const knowledgeApi = {
+  dreamSummary: (scope:KnowledgeScope, projectId:string, signal:AbortSignal) =>
+    fetchJSON<DreamSummary>(endpoint(scope,projectId,'/dreams',{view:'summary'}),{signal}),
   dreams: (scope:KnowledgeScope, projectId:string, signal:AbortSignal) =>
     fetchJSON<DreamState>(endpoint(scope,projectId,'/dreams'),{signal}),
   changeDream: (scope:KnowledgeScope, projectId:string, version:number, command:DreamCommand) =>

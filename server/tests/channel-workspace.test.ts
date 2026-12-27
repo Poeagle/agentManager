@@ -733,6 +733,7 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('你的角色是平台级 superAgent');
     expect(instructions).toContain('<agents_channel_role>');
     expect(instructions).toContain('<agents_tab_identity>');
+    expect(instructions).toMatch(/对话正文.*Markdown.*架构图.*`mermaid` 代码块/);
     expect(instructions).toContain('<agents_platform_skills>');
     expect(instructions).not.toContain('<octoally_');
     expect(instructions).toContain('相应项目 agent')
@@ -1806,6 +1807,10 @@ describe('persistent channel workspace', () => {
     queued=false;
     wakeChannelSession(session.id); await tick();
     expect(submit).toHaveBeenCalledOnce();
+    const readOnlyPrompt = agentDocsLaunch(manager.getSession(session.id)!)!.instructions;
+    expect(readOnlyPrompt).toContain('`mermaid` 代码块');
+    expect(readOnlyPrompt).not.toContain('## 重要记录');
+    expect(readOnlyPrompt).not.toContain('feedback.record');
     expect(await operations()).not.toContain('record-feedback');
     expect(await operations()).not.toContain('send-message');
     const peer = agentDocsLaunch(manager.getSession('s-channel')!)!;

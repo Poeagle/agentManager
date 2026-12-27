@@ -53,3 +53,48 @@
   box-shadow: -5px 0 12px #0001;
   pointer-events: none;
 }
+
+.phone-provider-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-inline: 12px;
+}
+.phone-provider-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  color: var(--accent-ink);
+}
+.manager-content[data-section="providers"] .agent-management-page {
+  min-height: 0;
+  padding-top: 0;
+}
+.manager-content[data-section="providers"] .agent-provider-table > table > thead > tr > th {
+  padding-inline: 3px;
+}
+.manager-content[data-section="providers"] .agent-provider-table .smart-table-heading {
+  gap: 2px;
+}
+.manager-content[data-section="providers"] .agent-provider-table .table-actions-column {
+  min-width: 0;
+}
+.manager-content[data-section="providers"] .agent-provider-actions .table-button {
+  height: 34px;
+  min-width: 44px;
+}
+.manager-content[data-section="providers"] .agent-provider-table .row-expand {
+  height: 30px;
+  width: 22px;
+}
+.manager-content[data-section="providers"] .agent-provider-table > table > tbody > tr > td:not(.detail-cell) {
+  padding: 6px 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.manager-content[data-section="providers"] .agent-provider-table small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 11px;
+}

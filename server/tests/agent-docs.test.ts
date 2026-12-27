@@ -32,6 +32,7 @@ import { userRoutes } from '../src/routes/users.js';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
+import { platformRecordGuidance, platformTurnNotices } from '../src/shared/conversation-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { saveManagedKnowledgeContext, sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
 import { claudeRuntime, ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
@@ -391,6 +392,7 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
     expect(instructions).toContain('明确任务直接做');
     expect(instructions).not.toContain('superAgent');
     expect(instructions).not.toContain('任务结束前主动反思');
+    expect(platformTurnNotices(instructions)).toContain('mermaid');
     const call = (client: McpClient, action: string, args: object) =>
       client.callTool({ name: 'feedback', arguments: { action, ...args } });
     const { evidence: _evidence, ...withoutEvidence } = scrollbarClue;
@@ -2413,7 +2415,15 @@ it.each([
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
   const identityBlock = prompt.match(/<agents_tab_identity>[\s\S]*?<\/agents_tab_identity>/)?.[0] ?? '';
-  expect(identityBlock).toContain('绝对路径链接');
+  // “梳理系统架构” and “用 Markdown 画时序图” should be readable in chat.
+  // “导出 HTML” still needs the designated directory and a working link.
+  const guidance = platformRecordGuidance(prompt);
+  expect(guidance).toMatch(/对话正文.*Markdown.*架构图.*流程图.*时序图.*`mermaid` 代码块/);
+  expect(guidance).toMatch(/未要求.*文件.*网页.*不另建.*\.md.*HTML/);
+  expect(guidance).toContain('用户指定格式时按要求交付');
+  expect(prompt.match(/`mermaid` 代码块/g)).toHaveLength(1);
+  expect(platformTurnNotices(prompt)).toContain(guidance);
+  expect(identityBlock).toMatch(/需要交付文件时.*绝对路径链接/);
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);

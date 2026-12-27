@@ -46,7 +46,9 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 管理现有记忆的周期整理时，先调用 memory，传 `{"action":"dream","scope":"project"}` 读取 version、settings、timezone、next 和 runs。项目范围使用当前项目，个人范围仅限本人。需要对应范围写权限。默认按服务器时区每天 03:00 智能整理。
 
-保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 按用户选择开启，只向辅助模型提交待分析的记忆。onChanges 允许在日程外按变化量提前检查。
+网页的项目梦境总表按范围调用浏览器专用 GET /api/knowledge/dreams，带 view=summary 只取数量和最近结果。agent 通过上面的 memory.dream 查询当前范围。inventory.memories 和 skills 是可参与整理的存量，pending 和 changedSkills 是新增或更新数。checked 表示最近检查，可能晚于最近一条 runs。新记录的 reviewed 是检查的记忆条数，incremental 标记增量检查，validated 是有跨任务验证证据的条数。旧记录缺少这些字段时不要从 count 推断。related 是当前标题相近的记忆对，可按 ID 读原文，不能仅据此合并。
+
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。使用平台辅助模型，未启用时交给执行者已授权的账号模型。AI 阅读当前范围的记忆，按主题归纳互补信息、归档过时或被替代的条目。另一次调用复核来源与结果。runs[].modelSource 为 platform 或 account，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 解释冲突或复核缺项。查看 warning 区分模型失败与没有可合并内容。onChanges 允许在日程外按变化量提前检查。
 
 立即整理用 `{"action":"run"}` 作为 dream_command。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
 

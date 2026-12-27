@@ -1561,6 +1561,21 @@ it.each(['codex','claude'] as const)('shows only the last adjacent scheduled run
   view.unmount();
 });
 
+it.each(['claude','codex'] as const)('does not offer account transfer in a shared writable %s phone chat',async cli_type=>{
+  const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const target={...session,created_by_user_id:'another',my_access_level:'write' as const,cli_type,native_session_id:'native'};
+  vi.mocked(api.agent.controls).mockResolvedValue({...controls,agent:sessionAgent(target),
+    models:[{model:'a',name:'A',description:'',efforts:[],defaultEffort:''}]});
+  vi.mocked(api.codexEnvironments.forSession).mockClear().mockRejectedValue(new ApiError('Session not found',404));
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
+  try {
+    await screen.findByRole('combobox',{name:'选择模型'});
+    expect(api.codexEnvironments.forSession).not.toHaveBeenCalled();
+    expect(screen.queryByText(/重试加载账号|重试加载服务/)).toBeNull();
+  } finally {view.unmount();client.clear();phone.mockRestore();}
+});
+
 it.each(['claude','codex'] as const)('shows the current %s phone context separately from daily totals',async cli_type=>{
   const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
   vi.spyOn(api.agent,'conversationUsageReport').mockResolvedValue({report:{rows:[],next_offset:null}} as Awaited<ReturnType<typeof api.agent.conversationUsageReport>>);

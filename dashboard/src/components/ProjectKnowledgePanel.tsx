@@ -45,7 +45,6 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const [privateOnly, setPrivateOnly] = useState(false);
   const scope: KnowledgeScope = privateOnly ? `private-${range}` : range;
   const [dreams,setDreams] = useState(false);
-  const [dreamProject,setDreamProject] = useState('');
   const [kind, setKind] = useState<KnowledgeKind>('memory');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -61,13 +60,12 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
   const keyFor = (id: string) => [...prefix, id, scope, currentUserId] as const;
   const key = keyFor(projectId);
   const locations = range === 'platform' ? [{ id: '', name: '全平台' }] : projects;
-  const queries = useQueries({ queries: locations.map(project => ({
+  const queries = useQueries({ queries: (dreams ? [] : locations).map(project => ({
     queryKey: knowledgeItemsKey(scope, project.id, kind, query, true, currentUserId),
     queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, project.id, kind, query, true, signal), retry: false,
   })) });
-  const results = locations.map((project, index) => ({ project, query: queries[index] }));
+  const results = queries.map((query,index) => ({ project: locations[index], query }));
   const writableProjects = results.filter(result => result.query.data?.can_write).map(result => result.project);
-  const selectedDream = writableProjects.find(p=>p.id===dreamProject) ?? writableProjects[0];
   const items = results.flatMap(({ project, query }): ProjectKnowledgeEntry[] => (query.data?.items ?? []).map(item => ({
     ...item, projectId: project.id, projectName: project.name, canWrite: !!query.data?.can_write,
   })));
@@ -241,14 +239,10 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
         </div>
         <select aria-label="知识作用域" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={range} onChange={event => {
           resetSelection(); model.reset(); setRange(event.target.value === 'platform' ? 'platform' : 'project');
-        }}><option value="project">{dreams ? '项目' : '所有项目'}</option><option value="platform">全平台</option></select>
+        }}><option value="project">所有项目</option><option value="platform">全平台</option></select>
         <select aria-label="知识可见性" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={privateOnly ? 'private' : 'shared'} onChange={event => {
           resetSelection(); model.reset(); setPrivateOnly(event.target.value === 'private');
         }}><option value="shared">共享</option><option value="private">个人</option></select>
-        {dreams && range === 'project' && selectedDream && <select className={buttonClass+' h-8 min-w-0 max-w-full bg-[var(--bg-primary)]'}
-          aria-label="梦境项目" value={selectedDream.id} onChange={e=>setDreamProject(e.target.value)}>
-          {writableProjects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>}
         {!dreams && <form role="search" className="flex h-8 min-w-[140px] flex-1 max-w-md items-center rounded-md border border-[var(--border)] focus-within:ring-1 focus-within:ring-[var(--accent)]"
           onSubmit={event => { event.preventDefault(); resetSelection(); setQuery(search.trim()); }}>
           <input aria-label="搜索共享知识" placeholder="搜索标题或关键词" className="w-full min-w-0 bg-transparent px-2 text-xs outline-none" maxLength={160} value={search} onChange={event => setSearch(event.target.value)} />
@@ -263,9 +257,8 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     </header>
     {notice && <p role="status" className="px-3 py-1.5 text-xs">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
-      {dreams ? (selectedDream ? <KnowledgeDreams key={JSON.stringify([scope,selectedDream.id,currentUserId])}
-        scope={scope} projectId={selectedDream.id} userId={currentUserId} /> :
-        <p className="text-xs">{queries.some(q=>q.isLoading) ? '正在读取权限…' : tableError?.message ?? '请选择有知识写权限的范围。'}</p>) : <>
+      {dreams ? <KnowledgeDreams key={JSON.stringify([scope,currentUserId])}
+        scope={scope} projects={locations} userId={currentUserId} /> : <>
       {tableError && items.length > 0 && <p role="alert" className="mb-2 text-xs">部分项目知识加载失败：{tableError.message}</p>}
       <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} resetPageKey={JSON.stringify([query,kind,privateOnly])} actions actionsWidth={156} minWidth={1040}
         className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-[22%]', '', 'w-36', 'w-40', 'w-[92px]']}

@@ -1,4 +1,4 @@
-import { changeDream, readDream } from '../services/knowledge-dreams.js';
+import { changeDream, readDream, readDreamSummary } from '../services/knowledge-dreams.js';
 import { dreamCommand } from './dream-inputs.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -142,7 +142,9 @@ function registerDreams(app: FastifyInstance, actorFor: (req: FastifyRequest) =>
   const body = z.strictObject({version:z.number().int().nonnegative(), command:dreamCommand});
   const handle = (req:FastifyRequest, reply:FastifyReply) => respond(reply,async () => {
     const actor = actorFor(req);
-    const query = parse(projectQuery,req.query);
+    const query = !actor.source && req.method==='GET'
+      ? parse(projectQuery.extend({view:z.literal('summary').optional()}),req.query)
+      : parse(projectQuery,req.query);
     if (actor.source && isProjectKnowledge(query.scope)) {
       if (query.project_id && actor.projectId !== query.project_id) throw new KnowledgeError(403,'仅能整理当前项目');
       query.project_id = actor.projectId ?? undefined;
@@ -151,6 +153,7 @@ function registerDreams(app: FastifyInstance, actorFor: (req: FastifyRequest) =>
     if (!canWrite) throw new KnowledgeError(403,'缺少知识写权限');
     if (isPrivateKnowledge(query.scope) && (actor.privateKnowledgeAllowed === false ||
       (actor.source && !claimPrivateKnowledgeTab(actor.source.id,actor.userId)))) throw new KnowledgeError(403,'无法整理个人知识');
+    if ('view' in query && query.view==='summary') return readDreamSummary(scope,actor.userId);
     if (req.method !== 'POST') return readDream(scope,actor.userId);
     const {version,command} = parse(body,req.body);
     return changeDream(scope,actor.userId,version,command);

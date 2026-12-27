@@ -576,7 +576,7 @@ function memoryRecipients(scope: KnowledgeScope, itemId: string, kind:KnowledgeK
 }
 
 async function mergeInputs(scope: KnowledgeScope, data: Catalog, primary: Item | undefined, sources: MergeSource[] | undefined,
-  content: string) {
+  content: string, allowExpansion: boolean) {
   if (!primary || primary.kind !== 'memory' || primary.versions.at(-1)?.archived) {
     throw new KnowledgeError(409, '保留的记忆必须仍处于发布状态');
   }
@@ -593,7 +593,7 @@ async function mergeInputs(scope: KnowledgeScope, data: Catalog, primary: Item |
   });
   const original = await Promise.all([primary, ...items.map(({ item }) => item)].map(async item =>
     readText(await bodyPath(scope, 'memory', item.id))));
-  if (Buffer.byteLength(content.trim()) >= original.reduce((total, body) => total + Buffer.byteLength(body.trim()), 0)) {
+  if (!allowExpansion && Buffer.byteLength(content.trim()) >= original.reduce((total, body) => total + Buffer.byteLength(body.trim()), 0)) {
     throw new KnowledgeError(400, '合并后的正文须短于来源正文总量');
   }
   const recipients = memoryRecipients(scope, primary.id);
@@ -733,7 +733,7 @@ function saveEdit(data:Catalog,scope:KnowledgeScope,item:Item,revision:number,co
 type KnowledgeNoticeInput = Parameters<typeof publishKnowledgeChange>[1];
 async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (change: {body: CurrentBody}) => void,
   notices: KnowledgeNoticeInput[], input: KnowledgeChange, source: KnowledgeSource,
-  conversationStartedAt?: string, includeMaintenance = false) {
+  conversationStartedAt?: string, includeMaintenance = false, dreamMerge = false) {
   if ('userId' in scope && scope.userId !== source.user_id) throw new KnowledgeError(403, '只能修改自己的个人知识');
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
@@ -758,7 +758,7 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
   let summary: Summary;
   let preferenceFields: Pick<Revision,'preference'|'evidence_key'> = {};
   let marks: ChangeMarks | undefined;
-  const merging = input.operation === 'merge' ? await mergeInputs(scope, data, item, input.merge_sources, input.content) : undefined;
+  const merging = input.operation === 'merge' ? await mergeInputs(scope, data, item, input.merge_sources, input.content, dreamMerge) : undefined;
   if (input.operation === 'observe') {
     if (!current?.preference) throw new KnowledgeError(409, '需要已有个人偏好');
     const { title, description, keywords, startup } = current;
@@ -926,6 +926,19 @@ function dreamEntries(scope: KnowledgeScope, data: Catalog) {
   });
 }
 
+// Project lists need only metadata. Never open the bodies or send undo snapshots for a summary.
+export function dreamInventory(scope: KnowledgeScope) {
+  return withCatalog(scope, async data => {
+    const entries = dreamEntries(scope,data);
+    const log = currentDreamLog(data.dreams);
+    const memories = entries.filter(d => d.kind==='memory');
+    const changed = entries.filter(d => log?.seen[d.kind+':'+d.id] !== d.revision);
+    const pending = changed.filter(d => d.kind==='memory').length;
+    return {log, memories, inventory:{memories:memories.length, skills:entries.length-memories.length,
+      pending, changedSkills:changed.length-pending}};
+  });
+}
+
 export function dreamSnapshot(scope: KnowledgeScope) {
   return withCatalog(scope, async data => {
     const entries = dreamEntries(scope,data);
@@ -964,7 +977,7 @@ export async function commitDream(scope: KnowledgeScope, userId: string, version
         if (item?.versions.at(-1)?.revision !== input.base_revision) throw new KnowledgeError(409,'关联 Skill 已更新，请重新整理');
         return;
       }
-      await stageKnowledge(scope,data,change => bodies.push(change.body),notices,input,{user_id:userId});
+      await stageKnowledge(scope,data,change => bodies.push(change.body),notices,input,{user_id:userId},undefined,false,true);
     });
     authorize();
     if (bodies.length) stage({bodies});

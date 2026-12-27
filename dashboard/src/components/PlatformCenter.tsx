@@ -1,3 +1,5 @@
+import { AgentProviderStatuses } from './AgentProviderStatuses';
+import type { AgentDescriptor } from '../lib/agents';
 import {PhoneUsers} from './PhoneUsers';
 import {PhonePlatforms} from './PhonePlatforms';
 import {ServerLink} from './ServerLink';
@@ -31,8 +33,8 @@ const sections = [
 ] as const;
 export type PlatformSection = typeof sections[number]['id'];
 
-export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
-  phoneAppearance?: ReactNode; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
+export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
+  agents?: AgentDescriptor[]; phoneAppearance?: ReactNode; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void; onLogout: () => void;
 }) {
   const query = usePermissions();
@@ -41,7 +43,7 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
   const directory = handset && !detail;
   const phoneMenu = handset && fromPhoneHome;
   const homeDirectory = directory && phoneMenu;
-  const [selected, setSelected] = useState<PlatformSection | 'appearance'>(initialSection);
+  const [selected, setSelected] = useState<PlatformSection | 'appearance' | 'providers'>(initialSection);
   const phoneAccount=phoneMenu && detail && selected==='account';
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [passwordSaved, setPasswordSaved] = useState(false);
@@ -56,7 +58,12 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
     const feature = features[section.id];
     return hasPermission(query.data,section.permission) && (!feature || featureAllowed(query.data,feature));
   });
-  const current = phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
+  const canConfigure = allowed.some(section => section.id === 'agents');
+  const canReadAgents = hasPermission(query.data, 'agent_api');
+  const showProviders = phoneMenu && (canConfigure || canReadAgents);
+  const configReadOnly = !hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write');
+  const current = showProviders && selected === 'providers' ? {id:'providers', label:'Provider'} :
+    phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
     allowed.find((section) => section.id === selected) ?? allowed[0];
   const displayName = currentUser.display_name?.trim();
   function accountToolbar(createButton?: ReactNode, multiple=false) {
@@ -80,7 +87,8 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
     closeButtonRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
       // Nested confirmation dialogs handle their own keyboard interactions.
-      if (dialogRef.current?.querySelector('.fixed.inset-0')) return;
+      if (dialogRef.current?.querySelector('.fixed.inset-0') ||
+          (event.target instanceof Element && event.target.closest('[data-dialog-frame]'))) return;
       if (event.key === 'Escape' && !event.defaultPrevented) onClose();
       // The phone directory shares navigation with the bottom tabs.
       if (homeDirectory || event.key !== 'Tab') return;
@@ -111,6 +119,9 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
                 <button type="button" onClick={() => { setSelected('account'); setDetail(true); }}>
                   <UserRound size={19} />我的账户<ChevronRight className="ml-auto" size={16} />
                 </button>
+                {showProviders && <button type="button" onClick={() => { setSelected('providers'); setDetail(true); }}>
+                  <SlidersHorizontal size={19} />Provider<ChevronRight className="ml-auto" size={16} />
+                </button>}
                 <button type="button" onClick={() => { setSelected('appearance'); setDetail(true); }}>
                   <Sun size={19} />外观<ChevronRight className="ml-auto" size={16} />
                 </button>
@@ -139,7 +150,14 @@ export function PlatformCenter({ phoneAppearance, fromPhoneHome, currentUser, in
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
                   {current.id === 'settings' && <SettingsPanel auxiliary={hasPermission(query.data,'settings','write') && featureAllowed(query.data,'platform_ai','write') && featureAllowed(query.data,'ai_sources','write')} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
-                  {current.id === 'agents' && <AgentManagement readOnly={!hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write')} />}
+                  {current.id === 'providers' && detail && <>
+                    <div className="phone-provider-status" role="group" aria-label="Provider 用量">
+                      <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}
+                        canReadAgents={canReadAgents} canReadSettings={canConfigure}/>
+                    </div>
+                    {canConfigure && <AgentManagement phone readOnly={configReadOnly} />}
+                  </>}
+                  {current.id === 'agents' && <AgentManagement readOnly={configReadOnly} />}
                   {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}
                   {current.id === 'monitor' && <Monitor onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}

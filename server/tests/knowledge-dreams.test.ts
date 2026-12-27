@@ -4,6 +4,8 @@ import {createTestDatabase} from './helpers/database.js';
 import {createUser} from '../src/auth.js';
 import {searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
 import {changeDream,scheduledDream,readDream,startDreamScheduler} from '../src/services/knowledge-dreams.js';
+import * as aiConfig from '../src/services/platform-ai/config.js';
+import * as registry from '../src/services/agents/registry.js';
 import * as model from '../src/services/platform-ai/model.js';
 import type {DreamCommand} from '../src/shared/knowledge-dreams.js';
 
@@ -11,6 +13,7 @@ let fixture:ReturnType<typeof createTestDatabase>;
 let scope:{scope:'private-platform';userId:string};
 beforeEach(()=>{
   fixture=createTestDatabase();
+  vi.spyOn(aiConfig,'readAiConfig').mockReturnValue({enabled:true,model:'fixture',endpoint:'',api_key:'',timeout_ms:3000});
   scope={scope:'private-platform',userId:createUser({username:'dream-test',password:'example-password'}).id};
 });
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();fixture.cleanup();});
@@ -141,7 +144,7 @@ it('automatically splits only independently scoped original sections and can und
   expect(await get(id)).toBeNull();
 });
 
-it('rejects model-generated Skill and text, and only combines covered aliases',async()=>{
+it('rejects unsupported Skill generation and still considers valid aliases after a rejected pair',async()=>{
   const call=vi.spyOn(model,'callModel').mockResolvedValueOnce({role:'assistant',content:JSON.stringify([
     {action:'skill',ids:['brief'],parts:[{title:'任意技能',content:'写入任意内容'}]},
   ])}).mockResolvedValue({role:'assistant',content:JSON.stringify([
@@ -297,4 +300,143 @@ it('discovers a new memory by body alone without exposing content or an old revi
   expect((await search()).items[0]).not.toHaveProperty('content');
   await save('terms','replaced','terms',1);
   expect((await search()).items).toEqual([]);
+});
+
+it('merges fully covered title variants offline and keeps conditions and dissimilar titles separate',async()=>{
+  await save('base','核对下载文件。','下载文件验收');
+  await writeKnowledge(scope,{kind:'memory',operation:'write',request_id:randomUUID(),item_id:'copy',
+    reason:'fixture',base_revision:0,startup:false,content:'核对下载文件。',title:'下载文件验收流程',
+    description:'适用场景：用例。',keywords:[]},{user_id:scope.userId});
+  await save('prod','核对下载文件。','生产下载文件验收');
+  await save('other','禁止下载。','下载文件验收说明');
+  const batch=await run();
+  expect(batch.proposals).toMatchObject([{action:'merge',after:[{keywords:['下载文件验收流程']}]}]);
+  expect(await get('copy')).toBeNull();
+  expect(await get('prod')).not.toBeNull();
+  expect(await get('other')).not.toBeNull();
+  await act({action:'undo',run:batch.id});
+  expect(await get('copy')).not.toBeNull();
+});
+
+it('distinguishes inventory, incremental review and unchanged days and groups related titles without rewriting them',async()=>{
+  await save('a','甲','库表和元数据首次启用');
+  await save('b','乙','库表和元数据快照');
+  await save('c','丙','库表和元数据偏好',0,true);
+  const tick=(day:number)=>scheduledDream(scope,'daily',new Date(2026,11,day,3).getTime());
+  await tick(1);
+  expect(await read()).toMatchObject({inventory:{memories:2,pending:0},related:[[{id:'a'},{id:'b'}]],runs:[{reviewed:2,proposals:[]}]});
+  await save('b','新内容','库表和元数据快照',1);
+  expect(await read()).toMatchObject({inventory:{pending:1}});
+  await tick(2);
+  await tick(3);
+  const state=await read();
+  expect(state.runs).toMatchObject([{count:2,reviewed:1,incremental:true,proposals:[]}]);
+  expect(state.checked).not.toBe(state.runs[0].at);
+  expect((await get('b'))?.item.revision).toBe(2);
+});
+
+it('removes adjacent duplicate prose even with other paragraphs but leaves Markdown and separated steps alone',async()=>{
+  await save('a','第一段。\n\n第二段。\n\n第二段。');
+  await save('b','## 操作\n\n重复。\n\n重复。');
+  await save('c','开始。\n\n结束。\n\n开始。');
+  expect((await run()).proposals).toMatchObject([{action:'simplify',after:[{content:'第一段。\n\n第二段。'}]}]);
+});
+
+const plan = {action:'consolidate',ids:['publish','recover'],title:'发布与回滚',description:'发布服务与异常恢复',
+  content:'发布前导出配置。\n\n失败时按原版本回滚。',reason:'发布和失败恢复是同一流程的不同阶段。'};
+async function complementary() {
+  await save('publish','在服务发布前，务必先导出配置。','发布准备');
+  await writeKnowledge(scope,{kind:'memory',operation:'write',request_id:randomUUID(),item_id:'recover',
+    reason:'fixture',base_revision:0,startup:false,content:'服务发布失败时，按原版本回滚。',title:'服务故障恢复',
+    description:'处理升级失败',keywords:[]},{user_id:scope.userId});
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+}
+const answer=(...items:object[])=>({role:'assistant' as const,content:JSON.stringify(items)});
+it('synthesizes complementary rules after checking coverage, preserves retrieval and supports undo',async()=>{
+  await complementary();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(plan))
+    .mockResolvedValueOnce(answer({ids:plan.ids,verdict:'complete',reason:'发布准备和失败处理均已覆盖。'}));
+  const r=await run();
+  expect(r.proposals).toMatchObject([{action:'merge',status:'applied',after:[{title:plan.title,content:plan.content}]}]);
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(call.mock.calls[1][1][1].content).toContain('务必先导出配置');
+  expect((await get('publish'))?.item.keywords).toContain('服务故障恢复');
+  expect(await get('recover')).toBeNull();
+  await act({action:'undo',run:r.id});
+  expect((await get('recover'))?.item.title).toBe('服务故障恢复');
+  expect((await get('publish'))?.item.title).toBe('发布准备');
+});
+it('retains conflicting originals, rejects missing review and never applies a model-invented ID',async()=>{
+  await complementary();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(plan))
+    .mockResolvedValueOnce(answer({ids:plan.ids,verdict:'conflict',reason:'回滚条件冲突。'}))
+    .mockResolvedValueOnce(answer({...plan,ids:['publish','missing']}))
+    .mockResolvedValueOnce(answer(plan)).mockResolvedValueOnce(answer());
+  expect((await run()).proposals).toMatchObject([{action:'review',status:'retained',reason:'回滚条件冲突。'}]);
+  expect((await run()).proposals).toEqual([]);
+  expect((await run()).proposals.every(p=>p.status!=='applied')).toBe(true);
+  expect((await get('publish'))?.item.revision).toBe(1);
+  expect((await get('recover'))?.item.revision).toBe(1);
+  expect(call).toHaveBeenCalledTimes(5);
+});
+
+it('falls back only when unconfigured, reports the account model and respects preview mode',async()=>{
+  await complementary();
+  vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:false,model:'',api_key:'',endpoint:'',timeout_ms:1000});
+  const client=vi.fn()
+    .mockResolvedValueOnce({...answer(plan),model:'account-default'})
+    .mockResolvedValueOnce({...answer({ids:plan.ids,verdict:'complete',reason:'内容完整'}),model:'account-default'});
+  vi.spyOn(registry,'agentDescriptors').mockReturnValue([{id:'test'} as never]);
+  vi.spyOn(registry,'getAgent').mockReturnValue({backgroundModel:client} as never);
+  const platform=vi.spyOn(model,'callModel').mockRejectedValue(Error('unexpected'));
+  await act({action:'settings',settings:{...(await read()).settings,mode:'suggest'}});
+  const result=await run();
+  expect(result).toMatchObject({modelSource:'account',model:'account-default',proposals:[{status:'preview'}]});
+  expect(client.mock.calls[0][0]).toBe(scope.userId);
+  expect(platform).not.toHaveBeenCalled();
+  expect((await get('recover'))?.item.revision).toBe(1);
+  vi.mocked(registry.getAgent).mockReturnValue({} as never);
+  expect(await run()).toMatchObject({warning:expect.stringContaining('账号模型'),proposals:[]});
+});
+
+it('lets AI archive obsolete notes independently, and restores them on undo',async()=>{
+  await complementary();
+  const decision={action:'archive',ids:['publish'],reason:'这项工作已结束，临时说明不再适用。'};
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(decision))
+    .mockResolvedValueOnce(answer({ids:decision.ids,verdict:'complete',reason:'确认只对旧任务有效。'}));
+  const r=await run();
+  expect(r.proposals).toMatchObject([{action:'archive',status:'applied',after:[]}]);
+  expect(await get('publish')).toBeNull();
+  expect((await get('recover'))?.item.revision).toBe(1);
+  expect(call.mock.calls[0][1][1].content).toContain('发布准备');
+  await act({action:'undo',run:r.id});
+  expect((await get('publish'))?.item.title).toBe('发布准备');
+});
+
+it('shows AI the whole eligible scope before local grouping, including conflicting same-title sources',async()=>{
+  await save('a','先检查。','部署');await save('b','先检查。','部署');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({action:'conflict',ids:['a','b'],reason:'不同场景，暂不归并。'}));
+  expect((await run()).proposals).toMatchObject([{action:'review',status:'retained'}]);
+  expect(JSON.parse(call.mock.calls[0][1][1].content!)).toHaveLength(2);
+  expect((await get('b'))?.item.revision).toBe(1);
+});
+
+it('reviews a 98-item project as a whole without title filters or a write on missing account authorization',async()=>{
+  const {refineDream}=await import('../src/services/dream-planner.js');
+  const docs=Array.from({length:98},(_,i)=>({kind:'memory' as const,id:'m'+i,revision:1,
+    title:'主题'+i,description:'用途'+i,keywords:[],startup:false,content:'第'+i+'项。'+'说明'.repeat(225)}));
+  const make=():import('../src/shared/knowledge-dreams.js').DreamRun=>({id:'run',at:new Date().toISOString(),
+    mode:'smart',trigger:'manual',count:98,skipped:0,proposals:[]});
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer());
+  await refineDream(docs,make(),scope.userId);
+  expect(JSON.parse(call.mock.calls[0][1][1].content!)).toHaveLength(98);
+  vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:false,model:'',api_key:'',endpoint:'',timeout_ms:1000});
+  const {runAccountModel}=await import('../src/services/agents/codex/background-model.js');
+  const status=await import('../src/services/agents/codex/account-status.js');
+  const runtime=await import('../src/services/ai-source.js');
+  vi.spyOn(status,'preferredChannelCodexAccount').mockReturnValue(undefined);
+  const launch=vi.spyOn(runtime,'runAiClient').mockRejectedValue(Error('unexpected'));
+  expect(await runAccountModel(scope.userId,[],new AbortController().signal)).toBeUndefined();
+  expect(launch).not.toHaveBeenCalled();
 });

@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { findUserById, userOwnsProject } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { nextScheduledAt } from '../shared/schedule.js';
-import type { DreamSettings, DreamRun, DreamProposal, DreamState, DreamCommand, DreamDocument } from '../shared/knowledge-dreams.js';
+import type { DreamSettings, DreamRun, DreamProposal, DreamState, DreamCommand, DreamDocument, DreamSummary } from '../shared/knowledge-dreams.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
 import { userHasPermission } from './rbac.js';
 import { localDateKey } from './scheduled-task-conditions.js';
-import { commitDream, dreamSnapshot, knowledgeLocations, KnowledgeError, readDreamLog, watchKnowledgeWrites,
+import { commitDream, dreamInventory, dreamSnapshot, knowledgeLocations, KnowledgeError, readDreamLog, watchKnowledgeWrites,
   type KnowledgeScope, type KnowledgeChange } from './shared-knowledge.js';
-import { planDream, refineDream } from './dream-planner.js';
+import { planDream, refineDream, relatedMemories } from './dream-planner.js';
 
 export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'checked'> & {
   actor?: string;
@@ -30,8 +30,15 @@ function requireAccess(scope: KnowledgeScope, userId: string) {
     deniedFeature(featureLimits(userId),['knowledge'],'write')) throw new KnowledgeError(403,'缺少此范围的梦境管理权限');
 }
 
-function view(log?: DreamLog): DreamState {
+// Old automatic runs persisted the old defaults. Only an actor marks an
+// explicit choice. Never opt a private scope or an explicit opt-out into AI.
+function effective(scope: KnowledgeScope, log?: DreamLog) {
   const settings = log?.settings ?? defaults;
+  return scope.scope==='project' && !log?.actor ? {...settings,ai:true} : settings;
+}
+
+function view(scope:KnowledgeScope,log?: DreamLog): DreamState {
+  const settings = effective(scope,log);
   const zone = timezone();
   let next = settings.enabled ? nextScheduledAt('daily',settings.time,zone) : null;
   if (next && localDateKey(Date.parse(next),zone) === log?.daily)
@@ -41,7 +48,24 @@ function view(log?: DreamLog): DreamState {
 
 export async function readDream(scope: KnowledgeScope, userId: string) {
   requireAccess(scope,userId);
-  return view(await readDreamLog(scope));
+  const {log,memories,inventory} = await dreamInventory(scope);
+  if (log && !log.settings.ai && effective(scope,log).ai) inventory.pending=inventory.memories;
+  return {...view(scope,log),inventory,related:relatedMemories(memories)};
+}
+
+export async function readDreamSummary(scope: KnowledgeScope, userId: string): Promise<DreamSummary> {
+  requireAccess(scope,userId);
+  const {log,inventory} = await dreamInventory(scope);
+  const {settings,timezone,checked,next,runs} = view(scope,log);
+  if (log && !log.settings.ai && settings.ai) inventory.pending=inventory.memories;
+  const latest = runs[0];
+  return {settings,timezone,checked,next,inventory,
+    lastApplied:runs.find(r=>r.proposals.some(p=>p.status==='applied'))?.at,
+    latest:latest && {at:latest.at,warning:latest.warning,
+      applied:latest.proposals.filter(p=>p.status==='applied').length,
+      preview:latest.proposals.filter(p=>p.status==='preview').length,
+      retained:latest.proposals.filter(p=>p.status==='retained').length,
+      undone:latest.proposals.filter(p=>p.status==='undone').length}};
 }
 
 type Write = (input: KnowledgeChange | {operation:'verify';kind:'skill';item_id:string;base_revision:number}) => Promise<void>;
@@ -62,7 +86,7 @@ async function apply(p: DreamProposal, write: Write) {
     return;
   }
   if (p.action === 'archive') {
-    await write({operation:'verify',kind:'skill',item_id:second.id,base_revision:second.revision});
+    if (second) await write({operation:'verify',kind:'skill',item_id:second.id,base_revision:second.revision});
     await write({...base(original,reason),operation:'archive'});
     return;
   }
@@ -116,25 +140,30 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
       const {docs,log} = snapshot;
       if ((log?.version ?? 0) !== version) throw stale();
       token = snapshot.token;
-      const settings = log?.settings ?? defaults;
-      const changed = docs.filter(d => log?.seen[key(d)] !== d.revision);
+      const settings = effective(scope,log);
+      const initialReview = settings.ai && log && !log.settings.ai;
+      const changed = docs.filter(d => initialReview || log?.seen[key(d)] !== d.revision);
       const memories = docs.filter(d => d.kind === 'memory');
       if (trigger !== 'manual' && (!settings.enabled || (trigger === 'daily' && log?.daily === today) ||
         (trigger === 'changes' && (!settings.onChanges || (changed.length < 10 &&
           !changed.some(d => d.kind === 'memory' && d.content.length > 1000) &&
-          !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(log);
-      if (!memories.length && trigger !== 'manual' && !log) return view();
+          !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(scope,log);
+      if (!memories.length && trigger !== 'manual' && !log) return view(scope);
       seen = Object.fromEntries(docs.map(d => [key(d),d.revision]));
       if (trigger === 'manual' || changed.length) {
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
         const incremental = trigger !== 'manual' && !changed.some(d=>d.kind==='skill')
           ? new Set(changed.map(d => d.id)) : undefined;
-        planDream(docs,run,incremental,snapshot.validated);
+        const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
+        run.reviewed = reviewed.length;
+        run.incremental = !!incremental && reviewed.length < memories.length;
+        run.validated = reviewed.filter(d=>snapshot.validated.has(d.id)).length;
         if (settings.ai && memories.length) {
           authorize();
-          await refineDream(docs,run,userId,incremental);
+          await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize);
         }
-        run.skipped = memories.length - run.proposals.reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
+        planDream(docs,run,incremental,snapshot.validated);
+        run.skipped = memories.length - run.proposals.filter(p=>p.status!=='retained').reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
       }
     }
     const updated = await commitDream(scope,userId,version,authorize,async (previous,write) => {
@@ -144,6 +173,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         log.settings = cmd.settings;
         log.actor = userId;
       } else if (cmd.action === 'run') {
+        log.settings = effective(scope,previous);
         log.checked = new Date(now).toISOString();
         if (trigger === 'daily') log.daily = today;
         if (run) {
@@ -151,6 +181,10 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
             await apply(p,write);
             for (const d of p.before) delete seen[key(d)];
             for (const d of p.after) seen[key(d)] = d.revision + (p.action==='archive' ? 0 : 1);
+          }
+          // A quiet day must not push a reversible change out of the 20 most recent records.
+          if (run.trigger==='daily' && !run.proposals.length && !run.warning) {
+            log.runs = log.runs.filter(r=>r.trigger!=='daily' || r.proposals.length || r.warning);
           }
           log.runs.unshift(run);
         }
@@ -162,7 +196,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
       return log;
     },token);
     if (cmd.action === 'settings') reschedule?.(scope,updated.settings);
-    return view(updated);
+    return view(scope,updated);
   } finally { busy.delete(id); }
 }
 
@@ -176,7 +210,7 @@ function defaultActor(scope: KnowledgeScope) {
 
 export async function scheduledDream(scope: KnowledgeScope, trigger:'daily'|'changes', at: number) {
   const current = await readDreamLog(scope);
-  const settings = current?.settings ?? defaults;
+  const settings = effective(scope,current);
   if (!settings.enabled || (trigger === 'changes' && !settings.onChanges)) return;
   if (trigger === 'daily') {
     const local = new Date(at);

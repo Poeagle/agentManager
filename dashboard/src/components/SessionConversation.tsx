@@ -300,6 +300,7 @@ export function SessionConversation({
   const notificationView=presentation==="notification";
   const [composerOptionsOpen,setComposerOptionsOpen]=useState(false);
   const [savingPhoneModel, setSavingPhoneModel] = useState(false);
+  const [accountTarget, setAccountTarget] = useState<HTMLDivElement | null>(null);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [messages, setMessages] = useState<TimelineMessage[]>([]);
   const [autoRetries, setAutoRetries] = useState<
@@ -3405,7 +3406,7 @@ export function SessionConversation({
           {questionActive&&stopButton}
           {touchPhone && !notificationView && canSend && active && page?.session_active && page.native_id &&
             agentSupports(session, "controls") && <ConversationControls
-              key={session.id} phone active toolbarTarget={toolbarTarget} sessionId={session.id} onSavingChange={setSavingPhoneModel}
+              key={session.id} phone active busy={busy} accountTarget={sameOwner ? accountTarget : null} toolbarTarget={toolbarTarget} sessionId={session.id} onSavingChange={setSavingPhoneModel}
               blocked={bindingPending || sending || resuming || sendGuard.blocking || !!stoppingTurn}
               compacting={compaction.running}
             />}
@@ -3502,6 +3503,7 @@ export function SessionConversation({
             </div>
           </form>
           {touchPhone && !notificationView && active && canRead && <div className="phone-usage-footer">
+            <div className="phone-account-slot" ref={setAccountTarget}/>
             <ActiveSessionAccountStatus session={session} phone/>
             {page?.native_id && page.native_id===nativeId && <PhoneContextUsage usage={contextUsage}/>}
             {page?.native_id && <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}

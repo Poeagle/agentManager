@@ -345,6 +345,8 @@ test('standalone phone keeps the bottom tabs at the safe area when the viewport 
     // The 61px tab bar sits immediately above the 34px home indicator inset.
     expect(await tabTop()).toBe(852 - 34 - 61);
     const searchTop = (await filter.boundingBox())!.y;
+    // Exercise the fullscreen display mode used by iOS Home Screen launches.
+    await page.evaluate(() => document.documentElement.requestFullscreen());
     const visibleHeight = 852 - 59;
     async function checkTabs() {
       for (const name of ['Agent', 'Super Agent', '活跃', '我的']) {
@@ -358,6 +360,15 @@ test('standalone phone keeps the bottom tabs at the safe area when the viewport 
     await page.screenshot({ path: info.outputPath('standalone-home.png') });
     await checkTabs();
     expect(await tabTop()).toBe(visibleHeight - 61);
+    // The page must request the full height even while its fixed controls
+    // are still confined to the initial, shorter visual viewport.
+    await expect(page.locator('body')).toHaveCSS('height', '852px', { timeout: 1500 });
+    await expect(page.locator('html')).toHaveCSS('height', '852px');
+    await tabs.getByRole('button', { name: 'Super Agent' }).tap();
+    await setViewport(852);
+    expect(await tabTop()).toBe(757);
+    await expect(tabs.getByRole('button', { name: 'Super Agent' })).toHaveAttribute('aria-current', 'page');
+    await setViewport(visibleHeight);
     await tabs.getByRole('button', { name: '我的' }).tap();
     await expect(page.getByRole('button', { name: '刷新应用' })).toBeVisible();
     await checkTabs();
@@ -370,9 +381,43 @@ test('standalone phone keeps the bottom tabs at the safe area when the viewport 
     await filter.blur();
     await setViewport(852 - 59);
     await checkTabs();
+    await page.evaluate(() => document.exitFullscreen());
     await page.evaluate(() => Reflect.deleteProperty(navigator, 'standalone'));
     await setViewport(852 - 59);
     expect(await tabTop()).toBe(852 - 59 - 34 - 61);
+  } finally {
+    await device.detach();
+  }
+});
+
+test('iPhone installation with a system status bar keeps Super Agent tabs aligned with full screen', async ({ page }) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  // Here iOS owns the top 59 points. The page starts below them.
+  await page.setViewportSize({ width: 393, height: 793 });
+  const device = await page.context().newCDPSession(page);
+  try {
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 34 } });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      Object.defineProperty(screen, 'height', { value: 852 });
+    });
+    await page.goto('/iphone.html');
+    await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveCount(0);
+    const manifest = await page.locator('link[rel="manifest"]').getAttribute('href');
+    expect(await (await page.request.get(manifest!)).json()).toMatchObject({
+      display: 'standalone', start_url: '/iphone.html',
+    });
+    const nav = page.getByRole('navigation', { name: '手机主导航' });
+    await nav.getByRole('button', { name: 'Super Agent' }).tap();
+    expect((await nav.boundingBox())!.y + 59).toBe(757);
+    await expect(page.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
+    await page.reload();
+    await expect(nav).toBeVisible();
+    expect((await nav.boundingBox())!.y + 59).toBe(757);
   } finally {
     await device.detach();
   }

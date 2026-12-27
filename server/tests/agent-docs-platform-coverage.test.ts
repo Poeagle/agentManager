@@ -996,9 +996,19 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   expect((await app.inject({method:'POST',url,query,payload,headers})).json()).toMatchObject({version:1,settings:{time:'01:08'}});
   expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(409);
   expect((await app.inject({url,query:{...query,project_id:'other'},headers})).statusCode).toBe(403);
+  const list=await app.inject({url:'/api/agent-docs/apis',query:{q:'项目梦境总表',method:'GET'},headers});
+  expect(list.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/knowledge/dreams',access:'user'});
+  const summary='/api/knowledge/dreams?scope=project&project_id=fixture&view=summary';
+  const owner={cookie:'agentmanager_session='+createSession(member.id)};
+  const result=await app.inject({url:summary,headers:owner});
+  expect(result.json()).toMatchObject({inventory:{memories:0,pending:0},settings:{time:'01:08'}});
+  expect(result.json()).not.toHaveProperty('runs');
+  expect((await app.inject({url,query:{...query,view:'summary'},headers})).statusCode).toBe(400);
   const web={cookie:'agentmanager_session='+createSession(other.id)};
   expect((await app.inject({url:'/api/knowledge/dreams?scope=project&project_id=fixture',headers:web})).statusCode).toBe(404);
+  expect((await app.inject({url:summary,headers:web})).statusCode).toBe(404);
   saveFeatureLimits('user_id',member.id,{knowledge:'read'});
+  expect((await app.inject({url:summary,headers:owner})).statusCode).toBe(403);
   expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(403);
 });
 
