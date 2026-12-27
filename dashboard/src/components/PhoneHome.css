@@ -56,27 +56,50 @@
 .phone-first-agent:disabled {
   opacity: .55;
 }
+.phone-project-form {
+  --folder-row-height: 44px;
+}
 .phone-project-form .project-open-preflight,
 .phone-project-browser button {
-  min-height: 44px;
+  min-height: var(--folder-row-height);
   min-width: 44px;
 }
 .phone-project-browser {
   margin-block: 8px;
 }
-.phone-project-browser button[aria-label] {
+.phone-project-browser .folder-browser-bar {
+  padding: 0 4px 0 12px;
+  gap: 4px;
+  font-size: 13px;
+}
+.phone-project-browser .folder-browser-bar button {
+  color: var(--accent-ink);
+  background: transparent;
+}
+.phone-project-browser .folder-browser-bar button:disabled {
+  opacity: .5;
+}
+.phone-project-browser .folder-browser-bar button:active:not(:disabled) {
+  background: var(--bg-secondary);
+}
+.phone-project-browser .folder-browser-bar button:first-child {
   display: grid;
   place-items: center;
   margin-left: -12px;
 }
-.phone-project-browser :has(> [title]) {
-  flex-wrap: wrap;
+.phone-project-browser .folder-browser-bar svg {
+  width: 18px;
+  height: 18px;
 }
-.phone-project-browser [title] {
-  order: -1;
-  flex-basis: 100%;
+.phone-project-browser .folder-browser-bar span {
+  padding-block: 6px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+.phone-project-browser .folder-browser-list {
+  /* Leave only whole touch targets at the bottom when the picker opens. */
+  max-height: calc(6 * var(--folder-row-height));
+  overscroll-behavior: contain;
 }
 .phone-filter {
   display: flex;

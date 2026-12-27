@@ -269,3 +269,50 @@ test('adds a project from the phone search row and keeps it available for its fi
   await expect(page.getByRole('button', { name: '手机项目 · 首次对话' })).toBeVisible();
   await expect(firstAgent).toHaveCount(1);
 });
+
+test('phone directory toolbar keeps short paths inline and scrolls in whole rows', async ({ page }, info) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  await page.request.put('/api/settings', { data: { settings: { app_theme: 'light', statusline_prompted: 'true' } } });
+  const path = '/home/demo';
+  const names = ['analysis', 'data', 'docs', 'models', 'projects', 'reports', 'scripts', 'tools', 'workspace'];
+  await page.route('**/api/browse', route => route.fulfill({ json: {
+    path, folderName: 'demo', parent: '/home',
+    dirs: names.map(name => ({ name, path: path + '/' + name, hasChildren: true })),
+  } }));
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto('/');
+  await page.getByRole('button', { name: '添加项目', exact: true }).tap();
+  const dialog = page.getByRole('dialog', { name: '添加项目' });
+  await dialog.getByRole('button', { name: '浏览目录' }).tap();
+  const current = dialog.getByTitle(path);
+  const up = dialog.getByRole('button', { name: '返回上级目录' });
+  const select = dialog.getByRole('button', { name: '选择此目录' });
+  const first = dialog.getByRole('button', { name: names[0], exact: true });
+  await expect(first).toBeVisible();
+  for (const width of [393, 320]) {
+    await page.setViewportSize({ width, height: 852 });
+    await page.screenshot({ path: info.outputPath('folder-picker-' + width + '.png') });
+    const [back, label, action] = await Promise.all([up, current, select].map(async item => (await item.boundingBox())!));
+    expect.soft(label.x).toBeGreaterThanOrEqual(back.x + back.width);
+    expect.soft(label.x + label.width).toBeLessThanOrEqual(action.x);
+    expect.soft(Math.abs(label.y + label.height / 2 - action.y - action.height / 2)).toBeLessThan(2);
+    expect.soft(back.height).toBeGreaterThanOrEqual(44);
+    expect.soft(action.height).toBeGreaterThanOrEqual(44);
+    const list = await first.evaluate(row => ({
+      visible: row.parentElement!.clientHeight,
+      total: row.parentElement!.scrollHeight,
+      height: row.getBoundingClientRect().height,
+    }));
+    expect.soft(list.visible).toBeLessThan(list.total);
+    expect.soft(list.visible % list.height).toBe(0);
+  }
+  const last = dialog.getByRole('button', { name: names.at(-1), exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await select.tap();
+  await expect(dialog.getByLabel('项目路径')).toHaveValue(path);
+});
