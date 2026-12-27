@@ -214,7 +214,7 @@ async function start() {
   }));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
-  // Start quota sampling and inventory immediately. Only scans, recalculation
+  // Schedule quota sampling and inventory at startup. Only scans, recalculation
   // and receipt reconciliation wait for the account index.
   const usageReady = startAccountUsage(async () => { void refreshReports(); }, collectSessionStatisticsInventory);
   void usageReady.then(ready => {

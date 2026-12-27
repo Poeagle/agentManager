@@ -350,19 +350,26 @@ it('retains the last snapshot on failure or invalid response and retries the ful
  respond([],{day:'wrong'});await collectAccountUsage('native');
  expect(cachedAccountUsage('native')).toMatchObject({initialized:true,partial:true,error:'采集失败，保留上次成功数据'});expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
 });
-it('collects quota, scans and publishes once per minute, offset so completed samples can be allocated',async()=>{
- vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+it('aligns quota and usage to natural minute boundaries across midnight after a mid-minute start',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T23:59:23.450Z'));
  respond([]);
  const quotaRequest=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}});
  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quotaRequest));
  const published=vi.fn(async()=>{});
  const inventory=vi.fn(async()=>({}));
  startAccountUsage(published,inventory);startAccountUsage();
- await vi.advanceTimersByTimeAsync(1000);
+ await vi.advanceTimersByTimeAsync(36_549);
+ expect(quotaRequest).not.toHaveBeenCalled();
+ expect(localCommandInput).not.toHaveBeenCalled();
+ await vi.advanceTimersByTimeAsync(1);
  expect(localCommandInput).not.toHaveBeenCalled();
  expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(1);
- await vi.advanceTimersByTimeAsync(4000);
+ expect(cachedAccountStatus('native').checked_at).toBe('2026-01-02T00:00:00.000Z');
+ await vi.advanceTimersByTimeAsync(999);
+ expect(localCommandInput).not.toHaveBeenCalled();
+ await vi.advanceTimersByTimeAsync(1);
  expect(localCommandInput).toHaveBeenCalledTimes(1);
+ expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-02T00:00:01.000Z');
  await vi.advanceTimersByTimeAsync(59999);
  expect(localCommandInput).toHaveBeenCalledTimes(1);
  await vi.advanceTimersByTimeAsync(1);
@@ -377,8 +384,48 @@ it('collects quota, scans and publishes once per minute, offset so completed sam
  expect(inventory).toHaveBeenCalledTimes(2);
  expect(readUsageCsv('native')?.quota).toHaveLength(6);
 });
+
+it('skips occupied minute slots and realigns the next scan without delaying quota',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
+ respond([]);
+ const quota=vi.fn(async()=>({}));
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(quota));
+ const published=vi.fn(async()=>{});
+ published.mockImplementationOnce(()=>new Promise<void>(resolve=>setTimeout(resolve,75_000)));
+ await startAccountUsage(published);
+ await vi.advanceTimersByTimeAsync(77_000);
+ expect(published).toHaveBeenCalledTimes(1);
+ expect(quota).toHaveBeenCalledTimes(2);
+ await vi.advanceTimersByTimeAsync(44_999);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ expect(quota).toHaveBeenCalledTimes(3);
+ await vi.advanceTimersByTimeAsync(1);
+ expect(published).toHaveBeenCalledTimes(2);
+ expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-01T12:03:01.000Z');
+});
+
+it('scans on the first second even if the quota reply arrives later and retains its real timestamp',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59.900Z'));
+ respond([]);
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(async method=>{
+  if(method==='account/read')return {account:{type:'chatgpt',email:'fixture@example.invalid'}};
+  if(method==='config/read')return {};
+  await new Promise(resolve=>setTimeout(resolve,2_500));
+  return {rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}};
+ }));
+ await startAccountUsage();
+ await vi.advanceTimersByTimeAsync(1_100);
+ expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-01T12:01:01.000Z');
+ expect(readUsageCsv('native')?.quota).toEqual([]);
+ await vi.advanceTimersByTimeAsync(1_500);
+ expect(cachedAccountStatus('native').checked_at).toBe('2026-01-01T12:01:02.500Z');
+ await vi.advanceTimersByTimeAsync(58_500);
+ expect(readUsageCsv('native')?.quota.map(r=>r[0])).toEqual(['2026-01-01T12:01:02.500Z']);
+ await vi.advanceTimersByTimeAsync(1_500);
+});
+
 it('continues limited inventory pages without accelerating quota or account collection',async()=>{
- vi.useFakeTimers();
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
  respond([]);
  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(async()=>({})));
  const inventory=vi.fn().mockResolvedValueOnce({codex:{limited:true}}).mockResolvedValue({codex:{limited:false}});
@@ -391,7 +438,7 @@ it('continues limited inventory pages without accelerating quota or account coll
  expect(inventory).toHaveBeenCalledTimes(2);
 });
 it('refreshes every enabled account while an earlier account is still scanning usage', async () => {
- vi.useFakeTimers();
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
  const account = 'account:second';
  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex','Second','account',1,?,'[]')")
   .run(account, JSON.stringify({username:'second',port:22,codexCommand:'codex',codexHome:fixture.dir,identityFile:''}));
