@@ -6,11 +6,12 @@ import { CardPreviewContext, usePhonePreviewTap } from '../lib/phone-preview-tap
 import './ManagerUI.css';
 
 /** Shared centered frame for workspace forms. */
-export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized,dismissOnTap }: {
+export function Dialog({ open = true, title, hideTitle = false, children, onClose, busy = false, size = 'md', initialFocus,onKeyDown,actions,dock,width,appearance,wrapHeader=false,maxWidth,maxHeight='calc(100dvh - 32px)',className='',maximized=false,onToggleMaximized,dismissOnTap,touchHandlers }: {
   /** Hide the portal without unmounting draft editors or cancelling uploads. */
   open?: boolean;
   title: string; onKeyDown?:React.KeyboardEventHandler<HTMLDivElement>; hideTitle?: boolean; children: ReactNode; onClose: () => void; busy?: boolean; size?: 'md' | 'lg' | 'image';initialFocus?:RefObject<HTMLElement|null>;actions?:ReactNode;dock?:{left:number;top:number;width:number;height:number};width?:number;appearance?:'manager';wrapHeader?:boolean;maxWidth?:string;className?:string;
   dismissOnTap?: boolean;
+  touchHandlers?: Pick<React.DOMAttributes<HTMLDivElement>, 'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel'>;
   maxHeight?: string;
   maximized?: boolean;
   onToggleMaximized?: () => void;
@@ -74,7 +75,7 @@ export function Dialog({ open = true, title, hideTitle = false, children, onClos
   // Nested editors and confirmations must not inherit the outer card's tap behavior.
   return createPortal(<CardPreviewContext.Provider value={false}><div className={`fixed inset-0 z-50 flex items-center justify-center p-4${dock?'':' dialog-backdrop'}${phoneCard?' phone-card-preview':''}${appearance==='manager'?' manager-ui-host':''}`} style={!open?{display:'none'}:dock?{inset:'auto',...dock,padding:0,pointerEvents:'none'}:undefined}
     onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <div ref={frame} data-dialog-frame onKeyDown={handleFrameKey} role={dock?'complementary':'dialog'} aria-modal={open&&!dock?true:undefined} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
+    <div ref={frame} {...touchHandlers} data-dialog-frame onKeyDown={handleFrameKey} role={dock?'complementary':'dialog'} aria-modal={open&&!dock?true:undefined} aria-labelledby={hideTitle ? undefined : titleId} aria-label={hideTitle ? title : undefined} tabIndex={-1}
       className={`flex w-full min-h-0 flex-col overflow-hidden rounded-lg border ${size === 'image' ? '' : size === 'lg' ? 'max-w-4xl' : 'max-w-md'}${appearance==='manager'?' manager-ui manager-dialog':''} ${className}`}
       style={{ width:!dock&&!maximized&&width?`min(${maxWidth||'92vw'},${width}px)`:undefined,maxHeight:frameMaxHeight,height:dock?'100%':maximized?maxHeight:undefined,pointerEvents:'auto', maxWidth:dock||maximized?'none':size==='image'?(maxWidth||'min(92vw,1600px)'):undefined, background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
       <header className={`flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-3${wrapHeader?' flex-wrap resource-dialog-header':''}`}>

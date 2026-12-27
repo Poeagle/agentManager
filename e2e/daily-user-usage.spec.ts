@@ -687,6 +687,12 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
     json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T10:31:07.123Z'}},
   }));
+  await page.route('**/api/codex/environments/native/insights?from=*',route=>{
+    const date=new URL(route.request().url()).searchParams.get('from');
+    return route.fulfill({json:{usage:{checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
+      rows:[{date,cwd:'/workspace',project_name:'今日工作台',estimated_usd:77.35,actual_quota:1.5,
+        tokens:{input_tokens:12500,cached_input_tokens:200,output_tokens:500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
+  });
   await page.route('**/api/codex/environments/native/insights?view=cycle',route=>{
     const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
     const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:8,remaining_percent:92};
@@ -718,6 +724,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       if(width===1600)await expect(ranking.getByRole('cell',{name:'852,000,000'})).toBeVisible();
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
+      await ranking.getByRole('button',{name:'今日'}).click();
+      await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
+      await expect(ranking).toContainText('00:00 至 00:42');
+      await expect(ranking.getByRole('cell',{name:'12,500'})).toBeVisible({visible:width===1600});
+      await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
       await page.keyboard.press('Escape');
       await expect(ranking).toHaveCount(0);
     }

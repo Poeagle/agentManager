@@ -378,13 +378,59 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(await screen.findByText('上个自然日')).toBeVisible();
   expect(screen.getByText('12,345')).toBeVisible();
   expect(screen.getByText('已用 46%')).toBeVisible();
+  expect(screen.getByText('分摊差额 44.77%')).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
   expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
+  expect(screen.getByText(/等待今日采集/)).toBeVisible();
   expect(screen.queryByText('上个自然日')).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'本轮'}));
   expect(await screen.findByText('上个自然日')).toBeVisible();
   view.rerender(codexHeader('b'));
   expect(screen.queryByRole('dialog')).toBeNull();
+  vi.mocked(fetchJSON).mockReset();
+});
+
+it('shows the scan cutoff on today, hides matching quota totals and ignores vertical, cancelled and multi-touch gestures',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(52));
+  const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
+  const cycle={start_at:at(-2),reset_at:at(5),checked_at:at(0),quota_checked_at:at(0),used_percent:48,remaining_percent:52};
+  const row={name:'项目',requests:23,actual_quota:48.00000000001,estimated_usd:0.99,
+    usd_coverage:{covered:23,total:23},tokens:{total_tokens:12367}};
+  vi.mocked(fetchJSON).mockImplementation(async path=>{
+    if(path.endsWith('/reset-credits'))return {};
+    if(path.includes('view=cycle'))return {usage:{cycle,partial:true,rows:[row]}};
+    const date=new URL(path,'https://example.test').searchParams.get('from');
+    return {usage:{checked_at:date+'T00:03:45+08:00',timezone:'Asia/Taipei',
+      rows:[{...row,actual_quota:0.43,date,cwd:'/work',project_name:'今日项目'}]}};
+  });
+  render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  const dialog=await screen.findByRole('dialog',{name:'账号项目排名（1）'});
+  expect(dialog).not.toHaveTextContent(/已分摊|分摊差额|耗用额度按/);
+  expect(dialog).toHaveTextContent('部分待确认');
+  fireEvent.click(within(dialog).getByRole('button',{name:/统计说明/}));
+  expect(dialog).toHaveTextContent('耗用额度按采样变化分摊');
+  const point=(clientX:number,clientY=120)=>({identifier:1,clientX,clientY});
+  const start=()=>fireEvent.touchStart(dialog,{touches:[point(170)]});
+  const end=(x:number,y?:number)=>fireEvent.touchEnd(dialog,{touches:[],changedTouches:[point(x,y)]});
+  start();end(100,200);
+  start();end(152);
+  start();fireEvent.touchCancel(dialog);end(65);
+  start();fireEvent.touchStart(dialog,{touches:[point(170),point(200)]});end(60);
+  start();fireEvent.touchMove(dialog,{touches:[point(168,160)]});end(50);
+  expect(within(dialog).getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
+  start();end(55);
+  expect(await screen.findByText('今日项目')).toBeVisible();
+  expect(dialog).toHaveTextContent(/\d{2}-\d{2} 00:00 至 00:03/);
+  expect(dialog).toHaveTextContent('23 次请求');
+  expect(dialog).toHaveTextContent('今日耗用 0.43%');
+  expect(dialog).not.toHaveTextContent(/分摊差额|部分待确认/);
+  start();end(270);
+  expect(await screen.findByRole('rowheader',{name:'项目'})).toBeVisible();
+  expect(within(dialog).getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
   vi.mocked(fetchJSON).mockReset();
 });
 
