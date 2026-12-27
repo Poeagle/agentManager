@@ -52,13 +52,13 @@
 .ci-table-scroll{overflow:auto;max-height:58vh;}
 .ci-table{width:100%;table-layout:fixed;min-width:720px;}
 /* Keep counters and prices intact. Names and directories can ellipsize. */
-.ci-usage-table-scroll{overflow:auto;scroll-padding-left:var(--label-width);--label-width:235px;}
+.ci-usage-table-scroll{overflow:auto;scroll-padding-left:var(--label-width);--label-width:234px;}
 .ci-usage-table{table-layout:auto;min-width:1190px;--cache-hit-lightness:65%;}
 :root[data-theme=light] .ci-usage-table{--cache-hit-lightness:27%;}
 .ci-usage-table-api{min-width:970px;}
 .ci-usage-table .ci-usage-col-label{width:var(--label-width);}
 .ci-usage-table .ci-usage-col-cwd{width:23%;}
-.ci-usage-table .ci-usage-col-share{width:112px;}
+.ci-usage-table .ci-usage-col-share{width:96px;}
 .ci-usage-table .ci-directory-cell{max-width:0;min-width:120px;font-size:11px;color:var(--text-secondary);}
 .ci-usage-table .ci-group-label{width:calc(var(--label-width) - 12px);box-sizing:border-box;}
 .ci-usage-table tr{--row:var(--bg-primary);}
@@ -67,15 +67,15 @@
 .ci-usage-table tr:hover{--row:var(--bg-secondary);}
 .manager-ui .ci-usage-table.ci-table>tbody>tr:not(.table-detail-row)>td{
  background:var(--row);border-color:color-mix(in srgb,var(--border) 55%,transparent);
- padding:6px 5px;font-variant-numeric:tabular-nums;
+ padding:6px 4px;font-variant-numeric:tabular-nums;
 }
 .manager-ui .ci-usage-table.ci-table>thead>tr>th{padding:6px 4px;color:var(--text-secondary);font-weight:500;}
-.manager-ui .ci-usage-table.ci-table>tbody>tr>td.ci-directory-cell{font-size:11px;}
+.manager-ui .ci-usage-table.ci-table>tbody>tr>td.ci-directory-cell{font-size:11px;letter-spacing:-0.25px;}
 .codex-insights:not(.ci-claude-report) .ci-usage-table :is(td:first-child:not([colspan]),th:first-child){position:sticky;left:0;}
 .ci-usage-table th:first-child{z-index:2;}
 .ci-usage-table td:first-child:not([colspan]){z-index:1;}
 .manager-ui .ci-usage-table>tbody>tr:not(.table-detail-row)>td:has(.ci-token-cost){
- font-size:11.5px;padding-inline:4px;
+ font-size:11.5px;padding-inline:3px;
 }
 .ci-provider-dialog .codex-insights>.ci-section{display:flow-root;}
 .ci-usage-table .ci-day .ci-group-title,.ci-usage-table .ci-day .ci-total{font-weight:650;}

@@ -562,6 +562,8 @@ Long context: >272K input tokens.`;
  expect(hourly.reduce((sum,hour)=>sum+hour.estimated_usd!,0)).toBeCloseTo(0.215,10);
  if(cwd==='/project'){
    expect(hours.rows).toHaveLength(2);
+   getDb().prepare("DELETE FROM codex_usage_dedup_events WHERE account='native'").run();
+   expect(cachedAccountUsage('native').rows[0].estimated_usd).toBeCloseTo(0.215,10);
  }else{
    // A different legacy directory has counters but no matching raw requests.
    expect(hours.partial).toBe(true);
@@ -830,8 +832,8 @@ it('rolls the scheduled checkpoint forward and repairs corrupt CSV even on an em
  getDb().prepare('UPDATE codex_usage_status SET checked_at=? WHERE account=?').run(stamp,account);
  exportUsageCsv(account,{scheduled:true});
  expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
- expect(manifest().files).toEqual(before.files);
- writeFileSync(join(root,manifest().files.history),'corrupt');
+ expect(manifest().dates).toEqual(before.dates);
+ writeFileSync(join(root,Object.values<{usage:string}>(manifest().dates)[0].usage),'corrupt');
  exportUsageCsv(account,{scheduled:true});
  expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
 });
@@ -1001,7 +1003,7 @@ it('does not restore stale token totals from the previous generation after quota
  expect(readUsageCsv(account)?.current).toHaveLength(2);
  const {readFileSync,writeFileSync}=await import('node:fs');
  const root=usageCsvDirectory(account),manifest=JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
- writeFileSync(join(root,manifest.files.current),'corrupt');
+ writeFileSync(join(root,manifest.dates[manifest.day].usage),'corrupt');
  exportUsageCsv(account,{scheduled:true});
  expect(readUsageCsv(account)?.current).toHaveLength(2);
 });

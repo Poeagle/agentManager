@@ -1,4 +1,3 @@
-import {accountCycle} from './agents/codex/account-cycle.js';
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {agentContext} from './agents/index.js';
@@ -49,12 +48,11 @@ const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
   }
   if(query.kind==='list')return {id,result:{kind:'list',data:readSessionListUsage(query.tabs,listUsage)}};
   if(query.kind==='tab')return {id,result:{kind:'tab',data:readTabUsage(query.tab)}};
-  const version=query.kind==='cycle'?query.priceVersion:query.quota.priceVersion;
+  const version=query.quota.priceVersion;
   if(priceVersion!==version){
     if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='agent_model_pricing'").get())loadModelPricing();
     priceVersion=version;
   }
-  if(query.kind==='cycle')return {id,result:{kind:'cycle',data:accountCycle(query.params)}};
   const {owner,timezone,options,quota}=query;
   const access=dailyAccess(owner,options);
   const data=readDailySnapshot(owner,timezone,options,reports,quota);

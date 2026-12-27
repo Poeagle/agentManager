@@ -1,11 +1,11 @@
 import {usageAggregates} from './usage-aggregates.js';
 import {pruneUsageCsvDuplicates} from './usage-csv-prune.js';
 import {getDb} from '../../../db/index.js';
-import {publishQuotaIntervals} from './quota-ledger.js';
+import {pruneQuotaSamples,publishQuotaIntervals,quotaSummary} from './quota-ledger.js';
 
 import {createHash} from 'node:crypto';
 import {creditRateDate,usdReferenceRateDate} from './usage-credits.js';
-import {advanceUsageCsv,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
+import {dailyManifest,intactParts,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {usageStoredTimezone} from './usage-time-migration.js';
 import {tokenFields} from '../../conversation-usage.js';
@@ -22,11 +22,11 @@ export function usageCsvPending(account: string) {
 
 /** Project pending dates from the ledger without writing files. The same
  * projection serves readers before the collector publishes the CSV. */
-export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay?:string;timezone?:string}={}):UsageCsvSnapshot {
+export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay?:string;timezone?:string;incremental?:boolean}={}):UsageCsvSnapshot {
  const db=getDb(),timezone=options.timezone??usageTimezone(),today=usageDay(Date.now(),timezone),groups=new Map<string,any[]>();
  let prior:ReturnType<typeof readUsageCsv>=null;
  let damaged=false;
- try{prior=readUsageCsv(account);}catch{
+ try{prior=readUsageCsv(account,false,options.incremental?new Set():undefined);}catch{
   // An older generation is only evidence for legacy observations.
   // Its token totals can predate the newest committed requests.
   damaged=true;
@@ -94,7 +94,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  publishQuotaIntervals(account,timezone,options.rebuild?'0001-01-01':pending?.from_day,firstDay=>{
   markUsageCsvPending(account,firstDay);
   pending=usageCsvPending(account);
- });
+ },true);
  const status=db.prepare(`SELECT checked_at,identity,started_at FROM codex_usage_status
    LEFT JOIN codex_usage_sources USING(account) LEFT JOIN codex_usage_scan_boundary USING(account)
    WHERE account=?`).get(account) as {checked_at:string;identity:string;started_at:string}|undefined;
@@ -106,12 +106,72 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
      WHERE q.account=? ORDER BY q.checked_at DESC LIMIT 1`).get(account):null;
  const projection=createHash('sha256').update(JSON.stringify([status?.identity,timezone,usageDay(Date.now(),timezone),
    creditRateDate(),usdReferenceRateDate(),samples])).digest('hex');
- if(options.scheduled&&!pending&&!options.rebuild&&status?.checked_at){
-  try{const day=usageDay(Date.now(),timezone);
-   if(advanceUsageCsv(account,projection,status.checked_at,{day,timezone,source:status.identity??null,
-    update:prior=>projectQuota(account,timezone,day,prior.source??null,prior,day)}))return;}catch{/* Rebuild a damaged generation. */}
+ let prior:ReturnType<typeof dailyManifest>=null;
+ try{prior=dailyManifest(account);}catch{/* Full repair from the retained ledger. */}
+ const today=usageDay(Date.now(),timezone);
+ const compatible=prior&&prior.day<=today&&prior.source===(status?.identity??null)&&prior.timezone===timezone;
+ let from=compatible&&!options.rebuild&&pending?.from_day!=='0001-01-01'
+  ?pending&&pending.from_day<prior!.day?pending.from_day:prior!.day:null;
+ if(from){
+  try{
+   // A missing partition must be repaired even on an otherwise empty scan.
+   if(!intactParts(account,prior!))from=null;
+  }catch{from=null;}
  }
- publishUsageCsv(account,projectUsageCsv(account,{...options,rebuild:options.rebuild||pending?.from_day==='0001-01-01',fromDay:pending?.from_day,timezone}),projection);
+ const snapshot=projectUsageCsv(account,{rebuild:!from,incremental:!!from,fromDay:from??undefined,timezone});
+ const readings=new Map<string,unknown[][]>();
+ if(samples){
+  const start=from?new Date(Date.parse(from)-2*86400000).toISOString():'';
+  const query=db.prepare(`SELECT q.checked_at,q.used,q.reset_at,q.email FROM codex_quota_samples q
+   JOIN codex_account_status USING(account,identity) WHERE account=? AND q.checked_at>=? ORDER BY 1`);
+  const localDate=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});
+  for(const row of query.raw().iterate(account,start) as Iterable<unknown[]>){
+   const date=localDate.format(Date.parse(String(row[0])));
+   const bucket=readings.get(date)??[];
+   bucket.push(row);
+   readings.set(date,bucket);
+  }
+ }
+ // Preserve the observation window with the same projection as the hours.
+ // Never age out the only raw sample before the manifest has been committed.
+ if(status?.identity&&status.checked_at&&samples){
+  const meter=quotaSummary(account,timezone,status.identity,[],status.started_at,snapshot.observed,status.checked_at);
+  if(meter.range.end)snapshot.meter=meter;
+ }
+ const cutoff=Date.parse(snapshot.checkpoint??'');
+ const liveFrom=Number.isFinite(cutoff)&&usageDay(cutoff,timezone)===today
+   ?Math.floor(cutoff/60000)*60000:undefined;
+ publishUsageCsv(account,snapshot,projection,{from,samples:readings,liveFrom,details(date,summary){
+   if(!summary.length)return [];
+   return minuteRows(account,date,timezone,summary,date===today?liveFrom:undefined);
+ }});
+ if(status?.identity&&samples)pruneQuotaSamples(account,status.identity);
  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
  pruneUsageCsvDuplicates(account);
+}
+
+
+// Both sides of the watermark use the same deduplicated receipt identity.
+// The open minute is read only by background builders, never by a route.
+// A scanned file can be ahead of the collector clock. Keep those receipts in
+// the volatile tail until its watermark catches up. The cycle has its own cutoff.
+export function liveMinuteRows(account:string,date:string,timezone:string,start:number){
+ return minuteRows(account,date,timezone,[],undefined,{start});
+}
+function minuteRows(account:string,date:string,timezone:string,summary:unknown[][],before?:number,live?:{start:number}){
+ const detailed=getDb().prepare(`SELECT event_key,hour,at,cwd,model,tier,provider,tokens
+  FROM codex_usage_dedup_events WHERE account=? AND day=?${live?" AND at IS NOT NULL AND julianday(at)>=julianday(?)":""}`);
+  const fallback=new Set(summary.filter(r=>!r[1]).map(r=>JSON.stringify(r.slice(2,5))));
+  const rows=summary.filter(r=>fallback.has(JSON.stringify(r.slice(2,5))));
+  for(const row of detailed.iterate(account,date,...(live?[new Date(live.start).toISOString()]:[])) as Iterable<{event_key:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider:string|null;tokens:string}>){
+   if(fallback.has(JSON.stringify([row.cwd,row.model,row.tier])))continue;
+   const tokens=JSON.parse(row.tokens);
+   if(tokens._timezone&&tokens._timezone!==timezone)continue;
+   const time=Date.parse(row.at??'');
+   if(before!=null&&time>=before)continue;
+   const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
+   rows.push([date,minute,row.cwd,row.model,row.tier,Object.fromEntries(tokenFields.map(k=>[k,tokens[k]??null])),
+    1,tokens._session??null,row.provider,row.hour,row.at,row.event_key]);
+  }
+  return rows;
 }

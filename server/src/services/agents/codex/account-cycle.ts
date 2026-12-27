@@ -1,4 +1,5 @@
-import {usageProjectKey,quotaShare,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
+import {liveMinuteRows} from './usage-csv-export.js';
+import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {accountSenders} from '../../user-daily-usage.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
@@ -7,7 +8,8 @@ import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/
 import {cachedAccountStatus} from './account-status.js';
 import {addBreakdown,usageDirectoryPresenter,usageIdentity} from './account-usage.js';
 import {getCodexEnvironment} from './environments.js';
-import {receiptUsdEstimate} from './usage-credits.js';
+import {receiptUsdEstimate,usageRateVersion} from './usage-credits.js';
+import {dailyManifest,readMinuteRows} from './usage-csv.js';
 import {usageReportPageSize} from './usage-blocks.js';
 
 export type RankingDay={date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
@@ -33,11 +35,12 @@ function directoryUser(cwd:string){
 // and the weekly account reading in the same read transaction.
 function currentCycle(account:string) {
   const db=getDb(),environment=getCodexEnvironment(account);
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status'").get())return null;
   const status=cachedAccountStatus(account,environment);
   const quota=status.quota;
   const reset=quota?.resetsAt*1000,start=reset-quota?.windowDurationMins*60000;
   const now=Date.now();
-  if(environment.kind==='provider'||!status.checked_at||!status.account.email||
+  if(environment.kind==='provider'||!status.checked_at||!status.account?.email||
      !(start<=now&&now<reset&&start<=Date.parse(status.checked_at))||quota.windowDurationMins!==10080)
     return null;
   const identity=usageIdentity(environment);
@@ -56,48 +59,82 @@ function currentCycle(account:string) {
   return {cycle,partial:!!(scan.partial||scan.error)};
 }
 
-export function accountCycle({account,offset=0,limit=usageReportPageSize,dimension,secondary,day}:CycleQuery) {
-  const db=getDb(),weekly=day?null:currentCycle(account);
+type Weekly=ReturnType<typeof currentCycle>;
+type Receipt={sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
+ &Record<typeof counters[number],number|null>;
+type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null};
+type Fact={project:Label;user:string|null;model:string|null;metrics:AccountRankingRow};
+
+function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
+  const db=getDb();
+  // The ledger day is already localized. Pad the UTC evidence window for
+  // timezone offsets and DST, then select exactly that day in the ledger.
+  const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
+  const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
+  return dailyStatement(db,`${accountSenders(db)}
+    SELECT u.username sender,
+      CASE WHEN s.actor IS NULL AND NOT EXISTS (
+        SELECT 1 FROM platform_sessions p WHERE p.native_id=l.metadata->>'$._session'
+      ) AND NOT EXISTS (
+        SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id
+      ) THEN 1 ELSE 0 END allow_directory,l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
+    FROM codex_usage_records l
+    LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
+    WHERE l.account=@account AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
+      AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
+    .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<{
+      sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}&Record<typeof counters[number],number|null>>;
+}
+
+function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>){
+  const facts=new Map<string,Fact>();
+  const paths=new Map<string,Label>();
+  for(const {sender,allow_directory,cwd,model,tier,...tokens} of receipts){
+    let project=paths.get(cwd);
+    if(!project){
+      const label=directory(cwd);
+      project={...label,key:usageProjectKey(label),user:!label.super_agent?directoryUser(cwd):null};
+      paths.set(cwd,project);
+    }
+    const inferred=allow_directory?project.user:null;
+    const user=sender??inferred;
+    const key=JSON.stringify([cwd,user,model]);
+    let fact=facts.get(key);
+    if(!fact){
+      const metrics:AccountRankingRow={name:'',requests:0,tokens:{},estimated_usd:null,usd_coverage:{covered:0,total:0},actual_quota:null};
+      facts.set(key,fact={project,user,model,metrics});
+    }
+    const row=fact.metrics;
+    const usd=receiptUsdEstimate(model,tier,tokens);
+    row.requests++;
+    if(inferred)row.directory_requests=(row.directory_requests??0)+1;
+    for(const k of counters){
+      const value=tokens[k];
+      row.tokens[k]=row.tokens[k]===null||value==null||value<0?null:(row.tokens[k]??0)+value;
+    }
+    row.usd_coverage.total++;
+    if(usd!=null){
+      row.estimated_usd=(row.estimated_usd??0)+usd.amount;
+      row.usd_breakdown=addBreakdown(row.usd_breakdown,usd.breakdown);
+      row.usd_coverage.covered++;
+    }
+  }
+  return [...facts.values()];
+}
+
+function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,day}:CycleQuery,weekly:Weekly,facts:Fact[]){
   const period=day?{view:'day',date:day.date,checked_at:day.checked_at,timezone:day.timezone,
     observed:day.observed,report_generated_at:day.report_generated_at,quota_segments:day.quota_segments,cycle:null}:{view:'cycle',cycle:weekly?.cycle??null};
   const unavailable={...period,dimension,partial:true,rows:[],version:null,total_rows:0,next_offset:null};
   if(!day&&!weekly)return unavailable;
   const observed=day?day.observed:weekly!.cycle.used_percent;
-  // The ledger day is already localized. Pad the UTC evidence window for
-  // timezone offsets and DST, then select exactly that day in the ledger.
-  const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
-  const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
   // Do not expand legacy view=cycle responses unless a dimension is requested.
   const levels:RankingDimension[]=dimension?rankingOrder(dimension,secondary):['project'];
-  const directory=usageDirectoryPresenter();
-  const paths=new Map<string,ReturnType<typeof directory>&{key:string;user:string|null}>();
   type Bucket={row:AccountRankingRow;directories?:Set<string>;children:Map<string|null,Bucket>};
   const groups=new Map<string|null,Bucket>();
   let count=0;
-  const receipts=dailyStatement(db,`${dimension?accountSenders(db):''}
-    SELECT ${dimension?`u.username sender,
-      CASE WHEN s.actor IS NULL AND NOT EXISTS (
-        SELECT 1 FROM platform_sessions p WHERE p.native_id=l.metadata->>'$._session'
-      ) AND NOT EXISTS (
-        SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id
-      ) THEN 1 ELSE 0 END allow_directory`:'NULL sender,0 allow_directory'},l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
-    FROM codex_usage_records l
-    ${dimension?'LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor':''}
-    WHERE l.account=@account AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
-      AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
-    .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<{
-      sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}&Record<typeof counters[number],number|null>>;
-  for(const {sender,allow_directory,cwd,model,tier,...tokens} of receipts){
-    let project=paths.get(cwd);
-    if(!project){
-      const label=directory(cwd);
-      project={...label,key:usageProjectKey(label),user:dimension&&!label.super_agent?directoryUser(cwd):null};
-      paths.set(cwd,project);
-    }
-    const inferred=allow_directory?project.user:null;
-    const user=sender??inferred;
+  for(const {project,user,model,metrics} of facts){
     const keys={project:project.key,user,model};
-    const usd=receiptUsdEstimate(model,tier,tokens);
     let buckets=groups;
     for(const level of levels){
       const key=keys[level];
@@ -113,17 +150,17 @@ export function accountCycle({account,offset=0,limit=usageReportPageSize,dimensi
       const {row}=bucket;
       buckets=bucket.children;
       if(day&&level==='project'&&!project.super_agent)(bucket.directories??=new Set()).add(project.cwd);
-      row.requests++;
-      if(level==='user'&&inferred)row.directory_requests=(row.directory_requests??0)+1;
+      row.requests+=metrics.requests;
+      if(level==='user'&&metrics.directory_requests)row.directory_requests=(row.directory_requests??0)+metrics.directory_requests;
       for(const k of counters){
-        const value=tokens[k];
-        row.tokens[k]=row.tokens[k]===null||value==null||value<0?null:(row.tokens[k]??0)+value;
+        const value=metrics.tokens[k];
+        row.tokens[k]=row.tokens[k]===null||value==null?null:(row.tokens[k]??0)+value;
       }
-      row.usd_coverage.total++;
-      if(usd!=null){
-        row.estimated_usd=(row.estimated_usd??0)+usd.amount;
-        row.usd_breakdown=addBreakdown(row.usd_breakdown,usd.breakdown);
-        row.usd_coverage.covered++;
+      row.usd_coverage.total+=metrics.requests;
+      if(metrics.estimated_usd!=null){
+        row.estimated_usd=(row.estimated_usd??0)+metrics.estimated_usd;
+        if(metrics.usd_breakdown)row.usd_breakdown=addBreakdown(row.usd_breakdown,metrics.usd_breakdown);
+        row.usd_coverage.covered+=metrics.usd_coverage.covered;
       }
     }
   }
@@ -150,4 +187,133 @@ export function accountCycle({account,offset=0,limit=usageReportPageSize,dimensi
   const version=createHash('sha256').update(JSON.stringify([account,period,levels,partial,rows])).digest('hex').slice(0,24);
   return {...period,dimension,secondary,partial,version,rows:rows.slice(offset,offset+limit),total_rows:rows.length,
     next_offset:offset+limit<rows.length?offset+limit:null};
+}
+
+type Ranking=ReturnType<typeof rank>;
+type Orders=Record<string,Ranking>;
+type DateIndex={day:RankingDay;signature:string;orders:Orders;cycleStart?:string;cycleFacts:Fact[]};
+export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
+
+function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,facts:Fact[]){
+  const orders:Orders={};
+  const query={account,day,limit:20000};
+  if(!day)orders.flat=rank(query,weekly,facts);
+  for(const dimension of rankingDimensions)for(const secondary of rankingDimensions){
+    if(dimension===secondary)continue;
+    orders[dimension+secondary]=rank({...query,dimension,secondary},weekly,facts);
+  }
+  return orders;
+}
+
+// Resolve identities once per batch, independently of display order. Platform
+// sessions without proof of the sender must never fall back to path ownership.
+function attribution(account:string,start:number,end:number){
+  const db=getDb();
+  const sql=`${accountSenders(db)}
+    SELECT 'sender' kind,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END id,
+      username FROM senders s LEFT JOIN users u ON u.id=s.actor WHERE s.actor IS NOT NULL
+    UNION ALL SELECT 'platform',native_id,NULL FROM platform_sessions
+    UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL FROM codex_usage_conflicts WHERE account=@account`;
+  const lookup=new Map<string,string|null>(),platform=new Set<string>();
+  for(const row of dailyStatement(db,sql).iterate({account,start,end}) as Iterable<{kind:string;id:string;username:string|null}>){
+    if(row.kind==='platform')platform.add(row.id);
+    else lookup.set(row.id,row.username);
+  }
+  return (event:string,session:string)=>({
+    sender:lookup.get(event)??null,allow_directory:Number(!lookup.has(event)&&!platform.has(session)),
+  });
+}
+
+function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,end:number){
+  const receipts:Receipt[]=[];
+  const times:number[]=[];
+  for(const row of rows){
+    const [,,cwd,model,tier,tokens,,session,,,at,event]=row;
+    const time=Date.parse(String(at));
+    if(at!=null&&!(time<=end))continue;
+    times.push(time);
+    receipts.push({...sender(String(event),String(session)),cwd,model,tier,...tokens as object} as Receipt);
+  }
+  return {receipts,times};
+}
+
+// The worker owns all scans and pricing. Only compact, immutable trees and
+// partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
+export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex):RankingIndex{
+  const weekly=currentCycle(account),directory=usageDirectoryPresenter();
+  const db=getDb(),dates:RankingIndex['dates']={};
+  const cycleStart=weekly?.cycle.start_at;
+  const start=Date.parse(cycleStart??''),end=Date.parse(weekly?.cycle.checked_at??'');
+  const cycleFacts:Fact[]=[];
+  let csv:ReturnType<typeof dailyManifest>=null;
+  try{csv=dailyManifest(account);}catch{/* Ledger repair is pending. */}
+  if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
+  // The statistics index also receives delayed platform evidence. Invalidate
+  // neighbouring local dates when a UTC receipt bucket changes.
+  const evidence=new Map<number,string>();
+  const revisions=db.prepare(`SELECT d.day,count(*) n,sum(d.requests) requests,max(d.last_ms) last
+    FROM statistics_daily d JOIN session_statistics_sources s USING(source)
+    WHERE s.agent='codex' AND s.environment=? GROUP BY d.day`);
+  for(const row of revisions.iterate(account) as Iterable<{day:number;n:number;requests:number;last:number}>)
+    evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
+  const context=createHash('sha256').update(JSON.stringify([usageRateVersion(),csv?.timezone,
+    db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
+    db.prepare('SELECT id,username FROM users ORDER BY id').all()])).digest('hex');
+  let sender:ReturnType<typeof attribution>|undefined,low=0,high=0;
+  let useLedger=!csv;
+  for(const day of days){
+    const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
+    const inCycle=!!weekly&&midnight+2*86400000>start&&midnight-86400000<=end;
+    const prior=previous?.dates[date];
+    const utc=midnight/86400000;
+    const signature=JSON.stringify([context,file,day.observed,day.accountUsd,day.partial,
+      evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)]);
+    const recent=midnight+3*86400000>Date.parse(day.checked_at);
+    if(file&&prior?.signature===signature&&!recent&&(!inCycle||prior.cycleStart===cycleStart)){
+      dates[date]={...prior,day};
+      if(inCycle)cycleFacts.push(...prior.cycleFacts);
+      continue;
+    }
+    const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
+    let facts:Fact[],part:Fact[]=[];
+    if(rows?.length&&rows.every(row=>row.length===12)){
+      if(!sender||midnight-86400000<low||midnight+2*86400000>high){
+        low=midnight-7*86400000;
+        high=midnight+2*86400000;
+        sender=attribution(account,low,high);
+      }
+      const {receipts,times}=minuteReceipts(rows,sender,Date.parse(day.checked_at));
+      facts=summarize(receipts,directory);
+      if(inCycle){
+        const included=receipts.filter((_,i)=>times[i]>=start&&times[i]<=end);
+        part=included.length===receipts.length?facts:summarize(included,directory);
+        cycleFacts.push(...part);
+      }
+    }else{
+      facts=summarize(ledgerReceipts(account,day,null),directory);
+      if(inCycle)useLedger=true;
+    }
+    dates[date]={day,signature,orders:permutations(account,day,null,facts),cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
+  }
+  const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
+  return {dates,cycle:permutations(account,undefined,weekly,facts)};
+}
+
+export function rankingPage(index:RankingIndex|undefined,query:CycleQuery,failed:boolean){
+  const {day,dimension,secondary,offset=0,limit=usageReportPageSize}=query;
+  const orders=day?index?.dates[day.date]?.orders:index?.cycle;
+  const key=dimension?dimension+rankingOrder(dimension,secondary)[1]:'flat';
+  const view=orders?.[key];
+  if(!view||view.cycle&&Date.parse(view.cycle.reset_at)<=Date.now())
+    return {...rank(query,null,[]),report_pending:!index&&!failed};
+  const refreshed=day?{checked_at:day.checked_at,report_generated_at:day.report_generated_at,quota_segments:day.quota_segments}:{};
+  return {...view,...refreshed,secondary,partial:view.partial||failed,rows:view.rows.slice(offset,offset+limit),
+    next_offset:offset+limit<view.total_rows?offset+limit:null};
+}
+
+// Single-period reconciliation used by the independent ledger checks.
+export function accountCycle(query:CycleQuery){
+  const weekly=query.day?null:currentCycle(query.account);
+  const facts=query.day||weekly?summarize(ledgerReceipts(query.account,query.day,weekly),usageDirectoryPresenter()):[];
+  return rank(query,weekly,facts);
 }

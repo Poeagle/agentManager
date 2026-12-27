@@ -14,8 +14,8 @@ import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './u
 export const USAGE_RULE_VERSION=8;
 import {quotaSamples} from './account-status.js';
 import {initQuotaLedger,quotaSummary} from './quota-ledger.js';
-import {exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
-import {readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
+import {liveMinuteRows,exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
+import {csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
 import {allCodexEnvironments,environmentConnection,getCodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
@@ -45,7 +45,7 @@ const hourlyPending=new Map<string,Promise<void>>();
 const controllers=new Map<string,AbortController>();
 const databaseStorage=()=>({kind:'database' as const,path:config.dbPath});
 const csvStorage=(id:string)=>({kind:'csv' as const,path:usageCsvDirectory(id)});
-function safeUsageCsv(id:string,days?:ReadonlySet<string>){try{return readUsageCsv(id,false,days);}catch{try{return readUsageCsv(id,true);}catch{return null;}}}
+function safeUsageCsv(id:string,days?:ReadonlySet<string>){try{return readUsageCsv(id,false,days,liveMinuteRows);}catch{try{return readUsageCsv(id,true);}catch{return null;}}}
 function pendingUsageProjection(id:string):UsageCsvSnapshot|null|undefined {
  const pending=usageCsvPending(id);
  if(!pending)return undefined;
@@ -578,7 +578,7 @@ function referencePrice(model:string|null,tier:string|null,tokens:Record<string,
  const reason:UsdReference['reason']=missing?'missing_model':'spark';
  return {...cost,usd_references:[{model:reference,reason,amount:cost.amount,requests:1}]};
 }
-function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string}){
+function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string},csv?:UsageCsvSnapshot){
  const hourly=new Map<string,OfficialApiEstimate>();
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
  const now=Date.now(),rateAt=new Date(now).toISOString();
@@ -609,11 +609,14 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
  if(tieredModels.size){
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
   const query=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
-  const selected=JSON.stringify([...new Set(rows.map(r=>r.day))]);
-  for(const event of query.iterate(id,...models,selected) as Iterable<{day:string;hour:string|null;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>){
+  const dates=new Set<string>(rows.map(r=>r.day));
+  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
+    day:string;hour:string|null;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>;
+  for(const event of events){
+   if(!event.model||!tieredModels.has(event.model))continue;
    const needsDailyPrice=tieredModels.get(event.model)?.has(event.tier);
-   const tokens=JSON.parse(event.tokens) as Record<string,number|null>&{_timezone?:string};
-   if((tokens._timezone??'UTC')!==timezone)continue;
+   const tokens=typeof event.tokens==='string'?JSON.parse(event.tokens):event.tokens;
+   if(typeof event.tokens==='string'&&(tokens._timezone??'UTC')!==timezone)continue;
    const cwd=directoryFor(event.cwd).cwd;
    const catalog=officialApiCatalog(event.model);
    const estimate=estimates.get(key(event.day,cwd,event.model));
@@ -649,9 +652,12 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    const sql=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
     WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND (model IS NULL OR model='' OR model=?)`);
    const spark=apiTariffAt('openai',sparkModel,now)?'':sparkModel;
-   for(const event of sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>){
-    const tokens=JSON.parse(event.tokens);
-    if((tokens._timezone??'UTC')!==timezone||(tokens.requests??1)!==1)continue;
+   const events=csv&&csvPriceEvents(csv,id,referenceDays,liveMinuteRows)||sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{
+     day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>;
+   for(const event of events){
+    if(event.model&&event.model!==spark)continue;
+    const tokens=typeof event.tokens==='string'?JSON.parse(event.tokens):event.tokens;
+    if(typeof event.tokens==='string'&&((tokens._timezone??'UTC')!==timezone||(tokens.requests??1)!==1))continue;
     const cwd=directoryFor(event.cwd).cwd;
     const daily=estimates.get(key(event.day,cwd,event.model));
     if(!daily)continue;
@@ -729,7 +735,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const directoryFor=usageDirectoryPresenter();
  const breakdown=(fileBreakdown??usageAggregates(id).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
   .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
- const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor);
+ const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor,fileBreakdown&&csv?csv:undefined);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
  const dayRows=[...groups.values()].sort((a,b)=>b.day.localeCompare(a.day)||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit+1);
  const apiRows=accountRequestEventEstimates(id,new Set(dayRows.map(row=>row.day)));
@@ -757,7 +763,8 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   }
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
- const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed,status?.checked_at);
+ const meter=fileBreakdown&&published&&csv?.source===usageIdentity(environment)?csv.meter:undefined;
+ const summary=meter??quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed,status?.checked_at);
  const {range:quota_range}=summary;
  const quota_hours=summary.hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
@@ -974,6 +981,9 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    &&!previous.packed&&stable&&previous.day.initialized&&previous.hour.initialized
    &&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api';
  const changed=new Set(Object.keys(revisions).filter(key=>prior?.[key]!==revisions[key]));
+ // A request may move from the open minute to CSV without changing the
+ // underlying ledger revision. Refresh the current date on each scan.
+ if(state?.checked_at)changed.add(usageDay(Date.parse(state.checked_at),timezone));
  let input=readUsageInput(id,reuse?changed:undefined);
  const published=!!(stable&&input.published&&input.csv&&input.csv.timezone===timezone&&
    input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id)));
@@ -982,7 +992,8 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const incremental=reuse&&published;
  if(incremental&&input.csv){
    const dirty=(row:unknown[])=>changed.has(String(row[0]));
-   input.csv={...input.csv,history:input.csv.history.filter(dirty),current:input.csv.current.filter(dirty)};
+   input.csv.history=input.csv.history.filter(dirty);
+   input.csv.current=input.csv.current.filter(dirty);
  }
  const deferred={...input,deferQuota:true};
  const day=cachedAccountUsage(id,deferred,{},rowLimit);
