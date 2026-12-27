@@ -14,7 +14,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, sessionToolAccessLookup, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentHistoryAllowed, agentDocsAllowed, agentDocsLiveStates, channelReportPending, channelRequestId, agentDocsTabAccessible, preparingProjectTab, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentHistoryAllowed, agentDocsAllowed, agentDocsLiveStates, channelReportPending, channelRequestId, agentDocsTabAccessible, preparingProjectTab, standbyHandshakeOwner, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsApiPath, agentDocsMcpPath, agentDocsInvokePath, agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
@@ -790,11 +790,19 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!preparing.has(req)) return;
       const method=(req.body as {method?:unknown}|undefined)?.method;
       if (typeof method!=='string' || !['initialize','notifications/initialized','tools/list','ping'].includes(method))
-        return reply.code(401).send({error:'请等待项目移动完成'});
+        return reply.code(401).send({error:'请等待会话绑定完成'});
     });
     scoped.addHook('onRequest', async (req, reply) => {
       let scope: Scope | undefined = scopeFor(req);
       if (!scope && req.method==='POST' && req.routeOptions.url===agentDocsMcpPath) {
+        const owner=standbyHandshakeOwner(req.headers.authorization);
+        if(owner){
+          const denial=routeDenial(req.method,agentDocsMcpPath,owner,true);
+          if(denial)return reply.code(403).send(denial);
+          preparing.add(req);
+          reply.header('Cache-Control','private, no-store');
+          return;
+        }
         const target=preparingProjectTab(req.headers.authorization);
         if (target?.created_by_user_id) {
           preparing.add(req);

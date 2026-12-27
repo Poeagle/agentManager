@@ -10,7 +10,7 @@ export function ProjectOpenDialog({ project, onClose, onOpen, sessionOnly=false,
   project: Project; onClose: () => void;
   onOpen: (mode: ProjectOpenMode, cli?: string) => void;
   sessionOnly?:boolean; busy?: boolean; error?: string; title?: string; harnessUrl?: string;
-  onModeChange?: () => void;
+  onModeChange?: (id:string) => void;
   renderOptions?: (mode: ProjectOpenMode, cli?: string) => ReactNode;
   isChoiceReady?: (mode: ProjectOpenMode, cli?: string) => boolean;
 }) {
@@ -47,7 +47,7 @@ export function ProjectOpenDialog({ project, onClose, onOpen, sessionOnly=false,
             onChange={event => {
               const next = event.currentTarget.value;
               if (next === choice?.id) return;
-              onModeChange?.();
+              onModeChange?.(next);
               setSelected(next);
             }}
           >

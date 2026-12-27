@@ -38,7 +38,7 @@ it('prepares history before replacing the expected session and checks the exact 
  vi.mocked(api.agent.checkSend).mockResolvedValueOnce(check).mockResolvedValueOnce({...check,native_id:'fresh',token:'brief-token'});
  render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('brief-token'));
- expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number));
+ expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number),expect.objectContaining({input:expect.any(String)}));
  expect(api.agent.conversationBrief).toHaveBeenCalledExactlyOnceWith('s', 'native', 5, expect.any(AbortSignal));
  const payload=vi.mocked(api.agent.checkSend).mock.calls[1][1],brief=parseBriefContext(payload.input)!;
  expect(brief.input).toBe('draft');expect(brief.context.turns).toEqual([{input:'旧需求',progress:'旧过程',conclusion:'旧结论'}]);
@@ -59,14 +59,14 @@ it('can start brief compaction directly without waiting for the risk condition t
  vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...check,needs_confirmation:false}).mockResolvedValueOnce({...check,native_id:'fresh',token:'after'});
  function Direct(){const guard=useConversationSendGuard('s',true,{state:null,start},newSession);return <><button onClick={()=>void guard.confirm({input:'继续'},'brief').then(result=>done(result?.token))}>简要压缩</button>{guard.dialog}</>;}
  render(<Direct/>);fireEvent.click(screen.getByRole('button',{name:'简要压缩'}));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('after'));
- expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number));expect(parseBriefContext(vi.mocked(api.agent.checkSend).mock.calls[1][1].input)?.input).toBe('继续');
+ expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number),expect.objectContaining({input:expect.any(String)}));expect(parseBriefContext(vi.mocked(api.agent.checkSend).mock.calls[1][1].input)?.input).toBe('继续');
 });
 it('allows the explicit brief action when send protection is disabled',async()=>{
  vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[{id:'old',role:'user',text:'已完成的需求',timestamp:null}]} as any);
  vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...check,enabled:false,needs_confirmation:false,can_new:false}).mockResolvedValueOnce({...check,enabled:false,native_id:'fresh',token:'after'});
  function Direct(){const guard=useConversationSendGuard('s',true,{state:null,start},newSession);return <><button onClick={()=>void guard.confirm({input:'继续'},'brief').then(result=>done(result?.token))}>简要压缩</button>{guard.dialog}</>;}
  render(<Direct/>);fireEvent.click(screen.getByRole('button',{name:'简要压缩'}));await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('after'));
- expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number));
+ expect(newSession).toHaveBeenCalledExactlyOnceWith('native',true,expect.any(Number),expect.objectContaining({input:expect.any(String)}));
 });
 it('does not create a new conversation if the user cancels while history is loading',async()=>{
  let release!:(page:any)=>void;vi.spyOn(api.agent,'conversation').mockReturnValue(new Promise(resolve=>{release=resolve;}));
@@ -149,7 +149,7 @@ it.each(['new','brief'] as const)('applies the required %s action on the current
  render(<Harness/>);
  fireEvent.click(screen.getByRole('button',{name:'发送'}));
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('after-automatic'));
- expect(newSession.mock.calls).toEqual([action==='brief'?['native',true,expect.any(Number)]:['native']]);
+ expect(newSession.mock.calls).toEqual([action==='brief'?['native',true,expect.any(Number),expect.objectContaining({input:expect.any(String)})]:['native']]);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(history).toHaveBeenCalledTimes(action==='brief'?1:0);
  const sent=vi.mocked(api.agent.checkSend).mock.calls[1][1].input;
@@ -220,4 +220,22 @@ it.each(['same','changed','denied'])('overlaps manual brief reading with checks 
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith(scenario==='same'?'ready':'rejected'));
  expect(newSession).toHaveBeenCalledTimes(scenario==='same'?1:0);
  expect(api.agent.conversationBrief).toHaveBeenCalledOnce();
+});
+
+it.each(['fresh','wrong','required'])('checks the exact fresh binding and rules on a bundled brief receipt (%s)',async mode=>{
+  vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[{id:'old',role:'user',text:'上一轮',timestamp:null}]} as any);
+  newSession.mockImplementation(async(_native,_brief,_elapsed,handoff)=>{
+    expect(parseBriefContext(handoff.input)?.input).toBe('draft');
+    handoff.onChecked({...check,native_id:mode==='wrong'?'other':'fresh',required_action:mode==='required'?'new':null,token:'bundled'});
+    return 'fresh';
+  });
+  render(<Harness/>);
+  fireEvent.click(screen.getByRole('button',{name:'发送'}));
+  fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));
+  if(mode==='fresh')await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('bundled'));
+  else{
+    expect(await screen.findByRole('alert')).toHaveTextContent(mode==='wrong'?'身份尚未确认':'仍命中自动规则');
+    expect(done).not.toHaveBeenCalled();
+  }
+  expect(api.agent.checkSend).toHaveBeenCalledTimes(1);
 });

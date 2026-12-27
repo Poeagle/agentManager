@@ -1,6 +1,6 @@
 import {applyWorkspaceTabState} from '../lib/workspace-state';
 import {ChevronDown} from 'lucide-react';
-import {sessionAgent} from '../lib/agents';
+import {agentNativeId,sessionAgent} from '../lib/agents';
 import {StatusToggle} from './StatusToggle';
 import {useCallback,useRef,useState} from 'react';
 import {CodexCreateEnvironment} from './CodexCreateEnvironment';
@@ -65,6 +65,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const nameField=useRef<HTMLTextAreaElement>(null);
   const composing=useRef(false);
   const [model,setModel]=useState('');
+  const [engine,setEngine]=useState(()=>projectOpenModes(project)[0]?.id);
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
@@ -75,18 +76,28 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const markEnvironmentReady=useCallback((ready:boolean)=>{
     setEnvironmentReady(ready);
   },[]);
+  const standby=useQuery({
+    queryKey:['agent-standby',project.id,environmentId,model.trim()],
+    enabled:engine==='codex'&&environmentReady&&!!environmentId,
+    queryFn:()=>api.sessions.prepare(project,environmentId!,model.trim()||undefined),
+    retry:false,refetchOnMount:'always',refetchInterval:60_000,gcTime:0,
+  });
   const mutation = useMutation({
-    mutationFn: ({ mode, cli, name }: { name:string; mode: 'session'; cli?: string }) => {
+    mutationFn: async ({ mode, cli, name }: { name:string; mode: 'session'; cli?: string }) => {
       if (!projectOpenModes(project).some((option) => option.mode === mode && option.cli === cli)) throw new Error('该打开方式未获授权');
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
-      return api.sessions.create({ project_id: project.id, project_path: project.path, mode,
+      const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode,
         ...(phone && name ? {tab_name:name} : {}),
         ...(phone && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
-        ...(mode === 'session' ? { cli_type: cli, background_start:true, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
+        ...(mode === 'session' ? { cli_type: cli, ...(cli==='codex'&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
       });
+      if(result.session?.status!=='running'||!agentNativeId(result.session))
+        throw Error('尚未确认引擎就绪，请先检查 agent 列表，避免重复创建。');
+      return result;
     },
+    onError:(_error,{cli})=>{if(cli==='codex')void standby.refetch();},
     onSuccess: ({ session }, { name }) => {
       if (phone && name) {
         applyWorkspaceTabState(client, {
@@ -106,7 +117,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
     },
   });
   return <ProjectOpenDialog sessionOnly={!!phone} project={project} harnessUrl={onHarnessOpen ? harnessUrl : undefined} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
-    onModeChange={() => {
+    onModeChange={id => {
+      setEngine(id);
       setModel('');
       setEnvironmentId(undefined);
       setEnvironmentReady(false);
@@ -127,6 +139,9 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       </div>}
       {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      {cli==='codex' && environmentReady && (standby.isError
+        ? <p className="project-open-message" role="alert">{standby.error.message} <button type="button" onClick={()=>void standby.refetch()}>重新准备</button></p>
+        : !standby.data?.ready && <p className="project-open-message" role="status">正在准备备用线程…</p>)}
       {phone && cli && environmentId && environmentReady && <LaunchModel key={cli+':'+environmentId}
         phone={phone} projectId={project.id} cli={cli} account={environmentId} value={model} onChange={setModel}/>}
       {phone ? <label className="phone-create-memory">
@@ -137,7 +152,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>}
     </>}
     isChoiceReady={(mode,cli)=>
-      mode!=='session'||(cli!=='codex'&&cli!=='claude')||environmentReady}
+      mode!=='session'||(cli!=='codex'&&cli!=='claude')||(environmentReady && (cli!=='codex'||(!!standby.data?.ready&&!standby.isError)))}
     onOpen={(mode, cli) => {
       if (mode === 'deepseek-harness') {
         onHarnessOpen?.();

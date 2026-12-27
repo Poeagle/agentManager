@@ -321,6 +321,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const phoneProjectIds = useMemo(() => handset ? new Set(ownedProjects.map(p=>p.id)) : undefined, [handset,ownedProjects]);
   const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(null);
   const createSessionProject = projects.find((item) => item.id === createSessionProjectId);
+  useEffect(() => {
+    if (createSessionProjectId) void loadProjectView().catch(() => {});
+  }, [createSessionProjectId]);
   const harnessUrl = appSettings?.settings?.[HARNESS_URL_SETTING];
   const sessions = useMemo(() => sessionsData?.sessions ?? [], [sessionsData]);
   const allowedProjectIds = useMemo(() => new Set(allProjects.map((project) => project.id)), [allProjects]);
@@ -413,6 +416,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     if (activeChannelTab) lastChannelTabId.current = activeChannelTab.id;
   }, [activeChannelTab]);
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
+  const warmProject=projects.find(p=>p.id===activeProjectId && p.tool_access?.can_session &&
+    p.tool_access.access_level!=='read' && p.tool_access.session_clients.includes('codex'));
+  // Keep one creation blank while the project is in the foreground. A
+  // project or account change must never claim another scope's reservation.
+  useQuery({
+    queryKey:['agent-standby',warmProject?.id,'native',''],
+    enabled:!!warmProject&&!channelsView&&activeTabState===activeTab,
+    queryFn:()=>api.sessions.prepare(warmProject!,'native'),
+    retry:false,refetchInterval:60_000,gcTime:0,
+  });
   const showProjectDirectory = activeTab === PROJECT_DIRECTORY_VIEW;
   const currentProject = projectTabs.find(tab => tab.projectId === activeProjectId);
   const mobileTitle = currentProject?.customName?.trim() || currentProject?.projectName ||

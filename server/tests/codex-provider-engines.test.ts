@@ -109,3 +109,16 @@ it('routes a native OpenAI model selected from an alternate Codex engine back to
 it('keeps native actionable status/reasons while redacting credentials',()=>{
  expect(publicCodexRpcMessage('404 model not found api_key=PRIVATE https://user:password@host/error?token=PRIVATE Bearer PRIVATE')).toBe('404 model not found api_key=[redacted] https://host/error Bearer [redacted]');
 });
+
+it('persists skills and the empty conversation in order with one native write and verifies recoverability',async()=>{
+ const id=await createStreamingCodexThread('/work','',{model:'a-model',effort:'high'},undefined,undefined,'current skill catalog');
+ expect(id).toBe(fresh);
+ const writes=calls.filter(call=>call.method==='thread/inject_items');
+ expect(writes).toHaveLength(1);
+ expect(writes[0].params).toMatchObject({threadId:id,items:[
+   {role:'developer',content:[{text:'current skill catalog'}]},
+   {role:'developer',content:[{text:expect.stringContaining('Wait for the user')}]},
+ ]});
+ expect(calls.some(call=>call.method==='turn/start')).toBe(false);
+ expect(calls.find(call=>call.method==='thread/resume')?.params.threadId).toBe(id);
+});

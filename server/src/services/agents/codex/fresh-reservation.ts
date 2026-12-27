@@ -14,12 +14,35 @@ type Reservation = {
   release:(used:boolean)=>void;
   expires:number;
   claiming?:boolean;
+  request:CodexRequest;
+  probe?:{started:number; pending:Promise<boolean>};
 };
 // Additional blanks are only for rapid consecutive switches in recently
 // active tabs. Never lend a thread to another source or account.
 const reserved=new Map<string,Reservation>();
 const followUps=new Map<string,Reservation>();
 const limits={threads:16,followUps:2,parallel:2,queued:16,lifetime:30*60_000};
+let managed=new Set<string>();
+const capacity=()=>Math.max(limits.threads,managed.size);
+const leaseLimit=()=>capacity()+limits.followUps+limits.parallel;
+
+// A live managed binding owns its slot. The LRU only applies to unregistered
+// requests arriving between reconciliations, never to another live agent.
+export function syncStandbySources(sources:Set<string>){
+  for(const id of managed)if(!sources.has(id))forgetFreshCodexConversation(id);
+  managed=sources;
+}
+export function hasDedicatedStandbySource(source:string){return managed.has(source);}
+export function standbyCoverage(){
+  const now=Date.now();
+  let ready=0;
+  for(const source of managed){
+    const slot=reserved.get(source);
+    if(slot&&!slot.claiming&&slot.expires>now)ready++;
+  }
+  return {target:managed.size,ready};
+}
+
 type Plan=(create:(request:CodexRequest,params:StartParams)=>Promise<void>)=>Promise<void>;
 type Job={
   run:()=>Promise<void>;
@@ -42,13 +65,34 @@ async function fingerprint(params:StartParams) {
   return createHash('sha256').update(JSON.stringify([await catalogKey(currentCodexEngine()),{...params,config}])).digest('hex');
 }
 
-async function blank(request:CodexRequest,id:string,expected:Pick<StartParams,'model'|'modelProvider'|'cwd'>,effort?:string) {
+export async function unmaterialized(request:CodexRequest,id:string) {
+  try {
+    await request('thread/turns/list',{threadId:id,limit:1,itemsView:'notLoaded'});
+    return false;
+  } catch(error) {
+    return error instanceof CodexRpcError && error.nativeMessage.startsWith(`thread ${id} is not materialized yet`);
+  }
+}
+
+// The reservation owns a live connection to its original engine. Join only
+// an outstanding read on that exact slot. Never cache a completed verdict.
+export function probeFresh(threadId:string) {
+  const slot=reserved.get(threadId);
+  if(!slot || slot.claiming || slot.expires<=Date.now())return;
+  if(slot.probe)return slot.probe.pending;
+  const pending=unmaterialized(slot.request,slot.id).finally(()=>{
+    if(slot.probe?.pending===pending)delete slot.probe;
+  });
+  slot.probe={started:performance.now(),pending};
+  return pending;
+}
+
+export async function blank(request:CodexRequest,id:string,expected:Pick<StartParams,'model'|'modelProvider'|'cwd'>,effort?:string,probe?:Promise<boolean>) {
   // All three probes are read-only. Require all of them before adoption.
   const [{thread},queue,unsaved]=await Promise.all([
     request('thread/read',{threadId:id}),
     request('thread/queue/list',{threadId:id,limit:1}),
-    request('thread/turns/list',{threadId:id,limit:1,itemsView:'notLoaded'}).then(
-      ()=>false,error=>error instanceof CodexRpcError&&error.nativeMessage.startsWith(`thread ${id} is not materialized yet`)),
+    probe ?? unmaterialized(request,id),
   ]);
   return unsaved&&thread?.id===id&&thread.status?.type==='idle'&&!thread.preview&&
     thread.model===expected.model&&thread.modelProvider===expected.modelProvider&&
@@ -65,7 +109,7 @@ function touch(pool:Map<string,Reservation>,source:string) {
   const slot=pool.get(source);
   if(!slot)return;
   if(slot.expires<=Date.now()){remove(pool,source);return;}
-  slot.expires=Date.now()+limits.lifetime;
+  slot.expires=Date.now()+(pool===followUps?60_000:limits.lifetime);
   pool.delete(source);
   pool.set(source,slot);
   return slot;
@@ -82,6 +126,7 @@ export function forgetFreshCodexConversation(threadId:string) {
 }
 
 export async function closeFreshCodexConversations(){
+  managed.clear();
   for(const key of queued.keys())cancelJob(key);
   preparing.clear();
   for(const key of reserved.keys())forgetFreshCodexConversation(key);
@@ -108,7 +153,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
     let release!:(used:boolean)=>void;
     const released=new Promise<boolean>(resolve=>{release=resolve;});
     const effort=params.config.model_reasoning_effort;
-    const slot={id,release,fingerprint:key,effort,expires:Date.now()+limits.lifetime};
+    const slot:Reservation={id,release,request,fingerprint:key,effort,expires:Date.now()+limits.lifetime};
     let timer:ReturnType<typeof setTimeout>|undefined;
     const expire=()=>{
       const remaining=slot.expires-Date.now();
@@ -116,11 +161,14 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
       else release(false);
     };
     try {
+      // A started thread is not ready until we can prove it is idle and empty.
+      if(managed.has(source)&&!await blank(request,id,params,effort))return;
       const extra=reserved.has(source);
       if(current()&&(!extra||reserved.get(source)?.fingerprint===key)){
         const pool=extra?followUps:reserved;
-        if(pool.size>=(extra?limits.followUps:limits.threads)){
-          const oldest=[...pool].find(([,item])=>!item.claiming)?.[0];
+        if(extra)slot.expires=Date.now()+60_000;
+        if(pool.size>=(extra?limits.followUps:capacity())){
+          const oldest=[...pool].find(([owner,item])=>!item.claiming&&(extra||!managed.has(owner)))?.[0];
           if(!oldest)return;
           if(extra)remove(pool,oldest);
           else forgetFreshCodexConversation(oldest);
@@ -148,7 +196,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
 // Keep only the most recent requests during bursts. A queued job restores
 // its own engine scope instead of inheriting the previous job's account.
 function drain(){
-  while(queued.size&&jobs.size+parallelExtras<limits.parallel&&leases.size<limits.threads+limits.followUps+limits.parallel){
+  while(queued.size&&jobs.size+parallelExtras<limits.parallel&&leases.size<leaseLimit()){
     // Prefer recent foreground activity over speculative work from past sends.
     const [source,job]=[...queued].reverse().find(([,item])=>item.burst)??queued.entries().next().value!;
     queued.delete(source);
@@ -175,7 +223,11 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
     if(queued.delete(threadId))queued.set(threadId,pending);
     return pending.done;
   }
-  if(queued.size>=limits.queued)cancelJob(queued.keys().next().value!);
+  if(queued.size>=Math.max(limits.queued,managed.size)){
+    const oldest=[...queued.keys()].find(id=>!managed.has(id));
+    if(!oldest)return Promise.resolve();
+    cancelJob(oldest);
+  }
   const engine=currentCodexEngine();
   let finish!:()=>void;
   const done=new Promise<void>(resolve=>{finish=resolve;});
@@ -193,7 +245,7 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
         let spare:Promise<void>|undefined;
         job.fillSpare=()=>{
           if(!job.burst||spare||queued.size||jobs.size+parallelExtras>=limits.parallel||
-             leases.size>=limits.threads+limits.followUps+limits.parallel)return;
+             leases.size>=leaseLimit())return;
           parallelExtras++;
           spare=runInCodexEngine(target,start).finally(()=>{parallelExtras--;drain();});
         };
@@ -203,7 +255,7 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
         if(spare){await spare;return;}
       }
       if(job.burst&&current()&&!queued.size&&reserved.has(threadId)&&!followUps.has(threadId)&&
-          leases.size<limits.threads+limits.followUps+limits.parallel)await start();
+          leases.size<leaseLimit())await start();
     }));
   }};
   queued.set(threadId,job);
@@ -211,7 +263,7 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
   return done;
 }
 
-export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams) {
+export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams,timing?:{probeLeadMs:number;turnsMs:number}) {
   const starting=preparing.get(threadId)?.starting;
   // Join an already dispatched matching launch. Never wait for the backlog
   // or a speculative model lookup before starting a foreground operation.
@@ -224,19 +276,31 @@ export async function takeFresh(threadId:string,request:CodexRequest,params:Star
   slot.claiming=true;
   try {
     const effort=params.config.model_reasoning_effort;
-    if(slot.expires>Date.now()&&slot.fingerprint===await fingerprint(params)&&
-      (!slot.effort||slot.effort===effort)&&await blank(request,slot.id,params,slot.effort)){
+    const matches=slot.expires>Date.now() && slot.fingerprint===await fingerprint(params) &&
+      (!slot.effort||slot.effort===effort);
+    const early=slot.probe;
+    const start=performance.now();
+    const probe=early && start-early.started<250 ? early.pending.then(value=>{
+      if(timing){
+        timing.probeLeadMs=Math.round(start-early.started);
+        timing.turnsMs+=Math.round(performance.now()-start);
+      }
+      return value;
+    }) : undefined;
+    if(matches&&await blank(request,slot.id,params,slot.effort,probe)){
       if(!slot.effort&&effort){
         await request('thread/settings/update',{threadId:slot.id,model:params.model,effort});
         if(!await blank(request,slot.id,params,effort))throw Error('未确认新会话推理强度');
       }
       if(reserved.get(threadId)!==slot)return;
+      if(slot.expires<=Date.now()){forgetFreshCodexConversation(threadId);return;}
       cancelJob(threadId);
       reserved.delete(threadId);
       const next=followUps.get(threadId);
       if(next&&next.fingerprint===slot.fingerprint&&next.expires>Date.now()&&
-          !reserved.has(slot.id)&&reserved.size<limits.threads){
+          !reserved.has(slot.id)&&reserved.size<capacity()){
         followUps.delete(threadId);
+        next.expires=Date.now()+limits.lifetime;
         reserved.set(slot.id,next);
       }else remove(followUps,threadId);
       slot.release(true);

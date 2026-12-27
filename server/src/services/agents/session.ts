@@ -167,11 +167,12 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     const privateUserId = privateKnowledgeAllowedForTab(session) ? userId : undefined;
-    const directories = nativeSkills
-        ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
-        : {};
+    const [paths, instructions] = await Promise.all([
+        nativeSkills ? platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) : undefined,
+        includeCatalog ? platformSkillContext(session,docs.instructions,privateUserId,!!session.project_id && agentDocsAllowed(session,'write')) : undefined,
+    ]);
+    const directories = paths ? { platformSkillDirectories: paths } : {};
     if (!includeCatalog) return { platformToolEnvironment: docs.environment, ...directories };
-    const instructions = await platformSkillContext(session,docs.instructions,privateUserId,!!session.project_id && agentDocsAllowed(session,'write'));
     return {
         platformToolEnvironment: docs.environment,
         ...(nativeSkills

@@ -14,7 +14,7 @@ import { initializeArchiveEncryption } from '../src/services/archive-encryption-
 import { knowledgeMemoryContext, managedKnowledgeContext, managedPlatformPrefix, saveManagedKnowledgeContext, sessionAgentContext } from '../src/services/agents/session.js';
 import type { AgentSession } from '../src/services/agents/types.js';
 import * as dialogue from '../src/services/conversation-reader.js';
-import { getKnowledge, knowledgeStartupCatalog, permanentlyDeleteMemory, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
+import { getKnowledge, warmSharedIndex, knowledgeSkillSummaries, knowledgeStartupCatalog, permanentlyDeleteMemory, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
 import { previousTabConversations, captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { migrateTabStorage, tabStoragePath } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -288,4 +288,35 @@ it.each(['claude','codex'] as const)('searches %s public text with human cross-a
     expect(own.json()).toMatchObject({messages:[{id:message,text:'闲聊名称显示在活跃列表'}]});
     expect((await app.inject({url:'/api/agent-docs/memory/'+message,headers})).json().text).toBe('闲聊名称显示在活跃列表');
   }finally{await app.close();}
+});
+
+it('shares startup index reads until a write queues a new revision', async () => {
+  await enableEncryption();
+  await writeKnowledge(scope, change, { user_id: owner });
+  await warmSharedIndex(scope);
+  vi.mocked(fs.open).mockClear();
+  const read = () => knowledgeStartupCatalog('project');
+  const batch = await Promise.all(Array.from({ length: 50 }, read));
+  expect(batch.every(snapshot => snapshot.titlesByScope.project?.[0] === title)).toBe(true);
+  const path = join(database.dir, 'knowledge', 'projects', 'project', 'index.json');
+  expect(vi.mocked(fs.open).mock.calls.filter(([file]) => file === path)).toHaveLength(1);
+  const before = read();
+  const update = writeKnowledge(scope, { ...change, base_revision: 1, request_id: 'new-title', title: '新版标题' }, { user_id: owner });
+  const [after, skills] = await Promise.all([read(), knowledgeSkillSummaries('project',undefined,undefined,{project:8,platform:4})]);
+  await update;
+  expect((await before).titlesByScope.project).toEqual([title]);
+  expect(after.titlesByScope.project).toEqual(['新版标题']);
+  expect(skills).toEqual([]);
+});
+
+it('refreshes precomputed startup order when usage changes without editing the index', async () => {
+  await enableEncryption();
+  await writeKnowledge(scope, change, { user_id: owner });
+  await writeKnowledge(scope, { ...change, title: '更多标题', item_id: 'second', request_id: 'second-write' }, { user_id: owner });
+  await warmSharedIndex(scope);
+  const before = (await knowledgeStartupCatalog('project')).titlesByScope.project!;
+  expect(before).toHaveLength(2);
+  const { recordKnowledgeRead } = await import('../src/services/knowledge-usage.js');
+  recordKnowledgeRead(scope, 'memory', before[1] === title ? 'fixture' : 'second');
+  expect((await knowledgeStartupCatalog('project')).titlesByScope.project).toEqual([before[1], before[0]]);
 });

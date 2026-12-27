@@ -1,6 +1,6 @@
 import '../components/SettingsPanel.css';
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {api,ApiError,type SendGuardCheck,type SendGuardPayload} from './api';
+import {api,ApiError,type SendGuardCheck,type BriefCheck,type SendGuardPayload} from './api';
 import type {CompactionPresentation} from './use-conversation-compaction';
 import {estimatedServerNow,formatDisplayTimestamp} from './display-clock';
 import {Dialog} from '../components/Dialog';
@@ -21,7 +21,7 @@ function cacheMissWarning(estimate: SendGuardCheck['cache_miss_estimate']) {
 
 interface Confirmation {token:string|undefined;nativeId:string|null;payload:SendGuardPayload}
 interface Pending {sessionId:string;payload:SendGuardPayload;resolve:(result:Confirmation|null)=>void;reject:(error:unknown)=>void;controller:AbortController;check:SendGuardCheck|null;phase:'checking'|'choice'|'preparing'|'compacting'|'new'|'unknown';action?:SendGuardAction;automatic?:SendGuardAction;preferredBrief?:boolean;error?:string;startedAt?:number}
-export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean,preparationMs?:number)=>Promise<string|void>){
+export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean,preparationMs?:number,briefCheck?:BriefCheck)=>Promise<string|void>){
  const current=useRef<Pending|null>(null),[view,setView]=useState<Pending|null>(null);
  const activeRef=useRef(active);activeRef.current=active;
  const publish=useCallback((p:Pending)=>{if(current.current===p)setView({...p});},[]);
@@ -56,15 +56,15 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
     }
     // Disabled send protection does not collect runtime; the new-session
     // endpoint still checks identity, permissions and idle state itself.
-    if(preferredAction==='brief'){if((check.enabled&&!check.can_new)||!check.native_id||!onNew)throw Error('当前会话暂不能简要压缩，请等待任务结束并确认权限。');p.phase='choice';publish(p);void choose('brief',preparing,startedAt);return;}
+    if(preferredAction==='brief'){if((check.enabled&&!check.can_new)||!check.native_id||!onNew)throw Error('当前会话暂不能简要压缩，请等待任务结束并确认权限。');p.phase='choice';void choose('brief',preparing,startedAt);return;}
     if(!check.needs_confirmation){finish(p,check.token);return;}if(!activeRef.current){finish(p,null);return;}p.phase='choice';publish(p);}).catch(error=>{if(current.current===p){p.controller.abort();current.current=null;setView(null);reject(error);}}).finally(()=>clearTimeout(timeout));
   });
  }
- const recheck=useCallback(async(p:Pending,fresh=false,expectedFreshId?:string)=>{
+ const recheck=useCallback(async(p:Pending,fresh=false,expectedFreshId?:string,bundled?:SendGuardCheck)=>{
   if(current.current!==p)return;
   const timeout=setTimeout(()=>p.controller.abort(),15000);
   try{
-   const check=await api.agent.checkSend(sessionId,p.payload,p.controller.signal);
+   const check=bundled??await api.agent.checkSend(sessionId,p.payload,p.controller.signal);
    if(p.action&&!fresh&&check.native_id!==p.check?.native_id)
     throw Error('原生会话已变化，消息尚未发送，草稿已保留');
    if(fresh&&(!check.native_id||check.native_id===p.check?.native_id||expectedFreshId&&check.native_id!==expectedFreshId))
@@ -101,11 +101,18 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
      p.phase='new';publish(p);
     }
     const bindFresh=action==='brief'||!!p.automatic;
-    const freshId=action==='brief'?await onNew?.(originalNativeId??undefined,true,Math.min(120000,Math.max(0,Math.round(estimatedServerNow()-p.startedAt)))):await onNew?.(originalNativeId??undefined);
+    let bundled:SendGuardCheck|undefined;
+    const briefCheck:BriefCheck|undefined=action==='brief' && !p.payload.batch && !p.payload.attachments?.length
+      && new TextEncoder().encode(p.payload.input).byteLength<=64*1024
+      ? {input:p.payload.input,onChecked:check=>{bundled=check;}} : undefined;
+    const freshId=action==='brief'
+      ? await onNew?.(originalNativeId??undefined,true,Math.min(120000,Math.max(0,Math.round(estimatedServerNow()-p.startedAt))),briefCheck)
+      : await onNew?.(originalNativeId??undefined);
     if(current.current===p&&p.phase==='new'){
      if(bindFresh&&!freshId)throw Error('新会话身份尚未确认，消息尚未发送，草稿已保留。');
-     p.phase='checking';publish(p);
-     await recheck(p,true,freshId||undefined);
+     p.phase='checking';
+     if(!bundled)publish(p);
+     await recheck(p,true,freshId||undefined,bundled);
     }
    }
   }catch(error){

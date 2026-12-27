@@ -1,3 +1,4 @@
+import { idlePool, closeIdlePool } from './idle-pool.js';
 import {isManagedAgentActive} from '../host.js';
 import {historyTypes} from '../history-text.js';
 import {mkdirSync,lstatSync,chmodSync,writeFileSync} from 'fs';
@@ -48,7 +49,7 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
        session.agent_session_host!=='managed'||session.mode!=='session'||session.parent_session_id||
        session.private_knowledge_state==='isolated')return;
     await inCodexThread(nativeId,async()=>{
-        const [{isAdmin,userCanUseSessionTool},{userHasPermission},{agentDocsLaunch},{warmFreshCodexConversation},
+        const [{isAdmin,userCanUseSessionTool},{userHasPermission},{agentDocsAllowed,agentDocsEnvironment},{warmFreshCodexConversation},
             {forgetFreshCodexConversation},{sessionWorkspacePath}]=await Promise.all([
             import('../../../auth.js'),import('../../rbac.js'),import('../../agent-docs.js'),import('./actions.js'),
             import('./fresh-reservation.js'),import('../session.js')]);
@@ -60,10 +61,10 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
                 canControlEnvironment(sessionEnvironmentId(binding),actorUserId)&&sessionWorkspacePath(binding)===projectPath)return binding;
         };
         const binding=current();
-        if(!binding)return;
+        if(!binding){forgetFreshCodexConversation(nativeId);return;}
         if(reason==='settings')forgetFreshCodexConversation(nativeId);
-        const tools=agentDocsLaunch(binding)?.environment;
-        if(tools)await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason!=='input');
+        const tools=agentDocsAllowed(binding)&&agentDocsEnvironment(binding);
+        if(tools)await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch');
     });
 }
 
@@ -188,7 +189,7 @@ export const codexAdapter: AgentAdapter = {
             return result;
         },
     },
-    stream: { enable: async (context) => !!context.session.id && await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id), shutdown: async () => { (await import('./streaming-upgrade.js')).stopCodexStreamingUpgrades(); await (await import('./fresh-reservation.js')).closeFreshCodexConversations(); }, observe: (context, emit, onFailure) => {
+    stream: { enable: async (context) => !!context.session.id && await (await import('./streaming-upgrade.js')).scheduleCodexStreamingUpgrade(context.session.id), shutdown: async () => { (await import('./streaming-upgrade.js')).stopCodexStreamingUpgrades(); await closeIdlePool(); await (await import('./fresh-reservation.js')).closeFreshCodexConversations(); }, observe: (context, emit, onFailure) => {
             let stopped = false, stop: ({
                 (): void;
                 respond(id: string, answer: unknown): unknown;
@@ -213,6 +214,10 @@ export const codexAdapter: AgentAdapter = {
     lifecycle: {
         supportsFreshModel: true,
         warmFresh,
+        probeFresh: ({nativeId}) => {
+            if (nativeId) void import('./fresh-reservation.js')
+                .then(module=>module.probeFresh(nativeId)).catch(()=>{});
+        },
         promoteTerminalConversation: async context => {
             const {session}=context;
             const {transferCodexEnvironment}=await import('./environment-transfer.js');
@@ -238,7 +243,11 @@ export const codexAdapter: AgentAdapter = {
             }
             return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(
                 requireNative(context),context.projectPath!,preference,undefined,context.platformToolEnvironment,
-                context.platformSkillInstructions,context.projectMoveBrief));
+                context.platformSkillInstructions,context.projectMoveBrief)).catch(async error=>{
+                if(error instanceof AgentSubmissionError && error instanceof (await import('./actions.js')).StandbyUnavailable)
+                    void warmFresh({...context,actorUserId:context.session.created_by_user_id??undefined},'input').catch(()=>{});
+                throw error;
+            });
         },
         prepareFreshInEnvironment: async (context, environmentId, preference) => {
             const environments=await import('./environments.js');
@@ -253,7 +262,7 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
+    launch: { idlePool, knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
         transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control),
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
             session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&

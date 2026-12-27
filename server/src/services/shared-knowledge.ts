@@ -224,9 +224,9 @@ async function readCatalog(path: string): Promise<Catalog | undefined> {
   const file = await openKnowledgeFile(path).catch(error => { if (!missing(error)) throw error; });
   if (!file) return;
   try {
-    const stat = await file.stat();
+    const stat = await file.stat({ bigint: true });
     if (!stat.isFile()) throw Error('共享知识索引无效');
-    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
     const cached = catalogCache.get(path);
     if (cached) {
       catalogCache.delete(path);
@@ -238,8 +238,8 @@ async function readCatalog(path: string): Promise<Catalog | undefined> {
     }
     const data: Catalog = JSON.parse(decodeKnowledge(path, await file.readFile()).toString('utf8'));
     if (data.layout !== undefined && stat.size <= maxCatalogCacheBytes) {
-      catalogCache.set(path, { fingerprint, data, bytes: stat.size });
-      catalogCacheBytes += stat.size;
+      catalogCache.set(path, { fingerprint, data, bytes: Number(stat.size) });
+      catalogCacheBytes += Number(stat.size);
       while (catalogCacheBytes > maxCatalogCacheBytes || catalogCache.size > 128) {
         const oldest = catalogCache.keys().next().value!;
         catalogCacheBytes -= catalogCache.get(oldest)!.bytes;
@@ -448,6 +448,58 @@ async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => 
   });
   mutations.set(path, running);
   try { return await running; } finally { if (mutations.get(path) === running) mutations.delete(path); }
+}
+
+// Only share the immutable index while its read is at the head of this
+// scope's queue. A queued write immediately changes the key. Keep ranking,
+// grant checks and private tab claims outside this shared read.
+const startupReads = new WeakMap<Promise<unknown>, Promise<Catalog>>();
+function startupCatalog(scope: KnowledgeScope) {
+  const path = location(scope);
+  const tail = mutations.get(path);
+  const pending = tail && startupReads.get(tail);
+  if (pending) return pending;
+  const read = withCatalog(scope, async data => data);
+  startupReads.set(mutations.get(path)!, read);
+  return read;
+}
+
+// Shared startup summaries depend on the index revision AND read ranking.
+// Keep only the launch window, never a tab's permissions or merged prompt.
+type SharedScope = Extract<KnowledgeScope, { scope: 'project' | 'platform' }>;
+type StartupRows = Awaited<ReturnType<typeof listCatalogKnowledge>>;
+const summaries = new WeakMap<Catalog, Map<KnowledgeKind, {
+  limit: number; ranking: string; rows: StartupRows;
+}>>();
+async function sharedStartupRows(scope: SharedScope, data: Catalog, kind: KnowledgeKind, limit: number) {
+  const ids = data.items.filter(item => item.kind === kind).map(item => item.id);
+  const counts = knowledgeReadCounts(scope, ids);
+  const ranking = ids.map(id => counts(kind, id)).join(',');
+  const previous = summaries.get(data)?.get(kind);
+  if (previous?.limit === limit && previous.ranking === ranking) return previous.rows;
+  const rows = await listCatalogKnowledge(scope, data, { kind, limit }, {
+    preferRead: true, startupOnly: kind === 'memory' && scope.scope === 'platform',
+  }, counts);
+  const cached = summaries.get(data) ?? new Map();
+  cached.set(kind, { limit, ranking, rows });
+  summaries.set(data, cached);
+  return rows;
+}
+
+// Read-only prefetch never replays a journal or claims a private tab.
+// An overlapping write wins through the next descriptor fingerprint check.
+let warming = 0;
+export async function warmSharedIndex(scope: SharedScope) {
+  if (!archiveEncryptionEnabled() || warming >= 4) return;
+  warming++;
+  try {
+    if (mutations.has(location(scope)) || !await scopeDirectory(scope)) return;
+    const data = await readCatalog(join(location(scope), 'index.json'));
+    if (!data?.layout) return;
+    await Promise.all([sharedStartupRows(scope, data, 'memory', 21),
+      sharedStartupRows(scope, data, 'skill', scope.scope === 'project' ? 9 : 5)]);
+  } catch { /* The authoritative read reports availability at launch. */ }
+  finally { warming--; }
 }
 
 async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (change: KnowledgeFileChange) => void) => Promise<T>) {
@@ -1064,7 +1116,8 @@ async function memorySearchText(scope:KnowledgeScope,items:Catalog['items'],id:s
   return body;
 }
 
-async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
+async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter,
+  options: KnowledgeListOptions, ranking?: ReturnType<typeof knowledgeReadCounts>) {
   const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
   const misses: {id:string; version:Revision}[]=[];
@@ -1095,7 +1148,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
       } catch { budget.limited=true; }
     }
   }
-  const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
+  const count = ranking ?? (options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0);
   const priority = (value: Summary) => !value.preference ? 0 : value.preference.status === 'explicit' ? 2
     : confirmedPreference(value.preference) ? 1 : -1;
   const matches = candidates.sort((a, b) => b.score - a.score
@@ -1266,7 +1319,9 @@ export async function knowledgeSkillSummaries(projectId: string | null | undefin
   const blocks = await Promise.allSettled(knowledgeScopesFor(projectId, privateUserId).map(async scope => {
     const filter = { kind: 'skill' as const, limit: (isProjectKnowledge(scope.scope) ? limits?.project : limits?.platform) ?? 50 };
     const probe=limits?{...filter,limit:filter.limit+1}:filter;
-    const items = await listKnowledge(scope, probe, { preferRead: !!limits });
+    const items = !limits ? await listKnowledge(scope, probe)
+      : 'userId' in scope ? await listCatalogKnowledge(scope, await startupCatalog(scope), probe, { preferRead: true })
+      : structuredClone(await sharedStartupRows(scope, await startupCatalog(scope), 'skill', probe.limit));
     const granted = await listGrantedKnowledge(scope, probe, { preferRead: !!limits });
     if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
     if(items.length>filter.limit || granted.length>filter.limit)limits?.onLimited?.('more');
@@ -1288,7 +1343,7 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
   const startupFilter = {kind:'memory' as const,limit:21};
   // Derive overrides and visible titles from the same locked revision.
   // Only the private platform profile depends on the override set.
-  const localCatalog = localScope && withCatalog(localScope,async data=>{
+  const localCatalog = localScope && startupCatalog(localScope).then(async data=>{
     const overrides=new Set(data.items.flatMap(item=>{
       const v=item.versions.at(-1);
       return item.kind==='memory' && v && !v.archived && confirmedPreference(effectivePreference(v.preference)) ? [item.id] : [];
@@ -1316,9 +1371,9 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
       return titles;
     };
     if (scope.scope === 'project') {
-      return withCatalog(scope, async data => {
+      return startupCatalog(scope).then(async data => {
         const maintenance = memoryMaintenance(data);
-        const items = await listCatalogKnowledge(scope, data, {...filter,limit:21}, { preferRead: true });
+        const items = await sharedStartupRows(scope, data, 'memory', 21);
         if (pickTitles(items).length<items.length) truncated=true;
         return { scope: scope.scope, titles: pickTitles(items),
           maintenance: maintenance.active_count >= maintenance.threshold ? maintenance : undefined };
@@ -1328,7 +1383,8 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
     const overrides=scope.scope==='private-platform' && localCatalog
       ? await localCatalog.then(result=>result.overrides,()=>null) : undefined;
     const own = scope.scope==='private-project' && localCatalog ? (await localCatalog).items
-      : await withCatalog(scope,async data=>{
+      : await startupCatalog(scope).then(async data=>{
+          if (scope.scope === 'platform') return sharedStartupRows(scope, data, 'memory', startupFilter.limit);
           const catalog=overrides===undefined?data:{...data,items:data.items.filter(item=>
             !item.versions.at(-1)?.preference || (overrides!==null && !overrides.has(item.id)))};
           return listCatalogKnowledge(scope,catalog,startupFilter,options);

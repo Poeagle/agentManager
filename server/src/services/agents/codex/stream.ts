@@ -156,12 +156,12 @@ export async function createStreamingCodexThread(cwd:string,task:string,preferen
       ...(preference?{model:preference.model,...preference.provider?{modelProvider:preference.provider}:{},...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
     const id=result.thread?.id;
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)) throw new Error('Codex 未返回原生会话标识');
-    if (skillInstructions) {
+    if (task.trim() && skillInstructions) {
       try { await injectCodexPlatformSkills(request, id, skillInstructions); }
       catch (error) { await request('thread/archive', {threadId:id}).catch(()=>{}); throw error; }
     }
     if(!task.trim()){
-      try{await persistIdleCodexThread(request,id,history);}catch(error){await request('thread/archive',{threadId:id}).catch(()=>{});throw error;}
+      try{await persistIdleCodexThread(request,id,history,skillInstructions);}catch(error){await request('thread/archive',{threadId:id}).catch(()=>{});throw error;}
     }else await request('turn/start',{threadId:id,...initialClientId?{clientUserMessageId:initialClientId}:{},input:[{type:'text',text:task,text_elements:[]}],...(preference?{model:preference.model,effort:preference.effort,...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
     return id;
   });

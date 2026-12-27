@@ -62,3 +62,13 @@
 ```json
 {"action":"call","endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"reload-agent-1"}
 ```
+
+## 网页简要压缩的发送复核
+
+仅网页登录的所有者管理员可在 `POST /api/sessions/:id/new-conversation` 中附加纯文本复核，例如 `{"brief":true,"expected_native_id":"原会话标识","brief_check_input":"简要历史与本次草稿的完整文本"}`。文本最多 64 KiB。切换成功后可带回 `send_guard`，只检查新绑定，不提交消息。缺少复核结果时单独调用 `input-check`，不要重复切换。身份变化、自动规则仍命中或未取得确认时保留草稿并停止发送。附件、批量输入和 agent 调用沿用独立检查。未授权的附加复核返回 403，参数无效返回 400。
+
+## 网页预备新 agent
+
+浏览器以当前用户身份调用 `POST /api/sessions/prepare`，例如 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"codex","environment_id":"native","count":1}`。可带与创建相同的 `launch_preference`。数量为 1 至 50，收到 `ready:true` 只表示预备完成。随后同一账号通过 `POST /api/sessions` 逐个领取，使用相同选项，去掉 `count` 并添加 `require_prepared:true`。缺少匹配预留返回 409，先刷新准备状态。禁止重复提交结果未知的创建请求。
+
+这两个预热入口仅限浏览器登录身份。预备身份只允许 MCP 握手、存活检查和发现工具，不能调用工具。预读的共享目录在领取时复核版本和权限，预备线程不含个人知识或历史。受管 agent 直接调用普通创建接口，等待 `running` 和原生 ID 后再发送。兼容的 `background_start:true` 返回 202 时尚未就绪。

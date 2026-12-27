@@ -4,7 +4,7 @@ import {WebSocketServer} from 'ws';
 import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
-import {closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
+import {standbyCoverage,syncStandbySources,closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
 import {warmFreshCodexConversation,compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexModelRecovery, readCodexModels, refreshCodexLaunchCatalogs, validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
@@ -19,6 +19,7 @@ let tier='priority';
 let differentReceipt=false;
 let uniqueStarts=false;
 let blockedStarts:Array<()=>void>|undefined;
+let holdTurns: Array<()=>void>|undefined;
 let effort:string|null='high';
 let reservedState:'changed'|'blank'|'queued'|'used'|'materialized'|'active'='blank';
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
@@ -34,7 +35,8 @@ if(blockBlankRead&&f.method==='thread/read'&&f.params.threadId===fresh){
 }
 if(f.method==='thread/turns/list'){
  if(reservedState==='blank'||reservedState==='changed'){
-  ws.send(JSON.stringify({id:f.id,error:{message:'thread '+f.params.threadId+' is not materialized yet; thread/turns/list is unavailable'}}));return;
+  const respond=()=>ws.send(JSON.stringify({id:f.id,error:{message:'thread '+f.params.threadId+' is not materialized yet; thread/turns/list is unavailable'}}));
+  if(holdTurns)holdTurns.push(respond);else respond();return;
  }
  result={data:reservedState==='used'?[{id:'used'}]:[],nextCursor:null};
 }
@@ -155,6 +157,30 @@ it('renews active blanks beyond their initial expiry without restarting them',as
  expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
 });
 
+it('does not start a foreground native thread on a managed standby miss', async()=>{
+ syncStandbySources(new Set([old]));
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('备用线程');
+ expect(calls.some(call=>call.method==='thread/start'||call.method==='turn/start')).toBe(false);
+});
+
+it('holds one dedicated blank per active agent above the old ceiling and retires only removed sources',async()=>{
+ uniqueStarts=true;
+ const sources=Array.from({length:57},()=>crypto.randomUUID());
+ syncStandbySources(new Set(sources));
+ const fill=()=>Promise.all(sources.map(source=>warmFreshCodexConversation(source,'/work',{})));
+ await fill();await fill();
+ expect(standbyCoverage()).toEqual({target:57,ready:57});
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(sources.length);
+ const remaining=sources.slice(7);
+ syncStandbySources(new Set(remaining));
+ expect(standbyCoverage()).toEqual({target:50,ready:50});
+ await vi.waitFor(()=>expect(calls.filter(c=>c.method==='thread/delete')).toHaveLength(7));
+ startRejection='must not launch synchronously';
+ const taken=await Promise.all(remaining.map(source=>prepareFreshCodexConversation(source,'/work',undefined,undefined,{})));
+ expect(new Set(taken).size).toBe(remaining.length);
+ expect(calls.filter(c=>c.method==='turn/start')).toEqual([]);
+});
+
 it('keeps a recently used source warm under eviction pressure and drains concurrent requests',async()=>{
  uniqueStarts=true;
  const ids=Array.from({length:12},()=>crypto.randomUUID());
@@ -207,6 +233,37 @@ it('checks the blank, queue and persisted turns concurrently before injecting an
    expect(calls.some(c=>c.method==='thread/queue/list'&&c.params.threadId===fresh)).toBe(true);
    expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
  }finally{blockBlankRead=false;releaseBlankRead?.();releaseBlankRead=undefined;await work;}
+});
+
+it('joins only a pending reservation probe, and still checks identity and queue at adoption',async()=>{
+ const {probeFresh}=await import('../src/services/agents/codex/fresh-reservation.js');
+ await warmFreshCodexConversation(old,'/work',{});
+ holdTurns=[];
+ let work:Promise<string>|undefined;
+ try{
+  probeFresh(old);probeFresh(old);
+  await vi.waitFor(()=>expect(holdTurns).toHaveLength(1));
+  work=prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+  await vi.waitFor(()=>expect(calls.some(c=>c.method==='thread/queue/list'&&c.params.threadId===fresh)).toBe(true));
+  expect(calls.some(c=>c.method==='thread/read'&&c.params.threadId===fresh)).toBe(true);
+  expect(holdTurns).toHaveLength(1);
+  expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
+ }finally{
+  const pending=holdTurns;holdTurns=undefined;
+  for(const send of pending)send();
+  if(work)expect(await work).toBe(fresh);
+ }
+});
+
+it('does not reuse a completed empty-thread probe after materialization',async()=>{
+ const {probeFresh}=await import('../src/services/agents/codex/fresh-reservation.js');
+ await warmFreshCodexConversation(old,'/work',{});
+ await probeFresh(old);
+ reservedState='materialized';
+ startRejection='cold start blocked';
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('cold start blocked');
+ expect(calls.filter(c=>c.method==='thread/turns/list').length).toBeGreaterThanOrEqual(2);
+ expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
 });
 
 it('takes a prepared empty thread once without waiting for another cold start',async()=>{

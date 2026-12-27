@@ -1,3 +1,4 @@
+import type {IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
@@ -140,7 +141,7 @@ export function createSession(
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const creator = getDb().prepare('SELECT created_by_user_id FROM sessions WHERE id = ?').get(sessionId) as { created_by_user_id: string | null } | undefined;
   const adapter=getAgent(cliType);
@@ -148,7 +149,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   const context=sessionAgentContext(session,{projectPath,sharedAccess:!creator?.created_by_user_id||isAdmin(creator.created_by_user_id),
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
-  const launch=await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined);
+  const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined);
   if (cancelledSessionLifecycles.has(sessionId)) {
     if (launch.nativeId) await adapter.lifecycle.discardFresh?.({...context,nativeId:launch.nativeId}).catch(()=>{});
     throw Error('会话启动已取消');
@@ -171,10 +172,10 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch): Promise<void> {
   return runSessionLifecycle(
     sessionId,
-    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId),
+    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared),
     () => undefined,
   );
 }
@@ -595,6 +596,7 @@ export function newSessionConversation(
     }
     const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
+    if(!transfer&&!move&&!replacement&&!environmentChange)adapter.lifecycle.probeFresh?.(context);
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
     let memoryUnavailable = false, usageIncomplete = false;
@@ -781,13 +783,23 @@ export function newSessionConversation(
       }
       const active=performance.now();
       const kind=options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new';
-      if (!replacement?.copiesHistory && transfer?.mode !== 'full')
-        await finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0));
-      const finished=performance.now();
-      insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
-      recordNew('completed',{related_native_id:fresh});
-      const eventStored=performance.now();
-      recordSessionBinding(current,fresh,context.nativeId);
+      // Commit the boundary, switch receipt and both statistics facts together.
+      // No observer may see a success that could still roll back.
+      const afterCommit:Array<()=>void>=[];
+      const {finished,eventStored}=getDb().transaction(()=>{
+        if (!replacement?.copiesHistory && transfer?.mode !== 'full')
+          finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0));
+        const finished=performance.now();
+        insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}},undefined,afterCommit);
+        recordNew('completed',{related_native_id:fresh},afterCommit);
+        const eventStored=performance.now();
+        recordSessionBinding(current,fresh!,context.nativeId,afterCommit);
+        return {finished,eventStored};
+      })();
+      const committed=performance.now();
+      for(const publish of afterCommit){
+        try{publish();}catch{console.warn('Conversation switch observer failed after commit');}
+      }
       const recorded=performance.now();
       if (archiveInBackground && recorded-started>10) {
         // One aggregate per slow switch. Do not log identities, payloads or paths.
@@ -801,7 +813,8 @@ export function newSessionConversation(
           dbMs:Math.round(identityStored-sourceStopped),fileMs:Math.round(bound-identityStored),
           activationMs:Math.round(active-bound),
           boundaryMs:Math.round(finished-active), serverMs:Math.round(finished-started),
-          eventMs:Math.round(eventStored-finished),statisticsMs:Math.round(recorded-eventStored),
+          eventMs:Math.round(eventStored-finished),statisticsMs:Math.round(committed-eventStored),
+          publishMs:Math.round(recorded-committed),
           throughStatisticsMs:Math.round(recorded-started),
         });
       }

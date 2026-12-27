@@ -394,6 +394,7 @@ export async function assertCodexLaunchModel(request:(method:string,params:unkno
  if(!config)return;
  rememberCodexProvider(config.model_provider);
  if(typeof config.model==='string'&&!await findFreshCodexModel(m=>m.model===config.model))throw Error(`配置模型 ${config.model} 不在当前模型服务 ${config.model_provider||'默认'} 的可用目录中；请修正配置后新开会话`);
+ return config;
 }
 
 export async function readEngineModelsForEnvironment(id:string,force=false,codexContextOnly=false):Promise<ModelChoice[]> {

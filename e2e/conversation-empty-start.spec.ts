@@ -24,8 +24,11 @@ test('new empty Codex session survives its creation connection, reload and first
  const emit=(method:string,params:unknown)=>{for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));};
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
   const f=JSON.parse(bytes);if(!f.id||!f.method)return;let result:any={};
-  if(['thread/read','thread/resume'].includes(f.method)&&!persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:`thread not loaded: ${native}`}}));return;}
+  if(f.method==='thread/turns/list'&&!persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:'thread '+native+' is not materialized yet; thread/turns/list is unavailable'}}));return;}
+  if(f.method==='thread/resume'&&!persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:`thread not loaded: ${native}`}}));return;}
   if(f.method==='thread/start'){
+   // Reject speculative refills to keep the fixture single-threaded.
+   if(persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:'fixture has one slot'}}));return;}
    starts.push(f.params);
    releaseStart=()=>socket.send(JSON.stringify({id:f.id,result:{thread:{id:native}}}));
    return;
@@ -58,22 +61,39 @@ test('new empty Codex session survives its creation connection, reload and first
   await page.goto('/');await page.getByRole('button',{name:'在 空白会话回归 新建 agent',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'新建 agent · 空白会话回归'});await dialog.getByRole('combobox',{name:'选择打开方式'}).selectOption('codex');
   const creation=page.waitForResponse(response=>response.url().endsWith('/api/sessions')&&response.request().method()==='POST');
-  await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();const response=await creation;expect(response.status()).toBe(202);expect(response.request().postDataJSON()).not.toHaveProperty('task');
-  const starting=(await response.json()).session;sessionId=starting.id;expect(starting.status).toBe('launching');
+  let answered=false;
+  void creation.then(()=>{answered=true;},()=>{});
+  const submit=dialog.getByRole('button',{name:'新建 agent',exact:true});
   const chat=page.getByRole('region',{name:'会话对话'});
-  await expect(chat).toBeVisible();
   await expect.poll(()=>!!releaseStart).toBe(true);
   expect(persisted).toBe(false);
+  expect(answered).toBe(false);
+  await expect(dialog).toBeVisible();
+  await expect(chat).not.toBeVisible();
+  await expect(submit).toBeDisabled();
   releaseStart!();
+  await expect(submit).toBeEnabled();
+  expect(starts).toHaveLength(1);
+  expect(persisted).toBe(false);
+  expect(inputs).toEqual([]);
+  await submit.click();
+  const response=await creation;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).not.toHaveProperty('task');
+  const session=(await response.json()).session;
+  sessionId=session.id;
+  expect(session).toMatchObject({status:'running',native_session_id:native});
+  expect(persisted).toBe(true);
+  await expect(chat).toBeVisible();
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();expect(persisted).toBe(true);expect(inputs).toEqual([]);
   expect(starts).toHaveLength(1);
   expect(starts[0]).not.toHaveProperty('developerInstructions');
   const startup=()=>injected.filter(text=>text.includes('8–12 个这个领域专家会用的专业词'));
   expect(startup()).toHaveLength(1);
-  expect(startup()[0].match(/<octoally_tab_identity>/g)).toHaveLength(1);
-  expect(startup()[0].match(/<octoally_platform_skills>/g)).toHaveLength(1);
+  expect(startup()[0].match(/<agents_tab_identity>/g)).toHaveLength(1);
+  expect(startup()[0].match(/<agents_platform_skills>/g)).toHaveLength(1);
   expect(startup()[0]).toContain('agent-docs');
-  expect(startup()[0].match(/<octoally_knowledge>/g)).toHaveLength(1);
+  expect(startup()[0].match(/<agents_knowledge>/g)).toHaveLength(1);
   const check=async()=>{
    const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);
    expect(response.status()).toBe(200);

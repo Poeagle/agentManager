@@ -1068,10 +1068,10 @@ type PlatformEvent = SessionLifecycleFact & {at:string};
 type OperationFacts = Partial<Pick<SessionLifecycleFact, 'message_id' | 'client_id' | 'turn_id' | 'related_native_id' | 'dimensions'>>;
 export function beginSessionAction(context: AgentContext, action: SessionAction, details: OperationFacts = {}) {
   const source = sourceFor(context);
-  if (!source) return (_state: SessionActionState, _details?: OperationFacts) => {};
+  if (!source) return (_state: SessionActionState, _details?: OperationFacts, _afterCommit?:Array<()=>void>) => {};
   const operationId = randomUUID();
   const binding = context.session;
-  const append = (state: SessionActionState, more: OperationFacts = {}) => {
+  const append = (state: SessionActionState, more: OperationFacts = {}, afterCommit?:Array<()=>void>) => {
     const at = new Date().toISOString();
     const projection=state==='requested' ? lifecycleQueries(source).projection.get(source.key) as string|undefined : undefined;
     const execution=projection ? activityContext(readJson<SessionProjectionState>(projection)) : undefined;
@@ -1081,14 +1081,17 @@ export function beginSessionAction(context: AgentContext, action: SessionAction,
       operation_id: operationId, platform_session_id: binding.id, ...details, ...more, ...(execution ? {execution} : {}),
     };
     const changed=lifecycleQueries(source).write(source,fact,context.actorUserId??null,binding.project_id??null);
-    if(changed && state==='accepted' && (action==='create'||action==='resume'))notifyProvider(source);
-    notify(source);
+    const publish=()=>{
+      if(changed && state==='accepted' && (action==='create'||action==='resume'))notifyProvider(source);
+      notify(source);
+    };
+    if(afterCommit)afterCommit.push(publish);else publish();
   };
   append('requested');
   return append;
 }
 
-export function recordSessionBinding(session: AgentSession, nativeId: string, previous: string | null) {
+export function recordSessionBinding(session: AgentSession, nativeId: string, previous: string | null, afterCommit?:Array<()=>void>) {
   const source = sourceFor({session, projectPath: session.project_path ?? null, nativeId});
   if (!source || nativeId === previous) return;
   const at = new Date().toISOString();
@@ -1099,9 +1102,12 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
     ...(previous ? {related_native_id: previous} : {}),
   };
   const changed=lifecycleQueries(source).write(source,fact,null,null);
-  if(changed)notifyProvider(source);
-  if(changed || source.db.prepare('SELECT 1 FROM statistics_native_parents WHERE parent_source=?').get(source.key))
-    notifyDailyUserUsage(source.db, source.key);
+  const publish=()=>{
+    if(changed)notifyProvider(source);
+    if(changed || source.db.prepare('SELECT 1 FROM statistics_native_parents WHERE parent_source=?').get(source.key))
+      notifyDailyUserUsage(source.db, source.key);
+  };
+  if(afterCommit)afterCommit.push(publish);else publish();
 }
 
 // Reuse statements only within one connection and physical shard. Commit

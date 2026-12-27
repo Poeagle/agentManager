@@ -66,6 +66,146 @@ describe('session creation project identity', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('keeps pre-binding MCP initialization separate from tool authorization',async()=>{
+    const {agentDocsRoutes}=await import('../src/routes/agent-docs.js');
+    const {agentDocsEnvironment,withStandbyHandshake}=await import('../src/services/agent-docs.js');
+    const mcp=Fastify({logger:false});
+    await mcp.register(agentDocsRoutes,{prefix:'/api'});
+    const identity={id:'reserved',created_by_user_id:adminId,project_id:'project-1',cli_type:'codex'};
+    const token=agentDocsEnvironment(identity).AGENT_MANAGER_COLLABORATION_SESSION;
+    const call=(method:string,suffix='')=>mcp.inject({method:'POST',url:'/api/agent-docs/mcp',
+      headers:{authorization:'Bearer '+token+suffix,accept:'application/json, text/event-stream'},
+      payload:{jsonrpc:'2.0',id:1,method,params:{}}});
+    try{
+      expect((await call('tools/list')).statusCode).toBe(401);
+      await withStandbyHandshake(identity,async()=>{
+        expect((await call('tools/list')).statusCode).toBe(200);
+        expect((await call('tools/list','x')).statusCode).toBe(401);
+        expect((await call('tools/call')).statusCode).toBe(401);
+        expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([]);
+      });
+      expect((await call('tools/list')).statusCode).toBe(401);
+    }finally{await mcp.close();}
+  });
+
+  it.each([false,true])('compares native settings by value even when the server reorders keys (changed=%s)',async changed=>{
+    const {idlePool,closeIdlePool}=await import('../src/services/agents/codex/idle-pool.js');
+    const {agentDocsEnvironment}=await import('../src/services/agent-docs.js');
+    const scope={projectId:'project-1',path:projectPath,userId:adminId,environment:'native'};
+    const nativeId=crypto.randomUUID();
+    let reads=0,writes=0;
+    vi.spyOn(codexStream,'withCodexConnection').mockImplementation(async action=>{
+      const thread={id:nativeId,cwd:projectPath,model:'alpha',status:{type:'idle'}};
+      return action(async method=>{
+        if(method==='config/read')return {config:++reads===1?{mode:1,tools:{a:true,b:false}}:{tools:{b:changed,a:true},mode:1}};
+        if(method==='thread/queue/list')return {data:[]};
+        if(method==='thread/turns/list')throw new codexStream.CodexRpcError('thread '+nativeId+' is not materialized yet');
+        if(method==='thread/inject_items')writes++;
+        return {thread};
+      },{closed:new Promise(()=>{}),userAgent:null});
+    });
+    try{
+      expect(await idlePool.warm(scope)).toBe(true);
+      const lease=idlePool.claim(scope)!;
+      try{
+        const session={id:lease.sessionId,created_by_user_id:adminId,project_id:'project-1',cli_type:'codex'};
+        const result=lease.activate(agentSession.sessionAgentContext(session,{platformToolEnvironment:agentDocsEnvironment(session)}));
+        if(changed)await expect(result).rejects.toThrow('预备线程已变化');
+        else await expect(result).resolves.toMatchObject({nativeId,sessionHost:'managed'});
+        expect(writes).toBe(changed?0:1);
+      }finally{lease.release();}
+    }finally{await closeIdlePool();}
+  });
+
+  it('shares preparation, claims once per identity, expands after use and releases only verified unused blanks',async()=>{
+    const {idlePool,closeIdlePool}=await import('../src/services/agents/codex/idle-pool.js');
+    const scope={projectId:'project-1',path:projectPath,userId:adminId,environment:'native'};
+    const starts:string[]=[],removed:string[]=[],used=new Set<string>();
+    const calls:string[]=[];
+    vi.spyOn(codexStream,'withCodexConnection').mockImplementation(async action=>{
+      const id=crypto.randomUUID();
+      const thread={id,cwd:projectPath,model:'alpha',status:{type:'idle'}};
+      return action(async(method:string)=>{
+        calls.push(method);
+        if(method==='thread/start'){starts.push(id);return {thread};}
+        if(method==='thread/read')return {thread};
+        if(method==='thread/queue/list')return {data:[]};
+        if(method==='thread/turns/list'){
+          if(used.has(id))return {data:[]};
+          throw new codexStream.CodexRpcError('thread '+id+' is not materialized yet');
+        }
+        if(method==='thread/delete')removed.push(id);
+        return {};
+      },{closed:new Promise(()=>{}),userAgent:null});
+    });
+    try{
+      expect(await idlePool.warm(scope,51)).toBe(false);
+      expect(await Promise.all([idlePool.warm(scope),idlePool.warm(scope)])).toEqual([true,true]);
+      expect(starts).toHaveLength(1);
+      expect(idlePool.claim({...scope,environment:'another'})).toBeUndefined();
+      expect(idlePool.claim({...scope,userId:'another'})).toBeUndefined();
+      expect(idlePool.claim({...scope,path:'elsewhere'})).toBeUndefined();
+      const first=idlePool.claim(scope)!;
+      expect(first).toBeDefined();
+      expect(idlePool.claim(scope)).toBeUndefined();
+      used.add(starts[0]);
+      first.release();
+      await vi.waitFor(()=>expect(starts.length).toBe(3));
+      await idlePool.warm(scope);
+      const second=idlePool.claim(scope)!;
+      const third=idlePool.claim(scope)!;
+      expect(new Set([first.sessionId,second.sessionId,third.sessionId]).size).toBe(3);
+      expect(idlePool.claim(scope)).toBeUndefined();
+      second.release();third.release();
+      await idlePool.warm(scope);
+      const batch=await app.inject({method:'POST',url:'/api/sessions/prepare',headers:{cookie},payload:{
+        project_id:'project-1',project_path:projectPath,cli_type:'codex',environment_id:'native',count:50}});
+      expect(batch.json()).toEqual({ready:true,count:50});
+      const before=starts.length;
+      const claimed=await Promise.all(Array.from({length:50},async()=>idlePool.claim(scope)));
+      expect(starts).toHaveLength(before);
+      try{
+        expect(claimed.every(Boolean)).toBe(true);
+        expect(new Set(claimed.map(lease=>lease!.sessionId)).size).toBe(50);
+        expect(idlePool.claim(scope)).toBeUndefined();
+      }finally{for(const lease of claimed)lease?.release();}
+      await idlePool.warm(scope);
+    }finally{await closeIdlePool();}
+    expect(removed.sort()).toEqual(starts.slice(1).sort());
+    expect(calls.some(m=>m==='turn/start'||m==='thread/inject_items')).toBe(false);
+    expect(idlePool.claim(scope)).toBeUndefined();
+  });
+
+  it('requires a ready standby, never launching inline on a miss or persisting a guessed identity',async()=>{
+    const pool=getAgent('codex').launch.idlePool!;
+    const warm=vi.spyOn(pool,'warm').mockResolvedValue(true);
+    const claim=vi.spyOn(pool,'claim').mockReturnValue(undefined);
+    const start=vi.spyOn(sessionManager,'spawnSession').mockResolvedValue(undefined);
+    const payload={project_id:'project-1',project_path:projectPath,mode:'session',cli_type:'codex',environment_id:'native'};
+    const prepare=(headers:{cookie:string})=>app.inject({method:'POST',url:'/api/sessions/prepare',headers,payload});
+    const outsider=createUser({username:'not-the-owner',password:'password1',role:'member'});
+    expect((await prepare({cookie:'agentmanager_session='+createAuthSession(outsider.id)})).statusCode).toBe(403);
+    expect(warm).not.toHaveBeenCalled();
+    const ready=await prepare({cookie});
+    expect(ready.json()).toEqual({ready:true,count:1});
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({projectId:'project-1',userId:adminId,path:projectPath,environment:'native'}),1);
+    const miss=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie},payload:{...payload,require_prepared:true}});
+    expect(miss.statusCode).toBe(409);
+    expect(claim).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([]);
+  });
+
+  it('rolls back creation when startup preferences cannot be persisted',async()=>{
+    getDb().exec("CREATE TRIGGER fail_name BEFORE INSERT ON user_ui_state WHEN NEW.key='project:project-1' BEGIN SELECT RAISE(ABORT,'cannot store name'); END");
+    const launch=vi.spyOn(sessionManager,'spawnSession').mockResolvedValue(undefined);
+    const response=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie},
+      payload:{project_id:'project-1',project_path:projectPath,mode:'session',cli_type:'codex',tab_name:'one',allow_private_knowledge:false}});
+    expect(response.statusCode).toBe(500);
+    expect(launch).not.toHaveBeenCalled();
+    expect(getDb().prepare("SELECT id FROM sessions WHERE project_id='project-1'").all()).toEqual([]);
+  });
+
   it('acknowledges an idle managed agent before the native thread is ready and reports failure', async () => {
     let rejectLaunch!: (error:Error)=>void;
     const adapter = getAgent('claude');

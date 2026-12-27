@@ -8,7 +8,7 @@ import {ConversationEnvironmentSelector} from '../src/components/ConversationEnv
 import {ProjectSessionCreateDialog} from '../src/components/ProjectSessionCreateDialog';
 import {copyConversationText} from '../src/lib/conversation-clipboard';
 import {api,type Project,type CodexEnvironment,type Session} from '../src/lib/api';
-vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,projects:{...actual.api.projects,list:vi.fn(async()=>({projects:[]}))},codexEnvironments:{management:vi.fn(),list:vi.fn(),save:vi.fn(),checkConnection:vi.fn(),preflight:vi.fn(),forSession:vi.fn(),sessionModels:vi.fn(),transfer:vi.fn(),usage:vi.fn(),remove:vi.fn(),closeTabs:vi.fn()},claudeEnvironments:{list:vi.fn()},sessions:{...actual.api.sessions,create:vi.fn()}}};});
+vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,projects:{...actual.api.projects,list:vi.fn(async()=>({projects:[]}))},codexEnvironments:{management:vi.fn(),list:vi.fn(),save:vi.fn(),checkConnection:vi.fn(),preflight:vi.fn(),forSession:vi.fn(),sessionModels:vi.fn(),transfer:vi.fn(),usage:vi.fn(),remove:vi.fn(),closeTabs:vi.fn()},claudeEnvironments:{list:vi.fn()},sessions:{...actual.api.sessions,prepare:vi.fn(async()=>({ready:true})),create:vi.fn()}}};});
 vi.mock('../src/lib/conversation-clipboard',()=>({copyConversationText:vi.fn(async()=>{})}));
 const native:CodexEnvironment={id:'native',name:'xlli 默认账号',kind:'native',enabled:true,allowed_user_ids:null};
 const account:CodexEnvironment={id:'account:ymchen',name:'ymchen Codex',kind:'account',enabled:true,allowed_user_ids:['ymchen'],connection:{authMethod:'key',username:'ymchen',port:22,identityFile:'',codexCommand:'codex',codexHome:''}};
@@ -135,13 +135,13 @@ describe('Codex environments UI',()=>{
  it('disables account switching while a task is running',async()=>{mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:'codex'})} sessionId="s" busy/>);expect(await screen.findByRole('combobox',{name:'选择 Codex 账号环境'})).toBeDisabled();});
  it('creates a new Codex tab with the authorized account instead of falling back to native',async()=>{
   const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['codex']}};
-  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
+  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s',native_session_id:'ready',status:'running'} as any});mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'新 agent Codex 环境'})).toHaveValue(account.id));await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'新建 agent'}));await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({environment_id:account.id,cli_type:'codex'})));
  });
  it('blocks new agents when no Codex environments are authorized',async()=>{vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[]});const ready=vi.fn();const {CodexCreateEnvironment}=await import('../src/components/CodexCreateEnvironment');mount(<CodexCreateEnvironment projectId="p" onChange={vi.fn()} onReady={ready}/>);expect(await screen.findByRole('alert')).toHaveTextContent('没有可使用');expect(ready).toHaveBeenLastCalledWith(false);});
  it('creates a Claude tab with the selected Provider through the normal project flow',async()=>{
   const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
-  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
+  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s',native_session_id:'ready',status:'running'} as any});
   mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   const select=await screen.findByRole('combobox',{name:'新会话 Claude Provider'});
   await waitFor(()=>expect(select).toHaveValue('anthropic'));
@@ -153,7 +153,7 @@ describe('Codex environments UI',()=>{
  });
  it('creates a Claude tab with the native Provider without an environment authorization error',async()=>{
   const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
-  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
+  vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s',native_session_id:'ready',status:'running'} as any});
   mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'新会话 Claude Provider'})).toHaveValue('anthropic'));
   await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());

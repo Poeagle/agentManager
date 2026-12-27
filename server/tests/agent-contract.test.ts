@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.1.2');
+    expect(contract.version).toBe('7.1.3');
     expect(contract.endpoints.find(e=>e.path==='/api/scheduled-tasks/:id/logs/:runId'))
       .toMatchObject({resource:'scheduled_task',operations:['logs'],request:{after:{type:'integer'},stage:{type:'integer'}}});
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/invoke')?.request?.select?.description)
@@ -47,7 +47,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
       .toContain('tokens, requests, tool_calls, costs[].breakdown');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request)
-      .toMatchObject({brief:{type:'boolean', required:false},preparation_ms:{type:'integer',required:false}});
+      .toMatchObject({brief:{type:'boolean', required:false},brief_check_input:{type:'string',required:false},preparation_ms:{type:'integer',required:false}});
     for (const path of ['/api/scheduled-tasks/:id/run','/api/agent-docs/messages']) {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path===path)?.description)
         .toContain('archives and deletes the previous conversation');
@@ -187,6 +187,11 @@ describe('Agent API contract', () => {
     expect(stream?.keywords).toContain('查看工具调用详情');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request?.batch?.description).toContain('client_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request?.attachments?.description).toContain('outside project/Git');
+    const prepare=contract.endpoints.find(e=>e.path==='/api/sessions/prepare');
+    expect(prepare?.description).toContain('Browser only');
+    expect(prepare?.keywords).toContain('批量准备备用线程');
+    expect(prepare?.request).toHaveProperty('count');
+    expect(contract.endpoints.find(e=>e.method==='POST'&&e.path==='/api/sessions')?.request).toHaveProperty('require_prepared');
     const inputCheck=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input-check');
     expect(inputCheck).toMatchObject({
       method:'POST',description:expect.stringContaining('selected Provider identities'),response:{required_action:expect.any(String),cache_miss_estimate:expect.stringContaining('ordinary input rate'),token:expect.stringContaining('null')},

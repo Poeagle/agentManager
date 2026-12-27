@@ -146,8 +146,8 @@ function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget
         session={canWrite ? session : {...session, my_access_level:'read'}}
         userId={userId} active={active} channelMessages={history}  sessionTools={tools}
         onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
-        onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId,brief,preparationMs) => {
-          const next = await resume.newConversation(session.id, preference, nativeId, environmentId, brief, preparationMs);
+        onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId,brief,preparationMs,briefCheck) => {
+          const next = await resume.newConversation(session.id, preference, nativeId, environmentId, brief, preparationMs, briefCheck);
           refresh();
           return next;
         } : undefined}
