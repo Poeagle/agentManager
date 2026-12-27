@@ -25,6 +25,7 @@ export type ReportResult = {
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
   priceVersion?:string;
+  restoreContext?:string;
   rankBuckets?:Partial<Record<'day'|'hour',RankBucket[]>>;
   rankings?:Partial<Record<'day'|'hour',UsageRank[]>>;
   periods?:Partial<Record<'day'|'hour',Period[]>>;
@@ -110,16 +111,18 @@ function discard(key: string) {
   revision++;
 }
 
-async function buildReports(runGeneration: number) {
+async function buildReports(runGeneration: number, restoreOnly=false) {
+  const started=performance.now();
   const targets = reportTargets();
   const retainedKeys = new Set(targets.map(target => target.key));
   const pendingKeys = new Set(retainedKeys);
   for (const key of snapshots.keys()) if (!retainedKeys.has(key)) discard(key);
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
-  if (!targets.length) return;
+  // Run once at startup even with no accounts to prune removed sources.
+  if (!targets.length&&!restoreOnly) return;
 
   const restoreKeys = targets.filter(target => !snapshots.has(target.key)).map(target => target.key);
-  const child = createCodexWorker('usage-report-worker', { targets, restoreKeys }, 384);
+  const child = createCodexWorker('usage-report-worker', { targets, restoreKeys, restoreOnly }, 384);
   worker = child;
   // One collection can publish several accounts and shared groups. Refresh
   // active dashboards once per pass, not once for every account.
@@ -148,21 +151,28 @@ async function buildReports(runGeneration: number) {
     });
   } catch (error) {
     if (runGeneration !== generation) return;
-    for (const key of pendingKeys) unavailable.add(key);
+    if(!restoreOnly)for (const key of pendingKeys) unavailable.add(key);
     throw error;
   } finally {
     clearTimeout(timeout);
+    if(restoreOnly&&changed)console.info('Restored usage reports (ms)',Math.round(performance.now()-started));
     if(changed && runGeneration===generation) broadcastEphemeral({type:codexInsightsUpdatedEvent});
     await child.terminate();
     if (worker === child) worker = undefined;
   }
 }
 
+// Bootstrap can run while the raw receipt index is still being rebuilt.
+// Coalesce a concurrent collection into a normal refresh after the restore.
+export function restoreUsageReports(): Promise<void> {
+  return active??refreshReports(3,true);
+}
+
 export function refreshUsageReports(): Promise<void> {
   return refreshReports(3);
 }
 
-function refreshReports(retriesRemaining: number): Promise<void> {
+function refreshReports(retriesRemaining: number,restoreOnly=false): Promise<void> {
   if (active) {
     refreshQueued = true;
     return active;
@@ -173,7 +183,10 @@ function refreshReports(retriesRemaining: number): Promise<void> {
   active = (async () => {
     do {
       refreshQueued = false;
-      await buildReports(runGeneration);
+      if(restoreOnly){
+        await buildReports(runGeneration,true).catch(()=>{}); // optional cache, never block collection
+        restoreOnly=false;
+      }else await buildReports(runGeneration);
     } while (refreshQueued && generation === runGeneration);
   })().catch(error => {
     failed = true;

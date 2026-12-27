@@ -10,7 +10,7 @@ import { initModelPricing } from '../src/services/agents/model-pricing.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import * as workers from '../src/services/agents/codex/worker.js';
-import { packReport, estimateDailyQuotaShare, readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
+import { packReport, estimateDailyQuotaShare, readUsageReport, refreshUsageReports, restoreUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
 
 it('allocates observed quota to personal usage using the matching local day or full hours', async () => {
   const fixture = createTestDatabase();
@@ -136,19 +136,24 @@ it('restores the exact prior report before recalculating after a process restart
     expect(prior).toHaveProperty('report_generated_at');
     await stopUsageReports();
 
-    child = workers.createCodexWorker('usage-report-worker', {targets:[target], restoreKeys:[target.key]}, 384);
+    child = workers.createCodexWorker('usage-report-worker', {targets:[target], restoreKeys:[target.key],restoreOnly:true}, 384);
+    const exited=once(child,'exit');
     const [first] = await once(child, 'message');
     expect(first).toMatchObject({
       fromDisk:true, generatedAt:'report_generated_at' in prior ? prior.report_generated_at : undefined,
       day:{rows:JSON.parse(JSON.stringify(prior.rows)),checked_at:checkpoint,partial:prior.partial},
     });
+    expect(await exited).toEqual([0]);
+    publishUsageCsv('native', {day,timezone,checkpoint,quota:[],history:[],current:[]});
+    await restoreUsageReports();
+    expect(await readUsageReport(target,'day')).toMatchObject({initialized:false,report_pending:true});
   } finally {
     await child?.terminate();
     await stopUsageReports();
     vi.unstubAllEnvs();
     fixture.cleanup();
   }
-}, 15_000);
+}, 30_000);
 
 it('pages the full selection beyond both former limits and rejects a stale revision',async()=>{
  const fixture=createTestDatabase();
@@ -241,4 +246,33 @@ it('counts same-name project directories once in calendars and rankings, retaini
  expect(projects).toMatchObject([{label:'app',tokens:50}]);
  expect(projects![0].path).toBeUndefined();
  expect(report.day.rows).toHaveLength(2);
+});
+
+it('keeps only the derived report across disposal of the volatile index and rejects damaged snapshots', async () => {
+  const fixture = createTestDatabase();
+  const {createAccountIndex,releaseAccountIndex}=await import('../src/db/account-index.js');
+  const {openUsageReportCache}=await import('../src/services/agents/codex/usage-report-cache.js');
+  const {readdirSync,appendFileSync}=await import('node:fs');
+  try {
+    const target={key:'fixture',group:false,ids:['fixture']};
+    const report={key:target.key,day:{initialized:true,rows:[]},hour:{initialized:true,rows:[]},generatedAt:new Date().toISOString()};
+    const body=JSON.stringify(report);
+    createAccountIndex(fixture.path);
+    openUsageReportCache(fixture.path,[target]).write(report as never,body,Buffer.byteLength(body));
+    releaseAccountIndex();
+    createAccountIndex(fixture.path);
+    const cache=openUsageReportCache(fixture.path,[target]);
+    expect(cache.read(target.key)).toMatchObject(report);
+    expect(cache.read('wrong-source')).toBeUndefined();
+    const dir=join(fixture.dir,'usage-csv','reports');
+    const files=readdirSync(dir);
+    expect(files).toHaveLength(1);
+    appendFileSync(join(dir,files[0]),'damaged');
+    expect(cache.read(target.key)).toBeUndefined();
+    openUsageReportCache(fixture.path,[]);
+    expect(readdirSync(dir)).toEqual([]);
+  } finally {
+    releaseAccountIndex();
+    fixture.cleanup();
+  }
 });

@@ -2,7 +2,7 @@ import { registerStartupRoutes } from './startup-routes.js';
 import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/usage-collector.js';
-import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
+import {refreshUsageReports,restoreUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
 import {collectSessionStatisticsInventory,repairSessionPrices,startSessionStatistics,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
@@ -217,6 +217,7 @@ async function start() {
       app.log.warn({ err, agent: id }, 'Background session identity recovery failed');
     }
   }));
+  void restoreUsageReports().catch(() => app.log.warn('Unable to restore account usage reports'));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
   // Report refreshes are single-flight and coalesce later publications.

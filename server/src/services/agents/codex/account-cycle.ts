@@ -1,3 +1,4 @@
+import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
 import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
@@ -207,21 +208,35 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
 
 // Resolve identities once per batch, independently of display order. Platform
 // sessions without proof of the sender must never fall back to path ownership.
-function attribution(account:string,start:number,end:number){
+function attribution(account:string,start:number,end:number,receiptStart:number){
   const db=getDb();
-  const sql=`${accountSenders(db)}
+  const sql=`${accountSenders(db,true)}
     SELECT 'sender' kind,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END id,
-      username FROM senders s LEFT JOIN users u ON u.id=s.actor WHERE s.actor IS NOT NULL
-    UNION ALL SELECT 'platform',native_id,NULL FROM platform_sessions
-    UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL FROM codex_usage_conflicts WHERE account=@account`;
+      username,s.day FROM senders s LEFT JOIN users u ON u.id=s.actor WHERE s.actor IS NOT NULL
+    UNION ALL SELECT 'platform',native_id,NULL,NULL FROM platform_sessions
+    UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL,NULL FROM codex_usage_conflicts WHERE account=@account`;
   const lookup=new Map<string,string|null>(),platform=new Set<string>();
-  for(const row of dailyStatement(db,sql).iterate({account,start,end}) as Iterable<{kind:string;id:string;username:string|null}>){
+  const assignments=new Map<string,string[]>(),conflicts:string[]=[];
+  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
     if(row.kind==='platform')platform.add(row.id);
-    else lookup.set(row.id,row.username);
+    else{
+      lookup.set(row.id,row.username);
+      if(row.kind==='conflict')conflicts.push(row.id);
+      else if(receiptStart>start){
+        const entries=assignments.get(row.day)??[];
+        entries.push(JSON.stringify([row.id,row.username]));
+        assignments.set(row.day,entries);
+      }
+    }
   }
-  return (event:string,session:string)=>({
-    sender:lookup.get(event)??null,allow_directory:Number(!lookup.has(event)&&!platform.has(session)),
-  });
+  const scope=JSON.stringify([[...platform].sort(),conflicts.sort()]);
+  return {
+    signature:(date:string)=>createHash('sha256').update(scope)
+      .update(JSON.stringify(assignments.get(date)?.sort()??[])).digest('hex'),
+    resolve:(event:string,session:string)=>({
+      sender:lookup.get(event)??null,allow_directory:Number(!lookup.has(event)&&!platform.has(session)),
+    }),
+  };
 }
 
 function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,end:number){
@@ -232,7 +247,7 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
     const time=Date.parse(String(at));
     if(at!=null&&!(time<=end))continue;
     times.push(time);
-    receipts.push({...sender(String(event),String(session)),cwd,model,tier,...tokens as object} as Receipt);
+    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,...tokens as object} as Receipt);
   }
   return {receipts,times};
 }
@@ -259,17 +274,28 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   const context=createHash('sha256').update(JSON.stringify([usageRateVersion(),csv?.timezone,
     db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
     db.prepare('SELECT id,username FROM users ORDER BY id').all()])).digest('hex');
-  let sender:ReturnType<typeof attribution>|undefined,low=0,high=0;
+  // Preserve the full platform-session window even on small refreshes.
+  // Restrict the expensive receipt join to the local dates being checked.
+  const latest=days[0];
+  const cutoff=latest?Date.parse(latest.checked_at):NaN;
+  const openDate=latest?usageDay(cutoff,latest.timezone):'';
+  const firstRecent=Math.floor(cutoff/86400000)*86400000-2*86400000;
+  const firstDate=new Date(Number.isFinite(firstRecent)?firstRecent:0).toISOString().slice(0,10);
+  const recentStart=latest?.timezone===usageTimezone()?Date.parse(firstDate+'T00:00:00')-1:firstRecent-86400000;
+  const newest=days.reduce((max,day)=>Math.max(max,Date.parse(day.date)),0);
+  const recentSenders=csv&&newest>=firstRecent
+    ?attribution(account,newest-7*86400000,newest+2*86400000,recentStart):undefined;
+  let history:ReturnType<typeof attribution>|undefined,low=0,high=0;
   let useLedger=!csv;
   for(const day of days){
     const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
     const inCycle=!!weekly&&midnight+2*86400000>start&&midnight-86400000<=end;
     const prior=previous?.dates[date];
     const utc=midnight/86400000;
-    const signature=JSON.stringify([context,file,day.observed,day.accountUsd,day.partial,
-      evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)]);
-    const recent=midnight+3*86400000>Date.parse(day.checked_at);
-    if(file&&prior?.signature===signature&&!recent&&(!inCycle||prior.cycleStart===cycleStart)){
+    const recent=midnight>=firstRecent;
+    const signature=JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,
+      recent?recentSenders?.signature(date):[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)]]);
+    if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||prior.cycleStart===cycleStart)){
       dates[date]={...prior,day};
       if(inCycle)cycleFacts.push(...prior.cycleFacts);
       continue;
@@ -277,10 +303,11 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
     let facts:Fact[],part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
-      if(!sender||midnight-86400000<low||midnight+2*86400000>high){
+      let sender=recent?recentSenders:history;
+      if(!sender||(!recent&&(midnight-86400000<low||midnight+2*86400000>high))){
         low=midnight-7*86400000;
         high=midnight+2*86400000;
-        sender=attribution(account,low,high);
+        history=sender=attribution(account,low,high,low);
       }
       const {receipts,times}=minuteReceipts(rows,sender,Date.parse(day.checked_at));
       facts=summarize(receipts,directory);

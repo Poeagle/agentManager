@@ -965,6 +965,19 @@ it('groups directory users without a platform account, but keeps verified sender
  const read=(dimension:'user'|'project')=>rankingPage(index,{account:'native',dimension,day},false).rows;
  expect(read('user')).toEqual(users);
  expect(read('project').find(row=>row.name==='shared')).toEqual(shared);
+ // A later checkpoint closes this day. Rechecking evidence must not reprice
+ // an unchanged partition, but a late platform binding must still win.
+ const next={...day,checked_at:'2026-12-23T13:00:00Z'};
+ db.prepare("UPDATE codex_usage_status SET checked_at=? WHERE account='native'").run(next.checked_at);
+ exportUsageCsv('native');
+ const closed=buildRankingIndex('native',[next]);
+ const stable=buildRankingIndex('native',[next],closed);
+ expect(stable.dates[day.date].orders===closed.dates[day.date].orders).toBe(true);
+ tab('late-binding','event-0',other);
+ const updated=buildRankingIndex('native',[next],stable);
+ const after=rankingPage(updated,{account:'native',dimension:'user',day:next},false).rows;
+ expect(after.find(row=>row.name==='daily-other')?.requests).toBe(3);
+ expect(after.find(row=>row.name==='alice')?.requests).toBe(1);
 });
 
 it('never treats conflicting platform bindings as an external directory user',async()=>{
