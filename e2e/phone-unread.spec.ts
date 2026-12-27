@@ -316,3 +316,50 @@ test('phone directory toolbar keeps short paths inline and scrolls in whole rows
   await select.tap();
   await expect(dialog.getByLabel('项目路径')).toHaveValue(path);
 });
+
+test('standalone phone keeps the bottom tabs at the safe area when the viewport excludes the status bar', async ({ page }, info) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  await page.setViewportSize({ width: 393, height: 852 });
+  const device = await page.context().newCDPSession(page);
+  try {
+    await device.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } });
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { configurable: true, value: true }));
+    await page.goto('/');
+    const tabs = page.getByRole('navigation', { name: '手机主导航' });
+    const filter = page.getByRole('searchbox', { name: '筛选消息或项目' });
+    await expect(tabs).toBeVisible();
+    const tabTop = async () => (await tabs.boundingBox())!.y;
+    const setViewport = (height: number, offsetTop = 0) => page.evaluate(({ height, offsetTop }) => {
+      const viewport = window.visualViewport!;
+      Object.defineProperties(viewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: offsetTop },
+      });
+      viewport.dispatchEvent(new Event('resize'));
+    }, { height, offsetTop });
+
+    // The 61px tab bar sits immediately above the 34px home indicator inset.
+    expect(await tabTop()).toBe(852 - 34 - 61);
+    const searchTop = (await filter.boundingBox())!.y;
+    await setViewport(852 - 59);
+    await page.screenshot({ path: info.outputPath('standalone-home.png') });
+    expect(await tabTop()).toBe(852 - 34 - 61);
+    expect((await filter.boundingBox())!.y).toBe(searchTop);
+
+    await filter.focus();
+    await setViewport(420, 65);
+    expect(await tabTop()).toBe(65 + 420 - 34 - 61);
+    await filter.blur();
+    await setViewport(852 - 59);
+    expect(await tabTop()).toBe(852 - 34 - 61);
+    await page.evaluate(() => Reflect.deleteProperty(navigator, 'standalone'));
+    await setViewport(852 - 59);
+    expect(await tabTop()).toBe(852 - 59 - 34 - 61);
+  } finally {
+    await device.detach();
+  }
+});

@@ -43,6 +43,8 @@ export function usePhoneWorkspace(
   useEffect(() => {
     const root = layout.current;
     if (!mobile || !root) return;
+    const workspace = root.parentElement!;
+    const standalone = window.matchMedia('(display-mode: standalone)');
     const viewport = window.visualViewport;
     const style = document.documentElement.style;
     function measure() {
@@ -51,9 +53,21 @@ export function usePhoneWorkspace(
       // Track Safari's focus zoom while typing, but ignore zoom in file previews.
       const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
       if (viewport.scale !== 1 && !editing) return;
+      // The standalone viewport can exclude the status bar even though the
+      // workspace already reserves it as top padding. Keep keyboard pans intact.
+      let height = viewport.height;
+      const gap = screen.height - height;
+      if (
+        gap > 0 && viewport.scale === 1 && viewport.offsetTop === 0 &&
+        Math.round(viewport.width) === screen.width &&
+        (standalone.matches || ('standalone' in navigator && navigator.standalone === true))
+      ) {
+        const inset = parseFloat(getComputedStyle(workspace).paddingTop);
+        if (inset > 0 && Math.abs(gap - inset) < 1) height = screen.height;
+      }
       style.setProperty('--phone-width', viewport.width + 'px');
       style.setProperty('--phone-left', Math.max(0, viewport.offsetLeft) + 'px');
-      style.setProperty('--phone-height', viewport.height + 'px');
+      style.setProperty('--phone-height', height + 'px');
       style.setProperty('--phone-top', Math.max(0, viewport.offsetTop) + 'px');
     }
     // In standalone mode the first event can precede the keyboard animation.
@@ -70,7 +84,6 @@ export function usePhoneWorkspace(
     viewport?.addEventListener('resize', measure);
     viewport?.addEventListener('scroll', measure);
 
-    const workspace = root.parentElement!;
     const header = workspace.querySelector<HTMLElement>('.workspace-header');
     const home = workspace.querySelector<HTMLElement>('.phone-home');
     const unbind = bindSwipeBack({ workspace, root, header, home, onBack });
