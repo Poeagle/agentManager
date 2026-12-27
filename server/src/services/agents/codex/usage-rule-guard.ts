@@ -33,7 +33,7 @@ export function assertUsageRebuildPreserves(db:Database.Database,account:string,
     WHEN a.cwd IS NOT b.cwd THEN 'directory'
     WHEN a.day IS NOT b.day THEN 'date'
     WHEN a.model IS NOT b.model THEN 'model' ELSE 'matched' END code
-   FROM main.codex_usage_records a LEFT JOIN usage_stage.codex_usage_records b USING(account,event_id)
+   FROM codex_usage_records a LEFT JOIN usage_stage.codex_usage_records b USING(account,event_id)
    LEFT JOIN usage_stage.echoes e ON e.id=b.event_id WHERE a.account=?
   ), daily AS (
    SELECT code,day,count(*) n,min(sample) sample FROM checks GROUP BY code,day

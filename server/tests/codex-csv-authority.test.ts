@@ -1,0 +1,125 @@
+import {afterEach,expect,it} from 'vitest';
+import {join} from 'node:path';
+import {writeFileSync} from 'node:fs';
+import {createTestDatabase} from './helpers/database.js';
+import {closeDb,getDb,initDb} from '../src/db/index.js';
+import {initAccountUsage} from '../src/services/agents/codex/account-usage.js';
+import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
+import {dailyManifest,usageCsvDirectory,readMinuteRows} from '../src/services/agents/codex/usage-csv.js';
+import {startUsageArchive,flushUsageArchive} from '../src/services/agents/codex/usage-archive.js';
+
+let fixture:ReturnType<typeof createTestDatabase>;
+afterEach(()=>fixture?.cleanup());
+
+it('retires account tables only after a lossless CSV cutover and replays identity-only, live and closed receipts',async()=>{
+ fixture=createTestDatabase();
+ initAccountUsage();
+ initAccountStatus();
+ let db=getDb();
+ const day='2026-09-01',at=day+'T12:01:32.123Z';
+ const tokens={input_tokens:6,cached_input_tokens:null,output_tokens:2,reasoning_output_tokens:1,total_tokens:8,
+    _session:'s',_turn:'t',_legacy_key:'a'.repeat(64),_request_key:'b'.repeat(64)};
+ db.prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)').run('native',Buffer.alloc(32,5),day,'UTC');
+ db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run('native','c'.repeat(64),day,'/data/a/app','test',null,null,JSON.stringify(tokens),day+'T12:00:00Z',at);
+ db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run('native','i','test@example.invalid',at,1900000000,15);
+ db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native','i',at,day+'T12:00:00Z','{"hours":[]}');
+ db.prepare('INSERT INTO codex_usage_file_checkpoints VALUES(?,?,?)').run('native','f','{"offset":10}');
+ const raw=()=>db.prepare('SELECT * FROM codex_usage_records ORDER BY event_id').all();
+ const expected=raw();
+ closeDb();
+ expect((await initDb(startUsageArchive)).backup).toBe('pages');
+ db=getDb();
+ initAccountUsage();
+ initAccountStatus();
+ const durable=()=>db.prepare("SELECT name FROM main.sqlite_schema WHERE name IN ('codex_usage_records','codex_quota_samples','codex_usage_intervals','codex_usage_file_checkpoints','codex_usage_events')").all();
+ expect(durable()).toEqual([]);
+ expect(raw()).toEqual(expected);
+ const first=dailyManifest('native')!;
+ expect(readMinuteRows('native',day,first)).toMatchObject([[day,day+'T12:01:00.000Z','/data/a/app','test',null,{total_tokens:8},1,'s',null,day+'T12:00:00Z',at,'c'.repeat(64)]]);
+ const tomorrow='2026-09-02';
+ db.prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)').run('native','text-id',tomorrow,'UTC');
+ flushUsageArchive('native');
+ expect(dailyManifest('native')!.dates[day].usage).toBe(first.dates[day].usage);
+ closeDb();
+ await initDb();
+ startUsageArchive();
+ db=getDb();
+ expect(durable()).toEqual([]);
+ expect(raw()).toHaveLength(3);
+ expect(raw()).toEqual(expect.arrayContaining(expected));
+ expect(db.prepare('SELECT used FROM codex_quota_samples').pluck().get()).toBe(15);
+ expect(db.prepare('SELECT data FROM codex_usage_intervals').pluck().get()).toBe('{"hours":[]}');
+ expect(db.prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe('{"offset":10}');
+ const name=dailyManifest('native')!.dates[day].usage;
+ closeDb();
+ writeFileSync(join(usageCsvDirectory('native'),name),'bad');
+ await initDb();
+ expect(()=>startUsageArchive()).toThrow(/checksum/i);
+});
+
+it('replays quota samples after an interrupted publish and shares the index with a collection worker',async()=>{
+ fixture=createTestDatabase();
+ const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const {stageQuotaSample}=await import('../src/services/agents/codex/usage-archive-data.js');
+ const {runUsageJob,stopUsageJobs}=await import('../src/services/agents/codex/usage-collection-jobs.js');
+ const {markUsageCsvPending}=await import('../src/services/agents/codex/usage-csv-export.js');
+ const {accountIndex}=await import('../src/db/account-index.js');
+ const {existsSync}=await import('node:fs');
+ initModelPricing();
+ startUsageArchive();
+ const root=accountIndex(fixture.path)!;
+ const at='2026-10-21T12:01:00.000Z';
+ const sample=['native','identity','test@example.invalid',at,1900000000,25];
+ stageQuotaSample(sample);
+ closeDb();
+ expect(existsSync(root)).toBe(false);
+ await initDb();
+ startUsageArchive();
+ const db=getDb();
+ expect(db.prepare("SELECT count(*) FROM codex_quota_samples").pluck().get()).toBe(1);
+ db.prepare("INSERT INTO codex_account_status(account,identity) VALUES('native','identity')").run();
+ db.prepare("INSERT INTO codex_usage_sources VALUES('native','identity')").run();
+ db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(at);
+ markUsageCsvPending('native','2026-10-21');
+ try{
+  await runUsageJob({kind:'publish-pending',account:'native'});
+  expect(db.prepare('SELECT count(*) FROM codex_usage_csv_pending').pluck().get()).toBe(0);
+  expect(dailyManifest('native')!.version).toBe(3);
+ }finally{await stopUsageJobs();}
+ // Simulate a crash between manifest publication and removing a staged sample.
+ stageQuotaSample(sample);
+ closeDb();
+ await initDb();
+ startUsageArchive();
+ expect(getDb().prepare('SELECT count(*) FROM codex_quota_samples').pluck().get()).toBe(1);
+ expect(getDb().prepare('SELECT count(*) FROM codex_usage_csv_pending').pluck().get()).toBe(0);
+},30000);
+
+it('rolls back retirement if an unrepresentable column would be lost',async()=>{
+ fixture=createTestDatabase();
+ initAccountUsage();
+ initAccountStatus();
+ getDb().exec(`ALTER TABLE codex_usage_records ADD COLUMN future TEXT;
+   INSERT INTO codex_usage_records(account,event_id,seen_day,future) VALUES('native','receipt','2026-12-25','preserve')`);
+ closeDb();
+ await expect(initDb(startUsageArchive)).rejects.toThrow();
+ await initDb();
+ const db=getDb();
+ expect(db.prepare('SELECT future FROM main.codex_usage_records').pluck().get()).toBe('preserve');
+ expect(db.prepare("SELECT name FROM main.sqlite_schema WHERE name='codex_csv_accounts'").get()).toBeUndefined();
+});
+
+it('boots and restores an empty archive alongside the two independent session statistics shards',async()=>{
+ fixture=createTestDatabase();
+ closeDb();
+ const {config}=await import('../src/config.js');
+ config.dbPath=join(fixture.dir,'new.db');
+ expect((await initDb(startUsageArchive)).to).toBe(43);
+ const db=getDb();
+ db.prepare("INSERT INTO codex_usage_event_ids VALUES('native',zeroblob(32),'2026-12-28','UTC')").run();
+ flushUsageArchive('native');
+ closeDb();
+ expect((await initDb(startUsageArchive)).backup).toBe('none');
+ expect(getDb().prepare('SELECT count(*) FROM codex_usage_event_ids').pluck().get()).toBe(1);
+ expect(getDb().prepare('SELECT count(*) FROM session_statistics_sources').pluck().get()).toBe(0);
+},30000);

@@ -1,3 +1,5 @@
+import {stageQuotaSample} from './usage-archive-data.js';
+import {accountIndex} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
 import {allCodexEnvironments,getCodexEnvironment,engineForEnvironment,sessionEnvironmentId,type CodexEnvironment} from './environments.js';
@@ -42,7 +44,12 @@ function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unkn
  return balance !== null || unlimited ? {balance, unlimited} : null;
 }
 
-export function initAccountStatus(){getDb().exec(`CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT); CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
+export function initAccountStatus(){
+ const db=getDb();
+ db.exec('CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT)');
+ if(!accountIndex(db.name))initSampleTable(db);
+}
+export function initSampleTable(db:ReturnType<typeof getDb>){db.exec(`CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
 export function notifyAccountStatus(){
  broadcastEphemeral({type:codexAccountStatusUpdatedEvent});
 }
@@ -73,8 +80,11 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     db.prepare('INSERT OR REPLACE INTO codex_account_status VALUES(?,?,?,?,NULL)').run(id,source,JSON.stringify({...data,collection_started_at:collectionStartedAt}),checkedAt);
     const weekly=data.windows.find(w=>w.windowDurationMins===10080);
     if(data.account.email&&weekly&&weekly.resetsAt!=null&&weekly.resetsAt*1000>Date.parse(checkedAt)&&weekly.usedPercent>=0&&weekly.usedPercent<=100)
-     db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent);
-    // The usage worker retires samples only after durable interval publication.
+    {
+     const sample=[id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent];
+     if(accountIndex(db.name))stageQuotaSample(sample);
+     db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(...sample);
+    }
    })();
   }catch{
    db.prepare("INSERT INTO codex_account_status(account,identity,error) VALUES(?,?,'账号状态采集失败，保留上次成功数据') ON CONFLICT(account) DO UPDATE SET data=CASE WHEN identity=excluded.identity THEN data ELSE NULL END,checked_at=CASE WHEN identity=excluded.identity THEN checked_at ELSE NULL END,identity=excluded.identity,error=excluded.error").run(id,source);
@@ -178,7 +188,7 @@ export function preferredChannelCodexAccount(userId: string): CodexEnvironment |
 
 export function quotaSamples(id:string){
  const db=getDb();
- if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_quota_samples'").get())return [];
+ if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_quota_samples'").get())return [];
  return db.prepare('SELECT checked_at,reset_at,used,email FROM codex_quota_samples WHERE account=? AND identity=? ORDER BY checked_at').all(id,identity(getCodexEnvironment(id))) as Array<{checked_at:string;reset_at:number;used:number;email:string}>;
 }
 export async function stopAccountStatus(){await Promise.allSettled([...pending.values()]);}

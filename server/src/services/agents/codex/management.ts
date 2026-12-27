@@ -1135,7 +1135,7 @@ export async function removeManagedProviderStorage(providerId: string): Promise<
     deleteGrokCredential(providerId);
     deleteGeminiCredential(providerId);
     db.prepare('DELETE FROM agent_environment_user_access WHERE environment_id = ?').run('provider:'+providerId);
-    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_csv_pending'").get()){
+    if(db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_usage_csv_pending'").get()){
       db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?').run('provider:'+providerId);
     }
     updateAgentManagement('codex', current => ({

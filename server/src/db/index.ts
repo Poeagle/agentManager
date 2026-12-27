@@ -2,10 +2,11 @@ import {attachStatistics,splitStatistics,splitVersion,shardVersion} from './stat
 import {registerStatisticsCodec} from './statistics-storage.js';
 import {migrationBackup} from './migration-backup.js';
 import {affectedChildren,validateReferences} from './migration-validation.js';
+import {attachAccountIndex,releaseAccountIndex} from './account-index.js';
 import {stageStatistics,statisticsAlreadyConverted} from './statistics-migration.js';
 import Database from 'better-sqlite3';
 import {dirname,join} from 'path';
-import {closeSync,existsSync,mkdirSync,openSync} from 'fs';
+import {closeSync,existsSync,mkdirSync,openSync,unlinkSync} from 'fs';
 import {config} from '../config.js';
 import {migrateRbac} from '../services/rbac.js';
 import {migratePlatformAi} from '../services/platform-ai/schema.js';
@@ -585,9 +586,11 @@ function migrateWorkspacePermissions(): void {
   }
 }
 
-type MigrationPlan={full:boolean;disableActions:boolean;schema:number;data?:number};
+type MigrationPlan={accountCutover?:boolean;full:boolean;disableActions:boolean;schema:number;data?:number};
 
-function planMigration(conn:Database.Database,report:MigrationReport):MigrationPlan {
+function planMigration(conn:Database.Database,report:MigrationReport,accounts=false):MigrationPlan {
+  const accountCutover=accounts&&!conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_csv_accounts'").get()
+    &&!!conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_usage_records'").get();
   const schema=conn.pragma('schema_version',{simple:true}) as number;
   const channels=conn.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='platform_ai_channels'").pluck().get() as string|undefined;
   const rebuildChannels=!!channels && !channels.includes("'wecom_bot'");
@@ -602,7 +605,7 @@ function planMigration(conn:Database.Database,report:MigrationReport):MigrationP
     !!conn.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='statistics_cursor'").get() ||
     !!missing.get({1:'sessions',2:'agent_id'}) || !!missing.get({1:'sessions',2:'native_session_id'}) ||
     !!missing.get({1:'platform_ai_conversations',2:'session_id'});
-  return {schema,full,disableActions:report.from<37||rebuildChannels};
+  return {schema,full,accountCutover,disableActions:report.from<37||rebuildChannels};
 }
 
 function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
@@ -772,6 +775,7 @@ export function mainWrite<T>(connection:Database.Database,work:()=>T):T {
 export function closeDb(): void {
   if (!db) return;
   db.close();
+  releaseAccountIndex();
   db = undefined as unknown as Database.Database;
 }
 
@@ -781,7 +785,7 @@ export function openWorkerDatabase(path: string, readonly: boolean): void {
   config.dbPath = path;
   db = new Database(path, { readonly, fileMustExist: true, timeout: 5000 });
   registerStatisticsCodec(db);
-  try{attachStatistics(db);}catch(error){closeDb();throw error;}
+  try{attachStatistics(db);attachAccountIndex(db);}catch(error){closeDb();throw error;}
   if (!readonly) {
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
@@ -841,11 +845,12 @@ export function createEmptyDb() {
   catch(error){return abortInitialization(conn,error);}
 }
 
-export async function initDb():Promise<MigrationReport> {
+export async function initDb(initializeAccounts?:()=>void):Promise<MigrationReport> {
   if(!existsSync(config.dbPath)){
     const report=createEmptyDb();
     try {
       splitStatistics(db,2);
+      initializeAccounts?.();
       return {...report,to:shardVersion};
     } catch(error){closeDb();throw error;}
   }
@@ -854,18 +859,28 @@ export async function initDb():Promise<MigrationReport> {
   try{
     const report=reportFor(conn);
     attachStatistics(conn);
-    const plan=planMigration(conn,report);
+    const plan=planMigration(conn,report,!!initializeAccounts);
     if(report.from>=splitVersion&&plan.full)throw Error('Paired database repair requires an offline backup of both files');
-    if(plan.full){
+    let cutoverBackup:string|undefined;
+    if(plan.full||plan.accountCutover){
       const began=performance.now();
       plan.data=conn.pragma('data_version',{simple:true}) as number;
-      await migrationBackup(conn,'v'+SCHEMA_VERSION);
+      const backup=await migrationBackup(conn,plan.full?'v'+SCHEMA_VERSION:'account-csv');
+      if(!plan.full)cutoverBackup=backup;
       if(conn.pragma('data_version',{simple:true})!==plan.data)throw Error('Concurrent write during offline migration backup');
       report.backup='pages';
       report.backupMs=elapsed(began);
     }
-    return finishInitialization(conn,report,start,plan);
-  }catch(error){return abortInitialization(conn,error);}
+    finishInitialization(conn,report,start,plan);
+    initializeAccounts?.();
+    // Only the account cutover uses a temporary page backup. Its independently
+    // round-tripped CSV already contains every row of the retired tables.
+    if(cutoverBackup)unlinkSync(cutoverBackup);
+    return report;
+  }catch(error){
+    releaseAccountIndex();
+    return abortInitialization(conn,error);
+  }
 }
 
 function migrateProjectsFromDevSwarm(): void {

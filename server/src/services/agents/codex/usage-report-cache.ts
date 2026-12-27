@@ -1,3 +1,4 @@
+import {accountIndex} from '../../../db/account-index.js';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +15,8 @@ const filename = (key: string) => `${digest(key)}.report`;
 /** This cache is rebuilt from usage records and is read and written only by
  * the report worker. The key binds it to the same environment and usage source. */
 export function openUsageReportCache(database: string, targets: ReportTarget[]) {
-  const root = `${database}.usage-reports`;
+  const ram=accountIndex(database);
+  const root=ram?join(ram,'reports'):database+'.usage-reports';
   mkdirSync(root, {mode:0o700, recursive:true});
   const retained = new Set(targets.map(target => filename(target.key)));
   const sizes = new Map<string, number>();

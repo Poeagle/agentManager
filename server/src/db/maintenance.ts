@@ -20,23 +20,28 @@ export async function prepareUpgrade(path: string) {
   } finally { db.close(); }
 }
 
+// Called during exclusive maintenance or before the server opens any workers.
+export function compactMain(db:Database.Database) {
+  const value = (name:string)=>Number(db.pragma(name,{simple:true}));
+  const free = value('freelist_count'), pages = value('page_count'), size = value('page_size');
+  const before = pages * size;
+  if (free*size < 128*1024*1024 || free*5 < pages) return {state:'below-threshold',before};
+  const disk = statfsSync(db.name);
+  if (disk.bavail*disk.bsize < 2*before) throw Error('Insufficient free space for offline maintenance');
+  db.pragma('main.wal_checkpoint(TRUNCATE)');
+  db.exec('VACUUM main');
+  db.pragma('main.wal_checkpoint(TRUNCATE)');
+  if (db.pragma('quick_check',{simple:true})!=='ok') throw Error('Database check failed');
+  return {state:'compacted',before,after:value('page_count')*size};
+}
+
 export function compactOffline(path:string) {
   const db = new Database(path,{fileMustExist:true,timeout:0});
-  const value = (name:string)=>Number(db.pragma(name,{simple:true}));
   try {
     // Take the exclusive lock before the first database read, including in WAL mode.
     db.pragma('locking_mode=EXCLUSIVE');
     db.exec('BEGIN EXCLUSIVE; COMMIT');
-    const free = value('freelist_count'), pages = value('page_count'), size = value('page_size');
-    const before = pages * size;
-    if (free*size < 128*1024*1024 || free*5 < pages) return {state:'below-threshold',before};
-    const disk = statfsSync(path);
-    if (disk.bavail*disk.bsize < 2*before) throw Error('Insufficient free space for offline maintenance');
-    db.pragma('wal_checkpoint(TRUNCATE)');
-    db.exec('VACUUM');
-    db.pragma('wal_checkpoint(TRUNCATE)');
-    if (db.pragma('quick_check',{simple:true})!=='ok') throw Error('Database check failed');
-    return {state:'compacted',before,after:value('page_count')*size};
+    return compactMain(db);
   } catch (error) {
     if ((error as {code?:string}).code==='SQLITE_BUSY') return {state:'busy'};
     throw error;

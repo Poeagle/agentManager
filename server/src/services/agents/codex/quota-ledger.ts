@@ -9,8 +9,8 @@ type Interval = {
   rateVersion:string; weight:number|null; hours:[string,number][]; rate:string;
 };
 
-export function initQuotaLedger(){
-  getDb().exec(`CREATE TABLE IF NOT EXISTS codex_usage_intervals(
+export function initQuotaLedger(db:ReturnType<typeof getDb>=getDb()){
+  db.exec(`CREATE TABLE IF NOT EXISTS codex_usage_intervals(
     account TEXT, identity TEXT, end TEXT, start TEXT, data TEXT NOT NULL,
     PRIMARY KEY(account,identity,end)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS codex_interval_start ON codex_usage_intervals(account,identity,start);
@@ -76,9 +76,9 @@ function timed(account:string,first:string,last:string){
 
 // Reopen the first affected pair, including the sample immediately before a
 // late receipt. Never age an endpoint out until its adjoining pair is durable.
-export function publishQuotaIntervals(account:string,timezone:string,dirty?:string,onUpgrade?:(firstDay:string)=>void,deferPrune=false){
+export function publishQuotaIntervals(account:string,timezone:string,dirty?:string,onUpgrade?:(firstDay:string)=>void){
   const db=getDb();
-  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get())return;
+  if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_quota_samples'").get())return;
   const source=db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account) as string|undefined;
   const ledgerSource=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
   if(!source||ledgerSource&&ledgerSource!==source)return;
@@ -106,14 +106,6 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
     const events=timed(account,page[0].checked_at,page.at(-1)!.checked_at);
     commit([...computeIntervals(page,events,boundary??null,timezone)]);
   }
-  if(!deferPrune)pruneQuotaSamples(account,source);
-}
-
-export function pruneQuotaSamples(account:string,source:string){
-  const cutoff=new Date(Date.now()-90*86400000).toISOString();
-  getDb().prepare(`DELETE FROM codex_quota_samples AS q WHERE account=? AND identity=? AND checked_at<?
-    AND EXISTS(SELECT 1 FROM codex_usage_intervals i WHERE i.account=q.account AND i.identity=q.identity
-      AND i.start=q.checked_at AND i.end<? AND json_extract(i.data,'$.reason') IS NOT 'pending')`).run(account,source,cutoff,cutoff);
 }
 
 export function quotaSummary(account:string,timezone:string,source:string,readSamples:QuotaSample[]|(()=>QuotaSample[]),covered:string|null,
@@ -126,7 +118,7 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   const unallocated_reasons={identity:0,pending:0,no_receipt:0,unknown_weight:0};
   // Older intervals stored a single 'window' category. Refine it only
   // while both original samples are available, without rewriting history.
-  const original=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get()
+  const original=db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_quota_samples'").get()
     ?db.prepare('SELECT used,reset_at FROM codex_quota_samples WHERE account=? AND identity=? AND checked_at=?')
     :null;
   const sample=(at:string)=>original?.get(account,source,at) as Pick<QuotaSample,'used'|'reset_at'>|undefined;

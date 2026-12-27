@@ -99,7 +99,8 @@ async function start() {
     // initDb will independently validate the last committed manifest.
     console.error('Offline statistics migration failed', (error as Error).message);
   }
-  await initDb();
+  const {startUsageArchive}=await import('./services/agents/codex/usage-archive.js');
+  await initDb(startUsageArchive);
   process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);
   const archiveStart = Date.now();
