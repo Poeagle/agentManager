@@ -1,5 +1,5 @@
 export const unboundNativeSource = `NOT EXISTS (
-      SELECT 1 FROM session_statistics_events e INDEXED BY session_statistics_owner_bindings WHERE e.source=n.source
+      SELECT 1 FROM session_statistics_events e WHERE e.source=n.source
         AND evidence='platform' AND owner_id IS NOT NULL
         AND json_extract(fact,'$.action') IN ('create','resume') AND json_extract(fact,'$.state')='accepted'
     ) AND NOT EXISTS (

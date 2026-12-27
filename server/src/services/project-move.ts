@@ -1,3 +1,4 @@
+import {statisticsSchemas} from '../db/statistics-database.js';
 import {moveNoticeSelection} from './platform-ai/project-notifications.js';
 import { statSync } from 'node:fs';
 import { z } from 'zod';
@@ -62,8 +63,9 @@ export function finishProjectMove(id: string, move: ProjectMove) {
   const key = 'project:'+target;
   db.transaction(()=>{
     moveNoticeSelection(id,userId,target);
-    db.prepare('UPDATE session_tab_usage_sources SET project_id=? WHERE tab_id=? AND owner_id=? AND project_id=?')
-      .run(target,id,userId,source);
+    for(const schema of statisticsSchemas(db))
+      db.prepare(`UPDATE ${schema}.session_tab_usage_sources SET project_id=? WHERE tab_id=? AND owner_id=? AND project_id=?`)
+        .run(target,id,userId,source);
     const row = db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId,key) as {value:string}|undefined;
     const state = JSON.parse(row?.value || '{}');
     const other = (tab:{id:string}) => tab.id !== id;

@@ -1,48 +1,61 @@
+import {getDb} from '../db/index.js';
+import {statisticsIndex,statisticsSchemas} from '../db/statistics-database.js';
 import {createServiceReader} from './service-reader.js';
 import {listClaudeSessions,type ClaudeHistoryItem} from './claude-history.js';
 import type {ScanRequest,ScanResult} from './session-statistics.js';
 
 export type ScannerQuery=ScanRequest|{archive:string};
 type Reply=ScanResult|{archive:ClaudeHistoryItem[]};
-
 const openScanner=()=>createServiceReader<ScannerQuery,Reply>('session-scan-worker',384);
-let scanner:ReturnType<typeof openScanner>|undefined;
+type Lane={reader?:ReturnType<typeof openScanner>;running:number;waiting:Array<()=>void>};
+let lanes:Lane[]=[];
 export function startSessionStatistics(){
-  if(scanner)throw Error('Session scanner already running');
-  scanner=openScanner();
+  if(lanes.length)throw Error('Session scanner already running');
+  lanes=statisticsSchemas(getDb()).map(()=>({running:0,waiting:[]}));
+  lanes[0].reader=openScanner();
 }
 export async function closeScanner(){
-  const reader=scanner;
-  scanner=undefined;
-  await reader?.stop();
+  const workers=lanes;
+  lanes=[];
+  await Promise.all(workers.map(l=>l.reader?.stop()));
 }
 
-// Bound the backlog separately from work already sent to the worker.
-// Reserve half the worker slots for interactive lookups. A queued source
-// cannot time out and tear down other sources before it even starts.
-const waiting:Array<()=>void>=[];
-let running=0;
-export async function scanFacts(key:string,query:ScanRequest,local:()=>Promise<ScanResult>){
-  const reader=scanner;
-  if(!reader)return local();
-  if(running>=16){
-    if(waiting.length>=2048)throw Object.assign(Error('Session scanner busy'),{statusCode:503});
-    await new Promise<void>(resolve=>waiting.push(resolve));
-  } else running++;
-  try {
-    const result=await reader.run('facts:'+key,query);
+// Bound the total queue, but a busy shard cannot consume another shard's
+// slots. Only dispatched work uses the reader's execution timeout.
+const nativeWrites=new Map<string,Promise<Reply>>();
+export async function scanFacts(key:string,source:string,query:ScanRequest,local:()=>Promise<ScanResult>){
+  if(!lanes.length)return local();
+  const lane=lanes[statisticsIndex(source,lanes.length)];
+  if(lane.running>=16){
+    if(lane.waiting.length>=2048/lanes.length)throw Object.assign(Error('Session scanner busy'),{statusCode:503});
+    await new Promise<void>(resolve=>lane.waiting.push(resolve));
+  }else lane.running++;
+  // Provider transfers can expose the same native request in two files.
+  // Serialize these scans across shards so the second sees the first receipt.
+  const native=JSON.stringify([query.session.agent_id,query.nativeId]);
+  const prior=nativeWrites.get(native);
+  const run=async()=>{
+    if(prior)await prior.catch(()=>{});
+    return (lane.reader??=openScanner()).run('facts:'+key,query);
+  };
+  const work=run();
+  nativeWrites.set(native,work);
+  try{
+    const result=await work;
     if(!('more' in result))throw Error('Statistics unavailable');
     return result;
-  } finally {
-    const next=waiting.shift();
+  }finally{
+    if(nativeWrites.get(native)===work)nativeWrites.delete(native);
+    const next=lane.waiting.shift();
     if(next)next();
-    else running--;
+    else lane.running--;
   }
 }
 
 export async function scanClaudeHistory(archive:string){
-  if(!scanner)return listClaudeSessions(archive);
-  const result=await scanner.run('archive:'+archive,{archive});
+  const reader=lanes[0]?.reader;
+  if(!reader)return listClaudeSessions(archive);
+  const result=await reader.run('archive:'+archive,{archive});
   if(!('archive' in result))throw Error('History unavailable');
   return result.archive;
 }

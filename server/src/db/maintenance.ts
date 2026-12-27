@@ -1,7 +1,7 @@
-import {splitStatistics} from './statistics-database.js';
+import {attachStatistics,checkShardCount,splitStatistics,splitVersion} from './statistics-database.js';
 import Database from 'better-sqlite3';
 import {migrationBackup} from './migration-backup.js';
-import { statfsSync } from 'node:fs';
+import { lstatSync,readFileSync,statfsSync,unlinkSync,writeFileSync } from 'node:fs';
 import { registerStatisticsCodec } from './statistics-storage.js';
 import { stageStatistics } from './statistics-migration.js';
 
@@ -51,7 +51,8 @@ export function stageOnline(db: Database.Database) {
 }
 
 /** Offline only. Never switch files while another connection is active. */
-export async function splitOffline(path:string){
+export async function splitOffline(path:string,count=1){
+  checkShardCount(count);
   const db=new Database(path,{fileMustExist:true,timeout:0});
   try{
     db.pragma('locking_mode=EXCLUSIVE');
@@ -60,13 +61,52 @@ export async function splitOffline(path:string){
       if((error as {code?:string}).code==='SQLITE_BUSY')return {state:'busy'} as const;
       throw error;
     }
-    if(db.pragma('user_version',{simple:true})!==41)throw Error('Expected a v41 database');
+    const version=db.pragma('user_version',{simple:true});
+    if(version!==41&&!(version===splitVersion&&count>1))throw Error('Expected v41 or paired v42 with multiple target writers');
+    let previous:string|undefined;
+    if(version===splitVersion){
+      attachStatistics(db);
+      db.pragma('usage.locking_mode=EXCLUSIVE');
+      db.exec('BEGIN EXCLUSIVE; COMMIT');
+      const checkpoint=db.pragma('usage.wal_checkpoint(TRUNCATE)') as {busy:number}[];
+      if(checkpoint[0].busy)return {state:'busy'} as const;
+      if(db.pragma('usage.quick_check',{simple:true})!=='ok')throw Error('Invalid statistics file');
+      previous=db.prepare("SELECT file FROM pragma_database_list WHERE name='usage'").pluck().get() as string;
+    }
     registerStatisticsCodec(db);
     const disk=statfsSync(path);
-    const pages=Number(db.pragma('page_count',{simple:true}));
+    const pages=Number(db.pragma('page_count',{simple:true}))+(previous?Number(db.pragma('usage.page_count',{simple:true})):0);
     if(disk.bavail*disk.bsize < 4*pages*Number(db.pragma('page_size',{simple:true})))throw Error('Insufficient free space');
     const backup=await migrationBackup(db,'statistics',true);
-    const stats=splitStatistics(db);
-    return {state:'split',backup,stats} as const;
+    const stats=splitStatistics(db,count);
+    const files=db.prepare("SELECT file FROM pragma_database_list WHERE name LIKE 'usage%' ORDER BY name").pluck().all() as string[];
+    return {state:'split',backup,previous,stats,files} as const;
   }finally{db.close();}
+}
+
+// Some service managers only grant a restart, not separate stop and start.
+// A private, one-use request is scoped to this inode and a short maintenance
+// window. No data is copied until SQLite grants offline exclusive access.
+const requestPath=(path:string)=>path+'.split-once';
+export function requestSplitOnRestart(path:string,count:number){
+  checkShardCount(count);
+  const {dev,ino,uid}=lstatSync(path);
+  if(process.getuid&&uid!==process.getuid())throw Error('Run as the database owner');
+  writeFileSync(requestPath(path),JSON.stringify({dev,ino,count}),{mode:0o600,flag:'wx'});
+}
+
+export async function runRequestedSplit(path:string) {
+  const file=requestPath(path);
+  const stat=lstatSync(file,{throwIfNoEntry:false});
+  if(!stat)return;
+  if(!stat.isFile()||stat.size>256||(process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077)!==0)))
+    throw Error('Unsafe statistics migration request');
+  const input=readFileSync(file,'utf8');
+  unlinkSync(file);
+  const {dev,ino,count}=JSON.parse(input);
+  const current=lstatSync(path);
+  if(!current.isFile()||dev!==current.dev||ino!==current.ino||stat.uid!==current.uid||Math.abs(Date.now()-stat.mtimeMs)>120_000)
+    return {state:'expired'} as const;
+  checkShardCount(count);
+  return splitOffline(path,count);
 }

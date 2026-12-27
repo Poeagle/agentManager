@@ -103,7 +103,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.0.0',
+    version:'7.0.1',
     updatedAt:'2026-12-27',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -238,7 +238,7 @@ export function getAgentApiContract() {
           view: { type: 'summary | workspace | full', required: false, default: 'full', description: 'Summary returns stored identity, status and metadata. Use project_id with summary to include all visible older and shared agents in that project. Workspace adds an available runtime observation without waiting and starts runtime observation for a scoped project. Full reads live status and previews.' },
         },
         response: { sessions: 'Session[]. can_recover_on_open is true when the saved conversation supports automatic reconnect. With include_usage=1, platform_only_deletion=true marks an ended personal record whose provider was removed. Its native files are preserved on confirmed platform-only deletion. recorded_usage holds tokens, cost, optional costs for multiple currencies, requests, tool_calls, tool_rounds, complete, coverage and reasons, or null when no usage is recorded.', view: 'Present when a lightweight summary or workspace view is requested.' },
-        errors: { 400: 'Invalid view, session ID or include_usage flag', 401: 'Authentication required' },
+        errors: { 400: 'Invalid view, session ID or include_usage flag', 401: 'Authentication required', 403: 'Usage access changed', 409: 'Session binding changed during usage lookup', 503: 'Usage reader temporarily unavailable' },
       },
       {
         category: 'Sessions',

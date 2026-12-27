@@ -1,3 +1,4 @@
+import {perSource,writeStatisticsRows} from '../db/statistics-database.js';
 import type Database from 'better-sqlite3';
 import {decodedFact} from '../db/statistics-storage.js';
 import type {NativeRequestFact} from './agents/session-facts.js';
@@ -58,14 +59,14 @@ function receipt(fact:NativeRequestFact){
 export type Hour={source:string;hour:string;revision:string;metrics:string|null};
 type Aggregate={local:string;model:string|null;unit:string;metrics:Metrics};
 export function hourReader(db:Database.Database,timezone:string){
-  const select=db.prepare(`SELECT ${decodedFact} AS fact,strftime('%Y-%m-%dT%H:00',at,'localtime') AS local
-    FROM statistics_receipts r INDEXED BY statistics_by_hour JOIN statistics_templates t ON t.id=r.template
-    WHERE source=? AND provider_hour=?`);
+  const select=perSource(db,schema=>db.prepare(`SELECT ${decodedFact} AS fact,strftime('%Y-%m-%dT%H:00',at,'localtime') AS local
+    FROM ${schema}.statistics_receipts r INDEXED BY statistics_by_hour JOIN ${schema}.statistics_templates t ON t.id=r.template
+    WHERE source=? AND provider_hour=?`));
   const pending:Hour[]=[];
   function get(row:Hour):Aggregate[]{
     if(row.metrics)return JSON.parse(row.metrics);
     const groups=new Map<string,Aggregate>();
-    for(const r of select.iterate(row.source,row.hour) as Iterable<{fact:string;local:string|null}>){
+    for(const r of select(row.source).iterate(row.source,row.hour) as Iterable<{fact:string;local:string|null}>){
       const fact=JSON.parse(r.fact) as NativeRequestFact;
       const model=fact.dimensions?.model?.trim()||null,unit=fact.cost?.unit??'',local=r.local??'';
       const key=JSON.stringify([local,model,unit]);
@@ -80,12 +81,12 @@ export function hourReader(db:Database.Database,timezone:string){
   // Publish only if the receipt set still matches our read snapshot. Keep write locks short.
   function publish(){
     if(!pending.length||db.readonly)return;
-    const save=db.prepare('UPDATE provider_usage_hours SET timezone=@timezone,metrics=@metrics WHERE source=@source AND hour=@hour AND revision=@revision');
-    const discard=db.prepare('DELETE FROM provider_usage_hours WHERE source=@source AND hour=@hour AND revision=@revision');
-    const batch=db.transaction((rows:Hour[])=>{
-      for(const row of rows){
-        if(row.metrics==='[]')discard.run(row);
-        else save.run({...row,timezone});
+    const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.provider_usage_hours SET timezone=@timezone,metrics=@metrics WHERE source=@source AND hour=@hour AND revision=@revision`));
+    const discard=perSource(db,schema=>db.prepare(`DELETE FROM ${schema}.provider_usage_hours WHERE source=@source AND hour=@hour AND revision=@revision`));
+    const batch=(rows:Hour[])=>writeStatisticsRows(db,rows,group=>{
+      for(const row of group){
+        if(row.metrics==='[]')discard(row.source).run(row);
+        else save(row.source).run({...row,timezone});
       }
     });
     for(let i=0;i<pending.length;i+=128)batch(pending.slice(i,i+128));

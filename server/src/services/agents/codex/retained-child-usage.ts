@@ -1,3 +1,4 @@
+import {statisticsSchema} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
 import { tokenColumns } from '../../../db/statistics-storage.js';
 import { unboundNativeSource } from '../../native-usage.js';
@@ -59,8 +60,8 @@ export function restoreVerifiedChildUsage(spawn: VerifiedSpawn, apply: boolean) 
     });
     if (total!==totalTokens) throw Error('Child token count mismatch');
     if (!apply) return requests;
-    db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)').run(source,root,parent);
-    const save=db.prepare(`UPDATE session_statistics_requests SET fact=?
+    db.prepare(`INSERT INTO ${statisticsSchema(db,source)}.statistics_native_parents VALUES(?,?,?)`).run(source,root,parent);
+    const save=db.prepare(`UPDATE ${statisticsSchema(db,source)}.session_statistics_requests SET fact=?
       WHERE source=? AND request_id=? AND fact=? RETURNING request_id`);
     rows.forEach((row,i)=>{
       if (!save.get(updates[i],source,row.request_id,row.fact)) throw Error('Child receipt changed');

@@ -1,3 +1,4 @@
+import {statisticsSchemas} from './statistics-database.js';
 import type Database from 'better-sqlite3';
 import {tokenColumns} from './statistics-storage.js';
 
@@ -5,9 +6,9 @@ const fields = ['requests','tool_calls','tool_rounds',...tokenColumns,'amount','
 const sum = (key:string) => `CASE WHEN ${key} IS NOT NULL OR excluded.${key} IS NOT NULL
   THEN coalesce(${key},0)+coalesce(excluded.${key},0) END`;
 const day = 86_400_000;
-const aggregate = `INSERT INTO statistics_daily
+const aggregate = (schema:string)=> `INSERT INTO ${schema}.statistics_daily
   SELECT at_ms/${day},source,template,min(at_ms),max(at_ms),count(*),sum(tool_calls),sum(tool_calls>0),
-    ${tokenColumns.map(k=>`sum(${k})`)},sum(amount),count(amount),daily_evidence_total(details,${tokenColumns}) FROM statistics_receipts
+    ${tokenColumns.map(k=>`sum(${k})`)},sum(amount),count(amount),daily_evidence_total(details,${tokenColumns}) FROM ${schema}.statistics_receipts
   WHERE at_ms IS NOT NULL AND inherited IS NOT 1`;
 const group = ' GROUP BY at_ms/86400000,source,template';
 
@@ -46,7 +47,7 @@ export function installDailyStatistics(db: Database.Database) {
         ${fields.map(k=>k+'='+sum(k))};
     END;
   `);
-  if (backfill) db.exec(aggregate+group);
+  if (backfill) db.exec(aggregate('main')+group);
   for (const action of ['UPDATE','DELETE']) {
     const sides = action==='UPDATE' ? ['OLD','NEW'] : ['OLD'];
     db.exec(`CREATE TRIGGER IF NOT EXISTS daily_${action} AFTER ${action} ON statistics_receipts BEGIN
@@ -60,18 +61,24 @@ export function installDailyStatistics(db: Database.Database) {
 // Recompute corrected days once after a bulk reprice or source replacement.
 // Repeated subtraction of floating-point charges would lose precision.
 export function refreshDailyStatistics(db: Database.Database, limit: 1 | 16 = 16) {
-  if (!db.prepare('SELECT 1 FROM statistics_day_changes LIMIT 1').get()) return 0;
-  return db.transaction(()=>{
-    const clear = db.prepare('DELETE FROM statistics_daily WHERE day=? AND source=?');
-    const rebuild = db.prepare(aggregate+' AND source=? AND at_ms>=? AND at_ms<?'+group);
-    const done = db.prepare('DELETE FROM statistics_day_changes WHERE day=? AND source=?');
-    const rows = db.prepare('SELECT day,source FROM statistics_day_changes ORDER BY day DESC LIMIT ?');
-    const batch = rows.all(limit) as {day:number;source:string}[];
-    for (const row of batch) {
-      clear.run(row.day,row.source);
-      rebuild.run(row.source,row.day*day,(row.day+1)*day);
-      done.run(row.day,row.source);
-    }
-    return batch.length;
-  }).immediate();
+  let done=0;
+  for(const schema of statisticsSchemas(db)){
+    if(!db.prepare(`SELECT 1 FROM ${schema}.statistics_day_changes LIMIT 1`).get())continue;
+    done+=db.transaction(()=>{
+      db.exec(`DELETE FROM ${schema}.statistics_day_changes WHERE 0`);
+      const clear=db.prepare(`DELETE FROM ${schema}.statistics_daily WHERE day=? AND source=?`);
+      const rebuild=db.prepare(aggregate(schema)+' AND source=? AND at_ms>=? AND at_ms<?'+group);
+      const remove=db.prepare(`DELETE FROM ${schema}.statistics_day_changes WHERE day=? AND source=?`);
+      const batch=db.prepare(`SELECT day,source FROM ${schema}.statistics_day_changes ORDER BY day DESC LIMIT ?`)
+        .all(limit-done) as {day:number;source:string}[];
+      for(const row of batch){
+        clear.run(row.day,row.source);
+        rebuild.run(row.source,row.day*day,(row.day+1)*day);
+        remove.run(row.day,row.source);
+      }
+      return batch.length;
+    })();
+    if(done===limit)break;
+  }
+  return done;
 }

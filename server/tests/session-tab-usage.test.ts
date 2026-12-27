@@ -1,3 +1,4 @@
+import {splitStatistics} from '../src/db/statistics-database.js';
 import {registerStatisticsCodec} from '../src/db/statistics-storage.js';
 import { unlink, writeFile } from 'node:fs/promises';
 import Fastify from 'fastify';
@@ -98,7 +99,7 @@ it('does not count inherited-only history as new agent usage', () => {
   expect(readSessionListUsage([work]).get(work.id)).toBeUndefined();
 });
 
-it('includes live and deleted descendants once while isolating unrelated agents and pricing units',async()=>{
+it.each([0,2,4])('includes live and deleted descendants once while isolating agents and units with %i statistics files',async count=>{
   const root=tab('root','root-native');
   tab('child','child-native','root');
   tab('grandchild','grand-native','child','own','claude');
@@ -107,6 +108,7 @@ it('includes live and deleted descendants once while isolating unrelated agents 
   receipt('child-native',50,10);
   const grand=receipt('grand-native',80,2,'USD','claude');
   receipt('hidden-native',1000,200);
+  if(count)splitStatistics(getDb(),count);
   expect(readTabUsage(root)).toMatchObject({total_tokens:230,costs:[{unit:'credits',amount:30},{unit:'USD',amount:2}]});
   expect(readTabUsage(getSession('child')!)).toMatchObject({total_tokens:130});
   expect(await purgeSessionRecord('child')).toEqual({ok:true});
@@ -343,12 +345,13 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   expect(report({from:'2026-12-01'})[0].usage?.requests).toBe(79);
 });
 
-it.each(['claude','codex'])('keeps %s report decoding off the server connection and enforces session access',async agent=>{
+it.each([['claude',0],['codex',0],['claude',4],['codex',2]] as const)('keeps %s report decoding off the server connection with %i statistics files and enforces access',async (agent,count)=>{
   const work=tab('worker','report-source',null,'own',agent);
   const source=receipt('report-source',0,0,'USD',agent);
   const db=getDb();
   db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,1,?)").run(source,'current',
     JSON.stringify({id:'current',at:null,dimensions:{model:'short'},tokens:{input_tokens:90,cached_input_tokens:10,output_tokens:10,total_tokens:100}}));
+  if(count)splitStatistics(db,count);
   const app=Fastify();
   await app.register(websocket);
   app.addHook('onRequest',authHook);
@@ -456,3 +459,43 @@ it('tracks only bound receipt changes, including undated corrections and source 
   db.prepare('INSERT INTO session_tab_usage_sources VALUES(?,?,NULL,?,?)').run(work.id,other,work.project_id,work.created_by_user_id);
   expect(stamp()).not.toBe(unbound);
 });
+
+it('aggregates history lists outside the HTTP connection and rejects a stale binding before returning usage',async()=>{
+  const {sessionRoutes}=await import('../src/routes/sessions.js');
+  const service=await import('../src/services/usage-queries.js');
+  tab('list-worker','source');
+  receipt('source',100,2,'USD','codex','native',90);
+  splitStatistics(getDb(),2);
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(sessionRoutes,{prefix:'/api'});
+  const stop=service.startUsageQueries();
+  const read=()=>app.inject({url:'/api/sessions?session_id=list-worker&view=summary&include_usage=1',
+    headers:{cookie:'agentmanager_session='+createSession(owner)}});
+  try{
+    getDb().function('decode_receipt',{varargs:true},()=>{throw Error('main thread decoded usage');});
+    const res=await read();
+    expect(res.statusCode,res.body).toBe(200);
+    expect(res.json().sessions[0].recorded_usage.tokens.total_tokens).toBe(100);
+    const query=service.querySessionListUsage;
+    const hook=vi.spyOn(service,'querySessionListUsage');
+    try{
+      hook.mockImplementationOnce(async sessions=>{
+        const result=await query(sessions);
+        getDb().exec("UPDATE sessions SET native_session_id='new' WHERE id='list-worker'");
+        return result;
+      });
+      const stale=await read();
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).not.toHaveProperty('sessions');
+      hook.mockImplementationOnce(async sessions=>{
+        const result=await query(sessions);
+        getDb().prepare('DELETE FROM auth_sessions WHERE user_id=?').run(owner);
+        return result;
+      });
+      expect((await read()).statusCode).toBe(403);
+      hook.mockRejectedValueOnce(Error('reader unavailable'));
+      expect((await read()).statusCode).toBe(503);
+    }finally{hook.mockRestore();}
+  }finally{await stop();await app.close();}
+},30000);

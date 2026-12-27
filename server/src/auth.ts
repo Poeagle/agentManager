@@ -13,7 +13,7 @@ import {chmodSync,readFileSync,realpathSync,writeFileSync} from 'fs';
 import {dirname,join,resolve,sep} from 'path';
 import {nanoid} from 'nanoid';
 import type {FastifyRequest,FastifyReply} from 'fastify';
-import {getDb} from './db/index.js';
+import {getDb,mainWrite} from './db/index.js';
 import {config} from './config.js';
 import {runtimeNames} from './services/runtime-namespace.js';
 import {userHasPermission,validateGrants,type PermissionGrants,type PermissionKey,type PermissionLevel} from './services/rbac.js';
@@ -201,10 +201,10 @@ export async function createInitialAdminAsync(opts: {
   const passwordHash = await hashPasswordAsync(opts.password);
   // Reserve the WAL writer before reading. A deferred read cannot upgrade
   // if a background worker starts writing between the count and the insert.
-  return getDb().transaction(() => {
+  return mainWrite(getDb(), () => {
     if (getUserCount() !== 0) return null;
     return insertUser({ ...opts, role: 'admin' }, passwordHash);
-  }).immediate();
+  });
 }
 
 function insertUser(opts: {

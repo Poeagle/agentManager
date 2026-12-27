@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
-import {getDb} from '../src/db/index.js';
+import {getDb,closeDb,initDb} from '../src/db/index.js';
 import {readProviderUsage} from '../src/services/provider-usage.js';
 
 let fixture:ReturnType<typeof createTestDatabase>;
@@ -67,4 +67,17 @@ it('only rebuilds selected hours and today, including whole weeks and post-group
   const child=read({dimension:'week',from:'2026-11-24',to:'2026-11-24',parent:JSON.parse(week.groups[0].key),version:week.version});
   expect(child.groups[0].label).toBe('未归属项目');
   expect(read({dimension:'week',page:1,version:'expired'}).page).toBe(0);
+});
+
+it('publishes the same hour and model totals after migrating to multiple writers',async()=>{
+  const {splitStatistics}=await import('../src/db/statistics-database.js');
+  insert(30);
+  const before=read({dimension:'hour'});
+  getDb().exec("UPDATE provider_usage_hours SET metrics=NULL");
+  splitStatistics(getDb(),4);
+  closeDb();await initDb();
+  const after=read({dimension:'hour'});
+  expect(after.summary).toEqual(before.summary);
+  expect(after.groups).toEqual(before.groups);
+  expect(getDb().prepare('SELECT count(*) FROM provider_usage_hours WHERE metrics IS NOT NULL').pluck().get()).toBe(30);
 });

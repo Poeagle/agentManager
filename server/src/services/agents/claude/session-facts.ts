@@ -1,3 +1,4 @@
+import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { claudeRequestUsage, tokenCount as count } from './usage.js';
 import type { AgentSessionFactsPort, CacheWriteTokens, NativeRequestFact, NativeSessionFact } from '../session-facts.js';
 import { factId, factString, nativeItemId, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
@@ -53,15 +54,16 @@ export const priceRepairBatch = `SELECT r.source,request_id,fact,environment FRO
 async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environment: string) => void){
   const db=getDb();
   const read=db.prepare(priceRepairBatch);
-  const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=? RETURNING request_id');
+  const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_requests SET fact=?
+    WHERE source=? AND request_id=? AND fact=? RETURNING request_id`));
   let source='',request='',changed=0;
   while(!signal.aborted){
     const rows=read.all(source,request) as {source:string;request_id:string;fact:string;environment:string}[];
     if(!rows.length)break;
     const updated=new Set<string>();
     const providers=new Map<string,ClaudeProviderRuntime|null>();
-    db.transaction(()=>{
-      for(const row of rows){
+    writeStatisticsRows(db,rows,group=>{
+      for(const row of group){
         source=row.source;request=row.request_id;
         const f=JSON.parse(row.fact) as NativeRequestFact;
         if(!f.cache_write_tokens||f.cost?.complete||f.inherited||f.dimensions.environment!==row.environment)continue;
@@ -72,9 +74,9 @@ async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environm
         if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
         f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
         f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
-        if(save.get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
+        if(save(source).get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
       }
-    }).immediate();
+    });
     for(const id of updated)notifyProvider(claudeSessionFacts.providerEnvironment!(id));
     if(rows.length<priceRepairBatchSize)break;
     await yieldPriceRepair(updated.size > 0);

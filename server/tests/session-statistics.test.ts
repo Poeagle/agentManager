@@ -66,7 +66,7 @@ describe('persisted session statistics',()=>{
     expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
   });
 
-  it('repairs only ledger-confirmed missing API prices after the rollout is removed', async () => {
+  it.each([0,2])('repairs only ledger-confirmed missing API prices after rollout deletion with %i shards', async count => {
     initModelPricing();
     const model = 'deepseek-v4.1-flash-1214-uncensored';
     const environment = 'provider:ds';
@@ -92,6 +92,7 @@ describe('persisted session statistics',()=>{
       createHash('sha256').update(JSON.stringify(['request',id])).digest('hex'),model,id==='wrong-provider'?'other':'ds',
       JSON.stringify({...usage, reasoning_output_tokens:id==='wrong-tokens'?6:5,
         _session:id==='wrong-thread'?'other':'codex-session'}),stamp(i+3)));
+    if(count)(await import('../src/db/statistics-database.js')).splitStatistics(db,count);
     expect(amount()).toBeNull();
     expect(await repairSessionPrices(AbortSignal.abort())).toBe(0);
     expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
@@ -1040,10 +1041,10 @@ it('scans legacy conversation heads without synchronous reads on the server',asy
   expect(sync.mock.calls.some(([path])=>path===folder)).toBe(false);
 },20000);
 
-it.each([100,1000])('accepts %i simultaneous native sources and duplicate updates',async count=>{
-  if(count===1000){
+it.each([[100,0],[1000,1],[1000,2],[1000,4]])('accepts %i simultaneous native sources and duplicate updates with %i statistics files',async (count,writers)=>{
+  if(writers){
     const {splitStatistics}=await import('../src/db/statistics-database.js');
-    splitStatistics(getDb());
+    splitStatistics(getDb(),writers);
   }
   const service=await import('../src/services/session-statistics.js');
   const sources=Array.from({length:count},(_,i)=>{
@@ -1057,4 +1058,24 @@ it.each([100,1000])('accepts %i simultaneous native sources and duplicate update
   service.startSessionStatistics();
   await Promise.all(sources.flatMap(({context,path})=>[updateSessionFacts(context,path),updateSessionFacts(context,path)]));
   for(const {context} of sources)expect(readSessionMetadata(context)?.totals?.tokens?.total_tokens).toBe(100);
+},30000);
+
+it.each([codex,claude])('deduplicates concurrent $session.agent_id receipts after an environment transfer across shards',async context=>{
+  const {splitStatistics,statisticsIndex}=await import('../src/db/statistics-database.js');
+  const {factId}=await import('../src/services/agents/session-fact-values.js');
+  const {startSessionStatistics}=await import('../src/services/session-statistics.js');
+  splitStatistics(getDb(),2);
+  const index=(env:string)=>statisticsIndex(factId(context.session.agent_id,env,context.nativeId),2);
+  const dest=Array.from({length:64},(_,i)=>'provider:fixture-'+i).find(s=>index(s)!==index('native'));
+  expect(dest).toBeDefined();
+  const moved=agentContext({...context.session,agent_environment_id:dest});
+  const log=context===codex?receipt(1,'one','turn',tokens(80,10)):JSON.stringify({
+    timestamp:stamp(1),type:'assistant',uuid:'final',message:{id:'one',role:'assistant',model:'claude-sonnet-4-6',
+      stop_reason:'end_turn',content:[{type:'text',text:'Done'}],usage:{input_tokens:70,cache_read_input_tokens:10,output_tokens:20}},
+  })+'\n';
+  await writeFile(file,log);
+  startSessionStatistics();
+  await Promise.all([context,moved].map(c=>updateSessionFacts(c,file)));
+  expect(getDb().prepare('SELECT count(*) FROM session_statistics_sources').pluck().get()).toBe(2);
+  expect(getDb().prepare('SELECT sum(total_tokens) FROM statistics_receipts').pluck().get()).toBe(100);
 },30000);

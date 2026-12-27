@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import {createHash} from 'crypto';
 import {nanoid} from 'nanoid';
 import {z} from 'zod';
-import {getDb} from '../../db/index.js';
+import {getDb,mainWrite} from '../../db/index.js';
 import {findUserById,userCanUseToolForProject,userCanUseSessionTool,userOwnsProject,userProjectIds} from '../../auth.js';
 import {userHasPermission} from '../rbac.js';
 import {sessionPresenter} from '../session-labels.js';
@@ -387,7 +387,7 @@ export class ProjectNotifications {
   }
 
   private record(watch: Watch, key: string, kind?: 'complete' | 'input' | 'error', body = '', turnKey:string|null=null, personalId:number|null=null, completion?:CompletionNotice): void {
-    writeObservation(db => db.transaction(() => {
+    writeObservation(db => mainWrite(db, () => {
       // Settings/permissions may have changed while the model/API call was pending.
       const rule = getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=?').get(watch.id) as ProjectNotificationRule | undefined;
       if (!rule || rule.conversation_id !== watch.conversation_id || rule.since_ms !== watch.since_ms || !canNotifyProject(rule, watch.session_id)) return;
@@ -397,7 +397,7 @@ export class ProjectNotifications {
         .run(watch.id, watch.session_id, key);
       if (!inserted.changes || !kind || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) return;
       enqueueProjectNotice(rule,session,key,kind,body,turnKey,personalId,completion);
-    }).immediate());
+    }));
     refreshConversation(watch.conversation_id);
   }
 

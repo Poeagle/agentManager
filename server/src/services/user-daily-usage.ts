@@ -1,4 +1,4 @@
-import {hasStatisticsDatabase} from '../db/statistics-database.js';
+import {statisticsSchemas} from '../db/statistics-database.js';
 import {ledgerMatch,registerUsageLedger} from './agents/codex/usage-sources.js';
 import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
@@ -422,7 +422,7 @@ export function readDailySnapshot(owner:string,timezone:string,options:DailyOpti
   if(db.inTransaction && !db.readonly)return compute();
   let cache=snapshots.get(db);
   if(!cache)snapshots.set(db,cache=new Map());
-  const stamp=[db.pragma('data_version',{simple:true}),hasStatisticsDatabase(db)?db.pragma('usage.data_version',{simple:true}):0,db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
+  const stamp=[db.pragma('data_version',{simple:true}),...statisticsSchemas(db).filter(s=>s!=='main').map(s=>db.pragma(s+'.data_version',{simple:true})),db.prepare('SELECT total_changes()').pluck().get(),remote?.revision??reports.usageReportRevision()].join('/');
   const hit=cache.get(key);
   if(hit && hit.stamp===stamp && hit.start<=now && now<hit.end && hit.expires>performance.now())return hit.data;
   const data=db.inTransaction?compute():db.transaction(compute)();
@@ -496,14 +496,26 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
 
 export const dailyUsageEvent = 'user.daily-usage';
 
+const ownerQueries=new WeakMap<Database.Database,Database.Statement>();
+const directOwners=new WeakMap<Database.Database,Database.Statement>();
 export function dailyUsageOwner(db: Database.Database, source: string) {
   // A binding can arrive after the child receipts and before the parent's
   // rollout. Resolve the root even when it has no projected rows of its own.
-  const row = db.prepare(`WITH today(source) AS (
+  // Most sources have no native spawn edges. Resolve them by primary key,
+  // avoiding construction of recursive cross-shard paths on each receipt.
+  let direct=directOwners.get(db);
+  if(!direct)directOwners.set(db,direct=db.prepare(`SELECT ${sourceOwner} AS owner
+    FROM session_statistics_sources n WHERE n.source=@source
+      AND NOT EXISTS(SELECT 1 FROM statistics_native_parents WHERE source=@source)
+      AND NOT EXISTS(SELECT 1 FROM statistics_native_parents WHERE parent_source=@source)`));
+  const hit=direct.get({source}) as {owner:string|null}|undefined;
+  if(hit)return hit.owner;
+  let read=ownerQueries.get(db);
+  if(!read)ownerQueries.set(db,read=db.prepare(`WITH today(source) AS (
       SELECT @source UNION SELECT source FROM statistics_native_parents WHERE parent_source=@source
     ), ${dailyBindings}
-    SELECT binding_owner AS owner FROM bindings WHERE (receipt_source=@source OR source=@source) AND binding_owner IS NOT NULL LIMIT 1`)
-    .get({source}) as {owner:string|null}|undefined;
+    SELECT binding_owner AS owner FROM bindings WHERE (receipt_source=@source OR source=@source) AND binding_owner IS NOT NULL LIMIT 1`));
+  const row=read.get({source}) as {owner:string|null}|undefined;
   return row?.owner??null;
 }
 

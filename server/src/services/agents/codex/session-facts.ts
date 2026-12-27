@@ -1,3 +1,4 @@
+import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
 import { tokenColumns } from '../../../db/statistics-storage.js';
 import { usageRequestKey } from './usage-storage.js';
@@ -377,8 +378,8 @@ async function repairCodexPrices(signal: AbortSignal) {
     AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
     AND provider=@provider AND model=@model AND coalesce(tier,'default')=@tier
     AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}`);
-  const save = db.prepare(`UPDATE session_statistics_requests SET fact=?
-    WHERE source=? AND request_id=? AND fact=? RETURNING request_id`);
+  const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_requests SET fact=?
+    WHERE source=? AND request_id=? AND fact=? RETURNING request_id`));
   let source = '', request = '', changed = 0;
   while (!signal.aborted) {
     const rows = read.all(minLong, source, request) as Array<{
@@ -387,8 +388,8 @@ async function repairCodexPrices(signal: AbortSignal) {
     if (!rows.length) break;
     const prices = new Map<string, ReturnType<typeof codexApiPricing>>();
     const before = changed;
-    const apply = db.transaction(() => {
-      for (const row of rows) {
+    writeStatisticsRows(db,rows,group=>{
+      for (const row of group) {
         source = row.source;
         request = row.request_id;
         const fact = JSON.parse(row.fact) as NativeRequestFact;
@@ -405,7 +406,7 @@ async function repairCodexPrices(signal: AbortSignal) {
           if(!cost.complete||cost.amount==null||Math.abs(cost.amount-old)<1e-10)continue;
           fact.cost=cost;
           fact.cache_input_pricing=cacheInputPricing(tokens,usage=>estimateUsageUsdBreakdown(model,speed,usage));
-          if(save.get(JSON.stringify(fact),source,request,row.fact))changed++;
+          if(save(source).get(JSON.stringify(fact),source,request,row.fact))changed++;
           continue;
         }
         if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
@@ -421,13 +422,9 @@ async function repairCodexPrices(signal: AbortSignal) {
         fact.cost = cost;
         fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
           codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
-        if (save.get(JSON.stringify(fact), source, request, row.fact)) changed++;
+        if (save(source).get(JSON.stringify(fact), source, request, row.fact)) changed++;
       }
     });
-    // Provider checks read the ledger before writing. Reserve the writer for
-    // those batches to avoid a stale snapshot when another connection commits.
-    if (rows.some(row => row.environment.startsWith('provider:'))) apply.immediate();
-    else apply();
     if (rows.length < priceRepairBatchSize) break;
     await yieldPriceRepair(changed !== before);
   }

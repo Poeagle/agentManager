@@ -8,7 +8,8 @@ import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
 import {agentForSession,getAgent} from '../services/agents/index.js';
 import {readAgentRuntime,presentAgentSession,sessionAccountLabels,sessionAgentContext} from '../services/agents/session.js';
-import {nativeConversationId} from '../services/session-identity.js';
+import {querySessionListUsage} from '../services/usage-queries.js';
+import {nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
 import type {FastifyPluginAsync,FastifyRequest} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
@@ -17,7 +18,7 @@ import {getDb} from '../db/index.js';
 import {stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
 import {deleteClaudeSession} from '../services/claude-history.js';
-import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
+import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
 
 import {randomUUID} from 'crypto';
@@ -203,15 +204,21 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const levels = readableSessionLevels(viewer, candidates);
     // Environment authorization depends on the viewer, adapter and environment.
     // Do not retain the result across requests or share the owner-only history exception.
-    const environments = new Map<string, boolean>();
-    const visible = candidates.filter(s => {
-      if (!levels.has(s.id)) return false;
-      const key = JSON.stringify([s.agent_id, s.cli_type, s.agent_environment_id]);
-      if (!environments.has(key)) environments.set(key, canUseSessionEnvironment(s, viewer));
-      return environments.get(key) || (s.created_by_user_id === viewer && ['completed','failed','cancelled'].includes(s.status));
-    });
+    const environmentFilter=()=>{
+      const environments=new Map<string,boolean>();
+      return (s:sessionManager.Session)=>{
+        const key=JSON.stringify([s.agent_id,s.cli_type,s.agent_environment_id]);
+        if(!environments.has(key))environments.set(key,canUseSessionEnvironment(s,viewer));
+        return environments.get(key)||(s.created_by_user_id===viewer&&['completed','failed','cancelled'].includes(s.status));
+      };
+    };
+    const visible=candidates.filter(s=>levels.has(s.id)).filter(environmentFilter());
     if (!workspaceView && selectsOnly(req,'sessions.id')) return {sessions:visible.map(({id})=>({id}))};
-    const usage = includeUsage ? readSessionListUsage(visible) : undefined;
+    let usage:Awaited<ReturnType<typeof querySessionListUsage>>|undefined;
+    if(includeUsage){
+      try{usage=await querySessionListUsage(visible);}
+      catch{return reply.code(503).send({error:'会话用量暂不可用，请稍后重试'});}
+    }
     const paused = memoryPausedSessions(visible);
     const present = sessionPresenter(req.user!.id);
     const account = sessionAccountLabels();
@@ -257,6 +264,20 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           content_summary: preview?.text || record.content_summary,
         };
       }));
+    if(includeUsage){
+      if(!stillAuthorizedRead(req))return reply.code(403).send({error:'读取权限已变更'});
+      const current=getDb().prepare(`SELECT id,project_id,created_by_user_id,agent_id,cli_type,agent_environment_id,
+        native_session_id,codex_session_id,claude_session_id,status FROM sessions WHERE id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify(visible.map(s=>s.id))) as sessionManager.Session[];
+      const bindings=new Map(visible.map(s=>[s.id,sessionReadBinding(s)]));
+      if(current.length!==visible.length||current.some(s=>bindings.get(s.id)!==sessionReadBinding(s)))
+        return reply.code(409).send({error:'会话已变化，请刷新列表'});
+      const allowed=userProjectIds(viewer);
+      const access=readableSessionLevels(viewer,current);
+      const stillVisible=environmentFilter();
+      if(current.some(s=>(s.project_id&&!allowed.has(s.project_id))||access.get(s.id)!==levels.get(s.id)||!stillVisible(s)))
+        return reply.code(403).send({error:'读取权限已变更'});
+    }
     return { sessions, ...(summary ? {view:workspaceView ? 'workspace' : 'summary'} : {}) };
   });
 

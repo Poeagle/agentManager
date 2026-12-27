@@ -1,3 +1,4 @@
+import {splitStatistics,statisticsSchema} from '../src/db/statistics-database.js';
 import {refreshDailyStatistics} from '../src/db/statistics-daily.js';
 import {readTabUsage} from '../src/services/session-tab-usage.js';
 import { once } from 'node:events';
@@ -61,7 +62,7 @@ function receipt(key: string, at: string, id: string, options: {inherited?:boole
     input_tokens:tokens,cached_input_tokens:options.missingCache?null:tokens / 2,output_tokens:10,reasoning_output_tokens:2,total_tokens:tokens + 10,
   },cost:options.cost ?? {unit:'USD',basis:'public_usd_reference',amount:1,complete:true,
     breakdown:{input:0.4,cache:0.3,output:0.3,reasoning:0.05}}};
-  getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)").run(key, id, JSON.stringify(fact));
+  getDb().prepare(`INSERT INTO ${statisticsSchema(getDb(),key)}.session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)`).run(key, id, JSON.stringify(fact));
 }
 
 it.each(['codex','claude'])('aggregates %s boundary details by receipt without counting reasoning twice', async agent=>{
@@ -108,7 +109,7 @@ it('scopes a boundary to retained receipts and allocates weekly quota only to it
   }finally{quota.mockRestore();}
 });
 
-it('uses the browser day, deduplicates bindings and combines only the user’s own original receipts', async () => {
+it.each([0,2,4,8])('uses the browser day and deduplicates only the user’s own original receipts with %i shards', async count => {
   const bound = tab('first', 'codex', owner);
   recordSessionBinding(bound, 'codex', null);
   tab('duplicate', 'codex', owner, 'codex', 'two');
@@ -127,6 +128,7 @@ it('uses the browser day, deduplicates bindings and combines only the user’s o
   receipt(source('codex', 'other'), at, 'foreign', {amount:500});
   receipt(source('codex', 'native-only'), at, 'unattributed');
   receipt(source('codex', 'ambiguous'), at, 'shared-identity');
+  if(count)splitStatistics(getDb(),count);
   getDb().prepare("DELETE FROM sessions WHERE id IN ('first','duplicate')").run();
   const now = Date.parse('2026-11-01T18:00:00Z');
   expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({

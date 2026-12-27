@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {getDb} from '../../../db/index.js';
+import {getDb,mainWrite} from '../../../db/index.js';
 import {readAgentManagement} from '../management-store.js';
 
 // Only optional protocol items may be omitted. A provider error must never be
@@ -62,7 +62,7 @@ function rejectedExtension(error: unknown): HistoryExtension | undefined {
 
 function storeRejection(target: Target, rejected: HistoryExtension): void {
   const db = getDb();
-  db.transaction(() => {
+  mainWrite(db, () => {
     const entries = readRejections();
     const prior = entries[target.key];
     const items = optionalItems.filter(item => Array.isArray(prior) && prior.includes(item));
@@ -72,7 +72,7 @@ function storeRejection(target: Target, rejected: HistoryExtension): void {
     const recent = Object.fromEntries(Object.entries(entries).slice(-maxTargets));
     db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
       .run(setting, JSON.stringify(recent));
-  }).immediate();
+  });
 }
 
 export function rememberHistoryRejection(target: Target, error: unknown): void {

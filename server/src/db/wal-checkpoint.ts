@@ -80,7 +80,7 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
       eval: true,
       execArgv: [],
       workerData: {
-        paths: db.prepare("SELECT file FROM pragma_database_list WHERE name IN ('main','usage')").pluck().all(),
+        paths: db.prepare("SELECT file FROM pragma_database_list WHERE name='main' OR name='usage' OR name GLOB 'usage[0-7]'").pluck().all(),
         driver: require.resolve('better-sqlite3'),
       },
     });

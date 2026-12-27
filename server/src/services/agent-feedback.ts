@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { config } from '../config.js';
-import { getDb } from '../db/index.js';
+import {getDb,mainWrite} from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 
 export const AGENT_FEEDBACK_PROMPT = [
@@ -172,7 +172,7 @@ const columns = 'seq,id,project_id,user_id,tab_id,native_id,filename,created_at,
 
 function reserve(source: Source, requestId: string, mayCreate: boolean) {
   const db = getDb();
-  return db.transaction(() => {
+  return mainWrite(db, () => {
     const tabKey = source.tabId ?? '';
     const projectKey = source.projectId ?? '';
     const existing = db.prepare(`SELECT ${columns} FROM agent_feedback
@@ -195,7 +195,7 @@ function reserve(source: Source, requestId: string, mayCreate: boolean) {
     return db.prepare(`INSERT INTO agent_feedback (id,project_id,user_id,tab_id,project_key,tab_key,request_id,filename,created_at,native_id)
       VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING ${columns}`)
       .get(randomUUID(), source.projectId, source.userId, source.tabId, projectKey, tabKey, requestId, filename, createdAt, source.nativeId ?? null) as RecordRow;
-  }).immediate();
+  });
 }
 
 function notifyFeedbackChanged(row: RecordRow) {
@@ -218,7 +218,7 @@ export function saveAgentFeedback(source: Source, selector: { requestId: string 
   if (!row || ('recordId' in selector && row.project_id && !selector.projectIds.has(row.project_id))) {
     return { error: '找不到可更新的反馈', status: 404 } as const;
   }
-  const result = getDb().transaction(() => {
+  const result = mainWrite(getDb(), () => {
     const state = getDb().prepare('SELECT published,updated_at FROM agent_feedback WHERE id=?').get(row.id) as
       { published: number; updated_at: string | null } | undefined;
     if (!state || state.published === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
@@ -239,7 +239,7 @@ export function saveAgentFeedback(source: Source, selector: { requestId: string 
       if (existing !== body) writeBody(row, body);
     }
     return { record: summary(row, body), status: 200, changed } as const;
-  }).immediate();
+  });
   if ('changed' in result && result.changed) notifyFeedbackChanged(row);
   return result;
 }
@@ -299,7 +299,7 @@ type FeedbackDeleteResult = FeedbackDeleteError | { deleted: true; record_id: st
 
 export function deleteAgentFeedback(access: ReviewAccess, id: string, baseRevision: string): FeedbackDeleteResult {
   const db = getDb();
-  const pending = db.transaction((): { row: RecordRow } | FeedbackDeleteError => {
+  const pending = mainWrite(db, (): { row: RecordRow } | FeedbackDeleteError => {
     const row = db.prepare(`SELECT ${columns},published FROM agent_feedback
       WHERE id=? AND user_id=? AND published IN (1,?)`).get(id, access.userId, deletionPending) as (RecordRow & { published: number }) | undefined;
     if (!row || (row.project_id && !access.projectIds.has(row.project_id))) {
@@ -314,17 +314,17 @@ export function deleteAgentFeedback(access: ReviewAccess, id: string, baseRevisi
     }
     db.prepare('UPDATE agent_feedback SET published=? WHERE id=?').run(deletionPending, id);
     return { row } as const;
-  }).immediate();
+  });
   if ('error' in pending) return pending;
 
   // The committed marker blocks updates and keeps interrupted cleanup retryable.
-  const result = db.transaction(() => {
+  const result = mainWrite(db, () => {
     if (db.prepare('SELECT 1 FROM agent_feedback WHERE id=? AND published=?').get(id, deletionPending)) {
       rmSync(join(agentFeedbackRoot(), pending.row.filename), { force: true });
       db.prepare('DELETE FROM agent_feedback WHERE id=?').run(id);
     }
     return { deleted: true, record_id: id, status: 200 } as const;
-  }).immediate();
+  });
   notifyFeedbackChanged(pending.row);
   return result;
 }

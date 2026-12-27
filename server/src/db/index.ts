@@ -1,4 +1,4 @@
-import {attachStatistics,splitStatistics,splitVersion} from './statistics-database.js';
+import {attachStatistics,splitStatistics,splitVersion,shardVersion} from './statistics-database.js';
 import {registerStatisticsCodec} from './statistics-storage.js';
 import {migrationBackup} from './migration-backup.js';
 import {affectedChildren,validateReferences} from './migration-validation.js';
@@ -756,6 +756,15 @@ export function getDb(): Database.Database {
   return db;
 }
 
+// BEGIN IMMEDIATE also locks every attached statistics file. Take only
+// the main write reservation before doing a read/modify/write operation.
+export function mainWrite<T>(connection:Database.Database,work:()=>T):T {
+  return connection.transaction(()=>{
+    connection.exec('UPDATE main.settings SET value=value WHERE 0');
+    return work();
+  })();
+}
+
 /** Close the current connection. Primarily used by isolated tests and graceful tooling. */
 export function closeDb(): void {
   if (!db) return;
@@ -798,8 +807,8 @@ function openDatabase(){
 
 function reportFor(conn:Database.Database):MigrationReport {
   const from=conn.pragma('user_version',{simple:true}) as number;
-  if(from>splitVersion)throw Error(`Database schema version ${from} is newer than supported version ${splitVersion}`);
-  return {from,to:from===splitVersion?splitVersion:SCHEMA_VERSION,backup:'none',validation:'none',checkedTables:0,
+  if(from>shardVersion)throw Error(`Database schema version ${from} is newer than supported version ${shardVersion}`);
+  return {from,to:from>=splitVersion?from:SCHEMA_VERSION,backup:'none',validation:'none',checkedTables:0,
     backupMs:0,stageMs:0,migrationMs:0,validationMs:0,totalMs:0};
 }
 
@@ -833,8 +842,8 @@ export async function initDb():Promise<MigrationReport> {
   if(!existsSync(config.dbPath)){
     const report=createEmptyDb();
     try {
-      splitStatistics(db);
-      return {...report,to:splitVersion};
+      splitStatistics(db,2);
+      return {...report,to:shardVersion};
     } catch(error){closeDb();throw error;}
   }
   const start=performance.now();
@@ -843,7 +852,7 @@ export async function initDb():Promise<MigrationReport> {
     const report=reportFor(conn);
     attachStatistics(conn);
     const plan=planMigration(conn,report);
-    if(report.from===splitVersion&&plan.full)throw Error('Paired database repair requires an offline backup of both files');
+    if(report.from>=splitVersion&&plan.full)throw Error('Paired database repair requires an offline backup of both files');
     if(plan.full){
       const began=performance.now();
       plan.data=conn.pragma('data_version',{simple:true}) as number;

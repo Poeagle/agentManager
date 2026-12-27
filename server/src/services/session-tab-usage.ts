@@ -1,3 +1,4 @@
+import {statisticsSchema,statisticsSchemas} from '../db/statistics-database.js';
 import {nativeUsageLinks,nativeUsageRoots} from './native-usage.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
@@ -20,7 +21,7 @@ export function retainTabUsage(tab: Tab) {
   const db = getDb(), native = nativeConversationId(tab);
   const adapter = agentForSession(tab);
   const source = native && adapter.statistics.facts ? factId(adapter.descriptor.id, tab.agent_environment_id || 'native', native) : '';
-  db.prepare(`INSERT INTO session_tab_usage_sources VALUES (?,?,?,?,?)
+  db.prepare(`INSERT INTO ${statisticsSchema(db,source)}.session_tab_usage_sources VALUES (?,?,?,?,?)
     ON CONFLICT(tab_id,source) DO UPDATE SET
       parent_tab_id=excluded.parent_tab_id, project_id=excluded.project_id, owner_id=excluded.owner_id`)
     .run(tab.id, source, tab.parent_session_id ?? null, tab.project_id ?? null, tab.created_by_user_id ?? null);
@@ -28,7 +29,11 @@ export function retainTabUsage(tab: Tab) {
 
 export function retainDeletedChildUsage(tab: Tab) {
   if (tab.parent_session_id) retainTabUsage(tab);
-  else getDb().prepare('DELETE FROM session_tab_usage_sources WHERE tab_id=?').run(tab.id);
+  else {
+    const db=getDb();
+    for(const schema of statisticsSchemas(db))
+      db.prepare(`DELETE FROM ${schema}.session_tab_usage_sources WHERE tab_id=?`).run(tab.id);
+  }
 }
 
 const nativeIdSql = 'COALESCE(native_session_id,codex_session_id,claude_session_id)';
@@ -104,17 +109,18 @@ export function readTabUsage(tab: Tab): TabUsage | null {
   return {total_tokens:tokens,costs:[...costs.values()].sort((a,b)=>a.unit.localeCompare(b.unit)||(a.basis??'').localeCompare(b.basis??'')),complete};
 }
 
-/** Invalidate only the affected tab and its ancestors, without polling models. */
-export function affectedUsageTabs(source: string, agent: string, environment: string, native: string) {
-  const db=getDb();
-  const origin = db.prepare(`WITH RECURSIVE today(source) AS (VALUES (?)), ${nativeUsageRoots}
-    SELECT root,root_id FROM native_roots`).get(source) as {root:string;root_id:string}|undefined;
+function prepareNotifications(db:ReturnType<typeof getDb>){
+  const root = db.prepare(`WITH RECURSIVE today(source) AS (VALUES (?)), ${nativeUsageRoots}
+    SELECT root,root_id FROM native_roots`);
   const tabs = db.prepare(`
     WITH RECURSIVE affected(id, parent_id, project_id, owner_id) AS (
       SELECT id,parent_session_id,project_id,created_by_user_id FROM sessions
-        WHERE ${agentIdSql}=? AND ${environmentSql}=? AND ${nativeIdSql}=?
+        WHERE COALESCE(agent_id,cli_type)=?1 AND ${nativeIdSql}=?3 AND ${environmentSql}=?2
       UNION
-      SELECT tab_id,parent_tab_id,project_id,owner_id FROM session_tab_usage_sources WHERE source=?
+      SELECT id,parent_session_id,project_id,created_by_user_id FROM sessions
+        WHERE ?1='claude' AND COALESCE(agent_id,cli_type) IS NULL AND ${nativeIdSql}=?3 AND ${environmentSql}=?2
+      UNION
+      SELECT tab_id,parent_tab_id,project_id,owner_id FROM session_tab_usage_sources WHERE source=?4
       UNION
       SELECT s.id,s.parent_session_id,s.project_id,s.created_by_user_id FROM affected a JOIN sessions s ON s.id=a.parent_id
         WHERE s.project_id IS a.project_id AND s.created_by_user_id IS a.owner_id
@@ -124,8 +130,18 @@ export function affectedUsageTabs(source: string, agent: string, environment: st
     )
     SELECT DISTINCT s.id,s.project_id FROM affected a JOIN sessions s ON s.id=a.id
     WHERE s.project_id IS a.project_id AND s.created_by_user_id IS a.owner_id
-  `).all(agent,environment,origin?.root_id ?? native,origin?.root ?? source) as Array<{id:string;project_id:string|null}>;
-  return tabs;
+  `);
+  return {root,tabs};
+}
+const notifications=new WeakMap<ReturnType<typeof getDb>,ReturnType<typeof prepareNotifications>>();
+
+/** Invalidate only the affected tab and its ancestors, without polling models. */
+export function affectedUsageTabs(source: string, agent: string, environment: string, native: string) {
+  const db=getDb();
+  let queries=notifications.get(db);
+  if(!queries)notifications.set(db,queries=prepareNotifications(db));
+  const origin=queries.root.get(source) as {root:string;root_id:string}|undefined;
+  return queries.tabs.all({1:agent,2:environment,3:origin?.root_id ?? native,4:origin?.root ?? source}) as Array<{id:string;project_id:string|null}>;
 }
 
 export function notifyTabUsage(source:string,agent:string,environment:string,native:string,

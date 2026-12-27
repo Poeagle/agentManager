@@ -32,7 +32,7 @@ async function run({session,nativeId,projectPath,path,actor}:ScanRequest):Promis
 }
 
 // Each source gets one short transaction, then rejoins the back of the
-// queue. A long backfill cannot monopolize the writer or terminal probes.
+// queue. A long backfill cannot monopolize the writer or interactive lookups.
 const sharedWriter=!hasStatisticsDatabase(db);
 let queue=Promise.resolve();
 let lastYield=0;
@@ -56,7 +56,9 @@ function schedule<T>(fn:()=>Promise<T>){
 async function scheduleSlice<T>(fn:()=>Promise<T>){
   const deadline=performance.now()+5000;
   for(let attempt=0;;attempt++){
-    try{return await schedule(fn);}
+    // On dedicated databases overlap bounded file reads. Synchronous
+    // transactions still execute serially on this shard's one worker.
+    try{return await (sharedWriter?schedule(fn):fn());}
     catch(error){
       const code=(error as NodeJS.ErrnoException).code;
       const wait=Math.min(500,20*2**attempt);

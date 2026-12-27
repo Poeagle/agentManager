@@ -22,6 +22,7 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
+import {runRequestedSplit} from './db/maintenance.js';
 import {closeDb,initDb,getDb} from './db/index.js';
 import {startHistoryReads} from './services/prompt-context.js';
 import {startUsageQueries} from './services/usage-queries.js';
@@ -90,6 +91,13 @@ async function start() {
 
   // Initialize database, load projects from user config, and clean up orphaned sessions
   let t = Date.now();
+  try{
+    const cutover=await runRequestedSplit(config.dbPath);
+    if(cutover)console.log('Offline statistics migration',cutover);
+  }catch(error){
+    // initDb will independently validate the last committed manifest.
+    console.error('Offline statistics migration failed', (error as Error).message);
+  }
   await initDb();
   process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);

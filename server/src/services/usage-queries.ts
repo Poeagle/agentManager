@@ -1,5 +1,5 @@
 import {agentContext} from './agents/index.js';
-import {readTabUsageReport} from './session-statistics.js';
+import {readTabUsageReport,readSessionListUsage} from './session-statistics.js';
 import type {TabUsageReportQuery,UsageReportPage} from './session-usage-report.js';
 import {createServiceReader} from './service-reader.js';
 import { dailyAccess, localDayBounds, readDailyUserUsage, type DailyOptions, type DailySnapshot } from './user-daily-usage.js';
@@ -9,9 +9,10 @@ import { sessionReadBinding } from './session-identity.js';
 
 type Tab = Parameters<typeof readTabUsage>[0];
 type Query = {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
+  | {kind:'list';tabs:Tab[]}
   | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
-type Result = {kind:'report';data:UsageReportPage|null}
+type Result = {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
   | {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
 export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};
@@ -66,5 +67,15 @@ export async function queryUsageReport(session:Tab,params:TabUsageReportQuery){
   const key=JSON.stringify(['report',sessionReadBinding(tab),params]);
   const result=await readers.daily.run(key,{kind:'report',tab,params});
   if(result.kind!=='report')throw unavailable();
+  return result.data;
+}
+
+// Use the existing heavy reader. Never send CLI environment data, titles
+// or message text to a query that only needs native binding identities.
+export async function querySessionListUsage(sessions:readonly Tab[]){
+  if(!readers||!sessions.length)return readSessionListUsage(sessions);
+  const tabs=sessions.map(tabBinding);
+  const result=await readers.daily.run(JSON.stringify(['list',tabs]),{kind:'list',tabs});
+  if(result.kind!=='list')throw unavailable();
   return result.data;
 }

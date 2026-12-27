@@ -1,4 +1,5 @@
-import {hasStatisticsDatabase} from '../db/statistics-database.js';
+import {tokenColumns} from '../db/statistics-storage.js';
+import {hasStatisticsDatabase,statisticsSchema,statisticsSchemas,perSource} from '../db/statistics-database.js';
 import {scanFacts,closeScanner} from './session-scanner.js';
 export {startSessionStatistics} from './session-scanner.js';
 import { createServiceWorker } from './service-worker.js';
@@ -82,13 +83,13 @@ function sourceFor(context: AgentContext): Source | null {
   }
 }
 const rowFor = (source: Source) => source.db.prepare(
-  'SELECT * FROM session_statistics_sources WHERE source=?',
+  `SELECT * FROM ${statisticsSchema(source.db,source.key)}.session_statistics_sources WHERE source=?`,
 ).get(source.key) as SourceRow | undefined;
 const workKey = (source: Source) => json([source.db.name, source.key]);
 const locks = new Map<string, Promise<void>>();
 const listeners = new Map<string, Set<() => void>>();
 const backlog = new Map<string, CachedFile>();
-let backfill: Promise<void> | undefined;
+const backfills=new Set<Promise<void>>();
 let stopping = false;
 type Sweep = {checked:number;changed:number;failed:number;limited:boolean;bytes:number};
 type Inventory = {iterator?:AsyncIterator<CachedFile|null>;idle:number;due:number;busy:boolean;pending:Map<string,CachedFile>};
@@ -179,32 +180,37 @@ async function anchor(file: FileHandle, start: number, size: number) {
 
 // These statements depend only on the database connection. Prepare once,
 // outside the writer lock, including the receipt view and its triggers.
-function prepareProjection(db:Database.Database){
-  const identity = db.prepare('INSERT OR IGNORE INTO session_statistics_identities VALUES(?,?)');
-  const priorReceipt=db.prepare(`SELECT 1 FROM session_statistics_sources s
-    JOIN statistics_receipts r USING(source) WHERE s.agent=? AND s.native_id=? AND s.source<>?
-    AND r.request_id=? AND r.inherited IS NOT 1 LIMIT 1`);
-  const request = db.prepare(`INSERT INTO session_statistics_requests SELECT ?1,?2,?3,?4,?5,?6,?7
-    WHERE NOT EXISTS(SELECT 1 FROM statistics_receipts WHERE source=?1 AND request_id=?2 AND generation=?3)
+function prepareProjection(db:Database.Database,schema:string){
+  const identity = db.prepare(`INSERT OR IGNORE INTO ${schema}.session_statistics_identities VALUES(?,?)`);
+  // Match a native receipt within each physical shard. Joining two global
+  // views would expand a single deduplication lookup to N squared joins.
+  const priorReceipt=db.prepare(statisticsSchemas(db).map(part=>`SELECT 1 FROM ${part}.session_statistics_sources s
+    JOIN ${part}.statistics_receipts r USING(source) WHERE s.agent=@agent AND s.native_id=@native AND s.source<>@key
+    AND r.request_id=@id AND r.inherited IS NOT 1
+    AND (@provider OR (r.at=@at AND ${tokenColumns.map(k=>'r.'+k+' IS @'+k).join(' AND ')}))`).join(' UNION ALL ')+' LIMIT 1');
+  const request = db.prepare(`INSERT INTO ${schema}.session_statistics_requests SELECT ?1,?2,?3,?4,?5,?6,?7
+    WHERE NOT EXISTS(SELECT 1 FROM ${schema}.statistics_receipts WHERE source=?1 AND request_id=?2 AND generation=?3)
     RETURNING request_id`);
-  const readItem = db.prepare('SELECT facts FROM statistics_message_details WHERE source=? AND item_id=?');
-  const saveItem = db.prepare('INSERT INTO session_statistics_items VALUES(?,?,?,?,?)');
-  const event = db.prepare('INSERT OR IGNORE INTO session_statistics_events VALUES(?,?,?,?,?,NULL,?)');
-  const anomaly = db.prepare('INSERT OR IGNORE INTO session_statistics_cache_drops VALUES(?,?,?,?,?,?)');
-  const lookupModel = db.prepare('SELECT counter FROM session_statistics_models WHERE source=? AND dimensions=?');
-  const saveModel = db.prepare('INSERT OR REPLACE INTO session_statistics_models VALUES(?,?,?)');
+  const readItem = db.prepare(`SELECT facts FROM ${schema}.statistics_message_details WHERE source=? AND item_id=?`);
+  const saveItem = db.prepare(`INSERT INTO ${schema}.session_statistics_items VALUES(?,?,?,?,?)`);
+  const event = db.prepare(`INSERT OR IGNORE INTO ${schema}.session_statistics_events VALUES(?,?,?,?,?,NULL,?)`);
+  const anomaly = db.prepare(`INSERT OR IGNORE INTO ${schema}.session_statistics_cache_drops VALUES(?,?,?,?,?,?)`);
+  const lookupModel = db.prepare(`SELECT counter FROM ${schema}.session_statistics_models WHERE source=? AND dimensions=?`);
+  const saveModel = db.prepare(`INSERT OR REPLACE INTO ${schema}.session_statistics_models VALUES(?,?,?)`);
   return {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel};
 }
-const projections=new WeakMap<Database.Database,ReturnType<typeof prepareProjection>>();
-function statementsFor(db:Database.Database){
-  let statements=projections.get(db);
-  if(!statements)projections.set(db,statements=prepareProjection(db));
+const projections=new WeakMap<Database.Database,Map<string,ReturnType<typeof prepareProjection>>>();
+function statementsFor(db:Database.Database,schema:string){
+  let cache=projections.get(db);
+  if(!cache)projections.set(db,cache=new Map());
+  let statements=cache.get(schema);
+  if(!statements)cache.set(schema,statements=prepareProjection(db,schema));
   return statements;
 }
 
 function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
   const {db, key} = source;
-  const {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel}=statementsFor(db);
+  const {identity,priorReceipt,request,readItem,saveItem,event,anomaly,lookupModel,saveModel}=statementsFor(db,statisticsSchema(db,key));
   const models = new Map<string, StatisticsCounter>();
   const recent = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
   let dailyUsageChanged = false;
@@ -212,7 +218,16 @@ function projectionSink(source: Source, revision: number, generation: string): P
     get dailyUsageChanged() { return dailyUsageChanged; },
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
     request(fact, offset, inputId, tools) {
-      if(source.codec.providerEnvironment && !fact.inherited && priorReceipt.get(source.agent,source.id,key,fact.id))return false;
+      // Provider-specific identities already deduplicate across environments.
+      // Other adapters require explicit request evidence and matching counters
+      // and time. Synthetic legacy IDs cannot establish a cross-file match.
+      const provider=source.codec.providerEnvironment?1:0;
+      if(!fact.inherited&&(provider||fact.evidence==='request'&&fact.at&&fact.tokens)&&priorReceipt.get({
+        agent:source.agent,native:source.id,key,id:fact.id,provider,at:fact.at,
+        input_tokens:fact.tokens?.input_tokens??null,cached_input_tokens:fact.tokens?.cached_input_tokens??null,
+        output_tokens:fact.tokens?.output_tokens??null,reasoning_output_tokens:fact.tokens?.reasoning_output_tokens??null,
+        total_tokens:fact.tokens?.total_tokens??null,
+      }))return false;
       const changed = !!request.get({1:key,2:fact.id,3:generation,4:offset,5:inputId,6:tools,7:json(fact)});
       if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
       return changed;
@@ -327,35 +342,36 @@ async function scan(source: Source, context: AgentContext, path: string,result:S
       if(record.offset===0&&decoded.usageParentId&&decoded.usageParentId!==id)parentId=decoded.usageParentId;
       for(const fact of decoded.facts)facts.push([fact,fact.source_offset??record.offset]);
     }
-    statementsFor(db);
+    const schema=statisticsSchema(db,key);
+    statementsFor(db,schema);
     const apply = db.transaction(() => {
       // BEGIN IMMEDIATE reserves every attached database. Reserve only
       // the statistics writer before reading the current revision.
-      if(hasStatisticsDatabase(db))db.exec('UPDATE usage.session_statistics_sources SET revision=revision WHERE 0');
+      if(hasStatisticsDatabase(db))db.exec(`UPDATE ${schema}.session_statistics_sources SET revision=revision WHERE 0`);
       const revision = Math.max(Date.now(), (rowFor(source)?.revision ?? 0) + 1);
       const generation = (canAppend ? prior?.generation : undefined) ?? factId('statistics', key, revision);
       if (!canAppend) {
         // Keep already observed receipts for lifetime consumption. Mutable
         // view projections are rebuilt from the new source generation.
         if (old) {
-          db.prepare('DELETE FROM statistics_native_parents WHERE source=?').run(key);
+          db.prepare(`DELETE FROM ${schema}.statistics_native_parents WHERE source=?`).run(key);
           for (const table of ['items','identities','models','cache_drops'])
-            db.prepare(`DELETE FROM session_statistics_${table} WHERE source=?`).run(key);
+            db.prepare(`DELETE FROM ${schema}.session_statistics_${table} WHERE source=?`).run(key);
         } else {
-          db.prepare('INSERT INTO session_statistics_sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+          db.prepare(`INSERT INTO ${schema}.session_statistics_sources VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
             key, source.agent, id, source.environment, version, fileId, 0, 0, '', '', '', 0, 0, revision, '{}', '{}', '{}',
           );
         }
-        db.prepare("DELETE FROM session_statistics_events WHERE source=? AND evidence='native'").run(key);
+        db.prepare(`DELETE FROM ${schema}.session_statistics_events WHERE source=? AND evidence='native'`).run(key);
       }
       const sink = projectionSink(source, revision, generation);
       const projection = new SessionStatisticsProjection(state, sink);
-      if(parentId)db.prepare('INSERT INTO statistics_native_parents VALUES(?,?,?)')
+      if(parentId)db.prepare(`INSERT INTO ${schema}.statistics_native_parents VALUES(?,?,?)`)
         .run(key,factId(source.agent,source.environment,parentId),parentId);
       for(const [fact,offset] of facts)projection.accept(fact,offset);
       sink.flush();
       if (state.replacingSource && batch.caughtUp) {
-        const missing = db.prepare('SELECT 1 FROM statistics_receipts WHERE source=? AND generation!=? LIMIT 1')
+        const missing = db.prepare(`SELECT 1 FROM ${schema}.statistics_receipts WHERE source=? AND generation!=? LIMIT 1`)
           .get(key, generation);
         if (missing) state.reasons.push('source_replaced');
         delete state.replacingSource;
@@ -364,7 +380,7 @@ async function scan(source: Source, context: AgentContext, path: string,result:S
       summary.generation = generation;
       const previous = old && readJson<SessionMetadata>(old.summary);
       tabUsageChanged = json([previous?.totals,previous?.status]) !== json([summary.totals,summary.status]);
-      db.prepare(`UPDATE session_statistics_sources
+      db.prepare(`UPDATE ${schema}.session_statistics_sources
         SET codec_version=?,file_id=?,offset=?,length=?,stamp=?,first_anchor=?,end_anchor=?,skipping=?,
           caught_up=?,revision=?,adapter_state=?,projection_state=?,summary=? WHERE source=?`).run(
         version, fileId, batch.end, stat.size, stamp, first, end, Number(batch.skipping),
@@ -384,8 +400,8 @@ function queue(source: Source, file: CachedFile) {
   if (stopping) return;
   const key = workKey(source);
   if (backlog.size < 128 || backlog.has(key)) backlog.set(key, file);
-  if (backfill) return;
-  backfill = (async () => {
+  if (backfills.size>=statisticsSchemas(source.db).length) return;
+  const work = (async () => {
     while (backlog.size) {
       await new Promise<void>(resolve => setImmediate(resolve));
       const entry = backlog.entries().next().value;
@@ -394,7 +410,8 @@ function queue(source: Source, file: CachedFile) {
       backlog.delete(id);
       await updateSessionFacts(queued.context, queued.path).catch(() => {});
     }
-  })().finally(() => { backfill = undefined; });
+  })().finally(() => { backfills.delete(work); });
+  backfills.add(work);
 }
 
 /** Only the reader of this native binding or the shared collector advances its
@@ -409,7 +426,7 @@ export async function updateSessionFacts(context: AgentContext, path: string, ba
     const {id,project_id,created_by_user_id,agent_environment_id,cli_type,mode}=context.session;
     // Pass only the binding. Never clone the launch environment, credentials
     // or conversation body into the queue.
-    const result=await scanFacts(key,{
+    const result=await scanFacts(key,source.key,{
       session:{id,project_id,created_by_user_id,agent_environment_id,cli_type,mode,agent_id:source.agent},
       nativeId:source.id,projectPath:context.projectPath,path,
       actor:context.environmentAccess?context.actorUserId||created_by_user_id||undefined:undefined,
@@ -436,7 +453,7 @@ export async function updateSessionFacts(context: AgentContext, path: string, ba
 export async function stopSessionStatistics() {
   stopping = true;
   backlog.clear();
-  await Promise.allSettled([...locks.values(), ...(backfill ? [backfill] : [])]);
+  await Promise.allSettled([...locks.values(), ...backfills]);
   backlog.clear();
   for (const state of inventory.values()) await state.iterator?.return?.();
   inventory.clear();
@@ -482,7 +499,7 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
   const results:Record<string,Sweep>={};
   const agents=agentDescriptors();
   const db=getDb();
-  const upgrade=db.prepare('UPDATE session_statistics_sources SET codec_version=? WHERE source=? AND codec_version=?');
+  const upgrade=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_sources SET codec_version=? WHERE source=? AND codec_version=?`));
   const checkpoint=db.prepare('SELECT codec_version,file_id,stamp,length,caught_up FROM session_statistics_sources WHERE source=?');
   for (const {id} of agents) {
     const codec=getAgent(id).statistics.facts;
@@ -517,7 +534,7 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
           if(codec.acceptInventoryFile && !codec.acceptInventoryFile(file.path))continue;
           if(unchanged && old.codec_version%100===CHECKPOINT_PROJECTION_VERSION &&
               codec.canReuseCheckpoint?.(Math.floor(old.codec_version/100),file.path)){
-            upgrade.run(checkpointVersion(codec),source.key,old.codec_version);
+            upgrade(source.key).run(checkpointVersion(codec),source.key,old.codec_version);
             continue;
           }
           sweep.changed++;
@@ -565,7 +582,7 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
         ON h.tab_id=r.id AND h.project_id IS r.project AND h.owner_id IS r.owner AND h.source<>''
     )
     SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
-    FROM sources JOIN statistics_request_details r ON r.source=sources.source
+    FROM sources CROSS JOIN statistics_request_details r ON r.source=sources.source
     WHERE r.inherited IS NOT 1
     GROUP BY sources.id
   `).all(json(requested)) as {id:string;usage:string}[];
@@ -1019,7 +1036,7 @@ export function beginSessionAction(context: AgentContext, action: SessionAction,
     if(action==='input'&&source.codec.inputAttribution){
       source.db.transaction(()=>{
         insertPlatformFact(source,fact);
-        source.db.prepare(`INSERT INTO statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)
+        source.db.prepare(`INSERT INTO ${statisticsSchema(source.db,source.key)}.statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)
           ON CONFLICT(source,operation) DO UPDATE SET state=excluded.state`)
           .run(source.key,operationId,context.actorUserId??null,binding.project_id??null,
             fact.client_id??null,fact.message_id??null,Date.parse(at),state);
@@ -1047,15 +1064,15 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
 }
 
 function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {
-  source.db.prepare(`INSERT OR IGNORE INTO session_statistics_events
+  source.db.prepare(`INSERT OR IGNORE INTO ${statisticsSchema(source.db,source.key)}.session_statistics_events
     SELECT ?,?,?,COALESCE(MAX(position),0)+1,'platform',?,?
-    FROM session_statistics_events WHERE source=? AND evidence='platform' AND occurred_at=?`).run(
+    FROM ${statisticsSchema(source.db,source.key)}.session_statistics_events WHERE source=? AND evidence='platform' AND occurred_at=?`).run(
     source.key, fact.id, fact.at, source.owner, json(fact), source.key, fact.at,
   );
   // A scan can commit on another connection. Advance the revision and
   // preserve its summary in one statement instead of rewriting stale totals.
   const now=Date.now();
-  const changed=source.db.prepare(`UPDATE session_statistics_sources
+  const changed=source.db.prepare(`UPDATE ${statisticsSchema(source.db,source.key)}.session_statistics_sources
     SET revision=max(?,revision+1),summary=json_set(summary,'$.revision',max(?,revision+1))
     WHERE source=?`).run(now,now,source.key).changes;
   if(changed&&fact.state==='accepted'&&(fact.action==='create'||fact.action==='resume'))notifyProvider(source);
