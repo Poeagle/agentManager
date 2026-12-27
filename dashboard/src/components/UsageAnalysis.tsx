@@ -45,9 +45,12 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
   const values:Totals={amount:(apiMode?row.api_cost?.amount:row.estimated_usd)??null,quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null};
   const stamp=usageTimestamp(row,hourly);
   if (!Number.isFinite(stamp)) {undated=true;continue;}
-  const model=row.models?.[0]?.model;
-  const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
-  const targets=[totals,entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd),entry(models,model??'',model||'未知模型')];
+  const targets=[totals];
+  if(row.project_count==null){
+   const model=row.models?.[0]?.model;
+   const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
+   targets.push(entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd),entry(models,model??'',model||'未知模型'));
+  }
   if (!series.has(stamp)) series.set(stamp,blank());
   targets.push(series.get(stamp)!);
   const coverage=apiMode?row.api_cost?.coverage:row.usd_coverage;
@@ -269,7 +272,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  </section>;
 }
 
-export function UsageAnalysis({rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
+export function UsageAnalysis({rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,partial,empty,apiMode,currency}:RangeProps&{
+ rankingControl?:ReactNode;
  summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
  rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;partial?:boolean;empty:ReactNode;
@@ -300,10 +304,10 @@ export function UsageAnalysis({rows,summaryRows,selection,onSelect,hourly,timezo
   </div>}
   <Trend selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.points[0]?.at,fullRate.points.at(-1)?.at].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
-  <div className="ci-rankings">
+  {rankingControl??<div className="ci-rankings">
    <Ranking currency={currency} title="项目占比" entries={summary.projects} metric={metric} total={totals[metric]}/>
    <Ranking currency={currency} title="模型占比" entries={summary.models} metric={metric} total={totals[metric]}/>
-  </div>
+  </div>}
   <p className="ci-muted">按 {timezone} 统计。横轴和统计只包含有读数的{hourly?'小时':'日期'}，含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按采样区间内预估金额分摊，1 点为 1 个百分点。'}</p>
  </div>;
 }

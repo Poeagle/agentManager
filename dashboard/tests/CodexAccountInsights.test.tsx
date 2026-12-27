@@ -437,7 +437,7 @@ it('charts the full filtered report, keeps daily quota allocation before search 
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('日均 $60.00');
  expect(within(screen.getByRole('region',{name:'项目占比'})).getByText('58.3%')).toBeVisible();
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
- fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
+ fireEvent.click(await screen.findByRole('button',{name:/分摊额度/}));
  expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('3 点');
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','1');
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-01 · 3 点');
@@ -470,7 +470,7 @@ it('distinguishes zero, partial and missing consumption without including unplac
  fireEvent.keyDown(slider,{key:'Home'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 10:00 · $0.00');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
- expect(screen.getAllByText('暂无可计算的占比')).toHaveLength(2);
+ expect(await screen.findAllByText('暂无可计算的占比')).toHaveLength(2);
 });
 
 it('uses API wallet pricing, measured hours and known model shares only',async()=>{
@@ -566,7 +566,7 @@ it('links a brushed time range to measured periods, account totals and shares ac
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
   fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
   expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
-  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$14.00');
+  expect(await screen.findByRole('button',{name:/预估金额/})).toHaveTextContent('$14.00');
  } finally {view.unmount();client.clear();}
 });
 
@@ -724,4 +724,72 @@ it('opens period totals before details and reuses a single authorized date acros
  fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'day'}});
  expect(screen.getByText('/fixture')).toBeVisible();
  expect(calls).toHaveLength(4);
+});
+
+it('shows an hourly Token chart without downloading project history and keeps it visible during drill-down',async()=>{
+ const paths:string[]=[];
+ const date='2026-12-20',hour=date+'T10:00:00+08:00';
+ const metrics={tokens:{total_tokens:900},estimated_usd:5,actual_quota:2};
+ let finish!:()=>void;
+ const pending=new Promise<void>(resolve=>{finish=resolve;});
+ vi.mocked(fetchJSON).mockImplementation(async path=>{
+  if(path.includes('reset-credits'))return {account:{},resets:null};
+  const hourly=path.includes('granularity=hour');
+  const periods=path.includes('view=periods');
+  if(hourly)paths.push(path);
+  if(hourly&&!periods)await pending;
+  const row={...metrics,date,...hourly?{hour}:{}};
+  return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
+    ...(periods?{view:'periods',rows:[{...row,project_count:1}]}:{rows:[{...row,cwd:'/fixture',models:[{...metrics,model:'test-model'}]}]})}};
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="chart" name="Hourly"/></QueryClientProvider>);
+ try{
+  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+  await screen.findByRole('slider');
+  fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+  const token=await screen.findByRole('button',{name:/Token 总量.*小时均值/});
+  expect(paths).toEqual(['/codex/environments/chart/insights?granularity=hour&view=periods']);
+  fireEvent.click(token);
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('900'));
+  expect(screen.queryByText('未知模型')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'查看项目和模型占比'}));
+  expect(await screen.findByText('正在读取项目和模型占比…')).toBeVisible();
+  expect(screen.getByRole('slider')).toBeVisible();
+  finish();
+  expect(await screen.findByRole('region',{name:'模型占比'})).toHaveTextContent('test-model');
+  expect(screen.getByRole('button',{name:/Token 总量/})).toHaveAttribute('aria-pressed','true');
+  expect(paths).toHaveLength(2);
+ }finally{finish();view.unmount();client.clear();}
+});
+
+it('retains the chart on a failed ranking read and only requests the chosen dates on retry',async()=>{
+ const date='2026-12-20',hour=date+'T10:00:00+08:00';
+ const paths:string[]=[];
+ const metrics={tokens:{total_tokens:77},actual_quota:0,estimated_usd:0};
+ mockReport(path=>{
+   const period=path.includes('view=periods');
+   const row={date,hour,...metrics};
+   if(!period){
+     paths.push(path);
+     if(paths.length===1)throw Error('temporary failure');
+   }
+   return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
+     ...period?{view:'periods',rows:[{...row,cwd:'',project_count:1}]}:{rows:[{...row,cwd:'/project',models:[{...metrics,model:'test-model'}]}]}}};
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="retry-chart" name="Hourly"/></QueryClientProvider>);
+ try{
+   fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
+   fireEvent.click(screen.getByRole('button',{name:'按小时'}));
+   await screen.findByRole('slider');
+   fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:date}});
+   fireEvent.change(screen.getByLabelText('结束日期'),{target:{value:date}});
+   fireEvent.click(screen.getByRole('button',{name:'查看项目和模型占比'}));
+   const alert=await screen.findByRole('alert');
+   expect(screen.getByRole('button',{name:/Token 总量/})).toHaveTextContent('77');
+   fireEvent.click(within(alert).getByRole('button',{name:'重试'}));
+   expect(await screen.findByRole('region',{name:'模型占比'})).toBeVisible();
+   expect(paths).toEqual(Array(2).fill('/codex/environments/retry-chart/insights?granularity=hour&from='+date+'&to='+date));
+ }finally{view.unmount();client.clear();}
 });
