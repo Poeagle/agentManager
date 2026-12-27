@@ -66,9 +66,14 @@ export function rankingOrder(first:RankingDimension,second?:RankingDimension){
 }
 // Preserve receipt paths in the ledger, but group reports by project name.
 // Keep the virtual superAgent project distinct from a real directory of that name.
-export function usageProjectKey(row:{cwd:string;project_name?:string;super_agent?:unknown}){
+type UsageProject={cwd:string;project_name?:string;super_agent?:unknown};
+export function usageProjectName(row:UsageProject){
   if(row.super_agent)return 'superAgent';
-  const name=row.project_name||row.cwd?.split(/[\\/]/).filter(Boolean).pop();
+  return row.project_name||row.cwd?.split(/[\\/]/).filter(Boolean).pop()||'未归属';
+}
+export function usageProjectKey(row:UsageProject){
+  if(row.super_agent)return 'superAgent';
+  const name=usageProjectName(row);
   return name&&name!=='未归属'?JSON.stringify(['project',name]):JSON.stringify(['directory',row.cwd]);
 }
 
