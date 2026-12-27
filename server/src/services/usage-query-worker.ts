@@ -10,7 +10,7 @@ import type {UsageRequest,UsageReply} from './usage-queries.js';
 
 openWorkerDatabase(workerData.path,true);
 const db=getDb();
-// Compile only the hot statement for this connection, without reading
+// Compile the hot statements for this connection, without reading
 // user data. Optional schema dependencies can be retried on demand.
 try {
   if(workerData.lane==='daily')prepareDailyUsage(db);

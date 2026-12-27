@@ -1,6 +1,6 @@
 import {tokenColumns} from '../db/statistics-storage.js';
 import {statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
-import {ledgerMatch,quotaPrice,registerUsageLedger} from './agents/codex/usage-sources.js';
+import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './agents/codex/usage-sources.js';
 import {workspaceAgentId,superAgentChannelNames,superAgentChannelSql} from './super-agent-usage.js';
 import {channelTabs} from './platform-ai/channel-tabs.js';
 import {userHasPermission} from './rbac.js';
@@ -194,9 +194,19 @@ const countToday = (db:Database.Database)=>`${ownedToday(db)}${dailyFacts(db)},
   GROUP BY detail, mapping.value ->> 2
 `;
 
-export function prepareDailyUsage(db:Database.Database):Database.Statement {
+const quotaBindings=(db:Database.Database,byProject:boolean)=>`${ownedToday(db,true)}, ${byProject ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
+  SELECT o.source,o.native_id,o.binding_owner,${byProject ? resolvedProject : 'NULL'} project
+  FROM owned o ${byProject ? 'JOIN project_bindings b ON b.receipt_source=o.source' : ''}
+  WHERE o.agent='codex' AND o.environment=@account
+)`;
+
+export function prepareDailyUsage(db:Database.Database) {
   registerUsageAggregate(db);
-  return dailyStatement(db,countToday(db));
+  dailyStatement(db,countToday(db));
+  // Account tables are optional until the first provider registration.
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_usage_intervals'").get()){
+    prepareQuotaMatch(db,{bindings:quotaBindings(db,false)});
+  }
 }
 
 interface UsageRow {usage: string|null; credits: number|null; credit_receipts: number; priced_credits: number}
@@ -459,7 +469,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const engineSources = visible.flatMap(({agent,id,aliases}) =>
       [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
     const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
-    const rows = prepareDailyUsage(db).all(detailParams) as SummaryRow[];
+    const rows = dailyStatement(db,countToday(db)).all(detailParams) as SummaryRow[];
     const summaryRow = rows.find(row=>row.environment===null);
     const quotaEngine = summaryRow?.credit_engines === 1 ? summaryRow.credit_engine : null;
 
@@ -470,11 +480,7 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     function personalQuota(id:string,credits:number){
       if(quotaByAccount.has(id))return quotaByAccount.get(id)!;
       const projects=new Map<string|null,number>();
-      const bindings=`${ownedToday(db,true)}, ${visibleProjects ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
-        SELECT o.source,o.native_id,o.binding_owner,${visibleProjects ? resolvedProject : 'NULL'} project
-        FROM owned o ${visibleProjects ? 'JOIN project_bindings b ON b.receipt_source=o.source' : ''}
-        WHERE o.agent='codex' AND o.environment=@account
-      )`;
+      const bindings=quotaBindings(db,!!visibleProjects);
       const share=reports.estimateDailyQuotaShare(id,bounds,credits/CREDITS_PER_USD,
         {bindings,owner,projects,visible:visibleProjects},remote);
       quotaByAccount.set(id,share);

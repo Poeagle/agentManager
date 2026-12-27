@@ -987,12 +987,19 @@ it('uses matched receipts from settled intervals for daily totals, project split
    splitStatistics(db,4);
    const sql=vi.spyOn(db,'prepare');
    try{
-     expect((await read()).estimated_quota_percent).toBe(0);
+     const {prepareDailyUsage}=await import('../src/services/user-daily-usage.js');
+     const plans=()=>sql.mock.calls.filter(([q])=>String(q).includes('FROM eligible s CROSS JOIN'));
+     prepareDailyUsage(db);
+     expect(plans()).toHaveLength(1);
+     const summary=()=>readDailyUserUsage(other,'UTC',{now:Date.parse(end)});
+     expect((await summary()).estimated_quota_percent).toBe(0);
      const shard=statisticsSchema(db,first);
      db.prepare(`UPDATE ${shard}.statistics_templates SET shape=? WHERE id=(SELECT template FROM ${shard}.statistics_receipts WHERE source=?)`)
        .run(original,first);
+     expect((await summary()).estimated_quota_percent).toBeCloseTo(2);
+     expect(plans()).toHaveLength(1);
      expect((await read()).estimated_quota_percent).toBeCloseTo(2);
-     const statement=sql.mock.calls.find(([q])=>String(q).includes('FROM eligible s CROSS JOIN'))?.[0];
+     const statement=plans()[0]?.[0];
      expect(statement).toBeDefined();
      const steps=db.prepare('EXPLAIN QUERY PLAN '+statement).all({
        account:'native',identity,published:end,owner:other,rate:'test',start:Date.parse(time('00')),end:Date.parse(end),

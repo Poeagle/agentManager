@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-database.js';
 import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
@@ -56,8 +57,8 @@ export type QuotaScope =
   | {source:string;after:number;through:number}
   | {bindings:string;owner:string;projects:Map<string|null,number>;visible?:Set<string>};
 
-export function matchedQuota(account:string,identity:string,published:string,start:number,end:number,scope:QuotaScope){
-  const db=registerUsageLedger(getDb());
+export function prepareQuotaMatch(db:Database.Database,scope:{bindings:string;visible?:Set<string>}|{source:string}):Database.Statement{
+  registerUsageLedger(db);
   const daily='bindings' in scope;
   const selection=daily?scope.bindings:`WITH eligible AS (
     SELECT source,native_id,NULL project FROM session_statistics_sources
@@ -71,7 +72,7 @@ export function matchedQuota(account:string,identity:string,published:string,sta
   const receipts=daily?'day_receipts':statisticsSchema(db,scope.source)+'.statistics_receipts';
   const priceFilter=daily?'':`AND EXISTS(SELECT 1 FROM ${statisticsSchema(db,scope.source)}.statistics_templates price
     WHERE price.id=r.template AND ${quotaPrice})`;
-  const rows=dailyStatement(db,`${selection}
+  return dailyStatement(db,`${selection}
     SELECT l.model,l.tier,${tokenColumns.map(k=>'l.'+k)},
       ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
     FROM eligible s CROSS JOIN ${receipts} r USING(source)
@@ -88,7 +89,12 @@ export function matchedQuota(account:string,identity:string,published:string,sta
       ${priceFilter}
       AND julianday(i.start)<julianday(r.at) AND i.data->>'$.reason' IS NULL
       AND i.data->>'$.rateVersion'=@rate AND i.data->>'$.weight'>0
-    GROUP BY l.event_id HAVING count(*)=1`).iterate({
+    GROUP BY l.event_id HAVING count(*)=1`);
+}
+
+export function matchedQuota(account:string,identity:string,published:string,start:number,end:number,scope:QuotaScope){
+  const daily='bindings' in scope;
+  const rows=prepareQuotaMatch(getDb(),scope).iterate({
       account,identity,published,start,end,rate:usageRateVersion(),...daily?{owner:scope.owner}:scope
     }) as Iterable<{model:string|null;tier:string|null;project:string|null;change:number;weight:number;
       input_tokens:number|null;cached_input_tokens:number|null;output_tokens:number|null}>;

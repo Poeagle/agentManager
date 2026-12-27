@@ -105,6 +105,9 @@ async function start() {
   await initializeArchiveEncryption();
   tlog(`[STARTUP] archive encryption: ${Date.now() - archiveStart}ms`);
 
+  // Compile on the read-only connections while projects and skills initialize.
+  stopUsageQueries=startUsageQueries();
+
   // Override port from settings DB if not set via env var
   if (!process.env.PORT) {
     try {
@@ -146,7 +149,6 @@ async function start() {
     if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
   });
   startSessionStatistics();
-  stopUsageQueries=startUsageQueries();
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();
   serverResourceSampler.start();
