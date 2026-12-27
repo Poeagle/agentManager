@@ -901,49 +901,93 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
     await panel.screenshot({path:testInfo.outputPath('dream-table.png')});
     await row.getByRole('button',{name:'Dream project'}).click();
   };
-  await open();
-  const clock = panel.getByLabel('每日整理时间');
-  const expectFullWidth = async (control: Locator) => {
-    const area = (await panel.boundingBox())!;
-    const card = (await control.locator('xpath=ancestor::section[1]').boundingBox())!;
-    expect(card.x-area.x).toBeLessThanOrEqual(24);
-    expect(area.x+area.width-card.x-card.width).toBeLessThanOrEqual(24);
+  // Reproduce the upgrade state: unchanged last check, all 98 due for the first AI pass.
+  const fixture = {
+    version:3,settings:{enabled:true,time:'03:00',mode:'smart',ai:true,onChanges:false},
+    timezone:'Asia/Taipei',next:'2026-12-27T19:00:00Z',checked:'2026-12-26T19:00:00Z',
+    inventory:{memories:98,skills:1,pending:98,changedSkills:0},
+    related:[['首次启用元数据','大快照传输'],['节点地址登记','节点变更验收']].map(pair=>pair.map(title=>({title,id:title,description:''}))),
+    runs:[25,24,23].map(n=>({id:String(n),at:'2026-12-'+n+'T19:00:00Z',trigger:'daily',mode:'smart',count:98,skipped:98,proposals:[]})),
   };
+  const detailUrl=(url:URL)=>url.pathname==='/api/knowledge/dreams' && !url.searchParams.has('view');
+  await page.route(detailUrl,route=>route.fulfill({json:fixture}));
   await page.setViewportSize({width:1600,height:850});
-  await expect(panel.getByText(/暂无整理记录/)).toBeVisible();
-  await expectFullWidth(clock);
-  await expect(clock).toHaveValue('03:00');
-  await expect(panel.getByLabel('AI 按主题整理')).toBeChecked();
-  await panel.getByLabel('AI 按主题整理').uncheck();
-  await clock.fill('04:37');
-  await panel.getByRole('button',{name:'保存设置'}).click();
-  await expect(panel.getByText('设置已保存')).toBeVisible();
   await open();
+  await expect(panel.getByRole('button',{name:'立即整理'})).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'98 条记忆待整理'})).toBeVisible({timeout:3000});
+  await expect(panel.getByText('12 月 28 日 03:00 自动整理')).toBeVisible();
+  await expect(panel.getByText(/无需手动操作/)).toBeVisible();
+  await expect(panel.getByText(/新增或更新 98|旧记录仅保存|上次检查没有新增/)).toHaveCount(0);
+  await expect(panel.getByLabel('每日整理时间')).toHaveCount(0);
+  const settings=panel.getByRole('button',{name:'整理设置'});
+  const dialog=page.getByRole('dialog',{name:'整理设置'});
+  const clock=dialog.getByLabel('每日整理时间');
+  for (const width of [1600,390]) {
+    await page.setViewportSize({width,height:850});
+    await expect(settings).toBeInViewport();
+    await expect(panel.getByRole('button',{name:'立即整理'})).toBeInViewport();
+    expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await panel.screenshot({path:testInfo.outputPath('dream-overview-'+width+'.png')});
+  }
+  await panel.getByText('上次检查时没有新内容').click();
+  await expect(panel.getByText('12-26 03:00',{exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:/相近记忆/}).click();
+  await expect(panel.getByText(/首次启用元数据/)).toBeVisible();
+  await panel.getByRole('button',{name:'整理记录'}).click();
+  await settings.click();
+  await clock.fill('07:23');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await settings.click();
+  await expect(clock).toHaveValue('03:00');
+  await dialog.screenshot({path:testInfo.outputPath('dream-settings.png')});
+  await dialog.getByLabel('仅预览，不修改记忆和 Skill').check();
+  await expect(dialog.getByLabel('每天自动预览')).toBeChecked();
+  await dialog.getByLabel('每天自动预览').uncheck();
+  await expect(clock).toBeDisabled();
+  await dialog.getByRole('button',{name:'取消'}).click();
+  await page.unroute(detailUrl);
+  await page.setViewportSize({width:1600,height:850});
+  await open();
+  await expect(panel.getByText(/暂无整理记录/)).toBeVisible();
+  await settings.click();
+  await expect(clock).toHaveValue('03:00');
+  await expect(dialog.getByLabel('整理方式')).toHaveValue('ai');
+  await dialog.getByLabel('整理方式').selectOption('smart');
+  await clock.fill('04:37');
+  await dialog.getByRole('button',{name:'保存设置'}).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await settings.click();
   await expect(clock).toHaveValue('04:37');
+  await page.keyboard.press('Escape');
   await panel.getByLabel('知识可见性').selectOption('private');
   await panel.getByRole('button',{name:'Dream project'}).click();
   await expect(panel.getByText(/新增记忆后/)).toBeVisible();
+  await expect(panel.getByRole('button',{name:'立即整理'})).toBeDisabled();
+  await settings.click();
   await expect(clock).toHaveValue('03:00');
+  await page.keyboard.press('Escape');
   await panel.getByLabel('知识可见性').selectOption('shared');
   await panel.getByRole('button',{name:'Dream project'}).click();
+  await settings.click();
   await expect(clock).toHaveValue('04:37');
-  await expect(panel.getByLabel('AI 按主题整理')).not.toBeChecked();
+  await expect(dialog.getByLabel('整理方式')).toHaveValue('smart');
+  await page.keyboard.press('Escape');
   await panel.getByRole('button',{name:'立即整理'}).click();
   await expect(panel.getByText('已应用',{exact:true})).toBeVisible();
-  await expect(panel.getByText(/全量检查 3 条.*记忆 3 → 2.*合并 1 组/)).toBeVisible();
-  await expect(panel.getByText(/待处理|待确认|待复验|升级 Skill|逐项确认|应用建议/)).toHaveCount(0);
+  await expect(panel.getByText(/记忆 3 → 2/)).toBeVisible();
+  await expect(panel.getByRole('button',{name:'重新整理'})).toBeVisible();
   await panel.getByText('已应用',{exact:true}).click();
   await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
   for (const width of [1440,390]){
     await page.setViewportSize({width,height:850});
-    await expect(clock).toBeInViewport();
-    await expectFullWidth(clock);
-    await expectFullWidth(panel.getByRole('button',{name:'撤销本次整理'}));
+    await expect(panel.getByRole('button',{name:'撤销本次整理'})).toBeInViewport();
     expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.screenshot({path:testInfo.outputPath('dream-'+width+'.png')});
   }
   await panel.getByRole('button',{name:'撤销本次整理'}).click();
-  await expect(panel.getByText('已撤销',{exact:true})).toBeVisible();
+  await expect(panel.getByText('已撤销',{exact:true}).first()).toBeVisible();
   await panel.getByRole('button',{name:'返回总表'}).click();
   const table=panel.getByRole('table',{name:'项目梦境'});
   await expect(table.getByRole('row').filter({hasText:'Dream project'})).toContainText('已撤销');
