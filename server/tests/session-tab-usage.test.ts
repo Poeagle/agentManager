@@ -312,12 +312,23 @@ it.each(['claude','codex'])('uses exact clean model totals and falls back on cor
   const report=(filters={})=>readTabUsageReport(sessionAgentContext(work),tabUsageReportQuery.parse({view:'models',...filters}))!.rows;
   for(let i=0;i<80;i++)add(String(i),'2026-12-03T00:00:00Z');
   add('copy','2026-12-03T00:00:00Z',true);
-  const exact=report({from:'2026-12-01'});
+  // Use raw receipts as the oracle, including inherited-copy exclusion.
+  db.exec('SAVEPOINT detailed');
+  db.prepare('INSERT INTO statistics_day_changes SELECT DISTINCT day,source FROM statistics_daily WHERE source=?').run(source);
+  const exact=report();
+  db.exec('ROLLBACK TO detailed; RELEASE detailed');
   db.function('decode_receipt',{varargs:true},()=>{throw Error('unnecessary detail read');});
   try {
     expect(report()).toEqual(exact);
+    expect(report({from:'2026-12-03',to:'2026-12-03'})).toEqual(exact);
+    expect(report({from:'2026-12-03',timezone:'America/New_York'})).toEqual([]);
+    expect(report({to:'2026-12-02',timezone:'America/New_York'})).toEqual(exact);
     expect(report()[0].usage).toMatchObject({requests:80,tool_calls:160,tool_rounds:80,tokens:{total_tokens:8000},cost:{amount:320}});
   } finally {registerStatisticsCodec(db);}
+  add('boundary','2026-12-03T18:00:00Z');
+  expect(report({from:'2026-12-03',timezone:'America/New_York'})[0].usage?.requests).toBe(1);
+  expect(report({to:'2026-12-02',timezone:'America/New_York'})[0].usage?.requests).toBe(80);
+  db.prepare("DELETE FROM statistics_receipts WHERE source=? AND request_id='boundary'").run(source);
   db.prepare("DELETE FROM statistics_receipts WHERE source=? AND request_id='0'").run(source);
   expect(report()[0].usage?.requests).toBe(79);
   add('untimed',null);

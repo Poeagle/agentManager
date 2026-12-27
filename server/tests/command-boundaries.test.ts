@@ -125,6 +125,16 @@ describe('command execution boundaries', () => {
   });
 });
 
+it('rejects combined Git revision lookups outside a worktree',async()=>{
+  const read=async(path:string)=>app.inject({
+    url:'/api/git/show?hash=HEAD&path='+encodeURIComponent(path),headers:{cookie:ownerCookie},
+  });
+  expect((await read(projectPath)).statusCode).toBe(400);
+  expect((await read(join(projectPath,'missing'))).statusCode).toBe(503);
+  execFileSync('git',['init','--bare','-q'],{cwd:projectPath});
+  expect((await read(projectPath)).statusCode).toBe(400);
+});
+
 it('keeps Git reads current across edits and branch switches without spawning Git from the Linux server', async () => {
   const run = (...args:string[]) => execFileSync('git',args,{cwd:projectPath});
   run('init','-q','-b','first');
@@ -145,7 +155,14 @@ it('keeps Git reads current across edits and branch switches without spawning Gi
   try {
     expect(await read('status')).toMatchObject({branch:'first',ahead:0,behind:0});
     expect((await read('log')).commits[0].message).toBe('initial');
-    if (process.platform==='linux') vi.unstubAllEnvs();
+    const reads=()=>readFileSync(pidLog,'utf8').trim().split('\n').length;
+    const beforeShow=process.platform==='linux'?reads():0;
+    const show=await app.inject({url:'/api/git/show?hash=HEAD&path='+encodeURIComponent(projectPath),headers:{cookie:ownerCookie}});
+    expect(show.json().diff).toContain('plain.txt');
+    if (process.platform==='linux') {
+      vi.unstubAllEnvs();
+      expect(reads()-beforeShow).toBeLessThanOrEqual(3);
+    }
     run('switch','-qc','second');
     writeFileSync(join(projectPath,'plain.txt'),'changed\n');
     expect((await read('branches')).current).toBe('second');

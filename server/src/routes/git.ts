@@ -39,6 +39,22 @@ function validGitRefInput(value: unknown): value is string {
 export const gitRoutes: FastifyPluginAsync = async (app) => {
   const {read:readGit,close} = gitReader();
   app.addHook('onClose',close);
+
+  // Resolve the revision and verify the worktree in the same Git process.
+  // On failure distinguish a missing repository from an invalid revision.
+  async function checkedRevision(path:string,args:string[]) {
+    try {
+      const output=await readGit(path,['rev-parse','--is-inside-work-tree',...args]);
+      const [inside,value]=output.trim().split(/\r?\n/);
+      if (inside==='false') return null;
+      if (inside==='true' && value) return {value};
+      throw Error('无法解析 Git 版本');
+    } catch (error) {
+      if (!await isGitRepo(path,readGit)) return null;
+      return {error:error as Error};
+    }
+  }
+
   app.setErrorHandler((error,_req,reply)=>{if(error instanceof Error&&(error as Error&{code?:string}).code==='GIT_REPOSITORY_UNAVAILABLE')return reply.code(503).send({error:error.message});return reply.send(error);});
   app.addHook('preHandler', async (req, reply) => {
     if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
@@ -57,12 +73,19 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { path: string } }>('/git/status', async (req, reply) => {
     const { path } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
+    if (selectsOnly(req,'branch')) {
+      const head=await checkedRevision(path,['--abbrev-ref','HEAD']);
+      if (!head) return reply.status(400).send({ error: 'Not a git repository' });
+      if (head.value) return {branch:head.value};
+      // An unborn branch still has a symbolic HEAD.
+      try { return {branch:(await readGit(path,['symbolic-ref','--short','HEAD'])).trim()}; }
+      catch { return reply.status(500).send({error:head.error?.message}); }
+    }
     if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
       const branchName = readGit(path, ['symbolic-ref', '--short', 'HEAD'])
         .catch(()=>readGit(path, ['rev-parse', '--abbrev-ref', 'HEAD']));
-      if (selectsOnly(req,'branch')) return {branch:(await branchName).trim()};
       const [branchOut, statusOut, aheadBehindOut, remoteOut] = await Promise.all([
         branchName,
         readGit(path, ['status', '--porcelain=v1']),
@@ -142,10 +165,12 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     const { path, hash, ignoreWhitespace, fullFile } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
     if (!hash) return reply.status(400).send({ error: 'hash is required' });
-    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
+    const revision=await checkedRevision(path,['--verify','--end-of-options',`${hash}^{commit}`]);
+    if (!revision) return reply.status(400).send({ error: 'Not a git repository' });
+    if (revision.error) return reply.status(500).send({error:revision.error.message});
 
     try {
-      const commit = (await readGit(path, ['rev-parse', '--verify', '--end-of-options', `${hash}^{commit}`])).trim();
+      const commit=revision.value;
       const showArgs = ['show', '--format=', commit];
       if (ignoreWhitespace === 'true') showArgs.push('-w');
       if (fullFile === 'true') showArgs.push('-U99999');
@@ -253,12 +278,13 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { path: string } }>('/git/branches', async (req, reply) => {
     const { path } = req.query;
     if (!path) return reply.status(400).send({ error: 'path is required' });
-    if (!(await isGitRepo(path,readGit))) return reply.status(400).send({ error: 'Not a git repository' });
-
+    const head=await checkedRevision(path,['--abbrev-ref','HEAD']);
+    if (!head) return reply.status(400).send({ error: 'Not a git repository' });
+    if (head.error) return reply.status(500).send({error:head.error.message});
+    const current=head.value;
+    if (selectsOnly(req,'current')) return {current};
     try {
-      if (selectsOnly(req,'current')) return {current:(await readGit(path,['rev-parse','--abbrev-ref','HEAD'])).trim()};
       const out = await readGit(path, ['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)']);
-      const current = (await readGit(path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 
       const branches = out
         .split('\n')

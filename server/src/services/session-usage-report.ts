@@ -114,9 +114,10 @@ export function registerUsageReportTime(db: Database.Database, zone: string) {
   const format = new Intl.DateTimeFormat('en-CA', {
     timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', hourCycle:'h23',
   });
-  db.function('tab_usage_period', {deterministic:true}, (at: string|null, period: string) => {
-    if (!at || !Number.isFinite(Date.parse(at))) return '';
-    const parts = format.formatToParts(new Date(at));
+  db.function('tab_usage_period', {deterministic:true}, (at: string|number|null, period: string) => {
+    const ms=typeof at==='number' ? at : Date.parse(at??'');
+    if (!Number.isFinite(ms)) return '';
+    const parts = format.formatToParts(ms);
     const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p=>p.type===type)?.value ?? '';
     const date = `${part('year')}-${part('month')}-${part('day')}`;
     if (period==='hour') return `${date} ${part('hour')}:00`;
@@ -200,23 +201,40 @@ const paths = {
   models:['model','speed'],
 } as const;
 
-// An unrestricted model breakdown has no local-day boundaries. Use the
-// existing exact daily totals only for homogeneous, unmodified buckets.
-// Unknown timestamps are never in the daily table. Revisit affected receipts
-// directly, including new templates on days awaiting a rebuild.
-const modelReceipts = `clean AS MATERIALIZED (
-  SELECT d.* FROM tab_sources s CROSS JOIN statistics_daily d ON d.source=s.source
-  WHERE priced IN (0,requests) AND ${completeDailyEvidence}
-    AND NOT EXISTS (SELECT 1 FROM statistics_day_changes c WHERE c.source=d.source AND c.day=d.day)
-), facts AS (
-  SELECT ${dailyFact} AS fact,b.tool_calls,NULL AS at,b.requests,b.tool_rounds
-  FROM clean b JOIN statistics_templates t ON t.id=b.template
-  UNION ALL
-  SELECT r.fact,r.tool_calls,NULL,1,r.tool_calls>0
-  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
-  WHERE r.inherited IS NOT 1 AND NOT EXISTS (
-    SELECT 1 FROM clean b WHERE b.source=r.source AND b.day=r.at_ms/86400000 AND b.template=r.template
+// Seek only the changed or ineligible source-days plus undated receipts.
+// With date filters a UTC bucket can span two local dates. Split those
+// buckets back into individual requests before filtering by local date.
+const modelReceipts = `buckets_by_day AS MATERIALIZED (
+  SELECT d.*,CASE WHEN priced IN (0,requests) AND ${completeDailyEvidence}
+    AND ((@from IS NULL AND @to IS NULL) OR
+      tab_usage_period(first_ms,'day')=tab_usage_period(last_ms,'day'))
+    THEN 1 ELSE 0 END usable
+  FROM tab_sources s CROSS JOIN statistics_daily d ON d.source=s.source
+  WHERE d.day>0 AND NOT EXISTS (
+    SELECT 1 FROM statistics_day_changes c WHERE c.source=d.source AND c.day=d.day
   )
+), fallback AS MATERIALIZED (
+  SELECT source,day FROM buckets_by_day WHERE usable=0
+  UNION
+  SELECT source,day FROM statistics_day_changes JOIN tab_sources USING(source) WHERE day>0
+), facts AS (
+  SELECT ${dailyFact} AS fact,b.tool_calls,b.first_ms AS at,b.requests,b.tool_rounds
+  FROM buckets_by_day b JOIN statistics_templates t ON t.id=b.template WHERE b.usable=1
+  UNION ALL
+  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM fallback f CROSS JOIN statistics_request_details r ON r.source=f.source
+  WHERE r.inherited IS NOT 1 AND r.at_ms>=f.day*86400000 AND r.at_ms<(f.day+1)*86400000
+    AND NOT EXISTS (
+      SELECT 1 FROM buckets_by_day b WHERE b.source=f.source AND b.day=f.day AND b.template=r.template AND b.usable=1
+    )
+  UNION ALL
+  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  WHERE r.inherited IS NOT 1 AND r.at_ms IS NULL
+  UNION ALL
+  SELECT r.fact,r.tool_calls,r.at,1,r.tool_calls>0
+  FROM tab_sources s CROSS JOIN statistics_request_details r ON r.source=s.source
+  WHERE r.inherited IS NOT 1 AND r.at_ms<86400000
 )`;
 const detailedReceipts = `facts AS MATERIALIZED (
   SELECT r.fact,r.tool_calls,r.at,1 AS requests,r.tool_calls>0 AS tool_rounds
@@ -249,7 +267,7 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const at = !flat && ['period','day'].includes(dimension) && query.view!=='total' ? `NULLIF(${dimension},'')` : 'NULL';
   const expandable = !flat && depth+1<path.length;
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
-  const source = flat && !query.from && !query.to ? modelReceipts : detailedReceipts;
+  const source = flat ? modelReceipts : detailedReceipts;
   const sql = `${tabUsageSourcesSql}, ${source}, receipts AS (
     SELECT fact,tool_calls,at,requests,tool_rounds,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,
