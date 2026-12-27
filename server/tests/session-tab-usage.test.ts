@@ -451,6 +451,7 @@ it('reuses unchanged list totals and invalidates corrections and retained bindin
   }
   splitStatistics(db,4);
   const cache=new Map();
+  const sql=vi.spyOn(db,'prepare');
   const read=db.transaction(()=>readSessionListUsage([work,other],cache));
   expect(read().get(work.id)?.requests).toBe(2);
   db.function('decode_receipt',{varargs:true},()=>{throw Error('unchanged receipts decoded');});
@@ -464,6 +465,8 @@ it('reuses unchanged list totals and invalidates corrections and retained bindin
   expect(read().get(other.id)?.requests).toBe(3);
   db.prepare(`UPDATE ${schema}.session_tab_usage_sources SET owner_id=NULL WHERE source=?`).run(source);
   expect(read().get(other.id)?.requests).toBe(2);
+  expect(sql.mock.calls.filter(([query])=>String(query).includes('tab_usage_aggregate'))).toHaveLength(1);
+  sql.mockRestore();
 });
 
 it('tracks only bound receipt changes, including undated corrections and source moves',async()=>{

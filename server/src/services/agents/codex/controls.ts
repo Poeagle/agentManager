@@ -362,6 +362,11 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
     if(restored.thread?.id!==threadId||restored.thread.status?.type==='notLoaded')throw Error('原生会话尚未恢复');
   }
   if(!value)return;
+  // A loaded thread already reports its model and effort. An explicit tier
+  // is only verifiable through resume, so keep that confirmation path.
+  if(thread.status?.type==='idle' && value.service_tier===undefined &&
+     thread.model===value.model && thread.reasoningEffort===value.effort &&
+     (!value.provider||thread.modelProvider===value.provider))return;
   await request('thread/settings/update',{threadId,model:value.model,effort:value.effort,...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}});
     if(value.service_tier!==undefined){
       const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);

@@ -217,7 +217,7 @@ export const codexAdapter: AgentAdapter = {
             return transferCodexEnvironment(session.id!,session.created_by_user_id!,sessionEnvironmentId(session),undefined,requireNative(context),{promoteTerminal:true});
         },
         bind: async (context, nativeId) => { if (context.session.id)
-            (await import('./identity.js')).persistCodexBinding(context.session.id, nativeId); },
+            await (await import('./identity.js')).persistCodexBinding(context.session.id, nativeId); },
         preflight: async (context) => {
             const {prepareCodexReload}=await import('./version.js');
             const prepare=()=>prepareCodexReload(!!context.sharedAccess&&!!currentCodexEngine().socket,canManageCodexSession(context.session));

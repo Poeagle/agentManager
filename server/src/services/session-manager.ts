@@ -315,7 +315,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
 
   // Per-session circuit breaker: don't resume sessions that keep crashing.
   // Skipped for user-initiated manual resume (not a crash loop).
-  const resumeCount = (db.prepare(`
+  const resumeCount = skipCircuitBreaker ? 0 : (db.prepare(`
     SELECT COUNT(*) as cnt FROM events
     WHERE session_id = ? AND type = 'session_resume'
       AND timestamp > datetime('now', '-5 minutes')
@@ -329,7 +329,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
     return;
   }
 
-  console.log(`  Recovering crashed session ${sessionId} (${sessionCliType} conversation ${nativeSessionId}, attempt ${resumeCount + 1}/${MAX_SESSION_RESUMES})`);
+  if(!fresh)console.log(`  Recovering session ${sessionId} (${sessionCliType} conversation ${nativeSessionId})`);
 
   if (launch.sessionHost==='managed'||sessionAgentHost(staleSession,adapter)==='managed') {
     if (launch.nativeId && launch.nativeId !== nativeSessionId) throw Error('Agent resume changed the native identity');
@@ -583,9 +583,10 @@ export function newSessionConversation(
       try{checkTarget();}catch(error){return {ok:false,error:error instanceof Error?error.message:'目标账号不可用'};}
     }
     const checkFollowUps = options?.automated || transfer || move;
+    const stateContext={...context,executionOnly:true};
     if(expectedNativeId){
       try{
-        if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
+        if(!canReplaceAgentConversation(await adapter.runtime.read(stateContext)) ||
           checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           return {ok:false,error:'原会话尚未结束，请等待当前任务完成后再新开'};
       }
@@ -613,12 +614,13 @@ export function newSessionConversation(
       const destination = movingSession ? sessionAgentContext(movingSession,{sharedAccess:true,projectMoveBrief:imported,sourceProjectPath:project.path})
         : targetSession ? sessionAgentContext(targetSession, {sharedAccess:true}) : context;
       restoreFresh=target.lifecycle.freshRollback?.(destination);
-      await target.lifecycle.preflight(destination);
       const promote=replacement?.promoteToConversation===true;
       const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
       const launchSession=movingSession ?? targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
-      const platformTools=await sessionPlatformTools(launchSession);
+      const [,platformTools]=await Promise.all([
+        target.lifecycle.preflight(destination),sessionPlatformTools(launchSession),
+      ]);
       if((promote||move)&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
       const launchContext={...destination,session:launchSession,projectPath:move?.path ?? project.path,...platformTools};
       // Codex connects to MCP during the fork, before the new binding is active.
@@ -693,7 +695,7 @@ export function newSessionConversation(
       if(environmentChange)checkTarget();
       checkSource();
       if(expectedNativeId){
-        if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
+        if(!canReplaceAgentConversation(await adapter.runtime.read(stateContext)) ||
           checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           throw Error('准备期间原会话开始运行，未发送简要历史');
         checkSource();

@@ -12,6 +12,8 @@ import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {AgentAccountHandoffError} from '../src/services/agents/submission.js';
 let server:Server,wss:WebSocketServer,dir:string,calls:{method:string;params:any}[],active:boolean,systemError:boolean;
 let emptyCatalog:boolean,authType:string,startRejection:string|undefined;
+let releaseBlankRead:(()=>void)|undefined;
+let blockBlankRead=false;
 let holdCatalog: boolean;
 let tier='priority';
 let differentReceipt=false;
@@ -27,6 +29,9 @@ if(f.method==='thread/settings/update'&&f.params.threadId===fresh)effort=f.param
 if(f.method==='thread/read')result={thread:{...thread,reasoningEffort:effort}};
 if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='changed')result.thread.model='other';
 if(f.method==='thread/read'&&f.params.threadId===fresh&&reservedState==='active')result.thread.status.type='active';
+if(blockBlankRead&&f.method==='thread/read'&&f.params.threadId===fresh){
+ releaseBlankRead=()=>ws.send(JSON.stringify({id:f.id,result}));return;
+}
 if(f.method==='thread/turns/list'){
  if(reservedState==='blank'||reservedState==='changed'){
   ws.send(JSON.stringify({id:f.id,error:{message:'thread '+f.params.threadId+' is not materialized yet; thread/turns/list is unavailable'}}));return;
@@ -193,6 +198,17 @@ it('carries an independent second blank across rapid fresh clicks without sendin
  expect(calls.filter(c=>c.method==='turn/start')).toHaveLength(0);
 });
 
+it('checks the blank, queue and persisted turns concurrently before injecting any context',async()=>{
+ await warmFreshCodexConversation(old,'/work',{});
+ blockBlankRead=true;
+ const work=prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+ try{
+   await vi.waitFor(()=>expect(calls.some(c=>c.method==='thread/turns/list'&&c.params.threadId===fresh)).toBe(true),{timeout:500});
+   expect(calls.some(c=>c.method==='thread/queue/list'&&c.params.threadId===fresh)).toBe(true);
+   expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
+ }finally{blockBlankRead=false;releaseBlankRead?.();releaseBlankRead=undefined;await work;}
+});
+
 it('takes a prepared empty thread once without waiting for another cold start',async()=>{
  await warmFreshCodexConversation(old,'/work',{});
  expect(calls.map(c=>c.method)).toContain('thread/start');
@@ -252,4 +268,14 @@ it('drops cancelled preparation, never launches on lost permission, releases a b
  await closeFreshCodexConversations();
  await vi.waitFor(()=>expect(wss.clients.size).toBe(0));
  expect(calls.filter(c=>c.method==='thread/delete').map(c=>c.params.threadId)).toEqual([fresh]);
+});
+
+it('keeps unchanged settings on a loaded model and rechecks explicit tier preferences',async()=>{
+ const preference={model:'model-a',provider:'openai',effort:'high'};
+ await prepareCodexModelRecovery(old,preference);
+ expect(calls.filter(c=>c.method==='thread/settings/update')).toHaveLength(0);
+ expect(calls.filter(c=>c.method==='thread/read')).toHaveLength(1);
+ tier='default';
+ await prepareCodexModelRecovery(old,{...preference,service_tier:'default'});
+ expect(calls.some(c=>c.method==='thread/resume')).toBe(true);
 });

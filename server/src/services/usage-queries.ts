@@ -18,14 +18,14 @@ export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};
 const unavailable=()=>Object.assign(new Error('Usage query temporarily unavailable'),{statusCode:503});
 
-const createReader=()=>createServiceReader<Query,Result>('usage-query-worker',256);
+const createReader=(lane:'daily'|'list'|'tab')=>createServiceReader<Query,Result>('usage-query-worker',256,{lane});
 
 // An account reconciliation must never queue a small agent read behind it.
 type Reader=ReturnType<typeof createReader>;
 let readers:{daily:Reader;tab:Reader;list:Reader}|undefined;
 export function startUsageQueries() {
   if(readers)throw new Error('Usage readers already running');
-  const current=readers={daily:createReader(),tab:createReader(),list:createReader()};
+  const current=readers={daily:createReader('daily'),tab:createReader('tab'),list:createReader('list')};
   return async()=>{
     if(readers===current)readers=undefined;
     await Promise.all([current.daily.stop(),current.tab.stop(),current.list.stop()]);

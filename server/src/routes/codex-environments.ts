@@ -1,7 +1,7 @@
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
-import {readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
+import {readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
@@ -75,19 +75,22 @@ const accountInsightsQuery = z.object({
   .refine(q=>!q.include_rankings||q.view==='periods')
   .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
-function stillVisibleReport(target:ReturnType<typeof usageReportTarget>,userId:string,group?:string) {
- const visible=visibleCodexEnvironments(userId);
- const members=visible.filter(e=>{
-   if(!e.enabled)return false;
-   if(!target.group)return e.id===target.ids[0]&&(e.kind!=='native'||canControlEnvironment(e.id,userId));
+function reportMembers(userId:string,id:string,group=false){
+ return allCodexEnvironments().filter(e=>{
+   if(!e.enabled || (!group&&e.id!==id) || !canUseEnvironment('codex',e.id,userId))return false;
+   if(!group)return e.kind!=='native'||canControlEnvironment(e.id,userId);
    const balance=cachedEngineBalance(e.id);
-   return balance.auth_mode==='api'&&balance.groupKey===group;
+   return balance.auth_mode==='api'&&balance.groupKey===id;
  });
- return members.length===target.ids.length&&usageReportTarget(members.map(e=>e.id),target.group).key===target.key;
+}
+
+function stillVisibleReport(target:ReturnType<typeof usageTargetForEnvironments>,userId:string,group?:string) {
+ const members=reportMembers(userId,group??target.ids[0],target.group);
+ return members.length===target.ids.length&&usageTargetForEnvironments(members,target.group).key===target.key;
 }
 
 async function accountReport(req:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply,
- target:ReturnType<typeof usageReportTarget>,query:z.infer<typeof accountInsightsQuery>,envelope:object){
+ target:ReturnType<typeof usageTargetForEnvironments>,query:z.infer<typeof accountInsightsQuery>,envelope:object){
  const {granularity='day',view,...options}=query;
  reply.header('Cache-Control','private, no-store');
 
@@ -180,13 +183,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled);
-  if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
+  const [account]=reportMembers(req.user!.id,req.params.id);
+  if(!account)return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   const query = accountInsightsQuery.safeParse(req.query);
   if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
-  return accountReport(req,reply,usageReportTarget([account.id],false),query.data,
-    {sources:[accountUsageSources(account.id)],rebuild:rebuilds.get(account.id)?.status});
+  return accountReport(req,reply,usageTargetForEnvironments([account],false),query.data,
+    {sources:[accountUsageSources(account)],rebuild:rebuilds.get(account.id)?.status});
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -276,12 +279,12 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额详情'});
   if(!/^[a-f0-9]{64}$/.test(req.params.group))return reply.code(404).send({error:'上游不存在或无权访问'});
-  const members=visibleCodexEnvironments(req.user!.id).filter(e=>e.enabled&&cachedEngineBalance(e.id).auth_mode==='api'&&cachedEngineBalance(e.id).groupKey===req.params.group);
+  const members=reportMembers(req.user!.id,req.params.group,true);
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
   const query=accountInsightsQuery.safeParse(req.query);
   if(!query.success)return reply.code(400).send({error:'无效的用量日期、粒度或分页参数'});
-  return accountReport(req,reply,usageReportTarget(members.map(e=>e.id),true),query.data,
-    {sources:members.map(e=>accountUsageSources(e.id))});
+  return accountReport(req,reply,usageTargetForEnvironments(members,true),query.data,
+    {sources:members.map(accountUsageSources)});
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

@@ -43,20 +43,17 @@ async function fingerprint(params:StartParams) {
 }
 
 async function blank(request:CodexRequest,id:string,expected:Pick<StartParams,'model'|'modelProvider'|'cwd'>,effort?:string) {
-  const {thread}=await request('thread/read',{threadId:id});
-  if(thread?.id!==id||thread.status?.type!=='idle'||thread.preview)return false;
-  if(thread.model!==expected.model||thread.modelProvider!==expected.modelProvider||
-     (thread.cwd!=null&&thread.cwd!==expected.cwd)||(thread.reasoningEffort??undefined)!==effort)return false;
-  const queue=await request('thread/queue/list',{threadId:id,limit:1});
-  if(!Array.isArray(queue.data)||queue.data.length||queue.nextCursor)return false;
-  try {
-    // Even a persisted thread with zero turns could have been adopted or
-    // received developer instructions. Only accept the native unsaved state.
-    await request('thread/turns/list',{threadId:id,limit:1,itemsView:'notLoaded'});
-    return false;
-  } catch(error) {
-    return error instanceof CodexRpcError && error.nativeMessage.startsWith(`thread ${id} is not materialized yet`);
-  }
+  // All three probes are read-only. Require all of them before adoption.
+  const [{thread},queue,unsaved]=await Promise.all([
+    request('thread/read',{threadId:id}),
+    request('thread/queue/list',{threadId:id,limit:1}),
+    request('thread/turns/list',{threadId:id,limit:1,itemsView:'notLoaded'}).then(
+      ()=>false,error=>error instanceof CodexRpcError&&error.nativeMessage.startsWith(`thread ${id} is not materialized yet`)),
+  ]);
+  return unsaved&&thread?.id===id&&thread.status?.type==='idle'&&!thread.preview&&
+    thread.model===expected.model&&thread.modelProvider===expected.modelProvider&&
+    (thread.cwd==null||thread.cwd===expected.cwd)&&(thread.reasoningEffort??undefined)===effort&&
+    Array.isArray(queue.data)&&!queue.data.length&&!queue.nextCursor;
 }
 
 function remove(pool:Map<string,Reservation>,source:string) {

@@ -576,6 +576,32 @@ const listSources=`
     )`;
 export type ListUsageCache=Map<string,{revision:string;usage:UsageReportMetrics}>;
 
+interface ListStatements {layout:string;stamps:Database.Statement;rows:Database.Statement;summaries:Database.Statement}
+const listQueries=new WeakMap<Database.Database,ListStatements>();
+export function prepareListUsage(db:Database.Database):ListStatements{
+  const layout=statisticsSchemas(db).join();
+  const hit=listQueries.get(db);
+  if(hit?.layout===layout)return hit;
+  registerUsageAggregate(db);
+  const stamps=db.prepare(`${listSources}
+      SELECT t.id,${reportStamp} AS revision FROM sources t GROUP BY t.id
+    `);
+  const rows=db.prepare(`${listSources}, tab_sources AS MATERIALIZED (SELECT DISTINCT source FROM sources),
+    selected AS (${usageFactsSql(db,'lifetime')})
+    SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls),requests,tool_rounds) AS usage
+    FROM selected CROSS JOIN sources USING(source)
+    GROUP BY sources.id
+  `);
+  const summaries=db.prepare(
+    "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
+    "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source') " +
+    "WHERE NOT EXISTS (SELECT 1 FROM statistics_receipts r WHERE r.source=s.source)",
+  );
+  const queries={layout,stamps,rows,summaries};
+  listQueries.set(db,queries);
+  return queries;
+}
+
 /** Aggregate the same retained, non-inherited requests as the agent usage report. */
 export function readSessionListUsage(sessions: readonly (AgentSession & {id:string})[], cache?:ListUsageCache) {
   let requested = sessions.flatMap(session => {
@@ -588,12 +614,12 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
   });
   const db = getDb();
   const result=new Map<string,UsageReportMetrics>();
+  if(!requested.length)return result;
+  const queries=prepareListUsage(db);
   const versions=new Map<string,string>();
   // The worker pins one snapshot across version lookup and aggregation.
-  if(cache&&db.inTransaction&&requested.length){
-    const stamps=db.prepare(`${listSources}
-      SELECT t.id,${reportStamp} AS revision FROM sources t GROUP BY t.id
-    `).all(json(requested)) as {id:string;revision:string}[];
+  if(cache&&db.inTransaction){
+    const stamps=queries.stamps.all(json(requested)) as {id:string;revision:string}[];
     for(const {id,revision} of stamps){
       const hit=cache.get(id);
       if(hit?.revision===revision)result.set(id,hit.usage);
@@ -602,13 +628,7 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
     requested=requested.filter(row=>!result.has(row.id));
   }
   if(!requested.length)return result;
-  registerUsageAggregate(db);
-  const rows = db.prepare(`${listSources}, tab_sources AS MATERIALIZED (SELECT DISTINCT source FROM sources),
-    selected AS (${usageFactsSql(db,'lifetime')})
-    SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls),requests,tool_rounds) AS usage
-    FROM selected CROSS JOIN sources USING(source)
-    GROUP BY sources.id
-  `).all(json(requested)) as {id:string;usage:string}[];
+  const rows = queries.rows.all(json(requested)) as {id:string;usage:string}[];
   for(const row of rows){
     const usage=readJson<UsageReportMetrics>(row.usage);
     result.set(row.id,usage);
@@ -622,11 +642,7 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
   // Legacy summaries can predate individual saved request facts.
   const missing = requested.filter(row => !result.has(row.id));
   if(!missing.length)return result;
-  const summaries = db.prepare(
-    "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
-    "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source') " +
-    "WHERE NOT EXISTS (SELECT 1 FROM statistics_receipts r WHERE r.source=s.source)",
-  ).all(json(missing)) as {id:string;summary:string}[];
+  const summaries = queries.summaries.all(json(missing)) as {id:string;summary:string}[];
   for (const row of summaries) {
     const {totals, status, reasons} = readJson<SessionMetadata>(row.summary);
     if (totals && (totals.tokens || totals.requests || totals.tool_calls || totals.cost))
@@ -1048,6 +1064,7 @@ export function sessionFactsEnabled(context: AgentContext): boolean {
   return !!sourceFor(context);
 }
 
+type PlatformEvent = SessionLifecycleFact & {at:string};
 type OperationFacts = Partial<Pick<SessionLifecycleFact, 'message_id' | 'client_id' | 'turn_id' | 'related_native_id' | 'dimensions'>>;
 export function beginSessionAction(context: AgentContext, action: SessionAction, details: OperationFacts = {}) {
   const source = sourceFor(context);
@@ -1056,23 +1073,15 @@ export function beginSessionAction(context: AgentContext, action: SessionAction,
   const binding = context.session;
   const append = (state: SessionActionState, more: OperationFacts = {}) => {
     const at = new Date().toISOString();
-    const row = rowFor(source);
-    const execution = row?.caught_up && state === 'requested'
-      ? activityContext(readJson<SessionProjectionState>(row.projection_state)) : undefined;
-    const fact: SessionLifecycleFact = {
+    const projection=state==='requested' ? lifecycleQueries(source).projection.get(source.key) as string|undefined : undefined;
+    const execution=projection ? activityContext(readJson<SessionProjectionState>(projection)) : undefined;
+    const fact: PlatformEvent = {
       id: factId(operationId, state), at, action, state, evidence: 'platform',
       ...(binding.project_id && state==='accepted' && (action==='create'||action==='resume') ? {platform_project_id:binding.project_id} : {}),
       operation_id: operationId, platform_session_id: binding.id, ...details, ...more, ...(execution ? {execution} : {}),
     };
-    if(action==='input'&&source.codec.inputAttribution){
-      source.db.transaction(()=>{
-        insertPlatformFact(source,fact);
-        source.db.prepare(`INSERT INTO ${statisticsSchema(source.db,source.key)}.statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)
-          ON CONFLICT(source,operation) DO UPDATE SET state=excluded.state`)
-          .run(source.key,operationId,context.actorUserId??null,binding.project_id??null,
-            fact.client_id??null,fact.message_id??null,Date.parse(at),state);
-      })();
-    }else insertPlatformFact(source, fact);
+    const changed=lifecycleQueries(source).write(source,fact,context.actorUserId??null,binding.project_id??null);
+    if(changed && state==='accepted' && (action==='create'||action==='resume'))notifyProvider(source);
     notify(source);
   };
   append('requested');
@@ -1083,30 +1092,48 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
   const source = sourceFor({session, projectPath: session.project_path ?? null, nativeId});
   if (!source || nativeId === previous) return;
   const at = new Date().toISOString();
-  const fact: SessionLifecycleFact = {
+  const fact: PlatformEvent = {
     id: factId('bind', session.id, nativeId), at, action: previous ? 'resume' : 'create',
     state: 'accepted', evidence: 'platform', platform_session_id: session.id,
     ...(session.project_id ? {platform_project_id: session.project_id} : {}),
     ...(previous ? {related_native_id: previous} : {}),
   };
-  insertPlatformFact(source, fact);
-  if (rowFor(source) || source.db.prepare('SELECT 1 FROM statistics_native_parents WHERE parent_source=?').get(source.key))
+  const changed=lifecycleQueries(source).write(source,fact,null,null);
+  if(changed)notifyProvider(source);
+  if(changed || source.db.prepare('SELECT 1 FROM statistics_native_parents WHERE parent_source=?').get(source.key))
     notifyDailyUserUsage(source.db, source.key);
 }
 
-function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {
-  source.db.prepare(`INSERT OR IGNORE INTO ${statisticsSchema(source.db,source.key)}.session_statistics_events
+// Reuse statements only within one connection and physical shard. Commit
+// the event, optional input attribution and revision together before notifying.
+function prepareLifecycle(db:Database.Database,schema:string){
+  const projection=db.prepare(`SELECT projection_state FROM ${schema}.session_statistics_sources
+    WHERE source=? AND caught_up=1`).pluck();
+  const event=db.prepare(`INSERT OR IGNORE INTO ${schema}.session_statistics_events
     SELECT ?,?,?,COALESCE(MAX(position),0)+1,'platform',?,?
-    FROM ${statisticsSchema(source.db,source.key)}.session_statistics_events WHERE source=? AND evidence='platform' AND occurred_at=?`).run(
-    source.key, fact.id, fact.at, source.owner, json(fact), source.key, fact.at,
-  );
-  // A scan can commit on another connection. Advance the revision and
-  // preserve its summary in one statement instead of rewriting stale totals.
-  const now=Date.now();
-  const changed=source.db.prepare(`UPDATE ${statisticsSchema(source.db,source.key)}.session_statistics_sources
+    FROM ${schema}.session_statistics_events WHERE source=? AND evidence='platform' AND occurred_at=?`);
+  const revise=db.prepare(`UPDATE ${schema}.session_statistics_sources
     SET revision=max(?,revision+1),summary=json_set(summary,'$.revision',max(?,revision+1))
-    WHERE source=?`).run(now,now,source.key).changes;
-  if(changed&&fact.state==='accepted'&&(fact.action==='create'||fact.action==='resume'))notifyProvider(source);
+    WHERE source=?`);
+  const attempt=db.prepare(`INSERT INTO ${schema}.statistics_input_attempts VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(source,operation) DO UPDATE SET state=excluded.state`);
+  const write=db.transaction((source:Source,fact:PlatformEvent,actor:string|null,project:string|null)=>{
+    event.run(source.key,fact.id,fact.at,source.owner,json(fact),source.key,fact.at);
+    if(fact.action==='input'&&source.codec.inputAttribution)
+      attempt.run(source.key,fact.operation_id,actor,project,fact.client_id??null,fact.message_id??null,Date.parse(fact.at),fact.state);
+    const now=Date.now();
+    return revise.run(now,now,source.key).changes;
+  });
+  return {projection,write};
+}
+const lifecycleByShard=new WeakMap<Database.Database,Map<string,ReturnType<typeof prepareLifecycle>>>();
+function lifecycleQueries({db,key}:Source){
+  let cache=lifecycleByShard.get(db);
+  if(!cache)lifecycleByShard.set(db,cache=new Map());
+  const schema=statisticsSchema(db,key);
+  let query=cache.get(schema);
+  if(!query)cache.set(schema,query=prepareLifecycle(db,schema));
+  return query;
 }
 
 /** Stop/flush callers advance all complete records before they allow a native

@@ -452,6 +452,9 @@ describe('fresh conversation in the same agent',()=>{
      : operation === 'reload' ? await reloadCodexSessionById('new-test')
      : await compactSessionConversation('new-test',native);
    expect(result).toMatchObject({ok:true});
+   if(replaces){
+     expect(runtime.mock.calls.filter(([c])=>c.nativeId===native&&c.executionOnly)).toHaveLength(2);
+   }
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
    expect(current.task).toBe(operation === 'new' ? '' : 'Do not submit old task');

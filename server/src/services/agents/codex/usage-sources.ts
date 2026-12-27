@@ -2,7 +2,7 @@ import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-databas
 import {estimateUsageUsd,usageRateVersion} from './usage-credits.js';
 import {getDb} from '../../../db/index.js';
 import {tokenColumns} from '../../../db/statistics-storage.js';
-import {dailyActor} from '../../daily-usage-facts.js';
+import {dailyActor,dailyStatement} from '../../daily-usage-facts.js';
 import {inputEvidence} from '../../input-evidence.js';
 import {usageRequestKey} from './usage-storage.js';
 
@@ -66,7 +66,7 @@ export function matchedQuota(account:string,identity:string,published:string,sta
   // midnight or when the request and the sample have different UTC offsets.
   const receipts=daily?'day_receipts':statisticsSchema(db,scope.source)+'.statistics_receipts';
   const templates=daily?'statistics_templates':statisticsSchema(db,scope.source)+'.statistics_templates';
-  const rows=db.prepare(`${selection}
+  const rows=dailyStatement(db,`${selection}
     SELECT l.model,l.tier,${tokenColumns.map(k=>'l.'+k)},
       ${project} project,i.data->>'$.change' change,i.data->>'$.weight' weight
     FROM eligible s CROSS JOIN ${receipts} r USING(source)

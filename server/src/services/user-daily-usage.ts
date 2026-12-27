@@ -6,7 +6,7 @@ import {channelTabs} from './platform-ai/channel-tabs.js';
 import {userHasPermission} from './rbac.js';
 import {inputEvidence} from './input-evidence.js';
 import {nativeUsageRoots} from './native-usage.js';
-import { dailyActor, dailyFacts, dayRange } from './daily-usage-facts.js';
+import { dailyActor, dailyFacts, dailyStatement, dayRange } from './daily-usage-facts.js';
 import type Database from 'better-sqlite3';
 import type { DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
 import { findUserById, userProjectIds } from '../auth.js';
@@ -120,7 +120,7 @@ function dailyEvidence(db:Database.Database) {
   // otherwise expand all historical rows when even one day is dirty.
   const schemas=statisticsSchemas(db);
   const bindings=`${dailyBindings(db)}, day_receipts AS MATERIALIZED (
-    ${schemas.map((schema,i)=>`SELECT r.source,r.request_id,r.input_id,r.at,r.at_ms,r.amount,
+    ${schemas.map((schema,i)=>`SELECT r.source,r.request_id,r.input_id,r.at,r.at_ms,r.amount,r.tool_calls,
       r.inherited,${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
       FROM today t CROSS JOIN ${schema}.statistics_receipts r USING(source)
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end`).join(' UNION ALL ')}
@@ -174,24 +174,33 @@ const usageTotals = `
     coalesce(SUM(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND r.complete=1 THEN r.requests END),0) AS priced_credits
 `;
 const creditEngine = `CASE WHEN owned.agent='codex' AND (${creditReceipt}) THEN owned.environment END`;
-const countToday = (db:Database.Database)=>`${ownedToday(db)}${dailyFacts(db)} SELECT ${usageTotals},
-  COUNT(DISTINCT ${creditEngine}) AS credit_engines, MIN(${creditEngine}) AS credit_engine
-  FROM facts r JOIN owned USING(source)
-`;
 const attributedToday = (db:Database.Database)=>`${ownedToday(db)}, engine_sources AS MATERIALIZED (
   SELECT owned.*, mapping.value ->> 2 AS engine FROM owned
   LEFT JOIN json_each(@engineSources) mapping
     ON mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
 )`;
-const countTodayByEngine = (db:Database.Database)=>`${attributedToday(db)}${dailyFacts(db)} SELECT n.engine AS environment, ${usageTotals},
-  ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
-  FROM facts r JOIN engine_sources n USING(source)
-  WHERE n.engine IS NOT NULL GROUP BY n.engine
+// Compute both levels from the same facts. An unassigned receipt still
+// contributes to the total, never to another account's share.
+const countToday = (db:Database.Database)=>`${ownedToday(db)}${dailyFacts(db)},
+ levels(detail) AS (VALUES(0),(1))
+ SELECT mapping.value ->> 2 AS environment, ${usageTotals},
+  COUNT(DISTINCT ${creditEngine}) AS credit_engines, MIN(${creditEngine}) AS credit_engine,
+  ${receiptUsage} FILTER (WHERE detail AND r.basis='api' AND ${unit}<>'credits') AS api_usage
+  FROM facts r JOIN owned USING(source) CROSS JOIN levels
+  LEFT JOIN json_each(@engineSources) mapping
+   ON detail AND mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
+  WHERE NOT detail OR mapping.value IS NOT NULL
+  GROUP BY detail, mapping.value ->> 2
 `;
+
+export function prepareDailyUsage(db:Database.Database):Database.Statement {
+  registerUsageAggregate(db);
+  return dailyStatement(db,countToday(db));
+}
 
 interface UsageRow {usage: string|null; credits: number|null; credit_receipts: number; priced_credits: number}
 interface EngineRow extends UsageRow {environment:string;api_usage:string|null}
-interface SummaryRow extends UsageRow {credit_engines:number;credit_engine:string|null}
+interface SummaryRow extends UsageRow {environment:string|null;api_usage:string|null;credit_engines:number;credit_engine:string|null}
 
 function dailyTotals(row?: UsageRow) {
   const usage = row?.usage ? JSON.parse(row.usage) as UsageReportMetrics : recordedInterval(emptyCounter(), undefined);
@@ -264,7 +273,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
   const agents = sidebarAgents(params.owner);
-  const rows = db.prepare(`${attributedToday(db)}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
+  const rows = dailyStatement(db,`${attributedToday(db)}, ${projectBindings('@owner',true)}, visible_agents AS MATERIALIZED (
     SELECT key AS idx,value AS tab FROM json_each(@tabs)
   ), source_projects AS MATERIALIZED (
     SELECT receipt_source AS source,b.binding_owner, ${resolvedProject} AS project, b.channel, v.idx,
@@ -347,7 +356,7 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
     try{aliases.add(realpathSync(path));}catch{/* A removed root can still match its registered path. */}
     for(const alias of aliases)paths.set(alias,paths.has(alias)?null:id);
   }
-  const rows=db.prepare(`WITH today AS MATERIALIZED (
+  const rows=dailyStatement(db,`WITH today AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ), ${dailyEvidence(db)}, directories AS MATERIALIZED (
@@ -376,7 +385,7 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
 }
 
 function readReconciliation(db: Database.Database, params:{start:number;end:number}){
-  return db.prepare(`WITH today AS MATERIALIZED (
+  return dailyStatement(db,`WITH today AS MATERIALIZED (
     SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
     UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
   ), ${dailyEvidence(db)}, ${projectBindings('b.binding_owner')}, matches AS (
@@ -448,8 +457,14 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     {includeEngines=false,groupBy,admin=false}:DailyOptions,remote?:DailyQuotaSnapshot){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
-    const summaryRow = db.prepare(countToday(db)).get(params) as SummaryRow;
-    const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
+    // The recorded native source keeps its Engine even when the tab switches accounts.
+    const visible = visibleEngines(owner);
+    const engineSources = visible.flatMap(({agent,id,aliases}) =>
+      [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
+    const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
+    const rows = prepareDailyUsage(db).all(detailParams) as SummaryRow[];
+    const summaryRow = rows.find(row=>row.environment===null);
+    const quotaEngine = summaryRow?.credit_engines === 1 ? summaryRow.credit_engine : null;
 
     const quotaByProject=new Map<string,Map<string|null,number>>();
     const quotaByAccount=new Map<string,number|null>();
@@ -469,18 +484,13 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
       quotaByProject.set(id,projects);
       return share;
     }
-    const estimated_quota_percent = quotaEngine && summaryRow.credits != null && canUseEnvironment('codex',quotaEngine,owner)
+    const estimated_quota_percent = quotaEngine && summaryRow?.credits != null && canUseEnvironment('codex',quotaEngine,owner)
       ? personalQuota(quotaEngine,summaryRow.credits) : null;
     const summary = {...bounds, ...dailyTotals(summaryRow), estimated_quota_percent};
-    const splitQuota=summaryRow.credit_engines>1;
+    const splitQuota=(summaryRow?.credit_engines??0)>1;
     if (!includeEngines && !groupBy && !splitQuota) return summary;
-    // The recorded native source keeps its Engine even when the tab switches accounts.
-    const visible = visibleEngines(owner);
-    const engineSources = visible.flatMap(({agent,id,aliases}) =>
-      [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
-    const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
-    const rows = db.prepare(countTodayByEngine(db)).all(detailParams) as EngineRow[];
-    const byEngine = new Map(rows.map(row => [row.environment,row]));
+    const byEngine = new Map(rows.filter((row):row is SummaryRow & EngineRow=>row.environment!==null)
+      .map(row => [row.environment,row]));
     const engines = visible
       .filter(engine => engine.enabled || byEngine.has(engine.id))
       .map(engine => {

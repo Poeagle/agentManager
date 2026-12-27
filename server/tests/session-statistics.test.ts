@@ -659,6 +659,15 @@ describe('persisted session statistics',()=>{
     expect(getDb().prepare('SELECT request_id FROM session_statistics_requests').all()).toEqual([{request_id:'r1'}]);
   });
 
+  it.each([codex,claude])('commits a $session.agent_id switch event and its statistics revision together',async context=>{
+    await writeFile(file,context===codex?event(0,'task_started',{turn_id:'turn'}):JSON.stringify({type:'user',message:{role:'user',content:'start'}})+'\n');
+    await updateSessionFacts(context,file);
+    const db=getDb();
+    db.exec("CREATE TRIGGER reject_change BEFORE UPDATE OF revision ON session_statistics_sources BEGIN SELECT RAISE(ABORT,'simulated write failure'); END");
+    expect(()=>beginSessionAction(context,'new')).toThrow('simulated write failure');
+    expect(db.prepare("SELECT count(*) FROM session_statistics_events WHERE evidence='platform'").pluck().get()).toBe(0);
+  });
+
   it('records where an interrupt was submitted and settles confirmed late usage once',async()=>{
     await writeFile(file,event(0,'task_started',{turn_id:'turn'})+user(1,'input')+
       answer(2,'progress','commentary')+tool(2,'call'));

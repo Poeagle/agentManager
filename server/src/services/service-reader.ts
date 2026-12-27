@@ -2,7 +2,7 @@ import type { Worker } from 'node:worker_threads';
 import { createServiceWorker } from './service-worker.js';
 const unavailable=()=>Object.assign(new Error('Read temporarily unavailable'),{statusCode:503});
 
-export function createServiceReader<Query,Result>(module:string,limit:number) {
+export function createServiceReader<Query,Result>(module:string,limit:number,data:Record<string,unknown>={}) {
   let worker:Worker|undefined;
   let sequence=0;
   const terminating=new Set<Promise<number>>();
@@ -25,7 +25,7 @@ export function createServiceReader<Query,Result>(module:string,limit:number) {
     shared.clear();
   }
   function open(){
-    const reader=createServiceWorker(import.meta.url,module,{},limit);
+    const reader=createServiceWorker(import.meta.url,module,data,limit);
     reader.on('message',({id,result}:{id:number;result?:Result})=>{
       const request=pending.get(id);
       if(!request)return;

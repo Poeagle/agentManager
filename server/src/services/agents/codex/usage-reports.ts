@@ -44,7 +44,7 @@ let generation = 0;
 let revision = 0;
 export const usageReportRevision = () => revision;
 
-function targetFor(environments: CodexEnvironment[], group: boolean): ReportTarget {
+export function usageTargetForEnvironments(environments: CodexEnvironment[], group: boolean): ReportTarget {
   const ordered = [...environments].sort((a, b) => a.id.localeCompare(b.id));
   return {
     key: JSON.stringify([group, ordered.map(environment => [environment.id, usageIdentity(environment)])]),
@@ -54,7 +54,7 @@ function targetFor(environments: CodexEnvironment[], group: boolean): ReportTarg
 }
 
 export function usageReportTarget(ids: string[], group: boolean): ReportTarget {
-  return targetFor(ids.map(getCodexEnvironment), group);
+  return usageTargetForEnvironments(ids.map(getCodexEnvironment), group);
 }
 
 function reportTargets() {
@@ -68,8 +68,8 @@ function reportTargets() {
     groups.set(balance.groupKey, members);
   }
   return [
-    ...environments.map(environment => targetFor([environment], false)),
-    ...[...groups.values()].filter(members => members.length <= 100).map(members => targetFor(members, true)),
+    ...environments.map(environment => usageTargetForEnvironments([environment], false)),
+    ...[...groups.values()].filter(members => members.length <= 100).map(members => usageTargetForEnvironments(members, true)),
   ];
 }
 

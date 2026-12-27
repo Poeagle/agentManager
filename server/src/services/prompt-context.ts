@@ -40,6 +40,7 @@ export interface PromptContextSession {
 export const MAX_PROMPT_CONTEXT_ROUNDS = 10;
 export const MAX_PROMPT_CONTEXT_CHARS = 16_000;
 const MAX_CONTEXT_MESSAGE_CHARS = 8_000;
+const MESSAGE_TAIL_PROBE=256*1024;
 const CONTEXT_TAIL_BUDGETS = [4, 32, 128].map((megabytes) => megabytes * 1024 * 1024);
 const codexRolloutCache = new Map<string, string>();
 const scanRollouts = (root:string) => readdir(root, {recursive:true, withFileTypes:true});
@@ -205,12 +206,19 @@ function recentMessages(entries:unknown[],kind:CliType,done:boolean) {
 export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scratch?:Buffer,
   companion?:(result:HistoryResult)=>void):Promise<HistoryResult> {
   let tail:ParsedTail|undefined;
-  for(const budget of CONTEXT_TAIL_BUDGETS){
+  for(const budget of rounds===undefined?[MESSAGE_TAIL_PROBE,...CONTEXT_TAIL_BUDGETS]:CONTEXT_TAIL_BUDGETS){
     tail=await relevantTailEntries(filePath,kind,budget,scratch,tail);
     const {entries,reachedStart}=tail;
     const done=reachedStart||budget===CONTEXT_TAIL_BUDGETS.at(-1);
     // Each projection stops at its own earliest eligible window. A longer
     // prompt query must not enlarge the public message window.
+    // A short suffix can only replace the original window if the public
+    // result is already full. Sparse tails expand using the parsed suffix.
+    if(budget===MESSAGE_TAIL_PROBE&&!done){
+      const result=recentMessages(entries,kind,false);
+      if(result?.messages.length===30)return result;
+      continue;
+    }
     if(rounds!==undefined){
       if(companion){
         const messages=recentMessages(entries,kind,done);

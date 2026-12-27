@@ -261,3 +261,24 @@ it.each(['claude','codex'])('decodes %s companion summaries from the same inputs
   expect(companion).toHaveBeenCalledWith({messages:[expect.objectContaining({text:'recent'}),expect.objectContaining({text:'result'})]});
  }finally{filter.mockRestore();rmSync(dir,{recursive:true,force:true});}
 });
+
+it.each(['claude','codex'])('reads a small complete %s message tail and expands a sparse one',async kind=>{
+ const dir=mkdtempSync(join(tmpdir(),'history-small-')),filePath=join(dir,'log');
+ const {getAgent}=await import('../src/services/agents/index.js');
+ const {decodeHistoryTail}=await import('../src/services/prompt-context.js');
+ const user=(text:string)=>JSON.stringify(kind==='codex'
+   ? {type:'event_msg',payload:{type:'user_message',message:text}}
+   : {type:'user',message:{role:'user',content:text}});
+ const filter=vi.spyOn(getAgent(kind).history.file!,'relevant');
+ const gap=JSON.stringify({type:'ignored',text:'x'.repeat(512*1024)});
+ try{
+  const write=(count:number)=>writeFileSync(filePath,[user('older'),gap,...Array.from({length:count},(_,i)=>user('recent'+i))].join('\n'));
+  write(33);
+  const result=await decodeHistoryTail({kind,filePath});
+  if(!('messages' in result))throw Error();
+  expect(result.messages.map(row=>row.text)).toEqual(Array.from({length:30},(_,i)=>'recent'+(i+3)));
+  expect(filter.mock.calls.some(([line])=>line.includes('older'))).toBe(false);
+  write(1);
+  expect(await decodeHistoryTail({kind,filePath})).toMatchObject({messages:[{text:'older'},{text:'recent0'}]});
+ }finally{filter.mockRestore();rmSync(dir,{recursive:true,force:true});}
+});

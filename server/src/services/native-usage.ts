@@ -14,8 +14,9 @@ export const unboundNativeSource = `NOT EXISTS (
 // a full scan of the statistics table on every streamed receipt stalls the UI.
 export const nativeUsageLinks = `
   native_links AS NOT MATERIALIZED (
-    SELECT p.* FROM statistics_native_parents p CROSS JOIN session_statistics_sources n USING(source)
-    WHERE ${unboundNativeSource}
+    SELECT p.* FROM statistics_native_parents p WHERE EXISTS (
+      SELECT 1 FROM session_statistics_sources n WHERE n.source=p.source AND ${unboundNativeSource}
+    )
   )`;
 
 // Walk up only from the selected day or notification. UNION deduplicates

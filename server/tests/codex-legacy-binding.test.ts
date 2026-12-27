@@ -53,8 +53,7 @@ it('recovers hook bindings before startup and matches legacy history on a separa
     writeRollout('/remote');
     writeRollout('/managed');
     writeRollout('/fresh', '', 0, new Date().toISOString());
-    persistCodexBinding('hook-tab', hookId);
-
+    await expect(persistCodexBinding('hook-tab', hookId)).resolves.toBeUndefined();
     const before = new Map([['/hook', hookId], ['/neutral-only', neutralId]]);
     const bindings = () => db.prepare('SELECT id, native_session_id AS nativeId FROM sessions ORDER BY id').all();
     getAgent('codex').identity.recover?.();

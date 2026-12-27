@@ -591,6 +591,37 @@ it('resolves nested native children and late bindings without treating ordinary 
   expect((await readDailyUserUsage(other,'UTC',childDay)).breakdown?.rows).toMatchObject([{key:'second',usage:{requests:2}}]);
 });
 
+it('uses point lookups for a single tab on four shards',()=>{
+ const db=getDb(),session=tab('point','point',owner);
+ source('codex','point');
+ splitStatistics(db,4);
+ const spy=vi.spyOn(db,'prepare');
+ let sql:string|undefined;
+ try{readTabUsage(session);sql=spy.mock.calls.find(([q])=>q.includes('RECURSIVE tabs'))?.[0];}
+ finally{spy.mockRestore();}
+ expect(sql).toBeDefined();
+ const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all({id:session.id,current:'point',project:'one',owner}) as {detail:string}[];
+ expect(plan.map(p=>p.detail).filter(d=>/^SCAN usage\d+\.(session_statistics_sources|statistics_native_parents|session_tab_usage_sources)\b/.test(d))).toEqual([]);
+});
+
+it('uses clean daily buckets only with complete actor evidence, including attribution changes',async()=>{
+ tab('owned','owned',owner);const db=getDb(),key=source('codex','owned');
+ const at='2026-12-26T14:14:02Z',now=Date.parse(at);
+ db.prepare("INSERT INTO statistics_input_attempts VALUES(?,'a',?,'one','c',NULL,?,'accepted')").run(key,owner,now-10);
+ db.prepare("INSERT INTO session_statistics_events VALUES(?,'msg',?,1,'native',NULL,?)")
+   .run(key,at,JSON.stringify({action:'input',state:'accepted',turn_id:'turn',message_id:'m',client_id:'c'}));
+ for(let i=0;i<60;i++)receipt(key,at,String(i));
+ db.prepare("UPDATE statistics_receipts SET input_id='m' WHERE source=?").run(key);
+ refreshDailyStatistics(db);
+ splitStatistics(db,4);
+ db.function('decode_receipt',{varargs:true},()=>{throw Error('expanded a fully attributed bucket');});
+ const read=(user:string)=>readDailyUserUsage(user,'UTC',{now});
+ expect((await read(owner)).usage.requests).toBe(60);
+ db.prepare(`UPDATE ${statisticsSchema(db,key)}.statistics_input_attempts SET actor=? WHERE source=?`).run(other,key);
+ expect((await read(owner)).usage.requests).toBe(0);
+ expect((await read(other)).usage.requests).toBe(60);
+});
+
 it('uses indexed ancestry lookups for a single usage notification even with unrelated history',async()=>{
   const {nativeUsageRoots}=await import('../src/services/native-usage.js');
   const db=getDb();
@@ -1093,3 +1124,23 @@ it('keeps daily and tab aggregation off the request connection and observes comm
     await stop();
   }
 },15000);
+
+it('precompiles the sharded summary without reading receipts and reuses it across users and writes',async()=>{
+ tab('prepared','prepared',owner);
+ const key=source('codex','prepared'),db=getDb(),at='2026-11-01T17:20:00.000Z';
+ receipt(key,at,'first');
+ splitStatistics(db,4);
+ const {prepareDailyUsage}=await import('../src/services/user-daily-usage.js');
+ const sql=vi.spyOn(db,'prepare');
+ try {
+   prepareDailyUsage(db);
+   const summaryPlans=()=>sql.mock.calls.filter(([query])=>String(query).includes('credited AS MATERIALIZED'));
+   expect(summaryPlans()).toHaveLength(1);
+   const options={now:Date.parse(at)};
+   expect((await readDailyUserUsage(owner,'UTC',options)).usage.requests).toBe(1);
+   receipt(key,at,'second');
+   expect((await readDailyUserUsage(owner,'UTC',options)).usage.requests).toBe(2);
+   expect((await readDailyUserUsage(other,'UTC',options)).usage.requests).toBe(0);
+   expect(summaryPlans()).toHaveLength(1);
+ } finally {sql.mockRestore();}
+});

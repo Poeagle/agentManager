@@ -218,6 +218,20 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
+ it('resolves the insights account once per access check and rechecks a disabled account',async()=>{
+  const url='/api/codex/environments/native/insights?granularity=hour';
+  const sql=vi.spyOn(getDb(),'prepare');
+  const headers={cookie:cookies.admin};
+  const response=await app.inject({url,headers});
+  expect(response.statusCode).toBe(200);
+  expect(sql.mock.calls.filter(([q])=>String(q).includes("SELECT * FROM agent_environments WHERE agent_id='codex'")).length).toBe(1);
+  const rank=vi.spyOn(usageReports,'readUsageRankings').mockImplementationOnce(async()=>{
+    getDb().exec("INSERT OR REPLACE INTO agent_environments(id,agent_id,name,kind,enabled) VALUES('native','codex','Test','native',0)");
+    return {rows:[]} as any;
+  });
+  expect((await app.inject({url:url+'&view=rankings',headers})).statusCode).toBe(403);
+  expect(rank).toHaveBeenCalledOnce();
+ });
  it('reads all 5001 selected insights through the HTTP cursor and preserves partial on the final page',async()=>{
   vi.stubEnv('CODEX_HOME',join(db.dir,'fixture-home'));
   const {EventEmitter}=await import('node:events');

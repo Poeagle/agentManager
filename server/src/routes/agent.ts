@@ -73,10 +73,10 @@ function normalizeCliType(cliType: string | null | undefined): string {
   return getAgent(cliType||'claude').descriptor.id;
 }
 
-function canAccessAgentSession(userId: string, sessionId: string): boolean {
-  const session = getSession(sessionId);
+function canAccessAgentSession(userId: string, target: string | ReturnType<typeof getSession>): boolean {
+  const session = typeof target==='string' ? getSession(target) : target;
   if (!session) return false;
-  return userCanUseSessionTool(userId, sessionId, normalizeCliType(session.cli_type), normalizeMode(session.mode));
+  return userCanUseSessionTool(userId, session.id, normalizeCliType(session.cli_type), normalizeMode(session.mode));
 }
 
 function canReturnSessionRead(req:import('fastify').FastifyRequest,session:NonNullable<ReturnType<typeof getSession>>){
@@ -1468,7 +1468,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/sessions/:id/context-breakdown',async(req,reply)=>{
     const session=getSession(req.params.id);
-    if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
+    if(!session||!canAccessAgentSession(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','read'))return;
     if(req.query.refresh!==undefined&&req.query.refresh!=='true')return reply.code(400).send({error:'Invalid refresh flag'});
     const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:req.user!.id,force:req.query.refresh==='true'});
@@ -1479,7 +1479,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.get<{Params:{id:string}}>('/sessions/:id/tab-usage',async(req,reply)=>{
     const session=getSession(req.params.id);
-    if(!session||!canAccessAgentSession(req.user!.id,session.id)||!canUseSessionEnvironment(session,req.user!.id))
+    if(!session||!canAccessAgentSession(req.user!.id,session)||!canUseSessionEnvironment(session,req.user!.id))
       return reply.code(404).send({error:'Session not found'});
     const usage=await queryTabUsage(session);
     if(!canReturnSessionRead(req,session))
@@ -1488,7 +1488,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/sessions/:id/controls',async(req,reply)=>{
     const session=getSession(req.params.id);
-    if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
+    if(!session||!canAccessAgentSession(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     const adapter=agentForSession(session),context=sessionAgentContext(session);if(!context.nativeId)return reply.code(409).send({error:'当前会话尚未绑定原生会话'});
     const shared=userCanAccessSession(req.user!.id,session.id,'write');
     if(req.query.refresh!==undefined&&req.query.refresh!=='true')return reply.code(400).send({error:'Invalid refresh flag'});
@@ -1592,10 +1592,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{Params:{id:string};Body:{input?:unknown;source?:unknown;client_id?:unknown;expected_native_id?:unknown;expected_environment_id?:unknown;attachments?:unknown;batch?:unknown;guard_token?:unknown;after_current_turn?:unknown}}>('/sessions/:id/input', async (req, reply) => {
     const {id} = req.params;
-    if (!canAccessAgentSession(req.user!.id,id)) return reply.code(404).send({error:'Session not found'});
+    const initial=getSession(id);
+    if (!initial||!canAccessAgentSession(req.user!.id,initial)) return reply.code(404).send({error:'Session not found'});
     const clientId=req.body?.client_id;
     const handoff=agentDocsHandoff(id,req.user!.id,clientId);
-    if(getSession(id)?.parent_session_id&&!handoff)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR,submission:'rejected'});
+    if(initial.parent_session_id&&!handoff)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR,submission:'rejected'});
     const input = req.body?.input;
     if (typeof input !== 'string' || (!input.trim() && !(Array.isArray(req.body?.attachments) && req.body.attachments.length)) || Buffer.byteLength(input) > MAX_INPUT_BYTES) return reply.code(400).send({error:'input must be text of at most 64 KiB, with text or at least one attachment'});
     const afterCurrentTurn=req.body?.after_current_turn===true;
@@ -1604,9 +1605,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({error:'after_current_turn requires conversation source',submission:'rejected'});
     const expectedNative=req.body?.expected_native_id,expectedEnvironment=req.body?.expected_environment_id;
     if(expectedEnvironment!==undefined&&(typeof expectedEnvironment!=='string'||!expectedEnvironment||expectedEnvironment.length>2048))return reply.code(400).send({error:'Invalid expected_environment_id',submission:'rejected'});
-    if(typeof expectedEnvironment==='string'&&(getSession(id)?.agent_environment_id||'native')!==expectedEnvironment)return reply.code(409).send({error:'agent 已更换账号，请引用最新通知',submission:'rejected'});
+    if(typeof expectedEnvironment==='string'&&(initial.agent_environment_id||'native')!==expectedEnvironment)return reply.code(409).send({error:'agent 已更换账号，请引用最新通知',submission:'rejected'});
     if(expectedNative!==undefined&&(typeof expectedNative!=='string'||!expectedNative||expectedNative.length>2048))return reply.code(400).send({error:'Invalid expected_native_id',submission:'rejected'});
-    if(typeof expectedNative==='string'&&nativeConversationId(getSession(id)!)!==expectedNative)return reply.code(409).send({error:'agent 已更换对话，请引用最新通知',submission:'rejected'});
+    if(typeof expectedNative==='string'&&nativeConversationId(initial)!==expectedNative)return reply.code(409).send({error:'agent 已更换对话，请引用最新通知',submission:'rejected'});
     if(clientId!==undefined && (typeof clientId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(clientId))) return reply.code(400).send({error:'Invalid client_id'});
     if(typeof clientId==='string'&&getDb().prepare('SELECT 1 FROM conversation_input_sources WHERE session_id=? AND client_id=?').get(id,clientId))return reply.code(409).send({error:'该输入标识已用于平台消息',submission:'rejected'});
     let attachments;try{attachments=await validateConversationAttachments(id,req.body?.attachments);}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'附件不可用'});}
@@ -2122,7 +2123,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.get<{Params:{id:string};Querystring:{expected_native_id?:string;draft_bytes?:string}}>('/sessions/:id/conversation/brief', async (req, reply) => {
     const { id } = req.params;
     const session = getSession(id);
-    if (!session || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });
+    if (!session || !canAccessAgentSession(req.user!.id, session)) return reply.code(404).send({ error: 'Session not found' });
     const { expected_native_id: expected, draft_bytes: size } = req.query;
     if (!expected || typeof expected !== 'string' || expected.length > 2048 ||
       typeof size !== 'string' || !/^\d{1,5}$/.test(size) || Number(size) > MAX_INPUT_BYTES) {
@@ -2142,7 +2143,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           messages: [...transferred, ...messages] };
       });
       const current = getSession(id);
-      if (!current || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });
+      if (!current || !canAccessAgentSession(req.user!.id, current)) return reply.code(404).send({ error: 'Session not found' });
       if (nativeConversationId(current) !== native || current.agent_environment_id !== session.agent_environment_id ||
         current.project_id !== session.project_id || current.agent_id !== session.agent_id) {
         return reply.code(409).send({ error: '原生会话已变化，请重新读取' });
@@ -2154,9 +2155,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get<{Params: {id: string}}>('/sessions/:id/agent-messages', async (req, reply) => {
-    if (!canAccessAgentSession(req.user!.id, req.params.id)) return reply.status(404).send({error: 'Session not found'});
     const session = getSession(req.params.id);
-    if (!session) return reply.status(404).send({error: 'Session not found'});
+    if (!session || !canAccessAgentSession(req.user!.id,session)) return reply.status(404).send({error: 'Session not found'});
     const project = session.project_id ? getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path: string} | undefined : undefined;
     const messages = await loadRecentAgentMessages({...session,cli_type: session.cli_type || 'claude', codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null, project_path: project?.path || null});

@@ -1,5 +1,6 @@
+import type Database from 'better-sqlite3';
 import {statisticsSchema,statisticsSchemas} from '../db/statistics-database.js';
-import {nativeUsageLinks,nativeUsageRoots} from './native-usage.js';
+import {unboundNativeSource,nativeUsageRoots} from './native-usage.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
 import { agentForSession } from './agents/index.js';
@@ -40,37 +41,56 @@ const nativeIdSql = 'COALESCE(native_session_id,codex_session_id,claude_session_
 const agentIdSql = "COALESCE(agent_id,cli_type,'claude')";
 const environmentSql = "COALESCE(agent_environment_id,'native')";
 
-export function readTabUsage(tab: Tab): TabUsage | null {
-  const db = getDb();
-  const native = nativeConversationId(tab);
-  const current = native && factId(agentForSession(tab).descriptor.id, tab.agent_environment_id || 'native', native);
-  const sources = db.prepare(`
+const tabQueries=new WeakMap<Database.Database,{layout:string;read:Database.Statement}>();
+function compileTabUsage(db:ReturnType<typeof getDb>):Database.Statement {
+  const schemas=statisticsSchemas(db);
+  return db.prepare(`
     WITH RECURSIVE tabs(id) AS (
       VALUES (@id)
       UNION
       SELECT s.id FROM sessions s JOIN tabs t ON s.parent_session_id=t.id
         WHERE s.project_id IS @project AND s.created_by_user_id IS @owner
       UNION
-      SELECT s.tab_id FROM session_tab_usage_sources s JOIN tabs t ON s.parent_tab_id=t.id
-        WHERE s.project_id IS @project AND s.owner_id IS @owner
+      ${schemas.map(schema=>`SELECT s.tab_id FROM tabs t
+        CROSS JOIN ${schema}.session_tab_usage_sources s ON s.parent_tab_id=t.id
+        WHERE s.project_id IS @project AND s.owner_id IS @owner`).join(' UNION ')}
     ), direct(source) AS (
-      SELECT h.source FROM tabs t CROSS JOIN session_tab_usage_sources h ON h.tab_id=t.id
-        WHERE h.project_id IS @project AND h.owner_id IS @owner AND h.source<>''
+      ${schemas.map(schema=>`SELECT h.source FROM tabs t
+        CROSS JOIN ${schema}.session_tab_usage_sources h ON h.tab_id=t.id
+        WHERE h.project_id IS @project AND h.owner_id IS @owner AND h.source<>''`).join(' UNION ')}
       UNION
       SELECT n.source FROM tabs t JOIN sessions s ON s.id=t.id
         JOIN session_statistics_sources n ON n.agent=${agentIdSql} AND n.environment=${environmentSql} AND n.native_id=${nativeIdSql}
-    ), ${nativeUsageLinks}, sources(source) AS (
+    ), sources(source) AS (
       SELECT source FROM direct
       UNION
-      SELECT source FROM native_links WHERE parent_source=@current
+      SELECT @current WHERE @current IS NOT NULL
       UNION
-      SELECT l.source FROM sources s CROSS JOIN native_links l ON l.parent_source=s.source
+      ${schemas.map(schema=>`SELECT p.source FROM sources s
+        CROSS JOIN ${schema}.statistics_native_parents p ON p.parent_source=s.source
+        CROSS JOIN ${schema}.session_statistics_sources n ON n.source=p.source
+        WHERE ${unboundNativeSource}`).join(' UNION ')}
     )
-    SELECT a.source,a.summary,EXISTS (
-      SELECT 1 FROM statistics_receipts r WHERE r.source=a.source AND r.inherited=1
-    ) AS inherited
-    FROM sources s LEFT JOIN session_statistics_sources a ON a.source=s.source
-  `).all({id:tab.id, current:current ?? null, project:tab.project_id ?? null, owner:tab.created_by_user_id ?? null}) as
+    SELECT s.source,(SELECT a.summary FROM session_statistics_sources a WHERE a.source=s.source) AS summary,
+      EXISTS (SELECT 1 FROM statistics_receipts r WHERE r.source=s.source AND r.inherited=1) AS inherited
+    FROM sources s WHERE s.source IS NOT @current OR EXISTS (SELECT 1 FROM direct WHERE source=@current)
+  `);
+}
+
+export function prepareTabUsage(db:Database.Database):Database.Statement {
+  const layout=statisticsSchemas(db).join();
+  const hit=tabQueries.get(db);
+  if(hit?.layout===layout)return hit.read;
+  const read=compileTabUsage(db);
+  tabQueries.set(db,{layout,read});
+  return read;
+}
+
+export function readTabUsage(tab: Tab): TabUsage | null {
+  const db = getDb();
+  const native = nativeConversationId(tab);
+  const current = native && factId(agentForSession(tab).descriptor.id, tab.agent_environment_id || 'native', native);
+  const sources = prepareTabUsage(db).all({id:tab.id, current:current ?? null, project:tab.project_id ?? null, owner:tab.created_by_user_id ?? null}) as
     Array<{source:string|null; summary:string|null; inherited:number}>;
   let tokens:number|null = null, complete = true;
   const costs = new Map<string,AgentCostEstimate>();

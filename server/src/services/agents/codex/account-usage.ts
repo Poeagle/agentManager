@@ -89,8 +89,9 @@ function usageDirectoryPresenter(){
  };
 }
 /** Source locations only; never return account credentials or source identities. */
-export function accountUsageSources(id:string){
- const environment=getCodexEnvironment(id);
+export function accountUsageSources(account:string|ReturnType<typeof getCodexEnvironment>){
+ const environment=typeof account==='string'?getCodexEnvironment(account):account;
+ const id=environment.id;
  const home=environment.kind==='account'?(environment.connection?.codexHome||'~/.codex'):usageHome(environment);
  return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usageCsvDirectory(id)};
 }

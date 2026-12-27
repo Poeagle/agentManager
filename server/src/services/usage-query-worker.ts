@@ -1,15 +1,24 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {agentContext} from './agents/index.js';
-import {type ListUsageCache,readSessionListUsage,readTabUsageReport,tabReportRevision} from './session-statistics.js';
+import {type ListUsageCache,prepareListUsage,readSessionListUsage,readTabUsageReport,tabReportRevision} from './session-statistics.js';
 import {loadModelPricing} from './agents/model-pricing.js';
 import * as reports from './agents/codex/usage-reports.js';
-import {dailyAccess,readDailySnapshot} from './user-daily-usage.js';
-import {readTabUsage} from './session-tab-usage.js';
+import {dailyAccess,prepareDailyUsage,readDailySnapshot} from './user-daily-usage.js';
+import {prepareTabUsage,readTabUsage} from './session-tab-usage.js';
 import type {UsageRequest,UsageReply} from './usage-queries.js';
 
 openWorkerDatabase(workerData.path,true);
 const db=getDb();
+// Compile only the hot statement for this connection, without reading
+// user data. Optional schema dependencies can be retried on demand.
+try {
+  if(workerData.lane==='daily')prepareDailyUsage(db);
+  if(workerData.lane==='tab')prepareTabUsage(db);
+  if(workerData.lane==='list')prepareListUsage(db);
+} catch(error){
+  console.warn('Usage precompile failed',workerData.lane,(error as NodeJS.ErrnoException).code);
+}
 // Worker-local only. Recheck source membership and receipt revisions inside
 // each read transaction. Session access is checked separately on return.
 const listUsage:ListUsageCache=new Map();

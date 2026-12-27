@@ -1,7 +1,6 @@
-import { readFileSync } from 'fs';
-import { lstat, readdir, realpath, unlink } from 'fs/promises';
+import { readFileSync, mkdirSync } from 'fs';
+import { lstat, readdir, realpath, unlink, mkdir, writeFile, rename } from 'fs/promises';
 import { getDb } from '../../../db/index.js';
-import { mkdirSync, writeFileSync, renameSync } from 'fs';
 import { dirname, join } from 'path';
 import { config } from '../../../config.js';
 import { homedir } from 'os';
@@ -10,12 +9,17 @@ import { runInCodexEngine } from './engine-context.js';
 import { localHome, forgetEnvironmentRollout } from './account-files.js';
 import { accountCommand } from './account-transport.js';
 import { withCodexConnection } from './stream.js';
-export function persistCodexBinding(sessionId: string, nativeId: string) {
+export async function persistCodexBinding(sessionId: string, nativeId: string) {
     const directory = join(dirname(config.dbPath), 'codex-bindings');
-    mkdirSync(directory, { recursive: true });
+    await mkdir(directory, { recursive: true });
     const path = join(directory, `${sessionId}.json`), temp = `${path}.new`;
-    writeFileSync(temp, JSON.stringify({ session_id: nativeId, source: 'new-conversation' }));
-    renameSync(temp, path);
+    try {
+        await writeFile(temp, JSON.stringify({ session_id: nativeId, source: 'new-conversation' }));
+        await rename(temp, path);
+    } catch (error) {
+        await unlink(temp).catch(() => {});
+        throw error;
+    }
 }
 const CODEX_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function codexBindingFile(sessionId: string) { const directory = join(dirname(config.dbPath), 'codex-bindings'); mkdirSync(directory, { recursive: true }); return join(directory, `${sessionId}.json`); }

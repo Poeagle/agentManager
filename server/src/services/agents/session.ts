@@ -77,8 +77,13 @@ export async function trySessionHandoffTargets<T>(
     }
 }
 
-async function platformSkillContext(session: AgentSession, tabInstructions: string, localEntries = false) {
-    return `${await platformSkillCatalog(session.created_by_user_id!, localEntries, session.project_id, { allowed: privateKnowledgeAllowedForTab(session), tabId: session.id })}\n\n${tabInstructions}`;
+async function platformSkillContext(session:AgentSession,tabInstructions:string,userId:string|undefined,canMaintain:boolean,localEntries=false) {
+    const channelRole=channelRoleContext(session);
+    const [skills,memory]=await Promise.all([
+        platformSkillCatalog(session.created_by_user_id!,localEntries,session.project_id,{allowed:!!userId,tabId:session.id}),
+        !channelRole||userId ? knowledgeMemoryContext(session.project_id,userId,session.id,canMaintain) : '',
+    ]);
+    return [skills,tabInstructions,...(channelRole?[channelRole]:[])].join('\n\n')+memory;
 }
 
 function knowledgeNotice(heading: string, data: unknown) {
@@ -148,10 +153,8 @@ export async function sessionPlatformSkills(session: AgentSession, localEntries 
     const { agentDocsAllowed, agentDocsTabInstructions } = await import('../agent-docs.js');
     const tabInstructions = agentDocsTabInstructions(session);
     if (tabInstructions) {
-        const channelRole = channelRoleContext(session);
         const userId = privateKnowledgeAllowedForTab(session) ? session.created_by_user_id ?? undefined : undefined;
-        const memory = !channelRole || userId ? await knowledgeMemoryContext(session.project_id, userId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
-        return platformSkillContext(session, tabInstructions + (channelRole ? '\n\n' + channelRole : '') + memory, localEntries);
+        return platformSkillContext(session,tabInstructions,userId,!!session.project_id && agentDocsAllowed(session,'write'),localEntries);
     }
 }
 
@@ -168,9 +171,7 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
         ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
         : {};
     if (!includeCatalog) return { platformToolEnvironment: docs.environment, ...directories };
-    const channelRole = channelRoleContext(session);
-    const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
-    const instructions = await platformSkillContext(session, docs.instructions + (channelRole ? '\n\n' + channelRole : '') + memory);
+    const instructions = await platformSkillContext(session,docs.instructions,privateUserId,!!session.project_id && agentDocsAllowed(session,'write'));
     return {
         platformToolEnvironment: docs.environment,
         ...(nativeSkills
