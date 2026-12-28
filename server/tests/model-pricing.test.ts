@@ -15,6 +15,19 @@ let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
 
+it('only decodes price versions used by the report and revalidates them on refresh',async()=>{
+ const {loadModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const db=getDb(),save=db.prepare('INSERT OR REPLACE INTO agent_model_pricing VALUES(?,?,?,?)');
+ save.run('openai',1,1,'invalid unused historical data');
+ save.run('openai',2,2,'{"models":{}}');
+ loadModelPricing(true);
+ expect(pricingSnapshot('openai')?.data).toEqual({models:{}});
+ expect(()=>pricingSnapshot('openai',1)?.data).toThrow();
+ save.run('openai',1,1,'{"models":{}}');
+ loadModelPricing(true);
+ expect(pricingSnapshot('openai',1)?.data).toEqual({models:{}});
+});
+
 it('reuses unchanged report prices and notices same-version edits and history removal',async()=>{
  const {loadModelPricing}=await import('../src/services/agents/model-pricing.js');
  const db=getDb();

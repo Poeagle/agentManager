@@ -19,7 +19,7 @@ import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from
 import { usageDay, usageTimezone } from './usage-time.js';
 import { usageRateVersion } from './usage-credits.js';
 import { matchedQuota, type QuotaScope } from './usage-sources.js';
-import { usageReportCacheLimit } from './usage-report-cache.js';
+import { immutableBytes, usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
 export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean; deferCache?:boolean };
@@ -535,6 +535,8 @@ function combineBuckets(buckets:RankBucket[],range:RankRange){
 
 type NativeDay={periods:Period[];buckets?:[string,UsageRank[]][];ranks?:UsageRank[]};
 type CachedDay={rows:ProjectUsage[];result:NativeDay;bytes:number};
+// Calendar results are immutable for the lifetime of a verified day.
+const dayBuckets=new WeakMap<NativeDay,RankBucket[]>();
 type CachedPage={rows:ProjectUsage[];data:string;bytes:number};
 // Weak keys are the expanded snapshot, retained only by the bounded warm
 // worker. Never trust row identity across a restart or a deserialized report.
@@ -554,7 +556,7 @@ function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour',prior?:Packing,next
   }
   const periods:Period[]=[],buckets:RankBucket[]=[],totals:RankBucket[]=[];
   const previous=new Map(prior?.days.map(d=>[d.rows[0].date,d]));
-  let count=0,available=true;
+  let count=0,bucketBytes=2,available=true;
   for(const [date,items] of days){
     const old=previous.get(date);
     let result:NativeDay,bytes:number;
@@ -574,16 +576,25 @@ function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour',prior?:Packing,next
     }
     for(const item of result.periods)periods.push(item);
     if(!result.buckets)count=Infinity;
-    else for(const [key,items] of result.buckets){
-      count+=items.length;
-      if(count<=30000)buckets.push({date:key.slice(0,10),at:Date.parse(key),rows:items});
+    else if(count<=30000){
+      let group=dayBuckets.get(result);
+      if(!group){
+        group=result.buckets.map(([key,rows])=>({date:key.slice(0,10),at:Date.parse(key),rows}));
+        dayBuckets.set(result,group);
+      }
+      for(const bucket of group){
+        count+=bucket.rows.length;
+        bucketBytes+=immutableBytes(bucket)+(buckets.length?1:0);
+        if(count>30000||bucketBytes>6*1024*1024){count=Infinity;break;}
+        buckets.push(bucket);
+      }
     }
     if(result.ranks)totals.push({date,at:0,rows:result.ranks});
     else available=false;
   }
   const ranks=available?combineBuckets(totals,{}):undefined;
   return {periods,ranks:ranks&&ranks.length<=usageResponseRowLimit?ranks:undefined,
-    buckets:count<=30000&&Buffer.byteLength(JSON.stringify(buckets))<=6*1024*1024?buckets:undefined};
+    buckets:count<=30000?buckets:undefined};
 }
 
 export function packReport(report:Omit<ReportResult,'bytes'>,previous?:ReportResult,budget?:{remaining:number}){

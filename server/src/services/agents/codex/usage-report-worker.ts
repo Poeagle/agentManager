@@ -46,7 +46,7 @@ async function build(targets:ReportTarget[]) {
       const previous=target.group?undefined:prior??cache?.read(target.key);
       let expanded: Pick<ReportResult,'day'|'hour'> | undefined;
       let binding:{token:string;rules:ReturnType<typeof reportRules>}|undefined;
-      const timings={senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
+      const timings={historyMs:0,closedDays:0,closedRows:0,senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
       let restored=0,usage=0,packed=0,ranked=0;
       // The identity and all SQLite inputs belong to the same read snapshot.
       const report = getDb().transaction(() => withMinuteProjection(() => {
@@ -112,6 +112,7 @@ async function build(targets:ReportTarget[]) {
       const finished=performance.now();
       if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
+        history:Math.round(timings.historyMs),closedDays:timings.closedDays,closedRows:timings.closedRows,
         sender:Math.round(timings.senderMs),fold:Math.round(timings.foldMs),
         reusedRows:timings.reusedRows,inputRows:timings.inputRows,
         engine:usageCodec,ranking:Math.round(ranked-packed),publish:Math.round(transferred-ranked),

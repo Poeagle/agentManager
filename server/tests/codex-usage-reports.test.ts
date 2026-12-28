@@ -285,6 +285,7 @@ it('keeps only the derived report across disposal of the volatile index and reje
     const {body,bytes}=serializeReport(saved as never);
     expect(reportBytes(saved as never)).toBe(bytes);
     const daily={...saved,day:{rows:[{name:'目录'},{}]},periods:{hour:[{},{}]},
+      packed:{hour:{days:[],blocks:['YWJj','ZA=='],rawBytes:4}},
       rankBuckets:{day:[{date:'2026-12-01',at:0,rows:[{name:'模型'}]}]}};
     expect(reportBytes(daily as never)).toBe(Buffer.byteLength(JSON.stringify(daily)));
     expect(bytes).toBe(Buffer.byteLength(JSON.stringify(saved)));

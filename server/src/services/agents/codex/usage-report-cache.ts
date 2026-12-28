@@ -20,7 +20,7 @@ const encoded=new WeakMap<object,{block:string;extra:number}>();
 // Measure the expanded report against the same budget used on restore.
 // Compression and construction of the restart body can wait until delivery.
 const sizes=new WeakMap<object,number>();
-function immutableBytes(value:object){
+export function immutableBytes(value:object){
   let bytes=sizes.get(value);
   if(bytes===undefined){
     bytes=Buffer.byteLength(JSON.stringify(value));
@@ -40,6 +40,7 @@ export function reportBytes(report:Report){
   // by the quota pass. Charge each immutable element and the separators
   // instead of serializing the entire history again on a minute tick.
   const small={...report,hierarchy:{...hierarchy,dates},
+    packed:report.packed&&{...report.packed},
     periods:report.periods&&{...report.periods},rankBuckets:report.rankBuckets&&{...report.rankBuckets}};
   const contents=(rows:object[])=>rows.reduce((sum,row)=>sum+immutableBytes(row),Math.max(0,rows.length-1));
   for(const unit of ['day','hour'] as const){
@@ -48,10 +49,15 @@ export function reportBytes(report:Report){
     const periods=small.periods?.[unit];
     if(periods){extra+=contents(periods);small.periods![unit]=[];}
     const buckets=small.rankBuckets?.[unit];
-    if(buckets)small.rankBuckets![unit]=buckets.map(bucket=>{
-      extra+=immutableBytes(bucket.rows)-2;
-      return {...bucket,rows:[]};
-    });
+    if(buckets){extra+=contents(buckets);small.rankBuckets![unit]=[];}
+    // Blocks are base64 strings. Account for JSON quotes and delimiters
+    // without serializing the already compressed historical pages again.
+    const packed=small.packed?.[unit];
+    if(packed){
+      for(const block of packed.blocks)extra+=block.length+2;
+      extra+=Math.max(0,packed.blocks.length-1);
+      small.packed![unit]={...packed,blocks:[]};
+    }
   }
   return Buffer.byteLength(JSON.stringify(small))+extra;
 }

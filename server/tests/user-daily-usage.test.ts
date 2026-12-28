@@ -1511,6 +1511,7 @@ it('reuses the closed day when the current quota window moves forward at zero',a
   const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:5,total_tokens:15};
   publishUsageCsv('native',{source:identity,timezone:'UTC',checkpoint:checked_at,day:'2026-12-28',current:[],quota:[],
    history:[[date,at,'/app','gpt-6-sol',null,tokens,1,null,null,at,at,'event']]});
+  tab('existing','existing',owner);
   const days=[{date,checked_at,timezone:'UTC',observed:2,partial:false}];
   status(70);
   const first=buildRankingIndex('native',days);
@@ -1519,6 +1520,25 @@ it('reuses the closed day when the current quota window moves forward at zero',a
   expect(moved.cycle.flat.cycle?.start_at).not.toEqual(first.cycle.flat.cycle?.start_at);
   expect(moved.cycle.flat.rows).toEqual([]);
   expect(moved.dates[date].orders).toBe(first.dates[date].orders);
+  // Only v3 stores the verified native id. A different session on the
+  // same day must not invalidate that file's ownership evidence.
+  const {encodeCsv}=await import('../src/services/agents/codex/usage-csv.js');
+  const today='2026-12-28';
+  publishUsageCsv('native',{source:identity,timezone:'UTC',checkpoint:checked_at,day:today,current:[],quota:[],history:[]},
+   undefined,{from:null,archive:{dates:new Set([date]),dirty:new Set([date]),readings:new Map(),
+    state:encodeCsv(['relation','fields'],[]),receipts:day=>day===date?
+     [[at,'event',date,'UTC',date,'/app','gpt-6-sol',null,null,at,at,10,0,5,0,15,JSON.stringify({_session:'existing'}),null,null,null]]:[]}});
+  const detailed=buildRankingIndex('native',days);
+  const key=source('codex','unrelated');
+  receipt(key,at,'unrelated');
+  refreshDailyStatistics(db);
+  tab('unrelated-tab','unrelated',other);
+  const unrelated=buildRankingIndex('native',days,detailed);
+  expect(unrelated.dates[date].orders).toBe(detailed.dates[date].orders);
+  receipt(source('codex','existing'),at,'existing');
+  refreshDailyStatistics(db);
+  const affected=buildRankingIndex('native',days,unrelated);
+  expect(affected.dates[date].orders).not.toBe(unrelated.dates[date].orders);
  }finally{clock.mockRestore();vi.unstubAllEnvs();}
 });
 
@@ -1578,4 +1598,29 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
   expect(read().find(r=>r.name==='daily-other')).toBeUndefined();
   expect(read(3).find(r=>r.unattributed)?.requests).toBe(1);
  }finally{persistUsageCsv(account);vi.useRealTimers();}
+});
+
+it('limits the sharded sender check to active account sessions and tracks late binding changes',async()=>{
+ const {accountSenderVersions,accountSenders}=await import('../src/services/user-daily-usage.js');
+ const db=getDb(),at='2026-12-28T12:00:00Z',now=Date.parse(at);
+ initAccountUsage();
+ for(const native of ['first','elsewhere','old']){
+  const key=source('codex',native);
+  receipt(key,native==='old'?'2026-10-01T12:00:00Z':at,native);
+ }
+ refreshDailyStatistics(db);
+ splitStatistics(db,4);
+ const bind={account:'native',start:now-86400000,end:now+86400000,receiptStart:now-1000,
+  sessions:JSON.stringify(['first','old','first',null])};
+ const query=accountSenderVersions(db);
+ const versions=()=>db.prepare(query).all(bind) as {id:string;version:string}[];
+ const before=versions();
+ expect(before.map(r=>r.id)).toEqual(['first']);
+ tab('new-binding','first',other);
+ expect(versions()[0].version).not.toBe(before[0].version);
+ const sql=accountSenders(db,true,true)+' SELECT * FROM senders UNION ALL SELECT native_id,NULL,NULL FROM platform_sessions';
+ for(const q of [query,sql]){
+  const plan=(db.prepare('EXPLAIN QUERY PLAN '+q).all(bind) as {detail:string}[]).map(r=>r.detail);
+  expect(plan.filter(line=>/SCAN usage\d+\.(statistics_report_versions|session_statistics_sources|session_statistics_events)/.test(line))).toEqual([]);
+ }
 });

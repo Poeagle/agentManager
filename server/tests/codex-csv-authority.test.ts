@@ -311,6 +311,19 @@ it('reuses prior quota hours, invalidates corrected intervals and preserves a re
  save(day,null);
  expect(summary(true)).toEqual(summary(false));
  expect(summary(true).segments).toHaveLength(2);
+ const later=day+'T17:41:00Z';
+ const readAt=(at:string,use:boolean)=>quotaSummary('native','UTC','a',[],null,[],at,use);
+ const parse=vi.spyOn(JSON,'parse');
+ try{
+  const result=readAt(later,true);
+  expect(parse.mock.calls.some(([raw])=>raw.includes(day+'T12:01:00Z')&&raw.includes('"change":'))).toBe(false);
+  expect(result).toEqual(readAt(later,false));
+ }finally{parse.mockRestore();}
+ expect(readAt(day+'T10:00:00Z',true)).toEqual(readAt(day+'T10:00:00Z',false));
+ save(day,2);
+ expect(summary(true)).toEqual(summary(false));
+ expect(summary(true).range.observed).toBe(7);
+ save(day,null);
  save('2026-11-01',8);
  expect(summary(true).range.observed).toBe(8);
  expect(summary(true)).toEqual(summary(false));

@@ -73,7 +73,7 @@ function installTracking(index:Database.Database){
     BEGIN DELETE FROM receipt_base WHERE account IN (OLD.account,NEW.account); END;`);
  // This prefix lives only in the volatile writer index. Corrections to
  // either an interval or its original sample invalidate the affected account.
- index.exec(`CREATE TABLE quota_prefix(account TEXT PRIMARY KEY,identity TEXT,zone TEXT,before TEXT,body TEXT) WITHOUT ROWID`);
+ index.exec(`CREATE TABLE quota_prefix(account TEXT,identity TEXT,zone TEXT,before TEXT,body TEXT,day TEXT,slot INTEGER,PRIMARY KEY(account,slot)) WITHOUT ROWID`);
  for(const name of archiveTables){
   const table=name==='codex_usage_records'?'codex_usage_live':name;
   for(const [action,side] of [['INSERT','NEW'],['DELETE','OLD'],['UPDATE','OLD'],['UPDATE','NEW']]){

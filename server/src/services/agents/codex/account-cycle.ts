@@ -1,3 +1,4 @@
+import {statisticsSchemas} from '../../../db/statistics-database.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
@@ -311,6 +312,7 @@ type SenderCache={
 };
 // Keep evidence only with the expanded worker snapshot. Never serialize it
 // or use it after a failed commit, a changed prefix, or a different day.
+const closedSessions=new WeakMap<Orders,Set<string>>();
 const senderCaches=new WeakMap<RankingIndex,SenderCache>();
 function minuteAttribution(account:string,start:number,end:number,receiptStart:number,scope:{date:string;rows:unknown[][]},
   context:string,manifest:NonNullable<ReturnType<typeof dailyManifest>>,previous?:RankingIndex){
@@ -378,7 +380,7 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
 // The worker owns all scans and pricing. Only compact, immutable trees and
 // partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
 export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,preview?:ReturnType<typeof dailyManifest>,
-  timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number}):RankingIndex{
+  timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number;historyMs?:number;closedDays?:number;closedRows?:number}):RankingIndex{
   const weekly=currentCycle(account),directory=usageDirectoryPresenter();
   const db=getDb(),dates:RankingIndex['dates']={};
   const cycleStart=weekly?.cycle.start_at;
@@ -390,10 +392,16 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   // The statistics index also receives delayed platform evidence. Invalidate
   // neighbouring local dates when a UTC receipt bucket changes.
   const evidence=new Map<number,string>();
-  const revisions=db.prepare(`SELECT d.day,count(*) n,sum(d.requests) requests,max(d.last_ms) last
-    FROM statistics_daily d JOIN session_statistics_sources s USING(source)
-    WHERE s.agent='codex' AND s.environment=? GROUP BY d.day`);
-  for(const row of revisions.iterate(account) as Iterable<{day:number;n:number;requests:number;last:number}>)
+  // A source cannot cross shards. Join locally before reducing the
+  // per-day counts so SQLite never materializes the global source view.
+  const historyStart=performance.now();
+  const schemas=statisticsSchemas(db);
+  const revisions=dailyStatement(db,`SELECT day,sum(n) n,sum(requests) requests,max(last) last FROM (
+    ${schemas.map(schema=>`SELECT d.day,count(*) n,sum(d.requests) requests,max(d.last_ms) last
+      FROM ${schema}.statistics_daily d JOIN ${schema}.session_statistics_sources s USING(source)
+      WHERE s.agent='codex' AND s.environment=@account GROUP BY d.day`).join(' UNION ALL ')}
+    ) GROUP BY day`);
+  for(const row of revisions.iterate({account}) as Iterable<{day:number;n:number;requests:number;last:number}>)
     evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
   const context=createHash('sha256').update(JSON.stringify([usageRateVersion(),csv?.timezone,
     db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
@@ -411,12 +419,14 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   const localZone=latest?.timezone===usageTimezone();
   // Closed days need no receipt scan on an ordinary minute tick. Check
   // ownership of the sessions that contributed to each recent day instead.
-  const bindings=db.prepare(`SELECT DISTINCT s.native_id,t.id,t.created_by_user_id,t.project_id
-    FROM statistics_daily d JOIN session_statistics_sources s USING(source)
+  const bindings=dailyStatement(db,`SELECT DISTINCT s.native_id,t.id,t.created_by_user_id,t.project_id
+    FROM (${schemas.map(schema=>`SELECT s.native_id,s.agent,s.environment
+      FROM ${schema}.statistics_daily d CROSS JOIN ${schema}.session_statistics_sources s USING(source)
+      WHERE s.agent='codex' AND s.environment=@account AND d.day BETWEEN @low AND @high
+        AND d.last_ms>=@first AND d.first_ms<@last`).join(' UNION ALL ')}) s
     LEFT JOIN sessions t ON t.native_session_id=s.native_id AND t.agent_id=s.agent
-      AND coalesce(t.agent_environment_id,'native')=s.environment
-    WHERE s.agent='codex' AND s.environment=? AND d.day BETWEEN ? AND ?
-      AND d.last_ms>=? AND d.first_ms<? ORDER BY 1,2`);
+      AND coalesce(t.agent_environment_id,'native')=s.environment ORDER BY 1,2`);
+  if(timings)timings.historyMs=performance.now()-historyStart;
   let history:ReturnType<typeof attribution>|undefined,low=0,high=0;
   let useLedger=!csv,cache:SenderCache|undefined;
   for(const day of days){
@@ -428,15 +438,22 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const nextDay=new Date(midnight+86400000).toISOString().slice(0,10);
     const first=localZone?Date.parse(date+'T00:00:00'):midnight-86400000;
     const last=localZone?Date.parse(nextDay+'T00:00:00'):midnight+2*86400000;
-    const change=recent
-      ?date<openDate?createHash('sha256').update(JSON.stringify(bindings.all(account,utc-1,utc+1,first,last))).digest('hex'):null
-      :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
-    const signature=JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,change]);
+    const recentBindings=recent&&date<openDate?bindings.all({account,low:utc-1,high:utc+1,first,last}) as {native_id:string}[]:null;
+    // Only scoped v3 attribution has a verified list of native ids. Never
+    // use the old filter to sign a new file or a legacy ledger fallback.
+    function signatureFor(ids?:Set<string>){
+      const change=recent
+        ?recentBindings?createHash('sha256').update(JSON.stringify(ids?recentBindings.filter(b=>ids.has(b.native_id)):recentBindings)).digest('hex'):null
+        :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
+      return JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,change]);
+    }
+    let signature=signatureFor(prior&&closedSessions.get(prior.orders));
     if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||prior.cycleStart===cycleStart)){
       dates[date]={...prior,day};
       if(inCycle)cycleFacts.push(...prior.cycleFacts);
       continue;
     }
+    signature=signatureFor();
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
     let orders!:Orders,part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
@@ -500,6 +517,17 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         const reused=fold?.miss?0:offset;
         timings.reusedRows+=reused;
         timings.inputRows+=rows.length-reused;
+      }
+      if(scope&&recentBindings){
+        const ids=new Set(rows.map(row=>String(row[7])));
+        if(ids.size<=4096){
+          closedSessions.set(orders,ids);
+          signature=signatureFor(ids);
+        }
+      }
+      if(timings&&date<openDate){
+        timings.closedDays=(timings.closedDays??0)+1;
+        timings.closedRows=(timings.closedRows??0)+rows.length;
       }
       if(inCycle)cycleFacts.push(...part);
     }else{

@@ -82,7 +82,7 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
   });
   if(matches&&seen.size===detail.size){
    const checkpoint=db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(account) as string|undefined;
-   return {day:today,timezone,checkpoint:checkpoint??null,source,current:[],history:[],...projectQuota(account,timezone,today,source,prior,from)};
+   return {day:today,timezone,checkpoint:checkpoint??null,source,current:[],history:[],...projectQuota(account,timezone,today,source,prior,from,!!options.incremental)};
   }
  }
  const rows=db.prepare(`SELECT day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?${from?' AND day>=?':''}`)
@@ -105,10 +105,10 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  for(const row of aggregates)if(fallback.has(JSON.stringify([row.day,row.cwd,row.model,row.tier]))){const tokens=JSON.parse(row.tokens);(row.day===today?current:history).push([row.day,null,row.cwd,row.model,row.tier,Object.fromEntries(tokenFields.map(k=>[k,tokens[k]??null])),tokens.requests??1,null,null]);}
 
  const checkpoint=(db.prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').get(account) as {checked_at:string|null}|undefined)?.checked_at??null;
- return {day:today,timezone,checkpoint,source,current,history,...projectQuota(account,timezone,today,source,prior,from)};
+ return {day:today,timezone,checkpoint,source,current,history,...projectQuota(account,timezone,today,source,prior,from,!!options.incremental)};
 }
 
-function projectQuota(account:string,timezone:string,today:string,source:string|null,prior:UsageCsvSnapshot|null,from:string|null){
+function projectQuota(account:string,timezone:string,today:string,source:string|null,prior:UsageCsvSnapshot|null,from:string|null,archiving:boolean){
  const db=getDb();
  // Revisit the previous local day for intervals that close after midnight.
  // One more day supplies context on both sides of its opening boundary.
@@ -131,6 +131,9 @@ function projectQuota(account:string,timezone:string,today:string,source:string|
     GROUP BY hour ORDER BY hour`).iterate(account,status,detailFrom??'',quotaFrom??'') as Iterable<{hour:string;quota:number}>;
   for(const row of rows)hours.set(row.hour,row.quota);
  }
+ // Archive exports read the original samples through archiveParts at
+ // commit. A second, local-day projection is only needed by direct readers.
+ if(archiving)return {quota:[],observed:[...hours]};
  const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString();
  const quota=status?db.prepare('SELECT checked_at,used,reset_at,email FROM codex_quota_samples WHERE account=? AND identity=? AND checked_at>=? ORDER BY checked_at')
     .all(account,status,yesterday) as Array<{checked_at:string;used:number;reset_at:number;email:string}>:[];

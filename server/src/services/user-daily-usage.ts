@@ -22,13 +22,19 @@ import { recordedInterval, emptyCounter } from './session-statistics-totals.js';
 
 // A source belongs to its original accepted binding. Older sessions without
 // binding events are attributable only when current and retained bindings agree.
-export const firstBinding = (column: 'owner_id'|'fact') => `(
-  SELECT ${column} FROM session_statistics_events e WHERE e.source=n.source
+export const firstBinding = (column: 'owner_id'|'fact',schema='') => `(
+  SELECT ${column} FROM ${schema}session_statistics_events e WHERE e.source=n.source
     AND evidence='platform' AND owner_id IS NOT NULL
     AND json_extract(fact,'$.action') IN ('create','resume') AND json_extract(fact,'$.state')='accepted'
   ORDER BY occurred_at,id LIMIT 1
 )`;
-const sourceOwner = `COALESCE(${firstBinding('owner_id')},(
+// A source and its binding events reside on exactly one shard. ORDER BY
+// over the union view otherwise walks each binding index for every source.
+function bindingLookup(db:Database.Database,column:'owner_id'|'fact'){
+  const probes=statisticsSchemas(db).map(schema=>firstBinding(column,schema+'.'));
+  return probes.length===1?probes[0]:`coalesce(${probes.join(',')})`;
+}
+const sourceOwner = (db:Database.Database)=>`COALESCE(${bindingLookup(db,'owner_id')},(
   SELECT CASE WHEN MIN(owner)=MAX(owner) THEN MIN(owner) END FROM (
     SELECT created_by_user_id AS owner FROM sessions s WHERE s.agent_id=n.agent
       AND COALESCE(s.agent_environment_id,'native')=n.environment AND s.native_session_id=n.native_id
@@ -106,22 +112,22 @@ const creditReceipt = `${unit}='credits' OR (${reference})`;
 const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls),r.requests,r.tool_rounds)";
 // Keep the original source for receipt joins, resolve only the binding through
 // the ancestor. Both the admin audit and the user's totals use this mapping.
-const dailyBindings = (db:Database.Database)=>`${inputEvidence(db)}, ${nativeUsageRoots}, origins AS (
+const dailyBindings = (db:Database.Database,scoped=false)=>`${inputEvidence(db)}, ${nativeUsageRoots}, origins AS (
     SELECT s.source AS receipt_source, s.native_id AS receipt_native_id, s.agent, s.environment,
       coalesce(r.root,s.source) AS source, coalesce(r.root_id,s.native_id) AS native_id
-    FROM today JOIN session_statistics_sources s USING(source) LEFT JOIN native_roots r USING(source)
+    FROM ${scoped?'today s':'today JOIN session_statistics_sources s USING(source)'} LEFT JOIN native_roots r USING(source)
   ), bindings AS MATERIALIZED (
-    SELECT n.*, ${sourceOwner} AS binding_owner, ${firstBinding('fact')} AS binding FROM origins n
+    SELECT n.*, ${sourceOwner(db)} AS binding_owner, ${bindingLookup(db,'fact')} AS binding FROM origins n
   )`;
 
 // A directory identifies a project, never a sender. A missing client receipt
 // can use the original session owner only when the ledger and scope agree.
 // Keep this separate from proven, which is evidence of platform submission.
-function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,live=false) {
+function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,live=false,scoped=false) {
   // Bound receipt joins before combining shards. The global union can
   // otherwise expand all historical rows when even one day is dirty.
   const schemas=statisticsSchemas(db);
-  const bindings=`${dailyBindings(db)}, day_receipts AS MATERIALIZED (
+  const bindings=`${dailyBindings(db,scoped)}, day_receipts AS MATERIALIZED (
     ${schemas.map((schema,i)=>`SELECT r.source,r.request_id,r.input_id,r.at,r.at_ms,r.amount,r.tool_calls,
       r.inherited,${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
       FROM today t CROSS JOIN ${schema}.statistics_receipts r USING(source)
@@ -162,13 +168,27 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,li
 // matches stay in the denominator without attributing them to a user.
 // A null binding may also mean multiple owners. Keep such sessions out
 // of the directory fallback, including retained tabs after deletion.
-const accountSourcesSql=(scoped:boolean)=>`WITH today AS MATERIALIZED (
+// Begin with the native ids present in the CSV. Keep the time and account
+// checks on the same physical shard as the source, including dirty days.
+function accountSourcesSql(db:Database.Database,scoped:boolean,versions=false){
+  if(scoped)return `WITH requested AS MATERIALIZED (
+    SELECT DISTINCT value FROM json_each(@sessions) WHERE value IS NOT NULL
+  ), today AS MATERIALIZED (
+    ${statisticsSchemas(db).map(schema=>`SELECT s.source,s.agent,s.environment,s.native_id${versions?',s.revision,hex(v.revision) AS receipt_revision':''}
+      FROM requested q CROSS JOIN ${schema}.session_statistics_sources s
+      ${versions?`LEFT JOIN ${schema}.statistics_report_versions v ON v.source=s.source`:''}
+      WHERE s.agent='codex' AND s.environment=@account AND s.native_id=q.value
+        AND (EXISTS(SELECT 1 FROM ${schema}.statistics_daily d WHERE d.source=s.source
+          AND d.day ${dayRange} AND d.last_ms>=@start AND d.first_ms<@end)
+          OR EXISTS(SELECT 1 FROM ${schema}.statistics_day_changes c WHERE c.source=s.source AND c.day ${dayRange}))`).join(' UNION ALL ')}
+  )`;
+  return `WITH today AS MATERIALIZED (
     SELECT source FROM (
       SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
       UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
     ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
-      ${scoped?'AND native_id IN (SELECT value FROM json_each(@sessions))':''}
   )`;
+}
 const platformSessions=`platform_sessions AS MATERIALIZED (
     SELECT b.receipt_native_id AS native_id FROM bindings b
     LEFT JOIN tracked t ON t.source=b.receipt_source
@@ -182,18 +202,17 @@ const platformSessions=`platform_sessions AS MATERIALIZED (
 // with input evidence. Receipt corrections have their own version. Resolve
 // mutable ownership (including ancestors and retained tabs) on every pass.
 export function accountSenderVersions(db:Database.Database){
-  return `${accountSourcesSql(true)}, ${dailyBindings(db)}, ${platformSessions},
+  return `${accountSourcesSql(db,true,true)}, ${dailyBindings(db,true)}, ${platformSessions},
     ${projectBindings('b.binding_owner',true,'bound_projects')}
     SELECT b.receipt_native_id id,json_group_array(json_array(
-      b.receipt_source,s.revision,hex(v.revision),b.binding_owner,b.project,b.original_tab,b.channel,
+      b.receipt_source,s.revision,s.receipt_revision,b.binding_owner,b.project,b.original_tab,b.channel,
       EXISTS(SELECT 1 FROM platform_sessions p WHERE p.native_id=b.receipt_native_id)
     )) version
-    FROM bound_projects b JOIN session_statistics_sources s ON s.source=b.receipt_source
-    LEFT JOIN statistics_report_versions v ON v.source=b.receipt_source
+    FROM bound_projects b JOIN today s ON s.source=b.receipt_source
     GROUP BY b.receipt_native_id`;
 }
 export function accountSenders(db:Database.Database,narrow=false,scoped=false,live=false){
-  return `${accountSourcesSql(scoped)}, ${dailyEvidence(db,undefined,narrow,live)}, ${platformSessions}, senders AS MATERIALIZED (
+  return `${accountSourcesSql(db,scoped)}, ${dailyEvidence(db,undefined,narrow,live,scoped)}, ${platformSessions}, senders AS MATERIALIZED (
     SELECT l.event_id,l.day,${dailyActor('s')} actor
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)
@@ -633,7 +652,7 @@ export function dailyUsageOwner(db: Database.Database, source: string) {
   // Most sources have no native spawn edges. Resolve them by primary key,
   // avoiding construction of recursive cross-shard paths on each receipt.
   let direct=directOwners.get(db);
-  if(!direct)directOwners.set(db,direct=db.prepare(`SELECT ${sourceOwner} AS owner
+  if(!direct)directOwners.set(db,direct=db.prepare(`SELECT ${sourceOwner(db)} AS owner
     FROM session_statistics_sources n WHERE n.source=@source
       AND NOT EXISTS(SELECT 1 FROM statistics_native_parents WHERE source=@source)
       AND NOT EXISTS(SELECT 1 FROM statistics_native_parents WHERE parent_source=@source)`));

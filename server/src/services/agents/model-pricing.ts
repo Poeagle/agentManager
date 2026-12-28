@@ -491,22 +491,37 @@ export function refreshStoredPricing(catalog:Catalog){
  if(latest!==pricingSnapshot(catalog)?.from)load(catalog);
 }
 
-// The report worker owns its parsed prices. A correction can keep both
-// timestamps, so verify the stored bytes before reusing a snapshot.
-const digests=new WeakMap<PricingData,string>();
+// Only report workers opt in. Index historical timestamps first, then read
+// and verify the exact bytes of each tariff used by this batch on demand.
+// Retain a value, never a chain of getters from older batches.
+type DecodedPrice={digest:string;data:PricingData};
+const decoded=new WeakMap<Snapshot,DecodedPrice>();
 function load(catalog:Catalog,reuse=false){
- const previous=reuse?new Map(current.get(catalog)?.map(row=>[row.from,row.data])):undefined;
- const column=reuse?'CAST(data AS BLOB)':'data';
- const rows=getDb().prepare(`SELECT valid_from,retrieved,${column} AS data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC`).iterate(catalog) as Iterable<{valid_from:number;retrieved:number;data:string|Buffer}>;
- const snapshots:Snapshot[]=[];
- for(const {valid_from:from,retrieved:checked,data} of rows){
-  const digest=reuse?createHash('sha256').update(data).digest('hex'):undefined;
-  const prior=previous?.get(from);
-  const prices:PricingData=prior&&digest&&digests.get(prior)===digest?prior:JSON.parse(data.toString());
-  if(digest)digests.set(prices,digest);
-  snapshots.push({from,checked,data:prices});
+ const db=getDb();
+ if(!reuse){
+  const rows=db.prepare('SELECT valid_from,retrieved,data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC')
+    .all(catalog) as Array<{valid_from:number;retrieved:number;data:string}>;
+  current.set(catalog,rows.map(row=>({from:row.valid_from,checked:row.retrieved,data:JSON.parse(row.data)})));
+  return;
  }
- current.set(catalog,snapshots);
+ const previous=new Map(current.get(catalog)?.map(row=>[row.from,decoded.get(row)]));
+ const versions=db.prepare('SELECT valid_from,retrieved FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC')
+   .all(catalog) as Array<{valid_from:number;retrieved:number}>;
+ const read=db.prepare('SELECT CAST(data AS BLOB) FROM agent_model_pricing WHERE catalog=? AND valid_from=?').pluck();
+ current.set(catalog,versions.map(({valid_from:from,retrieved:checked})=>{
+  const prior=previous.get(from);
+  const snapshot:Snapshot={from,checked,get data(){
+   const hit=decoded.get(snapshot);
+   if(hit)return hit.data;
+   const bytes=read.get(catalog,from) as Buffer|undefined;
+   if(!bytes)throw Error('Pricing snapshot expired');
+   const digest=createHash('sha256').update(bytes).digest('hex');
+   const value=prior?.digest===digest?prior:{digest,data:JSON.parse(bytes.toString()) as PricingData};
+   decoded.set(snapshot,value);
+   return value.data;
+  }};
+  return snapshot;
+ }));
 }
 
 export async function refreshModelPricing(fetcher=fetch,signal=new AbortController().signal,now=Date.now()):Promise<void>{

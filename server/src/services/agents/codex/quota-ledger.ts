@@ -197,27 +197,36 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
       unallocated_reasons[reason]+=item.change;
     }
   }
-  // The boundary precedes local midnight in every supported timezone.
-  // Today's reset segments always come from the live suffix. Cache before
-  // applying legacy hours or identity-change policy so they are applied once.
-  const before=cachePrefix&&date&&accountIndex(db.name)
-    ?new Date(Date.parse(date)-86400000).toISOString():'';
-  if(before){
-    const raw=db.prepare('SELECT body FROM account_ram.quota_prefix WHERE account=? AND identity=? AND zone=? AND before=?')
-      .pluck().get(account,source,timezone,before) as string|undefined;
-    if(raw){
-      const prefix=JSON.parse(raw);
-      ({start,end,gaps,unallocated,seconds,observed,identity_changes}=prefix);
+  // Keep the historical checkpoint and one recent checkpoint per account.
+  // Trigger invalidation covers both sides of edits. A correction today
+  // can discard the recent slot without forcing all older days to replay.
+  let before='';
+  if(cachePrefix&&date&&clock&&accountIndex(db.name)){
+    const history=new Date(Date.parse(date)-86400000).toISOString();
+    const recent=new Date(Math.floor(Date.parse(cutoff!)/300000)*300000-300000).toISOString();
+    const saved=db.prepare(`SELECT before,body FROM account_ram.quota_prefix
+      WHERE account=? AND identity=? AND zone=? AND day=? AND before<=? ORDER BY before DESC LIMIT 1`)
+      .get(account,source,timezone,date,recent) as {before:string;body:string}|undefined;
+    if(saved){
+      before=saved.before;
+      const prefix=JSON.parse(saved.body);
+      ({start,end,gaps,unallocated,seconds,observed,identity_changes,lastDeadline,priorDeadline}=prefix);
       Object.assign(gap_reasons,prefix.gap_reasons);
       Object.assign(unallocated_reasons,prefix.unallocated_reasons);
       for(const [hour,value] of prefix.hours)hours.set(hour,value);
-    }else{
-      const old=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end<? ORDER BY end');
-      for(const value of old.pluck().iterate(account,source,before))add(JSON.parse(value as string));
+      const until=segments[0].end;
+      segments.splice(0,1,...prefix.segments);
+      segments.at(-1)!.end=until;
+    }
+    for(const [slot,limit] of [history,recent].entries()){
+      if(limit<=before)continue;
+      const old=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end>=? AND end<? ORDER BY end');
+      for(const value of old.pluck().iterate(account,source,before,limit))add(JSON.parse(value as string));
+      before=limit;
       const body=JSON.stringify({start,end,gaps,unallocated,seconds,observed,identity_changes,
-        gap_reasons,unallocated_reasons,hours:[...hours]});
+        gap_reasons,unallocated_reasons,hours:[...hours],segments,lastDeadline,priorDeadline});
       if(Buffer.byteLength(body)<=1024*1024)
-        db.prepare('INSERT OR REPLACE INTO account_ram.quota_prefix VALUES(?,?,?,?,?)').run(account,source,timezone,before,body);
+        db.prepare('INSERT OR REPLACE INTO account_ram.quota_prefix VALUES(?,?,?,?,?,?,?)').run(account,source,timezone,before,body,date,slot);
     }
   }
   const suffix=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end>=? ORDER BY end');
