@@ -258,3 +258,7 @@
 .ci-phone-summary .ci-model-toggle-spacer { display:none; }
 .ci-phone-summary .ci-token-cost { display:block; }
 .ci-phone-summary .ci-count { display:none; }
+
+.ci-history-records {border-top:1px solid var(--border);padding-top:8px;}
+.ci-history-records summary {cursor:pointer;color:var(--text-secondary);}
+.ci-history-records > span:not(:empty) {display:block;margin-top:8px;}

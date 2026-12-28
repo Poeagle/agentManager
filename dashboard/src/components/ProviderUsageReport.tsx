@@ -238,6 +238,17 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    setPageSize(size:TablePageSize){pagination.setPageSize(size);setExpansion({});setExpandedPage(false);},
  };
  const input=sum(summaryRows,'input_tokens'),cached=sum(summaryRows,'cached_input_tokens'),cacheRate=input!==null&&input>0&&cached!==null&&cached<=input?cached/input*100:null;
+ const progress=data?.progress;
+ const {errors,carried_errors:carried}=progress??{};
+ const added=errors!=null&&carried!=null&&Number.isSafeInteger(errors)&&Number.isSafeInteger(carried)&&
+   carried>=0&&carried<=errors?errors-carried:null;
+ // Carried counts refer to earlier scans. They cannot certify a specific date.
+ const historyOnly=!!(data?.initialized&&data.checked_at&&data.partial&&!data.report_pending&&
+   !data.partial_reason&&!data.quota_range?.identity_changes&&!data.timezone_pending&&!data.unassigned&&
+   (!data.error||data.error.startsWith('已保留旧账')||data.error===progress?.collection_error)&&
+   progress?.history_state==='retained'&&progress.files_total>0&&progress.files_complete===progress.files_total&&
+   progress.roots_available!==0&&added===0&&(!progress.collection_error||
+   (errors&&progress.collection_error==='部分记录不可读取或缺少统计字段')));
  const incompletePricing=!!data?.rows.some(row=>row.models?.length?row.models.some(model=>model.estimated_usd==null||!!model.usd_coverage&&model.usd_coverage.covered<model.usd_coverage.total):row.estimated_usd==null||!!row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total);
  const summaryMetrics=useMemo(()=>{
   const metrics=tokenMetrics(rowTotals(summaryRows),apiMode,currency);
@@ -268,6 +279,15 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const estimate = pricing ? <span title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
    {live&&!pricing.today.coverage.total?(data?.initialized?'今日无请求':'待采集'):live&&pricing.today.amount==null?'缺少估价':formatApiCost(pricing.today.amount,currency??'')}{pricing.today.partial&&pricing.today.amount!=null&&' · 部分统计'}
  </span> : usage.isPending ? '读取中…' : '未提供';
+ const records=<>
+      {!apiMode&&data?.quota_range?.start&&data.quota_range.end&&<span>额度采样 {collectionTime(data.quota_range.start)} ～ {collectionTime(data.quota_range.end)}</span>}
+      {data?.progress?.issues&&<span>{Object.entries(data.progress.issues).filter(([,count])=>count>0)
+       .map(([key,count])=>`${issueLabels[key]??'其他异常'} ${count}`).join(' · ')}</span>}
+      {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
+      {!apiMode&&data?.quota_basis&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 采样时未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
+      {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
+      {!apiMode&&data?.quota_range&&<QuotaDiagnostics range={data.quota_range}/>}
+ </>;
  function tableContent({tabs,actions,refresh=usage.refetch}: {
   tabs?:ReactNode; actions?:ReactNode; refresh?:()=>void;
  } = {}) {
@@ -303,13 +323,15 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      </>}
     </div>
     {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-report-status">
-      <span className={`ci-dot${data?.partial?' pending':''}`}/>
-      <span role="status">{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'统计数据加载中…':data?.initialized===false?'等待首次采集':data?.partial?data.error?.startsWith('已保留旧账')?'已保留历史用量，部分原始回执无法核对':data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
+      <span className={`ci-dot${data?.partial&&!historyOnly?' pending':''}`}/>
+      <span role="status">{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'统计数据加载中…':data?.initialized===false?'等待首次采集':historyOnly?'本次扫描无新增异常':data?.partial?data.error?.startsWith('已保留旧账')?'已保留历史用量，部分原始回执无法核对':data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>{analysis?'筛选范围':'统计范围'}：{usageRangeLabel(reportRange)}</span>}
       <ReportDetails title="采集详情">
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}
       <span>{zoneLabel}</span>
       {data?.error&&!data.progress?.history_error&&<span>{data.error}</span>}
+      {historyOnly?<span>本次扫描完成 · 新增异常 0</span>:<>
+      {added!=null&&added>0&&<span>本次新增异常 {added} · 既有异常 {carried}</span>}
       {data?.progress?.history_state && <span>
         {data.progress.collection_error
           ?data.progress.errors && data.progress.errors===data.progress.carried_errors && data.progress.collection_error==='部分记录不可读取或缺少统计字段'
@@ -317,16 +339,16 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
           :'已采集'} · 历史{({blocked:'校验受阻',retained:'部分可核对，已保留旧账',pending:'待校验',ready_partial:'部分核对',ready:'已核对'} as Record<string,string>)[data.progress.history_state]??'待校验'}
       </span>}
       {data?.progress?.history_error&&<span>{data.progress.history_error}</span>}
+      </>}
       {data?.progress?.roots_available===0&&<span>尚未发现原生历史目录</span>}
       {data?.progress?.elapsed_ms!=null&&<span>扫描 {data.progress.elapsed_ms} ms · 读入 {data.progress.bytes_read.toLocaleString()} 字节 · 传输 {data.progress.transfer_bytes?.toLocaleString()??'未知'} 字节 · 重算日行数 {data.progress.recalculated_daily_rows??'未知'}</span>}
       {!!data?.quota_range?.identity_changes&&<span>检测到登录身份变化，按目录保留历史，项目额度待确认</span>}
-      {data?.progress?.issues&&<span>{Object.entries(data.progress.issues).filter(([,count])=>count>0)
-       .map(([key,count])=>`${issueLabels[key]??'其他异常'} ${count}`).join(' · ')}</span>}
-      {!apiMode&&data?.quota_range?.start&&data.quota_range.end&&<span>额度采样 {collectionTime(data.quota_range.start)} ～ {collectionTime(data.quota_range.end)}</span>}
-      {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
-      {!apiMode&&data?.quota_basis&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 采样时未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
-      {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
-      {!apiMode&&data?.quota_range&&<QuotaDiagnostics range={data.quota_range}/>}
+      {historyOnly&&!apiMode&&data?.quota_range?.end&&<span>最近额度采样 {collectionTime(data.quota_range.end)}</span>}
+      {historyOnly?<details className="ci-history-records">
+       <summary>历史核对与额度记录{carried?' · 既有异常 '+carried:''}</summary>
+       {progress?.history_error&&<span>{progress.history_error}</span>}
+       {records}
+      </details>:records}
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
       </ReportDetails>
     </div>}
