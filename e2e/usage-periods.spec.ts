@@ -661,3 +661,39 @@ test('shows the latest scan first and keeps carried warnings available on demand
   await toggle.click();
  }
 });
+
+test('keeps yesterday expanded on a today-only patch and reloads it for a late correction',async({page})=>{
+ const days=['2026-12-28','2026-12-27'];
+ const versions=['a','b','c'].map(s=>s.repeat(24));
+ const details:string[]=[];
+ const bases:(string|null)[]=[];
+ let tick=0;
+ await page.route('**/api/codex/**',route=>{
+  const url=new URL(route.request().url()),p=url.searchParams;
+  if(!url.pathname.endsWith('/insights'))return route.fulfill({json:{account:{},resets:null}});
+  const facts={tokens:{input_tokens:95,cached_input_tokens:5,output_tokens:5,total_tokens:100},estimated_usd:2};
+  const meta={initialized:true,timezone:'UTC',report_generated_at:days[0]+'T01:0'+tick+':00Z',quota_basis:'interval'};
+  if(p.get('view')==='periods'){
+   bases.push(p.get('since'));
+   const dates=tick?[days[tick-1]]:days;
+   return route.fulfill({json:{usage:{...meta,view:'periods',version:versions[tick],total_rows:dates.length,
+     ...tick?{base_version:versions[tick-1],replace_dates:dates,full_rows:2}:{},
+     rows:dates.map(date=>({...facts,date,project_count:1}))}}});
+  }
+  const date=p.get('from')!;
+  details.push(date);
+  const cwd=date===days[0]?'/today-'+tick:tick===2?'/corrected':'/yesterday';
+  return route.fulfill({json:{usage:{...meta,rows:[{...facts,cwd,date,models:[{...facts,model:'fixture'}]}]}}});
+ });
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await expect(page.getByText('/today-0',{exact:true})).toBeVisible();
+ await page.locator('tr.ci-day').filter({hasText:days[1]}).locator('button').first().click();
+ await expect(page.getByText('/yesterday',{exact:true})).toBeVisible();
+ for(tick=1;tick<=2;tick++){
+  await page.getByRole('button',{name:'刷新缓存'}).click();
+  await expect(page.getByText('/today-1',{exact:true})).toBeVisible();
+  await expect(page.getByText(tick===1?'/yesterday':'/corrected',{exact:true})).toBeVisible();
+ }
+ expect(bases).toEqual([null,...versions.slice(0,2)]);
+ expect(details).toEqual([...days,...days]);
+});
