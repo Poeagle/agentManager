@@ -92,7 +92,7 @@ export function quotaShare(amount:number|null|undefined,total:number,points:numb
 }
 
 type QuotaRow=Metrics & {date:string;hour?:string|null;models?:Metrics[]};
-export type QuotaSegment={start:string;end:string;quota:number|null;partial?:boolean};
+export type QuotaSegment={start:string;end:string;start_ms?:number;quota:number|null;partial?:boolean;rows?:AccountRankingRow[]};
 export type QuotaHour={hour:string;quota:number;legacy?:boolean};
 export function assignPeriodQuota(rows:QuotaRow[],hours:QuotaHour[],period:(date:string,hour?:string|null)=>string){
  const observed=new Map<string,number>(),amounts=new Map<string,number>();

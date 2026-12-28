@@ -140,20 +140,34 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   const sample=(at:string)=>original?.get(account,source,at) as Pick<QuotaSample,'used'|'reset_at'>|undefined;
   let identity_changes=0;
   let start:string|null=null,end:string|null=null,gaps=0,unallocated=0,seconds=0,observed=0;
+  let lastDeadline:number|undefined;
+  let priorDeadline:number|undefined;
   function add(item:Interval){
+    const beforeDeadline=lastDeadline;
+    lastDeadline=item.reset;
     end=item.end;start??=item.start;
     if(item.change===null){
       gaps++;
       // The new weekly deadline identifies the reset even mid-hour. A
       // rollback alone, or a moving deadline at zero, is not evidence.
       const reset=(item.reset-7*86400)*1000;
-      if(clock && item.reason!=='zero_shift' && item.reason!=='identity' &&
+      // An isolated zero can temporarily advertise a new week. If the old
+      // deadline returns, remove that boundary without bridging the gap.
+      if(priorDeadline!=null&&Math.abs(item.reset-priorDeadline)<=1&&item.end<=cutoff!){
+        const transient=segments.pop()!;
+        const previous=segments.at(-1)!;
+        previous.end=transient.end;
+        previous.partial=true;
+        if(transient.quota!=null)previous.quota=(previous.quota??0)+transient.quota;
+        priorDeadline=undefined;
+      }else if(clock && item.reason!=='zero_shift' && item.reason!=='identity' &&
          reset>Date.parse(item.start) && reset<=Date.parse(item.end) && reset<=Date.parse(cutoff!) &&
          usageDay(reset,timezone)===date){
         const time=clock.format(reset);
         if(time!=='00:00'){
           const previous=segments.at(-1)!;
-          segments.push({start:time,end:previous.end,quota:null});
+          priorDeadline=beforeDeadline??sample(item.start)?.reset_at;
+          segments.push({start:time,end:previous.end,start_ms:reset,quota:null});
           previous.end=time;
         }
       }else if(date && item.end<=cutoff! && usageDay(Date.parse(item.end),timezone)===date){
@@ -210,6 +224,7 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   for(const raw of suffix.pluck().iterate(account,source,before))add(JSON.parse(raw as string));
   const samples=end?[]:typeof readSamples==='function'?readSamples():readSamples;
   if(samples.length>1){
+    lastDeadline=samples[0].reset_at;
     for(const item of computeIntervals(samples,timed(account,samples[0].checked_at,samples.at(-1)!.checked_at,timezone),covered,timezone))add(item);
   }
   // A reused directory cannot prove which login owns each request.

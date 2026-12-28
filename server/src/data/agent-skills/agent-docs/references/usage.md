@@ -62,14 +62,14 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"cycle","limit":10},"select":["usage.cycle","usage.rows.name","usage.rows.requests","usage.rows.tokens","usage.rows.estimated_usd","usage.rows.usd_coverage","usage.rows.actual_quota","usage.partial","usage.version","usage.next_offset"]}
 ```
 
-查账号项目、用户、模型交叉用量，管理员对单个订阅账号传 `dimension` 选择首层，`secondary` 可选不同的第二层，值为 `project`、`user`、`model`。未指定层级按项目、用户、模型补齐。只累计同一层的行，逐层读 `children`，子行已计入父行。本轮加 `view=cycle`，单日改传相同的 `from` 和 `to`，省略 view 和 granularity。重置日的单日报表包含重置前后的用量，`observed` 汇总当天可确认的额度增量。采集截止日发生重置时，读 `quota_segments` 的本地起止时间和耗用值，缺失值保留 null。同名项目合并，单日项目行读取 `cwd` 或多目录计数 `directory_count`。按用户统计时，优先采用平台发送人及原会话绑定。平台外按 `/data/<用户>/…` 或 `/home/<用户>/<项目>` 识别用户。`/home/xlli/<项目>` 归 xlli，`/home/xlli/<用户>/<项目>` 归内层用户。特例 `/home/xlli/ymchen` 的用户和项目均为 ymchen。无需注册，同名合并。用户行可选的 `directory_requests` 是已包含在 `requests` 中的目录归属笔数。例如某用户 10 笔中有 3 笔按目录识别，合计仍为 10 笔。用户跨项目合并，`unattributed=true` 的未归属行保留在分母。用户额度按同一时段用户预估金额占账号已计价总额的比例分摊。`usd_breakdown` 中 input 不含 cache，展示输入金额时二者相加，缓存率为 cached_input_tokens 除以 input_tokens。查询其他维度或时段时从首页重新读取。
+查账号项目、用户、模型交叉用量，管理员对单个订阅账号传 `dimension` 选择首层，`secondary` 可选不同的第二层，值为 `project`、`user`、`model`。未指定层级按项目、用户、模型补齐。只累计同一层的行，逐层读 `children`，子行已计入父行。本轮加 `view=cycle`，单日改传相同的 `from` 和 `to`，省略 view 和 granularity。重置日的单日报表包含重置前后的用量，`observed` 汇总当天可确认的额度增量。采集截止日发生重置时，按顺序读取 `quota_segments` 的本地起止时间、耗用和各段独立排名 `rows`，缺失额度保留 null。每个重置时刻 `start_ms` 是后一段包含的首毫秒。用同一个 `version` 和 `next_offset` 续页，分别拼接每一段的行。段内按该段金额占比分摊。全天合计只读顶层 `usage.rows`，其中还包含缺少时间的请求。同名项目合并，单日项目行读取 `cwd` 或多目录计数 `directory_count`。按用户统计时，优先采用平台发送人及原会话绑定。平台外按 `/data/<用户>/…` 或 `/home/<用户>/<项目>` 识别用户。`/home/xlli/<项目>` 归 xlli，`/home/xlli/<用户>/<项目>` 归内层用户。特例 `/home/xlli/ymchen` 的用户和项目均为 ymchen。无需注册，同名合并。用户行可选的 `directory_requests` 是已包含在 `requests` 中的目录归属笔数。例如某用户 10 笔中有 3 笔按目录识别，合计仍为 10 笔。用户跨项目合并，`unattributed=true` 的未归属行保留在分母。用户额度按同一时段用户预估金额占账号已计价总额的比例分摊。`usd_breakdown` 中 input 不含 cache，展示输入金额时二者相加，缓存率为 cached_input_tokens 除以 input_tokens。查询其他维度或时段时从首页重新读取。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"user","view":"cycle"},"select":["usage.cycle","usage.rows","usage.partial","usage.version","usage.next_offset"]}
 ```
 
 ```json
-{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"project","secondary":"user","from":"2026-12-28","to":"2026-12-28"},"select":["usage.checked_at","usage.observed","usage.quota_segments","usage.rows","usage.partial","usage.version","usage.next_offset"]}
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"project","secondary":"user","from":"2026-12-28","to":"2026-12-28"},"select":["usage.checked_at","usage.observed","usage.quota_segments.start","usage.quota_segments.end","usage.quota_segments.quota","usage.quota_segments.rows","usage.rows","usage.partial","usage.version","usage.next_offset"]}
 ```
 
 同一账号或余额分组只看项目和模型占比时，管理员可用 `view=rankings`。每行按 `kind` 区分项目和模型，两组分别求和。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。

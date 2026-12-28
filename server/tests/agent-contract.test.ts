@@ -38,6 +38,7 @@ describe('Agent API contract', () => {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path==='/api/agent-docs/'+path)?.description).toMatch(/notification-only/i);
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.request?.dimension?.type).toBe('project | user | model');
+    expect(quota).toContain('quota_segments[].rows');
     expect(quota).toContain('unattributed');
     expect(quota).toContain('directory_requests');
     expect(quota).toContain('/home/xlli/<project> belongs to xlli');

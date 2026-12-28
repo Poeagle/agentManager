@@ -63,7 +63,7 @@ function currentCycle(account:string) {
 }
 
 type Weekly=ReturnType<typeof currentCycle>;
-type Receipt={sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
+type Receipt={at?:string|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
  &Record<typeof counters[number],number|null>;
 type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null};
 type Fact={project:Label;user:string|null;model:string|null;metrics:AccountRankingRow};
@@ -75,7 +75,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
   const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
   const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
   return dailyStatement(db,`${accountSenders(db)}
-    SELECT u.username sender,
+    SELECT l.at,u.username sender,
       CASE WHEN s.actor IS NULL AND NOT EXISTS (
         SELECT 1 FROM platform_sessions p WHERE p.native_id=l.metadata->>'$._session'
       ) AND NOT EXISTS (
@@ -85,8 +85,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
     LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
     WHERE l.account=@account AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
       AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
-    .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<{
-      sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}&Record<typeof counters[number],number|null>>;
+    .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<Receipt>;
 }
 
 function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>){
@@ -114,7 +113,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
   }
   const facts=new Map<string,Fact>();
   const paths=new Map<string,Label>();
-  for(const {sender,allow_directory,cwd,model,tier,...tokens} of receipts){
+  for(const {sender,allow_directory,cwd,model,tier,at:_,...tokens} of receipts){
     let project=paths.get(cwd);
     if(!project){
       const label=directory(cwd);
@@ -231,6 +230,41 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
   return orders;
 }
 
+// Split before aggregation so a project appearing on both sides has two
+// independent trees. The full day still uses its own account denominator.
+function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>,
+  times?:number[]){
+  const segments=day.quota_segments;
+  if(!segments?.length||segments.slice(1).some(s=>s.start_ms==null)){
+    const facts=summarize(receipts,directory);
+    return {facts,orders:permutations(account,day,null,facts)};
+  }
+  const buckets=segments.map(()=>[] as Receipt[]),undated:Receipt[]=[];
+  let i=0;
+  for(const receipt of receipts){
+    const time=times?times[i++]:Date.parse(receipt.at??'');
+    if(!Number.isFinite(time)){undated.push(receipt);continue;}
+    let index=segments.length-1;
+    while(index>0&&time<segments[index].start_ms!)index--;
+    buckets[index].push(receipt);
+  }
+  const parts=buckets.map(bucket=>summarize(bucket,directory));
+  const facts=parts.flat();
+  if(undated.length)facts.push(...summarize(undated,directory));
+  const orders=permutations(account,day,null,facts);
+  const bySegment=segments.map((segment,index)=>permutations(account,{
+    ...day,observed:segment.quota,accountUsd:undefined,quota_segments:undefined,
+    partial:day.partial||!!segment.partial||!!undated.length,
+  },null,parts[index]));
+  for(const [key,order] of Object.entries(orders)){
+    const views=bySegment.map(group=>group[key]);
+    if(undated.length)order.partial=true;
+    order.quota_segments=segments.map((segment,index)=>({...segment,rows:views[index].rows}));
+    if(order.version)order.version=createHash('sha256').update(JSON.stringify([order.version,...views.map(v=>v.version)])).digest('hex').slice(0,24);
+  }
+  return {facts,orders,parts};
+}
+
 // Resolve identities once per batch, independently of display order. Platform
 // sessions without proof of the sender must never fall back to path ownership.
 function attribution(account:string,start:number,end:number,receiptStart:number,scope?:{date:string;rows:unknown[][]}){
@@ -332,7 +366,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       continue;
     }
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
-    let facts:Fact[],part:Fact[]=[];
+    let orders:Orders,part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
       const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
       let sender=recent?attribution(account,midnight-7*86400000,last,first-1,scope):history;
@@ -342,17 +376,22 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         history=sender=attribution(account,low,high,low);
       }
       const {receipts,times}=minuteReceipts(rows,sender,Date.parse(day.checked_at));
-      facts=summarize(receipts,directory);
+      const daily=dailyOrders(account,day,receipts,directory,times);
+      orders=daily.orders;
       if(inCycle){
-        const included=receipts.filter((_,i)=>times[i]>=start&&times[i]<=end);
-        part=included.length===receipts.length?facts:summarize(included,directory);
+        if(daily.parts&&day.quota_segments?.at(-1)?.start_ms===start&&end===Date.parse(day.checked_at))
+          part=daily.parts.at(-1)!;
+        else{
+          const included=receipts.filter((_,i)=>times[i]>=start&&times[i]<=end);
+          part=included.length===receipts.length?daily.facts:summarize(included,directory);
+        }
         cycleFacts.push(...part);
       }
     }else{
-      facts=summarize(ledgerReceipts(account,day,null),directory);
+      orders=dailyOrders(account,day,ledgerReceipts(account,day,null),directory).orders;
       if(inCycle)useLedger=true;
     }
-    dates[date]={day,signature,orders:permutations(account,day,null,facts),cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
+    dates[date]={day,signature,orders,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
   }
   const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
   return {dates,cycle:permutations(account,undefined,weekly,facts)};
@@ -365,7 +404,10 @@ export function rankingPage(index:RankingIndex|undefined,query:CycleQuery,failed
   const view=orders?.[key];
   if(!view||view.cycle&&Date.parse(view.cycle.reset_at)<=Date.now())
     return {...rank(query,null,[]),report_pending:!index&&!failed};
-  const refreshed=day?{checked_at:day.checked_at,report_generated_at:day.report_generated_at,quota_segments:day.quota_segments}:{};
+  // Each segment contains a subset of the day's keys, so the day cursor
+  // always covers every segment even when the ranking order differs.
+  const refreshed=day?{checked_at:day.checked_at,report_generated_at:day.report_generated_at,
+    quota_segments:view.quota_segments?.map(segment=>({...segment,rows:segment.rows?.slice(offset,offset+limit)}))}:{};
   return {...view,...refreshed,secondary,partial:view.partial||failed,rows:view.rows.slice(offset,offset+limit),
     next_offset:offset+limit<view.total_rows?offset+limit:null};
 }

@@ -55,6 +55,7 @@ export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal
    }
    let {partial,error}=result.usage;
    const rows=result.usage.rows.slice();
+   const quota_segments=result.usage.quota_segments?.map(s=>({...s,rows:s.rows?.slice()}));
    while(offset!=null){
     if(!version||offset!==rows.length||offset<=0||offset>=250000)throw Error('用量报表分页异常，请重试');
     const start:number=offset;
@@ -73,12 +74,18 @@ export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal
       partial ||= usage.partial;
       error ??= usage.error;
       rows.push(...usage.rows);
+      quota_segments?.forEach((segment,i)=>{
+       if(!segment.rows)return;
+       const next=usage.quota_segments?.[i];
+       if(!next?.rows||next.start!==segment.start||next.end!==segment.end)throw Error('用量报表已更新，请重试');
+       segment.rows.push(...next.rows);
+      });
       offset=usage.next_offset;
      }
     }finally{batch.abort();}
    }
    if(rows.length!==total_rows)throw Error('用量报表不完整，请重试');
-   return {...result,usage:{...result.usage,partial,error,rows,next_offset:null}};
+   return {...result,usage:{...result.usage,partial,error,rows,quota_segments,next_offset:null}};
   }catch(error){
    if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
   }

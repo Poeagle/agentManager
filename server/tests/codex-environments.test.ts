@@ -218,6 +218,41 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
+ it('publishes reset trees and the day total together only to authorized account readers',async()=>{
+  const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
+  initAccountUsage();
+  (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  const db=getDb(),day='2026-12-28',timezone=usageTimezone(),source=usageIdentity(getCodexEnvironment('native'));
+  const at=(s:number)=>new Date(Date.parse(day+'T08:11:00')+s*1000).toISOString(),checkpoint=at(120);
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(source);
+  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,timezone);
+  const tokens={input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120};
+  db.prepare("INSERT INTO codex_usage_scan_boundary VALUES('native',?)").run(checkpoint);
+  const reset=Date.parse(at(50))/1000;
+  for(const [s,used] of [[-60,45],[0,64],[60,0],[120,1]]){
+    db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
+      .run(source,at(s),s<=0?reset:reset+604800,used);
+  }
+  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[49,50].map(s=>
+    [day,at(0),'/data/test/work','gpt-6-astra',null,tokens,1,null,null,at(-660),at(s),String(s)])});
+  const url='/api/codex/environments/native/insights?dimension=project&from='+day+'&to='+day;
+  try{
+   await usageReports.refreshUsageReports();
+   const response=await app.inject({url,headers:{cookie:cookies.admin}});
+   expect(response.statusCode).toBe(200);
+   expect(response.json().usage).toMatchObject({rows:[{requests:2}],quota_segments:[
+     {quota:19,rows:[{requests:1,actual_quota:19}]},{start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1}]}
+   ]});
+   expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(404);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
  it('ranks only receipts in the current subscription cycle, including a partial first hour',async()=>{
   (await import('../src/services/agents/codex/account-usage.js')).initAccountUsage();
   (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
