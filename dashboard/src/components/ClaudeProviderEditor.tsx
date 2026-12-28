@@ -35,7 +35,11 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
  const rateOnly=rateChanged&&!probed.length&&JSON.stringify({...draft,providerRateMultiplier:original.providerRateMultiplier})===JSON.stringify(original);
  const dirty=JSON.stringify(draft)!==JSON.stringify(original)||!!confirmDelete||!!probed.length;
  const change=(patch:Partial<Draft>)=>{setSaved(false);setError('');onDirtyChange?.(true);setDraft(previous=>({...previous,...patch}));};
- const updateState=(result:{state:AgentManagementState})=>{client.setQueryData(['agent-management','claude'],result);void client.invalidateQueries({queryKey:['agent-management-list']});void client.invalidateQueries({queryKey:['session-environments']});};
+ const updateState=(result:{state:AgentManagementState})=>{
+  client.setQueryData(['agent-management','claude'],result);
+  for(const key of ['agent-management-list','session-environments','claude-environments'])
+   void client.invalidateQueries({queryKey:[key]});
+ };
  const detect=useMutation({mutationFn:()=>api.agentManagement.detectModels('claude',{endpoint:draft.baseUrl.trim(),apiKey:draft.apiKey.trim()||undefined,providerId:provider?.id}),onSuccess:result=>{
   const models=[...new Set(result.models.map(item=>item.model))];
   setDetected(models);
@@ -56,7 +60,6 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
  };
  const refreshSessionControls=()=>{
   void client.invalidateQueries({queryKey:['conversation-controls']});
-  void client.invalidateQueries({queryKey:['session-environments']});
  };
  const save=useMutation<{state:AgentManagementState},Error,void>({mutationFn:async()=>{
   if(provider&&rateOnly) return api.agentManagement.updateProvider('claude',provider.id,{fields:{providerRateMultiplier:draft.providerRateMultiplier.trim()}});

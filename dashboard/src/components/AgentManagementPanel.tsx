@@ -581,7 +581,8 @@ function liveProviderQuery(agentId: string, provider: AgentProviderState) {
   };
 }
 
-function refreshProviderCatalog(client: ReturnType<typeof useQueryClient>) {
+function refreshProviderCatalog(client: ReturnType<typeof useQueryClient>, agentId: string) {
+  void client.invalidateQueries({queryKey:[agentId + '-environments']});
   void client.invalidateQueries({queryKey:['agent-management-list']});
   void client.invalidateQueries({queryKey:['projects']});
 }
@@ -603,7 +604,7 @@ function ProviderRateButton({agent,provider,field}:{
       client.setQueryData(['agent-management',agent.id],{state});
       const updated=state.providers.find(item=>item.id===provider.id);
       if(updated)client.setQueryData(['agent-provider',agent.id,provider.id],updated);
-      refreshProviderCatalog(client);
+      refreshProviderCatalog(client, agent.id);
       refreshRateQueries(client);
       setDraft(null);
     },
@@ -674,8 +675,7 @@ function ProviderEditor({
         setProvider(updated);
         setDisplayName(updated.name);
       }
-      refreshProviderCatalog(queryClient);
-      void queryClient.invalidateQueries({queryKey:["codex-environments"]});
+      refreshProviderCatalog(queryClient, agentId);
       void queryClient.invalidateQueries({queryKey:["codex-environment-management"]});
       void queryClient.invalidateQueries({queryKey:["session-environments"]});
       setRenameOpen(false);setRenameError('');
@@ -827,7 +827,7 @@ function ProviderEditor({
       else void queryClient.invalidateQueries({queryKey:["agent-management", agentId]});
       await queryClient.invalidateQueries({queryKey:['agent-model-configs',agentId]});
       if (rateChanged) refreshRateQueries(queryClient);
-      refreshProviderCatalog(queryClient);
+      refreshProviderCatalog(queryClient, agentId);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -882,7 +882,7 @@ function ProviderEditor({
         ["agent-provider", agentId, provider.id],
         result.provider,
       );
-      refreshProviderCatalog(queryClient);
+      refreshProviderCatalog(queryClient, agentId);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -910,7 +910,7 @@ function ProviderEditor({
       queryClient.setQueryData(["agent-management", agentId], {
         state: result.state,
       });
-      refreshProviderCatalog(queryClient);
+      refreshProviderCatalog(queryClient, agentId);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
@@ -1340,7 +1340,7 @@ function ApiProviderForm({
       queryClient.setQueryData(["agent-management", agentId], {
         state: result.state,
       });
-      refreshProviderCatalog(queryClient);
+      refreshProviderCatalog(queryClient, agentId);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });

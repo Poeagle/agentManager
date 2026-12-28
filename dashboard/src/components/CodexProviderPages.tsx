@@ -1,4 +1,4 @@
-import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
+import {useQueries, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
@@ -6,6 +6,7 @@ import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
 import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance, preferredWallet} from './CodexEngineBalance';
+import {useCodexProviderList} from './provider-lists';
 import {ProviderDialog} from './ProviderDialog';
 
 export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
@@ -103,16 +104,7 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
 }
 
 export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
-  const query = useQuery({
-    queryKey: ['codex-environments'],
-    queryFn: api.codexEnvironments.list,
-    staleTime: 30_000,
-    refetchInterval: entry => entry.state.data?.environments.some(provider => provider.enabled && !provider.auth_mode)
-      ? 10_000 : 300_000,
-    retry: false,
-    enabled: !engineIds || engineIds.size > 0,
-  });
-  const enabled = query.data?.environments.filter(provider => provider.enabled) ?? [];
+  const {query, enabled} = useCodexProviderList(!engineIds || engineIds.size > 0, true);
   const providers = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
   const accounts = providers.filter(provider => provider.auth_mode === 'account');
   const grokProviders = providers.filter(provider => provider.auth_mode === 'grok');

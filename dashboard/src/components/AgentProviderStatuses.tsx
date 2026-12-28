@@ -5,6 +5,7 @@ import {AgentQuotaIndicator} from './AgentQuotaIndicator';
 import {AgentIcon} from './AgentIcon';
 import {ClaudeProviderDialog} from './ClaudeProviderDialog';
 import {CodexProviderDialog} from './CodexProviderPages';
+import {useClaudeProviderList, useCodexProviderList} from './provider-lists';
 import {Dialog} from './Dialog';
 
 function AgentStatusEntry({agent, children, phone}: {
@@ -29,11 +30,20 @@ export function AgentProviderStatuses({agents, phone, isAdmin = false, canReadSe
   canReadSettings?: boolean;
   canReadAgents?: boolean;
 }) {
-  return <>{(agents ?? builtinAgentDescriptors()).map(agent => {
-    if (agent.id === 'claude' && (canReadSettings || canReadAgents)) return <AgentStatusEntry phone={phone} key={agent.id} agent={agent}>
-      {onClose => <ClaudeProviderDialog {...{agent,isAdmin,canReadSettings,canReadAgents,onClose}} />}
-    </AgentStatusEntry>;
-    if (!agent.capabilities.quota) return null;
+  const catalog = agents ?? builtinAgentDescriptors();
+  const hasClaude = catalog.some(agent => agent.id === 'claude');
+  const codex = useCodexProviderList(canReadAgents && catalog.some(agent => agent.id === 'codex' && agent.capabilities.quota));
+  // Defer management details unless settings are the only source of visible providers.
+  const claude = useClaudeProviderList(hasClaude && canReadAgents, hasClaude && !canReadAgents && canReadSettings);
+  return <>{catalog.map(agent => {
+    if (agent.id === 'claude') {
+      if (!claude.rows.length) return null;
+      return <AgentStatusEntry phone={phone} key={agent.id} agent={agent}>
+        {onClose => <ClaudeProviderDialog {...{agent,isAdmin,canReadSettings,canReadAgents,onClose}} />}
+      </AgentStatusEntry>;
+    }
+    if (!canReadAgents || !agent.capabilities.quota) return null;
+    if (agent.id === 'codex' ? !codex.enabled.length : !agent.launch_providers?.length) return null;
     return <AgentStatusEntry phone={phone} key={agent.id} agent={agent}>
       {onClose => agent.id === 'codex'
         ? <CodexProviderDialog agent={agent} isAdmin={isAdmin} onClose={onClose} />

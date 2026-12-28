@@ -2,10 +2,11 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
 import {useEffect,type ReactNode} from 'react';
-import {api, fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api';
+import {fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api';
 import {hasPermission} from '../lib/permissions';
 import type {AgentDescriptor} from '../lib/agents';
 import {balanceError, formatWalletBalance, ProviderUrl, WalletOverview} from './CodexEngineBalance';
+import {useClaudeEnvironments, useClaudeProviderList} from './provider-lists';
 import {ProviderDialog} from './ProviderDialog';
 import {useProviderUsage} from './ProviderUsageReport';
 
@@ -20,10 +21,6 @@ function walletOptions(id: string, refresh = false) {
     staleTime: refresh ? 0 : 60_000,
     refetchInterval: 300_000,
   });
-}
-
-function useClaudeEnvironments(enabled: boolean) {
-  return useQuery({queryKey:['claude-environments'], queryFn:api.claudeEnvironments.list, enabled, retry:false});
 }
 
 function walletAmount(wallet?: UseQueryResult<Wallet>) {
@@ -75,18 +72,8 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
   agent:AgentDescriptor; isAdmin:boolean; canReadAgents:boolean; canReadSettings:boolean; onClose:()=>void;
 }) {
   const client = useQueryClient();
-  const management = useQuery({
-    queryKey:['agent-management','claude'], queryFn:()=>api.agentManagement.get('claude'),
-    enabled:canReadSettings, retry:false,
-  });
-  const environments = useClaudeEnvironments(canReadAgents);
-  const state = canReadSettings && !management.isError ? management.data?.state : undefined;
+  const {rows, state, management, environments} = useClaudeProviderList(canReadAgents, canReadSettings);
   const auth = state?.authentication;
-  const providers = state?.providers?.filter(item=>item.enabled) ?? [];
-  const rows = canReadAgents ? (environments.isError ? [] : environments.data?.environments ?? [])
-    .filter(item=>item.enabled && item.can_control)
-    .map(item=>({id:item.id,name:item.name,provider:providers.find(p=>p.id===item.provider)}))
-    : providers.map(provider=>({id:provider.id,name:provider.name,provider}));
   const reports = isAdmin && canReadAgents;
   useEffect(()=>{
     if(!reports||environments.isError){

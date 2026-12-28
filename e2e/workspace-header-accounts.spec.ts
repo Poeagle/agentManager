@@ -120,8 +120,14 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   const codex = providers.getByRole('button', { name: 'Codex', exact: true });
   const claude = providers.getByRole('button', { name: 'Claude', exact: true });
   await page.goto('/');
+  try {
+    await expect(claude).toBeVisible();
+    await expect.poll(() => listRequests).toBe(1);
+    await expect(codex).toHaveCount(0);
+  } finally {
+    releaseAccounts();
+  }
   await expect(codex).toHaveCount(1);
-  await expect(claude).toBeVisible();
   await expect(header).toHaveCSS('border-bottom-width','0px',{timeout:1500});
   await expect(header).toHaveCSS('background-image',/linear-gradient/);
   const resize = page.locator('.workspace-navigation-resize');
@@ -205,19 +211,14 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   }
   await page.keyboard.press('Escape');
   await expect(claude).toBeFocused();
-  expect(listRequests).toBe(0);
+  expect(balanceRequests).toHaveLength(0);
 
   const initialAccountRight = await account.evaluate(button => button.getBoundingClientRect().right);
   const initialRailWidth = (await providers.boundingBox())!.width;
   await codex.click();
   const dialog = page.getByRole('dialog', { name: 'Codex' });
-  try {
-    await expect(dialog).toContainText('正在读取 Provider');
-    await expect.poll(() => listRequests).toBe(1);
-  } finally {
-    releaseAccounts();
-  }
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
+  expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
   await expect(wallet.getByRole('row')).toHaveCount(2);
@@ -304,6 +305,15 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(codex).toBeFocused();
+
+  await page.route('**/api/claude/environments', route => route.fulfill({json:{environments:[
+    {id:'shared', name:'Shared', enabled:true, can_control:false},
+  ]}}));
+  await claude.click();
+  await page.getByRole('button', {name:'刷新 Claude 状态'}).click();
+  await expect(claudeDialog).toHaveCount(0);
+  await expect(claude).toHaveCount(0);
+  await expect(codex).toBeVisible();
 });
 
 test('redeems one Codex reset and refreshes quota in the Provider page', async ({ page }) => {

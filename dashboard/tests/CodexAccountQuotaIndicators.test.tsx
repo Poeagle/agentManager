@@ -1,6 +1,6 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {AgentProviderStatuses} from '../src/components/AgentProviderStatuses';
 import {ActiveSessionAccountStatus} from '../src/components/SessionAccountStatus';
 import {api, fetchJSON, type CodexEnvironment, type Session} from '../src/lib/api';
@@ -18,6 +18,10 @@ vi.mock('../src/lib/api', async original => {
 });
 
 const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+beforeEach(() => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[]});
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[]});
+});
 afterEach(() => {client.clear(); vi.clearAllMocks();});
 
 function provider(id: string, fields: Partial<CodexEnvironment> = {}): CodexEnvironment {
@@ -29,21 +33,52 @@ function quota(remainingPercent: number) {
     resetsAt: null, planType: null, checkedAt: '2026-11-09T00:00:00Z'}};
 }
 
-const mount = (isAdmin = true, canReadSettings = false) => render(
+const mount = (isAdmin = true, settingsOnly = false) => render(
   <QueryClientProvider client={client}>
-    <AgentProviderStatuses isAdmin={isAdmin} canReadSettings={canReadSettings} />
+    <AgentProviderStatuses isAdmin={isAdmin} canReadAgents={!settingsOnly} canReadSettings={settingsOnly} />
   </QueryClientProvider>,
 );
-const openCodex = () => fireEvent.click(screen.getByRole('button', {name: 'Codex', exact: true}));
+const openCodex = async () => fireEvent.click(await screen.findByRole('button', {name: 'Codex', exact: true}));
+
+it.each([false, true])('hides empty or inaccessible Provider entries and follows list changes (phone=%s)', async phone => {
+  const unavailable = [provider('disabled', {enabled:false, can_control:true}), provider('private', {can_control:false})];
+  const claude = (environments: CodexEnvironment[]) => ({current:'anthropic', environments});
+  const codex = {environments:[provider('disabled', {enabled:false})]};
+  vi.mocked(api.agentManagement.get).mockResolvedValueOnce({state:{providers:[]}} as Awaited<ReturnType<typeof api.agentManagement.get>>);
+  client.setQueryData(['codex-environments'], codex);
+  client.setQueryData(['claude-environments'], claude(unavailable));
+  render(<QueryClientProvider client={client}>
+    <AgentProviderStatuses phone={phone} canReadAgents canReadSettings />
+  </QueryClientProvider>);
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(api.agentManagement.get).not.toHaveBeenCalled();
+  act(() => {
+    client.setQueryData(['claude-environments'], claude([provider('team', {can_control:true})]));
+    client.setQueryData(['codex-environments'], {environments:[provider('account')]});
+  });
+  const entry = await screen.findByRole('button', {name:phone ? 'Claude 用量' : 'Claude'});
+  expect(await screen.findByRole('button', {name:phone ? 'Codex 用量' : 'Codex'})).toBeVisible();
+  expect(fetchJSON).not.toHaveBeenCalled();
+  expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
+  fireEvent.click(entry);
+  expect(await screen.findByRole('tab', {name:'team'})).toBeVisible();
+  act(() => {
+    client.setQueryData(['claude-environments'], claude([]));
+    client.setQueryData(['codex-environments'], {environments:[]});
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+});
 
 it('shows each Provider quota in its tab and refreshes only the selected Provider', async () => {
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('a'), provider('b')]});
   vi.mocked(api.codexEnvironments.quota).mockImplementation(async id => quota(id === 'a' ? 80 : 40));
   mount();
 
-  const entry = screen.getByRole('button', {name: 'Codex', exact: true});
+  const entry = await screen.findByRole('button', {name: 'Codex', exact: true});
   expect(screen.getAllByRole('button')).toEqual([entry]);
-  expect(api.codexEnvironments.list).not.toHaveBeenCalled();
+  expect(api.codexEnvironments.list).toHaveBeenCalledTimes(1);
+  expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
   entry.focus();
   fireEvent.click(entry);
 
@@ -73,7 +108,7 @@ it('keeps member quotas visible and restricts account tools and API balance', as
   ]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
   mount(false);
-  openCodex();
+  await openCodex();
 
   expect(await screen.findByRole('tab', {name: '成员账号 (75%)'})).toBeVisible();
   expect(screen.queryByRole('button', {name: /刷新缓存|重建用量/})).not.toBeInTheDocument();
@@ -89,7 +124,7 @@ it('keeps enabled native, configured and pending Providers and omits disabled on
   ]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota: null, reason: 'not_applicable'});
   mount(false);
-  openCodex();
+  await openCodex();
 
   expect(await screen.findByText('当前认证方式不提供订阅额度')).toBeVisible();
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['本机账号', '其他账号', '待认证']);
@@ -97,13 +132,16 @@ it('keeps enabled native, configured and pending Providers and omits disabled on
   expect(screen.getByRole('tabpanel', {name: '待认证'})).toHaveTextContent('等待确认认证方式');
 });
 
-it('offers a retry when the Provider list fails and shows the empty state after recovery', async () => {
-  vi.mocked(api.codexEnvironments.list).mockRejectedValueOnce(new Error('unavailable'))
+it('offers a retry on refresh failure and removes the entry when the last Provider is disabled', async () => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[provider('pending', {auth_mode:null})]})
+    .mockRejectedValueOnce(new Error('unavailable'))
     .mockResolvedValueOnce({environments: [provider('disabled', {enabled: false})]});
   mount();
-  openCodex();
+  await openCodex();
+  await act(() => client.invalidateQueries({queryKey:['codex-environments']}));
   fireEvent.click(await screen.findByRole('button', {name: '重试'}));
-  expect(await screen.findByText('暂无可用 Provider。')).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByRole('button', {name:'Codex'})).toBeNull();
   expect(api.agentQuota.read).not.toHaveBeenCalled();
 });
 
@@ -111,7 +149,7 @@ it('keeps the native account visible after a quota error and allows retry', asyn
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('本机账号', {kind: 'native'})]});
   vi.mocked(api.codexEnvironments.quota).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(quota(70));
   mount();
-  openCodex();
+  await openCodex();
   const entry = await screen.findByRole('tab', {name: '本机账号'});
   await waitFor(() => expect(entry).toHaveAttribute('title', expect.stringContaining('周额度暂不可用')));
   const refresh = await screen.findByRole('button', {name: '刷新缓存'});
@@ -128,13 +166,23 @@ it('keeps the selected Provider after a rename and falls back when it is disable
     .mockResolvedValueOnce({environments: [first, provider('b', {name: '新名称', enabled: false})]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
   mount(false);
-  openCodex();
+  await openCodex();
   fireEvent.click(await screen.findByRole('tab', {name: /^旧名称/}));
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
   expect(await screen.findByRole('tabpanel', {name: /^新名称/})).toBeVisible();
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
   expect(await screen.findByRole('tabpanel', {name: /^first/})).toBeVisible();
   expect(screen.queryByRole('tab', {name: /^新名称/})).not.toBeInTheDocument();
+});
+
+it('hides the unconfigured native Claude placeholder with settings-only access', async () => {
+  vi.mocked(api.agentManagement.get).mockResolvedValueOnce({state:{providers:[
+    {id:'anthropic', enabled:true, status:'warning'}, {id:'other', enabled:false, status:'ready'},
+  ]}} as Awaited<ReturnType<typeof api.agentManagement.get>>);
+  mount(false, true);
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
 });
 
 it('shows the Claude OAuth status in a Claude entry for users with settings access', async () => {
@@ -159,7 +207,7 @@ it('opens the shared Provider dialog for Claude and loads only the selected usag
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[
     provider('anthropic',{kind:'native',can_control:true}),provider('claude-provider:team',{kind:'provider',can_control:true})]});
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents/></QueryClientProvider>);
-  fireEvent.click(screen.getByRole('button',{name:'Claude'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Claude'}));
   const dialog=within(screen.getByRole('dialog',{name:'Claude'}));
   const first=await dialog.findByRole('tab',{name:'anthropic'});
   expect(first).toHaveAttribute('aria-selected','true');
@@ -185,9 +233,13 @@ it('shows only authorized Claude environments without reading native account set
   expect(fetchJSON).not.toHaveBeenCalled();
 });
 
-it('leaves the Claude native login status private when settings access is unavailable', () => {
-  mount(false);
-  expect(screen.queryByRole('button', {name: 'Claude', exact: true})).not.toBeInTheDocument();
+it('ignores cached lists and skips requests without agent or settings access', () => {
+  client.setQueryData(['codex-environments'], {environments:[provider('cached')]});
+  client.setQueryData(['claude-environments'], {environments:[provider('cached', {can_control:true})]});
+  render(<QueryClientProvider client={client}><AgentProviderStatuses /></QueryClientProvider>);
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(api.codexEnvironments.list).not.toHaveBeenCalled();
+  expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
 });
 
@@ -238,7 +290,7 @@ it('refreshes the session wallet from the Claude dialog and hides it on permissi
   const header = render(claudeHeader('team'));
   expect(await screen.findByText('(余额 15.00)')).toBeVisible();
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole('button',{name:'Claude'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Claude'}));
   const refresh = await screen.findByRole('button',{name:'刷新 Claude 状态'});
   await waitFor(() => expect(refresh).toBeEnabled());
   vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:12});
@@ -261,7 +313,7 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   }});
   client.setQueryData(['auth-status'], {user:{role:'admin'}});
   mount();
-  openCodex();
+  await openCodex();
   expect(await screen.findByRole('tab', {name:'Grok 2 (63%)'})).toBeVisible();
   expect(await screen.findByRole('columnheader', {name:'每周剩余'})).toBeVisible();
   expect(screen.getAllByText('63%').length).toBeGreaterThan(0);
