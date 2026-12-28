@@ -1056,6 +1056,19 @@ it('splits daily and weekly quota by USD when users have identical request and t
  expect(project.estimated_usd).toBeCloseTo(weekly.rows[0].estimated_usd!+weekly.rows[1].estimated_usd!,10);
 });
 
+it('discards temporary reset readings when the previous weekly deadline returns',async()=>{
+ const {quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
+ initAccountUsage();
+ const at=(minute:number)=>new Date(Date.parse('2026-12-28T08:00:01Z')+minute*60000).toISOString();
+ const samples=[63,64,0,64,0,64,64,0,0,1].map((used,i)=>({
+   checked_at:at(i+5),email:'fixture@example.invalid',used,
+   reset_at:i>=7?Date.parse(at(12))/1000+604800-11:used===0?Date.parse(at(i+5))/1000+604800:Date.parse(at(0))/1000+500000
+ }));
+ const read=(n:number)=>quotaSummary('native','UTC','fixture',samples.slice(0,n),at(14),[],at(14)).segments;
+ expect(read(7)).toBeUndefined();
+ expect(read(10)).toMatchObject([{start:'00:00',end:'08:11',quota:1},{start:'08:11',end:'08:14',quota:1}]);
+});
+
 it('counts both sides of a same-day reset for today but only post-reset receipts for the cycle',async()=>{
  const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
@@ -1090,7 +1103,12 @@ it('counts both sides of a same-day reset for today but only post-reset receipts
  try{
    const query={account:'native',dimension:'user' as const};
    expect(accountCycle(query)).toMatchObject({cycle:{start_at:at('07')},rows:[{requests:2,actual_quota:2}]});
-   expect(accountCycle({...query,day:{date,observed,timezone:'UTC',checked_at:at('12'),partial:false}}))
+   const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
+   const day={date,observed,timezone:'UTC',checked_at:at('12'),partial:false,quota_segments:split};
+   const index=buildRankingIndex('native',[day]);
+   expect(rankingPage(index,{...query,day},false)).toMatchObject({rows:[{requests:3,actual_quota:5}],
+     quota_segments:[{rows:[{requests:1,actual_quota:3}]},{rows:[{requests:2,actual_quota:2}]}]});
+   expect(accountCycle({...query,day}))
      .toMatchObject({rows:[{requests:3,actual_quota:5}]});
  }finally{clock.mockRestore();}
 });

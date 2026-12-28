@@ -508,6 +508,43 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   vi.mocked(fetchJSON).mockReset();
 });
 
+it('shows both reset periods in one table with independent trees and a single day total',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(52));
+  const row=(name:string,requests:number,actual_quota:number|null)=>({name,requests,actual_quota,estimated_usd:requests,
+    usd_coverage:{covered:requests,total:requests},tokens:{total_tokens:100*requests}});
+  vi.mocked(fetchJSON).mockImplementation(async path=>{
+    if(path.endsWith('/reset-credits'))return {};
+    if(path.includes('view=cycle'))return {usage:{dimension:'project',cycle:null,rows:[]}};
+    const dimension=path.includes('dimension=user')?'user':'project';
+    const name=dimension==='user'?'甲':'共享项目';
+    return {usage:{dimension,rows:[row(name,11,19)],observed:19,quota_segments:[
+      {start:'00:00',end:'08:11',quota:19,rows:[{...row(name,9,19),children:[row('前段明细',9,19)]}]},
+      {start:'08:11',end:'08:23',quota:0,rows:[{...row(name,2,0),children:[row('后段明细',2,0)]}]}
+    ]}};
+  });
+  render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  fireEvent.click(await screen.findByRole('button',{name:'今日'}));
+  const table=await screen.findByRole('table');
+  expect(table).toHaveTextContent('重置前 00:00–08:11');
+  expect(table).toHaveTextContent('重置后 08:11–08:23');
+  expect(screen.getByRole('dialog')).toHaveTextContent('11 次请求');
+  const rows=within(table).getAllByRole('rowheader',{name:'共享项目'});
+  expect(rows).toHaveLength(2);
+  expect(rows[0].closest('tr')).toHaveTextContent('19.00%');
+  expect(rows[1].closest('tr')).toHaveTextContent('0.00%');
+  fireEvent.click(within(table).getAllByRole('button',{name:'展开 共享项目'})[1]);
+  expect(within(table).getByText('后段明细')).toBeVisible();
+  expect(within(table).queryByText('前段明细')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'用户'}));
+  expect(await screen.findAllByRole('rowheader',{name:'甲'})).toHaveLength(2);
+  expect(screen.getAllByRole('table')).toHaveLength(1);
+  vi.mocked(fetchJSON).mockReset();
+});
+
 it('does not present an unavailable cycle as zero and retries without switching to today',async()=>{
   client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});

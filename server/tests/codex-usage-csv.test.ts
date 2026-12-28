@@ -188,12 +188,20 @@ it('seals complete minutes, overlays the open minute once and restores daily tre
   publish();publish();
   expect(disk().current).toHaveLength(3);
   db.prepare("DELETE FROM codex_usage_dedup_events WHERE account='native'").run();
-  const day={date,checked_at:at(125),timezone,observed:6,partial:false};
+  const day={date,checked_at:at(125),timezone,observed:6,partial:false,quota_segments:[
+    {start:'00:00',end:'10:01',quota:6},{start:'10:01',end:'10:02',start_ms:Date.parse(at(60)),quota:0}
+  ]};
   const index=buildRankingIndex(account,[day]);
   expect(rankingPage(index,{account,day,dimension:'project'},false).rows).toMatchObject([
     {name:'app',requests:3,actual_quota:6,children:[{name:'alice',requests:2},{name:'bob',requests:1}]}
   ]);
   expect(rankingPage(index,{account,day,dimension:'model',secondary:'user'},false).rows[0].tokens.total_tokens).toBe(360);
+  const page=(offset:number)=>rankingPage(index,{account,day,dimension:'user',limit:1,offset},false);
+  expect(page(0)).toMatchObject({next_offset:1,rows:[{name:'alice',actual_quota:4}],quota_segments:[
+    {rows:[{name:'alice',actual_quota:6,requests:2,children:[{name:'app',tokens:{total_tokens:240}}]}]},
+    {rows:[{name:'bob',actual_quota:0,requests:1}]}
+  ]});
+  expect(page(1)).toMatchObject({next_offset:null,quota_segments:[{rows:[]},{rows:[]}]});
  }finally{vi.useRealTimers();}
 });
 

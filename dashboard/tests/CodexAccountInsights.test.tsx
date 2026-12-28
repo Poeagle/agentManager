@@ -598,6 +598,16 @@ it('links a brushed time range to measured periods, account totals and shares ac
  } finally {view.unmount();client.clear();}
 });
 
+it('joins each reset period independently across account ranking pages',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockReset();
+ const page=(name:string,next_offset:number|null)=>({usage:{version:'v',total_rows:2,next_offset,rows:[{name}],
+   quota_segments:[{start:'00:00',end:'08:11',quota:19,rows:[{name}]},{start:'08:11',end:'09:00',quota:null,rows:next_offset?[{name:'b'}]:[]}]}});
+ calls.mockResolvedValueOnce(page('a',1)).mockResolvedValueOnce(page('b',null));
+ const {usage}=await readAccountPages('/report',new AbortController().signal);
+ expect(usage.quota_segments).toMatchObject([{rows:[{name:'a'},{name:'b'}]},{rows:[{name:'b'}]}]);
+});
+
 it('restarts a changed report once and joins only pages of the new version',async()=>{
  const calls=vi.mocked(fetchJSON);
  calls.mockReset();
