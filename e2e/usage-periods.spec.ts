@@ -635,3 +635,29 @@ test('replaces the startup loading state automatically when the account report i
  await expect(page.getByText('/restored',{exact:true})).toBeVisible({timeout:12000});
  await expect(loading).toHaveCount(0);
 });
+
+test('shows the latest scan first and keeps carried warnings available on demand',async({page},info)=>{
+ await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')?{
+  usage:{initialized:true,partial:true,timezone:'Asia/Taipei',checked_at:'2026-12-28T00:27:01Z',
+   progress:{history_state:'retained',history_error:'历史数据部分可核对，已保留旧账',collection_error:'部分记录不可读取或缺少统计字段',
+    files_complete:1716,files_total:1716,errors:131,carried_errors:131,issues:{parse:2,invalid_counters:68,delta_mismatch:61},
+    elapsed_ms:37,bytes_read:212092,transfer_bytes:52938,recalculated_daily_rows:4},
+   quota_range:{start:'2026-11-13T08:26:27Z',end:'2026-12-28T00:26:01Z'},rows:[]},
+ }:{account:{},resets:null}}));
+ await page.goto('/tests/fixtures/usage-insights.html');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await expect(page.getByText('本次扫描无新增异常')).toBeVisible();
+ await page.getByText('采集详情').click();
+ const dialog=page.getByRole('dialog',{name:'采集详情'});
+ for(const width of [1220,375]){
+  await page.setViewportSize({width,height:820});
+  await expect(dialog.getByText('本次扫描完成 · 新增异常 0')).toBeVisible();
+  await expect(dialog.getByText(/原始计数不一致/)).toBeHidden();
+  await dialog.screenshot({path:info.outputPath('collection-'+width+'.png')});
+  const toggle=dialog.getByText('历史核对与额度记录 · 既有异常 131');
+  await toggle.click();
+  await expect(dialog.getByText(/原始计数不一致 68/)).toBeVisible();
+  expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await toggle.click();
+ }
+});
