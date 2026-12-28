@@ -64,7 +64,7 @@ function currentCycle(account:string) {
 }
 
 type Weekly=ReturnType<typeof currentCycle>;
-type Receipt={at?:string|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
+type Receipt={at_ms:number|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
  &Record<typeof counters[number],number|null>;
 type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null};
 type Fact={project:Label;user:string|null;metrics:AccountRankingRow};
@@ -76,7 +76,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
   const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
   const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
   return dailyStatement(db,`${accountSenders(db)}
-    SELECT l.at,u.username sender,
+    SELECT CAST(round(unixepoch(l.at,'subsec')*1000) AS INTEGER) at_ms,u.username sender,
       CASE WHEN s.actor IS NULL AND NOT EXISTS (
         SELECT 1 FROM platform_sessions p WHERE p.native_id=l.metadata->>'$._session'
       ) AND NOT EXISTS (
@@ -127,7 +127,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
   }
   const facts=new Map<string,Fact>();
   const paths=new Map<string,Label>();
-  for(const {sender,allow_directory,cwd,model,tier,at:_,...tokens} of receipts){
+  for(const {sender,allow_directory,cwd,model,tier,at_ms,...tokens} of receipts){
     let project=paths.get(cwd);
     if(!project){
       const label=directory(cwd);
@@ -143,6 +143,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
       facts.set(key,fact={project,user,metrics});
     }
     const row=fact.metrics;
+    if(at_ms!=null)row.last_active_ms=Math.max(row.last_active_ms??at_ms,at_ms);
     const usd=receiptUsdEstimate(model,tier,tokens);
     row.requests++;
     if(inferred)row.directory_requests=(row.directory_requests??0)+1;
@@ -188,6 +189,8 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
       const {row}=bucket;
       buckets=bucket.children;
       if(day&&level==='project'&&!project.super_agent)(bucket.directories??=new Set()).add(project.cwd);
+      if(metrics.last_active_ms!=null)
+        row.last_active_ms=Math.max(row.last_active_ms??metrics.last_active_ms,metrics.last_active_ms);
       row.requests+=metrics.requests;
       if(level==='user'&&metrics.directory_requests)row.directory_requests=(row.directory_requests??0)+metrics.directory_requests;
       for(const k of counters){
@@ -247,17 +250,16 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
 // Split before aggregation so a project appearing on both sides has two
 // independent trees. The full day still uses its own account denominator.
 function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>,
-  times?:number[],fold?:Fold){
+  fold?:Fold){
   const segments=day.quota_segments;
   if(!segments?.length||segments.slice(1).some(s=>s.start_ms==null)){
     const facts=summarize(receipts,directory,fold);
     return {facts,orders:permutations(account,day,null,facts)};
   }
   const buckets=segments.map(()=>[] as Receipt[]),undated:Receipt[]=[];
-  let i=0;
   for(const receipt of receipts){
-    const time=times?times[i++]:Date.parse(receipt.at??'');
-    if(!Number.isFinite(time)){undated.push(receipt);continue;}
+    const time=receipt.at_ms;
+    if(time==null){undated.push(receipt);continue;}
     let index=segments.length-1;
     while(index>0&&time<segments[index].start_ms!)index--;
     buckets[index].push(receipt);
@@ -364,17 +366,16 @@ function minuteAttribution(account:string,start:number,end:number,receiptStart:n
 
 function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,end:number,offset=0,closed=0,fold?:Fold){
   const receipts:Receipt[]=[];
-  const times:number[]=[];
   for(let i=offset;i<rows.length;i++){
     const row=rows[i];
     const [,,cwd,model,tier,tokens,,session,,,at,event]=row;
     const time=Date.parse(String(at));
     if(at!=null&&!(time<=end))continue;
-    times.push(time);
-    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,...tokens as object} as Receipt);
+    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,...tokens as object,
+      at_ms:at==null?null:time} as Receipt);
     if(fold&&i>=closed)fold.live.add(receipts.at(-1)!);
   }
-  return {receipts,times};
+  return receipts;
 }
 
 // The worker owns all scans and pricing. Only compact, immutable trees and
@@ -448,7 +449,10 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       return JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,change]);
     }
     let signature=signatureFor(prior&&closedSessions.get(prior.orders));
-    if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||prior.cycleStart===cycleStart)){
+    // Older snapshots lack activity times. Only rebuild closed dates contributing
+    // to this cycle, whose receipts necessarily have a known timestamp.
+    if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||
+       prior.cycleStart===cycleStart&&prior.cycleFacts.every(f=>f.metrics.last_active_ms!=null))){
       dates[date]={...prior,day};
       if(inCycle)cycleFacts.push(...prior.cycleFacts);
       continue;
@@ -497,15 +501,15 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       const foldStart=performance.now();
       if(timings)timings.senderMs+=foldStart-senderStart;
       const calculate=(skip:number,state?:Fold)=>{
-        const {receipts,times}=minuteReceipts(rows,sender!,Date.parse(day.checked_at),skip,closed,state);
-        const daily=dailyOrders(account,day,receipts,directory,times,state);
+        const receipts=minuteReceipts(rows,sender!,Date.parse(day.checked_at),skip,closed,state);
+        const daily=dailyOrders(account,day,receipts,directory,state);
         orders=daily.orders;
         if(!inCycle)return;
         if(daily.parts&&day.quota_segments?.at(-1)?.start_ms===start&&end===cutoff)
           part=daily.parts.at(-1)!;
         else if(state&&start<=first)part=daily.facts;
         else{
-          const included=receipts.filter((_,i)=>times[i]>=start&&times[i]<=end);
+          const included=receipts.filter(({at_ms})=>at_ms!=null&&at_ms>=start&&at_ms<=end);
           part=!state&&included.length===receipts.length?daily.facts:summarize(included,directory,state);
         }
       };

@@ -67,7 +67,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   </div>;
 }
 
-type Row = {name:string;children?:Row[]; details?:Metrics & {requests?:number;directory_requests?:number}; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
+type Row = {name:string;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
 type Report = {rows:Row[];segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
@@ -273,6 +273,7 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     </div>
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      <p>活跃时间取所选时段内该行最近一笔用量请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
       <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
       {cycle && allocated!=null && <p>本轮已分摊 {dailyQuotaText(allocated)}</p>}
@@ -318,9 +319,11 @@ function RankingTokens({metrics}:{metrics:Metrics}){
   </>;
 }
 
-function RankingEntry({row,levels,depth=0}:{row:Row;levels:RankingDimension[];depth?:number}){
+function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
+  const last=row.details?.last_active_ms;
+  const stamp=last!=null&&Number.isFinite(last)&&Math.abs(last)<=8.64e15?formatDisplayTimestamp(last):null;
   return <>
     <tr data-depth={depth} className={open?'ranking-open':undefined}>
       <th scope="row" aria-label={row.name}>
@@ -328,13 +331,18 @@ function RankingEntry({row,levels,depth=0}:{row:Row;levels:RankingDimension[];de
           kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
           open={open} toggle={()=>setOpen(!open)}/>
       </th>
+      <td className="ranking-activity">
+        {stamp?<time title={stamp} dateTime={new Date(last!).toISOString()}>
+          {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
+        </time>:'—'}
+      </td>
       <td className="ranking-detail">{exact(row.details?.requests)}</td>
       <RankingTokens metrics={row.details!}/>
       <td className="ranking-compact" title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
       <td className="ranking-compact">{formatEstimatedTokenCost(row.amount,'USD',!!row.partial)}</td>
       <td>{dailyQuotaText(row.quota)??'—'}</td>
     </tr>
-    {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels}/>)}
+    {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels} cycle={cycle}/>)}
   </>;
 }
 
@@ -365,13 +373,13 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<>{!subscription&&<th>排名</th>}<th>{label}{subscription && <span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span>}</th>
-        {subscription && <><th className="ranking-detail">请求次数</th><th className="ranking-detail">输入</th>
+        {subscription && <><th className="ranking-activity">活跃时间</th><th className="ranking-detail">请求次数</th><th className="ranking-detail">输入</th>
           <th className="ranking-detail" title="已包含在输入中">缓存输入</th>
           <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th></>}
         <th>Token{subscription && <span className="ranking-detail"> (USD)</span>}</th>
         <th className={subscription?'ranking-compact':undefined} aria-sort={byQuota?undefined:'descending'}>预估金额</th>{byQuota&&<th aria-sort="descending">耗用额度</th>}
       </>}>
-      {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels}/>:<tr key={index}>
+      {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
         <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>

@@ -568,8 +568,9 @@ it('switches between reset periods and the daily total without stacking rows or 
     const dimension=path.includes('dimension=user')?'user':'project';
     const name=dimension==='user'?'甲':'共享项目';
     return {usage:{dimension,rows:[row(name,11,19)],observed:19,quota_segments:[
-      {start:'00:00',end:'08:11',quota:19,rows:[{...row(name,9,19),children:[row('前段明细',9,19)]}]},
-      {start:'08:11',end:'08:23',quota:0,rows:[{...row(name,2,0),children:[row('后段明细',2,0)]}]}
+      {start:'00:00',end:'08:11',quota:19,rows:[{...row(name,9,19),last_active_ms:Date.parse('2026-12-28T08:09:25+08:00'),children:[row('前段明细',9,19)]}]},
+      {start:'08:11',end:'08:23',quota:0,rows:[{...row(name,2,0),last_active_ms:Date.parse('2026-12-28T08:22:01+08:00'),
+        children:[{...row('后段明细',2,0),last_active_ms:Date.parse('2026-12-28T08:21:00+08:00')}]}]}
     ]}};
   });
   render(codexHeader('a'));
@@ -588,15 +589,19 @@ it('switches between reset periods and the daily total without stacking rows or 
     expect(dialog).toHaveTextContent('预估 '+count+'.00 USD');
   };
   check('总计',11,'19.00%');
+  expect(dialog.querySelector('td.ranking-activity')).toHaveTextContent('—');
   const calls=vi.mocked(fetchJSON).mock.calls.length;
   pick('重置前');
   check('重置前',9,'19.00%');
+  expect(within(dialog).getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
+  expect(within(dialog).getByRole('cell',{name:'08:09'})).toBeVisible();
   expect(dialog).toHaveTextContent('00:00 至 08:11');
   pick('展开 共享项目');
   expect(within(dialog).getByText('前段明细')).toBeVisible();
   pick('重置后');
   check('重置后',2,'0.00%');
   expect(dialog).toHaveTextContent('08:11 至 08:23');
+  expect(within(dialog).getByRole('cell',{name:'08:22'})).toBeVisible();
   expect(dialog).toHaveTextContent('本段耗用 0.00%');
   pick('展开 共享项目');
   expect(within(dialog).getByText('后段明细')).toBeVisible();
@@ -605,6 +610,9 @@ it('switches between reset periods and the daily total without stacking rows or 
   pick('用户');
   expect(await within(dialog).findByRole('rowheader',{name:'甲'})).toBeVisible();
   check('重置后',2,'0.00%');
+  expect(within(dialog).getByRole('cell',{name:'08:22'})).toBeVisible();
+  pick('展开 甲');
+  expect(within(dialog).getByRole('cell',{name:'08:21'})).toBeVisible();
   pick('总计');
   check('总计',11,'19.00%');
   pick('本轮');

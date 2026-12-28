@@ -80,7 +80,7 @@ export function usageProjectKey(row:UsageProject){
 }
 
 export type AccountRankingRow = {
-  children?:AccountRankingRow[]; cwd?:string; directory_count?:number;
+  children?:AccountRankingRow[]; cwd?:string; directory_count?:number; last_active_ms?:number;
   name:string; unattributed?:true; directory_requests?:number; requests:number; tokens:Record<string,number|null>; usd_breakdown?:Breakdown;
   estimated_usd:number|null; usd_coverage:{covered:number;total:number}; actual_quota:number|null;
 };

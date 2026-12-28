@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.10.0');
+    expect(contract.version).toBe('7.11.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
       .toContain('openCode and dsh send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
@@ -43,6 +43,7 @@ describe('Agent API contract', () => {
     expect(quota).toContain('directory_requests');
     expect(quota).toContain('/home/xlli/<project> belongs to xlli');
     expect(quota).toContain('directory_count');
+    expect(quota).toContain('last_active_ms');
     expect(quota).toContain('view=cycle');
     expect(quota).toContain('quota_basis=period');
     expect(quota).toContain('per request');

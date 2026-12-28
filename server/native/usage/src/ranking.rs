@@ -109,6 +109,13 @@ fn metrics(name: &V) -> V {
 pub(super) fn add(dst: &mut V, n: f64) {
     *dst = json!(dst.as_f64().unwrap_or(0.) + n)
 }
+fn record_activity(dst: &mut V, value: &V) {
+    if let Some(ms) = value.as_i64() {
+        if dst["last_active_ms"].as_i64().is_none_or(|prev| ms > prev) {
+            dst["last_active_ms"] = ms.into();
+        }
+    }
+}
 fn merge(dst: &mut V, values: &V, count: f64, dirs: f64, cost: Option<(f64, &V, f64)>) {
     add(&mut dst["requests"], count);
     add(&mut dst["usd_coverage"]["total"], count);
@@ -170,6 +177,7 @@ fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
         );
         let plan = &input["plans"][row["_rate"].as_u64().unwrap_or(0) as usize];
         let cost = price(row, plan);
+        record_activity(&mut fact["metrics"], &row["at_ms"]);
         merge(
             &mut fact["metrics"],
             row,
@@ -406,6 +414,7 @@ fn rank(input: &V, levels: &[&str]) -> Result<V> {
                 result.as_object_mut().unwrap().remove("secondary");
                 return Ok(result);
             }
+            record_activity(&mut node.row, &m["last_active_ms"]);
             if daily && level == "project" && project["super_agent"].is_null() {
                 if let Some(path) = project["cwd"].as_str() {
                     node.paths.insert(path.into());

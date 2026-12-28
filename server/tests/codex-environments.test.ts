@@ -252,8 +252,9 @@ describe('Codex account environments and platform ACLs',()=>{
    await usageReports.refreshUsageReports();
    const response=await app.inject({url,headers:{cookie:cookies.admin}});
    expect(response.statusCode).toBe(200);
-   expect(response.json().usage).toMatchObject({rows:[{requests:2}],quota_segments:[
-     {quota:19,rows:[{requests:1,actual_quota:19}]},{start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1}]}
+   expect(response.json().usage).toMatchObject({rows:[{requests:2,last_active_ms:Date.parse(at(50))}],quota_segments:[
+     {quota:19,rows:[{requests:1,actual_quota:19,last_active_ms:Date.parse(at(49))}]},
+     {start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1,last_active_ms:Date.parse(at(50))}]}
    ]});
    expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(404);
   }finally{await usageReports.stopUsageReports();}
@@ -315,8 +316,13 @@ describe('Codex account environments and platform ACLs',()=>{
    expect((await read('&dimension=model')).statusCode).toBe(400);
    expect((await read('&dimension=project&secondary=model')).statusCode).toBe(400);
    const nested=await read('&dimension=project&secondary=user');
-   expect(nested.json().usage.rows[0]).toMatchObject({name:'Project',children:[{name:'未归属',requests:2,actual_quota:41}]});
+   expect(nested.json().usage.rows[0]).toMatchObject({name:'Project',last_active_ms:start+30000,children:[{name:'未归属',requests:2,actual_quota:41}]});
    expect(nested.json().usage.rows[0].children[0]).not.toHaveProperty('children');
+   expect(nested.json().usage.rows[0].children[0].last_active_ms).toBe(start+30000);
+   expect(users.json().usage.rows[0].last_active_ms).toBe(start+86400000);
+   expect(users.json().usage.rows[0].children).toMatchObject([
+    {name:'Project',last_active_ms:start+30000},{name:'other',last_active_ms:start+86400000}
+   ]);
    expect((await read('&dimension=user&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
    expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);
    status(reset+60);
