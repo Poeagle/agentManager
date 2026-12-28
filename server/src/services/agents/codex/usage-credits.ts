@@ -1,4 +1,4 @@
-import {apiTariffAt,pricingSnapshot,tokenPrice,tokenPriceBreakdown,estimatePublicApiCost} from '../model-pricing.js';
+import {apiTariffAt,pricingSnapshot,tokenPrice,estimateBandCost} from '../model-pricing.js';
 
 /** Current-rate equivalent, not an invoice or historical price reconstruction.
  * Source: https://learn.chatgpt.com/docs/pricing (verified 2026-11-22).
@@ -29,20 +29,20 @@ export function creditRateDate(){const snapshot=pricingSnapshot('codex');return 
 // The promotion ends at midnight Pacific time, not UTC. Estimates always use
 // the current rate, including for archived tokens; event dates are not prices.
 const ULTRAFAST_PROMOTION_END=Date.parse('2027-03-01T00:00:00-08:00');
-function speedMultiplier(model:string,tier:string|null,basis:UsageEstimateBasis):number|null{
+function speedMultiplier(model:string,tier:string|null,basis:UsageEstimateBasis,now=Date.now()):number|null{
  const is62=model==='gpt-6.2-astra'||model==='gpt-6.2-sol';
  if(!tier||tier==='default'||tier==='standard')return 1;
  const synced=pricingSnapshot('codex');
  if(synced){
   const speed=synced.data.speeds?.[model]?.[tier==='priority'?'fast':tier];
   if(!speed)return null;
-  return basis==='credits'&&speed.after&&Date.now()>=speed.after.at?speed.after.credits:speed[basis];
+  return basis==='credits'&&speed.after&&now>=speed.after.at?speed.after.credits:speed[basis];
  }
  if(tier==='fast'||tier==='priority')return basis==='subscription'&&!is62?2.5:2;
  if(tier==='ultrafast'){
   if(is62){
    if(basis==='subscription')return 6;
-   return Date.now()<ULTRAFAST_PROMOTION_END?3:6;
+   return now<ULTRAFAST_PROMOTION_END?3:6;
   }
   if(model==='gpt-6-astra'||model==='gpt-6.1-sol')return basis==='subscription'?8:6;
  }
@@ -72,23 +72,25 @@ export function usdReferenceRateDate(){
 }
 // Public USD estimates are per request. Never select a context band from
 // aggregated counters, or apply the credit multiplier to a Fast API tariff.
-// Pass each distinct tariff once, never select a context band from an aggregate.
+// The ranking batch and individual quota intervals share this plan.
 export function receiptPlan(model:string|null,tier:string|null,now:number){
  if(!model)return null;
  const api=(!tier||['default','standard','fast','priority'].includes(tier))&&apiTariffAt('openai',model,now,tier);
  if(api)return {bands:api.bands};
- const rate=creditRate(model),multiplier=speedMultiplier(model,tier,'credits');
+ const rate=creditRate(model),multiplier=speedMultiplier(model,tier,'credits',now);
  return rate&&multiplier!==null?{bands:[{rates:rate.rates}],multiplier,divisor:CREDITS_PER_USD}:null;
 }
 export function receiptUsdEstimate(model:string|null,tier:string|null,tokens:Record<string,number|null>){
- const now=Date.now();
- if(model && (!tier || ['default','standard','fast','priority'].includes(tier)) &&
-    apiTariffAt('openai',model,now,tier)){
-   return estimatePublicApiCost('openai',model,new Date(now).toISOString(),tokens,undefined,tier);
- }
- const breakdown=flatUsdBreakdown(model,tier,tokens);
- const amount=flatUsdEstimate(model,tier,tokens);
- return breakdown&&amount!==null?{amount,breakdown}:null;
+ const plan=receiptPlan(model,tier,Date.now());
+ if(!plan)return null;
+ const cost=estimateBandCost(plan.bands,tokens);
+ if(!cost||plan.multiplier===undefined)return cost;
+ const {multiplier,divisor}=plan;
+ const {input,cache,output,reasoning}=cost.breakdown;
+ const usd=(amount:number)=>amount*multiplier/divisor;
+ return {amount:usd(cost.amount),breakdown:{
+  input:usd(input),cache:usd(cache),output:usd(output),reasoning:reasoning===null?null:usd(reasoning),
+ }};
 }
 export function estimateUsageUsd(model:string|null,tier:string|null,tokens:Record<string,number|null>){
  return receiptUsdEstimate(model,tier,tokens)?.amount??null;

@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
-import {estimateUsageCredits} from '../src/services/agents/codex/usage-credits.js';
+import {estimateUsageCredits,receiptPlan,receiptUsdEstimate} from '../src/services/agents/codex/usage-credits.js';
 describe('current-rate Codex credit equivalents',()=>{
  const tokens={input_tokens:1000000,cached_input_tokens:600000,output_tokens:100000,reasoning_output_tokens:50000};
  beforeEach(()=>{vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-11-18T00:00:00Z'));});
@@ -48,4 +48,16 @@ describe('current-rate Codex credit equivalents',()=>{
   expect(estimateUsageCredits('gpt-6.2-sol','fast',{...tokens,input_tokens:-1})).toBeNull();
   expect(estimateUsageCredits('gpt-6.2-astra','ultrafast',{...tokens,output_tokens:NaN})).toBeNull();
  });
+});
+
+it('uses one evaluation time for the native ranking plan and per-receipt credit promotion',()=>{
+ const before=Date.parse('2027-03-01T07:59:59Z'),after=before+1000;
+ const model='gpt-6.2-sol',tier='ultrafast';
+ const clock=vi.spyOn(Date,'now').mockReturnValue(after);
+ try{
+  expect(receiptPlan(model,tier,before)?.multiplier).toBe(3);
+  expect(receiptPlan(model,tier,after)?.multiplier).toBe(6);
+  const tokens={input_tokens:1000000,cached_input_tokens:0,output_tokens:0};
+  expect(receiptUsdEstimate(model,tier,tokens)).toEqual({amount:12,breakdown:{input:12,cache:0,output:0,reasoning:null}});
+ }finally{clock.mockRestore();}
 });

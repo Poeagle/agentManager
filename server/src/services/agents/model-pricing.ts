@@ -169,9 +169,13 @@ export function apiTariffAt(catalog:TokenCatalog,model:string,at:number,serviceT
 
 export function estimatePublicApiCost(catalog:TokenCatalog,model:string|null,at:string|null,tokens:Record<string,number|null>|null,cacheWrites?:readonly [number,number],serviceTier?:string|null){
  const tariff=at&&model?apiTariffAt(catalog,model,Date.parse(at),serviceTier):undefined;
- if(!tariff||!tokens||tokens.input_tokens==null)return null;
- const band=tariff.bands.length===1?tariff.bands[0]:tariff.bands.every(band=>band.min_input_tokens!=null)
-  ?tariff.bands.filter(band=>tokens.input_tokens!>=band.min_input_tokens!).at(-1):undefined;
+ return tariff&&tokens?estimateBandCost(tariff.bands,tokens,cacheWrites):null;
+}
+
+export function estimateBandCost(bands:PricingBand[],tokens:Record<string,number|null>,cacheWrites?:readonly [number,number]){
+ if(tokens.input_tokens==null)return null;
+ const band=bands.length===1?bands[0]:bands.every(band=>band.min_input_tokens!=null)
+  ?bands.filter(band=>tokens.input_tokens!>=band.min_input_tokens!).at(-1):undefined;
  if(!band||band.max_input_tokens!=null&&tokens.input_tokens>band.max_input_tokens)return null;
  const rate=band.rates;
  const [write5,write60]=cacheWrites??[0,0];
