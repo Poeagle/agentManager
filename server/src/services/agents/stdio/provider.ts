@@ -102,9 +102,12 @@ export async function openGateway(
       }
       // Some Responses backends reject Draft 7 dependencies. Omit only the
       // model-facing action rules. MCP still validates the full action contract.
+      const toolNames = new Set<string>();
       if (Array.isArray(payload.tools)) {
         for (const tool of payload.tools) {
           const spec = chat ? tool?.function : tool;
+          if (typeof spec?.name === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(spec.name))
+            toolNames.add(spec.name);
           const schema = spec?.parameters;
           if (
             tool?.type === 'function' &&
@@ -156,7 +159,7 @@ export async function openGateway(
       if (stream && accounting)
         await pipeline(
           upstream,
-          providerStream(events),
+          providerStream(events, toolNames),
           accounting.request(route.baseUrl, model, stream),
           res,
         );

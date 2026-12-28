@@ -527,6 +527,7 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
       res.write(': PING\n\n');
       await pause();
       const args=(delta:string)=>res.write('data: '+JSON.stringify({type:'response.function_call_arguments.delta',delta})+'\n\n');
+      res.write('data: {"type":"response.output_item.added","item":{"type":"function_call","name":"read"}}\n\n');
       args('私密😀');
       await pause();
       args('HTML');
@@ -604,9 +605,9 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     advance!();
     await expect(chat.getByText('等待模型继续输出 · 上游心跳 1 次',{exact:true})).toBeVisible();
     advance!();
-    await expect(chat.getByText('正在生成工具参数 · 已接收 3 个字符',{exact:true})).toBeVisible();
+    await expect(chat.getByText('正在生成 read 的调用参数 · 已接收 3 个字符',{exact:true})).toBeVisible();
     advance!();
-    const toolProgress=chat.getByText('正在生成工具参数 · 已接收 7 个字符',{exact:true});
+    const toolProgress=chat.getByText('正在生成 read 的调用参数 · 已接收 7 个字符',{exact:true});
     await expect(toolProgress).toBeVisible();
     await expect(chat.locator('.session-chat-caret')).toHaveCount(0);
     await expect(chat).not.toContainText('私密');

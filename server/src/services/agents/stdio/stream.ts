@@ -9,7 +9,7 @@ export interface ProviderEvents {
 
 // Some gateways interleave named keepalives without a data field. SDKs
 // expecting JSON for every named event otherwise abort the whole turn.
-export function providerStream(events?: ProviderEvents) {
+export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<string>) {
   const decoder = new StringDecoder('utf8');
   const limit = 8 * 1024 * 1024;
   let pending = '';
@@ -36,11 +36,21 @@ export function providerStream(events?: ProviderEvents) {
   }
   // A tool argument can contain credentials or an entire document. Count
   // incoming fragments only, never preview or retain them, even on reconnect.
+  let argumentLabel = '正在生成工具参数';
+  let multipleTools = false;
+  function beginArguments(name: unknown, parallel = false) {
+    // Counts belong to the request. Never attribute parallel calls to just one tool.
+    reportArguments();
+    multipleTools ||= parallel || characters > 0;
+    argumentLabel = !multipleTools && typeof name === 'string' && toolNames?.has(name)
+      ? '正在生成 ' + name + ' 的调用参数' : '正在生成工具参数';
+    if (!multipleTools || characters) change(argumentLabel);
+  }
   function reportArguments() {
     if (reported === characters) return;
     reported = characters;
     lastReport = performance.now();
-    change('正在生成工具参数 · 已接收 ' + characters + ' 个字符');
+    change(argumentLabel + ' · 已接收 ' + characters + ' 个字符');
   }
   function count(value: unknown) {
     if (typeof value === 'string') for (const _ of value) characters++;
@@ -82,12 +92,16 @@ export function providerStream(events?: ProviderEvents) {
     }
     if (type === 'response.output_text.done') change('等待模型继续输出');
     const item = type === 'response.output_item.added' && event.item?.type;
-    if (item === 'function_call' || item === 'custom_tool_call') change('正在生成工具参数');
+    if (item === 'function_call' || item === 'custom_tool_call') beginArguments(event.item.name);
     if (type === 'response.function_call_arguments.delta' || type === 'response.custom_tool_call_input.delta')
       count(event.delta);
     if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) {
-      for (const call of delta.tool_calls) count(call?.function?.arguments);
-      if (!characters) change('正在生成工具参数');
+      for (const call of delta.tool_calls) {
+        if (!multipleTools && (call?.function?.name || delta.tool_calls.length > 1 || call?.index > 0))
+          beginArguments(call?.function?.name, delta.tool_calls.length > 1 || call?.index > 0);
+        count(call?.function?.arguments);
+      }
+      if (!characters) change(argumentLabel);
     }
     if (
       characters !== reported &&

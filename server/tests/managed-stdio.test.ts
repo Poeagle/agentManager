@@ -1025,6 +1025,25 @@ describe('managed provider events', () => {
       '正在生成工具参数 · 已接收 7 个字符',
     ]);
   });
+  it.each(['chat', 'responses'])('shows only declared tool names while %s generates arguments', async protocol => {
+    const progress = vi.fn();
+    const tap = providerStream({ progress, failed: vi.fn() }, new Set(['write']));
+    const frames = protocol === 'chat' ? [
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'write', arguments: '秘密' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '😀' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 1, function: { name: 'private', arguments: 'X' } }] } }] },
+    ] : [
+      { type: 'response.output_item.added', item: { type: 'function_call', name: 'write' } },
+      { type: 'response.function_call_arguments.delta', delta: '秘密😀' },
+      { type: 'response.output_item.added', item: { type: 'function_call', name: 'private' } },
+      { type: 'response.function_call_arguments.delta', delta: 'X' },
+    ];
+    tap.end(frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n').join('') + 'data: [DONE]');
+    await tap.toArray();
+    expect(progress.mock.calls.flat()).toContain('正在生成 write 的调用参数 · 已接收 3 个字符');
+    expect(progress.mock.calls.at(-1)).toEqual(['正在生成工具参数 · 已接收 4 个字符']);
+    expect(JSON.stringify(progress.mock.calls)).not.toMatch(/秘密|private/);
+  });
   it('coalesces chat tool chunks and flushes the real total without repeating private data', async () => {
     const progress = vi.fn(), preview = vi.fn();
     const tap = providerStream({ progress, preview, failed: vi.fn() });
