@@ -15,7 +15,7 @@ it('renders one tool trigger with standard metadata and passes the selected invo
   expect(screen.getByLabelText('进展序号 7')).toBeVisible();
   expect(document.querySelector('time')).toHaveAttribute('datetime',startedAt);
   const metadata=document.querySelector('.session-chat-metadata-row')!;
-  expect(metadata).toHaveTextContent('— rounds | — calls');
+  expect(metadata).toHaveTextContent('等待用量回执');
   expect(metadata).not.toHaveTextContent('Est. USD');
   expect(screen.getByText('Elapsed: 12s')).toBeVisible();
   const trigger=screen.getByRole('button',{name:/npm test/});
