@@ -179,6 +179,46 @@ fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
     Ok(())
 }
 
+// A generation names one verified, sealed prefix in one worker. The open
+// minute is provisional and must never seed a later fold.
+thread_local! {
+    static SEALED: std::cell::RefCell<Vec<(String, Groups)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+#[napi]
+pub fn update_receipt_groups(
+    parent: Option<String>,
+    next: String,
+    data: String,
+) -> Result<Option<String>> {
+    let input = parse(&data)?;
+    SEALED.with(|cell| {
+        let mut entries = cell.borrow_mut();
+        let mut groups = match parent {
+            Some(key) => {
+                let Some(index) = entries.iter().position(|(id, _)| *id == key) else {
+                    return Ok(None);
+                };
+                entries.remove(index).1
+            }
+            None => Groups::new(),
+        };
+        accumulate(&input, &input["closed"], &mut groups)?;
+        let mut visible = groups.clone();
+        accumulate(&input, &input["live"], &mut visible)?;
+        if groups.len() <= 128
+            && next.len() <= 128
+            && serde_json::to_vec(&groups.values().collect::<Vec<_>>())
+                .is_ok_and(|v| v.len() <= 131072)
+        {
+            if entries.len() >= 16 {
+                entries.remove(0);
+            }
+            entries.push((next, groups));
+        }
+        Ok(Some(V::Array(visible.into_values().collect()).to_string()))
+    })
+}
+
 // Keep the ordered sums, including unknown counters, in this worker only.
 // Exact equality covers sender corrections, directory labels, pricing and
 // every token field. Replaying a suffix preserves floating-point addition order.

@@ -17,7 +17,7 @@ export {USAGE_RULE_VERSION} from './usage-csv.js';
 import {quotaSamples} from './account-status.js';
 import {initQuotaLedger,quotaSummary} from './quota-ledger.js';
 import {liveMinuteRows,exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
-import {readDaily,type Manifest,csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
+import {readDaily,type Manifest,csvPriceWindow,sealedRows,csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
 import {allCodexEnvironments,environmentConnection,getCodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
@@ -228,8 +228,17 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    const days=mode==='daily'&&lastDay&&lastDay<day?[yesterday,day]:[day];
    const repairProjection=initialized&&dedupStatus?.ready!==1&&!options.nativeId&&!rebin;
    const incremental=!options.rebuild&&!rebin&&!options.nativeId;
-   const checkpointRows=incremental&&!repairProjection?db.prepare('SELECT file_id,checkpoint FROM codex_usage_file_checkpoints WHERE account=? LIMIT 20000').all(id) as Array<{file_id:string;checkpoint:string}>:[];
-   const checkpoints=incremental?Object.fromEntries(checkpointRows.map(row=>[row.file_id,JSON.parse(row.checkpoint)])):undefined;
+   // Every cursor mutation clears this volatile generation in its transaction.
+   // A miss (including scanner restart) seeds from SQLite before any scan.
+   const bank=options.resident&&usageEngine&&incremental&&!repairProjection&&
+     mode==='daily'&&accountIndex(db.name);
+   const generationOf=()=>bank?db.prepare('SELECT token FROM account_ram.scan_generation WHERE account=?').pluck().get(id) as string|undefined:undefined;
+   let parent=generationOf();
+   const readCursors=()=>db.prepare('SELECT file_id,checkpoint FROM codex_usage_file_checkpoints WHERE account=? LIMIT 20000')
+    .all(id) as Array<{file_id:string;checkpoint:string}>;
+   let checkpointRows=incremental&&!repairProjection&&!parent?readCursors():[];
+   const decode=()=>Object.fromEntries(checkpointRows.map(row=>[row.file_id,JSON.parse(row.checkpoint)]));
+   let checkpoints=incremental?decode():undefined;
    const knownEvents=()=>{
     const known=options.rebuild&&!options.preserveExisting?[]:db.prepare('SELECT event_id FROM codex_usage_event_ids WHERE account=? AND (? OR timezone!=? OR day>=? AND day<=?) LIMIT 2000001').all(id,rebin||mode==='full'||incremental?1:0,timezone,recoveryFrom??days[0],day) as {event_id:Buffer}[];
     if(known.length>2000000)throw Error('Usage identity limit exceeded');
@@ -265,6 +274,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    if(controller.signal.aborted)throw Error('Stopped');
    phase='扫描';stageNumber++;
    let result;
+   const cursorGeneration=bank?randomUUID():undefined;
    if(targeted){
     result=await scan({target_candidates:true,target_checkpoints:Object.fromEntries(targetCheckpoints.map(row=>[row.file_id,JSON.parse(row.checkpoint)]))});
     if(result.candidates_truncated)result=await scan({known_events:knownEvents()});
@@ -278,7 +288,20 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      result=await scan({candidate_page:true,checkpoints:replay?.checkpoints??checkpoints,replay:!!replay});
     }else{
      const page={candidate_page:true,replay:false};
-     result=await scan({...page,...scanCheckpoints(checkpoints)});
+     if(parent){
+      result=await scan({...page,cursor_parent:parent,cursor_generation:cursorGeneration});
+      if(result.cursor_miss||result.more||result.inventory_ids){
+       checkpointRows=readCursors();
+       checkpoints=decode();
+       if(result.cursor_miss)result=undefined;
+      }
+     }
+     if(!result){
+      const seed=cursorGeneration&&checkpointRows.reduce((n,row)=>n+row.checkpoint.length+70,0)<=4*1024*1024;
+      result=await scan(seed?{...page,checkpoints,cursor_generation:cursorGeneration}:{...page,...scanCheckpoints(checkpoints)});
+     }
+     if(parent&&parent!==generationOf())throw Error('Stale usage scan');
+     parent=undefined;
      if(result.changed_buckets!==undefined){
       const changed=result.changed_buckets;
       if(!Array.isArray(changed)||!changed.length||changed.length>256||
@@ -450,6 +473,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const save=db.prepare('INSERT OR REPLACE INTO codex_usage_file_checkpoints VALUES(?,?,?)');
      for(const [key,value] of nextCheckpoints)save.run(id,key,JSON.stringify(value));
     }
+    if(cursorGeneration&&result.cursor_generation===cursorGeneration&&!more&&!result.events_truncated)
+     db.prepare('INSERT OR REPLACE INTO account_ram.scan_generation VALUES(?,?)').run(id,cursorGeneration);
     if(result.conflicts?.length){
      const save=db.prepare('INSERT OR IGNORE INTO codex_usage_conflicts VALUES(?,unhex(?),?,?)');
      for(const {key,tokens} of result.conflicts)save.run(id,key,JSON.stringify(tokens),new Date().toISOString());
@@ -610,6 +635,13 @@ function referencePrice(model:string|null,tier:string|null,tokens:Record<string,
  const reason:UsdReference['reason']=missing?'missing_model':'spark';
  return {...cost,usd_references:[{model:reference,reason,amount:cost.amount,requests:1}]};
 }
+// Only the closed part of a verified append can seed tiered pricing.
+// Each entry is owned by the same bounded CSV prefix as the hourly fold.
+type PriceFold={
+ token:string;closed:unknown[][];tariffs:string;paths:Map<string,string>;
+ daily:Map<string,OfficialApiEstimate>;hourly:Map<string,OfficialApiEstimate>;
+};
+const priceFolds=new WeakMap<object,PriceFold>();
 function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string},csv?:UsageCsvSnapshot){
  const hourly=new Map<string,OfficialApiEstimate>();
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
@@ -642,16 +674,50 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
   const query=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
   const dates=new Set<string>(rows.map(r=>r.day));
-  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
+  // Mixed flat and tiered speeds have a pre-priced daily subtotal. Keep
+  // those, provider pricing and historical imports on the exact full pass.
+  const window=csv&&dates.size===1&&dates.has(csv.day)&&!pricing&&models.every(model=>officialApiCatalog(model)==='openai')&&
+   rows.every(row=>!tieredModels.has(row.model)||tieredModels.get(row.model)!.has(row.tier))
+    ?csvPriceWindow(csv,id,liveMinuteRows):undefined;
+  const tariffs=window?JSON.stringify([...tieredModels].map(([model,tiers])=>
+    [model,[...tiers].map(tier=>[tier,officialApiBands('openai',model,tier,now)])])):'';
+  const last=window&&priceFolds.get(window.owner);
+  const prior=window&&last&&last.token===window.parent&&last.tariffs===tariffs&&
+    sealedRows(window.rows,last.closed).reuse&&[...last.paths].every(([path,cwd])=>directoryFor(path).cwd===cwd)?last:undefined;
+  let position=prior?.closed.length??0;
+  const paths=new Map(prior?.paths);
+  const daily=new Map<string,OfficialApiEstimate>();
+  if(prior){
+   for(const [k,v] of prior.daily){
+    const copy={...v,coverage:{...v.coverage,total:estimates.get(k)!.coverage.total}};
+    daily.set(k,copy);
+    estimates.set(k,copy);
+   }
+   for(const [k,v] of prior.hourly)hourly.set(k,{...v,coverage:{...v.coverage}});
+  }
+  function seal(){
+   if(!window||paths.size>512||daily.size+hourly.size>2048||tariffs.length>65536)return;
+   const copy=(source:Map<string,OfficialApiEstimate>)=>new Map([...source].map(([k,v])=>
+    [k,{...v,coverage:{...v.coverage}}] as const));
+   priceFolds.set(window.owner,{token:window.token,closed:window.rows.slice(0,window.closed),
+    tariffs,paths,daily:copy(daily),hourly:copy(hourly)});
+  }
+  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows,position)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
     day:string;hour:string|null;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>;
   for(const event of events){
+   if(window&&position++===window.closed)seal();
    if(!event.model||!tieredModels.has(event.model))continue;
    const needsDailyPrice=tieredModels.get(event.model)?.has(event.tier);
    const tokens=typeof event.tokens==='string'?JSON.parse(event.tokens):event.tokens;
    if(typeof event.tokens==='string'&&(tokens._timezone??'UTC')!==timezone)continue;
    const cwd=directoryFor(event.cwd).cwd;
    const catalog=officialApiCatalog(event.model);
-   const estimate=estimates.get(key(event.day,cwd,event.model));
+   const dailyKey=key(event.day,cwd,event.model);
+   const estimate=estimates.get(dailyKey);
+   if(window&&position<=window.closed){
+    paths.set(event.cwd,cwd);
+    if(estimate)daily.set(dailyKey,estimate);
+   }
    const at=catalog==='deepseek'?event.at:rateAt;
    const model=catalog==='deepseek'&&at?referenceModel(event.model,at):event.model;
    const cost=catalog&&at?officialApiCost(catalog,model,at,tokens,event.tier):null;
@@ -666,6 +732,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    if(estimate&&cost)addOfficialApiEstimate(estimate,cost,1);
    else if(estimate)estimate.breakdown.reasoning=null;
   }
+  if(window&&position===window.closed)seal();
  }
  // Reprice only affected account-days. The request counters, not a CSV
  // subtotal, determine the long-context band. Never change the recorded model.
@@ -985,6 +1052,8 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   return report;
  }finally{events.close();legacy.close();aliases.close();unassignedEvents.close();}
 }
+// Keep failed dates dirty without invalidating independent periods.
+const quotaGaps=new WeakMap<object,Set<string>>();
 // Only reuse rows from the exact source, pricing rules, project map and
 // local day. A generation change invalidates all dates, including deletions.
 export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,preview?:Manifest){
@@ -1034,23 +1103,44 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input:deferred,day});
  const recalculated=day.rows.length;
  type ReportRow=import('./usage-reports.js').UsageReport['rows'][number];
- const originals=new Map<ReportRow,ReportRow>();
- if(incremental&&previous&&day.initialized&&hour.initialized){
-   // Channel bindings may change without a new request on the original day.
+ const quotaDates=new Set(changed);
+ const merge=incremental&&previous&&day.initialized&&hour.initialized?previous:undefined;
+ // A later observation can revise a closed period independently of the
+ // receipt ledger. Compare both denominators, preserving zero vs absent.
+ const useQuota=merge&&quotaGaps.has(merge.day.rows)&&quotaGaps.has(merge.hour.rows)&&
+   'quota_range' in day&&!day.quota_range.identity_changes;
+ if(merge){
+   if(useQuota){
+     for(const report of [merge.day,merge.hour])
+       for(const date of quotaGaps.get(report.rows)!)quotaDates.add(date);
+     const points=(samples:QuotaHour[])=>{
+       const sums=new Map<string,number>();
+       for(const sample of samples)if(!sample.legacy){
+         for(const key of [sample.hour,sample.hour.slice(0,10)])
+           sums.set(key,(sums.get(key)??0)+sample.quota);
+       }
+       return sums;
+     };
+     const before=points('quota_hours' in merge.day?merge.day.quota_hours:[]);
+     const after=points(day.quota_hours);
+     for(const key of new Set([...before.keys(),...after.keys()]))
+       if(before.get(key)!==after.get(key))quotaDates.add(key.slice(0,10));
+   }
    const channelLabel=channelWorkspaceLabels();
    for(const unit of ['day','hour'] as const){
     const next=unit==='day'?day:hour;
-    const output:import('./usage-reports.js').UsageReport['rows'][number][]=next.rows;
-    for(const row of previous[unit].rows){
+    const output:ReportRow[]=next.rows;
+    const old=merge[unit].rows;
+    const split=output.length;
+    for(const row of old){
       if(changed.has(row.date))continue;
-      const models=row.models.map(m=>({...m}));
       const label=channelLabel(row.cwd);
-      const copy={...row,...label,models};
-      output.push(copy);
-      if(!label||label.project_name===row.project_name&&label.super_agent?.id===row.super_agent?.id&&
-         label.super_agent?.name===row.super_agent?.name)originals.set(copy,row);
+      const relabel=label&&(label.project_name!==row.project_name||label.super_agent?.id!==row.super_agent?.id||
+         label.super_agent?.name!==row.super_agent?.name);
+      output.push(relabel?{...row,...label}:row);
     }
-    next.rows.sort((a,b)=>b.date.localeCompare(a.date)||String(('hour' in b?b.hour:null)||'').localeCompare(String(('hour' in a?a.hour:null)||''))||a.cwd.localeCompare(b.cwd));
+    if(split&&output[split]&&output[split-1].date<=output[split].date)
+      output.sort((a,b)=>b.date.localeCompare(a.date));
     if(next.rows.length>rowLimit){next.partial=true;next.rows.length=rowLimit;}
    }
  }
@@ -1067,23 +1157,40 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
    'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
    total===hour.rows.reduce((n,row)=>n+(row.tokens.total_tokens??NaN),0);
- // A missing quota denominator is independent of the verified token
- // projection. Recheck and overwrite all quota fields on every pass.
+ // Share verified historical rows unchanged. Isolate all mutable leaves
+ // before repricing, including when truncation disables allocation.
  for(const report of [day,hour]){
-   if(!applyReportQuota(report,report===hour,report.rows.length>=rowLimit)){
+   const rows:ReportRow[]=report.rows;
+   const skip=useQuota&&rows.length<rowLimit;
+   const dirty:ReportRow[]=[];
+   for(let i=0;i<rows.length;i++){
+     const row=rows[i];
+     if(skip&&!quotaDates.has(row.date))continue;
+     if(merge&&!changed.has(row.date))rows[i]={...row,models:row.models.map(m=>({...m}))};
+     dirty.push(rows[i]);
+   }
+   const samples='quota_hours' in report?report.quota_hours:[];
+   const subset={...report,rows:dirty,quota_hours:skip?samples.filter(s=>quotaDates.has(s.hour.slice(0,10))):samples};
+   const gaps=new Set<string>();
+   if(!applyReportQuota(subset,report===hour,rows.length>=rowLimit)){
      report.partial=true;
      report.error??='额度核对未通过，部分时段缺少预估金额或分摊与观测不一致';
+     if(reusable){
+       const remaining=new Map<string,number>();
+       for(const sample of subset.quota_hours)if(!sample.legacy){
+         const key=report===hour?sample.hour:sample.hour.slice(0,10);
+         remaining.set(key,(remaining.get(key)??0)+sample.quota);
+       }
+       for(const row of dirty){
+         const key=report===hour&&'hour' in row?row.hour??'':row.date;
+         for(const model of row.models)if(model.actual_quota!=null)
+           remaining.set(key,(remaining.get(key)??0)-model.actual_quota);
+       }
+       for(const [key,value] of remaining)if(Math.abs(value)>=1e-8)gaps.add(key.slice(0,10));
+       if(!gaps.size)continue;
+     }
    }
- }
- // Reuse immutable rows only after quota allocation. A late meter reading
- // can move a share without changing the underlying request revision.
- const sameQuota=(a:Metrics,b:Metrics)=>a.actual_quota===b.actual_quota&&a.usd_per_quota_point===b.usd_per_quota_point;
- if(originals.size)for(const report of [day,hour]){
-   const rows:ReportRow[]=report.rows;
-   for(let i=0;i<rows.length;i++){
-     const row=rows[i],old=originals.get(row);
-     if(old&&sameQuota(row,old)&&row.models.every((m,j)=>sameQuota(m,old.models[j])))rows[i]=old;
-   }
+   if(reusable)quotaGaps.set(rows,gaps);
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'
    ?accountSources(id,total):null;

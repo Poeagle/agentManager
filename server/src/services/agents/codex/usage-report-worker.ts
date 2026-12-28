@@ -44,6 +44,7 @@ async function build(targets:ReportTarget[]) {
       const previous=target.group?undefined:prior??cache?.read(target.key);
       let expanded: Pick<ReportResult,'day'|'hour'> | undefined;
       let binding:{token:string;rules:ReturnType<typeof reportRules>}|undefined;
+      const timings={senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
       let restored=0,usage=0,packed=0,ranked=0;
       // The identity and all SQLite inputs belong to the same read snapshot.
       const report = getDb().transaction(() => withMinuteProjection(() => {
@@ -73,7 +74,7 @@ async function build(targets:ReportTarget[]) {
         const id=target.ids[0];
         if(!target.group&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
           const days=rankingDays(next);
-          next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview);
+          next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings);
         }
         ranked=performance.now();
         return next;
@@ -109,6 +110,8 @@ async function build(targets:ReportTarget[]) {
       const finished=performance.now();
       if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
+        sender:Math.round(timings.senderMs),fold:Math.round(timings.foldMs),
+        reusedRows:timings.reusedRows,inputRows:timings.inputRows,
         engine:usageCodec,ranking:Math.round(ranked-packed),publish:Math.round(transferred-ranked),
         inlineCache:Math.round(finished-transferred),total:Math.round(finished-started),
         days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,

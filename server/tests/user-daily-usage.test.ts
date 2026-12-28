@@ -1524,6 +1524,8 @@ it('reuses the closed day when the current quota window moves forward at zero',a
 
 it('rechecks sender bindings and corrected receipts while appending to a warm account day',async()=>{
  const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {engine}=await import('../src/services/agents/usage-native.js');
+ const {withMinuteProjection}=await import('../src/services/agents/codex/usage-csv.js');
  const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
@@ -1552,11 +1554,13 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
   const first=add('first');
   exportUsageCsv(account);
   let prior:ReturnType<typeof buildRankingIndex>|undefined;
-  const read=()=>{
+  const read=(expectedReuse=0)=>{
    exportUsageCsv(account,{defer:true});
    const preview=reportPreview(account);
    expect(preview).toBeDefined();
-   prior=buildRankingIndex(account,[day],prior,preview);
+   const timings={senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
+   prior=withMinuteProjection(()=>buildRankingIndex(account,[day],prior,preview,timings));
+   if(engine?.updateReceiptGroups)expect(timings.reusedRows).toBe(expectedReuse);
    persistUsageCsv(account);
    const rows=rankingPage(prior,{account,dimension:'user',day},false).rows;
    const fresh=buildRankingIndex(account,[day]);
@@ -1565,11 +1569,13 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
   };
   add('second');
   expect(read()).toMatchObject([{name:'alice',requests:2}]);
-  expect(read()).toMatchObject([{name:'alice',requests:2}]);
+  expect(read(2)).toMatchObject([{name:'alice',requests:2}]);
+  add('third');
+  expect(read(2)).toMatchObject([{name:'alice',requests:3}]);
   tab('late','first',other);
   expect(read().find(r=>r.name==='daily-other')?.requests).toBe(1);
   db.prepare('UPDATE statistics_receipts SET total_tokens=80 WHERE source=?').run(first);
   expect(read().find(r=>r.name==='daily-other')).toBeUndefined();
-  expect(read().find(r=>r.unattributed)?.requests).toBe(1);
+  expect(read(3).find(r=>r.unattributed)?.requests).toBe(1);
  }finally{persistUsageCsv(account);vi.useRealTimers();}
 });

@@ -11,6 +11,7 @@ type UsageEngine={
  intervalWeights(text:string,change:number):string;
  tokenCost(input:number,cached:number,output:number,reasoning:number,inputRate:number,cacheRate:number,outputRate:number):number[]|null;
  summarizeReceipts(text:string):string;
+ updateReceiptGroups?(parent:string|null,next:string,data:string):string|null;
  summarizeReceiptBatch?(context:string,rows:string):string;
  rankingOrders(text:string):string;
  allocatePeriod(text:string):string;

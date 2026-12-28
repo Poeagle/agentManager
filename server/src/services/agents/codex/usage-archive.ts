@@ -55,11 +55,12 @@ function retireLegacyFiles(account:string){
 }
 
 function installTracking(index:Database.Database){
+ index.exec('CREATE TABLE scan_generation(account TEXT PRIMARY KEY,token TEXT) WITHOUT ROWID');
  index.exec('CREATE TABLE report_preview(account TEXT PRIMARY KEY,token TEXT,body TEXT,committed TEXT) WITHOUT ROWID');
  index.exec('CREATE TABLE changed(account TEXT,day TEXT,first_at TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
  // Append only while all mutations since the last committed generation
  // belong to newly inserted identities. An edit of any older row invalidates it.
- index.exec(`CREATE TABLE receipt_base(account TEXT PRIMARY KEY,day TEXT,file TEXT) WITHOUT ROWID;
+ index.exec(`CREATE TABLE receipt_base(account TEXT PRIMARY KEY,day TEXT,file TEXT,totals TEXT) WITHOUT ROWID;
    CREATE TABLE receipt_delta(account TEXT,event_id BLOB,PRIMARY KEY(account,event_id)) WITHOUT ROWID;
    CREATE TRIGGER new_receipt AFTER INSERT ON codex_usage_live
     WHEN EXISTS(SELECT 1 FROM receipt_base WHERE account=NEW.account AND day=coalesce(NEW.day,NEW.seen_day))
@@ -84,8 +85,9 @@ function installTracking(index:Database.Database){
     :'NULL';
    const endpoint=name==='codex_usage_intervals'?'end':name==='codex_quota_samples'?'checked_at':null;
    const invalidate=endpoint?`DELETE FROM quota_prefix WHERE account=${side}.account AND ${side}.${endpoint}<before;`:'';
+   const cursor=name==='codex_usage_file_checkpoints'?`DELETE FROM scan_generation WHERE account=${side}.account;`:'';
    index.exec(`CREATE TRIGGER dirty_${table}_${action}_${side} AFTER ${action} ON ${table}
-    BEGIN ${invalidate} INSERT INTO changed VALUES(${side}.account,${day},${at})
+    BEGIN ${cursor} ${invalidate} INSERT INTO changed VALUES(${side}.account,${day},${at})
      ON CONFLICT(account,day) DO UPDATE SET first_at=excluded.first_at
      WHERE excluded.first_at IS NOT NULL AND (first_at IS NULL OR excluded.first_at<first_at);
     END;`);
@@ -136,7 +138,7 @@ export function restoreArchiveRows(index:Database.Database,registered:Set<string
     if(part?.detailed)bases.push([account,manifest.day,part.usage]);
    }
    installTracking(index);
-   const seed=index.prepare('INSERT INTO receipt_base VALUES(?,?,?)');
+   const seed=index.prepare('INSERT INTO receipt_base VALUES(?,?,?,NULL)');
    for(const base of bases)seed.run(...base);
    if(!legacy)pendingSamples(index);
   })();

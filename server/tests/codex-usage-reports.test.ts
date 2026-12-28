@@ -196,6 +196,10 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   expect(full.rows).toHaveLength(5000);
   const compact=await readUsageReport(target,'hour',{metadataOnly:true});
   expect(compact).toMatchObject({total_rows:20001,next_offset:5000,version:full.version,rows:[],summary:full.summary});
+  const head=await readUsageReport(target,'day',{offset:0,limit:3});
+  expect(head.rows.map(r=>r.cwd)).toEqual(['0','1','2']);
+  const second=await readUsageReport(target,'day',{offset:1,limit:2});
+  expect(second.rows.map(r=>r.cwd)).toEqual(['1','2']);
   const crossing=await readUsageReport(target,'day',{offset:99,limit:3});
   expect(crossing.rows.map(r=>r.cwd)).toEqual(['99','100','101']);
   const periods=await readUsageReport(target,'day',{view:'periods',limit:1});

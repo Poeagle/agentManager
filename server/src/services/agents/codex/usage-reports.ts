@@ -23,7 +23,7 @@ import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
 export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean; deferCache?:boolean };
-type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
+type PackedRows = { firstCount?:number; days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   hierarchy?:RankingIndex;
   delta?:{base:string;dates:string[]};
@@ -618,9 +618,12 @@ export function packReport(report:Omit<ReportResult,'bytes'>,previous?:ReportRes
       days.set(row.date,sum);
     }
     let rawBytes=0;
-    for(let i=0;i<usage.rows.length;i+=usageReportPageSize){
-      const end=Math.min(usage.rows.length,i+usageReportPageSize);
-      const old=prior?.pages[blocks.length];
+    // Anchor blocks at the oldest row. A new row at the front can then
+    // only invalidate the leading block, even when a page boundary moves.
+    const firstCount=usage.rows.length%usageReportPageSize||usageReportPageSize;
+    for(let end=firstCount;end<=usage.rows.length;end+=usageReportPageSize){
+      const i=Math.max(0,end-usageReportPageSize);
+      const old=prior?.pages.at(-1-(usage.rows.length-end)/usageReportPageSize);
       if(old&&sameRows(old.rows,usage.rows,i,end)){
         blocks.push(old.data);
         rawBytes+=old.bytes;
@@ -636,7 +639,7 @@ export function packReport(report:Omit<ReportResult,'bytes'>,previous?:ReportRes
       blocks.push(data);
       next?.pages.push({rows:page,data,bytes:size});
     }
-    (report.packed??={})[dimension]={days:[...days],blocks,rawBytes};
+    (report.packed??={})[dimension]={days:[...days],blocks,rawBytes,firstCount};
     usage.rows=[];
   }
   return report;
@@ -652,6 +655,14 @@ export function expandReport(report:ReportResult){
       Buffer.from(block,'base64'),{maxOutputLength:16*1024*1024}).toString()));
   }
   delete report.packed;
+}
+
+// Older restart snapshots used a full leading block.
+function blockRange(packed:PackedRows,begin:number,end:number){
+  const padding=usageReportPageSize-(packed.firstCount??usageReportPageSize);
+  const first=Math.floor((begin+padding)/usageReportPageSize);
+  return {blocks:packed.blocks.slice(first,Math.ceil((end+padding)/usageReportPageSize)),
+    offset:first===0?begin:(begin+padding)%usageReportPageSize};
 }
 
 export async function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
@@ -712,9 +723,8 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
     const end=skip+Math.min(total,start+size);
     const begin=skip+start;
     if(!options.metadataOnly&&begin<end){
-      const blocks=packed.blocks.slice(Math.floor(begin/usageReportPageSize),Math.ceil(end/usageReportPageSize));
       const result=await readBlocks(JSON.stringify([version,begin,end]),{
-        kind:'page',blocks,offset:begin%usageReportPageSize,count:end-begin,
+        kind:'page',...blockRange(packed,begin,end),count:end-begin,
       });
       if(snapshots.get(target.key)!==snapshot)throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
       if(result.kind!=='page')throw Error('Invalid usage page');
@@ -775,7 +785,7 @@ async function collectRankings(snapshot:ReportResult,unit:'hour'|'day',range:Ran
       if(!from||date>=from)end+=day.count;
     }
   }
-  const blocks=packed?.blocks.slice(Math.floor(start/usageReportPageSize),Math.ceil(end/usageReportPageSize))??[];
+  const blocks=packed?blockRange(packed,start,end).blocks:[];
   const result=await readBlocks(version,{kind:'rank',blocks,rows:packed?[]:source,range,unit});
   if(result.kind!=='rank')throw Error('Invalid ranking result');
   return rangeShares(result.rows,snapshot[unit],unit,range,packed?.days.reduce((n,[,d])=>n+d.count,0)??source.length);

@@ -112,10 +112,12 @@ function minuteProjection(data:unknown[][],manifest:Manifest,date:string,all=fal
 type Overlay=(account:string,date:string,timezone:string,start:number)=>unknown[][];
 // A synchronous report pass reads the same partition for usage, pricing and
 // rankings. Share the immutable projection only inside its read transaction.
-// Only the report worker retains decoded prefixes. The native reader verifies
-// both hashes on each pass. Never keep the mutable open-minute overlay.
+// The volatile parent token names the exact append committed by the writer.
+// Never promote the open-minute overlay or a failed preview into this prefix.
 type ReceiptPrefix={
- file:string;bytes:number;rows:unknown[][];
+ file:string;bytes:number;rows:unknown[][];stamp:string;owner:object;
+ pending?:{token:string;added:unknown[][]};
+ visible?:{watermark:number;count:number};
  folded?:{closed:unknown[][];summary:unknown[][]};
 };
 const prefixes=new Map<string,ReceiptPrefix>();
@@ -123,27 +125,36 @@ const prefixBudget=16*1024*1024;
 function receiptPrefix(root:string,manifest:Manifest,date:string,part:Part):ReceiptPrefix|undefined{
  if(!codec?.readCsvTail||currentProjection===undefined||manifest.version!==3||date!==manifest.day||!part.detailed)return;
  const file=part.usage,path=join(root,file);
- const bytes=statSync(path).size;
+ const identity=stamp(path);
+ const bytes=Number(identity.split('/')[1]);
  if(bytes>prefixBudget)return;
  const key=JSON.stringify([root,date,manifest.source,manifest.timezone]);
  const old=prefixes.get(key);
+ const promoted=old?.pending&&old.pending.token===manifest.preview?.parent&&identity===part.usageStamp;
+ if(old&&(promoted||old.file===file&&old.stamp===identity)){
+  const rows=promoted?old.rows.concat(old.pending!.added):old.rows;
+  if(rows.length>25000)return;
+  return retain({...old,rows,bytes,file,stamp:identity,pending:undefined});
+ }
  const tail=old&&codec.readCsvTail(path,old.file,old.bytes);
  const data=tail!=null?JSON.parse(tail) as unknown[][]:readPart(root,file);
  if(data.some(row=>row[0]==='summary'))return;
  const added=minuteProjection(data,manifest,date,true);
  const rows=old&&tail!=null?old.rows.concat(added):added;
  if(rows.length>25000)return;
- const prefix:ReceiptPrefix={file,bytes,rows,folded:tail!=null?old?.folded:undefined};
- prefixes.delete(key);
- prefixes.set(key,prefix);
- let total=0;
- for(const cached of prefixes.values())total+=cached.bytes;
- for(const [id,cached] of prefixes){
-   if(total<=prefixBudget&&prefixes.size<=8)break;
-   prefixes.delete(id);
-   total-=cached.bytes;
+ return retain({file,bytes,rows,stamp:identity,owner:tail!=null&&old?old.owner:{},folded:tail!=null?old?.folded:undefined});
+ function retain(prefix:ReceiptPrefix){
+  prefixes.delete(key);
+  prefixes.set(key,prefix);
+  let total=0;
+  for(const cached of prefixes.values())total+=cached.bytes;
+  for(const [id,cached] of prefixes){
+    if(total<=prefixBudget&&prefixes.size<=8)break;
+    prefixes.delete(id);
+    total-=cached.bytes;
+  }
+  return prefix;
  }
- return prefix;
 }
 
 type Projection={digest:string;date:string;overlay?:Overlay;rows:unknown[][];prefix?:ReceiptPrefix;closed:number};
@@ -162,19 +173,31 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  const prefix=receiptPrefix(root,manifest,date,part);
  const watermark=manifest.liveFrom;
  let rows:unknown[][];
- if(prefix)rows=prefix.rows.filter(row=>watermark==null||!(Date.parse(String(row[10]))>=watermark));
+ if(prefix){
+  const sealed=prefix.visible&&watermark!=null&&prefix.visible.watermark<=watermark?prefix.visible.count:0;
+  rows=prefix.rows.slice(0,sealed);
+  let count=sealed;
+  for(let i=sealed;i<prefix.rows.length;i++){
+   const row=prefix.rows[i];
+   if(watermark!=null&&Date.parse(String(row[10]))>=watermark)continue;
+   if(i===count)count++;
+   rows.push(row);
+  }
+  prefix.visible=watermark==null?undefined:{watermark,count};
+ }
  else{
    const data=readPart(root,part.usage);
    rows=manifest.version===3?minuteProjection(data,manifest,date):data;
  }
  if(date===manifest.day&&manifest.preview){
-  const added=minuteProjection(manifest.preview.appended,manifest,date);
-  for(const row of added)rows.push(row);
+  const added=minuteProjection(manifest.preview.appended,manifest,date,true);
+  if(prefix)prefix.pending={token:manifest.digest,added};
+  for(const row of added)if(watermark==null||!(Date.parse(String(row[10]))>=watermark))rows.push(row);
  }
  const closed=rows.length;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
   const live=overlay(account,date,manifest.timezone,manifest.liveFrom);
-  const legacy=new Set(rows.filter(row=>row.length<12).map(row=>JSON.stringify(row.slice(2,5))));
+  const legacy=new Set((prefix?[]:rows.filter(row=>row.length<12)).map(row=>JSON.stringify(row.slice(2,5))));
   for(const row of live)if(!legacy.size||!legacy.has(JSON.stringify(row.slice(2,5))))rows.push(row);
  }
  if(currentProjection!==undefined&&date===manifest.day&&rows.length<=25000)
@@ -182,18 +205,35 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  return rows;
 }
 
+// Only identical sealed rows can seed the next generation. A watermark
+// reversal, an out-of-order insertion or a corrected file breaks the chain.
+export function sealedRows(rows:unknown[][],previous?:unknown[][]){
+ const end=currentProjection?.rows===rows?currentProjection.closed:0;
+ const reuse=!!previous&&previous.length<=end&&previous.every((row,i)=>rows[i]===row);
+ return {end,reuse};
+}
+
 // Pin the manifest to its decoded snapshot. A concurrent publication must
 // never mix new prices or identities into an older report.
 const sources=new WeakMap<UsageCsvSnapshot,Manifest>();
-export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:Iterable<string>,overlay:Overlay){
+export function csvPriceWindow(snapshot:UsageCsvSnapshot,account:string,overlay:Overlay){
+ const manifest=sources.get(snapshot);
+ if(!manifest?.preview||manifest.account!==account||!manifest.dates[manifest.day]?.detailed)return;
+ const rows=readMinuteRows(account,manifest.day,manifest,overlay);
+ if(currentProjection?.rows!==rows||!currentProjection.prefix)return;
+ return {owner:currentProjection.prefix.owner,rows,closed:currentProjection.closed,
+   token:manifest.digest,parent:manifest.preview.parent};
+}
+export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:Iterable<string>,overlay:Overlay,offset=0){
  const manifest=sources.get(snapshot);
  if(!manifest||account!==manifest.account)return null;
  const days=[...dates];
  if(!days.every(date=>manifest.dates[date]?.detailed))return null;
  return (function*(){
   for(const date of days){
-   for(const row of readMinuteRows(account,date,manifest,overlay)){
-    const [day,,cwd,model,tier,tokens,,,,hour,at]=row;
+   const rows=readMinuteRows(account,date,manifest,overlay);
+   for(let i=offset;i<rows.length;i++){
+    const [day,,cwd,model,tier,tokens,,,,hour,at]=rows[i];
     yield {day:day as string,hour:hour as string|null,cwd:cwd as string,model:model as string|null,
      tier:tier as string|null,at:at as string|null,tokens:tokens as Record<string,number|null>};
    }

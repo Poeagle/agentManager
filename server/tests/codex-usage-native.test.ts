@@ -46,6 +46,30 @@ describe.skipIf(!engine&&!nativeScanner&&process.env.npm_lifecycle_event!=='test
   writeFileSync(file,header+receipt);await compare();
  });
 
+ it('uses committed cursor generations and asks for a seed after scanner loss',async()=>{
+  const home=directory(),dir=join(home,'sessions');
+  mkdirSync(dir);
+  writeFileSync(join(dir,'test.jsonl'),'{}\n');
+  const run=async(generation:string,parent?:string)=>JSON.parse(await localCommandInput(USAGE_SCAN,
+    JSON.stringify({home,day:'2026-12-19',mode:'daily',timezone:'UTC',candidate_page:true,checkpoint_version:8,
+     cursor_generation:generation,cursor_parent:parent,checkpoints:{}}),{resident:'cursor'}));
+  expect(await run('a')).toMatchObject({cursor_generation:'a'});
+  expect(await run('b','a')).toMatchObject({cursor_generation:'b',progress:{bytes_read:0}});
+  await stopResidentScans();
+  expect(await run('c','b')).toEqual({cursor_miss:true});
+  expect(await run('d')).toMatchObject({cursor_generation:'d'});
+  renameSync(join(dir,'test.jsonl'),join(dir,'moved.jsonl'));
+  // Renaming preserves (device, inode). Replace the file while the
+  // original still exists so the filesystem cannot reuse its inode.
+  expect(await run('e','d')).toMatchObject({cursor_generation:'e'});
+  writeFileSync(join(dir,'test.jsonl'),'{}\n');
+  rmSync(join(dir,'moved.jsonl'));
+  const replaced=await run('f','e');
+  expect(replaced.inventory_ids).toHaveLength(1);
+  expect(replaced.cursor_generation).toBeUndefined();
+  expect(await run('g','e')).toEqual({cursor_miss:true});
+ });
+
  it('uses a single period denominator including unattributed, partially priced and missing data',()=>{
   const rows=[['d',[10,5]],['d',[30,null]],['empty',[0]],['unknown',[5]]];
   const output=JSON.parse(engine!.allocatePeriod(JSON.stringify({rows,samples:[['d',3],['d',6],['empty',0]]})));
@@ -83,6 +107,21 @@ describe.skipIf(!engine&&!nativeScanner&&process.env.npm_lifecycle_event!=='test
   projects[0].project_name='moved';compare();
   plans[0]=null;compare();
   rows.length=24;compare();
+ });
+
+ it('keeps sealed Rust totals separate from live overlay and refuses stale generations',()=>{
+  const model='gpt-6-astra';
+  const plan=receiptPlan(model,null,Date.now());
+  const context={projects:[{key:'x',cwd:'/x'}],plans:[plan]};
+  const row=(n:number)=>({cwd:'/x',model,input_tokens:n,cached_input_tokens:0,output_tokens:2,total_tokens:n+2});
+  const update=(parent:string|null,next:string,closed:object[],live:object[])=>engine!.updateReceiptGroups!(
+   parent,next,JSON.stringify({...context,closed,live}));
+  const full=(...rows:object[])=>engine!.summarizeReceipts(JSON.stringify({...context,rows}));
+  expect(update(null,'one',[row(1)],[row(2)])).toEqual(full(row(1),row(2)));
+  expect(update('one','two',[row(3)],[row(4)])).toEqual(full(row(1),row(3),row(4)));
+  expect(update('one','late',[],[])).toBeNull();
+  expect(update('two','three',[],[])).toEqual(full(row(1),row(3)));
+  expect(update('absent','bad',[row(9)],[])).toBeNull();
  });
 
  it('keeps the shared metric contract for API, missing tokens, reference prices and partial coverage',()=>{

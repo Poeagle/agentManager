@@ -116,7 +116,17 @@ it('serves an appended receipt and its ranking before the archive advances, then
   initModelPricing();startUsageArchive();
   const account='native',db=getDb(),timezone=usageTimezone(),day=usageDay(Date.now(),timezone);
   const target=usageReportTarget([account],false);
-  const now=Date.now(),at=(n:number)=>new Date(now-3000+n*1000).toISOString();
+  // Advance the watermark on each append. One row moves from the live
+  // minute to the closed prefix, and one new row replaces the overlay.
+  const now=Date.parse(day+'T12:00:00'),at=(n:number)=>new Date(now+n*60000).toISOString();
+  const offset=-new Date(now).getTimezoneOffset();
+  const pad=(n:number)=>String(Math.abs(n)).padStart(2,'0');
+  const hour=day+'T12:00:00'+(offset>=0?'+':'-')+pad(Math.trunc(offset/60))+':'+pad(offset%60);
+  const rate=(input:number)=>({input,cached:1,output:10});
+  db.prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)').run('openai',1,1,
+    JSON.stringify({models:{'gpt-6-astra':{bands:[{min_input_tokens:0,rates:rate(2)},{min_input_tokens:80,rates:rate(6)}]}}}));
+  const {loadModelPricing}=await import('../src/services/agents/model-pricing.js');
+  loadModelPricing();
   db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run(account,USAGE_RULE_VERSION);
   db.prepare('INSERT INTO codex_usage_sources(account,identity) VALUES(?,?)').run(account,usageIdentity(getCodexEnvironment(account)));
   db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,timezone);
@@ -126,7 +136,7 @@ it('serves an appended receipt and its ranking before the archive advances, then
    db.prepare('INSERT OR REPLACE INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,at(n));
    db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run(account,Buffer.alloc(32,n).toString('hex'),day,
     '/data/alice/app','gpt-6-astra',null,null,JSON.stringify({_timezone:timezone,input_tokens:50,cached_input_tokens:2,
-     output_tokens:4,reasoning_output_tokens:1,total_tokens:54}),new Date(Math.floor(now/3600000)*3600000).toISOString(),at(n));
+     output_tokens:4,reasoning_output_tokens:1,total_tokens:54}),hour,at(n));
    db.prepare('INSERT OR REPLACE INTO codex_usage_csv_pending VALUES(?,?,?)').run(account,day,n);
   };
   add(1);
@@ -144,12 +154,26 @@ it('serves an appended receipt and its ranking before the archive advances, then
   }});
   expect(checked).toBe(true);
   expect(dailyManifest(account)!.checkpoint).toBe(at(2));
+  for(const n of [3,4]){
+   add(n);
+   await runUsageJob({kind:'prepare',account});
+   await refreshUsageReports({account,remaining:Promise.resolve(),persist:async()=>{
+    await runUsageJob({kind:'persist',account});
+   }});
+   for(const unit of ['day','hour'] as const){
+    const view=await readUsageReport(target,unit);
+    expect(view).toMatchObject({checked_at:at(n),rows:[{tokens:{total_tokens:54*n}}]});
+    // Each request stays in the first band even as their combined input crosses 80.
+    expect(view.rows[0].estimated_usd).toBeCloseTo(n*138/1e6,12);
+   }
+   expect(readAccountRanking(target,{date:day,dimension:'project'})).toMatchObject({rows:[{requests:n}]});
+  }
   await stopUsageJobs();await stopUsageReports();
   closeDb();await initDb(startUsageArchive);
   await restoreUsageArchive(new AbortController().signal);
-  expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(2);
+  expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(4);
   await restoreUsageReports();
-  expect(await readUsageReport(target,'day')).toMatchObject({checked_at:at(2),rows:[{tokens:{total_tokens:108}}]});
+  expect(await readUsageReport(target,'day')).toMatchObject({checked_at:at(4),rows:[{tokens:{total_tokens:216}}]});
  }finally{await stopUsageJobs();await stopUsageReports();fixture.cleanup();vi.unstubAllEnvs();}
 },30000);
 

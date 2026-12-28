@@ -1061,11 +1061,12 @@ fn scan(o: &V, cache: &mut watch::Cache) -> Result<V> {
     let complete = !out.incomplete && paths.len() == inv.total && inv.total == out.complete;
     if incremental && complete && (paged || out.errors == 0) && inv.total > 0 {
         let set: HashSet<_> = ids.iter().copied().collect();
-        if !verify
-            || saved
-                .as_object()
-                .is_some_and(|m| m.keys().any(|k| !set.contains(k)))
-        {
+        let stale = saved
+            .as_object()
+            .is_some_and(|m| m.keys().any(|k| !set.contains(k)));
+        if !stale && !verify && o["cursor_generation"].is_string() {
+            result["cursor_intact"] = true.into();
+        } else if !verify || stale {
             result["inventory_ids"] = json!(ids)
         }
     }
@@ -1106,6 +1107,7 @@ fn scan(o: &V, cache: &mut watch::Cache) -> Result<V> {
 }
 fn run() -> Result<()> {
     let mut cache = watch::Cache::default();
+    let mut cursors: Option<(String, V, usize)> = None;
     let mut input = io::stdin().lock();
     let mut output = io::BufWriter::with_capacity(65536, io::stdout().lock());
     loop {
@@ -1124,7 +1126,59 @@ fn run() -> Result<()> {
             let buf = B64.decode(encoded)?;
             o = serde_json::from_reader(ZlibDecoder::new(buf.as_slice()).take(256 * 1024 * 1024))?
         }
-        let result = scan(&o, &mut cache)?;
+        // The collector names the previous bank only after its SQLite
+        // transaction committed. A restarted scanner asks for a fresh seed.
+        let generation = o["cursor_generation"].as_str().map(str::to_owned);
+        let mut retained_bytes = None;
+        if let Some(parent) = o["cursor_parent"].as_str() {
+            let Some((_, saved, bytes)) = cursors.take().filter(|(id, _, _)| id == parent) else {
+                output.write_all(b"{\"cursor_miss\":true}\n")?;
+                output.flush()?;
+                continue;
+            };
+            retained_bytes = Some(bytes);
+            o["checkpoints"] = saved;
+        }
+        let mut result = scan(&o, &mut cache)?;
+        if let Some(key) = generation {
+            if key.len() <= 64
+                && o["checkpoints"].is_object()
+                && result["inventory_complete"] == true
+                && !yes(&result["more"])
+                && !yes(&result["events_truncated"])
+                && o["cold"].is_null()
+            {
+                if result
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cursor_intact")
+                    .is_some()
+                {
+                    let mut saved = o["checkpoints"].take();
+                    // Account for the serialized size of the edited entries
+                    // only. Each new file id is 64 hex digits plus JSON syntax.
+                    let mut bytes = match retained_bytes {
+                        Some(n) => n,
+                        None => serde_json::to_vec(&saved)?.len(),
+                    };
+                    let map = saved.as_object_mut().unwrap();
+                    if let Some(changed) = result["checkpoints"].as_object() {
+                        for (id, value) in changed {
+                            bytes += serde_json::to_vec(value)?.len();
+                            if let Some(old) = map.insert(id.clone(), value.clone()) {
+                                bytes -= serde_json::to_vec(&old)?.len();
+                            } else {
+                                bytes += id.len() + 4;
+                            }
+                        }
+                    }
+                    if map.len() <= 20000 && bytes <= 4 * MIB {
+                        cursors = Some((key.clone(), saved, bytes));
+                        result["cursor_generation"] = key.into();
+                    }
+                }
+            }
+        }
         serde_json::to_writer(&mut output, &result)?;
         output.write_all(b"\n")?;
         output.flush()?;

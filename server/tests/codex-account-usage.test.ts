@@ -1068,6 +1068,7 @@ it('reuses unchanged dates and refreshes only the dirty date with full rebuild p
  const reused=buildAccountUsageReports('native',20000,{...mismatch,key:'fixture',bytes:0,generatedAt:end});
  expect(reused.day.progress.recalculated_daily_rows).toBe(0);
  expect(reused.day.rows).toEqual(mismatch.day.rows);
+ expect(reused.day.rows.find(row=>row.date==='2026-01-02')).toBe(mismatch.day.rows.find(row=>row.date==='2026-01-02'));
  expect(reused.hour.rows).toEqual(mismatch.hour.rows);
  expect(reused.hour.partial).toBe(true);
  expect(reused.day.partial).toBe(true);

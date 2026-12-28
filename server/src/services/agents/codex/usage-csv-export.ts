@@ -23,13 +23,43 @@ export function usageCsvPending(account: string) {
   {from_day:string;revision:number} | undefined;
 }
 
+type VerifiedBase={manifest:Manifest;totals?:string};
+// The receipt_base row is removed by the writer on edits and deletes.
+// When it still matches, only inserted receipts can affect the counters.
+function projectedTotals(account:string,date:string,base?:VerifiedBase){
+ const db=getDb();
+ const file=base?.manifest.dates[date]?.usage;
+ const saved=file&&db.prepare('SELECT totals FROM account_ram.receipt_base WHERE account=? AND day=? AND file=?')
+   .pluck().get(account,date,file) as string|null;
+ const totals=new Map<string,Record<string,number|null>>(saved?JSON.parse(saved):[]);
+ for(const row of projectedUsageAggregates(account,date,null,db,!!saved)){
+  const next=JSON.parse(row.tokens),old=totals.get(row.event_key);
+  if(old)for(const key of [...tokenFields,'requests']){
+   next[key]=old[key]==null||next[key]==null?null:old[key]+next[key];
+  }
+  totals.set(row.event_key,next);
+ }
+ if(base&&totals.size<=512){
+  const body=JSON.stringify([...totals]);
+  if(Buffer.byteLength(body)<=128*1024)base.totals=body;
+ }
+ return totals;
+}
+
 /** Project pending dates from the ledger without writing files. The same
  * projection serves readers before the collector publishes the CSV. */
-export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay?:string;timezone?:string;incremental?:boolean}={}):UsageCsvSnapshot {
+export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay?:string;timezone?:string;incremental?:boolean}={},base?:VerifiedBase):UsageCsvSnapshot {
  const db=getDb(),timezone=options.timezone??usageTimezone(),today=usageDay(Date.now(),timezone),groups=new Map<string,any[]>();
  let prior:ReturnType<typeof readUsageCsv>=null;
  let damaged=false;
- try{prior=readUsageCsv(account,false,options.incremental?new Set():undefined);}catch{
+ if(base){
+  // All stamps and the manifest digest were checked by this export.
+  // Only historical observed hours are needed for a same-day projection.
+  const {day,source,checkpoint,dates}=base.manifest;
+  const observed:unknown[][]=[];
+  for(const pair of Object.values(dates))for(const [,hour,value] of pair.observed)observed.push([hour,value]);
+  prior={day,source,checkpoint,timezone,observed,history:[],current:[],quota:[]};
+ }else try{prior=readUsageCsv(account,false,options.incremental?new Set():undefined);}catch{
   // An older generation is only evidence for legacy observations.
   // Its token totals can predate the newest committed requests.
   damaged=true;
@@ -42,7 +72,7 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  // disagrees, it needs no per-request UI projection to discover summary rows.
  if(options.incremental&&from===today&&accountIndex(db.name)&&
     !db.prepare('SELECT 1 FROM account_ram.codex_usage_live WHERE account=? AND day>=? AND (day>? OR at IS NULL) LIMIT 1').get(account,today,today)){
-  const detail=new Map(projectedUsageAggregates(account,from).map(r=>[r.event_key,JSON.parse(r.tokens)]));
+  const detail=projectedTotals(account,from,base);
   const seen=new Set<string>();
   const matches=usageAggregates(account,from).every(row=>{
     const counters=JSON.parse(row.tokens),key=aggregateKey(row,counters),actual=detail.get(key);
@@ -183,7 +213,8 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
   }catch{from=null;}
  }
  const intervals=performance.now();
- const snapshot=projectUsageCsv(account,{rebuild:!from,incremental:true,fromDay:from??undefined,timezone});
+ const verified:VerifiedBase|undefined=active&&from===today&&prior?.day===today?{manifest:prior}:undefined;
+ const snapshot=projectUsageCsv(account,{rebuild:!from,incremental:true,fromDay:from??undefined,timezone},verified);
  // Preserve the observation window with the same projection as the hours.
  // Never age out the only raw sample before the manifest has been committed.
  if(status?.identity&&status.checked_at&&samples){
@@ -200,6 +231,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  // verified generation. Corrections and legacy summaries commit first.
  const base=prior?.dates[today];
  let token:string|undefined;
+ let previewDelta:unknown[][]|undefined;
  if(options.defer&&active&&from===today&&prior?.day===today&&base?.detailed&&liveFrom!=null&&
     snapshot.current.length<=4096&&snapshot.current.every(row=>!!row[1])&&!snapshot.history.length&&prepared.size<32){
   const appended=archive.dirty.size?archive.appended?.(today,base.usage):[];
@@ -209,6 +241,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
    const body=JSON.stringify({parent,snapshot:{...snapshot,current:[],quota:[]},appended,base:prior!.digest} satisfies UsagePreview);
    if(Buffer.byteLength(body)<=1024*1024){
     token=randomUUID();
+    previewDelta=appended;
     db.prepare('INSERT OR REPLACE INTO account_ram.report_preview VALUES(?,?,?,NULL)').run(account,token,body);
     prepared.set(account,commit);
     return;
@@ -218,6 +251,16 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  commit();
  function commit(){
   const archived=performance.now();
+  // A promoted prefix must have exactly the same order as its preview.
+  // If the append was invalidated, commit a repair without authorizing reuse.
+  if(token&&archive.dirty.size){
+   const delta=archive.appended?.(today,base!.usage);
+   if(!delta||JSON.stringify(delta)!==JSON.stringify(previewDelta)){
+    token=undefined;
+    if(verified)verified.totals=undefined;
+   }
+   else archive.appended=()=>delta;
+  }
   publishUsageCsv(account,snapshot,projection,{archive,from,liveFrom});
   const written=performance.now();
   if(active){
@@ -233,7 +276,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
    const part=manifest.dates[today];
    db.prepare('DELETE FROM account_ram.receipt_delta WHERE account=?').run(account);
    db.prepare('DELETE FROM account_ram.receipt_base WHERE account=?').run(account);
-   if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?)').run(account,today,part.usage);
+   if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?,?)').run(account,today,part.usage,verified?.totals??null);
    db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
   })();
   const done=performance.now();

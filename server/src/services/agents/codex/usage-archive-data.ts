@@ -37,19 +37,26 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
  }
  for(const day of dirty)dates.add(day);
  const readings=new Map<string,unknown[][]>();
- const clock=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});
- const start=from?new Date(Date.parse(from)-86400000).toISOString():'';
- const samples=db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_quota_samples'").get();
- const quota=db.prepare((samples?`SELECT 'sample',checked_at,used,reset_at,email,identity FROM codex_quota_samples
-   WHERE account=? AND checked_at>=? UNION ALL `:'')+`SELECT 'interval',end,data,start,NULL,identity FROM codex_usage_intervals
-   WHERE account=? AND end>=? ORDER BY 2,1`);
- for(const row of quota.raw().iterate(...(samples?[account,start]:[]),account,start) as Iterable<unknown[]>){
-  const date=clock.format(Date.parse(String(row[1])));
-  if(from&&date<from)continue;
-  const group=readings.get(date)??[];
-  group.push(row);
-  dates.add(date);
-  readings.set(date,group);
+ // Quota observations for the report come from projectQuota. Serialize
+ // the raw sample and interval archive only when the writer commits.
+ let loaded=false;
+ function loadReadings(){
+  if(loaded)return;
+  const clock=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const start=from?new Date(Date.parse(from)-86400000).toISOString():'';
+  const samples=db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_quota_samples'").get();
+  const quota=db.prepare((samples?`SELECT 'sample',checked_at,used,reset_at,email,identity FROM codex_quota_samples
+    WHERE account=? AND checked_at>=? UNION ALL `:'')+`SELECT 'interval',end,data,start,NULL,identity FROM codex_usage_intervals
+    WHERE account=? AND end>=? ORDER BY 2,1`);
+  for(const row of quota.raw().iterate(...(samples?[account,start]:[]),account,start) as Iterable<unknown[]>){
+   const date=clock.format(Date.parse(String(row[1])));
+   if(from&&date<from)continue;
+   const group=readings.get(date)??[];
+   group.push(row);
+   dates.add(date);
+   readings.set(date,group);
+  }
+  loaded=true;
  }
  const active=!!accountIndex(db.name)&&!!db.prepare("SELECT 1 FROM pragma_database_list WHERE name='account_ram'").get();
  const partition=active?db.prepare('SELECT file FROM usage_partitions WHERE account=? AND day=?').pluck():null;
@@ -61,7 +68,10 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
   const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
   return [minute,...row.map(pack)];
  }
- return {tracked:active,dates,dirty,readings,get state(){return encodeState();},
+ return {tracked:active,dirty,
+ get dates(){loadReadings();return dates;},
+ get readings(){loadReadings();return readings;},
+ get state(){return encodeState();},
  appended(date,file){
   if(!active||date!==from||dirty.size!==1||!dirty.has(date)||
      !db.prepare('SELECT 1 FROM account_ram.receipt_base WHERE account=? AND day=? AND file=?').get(account,date,file))return;
