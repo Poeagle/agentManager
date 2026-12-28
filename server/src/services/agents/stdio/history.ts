@@ -1,4 +1,5 @@
 import { conversationMessageId } from '../../conversation-reader.js';
+import { publicTokenCounters, tokenFields, type ConversationUsage } from '../../conversation-usage.js';
 import Database from 'better-sqlite3';
 import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -13,6 +14,31 @@ export function homeFor(agent: string, id: string) {
   return join(dirname(config.dbPath), 'managed-sessions', agent, id);
 }
 export type Binding = { owner: string; remote: string; model: string; effort?: string; environment: string };
+type Receipt = {
+  total: ConversationUsage['total'];
+  last: ConversationUsage['last'];
+  observed_at: string | null;
+  model?: string;
+};
+
+function addReceipt(previous: Receipt | undefined, message: AgentMessage, last?: Record<string, number | null>, model?: string) {
+  const stats = message.statistics;
+  if (!stats?.tokens) return previous;
+  const total = publicTokenCounters(stats.tokens);
+  if (previous) {
+    for (const key of tokenFields) {
+      const a = previous.total[key], b = total[key];
+      total[key] = a === null || b === null ? null : a + b;
+    }
+  }
+  return {
+    total,
+    last: publicTokenCounters(last ?? (stats.requests === 1 ? stats.tokens : null)),
+    observed_at: stats.item_at ?? message.timestamp,
+    model,
+  };
+}
+
 export class Journal {
   private db: Database.Database;
   constructor(
@@ -74,11 +100,32 @@ export class Journal {
   accept(id: string) {
     this.db.prepare('UPDATE messages SET accepted=1 WHERE id=?').run(id);
   }
-  save(message: AgentMessage) {
-    return Number(
+  receipt(): Receipt | undefined {
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").get()) {
+      const row = this.db.prepare('SELECT body FROM usage WHERE id=1').get() as { body: string } | undefined;
+      return row && JSON.parse(row.body);
+    }
+    // Old journals contain per-turn counters only. A truncated page must never
+    // be presented as the whole session. New writes checkpoint totals atomically.
+    const page = this.page('', { limit: 500 });
+    let result: Receipt | undefined;
+    for (const message of page.messages) result = addReceipt(result, message);
+    if (result && page.has_more) result.total = publicTokenCounters(null);
+    return result;
+  }
+  save(message: AgentMessage, last?: Record<string, number | null>, model?: string) {
+    const insert = () => Number(
       this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message))
         .lastInsertRowid,
     );
+    if (!message.statistics?.tokens) return insert();
+    return this.db.transaction(() => {
+      const receipt = addReceipt(this.receipt(), message, last, model);
+      const sequence = insert();
+      this.db.exec('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+      this.db.prepare('INSERT OR REPLACE INTO usage VALUES(1, ?)').run(JSON.stringify(receipt));
+      return sequence;
+    })();
   }
   page(generation: string, q: AgentHistoryQuery = {}) {
     const limit = Math.max(1, Math.min(q.limit || 60, 500));
@@ -115,6 +162,16 @@ export class Journal {
   }
 }
 
+export function storedReceipt(agent: string, c: AgentContext) {
+  if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId) || !existsSync(join(homeFor(agent, c.nativeId), 'public.sqlite'))) return;
+  const log = new Journal(homeFor(agent, c.nativeId));
+  try {
+    log.binding(c);
+    return log.receipt();
+  } finally {
+    log.close();
+  }
+}
 export function storedModel(agent: string, c: AgentContext) {
   if (!c.nativeId) return;
   const log = new Journal(homeFor(agent, c.nativeId));

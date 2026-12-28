@@ -1,8 +1,8 @@
 # Provider 协议、共享与授权
 
-## openCode、dsh 或 Pi 或 Pi
+## openCode、dsh 或 Pi
 
-在「Agent 配置 → 新增 Provider」选择 openCode、dsh 或 Pi 或 Pi，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
+在「Agent 配置 → 新增 Provider」选择 openCode、dsh 或 Pi，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
 
 用当前用户调用 `platform_api`。读取配置需要设置读权限，探测和写入需要设置写权限，权限不足返回 403。
 

@@ -1,3 +1,4 @@
+import { providerModelMetadata } from '../provider-pricing.js';
 import { getDb } from '../../../db/index.js';
 import { environmentAccessChanged, environmentUserOverride } from '../environment-access.js';
 import {
@@ -115,6 +116,10 @@ export function managedProviders(agent: string, owner: ModelSource) {
   // Pre-catalog sessions stored the owner's raw binding. Only restoration can resolve it.
   const source: ModelSource = {
     ...owner,
+    contextWindow(id, model) {
+      const p = all().find(item => binding(item) === id);
+      return providerModelMetadata(model, p?.fields.baseUrl, p?.fields).context_window ?? null;
+    },
     choices: (user, id) => (id?.startsWith(owner.bindingFor('')) ? owner.choices(user) : providers(user)),
     removed(id) {
       const p = all().find((item) => binding(item) === id);

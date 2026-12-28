@@ -1,3 +1,4 @@
+import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
 import { isAdmin } from '../../../auth.js';
 import { conversationMessageId } from '../../conversation-reader.js';
@@ -56,6 +57,7 @@ export class Runtime implements Events {
     public model: string,
     public effort: string,
     private onIdle: () => void,
+    private usageFrame: (context: AgentContext) => ConversationUsageFrame | undefined,
     remote?: string,
   ) {
     this.remote = remote ?? '';
@@ -378,7 +380,7 @@ export class Runtime implements Events {
     if (message.role === 'assistant' && message.phase !== 'commentary' && message.turn_id) {
       message.statistics = this.usage?.snapshot(message.turn_id, message.id, this.started, now());
     }
-    const sequence = this.journal.save(message);
+    const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model);
     if (message.statistics) message.statistics.sequence = sequence;
     message = { ...message, sequence };
     this.messages = [...this.messages.slice(-31), message];
@@ -487,6 +489,13 @@ export class Runtime implements Events {
     );
     this.publish();
     this.scheduleIdle();
+    if (this.messages.at(-1)?.statistics?.tokens) {
+      // A telemetry read failure must not invalidate a persisted reply.
+      try {
+        const frame = this.usageFrame(this.context);
+        if (frame) for (const emit of this.listeners) emit(frame);
+      } catch { /* Controls can recover the receipt on reconnect. */ }
+    }
   }
   async interrupt(expected?: string) {
     const turn = this.turn;

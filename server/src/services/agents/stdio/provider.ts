@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
 
 export interface ModelSource {
+  contextWindow?(binding: string, model: string): number | null;
   bindingFor(id: string): string;
   probe(endpoint: string, key: string): Promise<import('../types.js').AgentProviderDetection>;
   choices(

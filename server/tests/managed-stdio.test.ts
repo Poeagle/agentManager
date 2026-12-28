@@ -386,6 +386,48 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     }
     await expect(post('model1')).rejects.toThrow();
   });
+  it('restores idle, stopped and unfinished signals and usage without launching the CLI', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    // Simulate a server restart before populating the journal outside the stream.
+    detachManagedAgents();
+    await engine.lifecycle.release(c);
+    const check = async (state: string) => expect((await engine.runtime.read(c)).state).toBe(state);
+    await check('ready');
+    const log = new Journal(homeFor(agent, c.nativeId!));
+    const save = (phase?: 'final' | 'error', text = 'reply') => {
+      const id = randomUUID().replaceAll('-', '');
+      log.save({ id, turn_id: id, role: phase ? 'assistant' : 'user', text, timestamp: new Date().toISOString(),
+        phase, ...(phase === 'final' ? { statistics: {
+          turn_id: id, message_id: id, sequence: 0, complete: true, requests: 1, tool_calls: 0, tool_rounds: 0,
+          tokens: { input_tokens: 100, cached_input_tokens: 50, output_tokens: 7, total_tokens: 107 },
+        } } : {}) });
+    };
+    try {
+      save();
+      await check('interrupted');
+      save('final');
+      await check('idle');
+      const legacy = new Database(join(log.home, 'public.sqlite'), { fileMustExist: true });
+      try { legacy.exec('DROP TABLE IF EXISTS usage'); } finally { legacy.close(); }
+      expect((await engine.controls.read(c)).usage?.total.total_tokens).toBe(107);
+      save('error');
+      await check('failed');
+      save('error', '任务已停止');
+      await check('interrupted');
+      save('final');
+      await check('idle');
+      const expected = { total: { total_tokens: 214, cached_input_tokens: 100 }, last: { total_tokens: 107 } };
+      expect((await engine.controls.read(c)).usage).toMatchObject(expected);
+      expect((await engine.telemetry.read(c)).usage).toMatchObject(expected);
+      const frames: unknown[] = [];
+      engine.stream.observe(c, frame => { if (frame.type === 'usage') frames.push(frame); })();
+      expect(frames).toMatchObject([{ native_id: c.nativeId, usage: expected }]);
+      await expect(engine.telemetry.read({ ...c, session: { ...c.session, created_by_user_id: 'someone-else' } })).rejects.toThrow();
+    } finally {
+      log.close();
+    }
+  });
   it('reconciles repeated inputs and supports HTTP cursors in both directions', async () => {
     const { session } = (await create(binding)).json();
     const root = '/api/sessions/' + session.id;
@@ -960,6 +1002,7 @@ describe('managed model receipts', () => {
         output_tokens: 20,
       },
     });
+    expect(usage.last?.total_tokens).toBe(110);
     expect(stats.cost?.amount).toBeCloseTo(0.000524, 8);
   });
   it('keeps unknown counters and incomplete usage distinct from zero', async () => {
@@ -976,6 +1019,9 @@ describe('managed model receipts', () => {
       tokens: { total_tokens: 3, cached_input_tokens: null, reasoning_output_tokens: null },
       cost: null,
     });
+    expect(usage.last?.total_tokens).toBe(3);
+    await request(usage, true, 'data: [DONE]\n');
+    expect(usage.last).toBeUndefined();
   });
 });
 

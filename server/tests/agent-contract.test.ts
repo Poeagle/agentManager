@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.12.0');
+    expect(contract.version).toBe('7.13.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
       .toContain('openCode, dsh and Pi send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
@@ -77,6 +77,7 @@ describe('Agent API contract', () => {
     }
     for (const path of ['/api/sessions/:id/controls','/api/sessions/:id/conversation/stream']) {
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('last.total_tokens');
+      expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('openCode, dsh and Pi');
     }
     expect(contract.endpoints.find(e=>e.method==='PUT'&&e.path==='/api/sessions/:id/access/:userId')?.request).toHaveProperty('shared_history');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/resume')?.request).toHaveProperty('initial_input');

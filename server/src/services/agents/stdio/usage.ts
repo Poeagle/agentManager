@@ -100,6 +100,8 @@ function monitor(stream: boolean, record: (tokens: Tokens) => void) {
 export class TurnUsage {
   private requests = 0;
   private receipts = 0;
+  // A turn can issue multiple requests. Context occupancy uses only the latest.
+  last?: Tokens;
   private totals: Tokens | null = null;
   private calls = new Set<string>();
   private rounds = new Set<number>();
@@ -116,10 +118,12 @@ export class TurnUsage {
     this.rounds.add(this.requests);
   }
   request(baseUrl: string, model: string, stream: boolean) {
-    this.requests++;
+    const request = ++this.requests;
+    this.last = undefined;
     const at = new Date().toISOString();
     return monitor(stream, (tokens) => {
       this.receipts++;
+      if (request === this.requests) this.last = tokens;
       if (!this.totals) this.totals = { ...tokens };
       else
         for (const [key, value] of Object.entries(tokens)) {

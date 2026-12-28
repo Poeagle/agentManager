@@ -59,6 +59,8 @@
 
 查 `session.controls`，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
 
+openCode、dsh 和 Pi 的底栏使用当前原生会话的回执。若两次请求各用 120 个 Token，`usage.total.total_tokens` 为 240，`usage.last.total_tokens` 为 120。多次工具往返也只用最后一次请求计算上下文占用。缺少回执、旧记录缺失字段或模型容量未知时，相应读数可为空。查询状态灯时看 `agent_runtime.state`，空闲释放进程后仍可从记录恢复就绪或已结束状态。中断、失败和状态未知有独立的提示。
+
 ## 批量删除会话记录
 
 用户在 Dashboard 打开项目行的「会话记录」，勾选自己的已结束会话并确认批量删除。网页用浏览器登录状态提交 `POST /api/sessions/records/ended`，每个项目一次最多提交 1,000 个会话。HTTP 202 表示至少一条已进入后台队列，网页保留未受理的记录供核对。若队列已满可待后台清理后再次提交剩余记录。

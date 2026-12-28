@@ -1,9 +1,10 @@
+import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { capabilities, type AgentContext, type AgentDefinition, type ModelPreference } from '../types.js';
+import { capabilities, type AgentContext, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
-import { Journal, homeFor, purge, readPage, storedModel } from './history.js';
+import { Journal, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
 import { provider, reasoningEfforts, type ModelSource } from './provider.js';
 import type { Driver } from './protocol.js';
 import { managedProviders } from './providers.js';
@@ -28,6 +29,7 @@ export function stdioAdapter(
       'input',
       'stream',
       'controls',
+      'usage',
       'model',
       'effort',
       'questions',
@@ -59,11 +61,35 @@ export function stdioAdapter(
     if (
       runtime &&
       (runtime.context.session.id !== c.session.id ||
+        runtime.context.session.created_by_user_id !== c.session.created_by_user_id ||
         runtime.context.session.agent_environment_id !== c.session.agent_environment_id)
     )
       throw Error('会话绑定已变化');
     return runtime;
   };
+  function usageFrame(c: AgentContext): ConversationUsageFrame | undefined {
+    const current = get(c);
+    const receipt = current ? current.journal.receipt() : storedReceipt(id, c);
+    if (!receipt?.observed_at || !c.nativeId) return;
+    const { total, last, model, observed_at } = receipt;
+    const binding = c.session.agent_environment_id;
+    const window = model && binding ? source.contextWindow?.(binding, model) ?? null : null;
+    return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, window } };
+  }
+  function restoredState(c: AgentContext): AgentRuntime {
+    const page = readPage(id, c, { limit: 1 });
+    const last = page?.messages.at(-1);
+    let state: AgentRuntime['state'] = 'interrupted';
+    if (!page) state = 'unknown';
+    else if (!last) state = 'ready';
+    else if (last.role === 'assistant' && last.phase === 'final') state = 'idle';
+    else if (last.phase === 'error' && last.text !== '任务已停止') state = 'failed';
+    return {
+      source: 'managed_stdio', session_id: c.nativeId, state, reason: state,
+      observed_at: new Date().toISOString(), last_activity_at: last?.timestamp ?? null,
+      last_turn_ended_at: state === 'idle' ? last?.statistics?.item_at ?? null : null,
+    };
+  }
   const closing = new Map<string, Promise<void>>();
   async function release(c: AgentContext) {
     const handle = c.nativeId;
@@ -109,6 +135,7 @@ export function stdioAdapter(
         () => {
           if (runtime && live.get(handle) === runtime) void release(runtime.context);
         },
+        usageFrame,
         binding?.remote,
       );
       const k = key(runtime.context);
@@ -221,16 +248,14 @@ export function stdioAdapter(
     history: {
       read: async (c, q) => readPage(id, c, q),
     },
+    telemetry: {
+      read: async (c) => {
+        const frame = usageFrame(c);
+        return { usage: frame?.usage ?? null, observed_at: frame?.observed_at ?? null };
+      },
+    },
     runtime: {
-      read: async (c) =>
-        get(c)?.state() ?? {
-          source: 'managed_stdio',
-          state: 'unknown',
-          session_id: c.nativeId,
-          reason: 'detached',
-          observed_at: new Date().toISOString(),
-          last_activity_at: null,
-        },
+      read: async (c) => get(c)?.state() ?? restoredState(c),
       liveExecution: (_, native) => live.get(native)?.state().state,
       subscribe: (c, changed) => subscribe(changes, c, changed),
     },
@@ -289,6 +314,7 @@ export function stdioAdapter(
             defaultEffort: levels[0] ?? '',
           };
         });
+        const frame = usageFrame(c);
         const current = choices.find((item) => item.model === model);
         return {
           model,
@@ -304,9 +330,9 @@ export function stdioAdapter(
           permission: null,
           approval: null,
           service_tier: null,
-          usage: null,
+          usage: frame?.usage ?? null,
           limits: [],
-          usage_observed_at: null,
+          usage_observed_at: frame?.observed_at ?? null,
           models: choices,
           loaded: !!model,
           warning: null,
@@ -351,6 +377,10 @@ export function stdioAdapter(
             completed_at: null,
             stage: 'idle',
           });
+        if (c.streamFormat !== 'state') {
+          const frame = usageFrame(c);
+          if (frame) emit(frame);
+        }
         return Object.assign(subscribe(subscriptions, c, emit), {
           respond: (id: string, answer: unknown) => {
             const current = get(c);
