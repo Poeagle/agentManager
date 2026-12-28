@@ -172,6 +172,9 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  const root=usageCsvDirectory(account);
  const prefix=receiptPrefix(root,manifest,date,part);
  const watermark=manifest.liveFrom;
+ // A late receipt may follow an open minute. Include it now, but replay
+ // everything after the gap when the minute becomes visible.
+ let gap:number|undefined;
  let rows:unknown[][];
  if(prefix){
   const sealed=prefix.visible&&watermark!=null&&prefix.visible.watermark<=watermark?prefix.visible.count:0;
@@ -183,6 +186,7 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
    if(i===count)count++;
    rows.push(row);
   }
+  if(count<prefix.rows.length)gap=count;
   prefix.visible=watermark==null?undefined:{watermark,count};
  }
  else{
@@ -192,9 +196,12 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  if(date===manifest.day&&manifest.preview){
   const added=minuteProjection(manifest.preview.appended,manifest,date,true);
   if(prefix)prefix.pending={token:manifest.digest,added};
-  for(const row of added)if(watermark==null||!(Date.parse(String(row[10]))>=watermark))rows.push(row);
+  for(const row of added){
+   if(watermark!=null&&Date.parse(String(row[10]))>=watermark)gap??=rows.length;
+   else rows.push(row);
+  }
  }
- const closed=rows.length;
+ const closed=gap??rows.length;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
   const live=overlay(account,date,manifest.timezone,manifest.liveFrom);
   const legacy=new Set((prefix?[]:rows.filter(row=>row.length<12)).map(row=>JSON.stringify(row.slice(2,5))));

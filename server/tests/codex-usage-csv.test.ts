@@ -1,7 +1,7 @@
 import {it,expect,beforeEach,afterEach} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {encodeCsv,decodeCsv,publishUsageCsv,readUsageCsv,usageCsvDirectory,csvUsageBreakdown} from '../src/services/agents/codex/usage-csv.js';
-import {writeFileSync,readdirSync,readFileSync} from 'node:fs';
+import {renameSync,writeFileSync,readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 let fixture:ReturnType<typeof createTestDatabase>;beforeEach(()=>fixture=createTestDatabase());afterEach(()=>fixture.cleanup());
 it('roundtrips paths and metadata without losing commas, quotes, newlines, nulls or zero',()=>{
@@ -257,8 +257,30 @@ it('reuses only verified complete CSV prefixes across report passes and rereads 
  expect(read().rows).toHaveLength(1);
  expect(live).toBe(5);
  const file=join(usageCsvDirectory(account),dailyManifest(account)!.dates[day].usage);
- writeFileSync(file,encodeCsv(receiptColumns,[receipt(1,'/z')]));
+ // A same-size overwrite can share the original ctime on coarse clocks.
+ writeFileSync(file+'.replacement',encodeCsv(receiptColumns,[receipt(1,'/z')]));
+ renameSync(file+'.replacement',file);
  expect(read).toThrow('checksum');
+});
+
+it('keeps the contiguous sealed prefix when a live receipt precedes a late append',async()=>{
+ const {engine}=await import('../src/services/agents/usage-native.js');
+ if(!engine)return;
+ const {dailyManifest,readMinuteRows,withMinuteProjection,sealedRows}=await import('../src/services/agents/codex/usage-csv.js');
+ const day='2026-01-01',hour=day+'T00:00:00Z',account='late';
+ const receipt=(n:number)=>[hour,'event'+n,day,'UTC',day,'/a','model',null,null,hour,day+'T00:0'+n+':05Z',
+  10,5,1,0,11,JSON.stringify({_session:'s'}),null,null,null];
+ const snapshot={day,timezone:'UTC',current:[],history:[],quota:[],checkpoint:hour};
+ publishUsageCsv(account,snapshot,undefined,{from:null,liveFrom:Date.parse(hour)+180000,
+  archive:{dates:new Set([day]),dirty:new Set([day]),readings:new Map(),
+   state:encodeCsv(['relation','fields'],[]),receipts:()=>[receipt(1)]}});
+ const manifest=dailyManifest(account)!;
+ const preview={snapshot,base:manifest.digest,appended:[receipt(3),receipt(2)]};
+ withMinuteProjection(()=>{
+  const rows=readMinuteRows(account,day,{...manifest,preview});
+  expect(rows.map(row=>row[11])).toEqual(['event1','event2']);
+  expect(sealedRows(rows).end).toBe(1);
+ });
 });
 
 it('keeps the committed CSV generation readable on failed native batch sync and retries cleanly',async()=>{

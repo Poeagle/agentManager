@@ -17,13 +17,15 @@ const port = parentPort!;
 const warm = new Map<string,ReportResult>();
 const warmLimit = 48 * 1024 * 1024;
 async function build(targets:ReportTarget[]) {
+  const setupStarted=performance.now();
   let cache: ReturnType<typeof openUsageReportCache> | undefined;
   try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
   const retained = new Set(targets.map(target=>target.key));
   for (const key of warm.keys()) if (!retained.has(key)) warm.delete(key);
   const budget={remaining:8*1024*1024};
   let retainedBytes=0;
-  loadModelPricing();
+  const pricesStarted=performance.now();
+  loadModelPricing(true);
   const deferred=targets.some(t=>t.deferCache);
   // Extra retained bodies are optional. Never stall publication to make
   // room for another restart snapshot.
@@ -132,6 +134,7 @@ async function build(targets:ReportTarget[]) {
     try{write();}catch{console.warn('Usage restart snapshot write failed');}
   }
   if(published-batchStarted>=100)console.info('Usage report batch (ms)',JSON.stringify({
+    setup:Math.round(pricesStarted-setupStarted),pricing:Math.round(batchStarted-pricesStarted),
     ready:Math.round(published-batchStarted),archive:Math.round(committed-published),restartCache:Math.round(performance.now()-committed),
   }));
   port.once('message',build);

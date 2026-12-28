@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {engine as usageEngine} from './usage-native.js';
 import {getDb} from '../../db/index.js';
 import {readFileSync} from 'node:fs';
@@ -490,9 +491,22 @@ export function refreshStoredPricing(catalog:Catalog){
  if(latest!==pricingSnapshot(catalog)?.from)load(catalog);
 }
 
-function load(catalog:Catalog){
- const snapshots=getDb().prepare('SELECT valid_from,retrieved,data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC').all(catalog) as Array<{valid_from:number;retrieved:number;data:string}>;
- current.set(catalog,snapshots.map(row=>({from:row.valid_from,checked:row.retrieved,data:JSON.parse(row.data)})));
+// The report worker owns its parsed prices. A correction can keep both
+// timestamps, so verify the stored bytes before reusing a snapshot.
+const digests=new WeakMap<PricingData,string>();
+function load(catalog:Catalog,reuse=false){
+ const previous=reuse?new Map(current.get(catalog)?.map(row=>[row.from,row.data])):undefined;
+ const column=reuse?'CAST(data AS BLOB)':'data';
+ const rows=getDb().prepare(`SELECT valid_from,retrieved,${column} AS data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC`).iterate(catalog) as Iterable<{valid_from:number;retrieved:number;data:string|Buffer}>;
+ const snapshots:Snapshot[]=[];
+ for(const {valid_from:from,retrieved:checked,data} of rows){
+  const digest=reuse?createHash('sha256').update(data).digest('hex'):undefined;
+  const prior=previous?.get(from);
+  const prices:PricingData=prior&&digest&&digests.get(prior)===digest?prior:JSON.parse(data.toString());
+  if(digest)digests.set(prices,digest);
+  snapshots.push({from,checked,data:prices});
+ }
+ current.set(catalog,snapshots);
 }
 
 export async function refreshModelPricing(fetcher=fetch,signal=new AbortController().signal,now=Date.now()):Promise<void>{
@@ -572,8 +586,8 @@ export function initModelPricing(){
  loadModelPricing();
 }
 
-export function loadModelPricing(){
- for(const catalog of catalogs)load(catalog);
+export function loadModelPricing(reuse=false){
+ for(const catalog of catalogs)load(catalog,reuse);
  const stored=getDb().prepare("SELECT value FROM settings WHERE key='agent_claude_model_metadata'").get() as {value:string}|undefined;
  if(stored?.value)try{
   for(const [model,metadata] of Object.entries(JSON.parse(stored.value) as Record<string,AgentModelMetadata>))claudeMetadata.set(model,metadata);

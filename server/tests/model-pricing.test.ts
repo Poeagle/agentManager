@@ -15,6 +15,26 @@ let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
 
+it('reuses unchanged report prices and notices same-version edits and history removal',async()=>{
+ const {loadModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const db=getDb();
+ const insert=db.prepare('INSERT OR REPLACE INTO agent_model_pricing VALUES(?,?,?,?)');
+ const save=(time:number,price:number)=>insert.run('openai',time,time,
+  JSON.stringify({models:{fixture:{bands:[{rates:{input:price,cached:1,output:10}}]}}}));
+ save(1,2);save(2,4);
+ loadModelPricing(true);
+ const original=pricingSnapshot('openai')!.data;
+ loadModelPricing(true);
+ expect(pricingSnapshot('openai')!.data).toBe(original);
+ save(1,5);
+ loadModelPricing(true);
+ expect(pricingSnapshot('openai',1)?.data.models.fixture.bands[0].rates.input).toBe(5);
+ expect(pricingSnapshot('openai')!.data).toBe(original);
+ db.prepare('DELETE FROM agent_model_pricing WHERE catalog=? AND valid_from=?').run('openai',2);
+ loadModelPricing(true);
+ expect(pricingSnapshot('openai')!.from).toBe(1);
+});
+
 it('stops pricing while a remote document body stalls, even if stream cancellation stalls too',async()=>{
  let release!:()=>void;
  const stalled=new Promise<void>(resolve=>{release=resolve;});
