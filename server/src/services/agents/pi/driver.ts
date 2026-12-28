@@ -53,7 +53,10 @@ const approval = `export default function (pi) {
   pi.registerCommand('octo-approval', { description: 'OctoAlly approval', handler: async () => {} });
 }`;
 
+const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
+
 export const pi: Driver = {
+  modelLimits,
   program({ context, env, home, remote, gateway: { model, url, chat, token } }) {
     const dir = join(home, '.pi', 'agent');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -62,7 +65,7 @@ export const pi: Driver = {
     save('models.json', {
       providers: { octo: {
         baseUrl: url, apiKey: token, api: chat ? 'openai-completions' : 'openai-responses',
-        models: [{ id: model, name: model }],
+        models: [{ id: model, name: model, ...modelLimits }],
       } },
     });
     save('settings.json', { retry: { enabled: false } });

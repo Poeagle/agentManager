@@ -8,7 +8,10 @@ import { decision, toolText, type Driver } from '../stdio/protocol.js';
 import type { Json } from '../stdio/rpc.js';
 
 // The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
+const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
+
 export const deepSeek: Driver = {
+  modelLimits,
   completedMessagesOnly: true,
   program({ env, home, context, gateway: { model, chat, url, token } }) {
     const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
@@ -46,7 +49,7 @@ export const deepSeek: Driver = {
               apiKeyEnv: 'OCTO_KEY',
               api: chat ? 'openai-completions' : 'openai-responses',
               baseURL: url,
-              models: [{ id: model, contextWindow: 128000, maxTokens: 8192 }],
+              models: [{ id: model, ...modelLimits }],
               retryPolicy: { mode: 'normal', maxRetries: 0 },
             },
           },

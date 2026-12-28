@@ -17,7 +17,7 @@ export function stdioAdapter(
   driver: Driver,
   owner: ModelSource,
 ): AgentDefinition {
-  const { source, management, providers, metadataFor } = managedProviders(id, owner);
+  const { source, management, providers, metadataFor } = managedProviders(id, owner, driver.modelLimits);
   const descriptor: AgentDefinition['descriptor'] = {
     id,
     label,

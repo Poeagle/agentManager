@@ -614,6 +614,30 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       end.messages,
     );
   });
+  it('uses the configured engine window for the footer and keeps the official capacity separate', async () => {
+    const model = 'gpt-6.2-sol';
+    const fields = { ...data.fields, models: [model], defaultModel: model };
+    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
+      payload: { ...data, fields } })).statusCode).toBe(200);
+    const { session } = (await create(binding, model)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    detachManagedAgents();
+    await engine.lifecycle.release(c);
+    const log = new Journal(homeFor(agent, c.nativeId!));
+    const id = randomUUID().replaceAll('-', '');
+    try {
+      log.save({ id, timestamp: new Date().toISOString(), role: 'assistant', text: 'reply', phase: 'final',
+        statistics: { sequence: 0, turn_id: id, message_id: id, requests: 1, tool_calls: 0,
+          tool_rounds: 0, complete: true, tokens: { input_tokens: 12000, output_tokens: 800, total_tokens: 12800 } },
+      }, undefined, model);
+    } finally { log.close(); }
+    const controls = await engine.controls.read(c);
+    const capacity = agent === 'opencode' ? 1050000 : 128000;
+    expect(controls.models[0]).toMatchObject({ context_window: capacity, official_context_window: 1050000 });
+    expect(controls.usage?.window).toBe(capacity);
+    expect((await engine.telemetry.read(c)).usage?.window).toBe(capacity);
+    if (agent !== 'opencode') expect(controls.models[0].max_output_tokens).toBe(agent === 'pi' ? 16384 : 8192);
+  });
   it('shows the model catalog and respects provider-specific limits in controls', async () => {
     const model = 'gpt-6.2-sol';
     const fields = {
@@ -634,7 +658,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     });
     expect(known.description).not.toContain('从下一轮');
     expect(unknown.api_pricing).toBeUndefined();
-    expect(unknown.context_window).toBeUndefined();
+    expect(unknown.official_context_window).toBeUndefined();
+    expect(unknown.context_window).toBe(agent === 'opencode' ? undefined : 128000);
     expect(unknown.input_modalities).toBeUndefined();
   });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {

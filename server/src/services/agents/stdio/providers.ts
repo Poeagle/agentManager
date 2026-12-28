@@ -15,6 +15,7 @@ import type {
   AgentProviderState,
   AgentProviderInput,
 } from '../types.js';
+import type { Driver } from './protocol.js';
 import type { ModelSource } from './provider.js';
 
 function fail(message: string, statusCode = 400): never {
@@ -42,7 +43,7 @@ function credential(value: unknown) {
     fail('请填写 API Key');
   return value.trim();
 }
-export function managedProviders(agent: string, owner: ModelSource) {
+export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
   const binding = (p: StoredProvider) =>
     (p.kind === 'shared_api' || p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id;
@@ -285,7 +286,12 @@ export function managedProviders(agent: string, owner: ModelSource) {
       const data = providerModelMetadata(model, fields?.baseUrl, fields);
       const image = modelImageOverride(fields, model);
       if (image !== undefined) data.input_modalities = applyImageOverride(data.input_modalities, image);
-      return data;
+      if (!limits) return data;
+      return {
+        ...data,
+        context_window: Math.min(data.context_window ?? limits.contextWindow, limits.contextWindow),
+        max_output_tokens: limits.maxTokens,
+      };
     };
   }
   return { source, providers, management, metadataFor };

@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.15.0');
+    expect(contract.version).toBe('7.16.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.startup_context)
       .toContain('openCode, dsh and Pi');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)

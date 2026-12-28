@@ -609,6 +609,11 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(tooltip).toContainText('官方 API 参考价');
     await expect(tooltip).toContainText('text、image');
     await expect(tooltip).toContainText('官方上下文');
+    await expect(tooltip).toContainText('1,050,000 tokens');
+    if(cli!=='opencode'){
+      await expect(tooltip).toContainText('128,000 tokens');
+      await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/window: 128,000 tokens/);
+    }
     await expect(tooltip).not.toContainText('从下一轮消息开始使用');
     await expect(tooltip).not.toContainText('服务档位');
     await chat.getByText('second reply',{exact:true}).hover();
