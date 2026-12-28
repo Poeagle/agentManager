@@ -7,7 +7,7 @@ import { createCodexWorker } from './worker.js';
 
 export type UsageJob =
   | { kind: 'collect'; account: string; options?: Parameters<typeof collectAccountUsage>[1] }
-  | { kind: 'publish' | 'publish-pending' | 'backfill'; account: string };
+  | { kind: 'prepare' | 'persist' | 'publish' | 'publish-pending' | 'backfill'; account: string };
 export type UsageJobResult = { ok: true } | { ok: false; message: string; statusCode?: number };
 
 type CollectionWorker = {

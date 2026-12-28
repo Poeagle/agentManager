@@ -17,7 +17,7 @@ export {USAGE_RULE_VERSION} from './usage-csv.js';
 import {quotaSamples} from './account-status.js';
 import {initQuotaLedger,quotaSummary} from './quota-ledger.js';
 import {liveMinuteRows,exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
-import {csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
+import {readDaily,type Manifest,csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
 import {allCodexEnvironments,environmentConnection,getCodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
@@ -747,7 +747,8 @@ const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
  (!from || day >= from) && (!to || day <= to);
 
 export const usageResponseRowLimit = 5000;
-function readUsageInput(id: string,days?:ReadonlySet<string>) {
+function readUsageInput(id: string,days?:ReadonlySet<string>,preview?:Manifest) {
+ if(preview)return {csv:readDaily(preview,days,liveMinuteRows,days!==undefined),published:true};
  const projected = pendingUsageProjection(id);
  return { csv: projected === undefined ? safeUsageCsv(id,days) : projected, published: projected === undefined };
 }
@@ -986,7 +987,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
 }
 // Only reuse rows from the exact source, pricing rules, project map and
 // local day. A generation change invalidates all dates, including deletions.
-export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult){
+export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,preview?:Manifest){
  const db=getDb(),timezone=usageStoredTimezone(id);
  const versions=db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?').all(id) as {day:string;revision:string}[];
  const revisions:Record<string,string>=Object.fromEntries(versions.map(row=>[row.day,row.revision]));
@@ -1017,11 +1018,11 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  // A request may move from the open minute to CSV without changing the
  // underlying ledger revision. Refresh the current date on each scan.
  if(state?.checked_at)changed.add(usageDay(Date.parse(state.checked_at),timezone));
- let input=readUsageInput(id,reuse?changed:undefined);
+ let input=readUsageInput(id,reuse?changed:undefined,preview);
  const published=!!(stable&&input.published&&input.csv&&input.csv.timezone===timezone&&
    input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id)));
  // A failed validation after selecting days must fall back to unfiltered input.
- if(reuse&&!published)input=readUsageInput(id);
+ if(reuse&&!published)input=readUsageInput(id,undefined,preview);
  const incremental=reuse&&published;
  if(incremental&&input.csv){
    const dirty=(row:unknown[])=>changed.has(String(row[0]));

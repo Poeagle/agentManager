@@ -6,9 +6,9 @@ import {pruneUsageCsvDuplicates} from './usage-csv-prune.js';
 import {getDb} from '../../../db/index.js';
 import {publishQuotaIntervals,quotaSummary} from './quota-ledger.js';
 
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {creditRateDate,usdReferenceRateDate} from './usage-credits.js';
-import {dailyManifest,intactParts,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
+import {dailyManifest,intactParts,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot,type UsagePreview,type Manifest} from './usage-csv.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {usageStoredTimezone} from './usage-time-migration.js';
 import {tokenFields} from '../../conversation-usage.js';
@@ -107,7 +107,40 @@ function projectQuota(account:string,timezone:string,today:string,source:string|
  return {quota:quota.filter(r=>usageDay(Date.parse(r.checked_at),timezone)===today).map(r=>[r.checked_at,r.used,r.reset_at,r.email]),observed:[...hours]};
 }
 
-export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean}={}) {
+// The collection worker is the sole writer. A job that can mutate this
+// account must finish its prepared generation before starting the next one.
+const prepared=new Map<string,()=>void>();
+export function persistUsageCsv(account:string){
+ const commit=prepared.get(account);
+ if(!commit)return;
+ prepared.delete(account);
+ try{commit();}
+ finally{getDb().prepare('UPDATE account_ram.report_preview SET body=NULL WHERE account=?').run(account);}
+}
+
+export function drainPreparedUsage(){
+ for(const account of prepared.keys()){
+  try{persistUsageCsv(account);}
+  catch{console.warn('Usage archive unavailable at shutdown. Recovery will resume from the last manifest.');}
+ }
+}
+
+export function reportPreview(account:string){
+ const db=getDb();
+ if(!accountIndex(db.name))return;
+ const entry=db.prepare('SELECT token,body FROM account_ram.report_preview WHERE account=? AND body IS NOT NULL')
+  .get(account) as {token:string;body:string}|undefined;
+ if(!entry)return;
+ const preview=JSON.parse(entry.body) as UsagePreview;
+ const base=dailyManifest(account);
+ if(!base||base.digest!==preview.base)throw Error('Stale usage preview');
+ const {checkpoint,meter}=preview.snapshot;
+ const manifest:Manifest={...base,preview,checkpoint:checkpoint??null,meter,digest:entry.token,
+  liveFrom:Math.floor(Date.parse(checkpoint!)/60000)*60000};
+ return manifest;
+}
+
+export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean;defer?:boolean}={}) {
  const db=getDb();
  const started=performance.now();
  let pending=usageCsvPending(account);
@@ -162,28 +195,54 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
    ?Math.floor(cutoff/60000)*60000:undefined;
  const projected=performance.now();
  const archive=archiveParts(db,account,timezone,from,pending?.revision);
- const archived=performance.now();
- publishUsageCsv(account,snapshot,projection,{archive,from,liveFrom});
- const written=performance.now();
- if(active){
-  db.prepare('INSERT OR IGNORE INTO main.codex_csv_accounts VALUES(?)').run(account);
-  staged?.commit();
+ const preparedAt=performance.now();
+ // Only append-only, same-day detailed receipts can share the last
+ // verified generation. Corrections and legacy summaries commit first.
+ const base=prior?.dates[today];
+ let token:string|undefined;
+ if(options.defer&&active&&from===today&&prior?.day===today&&base?.detailed&&liveFrom!=null&&
+    snapshot.current.length<=4096&&snapshot.current.every(row=>!!row[1])&&!snapshot.history.length&&prepared.size<32){
+  const appended=archive.dirty.size?archive.appended?.(today,base.usage):[];
+  if(appended&&appended.length<=4096){
+   const parent=db.prepare('SELECT token FROM account_ram.report_preview WHERE account=? AND committed=?')
+     .pluck().get(account,prior!.digest) as string|undefined;
+   const body=JSON.stringify({parent,snapshot:{...snapshot,current:[],quota:[]},appended,base:prior!.digest} satisfies UsagePreview);
+   if(Buffer.byteLength(body)<=1024*1024){
+    token=randomUUID();
+    db.prepare('INSERT OR REPLACE INTO account_ram.report_preview VALUES(?,?,?,NULL)').run(account,token,body);
+    prepared.set(account,commit);
+    return;
+   }
+  }
  }
- if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
- pruneUsageCsvDuplicates(account,snapshot.day);
- if(active)db.transaction(()=>{
-  freezePublishedDays(db,account);
-  const part=dailyManifest(account)?.dates[today];
-  db.prepare('DELETE FROM account_ram.receipt_delta WHERE account=?').run(account);
-  db.prepare('DELETE FROM account_ram.receipt_base WHERE account=?').run(account);
-  if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?)').run(account,today,part.usage);
-  db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
- })();
- const done=performance.now();
- if(options.scheduled&&done-started>=100)console.info('Usage archive timings (ms)',JSON.stringify({
-  intervals:Math.round(intervals-started),projection:Math.round(projected-intervals),
-  archive:Math.round(archived-projected),write:Math.round(written-archived),finish:Math.round(done-written),
- }));
+ commit();
+ function commit(){
+  const archived=performance.now();
+  publishUsageCsv(account,snapshot,projection,{archive,from,liveFrom});
+  const written=performance.now();
+  if(active){
+   db.prepare('INSERT OR IGNORE INTO main.codex_csv_accounts VALUES(?)').run(account);
+   staged?.commit();
+  }
+  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
+  pruneUsageCsvDuplicates(account,snapshot.day);
+  if(active)db.transaction(()=>{
+   freezePublishedDays(db,account);
+   const manifest=dailyManifest(account)!;
+   if(token)db.prepare('UPDATE account_ram.report_preview SET body=NULL,committed=? WHERE account=? AND token=?')
+     .run(manifest.digest,account,token);
+   const part=manifest.dates[today];
+   db.prepare('DELETE FROM account_ram.receipt_delta WHERE account=?').run(account);
+   db.prepare('DELETE FROM account_ram.receipt_base WHERE account=?').run(account);
+   if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?)').run(account,today,part.usage);
+   db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
+  })();
+  const done=performance.now();
+  if(options.scheduled&&done-started>=100)console.info('Usage archive timings (ms)',JSON.stringify({
+   intervals:Math.round(intervals-started),projection:Math.round(projected-intervals),
+   archive:Math.round(preparedAt-projected),deferred:Math.round(archived-preparedAt),write:Math.round(written-archived),finish:Math.round(done-written),
+  }));
+ }
 }
 
 

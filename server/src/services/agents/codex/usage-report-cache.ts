@@ -17,6 +17,44 @@ const filename = (key: string) => `${digest(key)}.report`;
 // Each ranking tree is immutable. Reuse only the encoded bytes of the
 // identical object. A snapshot remains self-contained across restarts.
 const encoded=new WeakMap<object,{block:string;extra:number}>();
+// Measure the expanded report against the same budget used on restore.
+// Compression and construction of the restart body can wait until delivery.
+const sizes=new WeakMap<object,number>();
+function immutableBytes(value:object){
+  let bytes=sizes.get(value);
+  if(bytes===undefined){
+    bytes=Buffer.byteLength(JSON.stringify(value));
+    sizes.set(value,bytes);
+  }
+  return bytes;
+}
+export function reportBytes(report:Report){
+  const hierarchy=report.hierarchy;
+  if(!hierarchy)return Buffer.byteLength(JSON.stringify(report));
+  let extra=0;
+  const dates=Object.fromEntries(Object.entries(hierarchy.dates).map(([date,item])=>{
+    extra+=immutableBytes(item.orders)-2;
+    return [date,{...item,orders:{}}];
+  }));
+  // Expanded rows and native calendar objects have already been finalized
+  // by the quota pass. Charge each immutable element and the separators
+  // instead of serializing the entire history again on a minute tick.
+  const small={...report,hierarchy:{...hierarchy,dates},
+    periods:report.periods&&{...report.periods},rankBuckets:report.rankBuckets&&{...report.rankBuckets}};
+  const contents=(rows:object[])=>rows.reduce((sum,row)=>sum+immutableBytes(row),Math.max(0,rows.length-1));
+  for(const unit of ['day','hour'] as const){
+    extra+=contents(report[unit].rows);
+    small[unit]={...report[unit],rows:[]};
+    const periods=small.periods?.[unit];
+    if(periods){extra+=contents(periods);small.periods![unit]=[];}
+    const buckets=small.rankBuckets?.[unit];
+    if(buckets)small.rankBuckets![unit]=buckets.map(bucket=>{
+      extra+=immutableBytes(bucket.rows)-2;
+      return {...bucket,rows:[]};
+    });
+  }
+  return Buffer.byteLength(JSON.stringify(small))+extra;
+}
 export function serializeReport(report:Report){
   let extra=0;
   const hierarchy=report.hierarchy;
@@ -40,12 +78,15 @@ export function serializeReport(report:Report){
 }
 
 export type ReportRules={zone:string;inputs:unknown[]};
+export function reportDigest(manifest:string,rules:ReportRules){
+  return digest(JSON.stringify([manifest,...rules.inputs]));
+}
 export function restoreContext(account:string,rules:ReportRules,previous=false){
   try{
     const manifest=dailyManifest(account,previous);
     if(!manifest||manifest.timezone!==rules.zone)return;
     return {
-      digest:digest(JSON.stringify([manifest.digest,...rules.inputs])),
+      digest:reportDigest(manifest.digest,rules),
       checkpoint:manifest.checkpoint,source:manifest.source,day:manifest.day,
     };
   }catch{return undefined;}

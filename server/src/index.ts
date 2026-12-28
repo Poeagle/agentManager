@@ -217,7 +217,7 @@ async function start() {
   // Schedule quota sampling and inventory at startup. Only scans, recalculation
   // and receipt reconciliation wait for the account index.
   const usageReady = startAccountUsage(async (_,first) => {
-    void refreshReports(first);
+    await refreshReports(first);
   }, collectSessionStatisticsInventory);
   void usageReady.then(ready => {
     if (ready && !shuttingDown) void refreshReports();

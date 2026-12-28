@@ -1521,3 +1521,55 @@ it('reuses the closed day when the current quota window moves forward at zero',a
   expect(moved.dates[date].orders).toBe(first.dates[date].orders);
  }finally{clock.mockRestore();vi.unstubAllEnvs();}
 });
+
+it('rechecks sender bindings and corrected receipts while appending to a warm account day',async()=>{
+ const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const {exportUsageCsv,persistUsageCsv,reportPreview}=await import('../src/services/agents/codex/usage-csv-export.js');
+ vi.stubEnv('TZ','UTC');
+ vi.useFakeTimers({toFake:['Date']});
+ vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
+ const account='native',date='2026-12-24',checked_at=date+'T12:00:00Z',at=date+'T10:00:00Z';
+ const db=getDb();
+ try{
+  initAccountUsage();startUsageArchive();
+  db.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(account,usageIdentity(getCodexEnvironment(account)));
+  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,checked_at);
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,date,'UTC');
+  const day={date,checked_at,timezone:'UTC',observed:4,partial:false};
+  const add=(id:string)=>{
+   const key=source('codex',id);
+   receipt(key,at,id);
+   const tokens={_session:id,_timezone:'UTC',input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+   db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(account,usageRequestKey(id),date,'/data/alice/shared','gpt-6-sol',JSON.stringify(tokens),at,at);
+   refreshDailyStatistics(db);
+   return key;
+  };
+  const first=add('first');
+  exportUsageCsv(account);
+  let prior:ReturnType<typeof buildRankingIndex>|undefined;
+  const read=()=>{
+   exportUsageCsv(account,{defer:true});
+   const preview=reportPreview(account);
+   expect(preview).toBeDefined();
+   prior=buildRankingIndex(account,[day],prior,preview);
+   persistUsageCsv(account);
+   const rows=rankingPage(prior,{account,dimension:'user',day},false).rows;
+   const fresh=buildRankingIndex(account,[day]);
+   expect(rows).toEqual(rankingPage(fresh,{account,dimension:'user',day},false).rows);
+   return rows;
+  };
+  add('second');
+  expect(read()).toMatchObject([{name:'alice',requests:2}]);
+  expect(read()).toMatchObject([{name:'alice',requests:2}]);
+  tab('late','first',other);
+  expect(read().find(r=>r.name==='daily-other')?.requests).toBe(1);
+  db.prepare('UPDATE statistics_receipts SET total_tokens=80 WHERE source=?').run(first);
+  expect(read().find(r=>r.name==='daily-other')).toBeUndefined();
+  expect(read().find(r=>r.unattributed)?.requests).toBe(1);
+ }finally{persistUsageCsv(account);vi.useRealTimers();}
+});

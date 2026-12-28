@@ -17,11 +17,14 @@ const unpack=(v:unknown)=>v&&typeof v==='object'&&'hex' in v?Buffer.from(String(
 const fields=receiptColumns.slice(1).join(',');
 
 export function archiveParts(db:Database.Database,account:string,timezone:string,from:string|null,publishedRevision?:number):ArchiveParts{
- const state:unknown[][]=[];
- for(const table of control){
-  for(const row of db.prepare('SELECT * FROM '+table+' WHERE account=?').raw().iterate(account) as Iterable<unknown[]>)
-   if(table!=='codex_usage_csv_pending'||publishedRevision===undefined||row[2]!==publishedRevision)
-    state.push([table,row.slice(1).map(pack)]);
+ function encodeState(){
+  const state:unknown[][]=[];
+  for(const table of control){
+   for(const row of db.prepare('SELECT * FROM '+table+' WHERE account=?').raw().iterate(account) as Iterable<unknown[]>)
+    if(table!=='codex_usage_csv_pending'||publishedRevision===undefined||row[2]!==publishedRevision)
+     state.push([table,row.slice(1).map(pack)]);
+  }
+  return encodeCsv(['relation','fields'],state);
  }
  const dates=new Set<string>();
  const dirty=new Set<string>();
@@ -58,7 +61,7 @@ export function archiveParts(db:Database.Database,account:string,timezone:string
   const minute=Number.isFinite(time)?new Date(Math.floor(time/60000)*60000).toISOString():null;
   return [minute,...row.map(pack)];
  }
- return {tracked:active,dates,dirty,readings,state:encodeCsv(['relation','fields'],state),
+ return {tracked:active,dates,dirty,readings,get state(){return encodeState();},
  appended(date,file){
   if(!active||date!==from||dirty.size!==1||!dirty.has(date)||
      !db.prepare('SELECT 1 FROM account_ram.receipt_base WHERE account=? AND day=? AND file=?').get(account,date,file))return;
@@ -105,6 +108,7 @@ export function restoreAccount(db:Database.Database,account:string){
    else if(kind!=='hour')throw Error('Invalid quota row');
   }
  }
+ return manifest;
 }
 
 // Sampling runs independently of scans. The small, durable inbox is consumed

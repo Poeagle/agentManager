@@ -162,21 +162,38 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,li
 // matches stay in the denominator without attributing them to a user.
 // A null binding may also mean multiple owners. Keep such sessions out
 // of the directory fallback, including retained tabs after deletion.
-export function accountSenders(db:Database.Database,narrow=false,scoped=false,live=false){
-  return `WITH today AS MATERIALIZED (
+const accountSourcesSql=(scoped:boolean)=>`WITH today AS MATERIALIZED (
     SELECT source FROM (
       SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
       UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
     ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
       ${scoped?'AND native_id IN (SELECT value FROM json_each(@sessions))':''}
-  ), ${dailyEvidence(db,undefined,narrow,live)}, platform_sessions AS MATERIALIZED (
+  )`;
+const platformSessions=`platform_sessions AS MATERIALIZED (
     SELECT b.receipt_native_id AS native_id FROM bindings b
     LEFT JOIN tracked t ON t.source=b.receipt_source
     WHERE b.binding_owner IS NOT NULL OR t.source IS NOT NULL
       OR EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id=b.agent AND s.native_session_id=b.native_id
         AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.created_by_user_id IS NOT NULL)
       OR EXISTS(SELECT 1 FROM session_tab_usage_sources h WHERE h.source=b.source AND h.owner_id IS NOT NULL)
-  ), senders AS MATERIALIZED (
+  )`;
+
+// The scanner and platform lifecycle writer advance the source revision
+// with input evidence. Receipt corrections have their own version. Resolve
+// mutable ownership (including ancestors and retained tabs) on every pass.
+export function accountSenderVersions(db:Database.Database){
+  return `${accountSourcesSql(true)}, ${dailyBindings(db)}, ${platformSessions},
+    ${projectBindings('b.binding_owner',true,'bound_projects')}
+    SELECT b.receipt_native_id id,json_group_array(json_array(
+      b.receipt_source,s.revision,hex(v.revision),b.binding_owner,b.project,b.original_tab,b.channel,
+      EXISTS(SELECT 1 FROM platform_sessions p WHERE p.native_id=b.receipt_native_id)
+    )) version
+    FROM bound_projects b JOIN session_statistics_sources s ON s.source=b.receipt_source
+    LEFT JOIN statistics_report_versions v ON v.source=b.receipt_source
+    GROUP BY b.receipt_native_id`;
+}
+export function accountSenders(db:Database.Database,narrow=false,scoped=false,live=false){
+  return `${accountSourcesSql(scoped)}, ${dailyEvidence(db,undefined,narrow,live)}, ${platformSessions}, senders AS MATERIALIZED (
     SELECT l.event_id,l.day,${dailyActor('s')} actor
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)

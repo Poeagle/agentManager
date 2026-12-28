@@ -255,7 +255,7 @@ it('counts same-name project directories once in calendars and rankings, retaini
 it('keeps only the derived report across disposal of the volatile index and rejects damaged snapshots', async () => {
   const fixture = createTestDatabase();
   const {createAccountIndex,releaseAccountIndex}=await import('../src/db/account-index.js');
-  const {openUsageReportCache,serializeReport}=await import('../src/services/agents/codex/usage-report-cache.js');
+  const {openUsageReportCache,serializeReport,reportBytes}=await import('../src/services/agents/codex/usage-report-cache.js');
   const {readdirSync,appendFileSync}=await import('node:fs');
   try {
     const target={key:'fixture',group:false,ids:['fixture']};
@@ -263,6 +263,10 @@ it('keeps only the derived report across disposal of the volatile index and reje
     const tree={user:{rows:Array.from({length:150},(_,i)=>({name:'user'+i,requests:100}))}};
     const saved={...report,hierarchy:{dates:{'2026-12-01':{orders:tree}}}};
     const {body,bytes}=serializeReport(saved as never);
+    expect(reportBytes(saved as never)).toBe(bytes);
+    const daily={...saved,day:{rows:[{name:'目录'},{}]},periods:{hour:[{},{}]},
+      rankBuckets:{day:[{date:'2026-12-01',at:0,rows:[{name:'模型'}]}]}};
+    expect(reportBytes(daily as never)).toBe(Buffer.byteLength(JSON.stringify(daily)));
     expect(bytes).toBe(Buffer.byteLength(JSON.stringify(saved)));
     expect(Buffer.byteLength(body)).toBeLessThan(bytes);
     expect(serializeReport(saved as never)).toEqual({body,bytes});
@@ -375,6 +379,8 @@ it('sends just changed local dates, including late corrections and deletions, fo
  const second=snapshot(2,[row(today,5),row(earlier,4),kept]);
  const third=snapshot(3,[row(today,7),second.day.rows[1],kept]);
  const sequence=[first,reportTransfer(second,first,second),reportTransfer(third,second,third)];
+ expect(sequence[2].periods.day).toEqual([row(today,7)]);
+ expect(sequence[2].hour.rows).toEqual([row(today,7)]);
  const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
   const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
   queueMicrotask(()=>{child.emit('message',structuredClone(sequence.shift()));child.emit('exit',0);});
@@ -392,7 +398,8 @@ it('sends just changed local dates, including late corrections and deletions, fo
   await refreshUsageReports();
   expect(await read(patch.version!)).toMatchObject({rows:[row(today,7)],replace_dates:[today]});
   expect(await read(before)).not.toHaveProperty('base_version');
-  expect((await read(before)).rows).toHaveLength(3);
+  expect((await read(before)).rows).toEqual(third.day.rows);
+  expect((await readUsageReport(target,'hour')).rows).toEqual(third.hour.rows);
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });
 

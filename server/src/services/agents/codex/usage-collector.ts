@@ -62,7 +62,7 @@ async function restoreBeforeScanning(signal:AbortSignal) {
   return false;
 }
 
-export type PublishedAccount={account:string;remaining:Promise<void>};
+export type PublishedAccount={account:string;remaining:Promise<void>;persist?:()=>Promise<void>};
 
 export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?:PublishedAccount) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
   if (controller) return Promise.resolve(false);
@@ -100,7 +100,23 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
     const minute = Math.floor(Date.now() / collectionInterval) * collectionInterval;
     const maintenanceDue = minute >= nextMaintenance;
     if (maintenanceDue) nextMaintenance = minute + maintenanceInterval;
-    const multiple=environments.filter(e=>e.enabled).length>1;
+    const prepared:string[]=[];
+    let drain:Promise<void>|undefined;
+    const startedAt=performance.now();
+    const persist=()=>drain??=(async()=>{
+      const ready=performance.now();
+      for(const account of prepared){
+        for(let attempt=0;attempt<3&&!signal.aborted;attempt++){
+          try{await runUsageJob({kind:'persist',account});break;}
+          catch(error){
+            console.warn('Usage persistence failed',{attempt:attempt+1,code:(error as NodeJS.ErrnoException).code??'WRITE_FAILED'});
+            if(attempt<2)await wait(250*(attempt+1),undefined,{signal,ref:false}).catch(()=>{});
+          }
+        }
+      }
+      console.info('Usage collection batch (ms)',JSON.stringify({accounts:prepared.length,
+        ready:Math.round(ready-startedAt),persist:Math.round(performance.now()-ready)}));
+    })();
     let release:(()=>void)|undefined,started:Promise<void>|undefined;
     try {
       for (const { id, enabled } of environments) {
@@ -116,12 +132,13 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
         }
         if (signal.aborted) return;
         try {
-          await runUsageJob({ kind: 'publish', account: id });
+          await runUsageJob({ kind: afterCollection?'prepare':'publish', account: id });
+          if(afterCollection)prepared.push(id);
         } catch { continue; }
-        if (!started && afterCollection && !signal.aborted && multiple) {
-          // Only the committed account can be read while the writer advances.
+        if (!started && afterCollection && !signal.aborted) {
+          // Only the prepared account can be read while the writer advances.
           const remaining=new Promise<void>(resolve=>{release=resolve;});
-          started=afterCollection(signal,{account:id,remaining}).catch(()=>{});
+          started=afterCollection(signal,{account:id,remaining,persist}).catch(()=>{});
         }
       }
     } finally {
@@ -131,6 +148,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
     try {
       if (!signal.aborted) await (started??afterCollection?.(signal));
     } finally {
+      if(prepared.length)await persist();
       if (maintenanceDue) {
         for (const { id, enabled } of environments) {
           if (signal.aborted) break;

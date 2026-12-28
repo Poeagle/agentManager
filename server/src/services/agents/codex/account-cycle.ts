@@ -3,7 +3,7 @@ import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
 import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
-import {accountSenders} from '../../user-daily-usage.js';
+import {accountSenders,accountSenderVersions} from '../../user-daily-usage.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
 import {getDb} from '../../../db/index.js';
 import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/account-metrics.js';
@@ -294,6 +294,35 @@ function attribution(account:string,start:number,end:number,receiptStart:number,
   };
 }
 
+type Resolution=ReturnType<ReturnType<typeof attribution>['resolve']>;
+type SenderCache={token:string;context:string;versions:Map<string,string>;answers:Map<string,Resolution>};
+// Keep evidence only with the expanded worker snapshot. Never serialize it
+// or use it after a failed commit, a changed prefix, or a different day.
+const senderCaches=new WeakMap<RankingIndex,SenderCache>();
+function minuteAttribution(account:string,start:number,end:number,receiptStart:number,scope:{date:string;rows:unknown[][]},
+  context:string,manifest:NonNullable<ReturnType<typeof dailyManifest>>,previous?:RankingIndex){
+  const db=getDb(),{rows}=scope;
+  const sessions=JSON.stringify([...new Set(rows.map(row=>row[7]))]);
+  const versions=new Map<string,string>();
+  for(const {id,version} of dailyStatement(db,accountSenderVersions(db)).iterate({account,start,end,sessions}) as Iterable<{id:string;version:string}>)
+    versions.set(id,version);
+  const last=previous&&senderCaches.get(previous);
+  const prior=last&&last.token===manifest.preview?.parent&&last.context===context?last:undefined;
+  const answers=new Map<string,Resolution>();
+  const changed:unknown[][]=[];
+  for(const row of rows){
+    const session=String(row[7]),event=String(row[11]);
+    const known=prior?.answers.get(event);
+    if(known&&prior!.versions.get(session)===versions.get(session))answers.set(event,known);
+    else changed.push(row);
+  }
+  if(changed.length){
+    const next=attribution(account,start,end,receiptStart,{date:scope.date,rows:changed});
+    for(const row of changed)answers.set(String(row[11]),next.resolve(String(row[11]),String(row[7])));
+  }
+  return {cache:{token:manifest.digest,context,versions,answers},resolve:(event:string)=>answers.get(event)!};
+}
+
 function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,end:number){
   const receipts:Receipt[]=[];
   const times:number[]=[];
@@ -309,14 +338,14 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
 
 // The worker owns all scans and pricing. Only compact, immutable trees and
 // partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
-export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex):RankingIndex{
+export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,preview?:ReturnType<typeof dailyManifest>):RankingIndex{
   const weekly=currentCycle(account),directory=usageDirectoryPresenter();
   const db=getDb(),dates:RankingIndex['dates']={};
   const cycleStart=weekly?.cycle.start_at;
   const start=Date.parse(cycleStart??''),end=Date.parse(weekly?.cycle.checked_at??'');
   const cycleFacts:Fact[]=[];
   let csv:ReturnType<typeof dailyManifest>=null;
-  try{csv=dailyManifest(account);}catch{/* Ledger repair is pending. */}
+  try{csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
   if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
   // The statistics index also receives delayed platform evidence. Invalidate
   // neighbouring local dates when a UTC receipt bucket changes.
@@ -349,7 +378,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     WHERE s.agent='codex' AND s.environment=? AND d.day BETWEEN ? AND ?
       AND d.last_ms>=? AND d.first_ms<? ORDER BY 1,2`);
   let history:ReturnType<typeof attribution>|undefined,low=0,high=0;
-  let useLedger=!csv;
+  let useLedger=!csv,cache:SenderCache|undefined;
   for(const day of days){
     const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
     const inCycle=!!weekly&&date>=cycleFirst&&date<=cycleLast;
@@ -372,7 +401,13 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     let orders:Orders,part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
       const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
-      let sender=recent?attribution(account,midnight-7*86400000,last,first-1,scope):history;
+      let sender:ReturnType<typeof attribution>|undefined;
+      if(scope&&csv?.preview&&date===openDate&&accountIndex(db.name)&&
+         !db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(account)){
+        const resolved=minuteAttribution(account,midnight-7*86400000,last,first-1,scope,context,csv,previous);
+        cache=resolved.cache;
+        sender=resolved;
+      }else sender=recent?attribution(account,midnight-7*86400000,last,first-1,scope):history;
       if(!sender||(!recent&&(midnight-86400000<low||midnight+2*86400000>high))){
         low=midnight-7*86400000;
         high=midnight+2*86400000;
@@ -397,7 +432,9 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     dates[date]={day,signature,orders,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
   }
   const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
-  return {dates,cycle:permutations(account,undefined,weekly,facts)};
+  const index={dates,cycle:permutations(account,undefined,weekly,facts)};
+  if(cache)senderCaches.set(index,cache);
+  return index;
 }
 
 export function rankingPage(index:RankingIndex|undefined,query:CycleQuery,failed:boolean){

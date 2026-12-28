@@ -49,7 +49,9 @@ export function intactParts(account:string,manifest:Manifest){
  return Object.values(manifest.dates).every(part=>stamp(join(root,part.usage))===part.usageStamp&&
    stamp(join(root,part.quota))===part.quotaStamp);
 }
-type Manifest={
+export type UsagePreview={snapshot:UsageCsvSnapshot;appended:unknown[][];base:string;parent?:string};
+export type Manifest={
+ preview?:UsagePreview;
  version:2|3;state?:string;account:string;day:string;timezone:string;source:string|null;checkpoint:string|null;
  meter?:QuotaView;liveFrom?:number;projection?:string;dates:Record<string,Part>;digest:string;
 };
@@ -164,6 +166,10 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  else{
    const data=readPart(root,part.usage);
    rows=manifest.version===3?minuteProjection(data,manifest,date):data;
+ }
+ if(date===manifest.day&&manifest.preview){
+  const added=minuteProjection(manifest.preview.appended,manifest,date);
+  for(const row of added)rows.push(row);
  }
  const closed=rows.length;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
@@ -319,11 +325,12 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
   dates[date]={detailed,usage:file,quota,usageStamp:stamp(join(root,file)),quotaStamp:stamp(join(root,quota)),observed:hours};
  }
  let state:string|undefined;
- if(archive&&codec)state=stage('state-',archive.state);
+ const stateBody=archive?.state;
+ if(archive&&codec)state=stage('state-',stateBody!);
  else if(archive){
-  state='state-'+hash(archive.state)+'.csv';
+  state='state-'+hash(stateBody!)+'.csv';
   const path=join(root,state);
-  if(!existsSync(path)||readFileSync(path,'utf8')!==archive.state)writeUsageCacheFile(path,archive.state);
+  if(!existsSync(path)||readFileSync(path,'utf8')!==stateBody)writeUsageCacheFile(path,stateBody!);
  }
  const body={version:archive?3:2,state,account,day,timezone,source,checkpoint,projection,dates,meter:snapshot.meter,liveFrom:increment?.liveFrom};
  const digest=hash(JSON.stringify(body));
@@ -366,7 +373,7 @@ function hourlyProjection(rows:unknown[][],day:string){
  return closed===rows.length?summary:projectRows([...asHours(summary),...rows.slice(closed)],false);
 }
 
-function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,hourly=false):UsageCsvSnapshot{
+export function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,hourly=false):UsageCsvSnapshot{
  const {day,timezone,checkpoint,source,account}=manifest;
  const result:UsageCsvSnapshot={meter:manifest.meter,day,timezone,checkpoint,source,current:[],history:[],quota:[],observed:[]};
  const root=usageCsvDirectory(account);
@@ -379,11 +386,16 @@ function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,
      ?hourlyProjection(raw,day):projectRows(raw,date===day);
    for(const row of rows)(date===day?result.current:result.history).push(row);
   }
+  if(manifest.preview)continue;
   const quota=days&&date!==day&&stamp(join(root,pair.quota))===pair.quotaStamp?pair.observed:readPart(root,pair.quota);
   for(const [kind,at,value,reset,email,identity] of quota){
    if(kind==='hour')result.observed!.push([at,value]);
    else if(kind==='sample'&&date===day&&(!source||manifest.version!==3||identity===source))result.quota.push([at,value,reset,email]);
   }
+ }
+ if(manifest.preview){
+  result.observed=manifest.preview.snapshot.observed;
+  result.quota=manifest.preview.snapshot.quota;
  }
  sources.set(result,manifest);
  return result;

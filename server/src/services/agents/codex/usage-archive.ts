@@ -55,6 +55,7 @@ function retireLegacyFiles(account:string){
 }
 
 function installTracking(index:Database.Database){
+ index.exec('CREATE TABLE report_preview(account TEXT PRIMARY KEY,token TEXT,body TEXT,committed TEXT) WITHOUT ROWID');
  index.exec('CREATE TABLE changed(account TEXT,day TEXT,first_at TEXT,PRIMARY KEY(account,day)) WITHOUT ROWID');
  // Append only while all mutations since the last committed generation
  // belong to newly inserted identities. An edit of any older row invalidates it.
@@ -127,11 +128,16 @@ export function restoreArchiveRows(index:Database.Database,registered:Set<string
  // exits after commit but before acknowledgement, retry only publication.
  if(!index.prepare("SELECT 1 FROM sqlite_schema WHERE name='changed'").get()){
   index.transaction(()=>{
+   const bases:[string,string,string][]=[];
    for(const account of accounts){
     if(legacy&&registered.has(account))migrateAccount(legacy,account);
-    restoreAccount(index,account);
+    const manifest=restoreAccount(index,account);
+    const part=manifest.dates[manifest.day];
+    if(part?.detailed)bases.push([account,manifest.day,part.usage]);
    }
    installTracking(index);
+   const seed=index.prepare('INSERT INTO receipt_base VALUES(?,?,?)');
+   for(const base of bases)seed.run(...base);
    if(!legacy)pendingSamples(index);
   })();
  }

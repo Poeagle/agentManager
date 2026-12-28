@@ -1,3 +1,4 @@
+import {accountIndex} from '../../../db/account-index.js';
 import {stopResidentScans} from './usage-scan-process.js';
 import {usageCodec} from './usage-csv.js';
 import {flushUsageArchive} from './usage-archive.js';
@@ -6,16 +7,25 @@ import {refreshStoredPricing} from '../model-pricing.js';
 import {refreshDailyStatistics} from '../../../db/statistics-daily.js';
 import { getDb, closeDb, openWorkerDatabase } from '../../../db/index.js';
 import { backfillUsageHours, collectAccountUsage, refreshUsageRules, stopUsageScans } from './account-usage.js';
-import { exportUsageCsv, usageCsvPending } from './usage-csv-export.js';
+import { drainPreparedUsage, exportUsageCsv, persistUsageCsv, usageCsvPending } from './usage-csv-export.js';
 import type { UsageJob, UsageJobResult } from './usage-collection-jobs.js';
 
 const port = parentPort!;
 openWorkerDatabase(workerData.path, false);
+// Prepared closures belong to one writer. After worker loss the RAM
+// ledger is still dirty and the next flush reconstructs the generation.
+if(accountIndex(workerData.path))getDb().exec('DELETE FROM account_ram.report_preview WHERE body IS NOT NULL');
 
 port.once('close',()=>void stopResidentScans());
 let stopping = false;
 
 async function run(job: UsageJob) {
+  persistUsageCsv(job.account);
+  if(job.kind==='persist'){
+    // Also repairs a failed/aborted generation from the retained RAM ledger.
+    flushUsageArchive(job.account);
+    return;
+  }
   if(job.kind==='publish-pending'||job.kind==='collect'&&!job.options){
     for(let i=0;i<4&&!stopping&&refreshDailyStatistics(getDb())===16;i++)
       await new Promise<void>(resolve=>setImmediate(resolve));
@@ -29,9 +39,10 @@ async function run(job: UsageJob) {
     case 'collect':
       await collectAccountUsage(job.account, job.options ?? {deferExport:true,resident:true});
       break;
+    case 'prepare':
     case 'publish':
       await refreshUsageRules(job.account,true);
-      if (!stopping) exportUsageCsv(job.account,{scheduled:true});
+      if (!stopping) exportUsageCsv(job.account,{scheduled:true,defer:job.kind==='prepare'});
       break;
     case 'publish-pending':
       if (usageCsvPending(job.account)) exportUsageCsv(job.account);
@@ -51,6 +62,7 @@ port.on('message', (job: UsageJob | { kind: 'stop' }) => {
       await stopUsageScans();
       await stopResidentScans();
       await current;
+      drainPreparedUsage();
       closeDb();
       port.close();
     })();
@@ -59,7 +71,7 @@ port.on('message', (job: UsageJob | { kind: 'stop' }) => {
   const started=performance.now();
   current = run(job).then(
     () => {
-      if(job.kind==='publish'||job.kind==='collect'&&!job.options)
+      if(job.kind==='prepare'||job.kind==='persist'||job.kind==='publish'||job.kind==='collect'&&!job.options)
         console.info('Usage job timing (ms)',job.kind,usageCodec,Math.round(performance.now()-started));
       port.postMessage({ ok: true } satisfies UsageJobResult);
     },

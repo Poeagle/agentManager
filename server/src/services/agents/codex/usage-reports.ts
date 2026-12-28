@@ -22,7 +22,7 @@ import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
-export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean };
+export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean; deferCache?:boolean };
 type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   hierarchy?:RankingIndex;
@@ -78,10 +78,27 @@ export function reportTransfer(report:ReportResult, base?:ReportResult,expanded?
     const changed=[...all].filter(date=>!stable.has(date));
     if(changed.length<=64)delta={base:base.generatedAt,dates:changed};
   }
-  return {...report,delta,hierarchy:{...hierarchy,dates},reuse,base:base.generatedAt};
+  const message:PublishedReport={...report,delta,hierarchy:{...hierarchy,dates},reuse,base:base.generatedAt};
+  // The same validated dates cover detail, chart periods and range rankings.
+  // Packed pages have independent boundaries and always travel intact.
+  if(delta&&reuse.length&&(['day','hour'] as const).every(unit=>
+    (!report.rankBuckets?.[unit]||base.rankBuckets?.[unit])&&(!report.periods?.[unit]||base.periods?.[unit]))){
+    const changed=new Set(delta.dates);
+    const keep=(row:{date:string})=>changed.has(row.date);
+    message.periods={...report.periods};
+    message.rankBuckets={...report.rankBuckets};
+    message.compact=true;
+    for(const unit of ['day','hour'] as const){
+      if(!report.packed?.[unit]&&base[unit].rows.length<=usageResponseRowLimit)
+        message[unit]={...report[unit],rows:report[unit].rows.filter(keep)} as UsageReport;
+      if(report.periods?.[unit])message.periods[unit]=report.periods[unit].filter(keep);
+      if(report.rankBuckets?.[unit])message.rankBuckets[unit]=report.rankBuckets[unit].filter(keep);
+    }
+  }
+  return message;
 }
 
-type PublishedReport=ReportResult & {fromDisk?:true;reuse?:string[];base?:string};
+type PublishedReport=ReportResult & {fromDisk?:true;reuse?:string[];base?:string;compact?:true};
 function completeReport(report:PublishedReport, previous?:ReportResult) {
   if(report.delta&&report.delta.base!==previous?.generatedAt)delete report.delta;
   if(!report.reuse?.length)return true;
@@ -90,6 +107,28 @@ function completeReport(report:PublishedReport, previous?:ReportResult) {
     const prior=previous.hierarchy.dates[date],next=report.hierarchy.dates[date];
     if(!prior||prior.signature!==next?.signature)return false;
     next.orders=prior.orders;
+  }
+  if(report.compact){
+    if(!report.delta)return false;
+    const changed=new Set(report.delta.dates);
+    // Stable date order preserves the original hour and directory order
+    // inside each day, including repeated hours on a DST boundary.
+    const merge=<T extends {date:string}>(before:T[],next:T[])=>[
+      ...next,...before.filter(row=>!changed.has(row.date)),
+    ].sort((a,b)=>b.date.localeCompare(a.date));
+    for(const unit of ['day','hour'] as const){
+      if(!report.packed?.[unit]&&!previous.packed?.[unit])
+        report[unit].rows=merge<ProjectUsage>(previous[unit].rows,report[unit].rows) as UsageReport['rows'];
+      if(report.periods?.[unit]){
+        if(!previous.periods?.[unit])return false;
+        report.periods[unit]=merge(previous.periods[unit],report.periods[unit]);
+      }
+      if(report.rankBuckets?.[unit]){
+        if(!previous.rankBuckets?.[unit])return false;
+        report.rankBuckets[unit]=merge(previous.rankBuckets[unit],report.rankBuckets[unit]);
+      }
+    }
+    delete report.compact;
   }
   delete report.base;
   delete report.reuse;
@@ -204,7 +243,10 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   const started=performance.now();
   const targets:ReportTarget[] = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
   if(first){
-    for(const target of targets)target.waitForCollection=target.group||target.ids[0]!==first.account;
+    for(const target of targets){
+      target.waitForCollection=target.group||target.ids[0]!==first.account;
+      target.deferCache=!!first.persist;
+    }
     targets.sort((a,b)=>Number(a.waitForCollection)-Number(b.waitForCollection));
   }
   const retainedKeys = new Set(targets.map(target => target.key));
@@ -242,7 +284,13 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   try {
     await new Promise<void>((resolve, reject) => {
       timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 240000).unref();
-      const receive = (result: PublishedReport | { key: string } | {done:true}) => {
+      const receive = (result: PublishedReport | { key: string } | {done:true} | {ready:true}) => {
+        if('ready' in result){
+          if(first?.persist)void first.remaining.then(first.persist).then(()=>{
+            if(worker===child&&generation===runGeneration&&!done)child.postMessage('persisted');
+          }).catch(reject);
+          return;
+        }
         if ('done' in result) { done=true; resolve(); return; }
         if (runGeneration !== generation || !retainedKeys.has(result.key)) return;
         if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
@@ -299,7 +347,8 @@ export function restoreUsageReports(): Promise<void> {
 export function refreshUsageReports(first?:PublishedAccount): Promise<void> {
   if(active&&first){
     const epoch=generation;
-    return first.remaining.then(()=>epoch===generation?refreshReports(3):undefined);
+    return Promise.all([active.catch(()=>{}),first.remaining]).then(()=>
+      epoch===generation?refreshUsageReports(first):undefined);
   }
   return refreshReports(3,false,first);
 }

@@ -13,13 +13,15 @@ import {cachedAccountStatus} from '../src/services/agents/codex/account-status.j
 import * as environments from '../src/services/agents/codex/environments.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 const backfillChecks=vi.fn();
+const writeAttempt=vi.fn();
 vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
  const usage = await import('../src/services/agents/codex/account-usage.js');
  const csv = await import('../src/services/agents/codex/usage-csv-export.js');
  return {
   runUsageJob: async (job: import('../src/services/agents/codex/usage-collection-jobs.js').UsageJob) => {
    if(job.kind==='collect')await usage.collectAccountUsage(job.account,job.options);
-   if(job.kind==='publish'){await usage.refreshUsageRules(job.account);csv.exportUsageCsv(job.account);}
+   if(job.kind==='publish'||job.kind==='prepare'){await usage.refreshUsageRules(job.account);csv.exportUsageCsv(job.account,{defer:job.kind==='prepare'});}
+   if(job.kind==='persist'){writeAttempt();csv.persistUsageCsv(job.account);}
    if(job.kind==='backfill'){backfillChecks(job);await usage.backfillUsageHours(job.account);}
   },
   stopUsageJobs: usage.stopUsageScans,
@@ -383,6 +385,27 @@ it('aligns quota and usage to natural minute boundaries across midnight after a 
  expect(published.mock.invocationCallOrder[0]).toBeLessThan(backfillChecks.mock.invocationCallOrder[0]);
  expect(inventory).toHaveBeenCalledTimes(2);
  expect(readUsageCsv('native')?.quota).toHaveLength(6);
+});
+
+it('drains once after publication, retries failed writes and does not resubmit the scan',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
+ respond([]);
+ vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(async()=>({})));
+ writeAttempt.mockClear();
+ writeAttempt.mockImplementationOnce(()=>{throw Error('disk busy');});
+ const published=vi.fn(async (_:AbortSignal,first?:import('../src/services/agents/codex/usage-collector.js').PublishedAccount)=>{
+  await first!.remaining;
+  await first!.persist!();
+ });
+ await startAccountUsage(published);
+ await vi.advanceTimersByTimeAsync(2000);
+ expect(writeAttempt).toHaveBeenCalledTimes(1);
+ expect(published.mock.invocationCallOrder[0]).toBeLessThan(writeAttempt.mock.invocationCallOrder[0]);
+ // timers/promises uses the native clock even when the scheduler is faked.
+ await published.mock.results[0].value;
+ expect(writeAttempt).toHaveBeenCalledTimes(2);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ expect(published).toHaveBeenCalledTimes(1);
 });
 
 it('skips occupied minute slots and realigns the next scan without delaying quota',async()=>{

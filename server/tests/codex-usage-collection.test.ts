@@ -100,3 +100,113 @@ it('skips worker startup for completed or absent hour ledgers and retries unfini
     vi.unstubAllEnvs();
   }
 }, 15_000);
+
+it('serves an appended receipt and its ranking before the archive advances, then restores the same totals',async()=>{
+ const fixture=createTestDatabase();
+ const {startUsageArchive,restoreUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {dailyManifest}=await import('../src/services/agents/codex/usage-csv.js');
+ const {refreshUsageReports,readUsageReport,readAccountRanking,usageReportTarget,stopUsageReports,restoreUsageReports}=await import('../src/services/agents/codex/usage-reports.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const {closeDb,initDb}=await import('../src/db/index.js');
+ const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+ try{
+  initModelPricing();startUsageArchive();
+  const account='native',db=getDb(),timezone=usageTimezone(),day=usageDay(Date.now(),timezone);
+  const target=usageReportTarget([account],false);
+  const now=Date.now(),at=(n:number)=>new Date(now-3000+n*1000).toISOString();
+  db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run(account,USAGE_RULE_VERSION);
+  db.prepare('INSERT INTO codex_usage_sources(account,identity) VALUES(?,?)').run(account,usageIdentity(getCodexEnvironment(account)));
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,timezone);
+  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(account);
+  db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(account);
+  const add=(n:number)=>{
+   db.prepare('INSERT OR REPLACE INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,at(n));
+   db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run(account,Buffer.alloc(32,n).toString('hex'),day,
+    '/data/alice/app','gpt-6-astra',null,null,JSON.stringify({_timezone:timezone,input_tokens:50,cached_input_tokens:2,
+     output_tokens:4,reasoning_output_tokens:1,total_tokens:54}),new Date(Math.floor(now/3600000)*3600000).toISOString(),at(n));
+   db.prepare('INSERT OR REPLACE INTO codex_usage_csv_pending VALUES(?,?,?)').run(account,day,n);
+  };
+  add(1);
+  await runUsageJob({kind:'publish',account});
+  const prior=dailyManifest(account)!;
+  add(2);
+  await runUsageJob({kind:'prepare',account});
+  let checked=false;
+  await refreshUsageReports({account,remaining:Promise.resolve(),persist:async()=>{
+   expect(dailyManifest(account)!.digest).toBe(prior.digest);
+   expect(await readUsageReport(target,'day')).toMatchObject({checked_at:at(2),rows:[{tokens:{total_tokens:108}}]});
+   expect(readAccountRanking(target,{date:day,dimension:'project'})).toMatchObject({rows:[{requests:2}]});
+   checked=true;
+   await runUsageJob({kind:'persist',account});
+  }});
+  expect(checked).toBe(true);
+  expect(dailyManifest(account)!.checkpoint).toBe(at(2));
+  await stopUsageJobs();await stopUsageReports();
+  closeDb();await initDb(startUsageArchive);
+  await restoreUsageArchive(new AbortController().signal);
+  expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(2);
+  await restoreUsageReports();
+  expect(await readUsageReport(target,'day')).toMatchObject({checked_at:at(2),rows:[{tokens:{total_tokens:108}}]});
+ }finally{await stopUsageJobs();await stopUsageReports();fixture.cleanup();vi.unstubAllEnvs();}
+},30000);
+
+it('retries a blocked manifest swap and replays only the durable cursor and pending quota after worker loss',async()=>{
+ const fixture=createTestDatabase();
+ const {mkdirSync,rmdirSync,rmSync}=await import('node:fs');
+ const {startUsageArchive,restoreUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {dailyManifest,usageCsvDirectory}=await import('../src/services/agents/codex/usage-csv.js');
+ const {stageQuotaSample}=await import('../src/services/agents/codex/usage-archive-data.js');
+ const {closeDb,initDb}=await import('../src/db/index.js');
+ const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ const create=vi.spyOn(workers,'createCodexWorker');
+ try{
+  vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+  startUsageArchive();
+  const account='native',timezone=usageTimezone(),day=usageDay(Date.now(),timezone);
+  const at=(n:number)=>new Date(Date.now()-100+n).toISOString();
+  getDb().prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run(account,USAGE_RULE_VERSION);
+  getDb().prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,timezone);
+  const change=(n:number)=>{
+   const db=getDb();
+   db.prepare('INSERT OR REPLACE INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,at(n));
+   db.prepare('INSERT OR REPLACE INTO codex_usage_file_checkpoints VALUES(?,?,?)').run(account,'fixture',JSON.stringify({offset:n}));
+   db.prepare('INSERT INTO codex_usage_event_ids VALUES(?,?,?,?)').run(account,Buffer.alloc(32,n),day,timezone);
+  };
+  const offset=()=>getDb().prepare("SELECT checkpoint->>'$.offset' FROM codex_usage_file_checkpoints WHERE account=?").pluck().get(account);
+  change(1);
+  await runUsageJob({kind:'publish',account});
+  const first=dailyManifest(account)!;
+  change(2);
+  await runUsageJob({kind:'prepare',account});
+  expect(dailyManifest(account)!.digest).toBe(first.digest);
+  const previous=join(usageCsvDirectory(account),'manifest.previous.json');
+  rmSync(previous,{force:true});mkdirSync(previous);
+  try{await expect(runUsageJob({kind:'persist',account})).rejects.toThrow();}
+  finally{rmdirSync(previous);}
+  expect(dailyManifest(account)!.digest).toBe(first.digest);
+  await runUsageJob({kind:'persist',account});
+  await runUsageJob({kind:'persist',account});
+  const second=dailyManifest(account)!;
+  expect(second.digest).not.toBe(first.digest);
+  stageQuotaSample([account,'source','fixture@example.invalid',at(3),2000000000,33]);
+  change(3);
+  await runUsageJob({kind:'prepare',account});
+  expect(dailyManifest(account)!.digest).toBe(second.digest);
+  const writer=create.mock.results[create.mock.calls.findIndex(([name])=>name==='usage-collection-worker')].value;
+  await writer.terminate();
+  await stopUsageJobs();
+  closeDb();await initDb(startUsageArchive);
+  await restoreUsageArchive(new AbortController().signal);
+  expect(offset()).toBe(2);
+  expect(getDb().prepare('SELECT count(*) FROM codex_quota_samples').pluck().get()).toBe(1);
+  change(3);
+  expect(()=>change(3)).toThrow('Duplicate usage identity');
+  await runUsageJob({kind:'publish',account});
+  expect(offset()).toBe(3);
+  expect(getDb().prepare('SELECT count(*) FROM codex_usage_records').pluck().get()).toBe(3);
+  expect(getDb().prepare('SELECT count(*) FROM codex_quota_samples').pluck().get()).toBe(1);
+ }finally{await stopUsageJobs();create.mockRestore();fixture.cleanup();vi.unstubAllEnvs();}
+},30000);
