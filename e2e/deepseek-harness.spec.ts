@@ -588,6 +588,15 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await assertSettled();
     const models=chat.getByLabel('选择模型',{exact:true});
     await expect(models).toBeEnabled();
+    await models.hover();
+    const tooltip=page.getByRole('tooltip');
+    await expect(tooltip).toContainText('2026-11-17');
+    await expect(tooltip).toContainText('官方 API 参考价');
+    await expect(tooltip).toContainText('text、image');
+    await expect(tooltip).toContainText('官方上下文');
+    await expect(tooltip).not.toContainText('从下一轮消息开始使用');
+    await expect(tooltip).not.toContainText('服务档位');
+    await chat.getByText('second reply',{exact:true}).hover();
     const effort=chat.getByLabel('选择推理强度',{exact:true});
     await expect(effort).toHaveValue('default');
     expect(efforts.at(-1)).toBeUndefined();

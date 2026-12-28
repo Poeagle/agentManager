@@ -17,7 +17,7 @@ export function stdioAdapter(
   driver: Driver,
   owner: ModelSource,
 ): AgentDefinition {
-  const { source, management, providers } = managedProviders(id, owner);
+  const { source, management, providers, metadataFor } = managedProviders(id, owner);
   const descriptor: AgentDefinition['descriptor'] = {
     id,
     label,
@@ -73,8 +73,8 @@ export function stdioAdapter(
     if (!receipt?.observed_at || !c.nativeId) return;
     const { total, last, model, observed_at } = receipt;
     const binding = c.session.agent_environment_id;
-    const window = model && binding ? source.contextWindow?.(binding, model) ?? null : null;
-    return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, window } };
+    const window = model && binding ? metadataFor(binding)(model).context_window ?? null : null;
+    return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, window, window_source: 'catalog' } };
   }
   function restoredState(c: AgentContext): AgentRuntime {
     const page = readPage(id, c, { limit: 1 });
@@ -301,12 +301,14 @@ export function stdioAdapter(
         const preference = runtime ?? storedModel(id, c);
         const model = preference?.model ?? null;
         const chat = source.route(selected.id).chat;
+        const metadata = metadataFor(selected.id);
         const choices = selected.models.map((model) => {
           const levels = reasoningEfforts(model, chat);
           return {
             model,
             name: model,
-            description: '从下一轮消息开始使用',
+            description: '',
+            ...metadata(model),
             efforts: levels.map((value) => ({
               value,
               description: value === 'default' ? '沿用客户端和 Provider 默认值' : '从下一轮消息开始使用',

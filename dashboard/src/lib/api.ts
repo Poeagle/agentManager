@@ -1602,7 +1602,7 @@ export interface ConversationControlsData {
   agent?:AgentDescriptor;can_edit_features?:Partial<Record<import('./agents').AgentFeature,boolean>>;
   engine_version?:string|null;installed_cli_version?:string|null;git?:{branch:string;changes:number}|null;state?:string|null;
   model:string|null;effort:string|null;provider:string|null;cwd:string|null;cli_version:string|null;permission:string|null;approval:string|null;service_tier:string|null;
-  usage:{total:Record<string,number|null>;last:Record<string,number|null>;window:number|null}|null;
+  usage:{total:Record<string,number|null>;last:Record<string,number|null>;window:number|null;window_source?:'catalog'}|null;
   limits:Array<{used_percent:number;minutes:number;resets_at:number|null}>;
   models:Array<DetectedAgentModel & {max_output_tokens?:number|null;input_modalities?:string[]}>;
   pending_status?:'saved'|'submitted'|null;can_edit:boolean;loaded:boolean;pending:AgentModelPreference|null;warning:string|null;native_id:string;checked_at:string;usage_observed_at:string|null;

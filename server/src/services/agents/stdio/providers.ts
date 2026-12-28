@@ -8,7 +8,7 @@ import {
   openAgentSecret,
   type StoredProvider,
 } from '../management-store.js';
-import { saveModelCapabilities, saveModelImageOverrides } from '../model-capabilities.js';
+import { applyImageOverride, modelImageOverride, saveModelCapabilities, saveModelImageOverrides } from '../model-capabilities.js';
 import type {
   AgentManagementPort,
   AgentManagementState,
@@ -116,10 +116,6 @@ export function managedProviders(agent: string, owner: ModelSource) {
   // Pre-catalog sessions stored the owner's raw binding. Only restoration can resolve it.
   const source: ModelSource = {
     ...owner,
-    contextWindow(id, model) {
-      const p = all().find(item => binding(item) === id);
-      return providerModelMetadata(model, p?.fields.baseUrl, p?.fields).context_window ?? null;
-    },
     choices: (user, id) => (id?.startsWith(owner.bindingFor('')) ? owner.choices(user) : providers(user)),
     removed(id) {
       const p = all().find((item) => binding(item) === id);
@@ -283,5 +279,14 @@ export function managedProviders(agent: string, owner: ModelSource) {
       },
     };
   }
-  return { source, providers, management };
+  function metadataFor(id: string) {
+    const fields = all().find((p) => binding(p) === id)?.fields;
+    return (model: string) => {
+      const data = providerModelMetadata(model, fields?.baseUrl, fields);
+      const image = modelImageOverride(fields, model);
+      if (image !== undefined) data.input_modalities = applyImageOverride(data.input_modalities, image);
+      return data;
+    };
+  }
+  return { source, providers, management, metadataFor };
 }

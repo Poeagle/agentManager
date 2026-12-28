@@ -546,6 +546,7 @@ export interface AgentControls {
     total: Record<string, number | null>;
     last: Record<string, number | null>;
     window: number | null;
+    window_source?: 'catalog';
   } | null;
   limits: Array<{
     used_percent: number;

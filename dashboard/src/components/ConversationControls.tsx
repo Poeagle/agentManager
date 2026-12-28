@@ -100,8 +100,9 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;
   const apiPricing=model?.api_pricing;
   const providerMultiplier=apiPricing?.provider_multiplier;
-  const activeWindow=model?.model===data?.model&&(!model?.provider||model.provider===data?.provider)?usage?.window:null;
+  const activeWindow=usage?.window_source!=='catalog'&&model?.model===data?.model&&(!model?.provider||model.provider===data?.provider)?usage?.window:null;
   const modelContext=activeWindow||model?.context_window;
+  const windowLabel=activeWindow?'当前可用上下文':modelContext&&modelContext===model?.official_context_window?'官方上下文':'上下文长度';
   useLayoutEffect(()=>{const node=tooltipRef.current;if(!node||!modelInfo)return;const rect=node.getBoundingClientRect();if(rect.bottom>window.innerHeight-8){node.style.bottom='auto';node.style.top=`${Math.max(8,window.innerHeight-8-rect.height)}px`;}if(rect.top<8){node.style.bottom='auto';node.style.top='8px';}},[modelInfo,model,activeWindow]);
   const fastTier=model?.service_tiers?.find(tier=>tier.name.trim().toLowerCase()==='fast');
   const fastEnabled=!!fastTier&&(data?.pending?.service_tier??data?.service_tier??model?.default_service_tier)===fastTier.id;
@@ -231,14 +232,14 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
         {apiPricing?.reference_only&&!referenceCredits&&<><dt>服务商倍率</dt><dd>{modelMultiplierLabel(model)}</dd></>}
         {model.provider_billing?.source==='sub2api'&&model.provider_billing.peakEnabled&&<><dt>峰时倍率</dt><dd>{model.provider_billing.peakMultiplier}× · {model.provider_billing.peakStart}–{model.provider_billing.peakEnd} {model.provider_billing.timeZone}</dd></>}
         {providerMultiplier!=null&&<><dt>折算单价</dt><dd><ModelPricing pricing={apiPricing} multiplier={providerMultiplier}/></dd></>}
-        <dt>{activeWindow?'当前可用上下文':'上下文长度'}</dt><dd>{modelContext!=null?`${modelContext.toLocaleString()} tokens`:'未提供'}</dd>
+        <dt>{windowLabel}</dt><dd>{modelContext!=null?`${modelContext.toLocaleString()} tokens`:'未提供'}</dd>
         {model.context_window!=null&&model.context_window!==modelContext&&model.context_window!==model.official_context_window&&<><dt>模型目录窗口</dt><dd>{model.context_window.toLocaleString()} tokens</dd></>}
         {model.official_context_window!=null&&model.official_context_window!==modelContext&&<><dt>官方上下文</dt><dd>{model.official_context_window.toLocaleString()} tokens</dd></>}
         {model.max_output_tokens!=null&&<><dt>最大输出</dt><dd>{model.max_output_tokens.toLocaleString()} tokens</dd></>}
         {model.description&&<><dt>模型说明</dt><dd>{model.description}</dd></>}
         <dt>输入类型</dt><dd>{model.input_modalities?.length?model.input_modalities.join('、'):'未提供'}</dd>
         <dt>推理强度</dt><dd>{model.efforts.length?model.efforts.map(e=>e.value||'默认').join('、'):'未提供'}</dd>
-        <dt>服务档位</dt><dd>{model.service_tiers?.length?model.service_tiers.map(t=>t.name).join('、'):'未提供'}</dd>
+        {!!model.service_tiers?.length&&<><dt>服务档位</dt><dd>{model.service_tiers.map(t=>t.name).join('、')}</dd></>}
       </dl>
     </div>,document.body)}
     {expanded&&data&&<ControlDetails key={JSON.stringify([sessionId,data.native_id])} sessionId={sessionId} metadata={summary} billingMode={currentEnvironment?.auth_mode} data={{...data,state:data.loaded?(busy||compacting?'active':'idle'):data.state}} onClose={()=>setExpanded(false)} onRefresh={refresh} refreshing={query.isFetching}/>}

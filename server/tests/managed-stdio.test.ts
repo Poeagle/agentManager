@@ -588,6 +588,29 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       end.messages,
     );
   });
+  it('shows the model catalog and respects provider-specific limits in controls', async () => {
+    const model = 'gpt-6.2-sol';
+    const fields = {
+      ...data.fields,
+      models: ['model1', model],
+      modelCapabilities: JSON.stringify({ [model]: { context_window: 65000, input_modalities: ['text'] } }),
+    };
+    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
+      payload: { ...data, fields } })).statusCode).toBe(200);
+    const { session } = (await create(binding, model)).json();
+    const response = await app.inject({ url: '/api/sessions/' + session.id + '/controls', headers: write });
+    expect(response.statusCode).toBe(200);
+    const [unknown, known] = response.json().models;
+    expect(known).toMatchObject({
+      model, release_date: '2026-11-17', input_modalities: ['text'],
+      api_pricing: { currency: 'USD', reference_only: true },
+      context_window: 65000, official_context_window: 1050000,
+    });
+    expect(known.description).not.toContain('从下一轮');
+    expect(unknown.api_pricing).toBeUndefined();
+    expect(unknown.context_window).toBeUndefined();
+    expect(unknown.input_modalities).toBeUndefined();
+  });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
     const model = 'gpt-6.3-astra';
     const edit = (protocol: string) => app.inject({
