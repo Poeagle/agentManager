@@ -227,8 +227,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
   if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
   pruneUsageCsvDuplicates(account,snapshot.day);
   if(active)db.transaction(()=>{
-   freezePublishedDays(db,account);
-   const manifest=dailyManifest(account)!;
+   const manifest=freezePublishedDays(db,account);
    if(token)db.prepare('UPDATE account_ram.report_preview SET body=NULL,committed=? WHERE account=? AND token=?')
      .run(manifest.digest,account,token);
    const part=manifest.dates[today];

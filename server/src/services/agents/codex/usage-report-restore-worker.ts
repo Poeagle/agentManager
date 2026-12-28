@@ -8,12 +8,13 @@ config.dbPath=path;
 
 function matches(id:string,saved:ReportResult){
   const active=restoreContext(id,rules);
-  if(!active||!saved.restoreContext)return false;
-  if(active.digest===saved.restoreContext)return true;
+  const cutoff=saved.day.checked_at;
+  if(!active||!saved.restoreContext||!cutoff||saved.hour.checked_at!==cutoff)return false;
+  if(active.digest===saved.restoreContext)return active.checkpoint===cutoff;
   // A minute scan may finish before its report. Only the immediately
   // preceding verified publication can bridge that short startup gap.
   const previous=restoreContext(id,rules,true);
-  if(!previous||!previous.checkpoint||!active.checkpoint||
+  if(!previous||previous.checkpoint!==cutoff||!active.checkpoint||
      previous.day!==active.day||previous.source!==active.source||
      previous.digest!==saved.restoreContext)return false;
   const delay=Date.parse(active.checkpoint)-Date.parse(previous.checkpoint);

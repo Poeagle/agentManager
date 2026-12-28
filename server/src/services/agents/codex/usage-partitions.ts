@@ -99,6 +99,8 @@ export function freezePublishedDays(db:Database.Database,account:string){
   retainPartition(db,account,day,part);
   remove.run(account,day,day);
  }
+ // Bind the restart snapshot to exactly the generation frozen above.
+ return manifest;
 }
 
 export function writableRecords(db:Database.Database){

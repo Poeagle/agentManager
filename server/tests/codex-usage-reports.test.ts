@@ -143,11 +143,27 @@ it('restores the exact prior report before recalculating after a process restart
       });
       await stopUsageReports();
     };
+    const {openUsageReportCache,serializeReport}=await import('../src/services/agents/codex/usage-report-cache.js');
+    const cache=openUsageReportCache(fixture.path,[target]);
+    const {bytes:_,...saved}=cache.read(target.key)!;
+    const later=day+'T00:01:00.000Z';
+    const save=(mismatch:boolean)=>{
+      const {body}=serializeReport(mismatch?{...saved,hour:{...saved.hour,checked_at:later}}:saved);
+      cache.write(target.key,body,Buffer.byteLength(body));
+    };
+    const rejectMixed=async()=>{
+      save(true);
+      await restoreUsageReports();
+      expect(await readUsageReport(target,'day')).toMatchObject({initialized:false,report_pending:true});
+      await stopUsageReports();
+      save(false);
+    };
+    await rejectMixed();
     await checkRestore();
     // The collector can commit before the previous report worker finishes.
     // Serve the last exact generation, preserving its original checkpoint.
-    const later=day+'T00:01:00.000Z';
     publishUsageCsv('native',{day,timezone,checkpoint:later,quota:[],history:[],current:[]});
+    await rejectMixed();
     await checkRestore();
     publishUsageCsv('native', {day,timezone,checkpoint,quota:[],history:[],current:[]});
     await restoreUsageReports();
