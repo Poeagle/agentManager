@@ -1321,6 +1321,7 @@ it.each(['memory', 'skill'])('preserves omitted %s keywords and clears only an e
     expect((await write(2, [])).structuredContent).toMatchObject({ item: { revision: 3, keywords: [] } });
     expect((await write(3, ['新词'])).structuredContent).toMatchObject({ item: { revision: 4, keywords: ['新词'] } });
     const tool = (await client.listTools()).tools.find(tool => tool.name === name)!;
+    if (name === 'memory') expect(tool.description).toMatch(/12.*80.*omit.*keep.*\[\].*clear/i);
     expect(tool.inputSchema.properties?.keywords).toMatchObject({
       maxItems: 12, description: expect.stringMatching(/12.*80.*omit.*keep.*\[\].*clear/i),
     });

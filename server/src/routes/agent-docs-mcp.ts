@@ -608,7 +608,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Search before adding. Use read_match or read the selected item_id. Update matches in place. history=true previews revisions. For maintenance merge equivalents or defer.',
+    description: 'Search before adding. Use read_match or read the selected item_id. Update matches in place. history=true previews revisions. For maintenance merge equivalents or defer. Keywords: ' + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
