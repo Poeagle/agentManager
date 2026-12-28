@@ -22,7 +22,7 @@ import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/ma
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { TurnUsage } from '../src/services/agents/stdio/usage.js';
-import { openGateway } from '../src/services/agents/stdio/provider.js';
+import { openGateway, startupInstructions } from '../src/services/agents/stdio/provider.js';
 import { sharedApi } from '../src/services/agents/codex/shared-api.js';
 import { Journal, homeFor } from '../src/services/agents/stdio/history.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -427,6 +427,32 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     } finally {
       log.close();
     }
+  });
+  it('restores only the first sanitized startup context outside the transcript', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const url = '/api/sessions/' + session.id + '/conversation';
+    const read = (suffix = '') => app.inject({ url: url + suffix, headers: { cookie } });
+    const original = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+      String(url) === data.fields.baseUrl + '/responses'
+        ? Promise.resolve(new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }))
+        : original(url, init));
+    try {
+      for (const input of ['1', '在不在啊']) {
+        await engine.input.submit(c, input);
+        await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+      }
+      await engine.lifecycle.release(c);
+      const { messages, startup_context: records } = (await read('?include_context=true')).json();
+      expect(records?.[0]).toMatchObject({ startup_kind: 'system', text: 'native instructions 1 token=[隐藏]' });
+      expect(records.at(-1).text).toContain('<agents_tab_identity>');
+      expect(JSON.stringify(records)).not.toMatch(/hide-me|not a system instruction|在不在啊|test-key-only/);
+      expect(messages.map((m: any) => m.text)).toEqual(['1', 'first reply', '在不在啊', 'second reply']);
+      expect((await read()).json()).not.toHaveProperty('startup_context');
+      expect((await read('?include_context=true&after=' + messages[0].id)).json()).not.toHaveProperty('startup_context');
+      expect((await app.inject({ url: url + '?include_context=true' })).statusCode).toBe(401);
+    } finally { upstream.mockRestore(); }
   });
   it('reconciles repeated inputs and supports HTTP cursors in both directions', async () => {
     const { session } = (await create(binding)).json();
@@ -1049,6 +1075,18 @@ describe('managed model receipts', () => {
 });
 
 describe('managed provider events', () => {
+  it('extracts only bounded launch instructions from Responses and Chat Completions', () => {
+    const input = [
+      { role: 'system', content: 'base' },
+      { role: 'developer', content: [{ type: 'input_text', text: 'rules' }, { type: 'image', text: 'ignored' }] },
+      { role: 'user', content: 'private task' },
+      { role: 'system', content: 'later' },
+    ];
+    expect(startupInstructions({ instructions: 'native', input }, false)).toBe('native\n\nbase\n\nrules');
+    expect(startupInstructions({ messages: input, instructions: 'ignored' }, true)).toBe('base\n\nrules');
+    expect(startupInstructions({ instructions: 'x'.repeat(262145) }, false)).toBe('');
+    expect(startupInstructions({ input: 'private task' }, false)).toBe('');
+  });
   it('preserves split Unicode and only previews public text across both protocols', async () => {
     const preview = vi.fn(),
       progress = vi.fn(),

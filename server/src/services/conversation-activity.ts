@@ -17,7 +17,7 @@ export interface ConversationActivity {
 const PREVIEW_LIMIT = 2000;
 const SENSITIVE_KEY = /(?:^|[_-])(?:(?:api|access|private|ssh)[_-]?key|(?:access|auth|refresh|session|bot)?[_-]?token|password|passphrase|(?:client[_-]?)?secret|authorization|credentials?|(?:set[_-]?)?cookies?)$/i;
 
-function redactText(value: string): string {
+export function redactText(value: string): string {
   return value.replace(/\x1b\[[0-9;]*m/g, '')
     .replace(/(Bearer\s+)\S+/gi, '$1[隐藏]')
     .replace(/(api[_-]?key|token|password|secret|authorization|credential|cookie)(["']?\s*[=:]\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s"',;]+)/gi, '$1$2[隐藏]')

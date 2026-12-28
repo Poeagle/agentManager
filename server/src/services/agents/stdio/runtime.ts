@@ -5,7 +5,7 @@ import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
-import { activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
+import { redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
 import type { AgentContext, AgentMessage, AgentRuntime } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
@@ -46,6 +46,7 @@ export class Runtime implements Events {
   private idleTimer?: NodeJS.Timeout;
   private interruptTimer?: NodeJS.Timeout;
   private prefix: string;
+  private startupTurn?: string;
   private turnEffort = '';
   readonly listeners = new Set<(frame: AgentStreamFrame) => void>();
   readonly watchers = new Set<() => void>();
@@ -169,6 +170,21 @@ export class Runtime implements Events {
         if (!turn || this.activities.some((activity) => activity.status === 'running')) return;
         this.providerError = '';
         return {
+          startup: this.startupTurn !== turn ? undefined : (instructions) => {
+            if (this.startupTurn !== turn) return;
+            this.startupTurn = undefined;
+            const records: AgentMessage[] = [];
+            const timestamp = now();
+            if (instructions.trim()) records.push({
+              id: 'startup:system', role: 'user', timestamp, sequence: 0,
+              startup_kind: 'system', text: redactText(instructions),
+            });
+            const platform = this.context.platformSkillInstructions;
+            if (platform && platform.length <= 256 * 1024) records.push({
+              id: 'startup:platform', role: 'user', timestamp, sequence: 1, text: redactText(platform),
+            });
+            try { this.journal.saveStartup(records); } catch { /* Optional history must not reject the prompt. */ }
+          },
           progress: (label) => {
             if (this.turn !== turn || this.progress === label) return;
             this.progress = label;
@@ -406,6 +422,7 @@ export class Runtime implements Events {
     if (this.turn || !this.rpc || this.retired) return false;
     const turn = randomUUID();
     const timestamp = now();
+    if (!this.messages.length) this.startupTurn = turn;
     this.append({ id, text, timestamp, role: 'user', turn_id: turn, client_id: clientId });
     this.actor = actor;
     // An edit during generation must not change subsequent tool calls in this turn.
@@ -480,6 +497,7 @@ export class Runtime implements Events {
     }
     this.output = undefined;
     this.turn = undefined;
+    this.startupTurn = undefined;
     this.actor = undefined;
     this.usage = undefined;
     this.ended = now();

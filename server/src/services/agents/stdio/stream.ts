@@ -2,6 +2,7 @@ import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
 export interface ProviderEvents {
+  startup?(instructions: string): void;
   progress(label: string): void;
   preview?(text: string): void;
   failed(reason: string): void;

@@ -169,8 +169,8 @@ function PromptDialog({title, sections, raw, close, ...location}: ContextLocatio
   </Dialog>;
 }
 
-export function ConversationSessionContext({entries, records, status, ...location}: ContextLocation & {
-  entries: ContextEntry[]; records?: ConversationMessage[]; status?: ReactNode;
+export function ConversationSessionContext({entries, records, status, onOpenChange, ...location}: ContextLocation & {
+  entries: ContextEntry[]; records?: ConversationMessage[]; status?: ReactNode; onOpenChange?: (open: boolean) => void;
 }) {
   const [selected, setSelected] = useState<GroupName | '原文'>();
   const panel = useRef<HTMLDetailsElement>(null);
@@ -191,7 +191,7 @@ export function ConversationSessionContext({entries, records, status, ...locatio
     if (selected === '原文') return records?.map(record => record.text).join('\n\n') ?? '';
     return '';
   }, [current, selected, records]);
-  return <details ref={panel} className="session-chat-context-panel" onKeyDown={event => {
+  return <details ref={panel} className="session-chat-context-panel" onToggle={event => onOpenChange?.(event.currentTarget.open)} onKeyDown={event => {
     if (event.key !== 'Escape' || !event.currentTarget.open
       || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.stopPropagation();
@@ -204,7 +204,7 @@ export function ConversationSessionContext({entries, records, status, ...locatio
       {entries.length > 0 && <>
         <div className="prompt-overview">
           <strong>首轮系统提示词</strong>
-          <span>{total ? formatTokens(total) : '用量未知'}</span>
+          <span>{total ? formatTokens(total) : '暂无首轮原文'}</span>
           {!!records?.length && <button type="button" aria-haspopup="dialog" onClick={() => setSelected('原文')}>启动原文</button>}
         </div>
         <ul aria-label="已注入的上下文">

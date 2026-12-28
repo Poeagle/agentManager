@@ -577,6 +577,21 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByText('first reply',{exact:true})).toBeVisible();
     await send('在不在啊');
     await expect(chat.getByText('second reply',{exact:true})).toBeVisible();
+    const assertStartup=async()=>{
+      const toggle=page.getByText('会话上下文',{exact:true});
+      await toggle.click();
+      const panel=page.locator('.session-chat-context-panel[open]');
+      await expect(panel.getByRole('button',{name:/^平台/})).toContainText('tokens');
+      await expect(panel.getByRole('button',{name:/^agent 自带/})).toContainText('tokens');
+      await panel.getByRole('button',{name:'启动原文'}).click();
+      const raw=page.getByRole('dialog',{name:'启动原文'});
+      await expect(raw).toContainText('native instructions 1 token=[隐藏]');
+      await expect(raw).not.toContainText('hide-me');
+      await expect(raw).not.toContainText('not a system instruction');
+      await page.keyboard.press('Escape');
+      await toggle.click();
+    };
+    await assertStartup();
     const first=['1','first reply','在不在啊','second reply'];
     await expect.poll(rows).toEqual(first);
     await expect(chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/1 round.*0 calls/})).toHaveCount(2);
@@ -674,6 +689,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const signal=(state:string)=>page.getByRole('img',{name:({opencode:'openCode',deepseek:'dsh',pi:'Pi'}[cli]+' '+state),exact:true}).first();
     await expect(signal('本轮已结束 · 等待输入')).toBeVisible();
     await expect(footer).toContainText('600');
+    await assertStartup();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await page.screenshot({path:info.outputPath(cli+'-receipts.png')});
     await send('ask');

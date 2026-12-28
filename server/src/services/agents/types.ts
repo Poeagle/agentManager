@@ -561,11 +561,14 @@ export interface AgentControls {
   checked_at: string;
 }
 export interface AgentHistoryQuery {
+  includeContext?: boolean;
   after?: string;
   before?: string;
   limit?: number;
 }
 export interface AgentHistoryPage {
+  /** Launch records are opt-in and excluded from the conversation cursor. */
+  startup_context?: AgentMessage[];
   messages: AgentMessage[];
   statistics?: AgentStatistics[];
   has_more: boolean;

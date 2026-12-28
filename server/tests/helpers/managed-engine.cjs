@@ -155,6 +155,8 @@ require('node:readline')
           body: JSON.stringify({
             model,
             stream: true,
+            instructions: 'native instructions ' + mode + ' token=hide-me',
+            input: [{ role: 'user', content: 'not a system instruction' }],
             tools: [{ type: 'function', name: 'read' }],
             test: mode,
           }),

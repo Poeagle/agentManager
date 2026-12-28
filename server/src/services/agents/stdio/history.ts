@@ -127,6 +127,16 @@ export class Journal {
       return sequence;
     })();
   }
+  saveStartup(records: AgentMessage[]) {
+    if (!records.length) return;
+    this.db.exec('CREATE TABLE IF NOT EXISTS startup(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+    this.db.prepare('INSERT OR IGNORE INTO startup VALUES(1, ?)').run(JSON.stringify(records));
+  }
+  private startup(): AgentMessage[] {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='startup'").get()) return [];
+    const body = this.db.prepare('SELECT body FROM startup WHERE id=1').pluck().get() as string | undefined;
+    return body ? JSON.parse(body) : [];
+  }
   page(generation: string, q: AgentHistoryQuery = {}) {
     const limit = Math.max(1, Math.min(q.limit || 60, 500));
     const cursor = q.after || q.before;
@@ -155,7 +165,10 @@ export class Journal {
       messages.push({ ...message, id, sequence: seq });
     }
     if (!forward) messages.reverse();
-    return { messages, has_more, reset: !!cursor && !row, available: true, generation };
+    return {
+      messages, has_more, reset: !!cursor && !row, available: true, generation,
+      ...(q.includeContext && !cursor ? { startup_context: this.startup() } : {}),
+    };
   }
   close() {
     this.db.close();

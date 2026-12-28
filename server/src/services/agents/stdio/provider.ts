@@ -34,6 +34,27 @@ export function reasoningEfforts(model: string, chat: boolean): string[] {
     : [];
 }
 
+// Only the instruction fields before the first user input are eligible. Never
+// retain request bodies, tool definitions, previous messages or binary parts.
+export function startupInstructions(payload: any, chat: boolean) {
+  const sections: string[] = [];
+  if (!chat && typeof payload.instructions === 'string') sections.push(payload.instructions);
+  const inputs = chat ? payload.messages : payload.input;
+  if (Array.isArray(inputs)) {
+    for (const row of inputs.slice(0, 32)) {
+      if (row?.role !== 'system' && row?.role !== 'developer') break;
+      if (typeof row.content === 'string') sections.push(row.content);
+      else if (Array.isArray(row.content)) {
+        for (const part of row.content.slice(0, 64)) {
+          if (['text', 'input_text'].includes(part?.type) && typeof part.text === 'string') sections.push(part.text);
+        }
+      }
+    }
+  }
+  const text = sections.join('\n\n');
+  return text.length <= 256 * 1024 ? text : '';
+}
+
 // A short-lived loopback credential is scoped to one process, one model and one route.
 // Recheck source authorization on every request, including native tool continuations.
 export async function openGateway(
@@ -126,6 +147,13 @@ export async function openGateway(
       }
       if (changed) body = Buffer.from(JSON.stringify(payload));
       const key = route.key;
+      if (events?.startup) {
+        let text = startupInstructions(payload, chat);
+        for (const secret of [token, key, context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION]) {
+          if (secret) text = text.replaceAll(secret, '[隐藏]');
+        }
+        events.startup(text);
+      }
       events?.progress('等待模型响应');
       const result = await fetch(url, {
         method: 'POST',

@@ -2019,6 +2019,23 @@ export function SessionConversation({
     }
     return transcript;
   }, [messages]);
+  const [contextOpen, setContextOpen] = useState(false);
+  const hasStartup = !!page?.startup_context?.length;
+  const hasConversation = messages.length > 0;
+  // An empty initial page may predate the first request. A cursor page cannot
+  // supply launch records. Refresh just the open panel, never replace the timeline.
+  useEffect(() => {
+    if (!contextOpen || !active || !canRead || hasStartup || !hasConversation || !page?.native_id) return;
+    const controller = new AbortController();
+    void api.agent.conversation(session.id, { include_context: 'true', include_runtime: 'false', limit: '1' }, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted || !result.startup_context?.length) return;
+        setPage(current => current && current.native_id === result.native_id && current.generation === result.generation
+          ? { ...current, startup_context: result.startup_context } : current);
+      }).catch(() => { /* Opening the panel again retries a missing record. */ });
+    return () => controller.abort();
+  }, [contextOpen, active, canRead, hasStartup, hasConversation, busy, session.id, page?.native_id, page?.generation]);
+
   const contextEntries = useMemo(() => {
     const records = page?.startup_context ?? [];
     const entries = records.flatMap(message =>
@@ -3098,6 +3115,7 @@ export function SessionConversation({
                   key={session.id}
                   entries={contextEntries}
                   records={page?.startup_context}
+                  onOpenChange={setContextOpen}
                   projectPath={projectPath}
                   projectId={session.project_id}
                   onNavigate={navigate}
