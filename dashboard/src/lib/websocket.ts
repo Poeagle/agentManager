@@ -30,6 +30,9 @@ function refreshUsage(queryKey:readonly unknown[],discard=false){
   if(!client)return;
   if(discard)discardPrepared(client,queryKey);
   for(const query of client.getQueryCache().findAll({queryKey,type:'active'})){
+    // Expanded days follow the calendar's date revisions. Invalidating all
+    // of them here would re-fetch closed history on every minute tick.
+    if(query.meta?.publishedDetail)continue;
     const pending=query.promise;
     if(!pending||query.state.fetchStatus!=='fetching'||pendingUsageRefresh.has(pending))continue;
     pendingUsageRefresh.add(pending);
@@ -40,7 +43,7 @@ function refreshUsage(queryKey:readonly unknown[],discard=false){
     };
     void pending.then(refresh,refresh);
   }
-  void client.invalidateQueries({queryKey,refetchType:focusManager.isFocused()?'active':'none'},{cancelRefetch:false});
+  void client.invalidateQueries({queryKey,predicate:q=>!q.meta?.publishedDetail,refetchType:focusManager.isFocused()?'active':'none'},{cancelRefetch:false});
 }
 
 function refreshDailyUsage(userId?: string) {

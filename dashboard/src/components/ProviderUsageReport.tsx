@@ -2,10 +2,10 @@ import {useTouchPhone} from '../lib/phone-workspace';
 import type {UsageRank,AccountCycle,AccountRankingRow,QuotaSegment,RankingDimension} from '../../../server/src/shared/account-metrics';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type ReactNode} from 'react';
-import {skipToken,useQuery} from '@tanstack/react-query';
+import {skipToken,useQuery,useQueryClient} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
 import {RankingDetails,Group,ReportDetails,PeriodDetails} from './UsageReportRows';
-import {formatApiCost,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import {formatApiCost,numeric,readAccountPages,readAccountPeriods,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 import type {AuthStatus,MyPermissions} from '../lib/api';
 import {channelTabsKey,type ChannelTab} from '../lib/platform-ai';
 import {CHANNEL_DIRECTORIES,channelDirectoryFor} from '../lib/channel-directories';
@@ -26,6 +26,7 @@ const issueLabels:Record<string,string>={
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
 export type Usage<T=Row>={
+ base_version?:string;replace_dates?:string[];full_rows?:number;
  dimension?:RankingDimension;quota_segments?:QuotaSegment[];observed?:number|null;rankings?:UsageRank[];cycle?:AccountCycle|null;view?:T extends UsageRank?'rankings':T extends AccountRankingRow?'cycle'|'day':'periods';report_generated_at?:string;
  api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}};
  source_tokens?:{platform:number;pending:number;external:number|null};next_offset?:number|null;total_rows?:number;version?:string;quota_basis?:string;partial_reason?:string;storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number;legacy?:boolean}>;quota_range?:{identity_changes?:number;start:string|null;end:string|null;gaps?:number;gap_reasons?:{gap:number;window:number;rollback:number;zero_shift:number;identity:number};
@@ -34,6 +35,7 @@ const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
 
 export type UsageResponse<T=Row>={
+ detailKeys?:Record<string,string>;
  usage:Usage<T>&Partial<ProviderPage>;
  rebuild?:UsageRebuild;
  sources?:Array<{environment:string;history:string[];cache:string}>;
@@ -126,12 +128,17 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  }
  const url=path+(periods?(hourly?'?granularity=hour&view=periods':'?view=periods'):hourly?'?granularity=hour':'')+(range.size?(hourly?'&':'?')+range:'')
    +(periods&&analysis?'&include_rankings=true':'');
+ const client=useQueryClient();
+ const usageKey=[...queryKey,live?[root,page,pageSize,page?version:'']:url];
  const usage=useQuery({
-  queryKey:[...queryKey,live?[root,page,pageSize,page?version:'']:url],
+  queryKey:usageKey,
   queryFn:({signal})=>{
    const bounded=AbortSignal.any([signal,AbortSignal.timeout(20_000)]);
-   return live?readProviderReport<UsageResponse>(root,pageSize,page,page?version:'',bounded)
-     :readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(120_000)]));
+   if(live)return readProviderReport<UsageResponse>(root,pageSize,page,page?version:'',bounded);
+   const reportSignal=AbortSignal.any([signal,AbortSignal.timeout(120_000)]);
+   return periods&&!apiMode&&queryKey[0]==='codex-insights'
+    ?readAccountPeriods(url,reportSignal,client.getQueryData<UsageResponse>(usageKey))
+    :readAccountPages(url,reportSignal);
   },
   retry:false,
   staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
@@ -370,10 +377,10 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         <TablePagination label="用量统计" pagination={footerPagination}/>
       </div>}>
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{empty}</TableStateRow>}
-     {shown.map((node,index)=><Group key={node.period?index:node.key} hideProjectCount={!!drill&&!drill.startsWith('project-')} fields={fields} remote={children} periodDetails={node.period&&data?.report_generated_at?(parent)=>
+     {shown.map((node,index)=><Group key={node.key} hideProjectCount={!!drill&&!drill.startsWith('project-')} fields={fields} remote={children} periodDetails={node.period&&data?.report_generated_at?(parent)=>
        drill?<RankingDetails parent={parent} order={drill} date={node.period!.date} path={path} queryKey={queryKey}
-         snapshot={data.report_generated_at!} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:
-       <PeriodDetails parent={parent} path={path} queryKey={queryKey} snapshot={data.report_generated_at!} hourly={hourly}
+         snapshot={data.report_generated_at!} revision={usage.data?.detailKeys?.[node.period!.date]} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:
+       <PeriodDetails parent={parent} path={path} queryKey={queryKey} snapshot={data.report_generated_at!} revision={usage.data?.detailKeys?.[node.period!.date]} hourly={hourly}
          period={node.period!} names={agentNames} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:undefined} node={node} amountTotal={node.period?node.metrics.estimated_usd??null:byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!remoteGroups&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
     </TableFrame>
     {apiMode&&<p className="ci-footnote">日期按报表统计时区，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>}

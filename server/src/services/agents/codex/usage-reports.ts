@@ -26,6 +26,7 @@ export type ReportTarget = { key: string; ids: string[]; group: boolean; previou
 type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   hierarchy?:RankingIndex;
+  delta?:{base:string;dates:string[]};
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
   priceVersion?:string;
@@ -43,7 +44,7 @@ export type ReportResult = {
 // A closed day's order trees are immutable. Only elide them if the main
 // thread holds the exact base version and the worker reused the same object.
 // The restart file always contains the complete report.
-export function reportTransfer(report:ReportResult, base?:ReportResult) {
+export function reportTransfer(report:ReportResult, base?:ReportResult,expanded?:Pick<ReportResult,'day'|'hour'>) {
   const hierarchy=report.hierarchy;
   if(!hierarchy||!base?.hierarchy)return report;
   const dates={...hierarchy.dates},reuse:string[]=[];
@@ -52,11 +53,37 @@ export function reportTransfer(report:ReportResult, base?:ReportResult) {
     dates[date]={...item,orders:{}};
     reuse.push(date);
   }
-  return {...report,hierarchy:{...hierarchy,dates},reuse,base:base.generatedAt};
+  let delta:ReportResult['delta'];
+  if(expanded&&base.revisions&&report.revisions&&base.revisions.context===report.revisions.context&&
+      base.revisions['*']===report.revisions['*']){
+    // A ranking change can leave the token total untouched. Require both
+    // identical row objects (after quota allocation) and the same order tree.
+    const stable=new Set(reuse);
+    for(const unit of ['day','hour'] as const){
+      const old=base[unit].rows;
+      let i=0;
+      for(const row of expanded[unit].rows){
+        if(!stable.has(row.date))continue;
+        while(i<old.length&&old[i].date>row.date){
+          stable.delete(old[i++].date);
+        }
+        if(old[i]!==row)stable.delete(row.date);
+        else i++;
+      }
+      while(i<old.length)stable.delete(old[i++].date);
+    }
+    const all=new Set([...Object.keys(base.hierarchy.dates),...Object.keys(dates)]);
+    for(const source of [expanded,base])for(const unit of ['day','hour'] as const)
+      for(const row of source[unit].rows)all.add(row.date);
+    const changed=[...all].filter(date=>!stable.has(date));
+    if(changed.length<=64)delta={base:base.generatedAt,dates:changed};
+  }
+  return {...report,delta,hierarchy:{...hierarchy,dates},reuse,base:base.generatedAt};
 }
 
 type PublishedReport=ReportResult & {fromDisk?:true;reuse?:string[];base?:string};
 function completeReport(report:PublishedReport, previous?:ReportResult) {
+  if(report.delta&&report.delta.base!==previous?.generatedAt)delete report.delta;
   if(!report.reuse?.length)return true;
   if(!report.hierarchy||!previous?.hierarchy||previous.generatedAt!==report.base)return false;
   for(const date of report.reuse){
@@ -570,12 +597,13 @@ export function expandReport(report:ReportResult){
 }
 
 export async function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
-  options: { encodedRows?:(json:string)=>void; metadataOnly?:boolean; view?:'periods'; include_rankings?:boolean; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
+  options: { encodedRows?:(json:string)=>void; metadataOnly?:boolean; since?:string; view?:'periods'; include_rankings?:boolean; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
   const { from, to, limit, offset } = options;
   const scoped = from !== undefined || to !== undefined || limit !== undefined || offset !== undefined;
   const snapshot = snapshots.get(target.key);
   const failed = reportFailed(target);
-  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,granularity,from,to,options.view,!!options.include_rankings])).digest('hex').slice(0,24);
+  const versionFor=(stamp?:string)=>createHash('sha256').update(JSON.stringify([target.key,stamp,granularity,from,to,options.view,!!options.include_rankings])).digest('hex').slice(0,24);
+  const version=versionFor(snapshot?.generatedAt);
   if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
@@ -592,9 +620,15 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
   if(options.view==='periods'){
     const all=snapshot.periods?.[granularity];
     if(!all)throw Object.assign(Error('周期统计等待后台生成'),{statusCode:503});
-    const list=from||to?all.filter(p=>includes(p.date)):all;
+    const since=!target.group&&!scoped&&!options.version&&!options.metadataOnly&&!failed?options.since:undefined;
+    const changes=since&&since===version?[]:
+      since&&snapshot.delta&&since===versionFor(snapshot.delta.base)?snapshot.delta.dates:undefined;
+    const changed=changes&&new Set(changes);
+    const patch=changed&&all.filter(p=>changed.has(p.date));
+    const delta=patch&&patch.length<=size?{base_version:since,replace_dates:changes,full_rows:all.length}:undefined;
+    const list=delta?patch!:from||to?all.filter(p=>includes(p.date)):all;
     const {rows:_,...metadata}=usage;
-    return {...metadata,quota_hours:undefined,view:'periods' as const,
+    return {...metadata,...delta,quota_hours:undefined,view:'periods' as const,
       ...(!options.metadataOnly&&options.include_rankings&&!from&&!to&&start===0&&snapshot.rankings?.[granularity]
         ?{rankings:snapshot.rankings[granularity]}:{}),
       rows:options.metadataOnly?[]:list.slice(start,start+size),total_rows:list.length,version,

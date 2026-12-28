@@ -112,19 +112,19 @@ export function Group(props:GroupProps){
 }
 
 // Fetch only the opened date, sharing the same query for all of its hours.
-export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,refresh,names,sort,expandAll}:{
- parent:GroupProps;period:Row;path:string;queryKey:string[];hourly:boolean;snapshot:string;refresh:()=>void;
+export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,revision,refresh,names,sort,expandAll}:{
+ parent:GroupProps;period:Row;path:string;queryKey:string[];hourly:boolean;snapshot:string;revision?:string;refresh:()=>void;
  names:Map<string,string>;sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
 }){
  const query=new URLSearchParams({from:period.date,to:period.date});
  if(hourly)query.set('granularity','hour');
  const url=path+'?'+query;
  const result=useQuery({
-   queryKey:[...queryKey,url,snapshot],staleTime:300_000,gcTime:60_000,retry:false,
-   queryFn:({signal})=>readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)])),
+   queryKey:[...queryKey,url,revision??snapshot],meta:{publishedDetail:true},staleTime:Infinity,gcTime:60_000,retry:false,
+   queryFn:async({signal})=>({snapshot,report:await readAccountPages(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)]))}),
  });
- const usage=result.data?.usage;
- const obsolete=!!usage&&usage.report_generated_at!==snapshot;
+ const usage=result.data?.report.usage;
+ const obsolete=!!usage&&usage.report_generated_at!==result.data?.snapshot;
  const reload=useEffectEvent(refresh);
  useEffect(()=>{if(obsolete)reload();},[obsolete]);
  const children=useMemo(()=>{
@@ -146,18 +146,18 @@ export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,refre
 
 // Expand only the requested day. All three levels use the day's full USD
 // denominator, even when the user opens just one project or one model.
-export function RankingDetails({parent,order,date,path,queryKey,snapshot,refresh,sort,expandAll}:{
- parent:GroupProps;order:string;date:string;path:string;queryKey:string[];snapshot:string;refresh:()=>void;
+export function RankingDetails({parent,order,date,path,queryKey,snapshot,revision,refresh,sort,expandAll}:{
+ parent:GroupProps;order:string;date:string;path:string;queryKey:string[];snapshot:string;revision?:string;refresh:()=>void;
  sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
 }){
  const [dimension,secondary]=order.split('-') as RankingDimension[];
  const url=path+'?'+new URLSearchParams({from:date,to:date,dimension,secondary});
  const result=useQuery({
-   queryKey:[...queryKey,url,snapshot],staleTime:300_000,gcTime:60_000,retry:false,
-   queryFn:({signal})=>readAccountPages<AccountRankingRow>(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)])),
+   queryKey:[...queryKey,url,revision??snapshot],meta:{publishedDetail:true},staleTime:Infinity,gcTime:60_000,retry:false,
+   queryFn:async({signal})=>({snapshot,report:await readAccountPages<AccountRankingRow>(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)]))}),
  });
- const usage=result.data?.usage;
- const obsolete=!!usage?.report_generated_at&&usage.report_generated_at!==snapshot;
+ const usage=result.data?.report.usage;
+ const obsolete=!!usage?.report_generated_at&&usage.report_generated_at!==result.data?.snapshot;
  const reload=useEffectEvent(refresh);
  useEffect(()=>{if(obsolete)reload();},[obsolete]);
  const children=useMemo(()=>{

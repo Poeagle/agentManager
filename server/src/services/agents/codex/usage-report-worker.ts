@@ -71,7 +71,7 @@ async function build(targets:ReportTarget[]) {
         continue;
       }
       const {body,bytes}=serializeReport(report);
-      port.postMessage(reportTransfer({ ...report, bytes },prior?.generatedAt===target.previousGeneration?prior:undefined));
+      port.postMessage(reportTransfer({ ...report, bytes },prior?.generatedAt===target.previousGeneration?prior:undefined,expanded));
       const transferred=performance.now();
       if(expanded && bytes+retainedBytes <= warmLimit){
         const size=bytes+Object.values(report.packed??{}).reduce((sum,part)=>sum+(part?.rawBytes??0),0);

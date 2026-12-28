@@ -682,6 +682,17 @@ it('finds and pages account usage for a date range through MCP when full history
       rows:expect.arrayContaining([expect.objectContaining({kind:'project',path:'/fixture/project-a',quota:null}),
         expect.objectContaining({kind:'model'})])}}});
     const embedded=await app.inject({url:url+'&view=periods&include_rankings=true',headers:{cookie}});
+    const since=embedded.json().usage.version;
+    const incremental=await call({...args,query:{granularity:'hour',view:'periods',include_rankings:true,since},
+      select:['usage.base_version','usage.replace_dates','usage.rows','usage.full_rows']});
+    expect(incremental.structuredContent).toMatchObject({data:{usage:{
+      base_version:since,replace_dates:[],rows:[],full_rows:embedded.json().usage.total_rows,
+    }}});
+    const refresh=url+'&view=periods&since='+since;
+    expect((await app.inject({url:refresh})).statusCode).toBe(401);
+    for(const extra of ['&limit=1','&offset=0','&from='+day,'&version='+since,'invalid']){
+      expect((await app.inject({url:refresh+extra,headers:{cookie}})).statusCode).toBe(400);
+    }
     // 5,102 distinct directories exceed the embedded byte budget.
     expect(embedded.statusCode).toBe(200);
     expect(embedded.json().usage).not.toHaveProperty('rankings');
@@ -696,6 +707,7 @@ it('finds and pages account usage for a date range through MCP when full history
     ])}}});
     expect((await app.inject({url:url+'&view=rankings'})).statusCode).toBe(401);
     const member=createUser({username:'rank-member',password:'fixture-password',role:'member'});
+    expect([403,404]).toContain((await app.inject({url:refresh,headers:{cookie:'agentmanager_session='+createSession(member.id)}})).statusCode);
     const deniedRanking=await app.inject({url:url+'&view=rankings',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
     expect([403,404]).toContain(deniedRanking.statusCode);
     expect(deniedRanking.body).not.toContain('project-a');

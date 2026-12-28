@@ -65,6 +65,7 @@ const accountInsightsQuery = z.object({
  dimension:z.enum(rankingDimensions).optional(),
  secondary:z.enum(rankingDimensions).optional(),
  view: z.enum(['periods','rankings','cycle']).optional(),
+ since:z.string().regex(/^[a-f0-9]{24}$/).optional(),
  include_rankings:z.enum(['true','false']).transform(v=>v==='true').optional(),
  start_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
  end_ms:z.string().regex(/^-?\d{1,15}$/).transform(Number).optional(),
@@ -79,6 +80,7 @@ const accountInsightsQuery = z.object({
   .refine(q=>!q.dimension||q.view==='cycle'||(!q.view&&q.from&&q.from===q.to&&!q.granularity&&q.include_rankings==null))
   .refine(q=>q.view!=='cycle'||!q.from&&!q.to&&!q.granularity&&q.include_rankings==null)
   .refine(q=>!q.include_rankings||q.view==='periods')
+  .refine(q=>!q.since||q.view==='periods'&&!q.from&&!q.to&&q.limit==null&&q.offset==null&&!q.version)
   .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
 function reportMembers(userId:string,id:string,group=false){
@@ -103,6 +105,7 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  const metadataOnly=selectsOnly(req,'usage.version','usage.total_rows','usage.partial','usage.next_offset',
    'usage.initialized','usage.view','usage.report_generated_at','usage.timezone','usage.summary.total_tokens');
  let encoded:string|undefined;
+ if(options.since&&target.group)return reply.code(400).send({error:'仅单个账号支持按日期增量读取'});
  if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
  if(dimension&&(target.group||getCodexEnvironment(target.ids[0]).kind==='provider'||cachedEngineBalance(target.ids[0]).auth_mode==='api'))
    return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});

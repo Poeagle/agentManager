@@ -50,6 +50,8 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 额度单位是百分点，null 表示未知。version 为 null 表示快照尚不可用，不能把空行当成零用量。先检查 partial 和 next_offset，续页保持筛选条件并带 version。明细省略 view，按需用 from 和 to 缩小日期范围。
 
+单个账号已有完整的日或小时汇总时，可用上次同一查询的 `usage.version` 刷新。示例 `query={"view":"periods","granularity":"day","since":"0123456789abcdef01234567"}`。将示例版本替换为实际值。保持账号、粒度和 `include_rankings` 不变，省略日期、分页参数和 `version`。若 `usage.base_version` 匹配，先删除本地 `replace_dates` 中的所有日期，再插入返回行，同步最新元数据。没有替换行的日期即删除。此时 `total_rows` 是本次返回行数，合并后的行数应等于 `full_rows`。没有 `base_version` 就按普通分页读取完整结果。基准不匹配或行数不符时丢弃本次增量并去掉 `since` 重读。
+
 同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
 
 订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，依次展开项目、用户和模型。

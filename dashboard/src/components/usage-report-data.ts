@@ -42,10 +42,11 @@ export async function readProviderReport<T extends {usage: Partial<ProviderPage>
 
 export const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
 
-export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal){
+export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal,since?:string){
  for(let attempt=0;;attempt++){
   try{
-   const result=await fetchJSON<UsageResponse<T>>(url,{signal});
+   const first=since&&!attempt?url+'&since='+encodeURIComponent(since):url;
+   const result=await fetchJSON<UsageResponse<T>>(first,{signal});
    const {version,total_rows}=result.usage;
    let offset=result.usage.next_offset;
    if(offset==null){
@@ -82,4 +83,28 @@ export async function readAccountPages<T=UsageRow>(url:string,signal:AbortSignal
    if(attempt||signal.aborted||(error as {status?:number}).status!==409)throw error;
   }
  }
+}
+
+// Only a complete, matching calendar can be patched. Replacing a whole
+// local date also removes hours absent from a corrected generation.
+export async function readAccountPeriods(url:string,signal:AbortSignal,prior?:UsageResponse):Promise<UsageResponse>{
+ const base=prior?.usage;
+ const since=base?.view==='periods'&&base.report_generated_at&&base.initialized&&!base.report_pending&&
+   base.next_offset==null&&base.total_rows===base.rows.length&&/^[a-f0-9]{24}$/.test(base.version??'')?base.version:undefined;
+ const response=await readAccountPages(url,signal,since);
+ const {base_version,replace_dates,full_rows,...usage}=response.usage;
+ if(base_version==null)return response;
+ const changed=new Set(replace_dates);
+ if(!since||base_version!==since||!base?.report_generated_at||!usage.report_generated_at||
+    !Array.isArray(replace_dates)||!usage.version||usage.rows.some(row=>!changed.has(row.date)))
+   return readAccountPages(url,signal);
+ const rows=base.rows.filter(row=>!changed.has(row.date)).concat(usage.rows);
+ if(rows.length!==full_rows)return readAccountPages(url,signal);
+ rows.sort((a,b)=>b.date.localeCompare(a.date)||String(b.hour??'').localeCompare(String(a.hour??'')));
+ const detailKeys:Record<string,string>={};
+ for(const row of rows){
+   detailKeys[row.date]=changed.has(row.date)?usage.report_generated_at:
+    prior?.detailKeys?.[row.date]??base.report_generated_at;
+ }
+ return {...response,detailKeys,usage:{...usage,rows,total_rows:full_rows}};
 }

@@ -356,3 +356,42 @@ it('transfers only changed order trees and rejects a patch based on the wrong ge
   expect(view()).toMatchObject({checked_at:second.generatedAt,partial:true,rows:[{name:'alice',requests:12}]});
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });
+
+it('sends just changed local dates, including late corrections and deletions, for the exact preceding calendar',async()=>{
+ const fixture=createTestDatabase();
+ const {reportTransfer}=await import('../src/services/agents/codex/usage-reports.js');
+ const target=usageReportTarget(['native'],false);
+ const row=(date:string,n:number)=>({date,tokens:{total_tokens:n}});
+ const today='2026-01-05',earlier='2026-01-04',removed='2026-01-03',old='2026-01-02';
+ const kept=row(old,11),late=row(earlier,3),prior=row(today,1),shared={};
+ const snapshot=(minute:number,rows:ReturnType<typeof row>[])=>({
+  key:target.key,generatedAt:today+'T01:0'+minute+':00Z',bytes:8192,
+  day:{rows,initialized:true},hour:{rows,initialized:true},periods:{day:rows,hour:rows},
+  revisions:{context:'stable','*':'source'},
+  hierarchy:{cycle:{},dates:Object.fromEntries(rows.map(({date})=>[date,{day:{date},signature:date,
+    orders:date===old||date===earlier?shared:{}}]))},
+ }) as any;
+ const first=snapshot(1,[prior,late,row(removed,8),kept]);
+ const second=snapshot(2,[row(today,5),row(earlier,4),kept]);
+ const third=snapshot(3,[row(today,7),second.day.rows[1],kept]);
+ const sequence=[first,reportTransfer(second,first,second),reportTransfer(third,second,third)];
+ const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+  const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+  queueMicrotask(()=>{child.emit('message',structuredClone(sequence.shift()));child.emit('exit',0);});
+  return child as unknown as Worker;
+ });
+ const read=(since?:string)=>readUsageReport(target,'day',{view:'periods',since});
+ try{
+  await refreshUsageReports();
+  const before=(await read()).version!;
+  await refreshUsageReports();
+  const patch=await read(before);
+  expect(patch).toMatchObject({base_version:before,full_rows:3,total_rows:2,rows:[row(today,5),row(earlier,4)]});
+  expect(new Set((patch as any).replace_dates)).toEqual(new Set([today,earlier,removed]));
+  expect(await read(patch.version!)).toMatchObject({rows:[],replace_dates:[]});
+  await refreshUsageReports();
+  expect(await read(patch.version!)).toMatchObject({rows:[row(today,7)],replace_dates:[today]});
+  expect(await read(before)).not.toHaveProperty('base_version');
+  expect((await read(before)).rows).toHaveLength(3);
+ }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});
