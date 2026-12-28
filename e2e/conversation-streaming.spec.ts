@@ -336,7 +336,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01)');
 
   dispatched=performance.now();emit('item/completed',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check',status:'completed',aggregatedOutput:'check passed'}});
-  await expect(toolRow).toContainText('Waiting',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
+  await expect(toolRow).toContainText('完成',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
   await expect(toolRow).toContainText('npm run live-check');
   await toolRow.click();
   const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});

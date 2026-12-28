@@ -1141,7 +1141,7 @@ describe('conversation send transaction', () => {
     expect(pending).not.toHaveTextContent('Compiling modules…');
     push(prior,[{...tool,status:'completed',result_preview:'Build succeeded',completed_at:stamp}]);
     expect(details).toHaveTextContent('Build succeeded');
-    expect(pending.querySelector('.session-chat-live-tool')).toHaveTextContent('Waiting');
+    expect(pending.querySelector('.session-chat-live-tool')).toHaveTextContent('完成');
     expect(pending.querySelectorAll('.session-chat-live-tool')).toHaveLength(1);
     push(prior,[{...tool,status:'completed',result_preview:'Build succeeded'}, {...tool,id:'second',label:'运行命令 · npm test'}]);
     expect(pending.querySelector('.session-chat-live-tool')).toHaveTextContent('npm test');

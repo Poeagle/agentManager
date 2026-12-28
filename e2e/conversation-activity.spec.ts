@@ -164,7 +164,7 @@ test('live progress owns tool updates and result previews while public history s
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await expect(trigger).toContainText('Waiting',{timeout:1000});
+  await expect(trigger).toContainText('完成',{timeout:1000});
   await expect(timing).toContainText('waiting:');
   expect(Math.abs((await editor.boundingBox())!.y-editorY)).toBeLessThan(2);
   await expect(ticker.locator('.session-chat-metadata-row>span>time')).toHaveCount(1);

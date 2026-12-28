@@ -24,7 +24,9 @@ it('renders one tool trigger with standard metadata and passes the selected invo
   fireEvent.click(trigger);
   expect(onOpenTool).toHaveBeenCalledWith(tool);
   view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...tool,status:'completed'}}/>);
-  expect(trigger).toHaveTextContent('Waiting');
+  expect(trigger).toHaveTextContent('完成');
+  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...tool,status:'failed'}}/>);
+  expect(trigger).toHaveTextContent('失败');
 });
 const previous:ConversationProgressSegment={id:'segment',start_at:startedAt,end_at:null,end_reason:null,elapsed_ms:null,tokens:{total_tokens:1000},requests:1,tool_calls:2,tool_rounds:1,complete:true};
 const live:ConversationProgressStatistics={turn_id:'turn',tokens:null,requests:2,tool_calls:4,tool_rounds:2,complete:true,segment:{...previous,tokens:{total_tokens:1200},requests:2,tool_calls:4,tool_rounds:2}};

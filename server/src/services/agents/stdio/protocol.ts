@@ -8,9 +8,22 @@ export interface Interaction {
   answer: (value: Record<string, any>) => Json;
   requestId?: string;
 }
+export interface ToolUpdate {
+  name?: string;
+  input?: unknown;
+  result?: string;
+  status?: 'running' | 'completed' | 'failed';
+}
+
+export function toolText(blocks: unknown): string | undefined {
+  if (!Array.isArray(blocks)) return;
+  const text = blocks.flatMap(b => b?.type === 'text' && typeof b.text === 'string' ? [b.text] : []);
+  return text.length ? text.join('\n') : undefined;
+}
+
 export interface Events {
   text(value: string): void;
-  activity(id: string, label: string, done?: boolean, failed?: boolean): void;
+  activity(id: string, update: ToolUpdate): void;
   ask(id: number | string, interaction: Interaction): void;
   cancelQuestion(id: string): void;
   error(reason: string): void;

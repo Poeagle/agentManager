@@ -508,7 +508,7 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     efforts.push(input.reasoning?.effort);
     if(input.test==='reject'){ res.writeHead(429).end('private upstream'); return; }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    if(input.test==='meter'&&++meterRequests===1){
+    if(input.test==='meter'&&++meterRequests<=2){
       await new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
     }
     if(input.test==='stream'){
@@ -635,6 +635,20 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
     await expect.poll(()=>meterRequests).toBe(1);
     await effort.selectOption('medium');
     await expect(effort).toHaveValue('medium');
+    advance!();
+    await expect.poll(()=>meterRequests).toBe(2);
+    const tool=chat.getByRole('button',{name:/agent_manager_agents.*失败/});
+    for(const reload of [false,true]){
+      if(reload)await page.reload();
+      await tool.click();
+      const details=page.getByRole('dialog',{name:'工具调用详情'});
+      await expect(details.locator('header')).toContainText('agent_manager_agents');
+      await expect(details.locator('header')).toContainText('失败');
+      await expect(details.getByRole('region',{name:'传入参数'})).toContainText('list');
+      await expect(details.getByRole('region',{name:'输出结果'})).toContainText('Permission denied');
+      await expect(details).not.toContainText('hidden-input');
+      await page.keyboard.press('Escape');
+    }
     advance!();
     const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
     await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);

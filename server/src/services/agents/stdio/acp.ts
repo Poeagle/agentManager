@@ -1,6 +1,6 @@
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { conversationQuestions } from '../../conversation-interactions.js';
-import { decision, type Driver, type Interaction } from './protocol.js';
+import { decision, toolText, type Driver, type Interaction } from './protocol.js';
 import type { Json } from './rpc.js';
 
 function form(params: Json): Interaction | undefined {
@@ -69,13 +69,18 @@ export function acp(modelId: (id: string) => string): Omit<Driver, 'program'> {
         const u = p.update;
         if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text')
           events.text(u.content.text);
-        if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update')
-          events.activity(
-            u.toolCallId,
-            u.title,
-            u.status === 'completed' || u.status === 'failed',
-            u.status === 'failed',
-          );
+        if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
+          const blocks = Array.isArray(u.content)
+            ? u.content.map((item: Json) => item?.type === 'content' ? item.content : item)
+            : [];
+          const output = u.rawOutput;
+          events.activity(u.toolCallId, {
+            name: u.title,
+            input: u.rawInput ?? undefined,
+            status: u.status === 'completed' || u.status === 'failed' ? u.status : 'running',
+            result: toolText(blocks) ?? (typeof output === 'string' ? output : output?.error ?? output?.output),
+          });
+        }
         return true;
       }
       if (id !== undefined && method === 'session/request_permission') {

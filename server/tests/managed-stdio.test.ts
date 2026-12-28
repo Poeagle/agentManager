@@ -402,6 +402,33 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     ]);
     expect((await read('?after=not-a-cursor')).statusCode).toBe(400);
   });
+  it.each(['progress', 'tool-failure'])('merges safe live tool details for %s across subscriptions', async mode => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const frames: AgentStreamSnapshot[] = [];
+    const watch = () => engine.stream.observe(c, frame => {
+      if (frame.type === 'snapshot') frames.push(frame);
+    });
+    const stop = watch();
+    try {
+      await engine.input.submit(c, mode);
+      await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+      const running = frames.flatMap(f => f.activities).find(a => a.status === 'running' && a.arguments_preview?.includes('list'));
+      expect(running).toMatchObject({ tool_name: 'agent_manager_agents', label: 'agent_manager_agents' });
+      const before = frames.length;
+      watch()();
+      expect(frames).toHaveLength(before + 1);
+      expect(frames.at(-1)?.activities).toMatchObject([{
+        id: 'one', tool_name: 'agent_manager_agents', started_at: running?.started_at,
+        arguments_preview: running?.arguments_preview, status: mode === 'progress' ? 'completed' : 'failed',
+        result_preview: mode === 'progress' ? 'Project agents' : 'Permission denied',
+      }]);
+      expect(JSON.stringify(frames)).not.toMatch(/hidden-input|hidden-data/);
+      expect(JSON.stringify((await engine.history.read(c, {}))?.messages)).not.toContain('agent_manager_agents');
+    } finally {
+      stop();
+    }
+  });
   it('keeps both sides of a tool call and includes only the final reply in prompt context', async () => {
     const { session } = (await create(binding)).json();
     const current = { ...session, project_path: db.dir };

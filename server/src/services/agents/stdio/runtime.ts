@@ -4,14 +4,14 @@ import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
-import { activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
+import { activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
 import type { AgentContext, AgentMessage, AgentRuntime } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
 import { Journal } from './history.js';
 import { openGateway, provider, type Gateway, type ModelSource } from './provider.js';
-import type { Driver, Events, Interaction } from './protocol.js';
+import type { Driver, Events, Interaction, ToolUpdate } from './protocol.js';
 import { Rpc } from './rpc.js';
 
 const now = () => new Date().toISOString();
@@ -293,8 +293,8 @@ export class Runtime implements Events {
   error(reason: string) {
     this.failure = reason;
   }
-  activity(id: string, label: string, done = false, failed = false) {
-    if (!this.turn || !id) return;
+  activity(id: string, update: ToolUpdate) {
+    if (!this.turn || typeof id !== 'string' || !id) return;
     this.progress = undefined;
     this.previewing = false;
     const old = this.activities.find((a) => a.id === id);
@@ -305,15 +305,26 @@ export class Runtime implements Events {
         this.output = undefined;
       }
     }
+    // ACP may replace a tool title with a path and send metadata-only patches after completion.
+    const name = old?.tool_name || activityLabelPreview(update.name);
+    const status = old && old.status !== 'running' ? old.status : update.status ?? 'running';
+    let input = update.input;
+    if (typeof input === 'string') {
+      try { input = JSON.parse(input); } catch { /* plain text */ }
+    }
     this.activities = [
       ...this.activities.filter((a) => a.id !== id).slice(-49),
       {
         id,
-        label: activityLabelPreview(label || old?.label || '工具'),
-        status: failed ? 'failed' : done ? 'completed' : 'running',
+        label: name || '工具',
+        tool_name: name || undefined,
+        arguments_preview: activityArgumentsPreview(input) ?? old?.arguments_preview,
+        result_preview: activityResultPreview(update.result) ?? old?.result_preview,
+        status,
+        after_message_id: old?.after_message_id ?? this.messages.at(-1)?.id ?? null,
         turn_id: this.turn,
         started_at: old?.started_at ?? now(),
-        completed_at: done ? now() : null,
+        completed_at: status === 'running' ? null : old?.completed_at ?? now(),
         duration_ms: null,
       },
     ];

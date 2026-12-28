@@ -73,14 +73,31 @@ require('node:readline')
         method: 'user-question/ask',
         params: { sessionId, questions: [{ id: 'q', question: 'Which?' }] },
       });
-    if (mode === 'progress') {
+    const tool = (failed) => {
+      const name = 'agent_manager_agents';
+      const args = { action: 'list', token: 'hidden-input' };
+      const text = failed ? 'Permission denied' : 'Project agents';
+      const native = (type, data) => send({ method: 'session.event', params: { sessionId, event: { type, data } } });
+      if (sdk) {
+        native('tool/call', { callId: 'one', name, arguments: JSON.stringify(args) });
+        native('tool/result', { message: { toolCallId: 'one', toolName: name, isError: failed,
+          content: [{ type: 'text', text }, { type: 'image', data: 'hidden-data' }] } });
+      } else {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'one', title: name, status: 'pending', rawInput: {} });
+        const patch = (fields) => update({ sessionUpdate: 'tool_call_update', toolCallId: 'one', ...fields });
+        patch({ status: 'in_progress', rawInput: args });
+        patch(failed
+          ? { status: 'failed', rawOutput: { error: text, metadata: 'hidden-data' } }
+          : { status: 'completed', title: 'summary', content: [
+              { type: 'content', content: { type: 'text', text } },
+              { type: 'content', content: { type: 'image', data: 'hidden-data' } },
+            ] });
+        patch({ locations: [] });
+      }
+    };
+    if (mode === 'progress' || mode === 'tool-failure') {
       output('prelude');
-      if (sdk)
-        send({
-          method: 'session.event',
-          params: { sessionId, event: { type: 'tool/call', data: { callId: 'read', name: 'read' } } },
-        });
-      else update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read', status: 'in_progress' });
+      tool(mode === 'tool-failure');
     }
     const ordinary =
       mode === '1'
@@ -133,22 +150,7 @@ require('node:readline')
       if (ordinary) return model === 'fixture' ? finish(ordinary) : call().then(() => finish(ordinary));
       return call()
         .then(() => {
-          if (sdk)
-            send({
-              method: 'session.event',
-              params: { sessionId, event: { type: 'tool/call', data: { callId: 'read', name: 'read' } } },
-            });
-          else
-            update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read', status: 'in_progress' });
-          if (sdk)
-            send({
-              method: 'session.event',
-              params: {
-                sessionId,
-                event: { type: 'tool/result', data: { message: { toolCallId: 'read', toolName: 'read' } } },
-              },
-            });
-          else update({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+          tool(true);
           return call();
         })
         .then(() => finish('measured'));

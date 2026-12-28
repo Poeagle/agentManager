@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { tabArtifactDirectory } from '../../tab-storage.js';
 import { conversationQuestions } from '../../conversation-interactions.js';
-import { decision, type Driver } from '../stdio/protocol.js';
+import { decision, toolText, type Driver } from '../stdio/protocol.js';
 import type { Json } from '../stdio/rpc.js';
 
 // The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
@@ -83,7 +83,7 @@ export const deepSeek: Driver = {
   receive(events, method, p, id, remote) {
     if (!remote) return false;
     if (p.parentSessionId === remote && method.startsWith('subagent.')) {
-      events.activity(p.childSessionId, '子 agent', method === 'subagent.finished');
+      events.activity(p.childSessionId, { name: '子 agent', status: method === 'subagent.finished' ? 'completed' : 'running' });
       return true;
     }
     if (p.sessionId !== remote) return false;
@@ -96,9 +96,13 @@ export const deepSeek: Driver = {
             .map((b: Json) => b.text)
             .join(''),
         );
-      } else if (type === 'tool/call') events.activity(data.callId, data.name);
+      } else if (type === 'tool/call') events.activity(data.callId, { name: data.name, input: data.arguments });
       else if (type === 'tool/result')
-        events.activity(data.message.toolCallId, data.message.toolName, true, !!data.message.isError);
+        events.activity(data.message.toolCallId, {
+          name: data.message.toolName,
+          status: data.message.isError ? 'failed' : 'completed',
+          result: toolText(data.message.content) ?? data.error?.reason,
+        });
       else if (type === 'turn/end' && data.reason?.kind === 'error')
         events.error(
           data.reason.error?.message?.includes('malformed server-sent event JSON')
