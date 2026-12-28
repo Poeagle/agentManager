@@ -307,6 +307,10 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(detail.json().endpoint.parameters).toContain('Same-turn follow-ups');
   expect(detail.json().endpoint.parameters).toContain('quota_by_engine');
   expect(detail.json().endpoint.parameters).toContain('reconciliation.projects');
+  expect(detail.json().endpoint.parameters).toContain('view=personal');
+  expect(detail.json().endpoint.parameters).toContain('external_usage');
+  const external=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'我的今日用量 平台外用量',limit:'1'}),headers});
+  expect(external.json().endpoints[0].endpoint_id).toBe(endpoint);
   expect(detail.json().endpoint.parameters).toContain('Project ownership never overrides the sender');
   expect(detail.json().endpoint.parameters).toContain('virtual:superAgent');
   expect(detail.json().endpoint.parameters).toContain('channels');

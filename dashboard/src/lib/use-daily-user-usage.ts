@@ -10,7 +10,7 @@ const beijingDay = () => Date.parse(formatDisplayTimestamp(estimatedServerNow())
 export function dailyBreakdown(queryKey:readonly unknown[],timezone:string,groupBy:DailyUsageDimension) {
   return {
     queryKey:[...queryKey,'breakdown',groupBy],
-    queryFn:({signal}:{signal:AbortSignal})=>api.auth.dailyUsage(timezone,signal,groupBy),
+    queryFn:({signal}:{signal:AbortSignal})=>api.auth.dailyUsage(timezone,signal,groupBy,'personal'),
     staleTime:30_000,retry:false,
   };
 }

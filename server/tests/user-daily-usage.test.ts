@@ -326,6 +326,11 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
     const audit=await app.inject({url:url+'&group_by=model',headers:{cookie:'agentmanager_session='+createSession(other)}});
     expect(audit.json().reconciliation).toMatchObject({assigned:8,unassigned:3,copies:3,inherited:1,unassigned_tokens:541});
     expect(audit.body).not.toContain('unattached');
+    const personal=await app.inject({url:url+'&group_by=model&view=personal',headers:{cookie:'agentmanager_session='+createSession(other)}});
+    expect(personal.statusCode).toBe(200);
+    expect(personal.json()).not.toHaveProperty('reconciliation');
+    expect(personal.json().breakdown).toEqual(audit.json().breakdown);
+    expect(personal.json().usage).toEqual(audit.json().usage);
     expect(byModel.body).not.toContain('account:private');
     expect(byModel.body).not.toContain('Private Engine');
     const byEngine = await app.inject({url:url+'&group_by=engine',headers});
@@ -886,6 +891,24 @@ it('recovers incomplete input evidence only for the bound user on matching accou
      input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60}),at);
  expect((await read(other)).reconciliation).toMatchObject({projects:[{project:'one',requests:3,
    mine_usd:1,others_usd:1,pending_usd:1,total_usd:3,pending_requests:1}]});
+ const personal=()=>readDailyUserUsage(other,'UTC',{now,groupBy:'project',admin:true,personal:true});
+ expect((await personal()).breakdown?.rows.some(row=>row.external_usage)).toBe(false);
+ db.prepare('UPDATE projects SET owner_id=? WHERE id=?').run(other,'one');
+ const personalReport=await personal();
+ expect(personalReport.reconciliation).toBeUndefined();
+ const extra={requests:1,estimated_usd:1};
+ expect(personalReport.breakdown?.rows.find(row=>row.key==='one')?.external_usage).toEqual(extra);
+ const byEngine=await readDailyUserUsage(other,'UTC',{now,groupBy:'engine',admin:true,personal:true});
+ expect(byEngine.breakdown?.rows.find(row=>row.key==='native')?.children.find(row=>row.key==='one')?.external_usage).toEqual(extra);
+ submit.run(orphan,'conflict',owner,'one','missing',null,now-1,'requested');
+ expect((await personal()).breakdown?.rows.some(row=>row.external_usage)).toBe(false);
+ db.prepare("DELETE FROM statistics_input_attempts WHERE source=?").run(orphan);
+ expect((await personal()).breakdown?.rows.find(row=>row.key==='one')?.external_usage).toEqual(extra);
+ expect(personalReport.usage.requests).toBe(1);
+ expect((await readDailyUserUsage(other,'UTC',{now,groupBy:'project',admin:false,personal:true})).breakdown?.rows.some(row=>row.external_usage)).toBe(false);
+ expect((await readDailyUserUsage(other,'UTC',{now,groupBy:'project',admin:true,ranking:true})).breakdown?.rows.some(row=>row.external_usage)).toBe(false);
+ db.prepare('UPDATE projects SET owner_id=? WHERE id=?').run(owner,'one');
+ expect((await personal()).breakdown?.rows.some(row=>row.external_usage)).toBe(false);
  expect((await read(owner)).reconciliation).toBeUndefined();
  expect((await read(owner)).usage.requests).toBe(3);
  expect((await read(other)).usage.requests).toBe(1);

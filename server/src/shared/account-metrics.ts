@@ -1,5 +1,7 @@
 type Breakdown={input:number;cache:number;output:number;reasoning:number|null};
 export type ApiCost={amount:number|null;coverage:{covered:number;total:number};breakdown?:Breakdown};
+// Directory attribution is supplemental. It carries no personal quota or sender.
+export type ExternalProjectUsage={requests:number;estimated_usd:number};
 export type UsdReference={reason:'missing_model'|'spark';model:string;requests:number;amount:number};
 export type ReferencedCost={usd_references?:UsdReference[]};
 export function mergeReferences(target:ReferencedCost,source:ReferencedCost){

@@ -1,3 +1,4 @@
+import type {ExternalProjectUsage} from '../shared/account-metrics.js';
 import {receiptLookup} from './agents/codex/usage-partitions.js';
 import {tokenColumns} from '../db/statistics-storage.js';
 import {statisticsSchema,statisticsSchemas,statisticsLocalId} from '../db/statistics-database.js';
@@ -265,6 +266,7 @@ export function isDailyUsageDimension(value: unknown): value is DailyUsageDimens
 
 type BreakdownRow = UsageRow & {group_path:string;depth:number;channel_key:string|null;agent_key:number|null;api_usage:string|null};
 type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
+  external_usage?:ExternalProjectUsage;
   key:string|null; name:string; estimated_api_costs:ReturnType<typeof estimatedApiCosts>;
   estimated_quota_percent?:number|null; children:DailyUsageGroup[]; channels?:DailyUsageGroup[]; agents?:DailyUsageGroup[];
 };
@@ -388,12 +390,12 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
 function auditAccounts(owner:string) {
   return userHasPermission(owner,'agent_api') ? visibleEngines(owner).filter(e=>e.agent==='codex'&&e.enabled&&canControlEnvironment(e.id,owner)) : [];
 }
-function projectAudit(db:Database.Database,params:{owner:string;start:number;end:number}) {
+function projectReceipts(db:Database.Database,params:{owner:string;start:number;end:number},external:boolean) {
   if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return [];
   const accounts=auditAccounts(params.owner);
   if(!accounts.length)return [];
-  const projects=db.prepare('SELECT id,name,path FROM projects WHERE id IN (SELECT value FROM json_each(?))')
-    .all(JSON.stringify([...userProjectIds(params.owner)])) as {id:string;name:string;path:string}[];
+  const projects=db.prepare('SELECT id,name,path,owner_id FROM projects WHERE id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify([...userProjectIds(params.owner)])) as {id:string;name:string;path:string;owner_id:string|null}[];
   const paths=new Map<string,string|null>();
   for(const {id,path} of projects){
     const aliases=new Set([path]);
@@ -407,6 +409,7 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
     SELECT key cwd,value project FROM json_each(@paths) WHERE value IS NOT NULL
   ), scoped AS MATERIALIZED (
     SELECT s.environment,l.event_id,d.project,${dailyActor('s')} actor,r.amount
+      ${external?',s.source,s.native_id,t.since': ''}
     FROM (SELECT receipt_source source,receipt_native_id native_id,environment,binding_owner FROM bindings
       WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
     CROSS JOIN day_receipts r USING(source)
@@ -418,11 +421,23 @@ function projectAudit(db:Database.Database,params:{owner:string;start:number;end
   ) SELECT environment,project,count(*) requests, sum(amount) total_usd,
     total(amount) FILTER(WHERE actor=@owner) mine_usd,total(amount) FILTER(WHERE actor<>@owner) others_usd,
     total(amount) FILTER(WHERE actor IS NULL) pending_usd,count(*) FILTER(WHERE actor IS NULL) pending_requests
-    FROM scoped GROUP BY environment,project ORDER BY total_usd DESC`)
+    FROM scoped q ${external?`WHERE actor IS NULL AND since IS NULL
+      AND NOT EXISTS(SELECT 1 FROM session_statistics_events e WHERE e.source=q.source AND e.evidence='platform')
+      AND NOT EXISTS(SELECT 1 FROM sessions t WHERE t.agent_id='codex' AND t.native_session_id=q.native_id)
+      AND NOT EXISTS(SELECT 1 FROM session_tab_usage_sources z WHERE z.source=q.source)
+      AND NOT EXISTS(SELECT 1 FROM statistics_native_parents n WHERE n.source=q.source)`:''}
+    GROUP BY environment,project ORDER BY total_usd DESC`)
     .all({...params,accounts:JSON.stringify(accounts.map(e=>e.id)),paths:JSON.stringify(Object.fromEntries(paths))}) as
     {environment:string;project:string;requests:number;total_usd:number;mine_usd:number;others_usd:number;pending_usd:number;pending_requests:number}[];
-  return rows.map(({environment,project,...metrics})=>({...metrics,
-    account:accounts.find(e=>e.id===environment)!.name,project:projects.find(p=>p.id===project)!.name}));
+  return rows.filter(row=>!external||projects.find(p=>p.id===row.project)?.owner_id===params.owner)
+    .map(({environment,project,...metrics})=>({
+      environment,project_id:project,project:projects.find(p=>p.id===project)!.name,
+      account:accounts.find(e=>e.id===environment)!.name, ...metrics,
+    }));
+}
+
+function projectAudit(db:Database.Database,params:{owner:string;start:number;end:number}) {
+  return projectReceipts(db,params,false).map(({environment,project_id,...audit})=>audit);
 }
 
 function readReconciliation(db: Database.Database, params:{start:number;end:number}){
@@ -447,11 +462,13 @@ function readReconciliation(db: Database.Database, params:{start:number;end:numb
       coalesce(sum(total_tokens*unbound) FILTER(WHERE assigned=0),0) END unassigned_tokens FROM matches`).get(params) as {assigned:number;missing_project:number;copies:number;unassigned:number;inherited:number;unassigned_tokens:number|null};
 }
 
-export type DailyOptions = {ranking?:boolean;now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
+export type DailyOptions = {personal?:boolean;ranking?:boolean;now?:number;includeEngines?:boolean;admin?:boolean;groupBy?:DailyUsageDimension};
 type Reports = typeof import('./agents/codex/usage-reports.js');
 type Reconciliation = ReturnType<typeof readReconciliation> & {projects:ReturnType<typeof projectAudit>};
 export type DailySnapshot = ReturnType<typeof computeDailyUsage> & {reconciliation?:Reconciliation};
-type DailyTotalsCache = {sources?:string; rows?:SummaryRow[]};
+type DailyTotalsCache = {sources?:string; rows?:SummaryRow[]; external?:Array<ExternalProjectUsage & {
+  project_id:string;environment_id:string;project:string;
+}>};
 const snapshots = new WeakMap<Database.Database,Map<string,{
   stamp:string;start:number;end:number;expires:number;data:DailySnapshot;totals:DailyTotalsCache;
 }>>();
@@ -472,13 +489,16 @@ export function dailyAccess(owner:string,options:DailyOptions) {
   const user=findUserById(owner);
   if (!user || user.disabled || (options.admin && user.role!=='admin')) return null;
   return JSON.stringify([user.role,visibleEngines(owner).map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases]),
-    options.groupBy && [...userProjectIds(owner)].sort(),!options.ranking && options.groupBy && sidebarAgents(owner),!options.ranking&&options.admin&&options.groupBy&&auditAccounts(owner).map(e=>e.id)]);
+    options.groupBy && [...userProjectIds(owner)].sort(),
+    options.personal&&options.admin&&options.groupBy&&getDb().prepare('SELECT id,path FROM projects WHERE owner_id=? ORDER BY id').all(owner),
+    !options.ranking && options.groupBy && sidebarAgents(owner),
+    !options.ranking && options.admin && options.groupBy && auditAccounts(owner).map(e=>e.id)]);
 }
 
 export function readDailySnapshot(owner:string,timezone:string,options:DailyOptions,reports:Reports,remote?:DailyQuotaSnapshot) {
   const db=getDb(), now=options.now??Date.now();
   registerUsageAggregate(db);
-  const keyFor=(dimension?:DailyUsageDimension)=>JSON.stringify([owner,timezone,!!options.admin,!!options.includeEngines,!!options.ranking,dimension]);
+  const keyFor=(dimension?:DailyUsageDimension)=>JSON.stringify([owner,timezone,!!options.admin,!!options.personal,!!options.includeEngines,!!options.ranking,dimension]);
   const key=keyFor(options.groupBy);
   if(db.inTransaction && !db.readonly)return computeDailyUsage(db,reports,owner,timezone,now,options,remote);
   let cache=snapshots.get(db);
@@ -505,7 +525,7 @@ export function readDailySnapshot(owner:string,timezone:string,options:DailyOpti
 }
 
 function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,timezone:string,now:number,
-    {includeEngines=false,groupBy,admin=false,ranking=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation,totals:DailyTotalsCache={}){
+    {includeEngines=false,groupBy,admin=false,ranking=false,personal=false}:DailyOptions,remote?:DailyQuotaSnapshot,audit?:Reconciliation,totals:DailyTotalsCache={}){
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     // The recorded native source keeps its Engine even when the tab switches accounts.
@@ -561,7 +581,28 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
         if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
       }
     }
-    const reconciliation=admin&&groupBy&&!ranking?audit ?? {...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
+    // An unbound native session can be associated with the registered
+    // directory, never with the owner as its sender. Keep it out of all sums.
+    if (breakdown && personal && admin && !ranking && (groupBy==='project'||groupBy==='engine')) {
+      const external=totals.external??=projectReceipts(db,params,true).map(row=>({
+        project_id:row.project_id,environment_id:row.environment,project:row.project,
+        requests:row.requests,estimated_usd:row.total_usd,
+      }));
+      for (const entry of external) {
+        const siblings=groupBy==='engine'
+          ? breakdown.rows.find(row=>row.key===entry.environment_id)?.children : breakdown.rows;
+        if (!siblings) continue;
+        let project=siblings.find(row=>row.key===entry.project_id);
+        if (!project) {
+          project={key:entry.project_id,name:entry.project,...dailyTotals(),estimated_api_costs:[],children:[]};
+          siblings.push(project);
+        }
+        const extra=project.external_usage??={requests:0,estimated_usd:0};
+        extra.requests+=entry.requests;
+        extra.estimated_usd+=entry.estimated_usd;
+      }
+    }
+    const reconciliation=admin&&groupBy&&!ranking&&!personal?audit ?? {...readReconciliation(db,params),projects:projectAudit(db,params)}:undefined;
     return {...summary, ...(quota_by_engine?.length?{quota_by_engine}:{}), ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {}),...(reconciliation?{reconciliation}:{})};
 }
 

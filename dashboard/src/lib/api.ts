@@ -1,3 +1,4 @@
+import type {ExternalProjectUsage} from '../../../server/src/shared/account-metrics';
 import type {SendGuardAction} from '../../../server/src/shared/send-guard';
 import type {AgentDescriptor} from './agents';
 import {bootstrapServerClock,calibrateServerClock} from './display-clock';
@@ -394,7 +395,7 @@ export const api = {
       const timeout = AbortSignal.timeout(10_000);
       return fetchJSON<AuthStatus>('/auth/status', { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
-    dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension, view?:'ranking') => fetchJSON<DailyUserUsage>(
+    dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension, view?:'ranking'|'personal') => fetchJSON<DailyUserUsage>(
       '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...groupBy && {group_by:groupBy}, ...view && {view}}),
       {signal:AbortSignal.any([AbortSignal.timeout(16_000),...signal?[signal]:[]])}),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
@@ -1523,6 +1524,7 @@ interface DailyUsageTotals {
 }
 export type DailyUsageDimension = 'model' | 'project' | 'engine';
 export interface DailyUsageGroup extends DailyUsageTotals {
+  external_usage?: ExternalProjectUsage;
   key: string | null;
   name: string;
   estimated_api_costs: Array<Pick<ConversationCostEstimate,'unit'|'amount'|'complete'>>;

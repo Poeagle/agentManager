@@ -467,7 +467,7 @@ async function reportProject(page: import('@playwright/test').Page, tab:string, 
   });
   expect(login.ok()).toBe(true);
   if (isolated) {
-    // Isolate personal totals. The reconciliation footer still spans all accounts.
+    // Isolate personal totals.
     const credentials = {username:tab,password:'test-password'};
     expect((await page.request.post('/api/users',{data:{...credentials,role:'admin'}})).ok()).toBe(true);
     await page.request.post('/api/auth/logout');
@@ -546,9 +546,11 @@ test('verified superAgent usage drills down by channel without double counting',
   await expect(project.getByRole('cell')).toHaveText(['7,300,358','242,088','7,037,738','96.67%','20,532','2,643','72','62','4.90']);
   await expect(table.getByText('未归属项目')).toHaveCount(0);
   // All 72 new requests must be assigned without increasing the platform's missing-project count.
-  const audit = dialog.getByLabel('平台用量对账');
-  await expect(audit).toContainText('已归属 ' + (reconciliation.assigned + 72).toLocaleString('en-US') + '（');
-  await expect(audit).toContainText('缺少项目 ' + reconciliation.missing_project.toLocaleString('en-US') + '）');
+  await expect(dialog.getByLabel('平台用量对账')).toHaveCount(0);
+  const updated = await page.request.get('/api/auth/me/daily-usage', {params:{timezone,group_by:'project'}});
+  expect((await updated.json()).reconciliation).toMatchObject({
+    assigned:reconciliation.assigned+72,missing_project:reconciliation.missing_project,
+  });
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
   for (const [name,total] of [['平台','6,927,184'],['QQ','216,676'],['企微','156,498']]){
     await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'收起 '+name,exact:true})})).toContainText(total);
@@ -606,8 +608,9 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const idle = {usage:{complete:true,requests:0,tool_calls:0,tokens:null},estimated_api_costs:[],children:[]};
   await page.route(url => url.pathname==='/api/auth/me/daily-usage', route => {
     const projectView = new URL(route.request().url()).searchParams.get('group_by')==='project';
-    const rows = projectView ? Array.from({length:12},(_,i)=>({...idle,key:String(i),name:'项目 '+(i+1)}))
-      : [{...active,children:[{...active,name:'项目 1'}]}, {...idle,key:'wallet',name:'gpt'},
+    const external_usage={requests:199,estimated_usd:15.6414};
+    const rows = projectView ? Array.from({length:12},(_,i)=>({...idle,key:String(i),name:'项目 '+(i+1),external_usage:i===0?external_usage:undefined}))
+      : [{...active,children:[{...active,name:'项目 1',external_usage}]}, {...idle,key:'wallet',name:'gpt'},
          {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'gpt'}];
     return route.fulfill({json:{usage,breakdown:{dimensions:projectView?['project']:['engine','project'],rows},
       reconciliation:{projects:[{account:'alex',project:'项目 1',requests:818,total_usd:66.69,mine_usd:63.69,others_usd:1,pending_usd:2,pending_requests:2}],assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
@@ -620,16 +623,12 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const audit = dialog.getByLabel('平台用量对账');
   await expect(table).toContainText('91.20');
   await expect(table).toContainText('94%');
-  await expect(audit).toContainText('156,692,315 Token');
-  const auditToggle = audit.getByText(/项目金额核对/);
-  await auditToggle.click();
-  await expect(audit.getByText(/66.69 = 本人 63.69 \+ 他人 1.00 \+ 待确认 2.00/)).toBeVisible();
-  await auditToggle.click();
+  await expect(audit).toHaveCount(0);
+  await expect(dialog).not.toContainText(/全平台请求|项目金额核对|待确认/);
   await page.mouse.move(0,0);
   await dialog.screenshot({path:info.outputPath('report.png')});
   expect((await dialog.boundingBox())!.height).toBeLessThan(350);
   await expect(dialog.getByRole('group',{name:'今日用量明细分页'})).toHaveCount(0);
-  expect((await audit.boundingBox())!.y).toBeGreaterThanOrEqual((await table.boundingBox())!.y+(await table.boundingBox())!.height);
   const scroll = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
   expect(await scroll.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   const column = table.getByRole('columnheader',{name:'总 Token'});
@@ -642,6 +641,13 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(filter).toHaveCSS('opacity','1');
   await table.getByRole('button',{name:'展开 alex'}).press('Enter');
   await expect(table.getByText('项目 1')).toBeVisible();
+  const extra=table.getByRole('row',{name:/平台外用量（按目录）/});
+  await expect(extra).toContainText('199 次 · 15.64 USD');
+  await dialog.screenshot({path:info.outputPath('external.png')});
+  await page.setViewportSize({width:375,height:720});
+  await expect(extra.getByText('15.64 USD')).toBeInViewport({ratio:1});
+  await dialog.screenshot({path:info.outputPath('external-mobile.png')});
+  await page.setViewportSize({width:1112,height:800});
   await table.getByRole('button',{name:'收起 alex'}).press('Enter');
   await dialog.focus();
   await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
@@ -661,6 +667,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(scroll).toBeInViewport();
   await page.setViewportSize({width:1112,height:800});
   await dialog.getByRole('button',{name:'按项目'}).click();
+  await expect(extra).toContainText('199 次 · 15.64 USD');
   const pagination = dialog.getByRole('group',{name:'今日用量明细分页'});
   await pagination.getByRole('combobox').selectOption('10');
   await pagination.getByRole('button',{name:'下一页'}).click();
