@@ -3,7 +3,7 @@ import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {Check,CircleAlert,Loader2,Plus,Save,Trash2} from 'lucide-react';
 import {api,type AgentManagementState,type AgentModelMetadata,type AgentProviderState} from '../lib/api';
 import {modelCapabilitiesPayload} from './ModelPricing';
-import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
+import {DefaultModelSelect,ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
 import {ModelCatalogTable,ProviderModelActions} from './ModelCatalogTable';
 
 type Draft={id:string;name:string;baseUrl:string;apiKey:string;models:string[];defaultModel:string;haikuModel:string;subagentModel:string;effort:string;autoCompactWindow:string;contextWindow:string;maxOutputTokens:string;providerRateMultiplier:string};
@@ -20,7 +20,6 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
  const client=useQueryClient(),[draft,setDraft]=useState<Draft>(()=>provider?fromProvider(provider):empty());
  const [detected,setDetected]=useState<string[]>(provider?.models||[]),[manualModel,setManualModel]=useState(''),[error,setError]=useState(''),[saved,setSaved]=useState(false),[confirmDelete,setConfirmDelete]=useState(false);
  const [probed,setProbed]=useState<Array<AgentModelMetadata & {model:string;name?:string}>>([]);
- const [editingModels,setEditingModels]=useState(false);
  const configs=useQuery({queryKey:['agent-model-configs','claude',provider?.id],queryFn:()=>api.agentManagement.modelConfigs('claude'),enabled:!!provider,retry:false,refetchInterval:300000});
  const byModel=new Map(provider&&draft.baseUrl.trim()===field(provider,'baseUrl')?configs.data?.models.filter(model=>model.provider===provider.id).map(model=>[model.model,model]):[]);
  const byProbe=new Map(probed.map(model=>[model.model,model]));
@@ -32,16 +31,15 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
  });
  const original=provider?fromProvider(provider):empty();
  const rate=provider?.authentication.mode!=='account'&&provider?rateField(provider):undefined;
- const rateChanged=!!rate&&!rate.readOnly&&draft.providerRateMultiplier.trim()!==original.providerRateMultiplier;
+ const rateChanged=(!provider||!!rate&&!rate.readOnly)&&draft.providerRateMultiplier.trim()!==original.providerRateMultiplier;
  const rateOnly=rateChanged&&!probed.length&&JSON.stringify({...draft,providerRateMultiplier:original.providerRateMultiplier})===JSON.stringify(original);
- const dirty=JSON.stringify(draft)!==JSON.stringify(original)||!!confirmDelete||!!Object.keys(modelCapabilitiesPayload(probed)).length;
+ const dirty=JSON.stringify(draft)!==JSON.stringify(original)||!!confirmDelete||!!probed.length;
  const change=(patch:Partial<Draft>)=>{setSaved(false);setError('');onDirtyChange?.(true);setDraft(previous=>({...previous,...patch}));};
  const updateState=(result:{state:AgentManagementState})=>{client.setQueryData(['agent-management','claude'],result);void client.invalidateQueries({queryKey:['agent-management-list']});void client.invalidateQueries({queryKey:['session-environments']});};
  const detect=useMutation({mutationFn:()=>api.agentManagement.detectModels('claude',{endpoint:draft.baseUrl.trim(),apiKey:draft.apiKey.trim()||undefined,providerId:provider?.id}),onSuccess:result=>{
   const models=[...new Set(result.models.map(item=>item.model))];
   setDetected(models);
   setProbed(result.models);
-  setEditingModels(!provider);
   setDraft(previous=>{
     const selected=previous.models.filter(model=>models.includes(model));
     const next=selected.length?selected:models;
@@ -65,9 +63,10 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
   if(!provider&&!draft.id.trim())throw Error('请填写 Provider ID');
   if(!draft.baseUrl.trim())throw Error('请填写 API 地址');
   if(!provider&&!draft.apiKey.trim())throw Error('请填写 API Key');
-  const discovery=await api.agentManagement.detectModels('claude',{endpoint:draft.baseUrl.trim(),apiKey:draft.apiKey.trim()||undefined,providerId:provider?.id})
+  const verifyConnection=!provider||draft.baseUrl.trim()!==original.baseUrl||!!draft.apiKey.trim();
+  const discovery=probed.length?{models:probed}:!verifyConnection?{models:[]}:await api.agentManagement.detectModels('claude',{endpoint:draft.baseUrl.trim(),apiKey:draft.apiKey.trim()||undefined,providerId:provider?.id})
    .catch(error=>{if(provider||!draft.models.length)throw error;return {models:[]};});
-  if(provider&&!discovery.models.length)throw Error('Provider 未返回可用模型，当前配置未保存');
+  if(provider&&verifyConnection&&!discovery.models.length)throw Error('Provider 未返回可用模型，当前配置未保存');
   const discovered=discovery.models.length?discovery.models.map(model=>model.model):draft.models;
   if(!discovered.length)throw Error('至少探测或手工添加一个模型');
   // Detection refreshes the catalog; the checked rows are the user's explicit
@@ -82,13 +81,13 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
   if(rateChanged) for(const key of ['agent-model-configs','agent-model-catalog','conversation-usage-intervals','conversation-metadata-details']) {
    void client.invalidateQueries({queryKey:[key]});
   }
-  setSaved(true);setError('');setEditingModels(false);onDirtyChange?.(false);onSaved(provider?.id||draft.id.trim());},onError:(failure:Error)=>setError(failure.message)});
+  setSaved(true);setError('');onDirtyChange?.(false);onSaved(provider?.id||draft.id.trim());},onError:(failure:Error)=>setError(failure.message)});
  const remove=useMutation({mutationFn:()=>api.agentManagement.deleteProvider('claude',provider!.id),onSuccess:result=>{updateState(result);setConfirmDelete(false);onDirtyChange?.(false);onSaved(undefined);},onError:(failure:Error)=>setError(failure.message)});
  const toggle=useMutation({mutationFn:(enabled:boolean)=>api.agentManagement.providerAction('claude',provider!.id,enabled?'enable':'disable'),onSuccess:updateState,onError:(failure:Error)=>setError(failure.message)});
  const busy=save.isPending||remove.isPending||toggle.isPending||detect.isPending;
  useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
  const detectDisabled=readOnly||busy||!draft.baseUrl.trim();
- const displayLocked=readOnly||busy||!editingModels;
+ const displayLocked=readOnly||busy;
  return <form className="claude-provider-editor" aria-label="Claude Provider 配置" onSubmit={event=>{event.preventDefault();if(!readOnly&&!busy){setError('');save.mutate();}}}>
   {onCancel&&<button type="button" className="agent-management-button claude-provider-back" disabled={busy} onClick={onCancel}>返回详情</button>}
   {!inDialog&&<header className="claude-provider-editor-heading">
@@ -98,15 +97,31 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
   <section className="agent-management-section agent-management-engine-settings">
    <div className="agent-management-section-title"><h4>连接配置</h4></div>
    <ProviderConnectionFields id={provider?undefined:draft.id} name={draft.name} endpoint={draft.baseUrl} apiKey={draft.apiKey}
-    labelPrefix="Claude " endpointHint="Anthropic 兼容 API 根地址" configured={provider?.authentication.status==='authenticated'} disabled={readOnly||busy}
+    rate={(!provider||rate)?{field:rate,value:draft.providerRateMultiplier,onChange:value=>change({providerRateMultiplier:value})}:undefined}
+    labelPrefix="Claude "  endpointHint="Anthropic 兼容 API 根地址" configured={provider?.authentication.status==='authenticated'&&draft.baseUrl.trim()===original.baseUrl} disabled={readOnly||busy}
     onChange={(key,value)=>{
      change({[key==='endpoint'?'baseUrl':key]:value});
      if(key==='endpoint'){setDetected([]);setProbed([]);}
      if(key==='apiKey')setProbed([]);
     }}/>
+  </section>
+ <section className="provider-models" aria-label="Provider 模型配置">
+   <ProviderModelActions selected={draft.models.length} total={modelRows.length} detecting={detect.isPending}
+    disabled={detectDisabled} onDetect={()=>{setError('');detect.mutate();}}>
+    <DefaultModelSelect models={draft.models} value={draft.defaultModel} disabled={displayLocked} onChange={defaultModel=>change({defaultModel})}/>
+   </ProviderModelActions>
+   <ModelCatalogTable rows={modelRows} selected={draft.models} locked={displayLocked}
+    loading={!!provider&&configs.isPending&&!modelRows.length} error={!modelRows.length&&configs.isError?configs.error.message:undefined} onRetry={()=>void configs.refetch()}
+    onSelectedChange={models=>change({models,defaultModel:models.includes(draft.defaultModel)?draft.defaultModel:models[0]||''})}/>
+   {!readOnly&&<div className="provider-model-settings">
+    <ProviderAdvancedSettings label="手工添加模型"><div className="provider-manual-model">
+     <input aria-label="手工添加 Claude 模型" value={manualModel} placeholder="模型 ID" disabled={busy} onChange={event=>setManualModel(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();addManualModel();}}}/>
+     <button type="button" className="agent-management-button" disabled={busy||!manualModel.trim()} onClick={addManualModel}>添加</button>
+    </div></ProviderAdvancedSettings>
+   </div>}
+  </section>
    <ProviderAdvancedSettings label="Claude Code 设置">
    <div className="agent-management-form agent-management-engine-form">
-    {rate&&!rate.readOnly&&<label className="agent-management-field"><span>{rate.label}</span><input aria-label={rate.label} inputMode="decimal" value={draft.providerRateMultiplier} placeholder="按官方参考价折算，留空使用原价" disabled={readOnly||busy} onChange={event=>change({providerRateMultiplier:event.target.value})}/></label>}
     <label className="agent-management-field"><span>Haiku 模型</span><input aria-label="Claude Haiku 模型" value={draft.haikuModel} placeholder="可选，例如 deepseek-flash" disabled={readOnly||busy} onChange={event=>change({haikuModel:event.target.value})}/></label>
     <label className="agent-management-field"><span>子 Agent 模型</span><input aria-label="Claude 子 Agent 模型" value={draft.subagentModel} placeholder="可选，例如 deepseek-flash" disabled={readOnly||busy} onChange={event=>change({subagentModel:event.target.value})}/></label>
     <label className="agent-management-field"><span>Effort 等级</span><input aria-label="Claude Effort 等级" value={draft.effort} placeholder="可选，例如 max" disabled={readOnly||busy} onChange={event=>change({effort:event.target.value})}/></label>
@@ -115,30 +130,11 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
     <label className="agent-management-field"><span>最大输出 Token</span><input aria-label="Claude 最大输出 Token" inputMode="numeric" value={draft.maxOutputTokens} placeholder="可选" disabled={readOnly||busy} onChange={event=>change({maxOutputTokens:event.target.value})}/></label>
    </div>
    </ProviderAdvancedSettings>
-  </section>
- {(!provider||editingModels||!!modelRows.length)&&<section className="provider-models" aria-label="Provider 模型配置">
-   <ProviderModelActions selected={draft.models.length} total={modelRows.length} detecting={detect.isPending}
-    disabled={detectDisabled} onDetect={()=>{setError('');detect.mutate();}}>
-    {!readOnly&&!!modelRows.length&&<button type="button" className="agent-management-button" aria-pressed={editingModels} onClick={()=>setEditingModels(value=>!value)}>{editingModels?'完成编辑':'编辑模型'}</button>}
-    {!readOnly&&!editingModels&&!modelRows.length&&<button type="button" className="agent-management-button" onClick={()=>{setEditingModels(true);setProbed([]);}}>填写模型</button>}
-    {editingModels&&<button type="button" className="agent-management-button" onClick={()=>{setEditingModels(false);setProbed([]);}}>取消</button>}
-   </ProviderModelActions>
-   <ModelCatalogTable rows={modelRows} selected={draft.models} locked={displayLocked}
-    loading={!!provider&&configs.isPending&&!modelRows.length} error={!modelRows.length&&configs.isError?configs.error.message:undefined} onRetry={()=>void configs.refetch()}
-    onSelectedChange={models=>change({models,defaultModel:models.includes(draft.defaultModel)?draft.defaultModel:models[0]||''})}/>
-   {editingModels&&<p className="provider-models-note" role="status">模型编辑已开启。勾选模型后点击底部保存按钮应用修改。</p>}
-   {editingModels&&!readOnly&&<div className="provider-model-settings">
-    <ProviderAdvancedSettings label="手工添加模型"><div className="provider-manual-model">
-     <input aria-label="手工添加 Claude 模型" value={manualModel} placeholder="模型 ID" disabled={busy} onChange={event=>setManualModel(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();addManualModel();}}}/>
-     <button type="button" className="agent-management-button" disabled={busy||!manualModel.trim()} onClick={addManualModel}>添加</button>
-    </div></ProviderAdvancedSettings>
-   </div>}
-  </section>}
   {(error||saved)&&<div className={`agent-management-operation ${error?'error':'success'}`} role={error?'alert':'status'}>{error?<CircleAlert size={13}/>:<Check size={13}/>}<span>{error||'Claude Provider 已保存'}</span></div>}
-  <footer className="claude-provider-editor-actions">
+  <footer className="claude-provider-editor-actions provider-save-bar">
    {provider&&!readOnly&&provider.id!=='anthropic'&&<div>{confirmDelete?<><span>确定彻底删除？</span><button type="button" className="agent-management-button agent-management-button-danger" disabled={busy} onClick={()=>remove.mutate()}>{remove.isPending?<Loader2 size={13} className="animate-spin"/>:<Trash2 size={13}/>}确认删除</button><button type="button" className="agent-management-button" disabled={busy} onClick={()=>setConfirmDelete(false)}>取消</button></>:<button type="button" className="agent-management-button" disabled={busy} onClick={()=>toggle.mutate(!provider.enabled)}>{toggle.isPending?<Loader2 size={13} className="animate-spin"/>:null}{provider.enabled?'停用':'启用'}</button>}<button type="button" className="agent-management-button" disabled={busy} onClick={()=>setConfirmDelete(true)}><Trash2 size={13}/>删除</button></div>}
    {dirty&&<span>有未保存修改</span>}
-   {!readOnly&&<button type="submit" className="agent-management-button agent-management-button-primary" disabled={busy||detect.isPending||!provider&&(!draft.id.trim()||!draft.baseUrl.trim()||!draft.apiKey.trim()||!draft.models.length)||!!provider&&!dirty}>{save.isPending?<Loader2 size={13} className="animate-spin"/>:provider?<Save size={13}/>:<Plus size={13}/>} {provider?'保存 Provider':'添加 Provider'}</button>}
+   {!readOnly&&<button type="submit" className="agent-management-button agent-management-button-primary" disabled={busy||detect.isPending||!provider&&(!draft.id.trim()||!draft.baseUrl.trim()||!draft.apiKey.trim()||!draft.models.length)||!!provider&&!dirty||!draft.models.length}>{save.isPending?<Loader2 size={13} className="animate-spin"/>:provider?<Save size={13}/>:<Plus size={13}/>} {rateOnly?'保存倍率':provider?'保存 Provider':'添加 Provider'}</button>}
   </footer>
  </form>;
 }

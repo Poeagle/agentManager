@@ -1,5 +1,5 @@
 import {StatusToggle} from './StatusToggle';
-import type {ReactNode} from 'react';
+import {useState,type ReactNode} from 'react';
 import {Loader2,Search} from 'lucide-react';
 import type {AgentModelMetadata} from '../lib/api';
 import {DataTable} from './table/DataTable';
@@ -28,18 +28,37 @@ export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[]
  renderContext?:(row:Row)=>ReactNode;renderImages?:(row:Row)=>ReactNode;renderActions?:(row:Row)=>ReactNode;
  extraColumns?:TableColumn<Row>[];renderExtra?:(row:Row)=>ReactNode;
 }) {
+ const [query,setQuery]=useState('');
+ const [enabledOnly,setEnabledOnly]=useState(false);
  const chosen=new Set(selected);
- const table=useTableModel(rows,[
+ const term=query.trim().toLowerCase();
+ const showSearch=!!onSelectedChange&&(rows.length>5||!!query||enabledOnly);
+ const filtered=showSearch?rows.filter(row=>(!enabledOnly||chosen.has(row.model))&&
+   (!term||row.model.toLowerCase().includes(term)||row.name?.toLowerCase().includes(term))):rows;
+ const showName=rows.some(row=>row.name&&row.name!==row.model);
+ const table=useTableModel(filtered,[
   ...onSelectedChange?[{key:'selected',title:'启用',value:(row:Row)=>chosen.has(row.model),interactive:false}]:[],
   {key:'model',title:'模型 ID',value:row=>row.model},
-  {key:'name',title:'模型名称',value:row=>row.name},
+  ...showName?[{key:'name',title:'模型名称',value:(row:Row)=>row.name}]:[],
   {key:'context',title:'上下文长度',value:row=>row.context,kind:'number'},
   {key:'officialContext',title:'官方上下文',value:row=>row.metadata?.official_context_window,kind:'number'},
   {key:'images',title:'图片输入',value:row=>row.images??(row.metadata?.input_modalities?.length?row.metadata.input_modalities.includes('image'):undefined)},
   {key:'released',title:'发布时间',value:row=>row.metadata?.release_date},
   ...extraColumns,
  ]);
- return <DataTable label="Provider 模型" model={table} actions={!!renderActions} className="provider-model-table" minWidth={extraColumns.length?980:720} loading={loading} error={error} onRetry={onRetry} empty={!rows.length} emptyMessage={emptyMessage}>
+ return <>
+  {showSearch&&<div className="provider-model-filter">
+    <input type="search" aria-label="搜索模型" placeholder="搜索模型 ID 或名称" value={query}
+      onKeyDown={event=>{if(event.key==='Enter')event.preventDefault();}}
+      onChange={event=>{event.stopPropagation();setQuery(event.target.value);}}/>
+    <label><input type="checkbox" checked={enabledOnly} onChange={event=>{event.stopPropagation();setEnabledOnly(event.target.checked);}}/>仅看已启用</label>
+    {!locked&&!!table.rows.length&&<button type="button" className="agent-management-button" onClick={()=>{
+      const visible=new Set(table.rows.map(row=>row.model));
+      onSelectedChange?.(table.rows.every(row=>chosen.has(row.model))
+        ?selected.filter(model=>!visible.has(model)):[...new Set([...selected,...visible])]);
+    }}>{table.rows.every(row=>chosen.has(row.model))?'取消选中':'全部启用'} ({table.rows.length})</button>}
+  </div>}
+  <DataTable resetPageKey={term+enabledOnly} label="Provider 模型" model={table} actions={!!renderActions} className={onSelectedChange&&!renderActions&&!extraColumns.length?'provider-model-table provider-model-selection':'provider-model-table'} minWidth={extraColumns.length?980:720} loading={loading} error={error} onRetry={onRetry} empty={!table.rows.length} emptyMessage={rows.length?'没有匹配的模型':emptyMessage}>
   {table.rows.map(row=>{
    const enabled=chosen.has(row.model),officialWindow=row.metadata?.official_context_window;
    return <tr key={row.model}>
@@ -47,15 +66,15 @@ export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[]
      const next=event.target.checked?[...selected,row.model]:selected.filter(model=>model!==row.model);
      onSelectedChange(next);
     }}/></label></td>}
-    <td title={row.model}><code>{row.model}</code></td>
-    <td title={row.name}>{row.name || '—'}</td>
-    <td>{renderContext?.(row)??row.context?.toLocaleString()??'未提供'}</td>
-    <td>{officialWindow?.toLocaleString()??'—'}</td>
-    <td>{renderImages?.(row)??(row.images===true?'支持':row.images===false?'不支持':'未提供')}</td>
-    <td>{row.metadata?.release_date??'未提供'}</td>
+    <td className="model-id" title={row.model}><code>{row.model}</code></td>
+    {showName&&<td className="model-name" title={row.name}>{row.name || '—'}</td>}
+    <td data-label="上下文">{renderContext?.(row)??row.context?.toLocaleString()??'未提供'}</td>
+    <td data-label="官方上下文">{officialWindow?.toLocaleString()??'—'}</td>
+    <td data-label="图片输入">{renderImages?.(row)??(row.images===true?'支持':row.images===false?'不支持':'未提供')}</td>
+    <td data-label="发布时间">{row.metadata?.release_date??'未提供'}</td>
     {renderExtra?.(row)}
     {renderActions&&<td>{renderActions(row)}</td>}
    </tr>;
   })}
- </DataTable>;
+ </DataTable></>;
 }

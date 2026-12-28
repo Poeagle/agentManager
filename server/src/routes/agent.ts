@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.16.0',
+    version:'7.17.0',
     updatedAt:'2026-12-28',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -287,10 +287,10 @@ export function getAgentApiContract() {
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls', resource: 'session', operations: ['controls'],
         keywords: ['上下文占用', '上下文窗口', 'Claude Code 上下文', 'Pi 上下文', 'dsh 底栏用量', 'openCode 上下文', '会话累计用量', 'context usage'],
-        description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',
+        description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. For API Providers including openCode, dsh and Pi, provider.update accepts fields.providerRateMultiplier as a positive decimal string or an empty string to clear. It applies to the official tariff fallback for subsequent requests without restarting the engine.',
         response: {usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity. For openCode, dsh and Pi, total counts recorded usage in the current native session and last is the latest request, including in multi-request turns. Unknown counters remain null. Optional window_source=catalog identifies a provider or catalog capacity capped by the configured engine profile. Models retain official_context_window separately and can report max_output_tokens.',
           provider:'Current Provider ID when known. Claude shared Codex Providers use _codex_<source-id>.',model:'Current model ID when known.',
-          engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual multiplier for the official tariff fallback.'},
+          engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
         errors: { 400: 'Invalid refresh flag', 404: 'Session not found or not accessible', 409: 'Session has no native identity' },
       },
       {

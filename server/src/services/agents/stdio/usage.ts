@@ -1,6 +1,7 @@
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { estimateProviderApiCost, officialModelId, modelApiCatalog } from '../provider-pricing.js';
+import type { StoredProvider } from '../management-store.js';
+import { applyProviderRate, estimateProviderApiCost, officialModelId, modelApiCatalog } from '../provider-pricing.js';
 import { bundledModelRecords, tokenPriceBreakdown } from '../model-pricing.js';
 import type { AgentCostEstimate, AgentStatistics } from '../types.js';
 
@@ -23,7 +24,7 @@ function receipt(usage: any): Tokens | null {
 }
 
 // Fresh installations can have a bundled rate before the first pricing sync.
-function referenceRate(model: string, at: string, tokens: Tokens) {
+function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields']) {
   const id = officialModelId(model);
   const catalog = modelApiCatalog(id);
   if (!catalog) return;
@@ -43,8 +44,7 @@ function referenceRate(model: string, at: string, tokens: Tokens) {
   if (breakdown)
     return {
       unit: pricing.currency,
-      amount: breakdown.cache + breakdown.input + breakdown.output,
-      breakdown,
+      ...applyProviderRate(fields, model, Date.parse(at), breakdown),
     };
 }
 
@@ -117,10 +117,9 @@ export class TurnUsage {
     this.calls.add(id);
     this.rounds.add(this.requests);
   }
-  request(baseUrl: string, model: string, stream: boolean) {
+  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString()) {
     const request = ++this.requests;
     this.last = undefined;
-    const at = new Date().toISOString();
     return monitor(stream, (tokens) => {
       this.receipts++;
       if (request === this.requests) this.last = tokens;
@@ -131,7 +130,7 @@ export class TurnUsage {
           this.totals[key] = prior === null || value === null ? null : prior + value;
         }
       const estimate =
-        estimateProviderApiCost(baseUrl, undefined, model, at, tokens) ?? referenceRate(model, at, tokens);
+        estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
       if (!estimate || (this.cost && estimate.unit !== this.cost.unit)) return;
       this.priced++;
       const a = this.cost?.breakdown,

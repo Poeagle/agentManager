@@ -1,5 +1,17 @@
 # Provider 协议、共享与授权
 
+## 调整 Provider 计费倍率
+
+Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。支持自动同步的网关允许手动覆盖。
+
+有设置写权限时，创建可附 `fields.providerRateMultiplier`，仅修改倍率用以下请求。字符串必须为正数，整数最多 4 位，小数最多 6 位。空串清除倍率，恢复按参考原价估算。无效值或修改官方倍率返回 400，权限不足返回 403。
+
+```json
+{"action":"call","resource":"provider","operation":"update","request_id":"rate-change-1","path_params":{"agentId":"pi","providerId":"<实际 ID>"},"body":{"fields":{"providerRateMultiplier":"0.09"}}}
+```
+
+从返回的 `state.providers` 核对目标配置，按需用 `provider.read` 复查。仅改倍率无需探测、重填密钥或重启。新费率用于后续请求，历史费用保持原值。
+
 ## openCode、dsh 或 Pi
 
 在「Agent 配置 → 新增 Provider」选择 openCode、dsh 或 Pi，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。

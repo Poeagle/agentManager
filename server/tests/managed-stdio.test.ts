@@ -189,6 +189,74 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
     expect(engine.environment!.choices!(user)).toEqual([]);
   });
+  it('validates Provider rates and prices each gateway request at its own rate', async () => {
+    const url = path + '/fixture';
+    const change = (fields: object, headers = write) =>
+      app.inject({ url, method: 'PUT', headers, payload: { fields } });
+    const rate = (providerRateMultiplier: unknown) => change({ providerRateMultiplier });
+    expect((await change({ providerRateMultiplier: '2' }, { cookie })).statusCode).toBe(403);
+    for (const value of ['0', '1.1234567', -1, null])
+      expect((await rate(value)).statusCode).toBe(400);
+    const model = 'gpt-6.2-sol';
+    const saved = await change({ models: [model], providerRateMultiplier: '0.09' });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body).not.toContain(data.apiKey);
+    const managed = managedProviders(agent, sharedApi);
+    const multiplier = () => managed.metadataFor(binding)(model).api_pricing?.provider_multiplier;
+    expect(multiplier()).toBe(0.09);
+    const context = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
+    const send = globalThis.fetch;
+    const usage = new TurnUsage();
+    const gateway = await openGateway(managed.source, context, model, () => usage);
+    const tokens = { input_tokens: 100, input_tokens_details: { cached_tokens: 20 }, output_tokens: 10,
+      output_tokens_details: { reasoning_tokens: 3 } };
+    const upstream = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ usage: tokens }))
+      .mockResolvedValueOnce(new Response('data: ' + JSON.stringify({ usage: tokens }) + '\n\n',
+        { headers: { 'content-type': 'text/event-stream' } }));
+    const request = async (stream: boolean) => {
+      const result = await send(gateway.url + '/responses', { method: 'POST',
+        headers: { Authorization: 'Bearer ' + gateway.token }, body: JSON.stringify({ model, stream }) });
+      await result.text();
+      expect(result.status).toBe(200);
+      return usage.snapshot('t', 'm', null, new Date().toISOString())!.cost!;
+    };
+    try {
+      const first = await request(false);
+      expect(first.amount).toBeCloseTo(0.000262 * 0.09, 10);
+      expect((await rate('2')).statusCode).toBe(200);
+      expect((await change({ defaultModel: model })).statusCode).toBe(200);
+      expect(multiplier()).toBe(2);
+      const total = await request(true);
+      expect(total.amount).toBeCloseTo(0.000262 * 2.09, 10);
+      expect(total.breakdown!.cache).toBeCloseTo(first.breakdown!.cache * 2.09 / 0.09, 10);
+      expect((await rate('')).statusCode).toBe(200);
+      expect(multiplier()).toBeUndefined();
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+    }
+  });
+  it('syncs supported gateways until a manual rate overrides automatic billing', async () => {
+    const model = 'gpt-6.2-sol';
+    const response = await app.inject({ url: path, method: 'POST', headers: write,
+      payload: { ...data, id: 'auto', name: 'Auto', fields: { baseUrl: 'https://xindu.xyz/v1', models: [model] } } });
+    expect(response.statusCode).toBe(200);
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ billing_scope: 'token', resolved_rate_multiplier: 0.4, effective_rate_multiplier: 0.4 }));
+    try {
+      const read = () => managedProviders(agent, sharedApi).metadataFor('api:' + agent + ':auto')(model);
+      await engine.management.refreshProviderBilling!('auto');
+      expect(read().api_pricing?.provider_multiplier).toBe(0.4);
+      await engine.management.updateProvider('auto', { fields: { providerRateMultiplier: '0.6' } });
+      await engine.management.refreshProviderBilling!('auto');
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(read().api_pricing?.provider_multiplier).toBe(0.6);
+      expect(read().provider_billing).toBeUndefined();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
   it('converts old links once without breaking the saved session handle', async () => {
     writeAgentManagement(agent, {
       defaults: {},

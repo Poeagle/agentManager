@@ -200,13 +200,13 @@ it('probes in the editor without saving or changing enabled models',async()=>{
  expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',{providerId:'fixture',endpoint:'https://fixture.invalid/v1',apiKey:undefined});
  expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
-it('shows the rate read-only and saves a rate-only edit while the Engine is busy',async()=>{
+it('offers a rate shortcut and saves a rate-only edit while the Engine is busy',async()=>{
  provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};state={...state,providers:[provider]};
  vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:true,verified:true});
  const invalidate=vi.spyOn(client,'invalidateQueries');
  const dialog=await open();
  expect(screen.getByRole('cell',{name:'1.2×'})).toBeVisible();
- expect(screen.queryByRole('button',{name:/倍率/})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'设置倍率 Fixture API · Codex'})).toBeVisible();
  const input=within(dialog).getByRole('textbox',{name:'Provider 计费倍率'});
  expect(input).toHaveValue('1.2');
  fireEvent.change(input,{target:{value:'2.5'}});
@@ -286,7 +286,7 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it.each([['opencode','openCode'],['deepseek','dsh']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
+it.each([['opencode','openCode'],['deepseek','dsh'],['pi','Pi']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
  const source={agent:state.agent,state};
  const agent={...state.agent,id,label};
  const managed={agent,state:{...state,agent,providers:[],providerManagement:{...state.providerManagement,create:true,editor:'api' as const}}};
@@ -305,6 +305,7 @@ it.each([['opencode','openCode'],['deepseek','dsh']])('adds an independent API f
  expect(dialog.queryByRole('option',{name:'Codex 登录账号'})).toBeNull();
  for(const [field,value] of [['Provider ID','extra'],['OpenAI 兼容 API 地址','https://fixture.invalid/v1'],['API Key','fixture']])
    fireEvent.change(dialog.getByLabelText(field),{target:{value}});
+ fireEvent.change(dialog.getByLabelText('Provider 计费倍率'),{target:{value:'0.09'}});
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'gemini',models:[]});
  fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));
  expect(await dialog.findByRole('alert')).toHaveTextContent('Responses');
@@ -312,7 +313,7 @@ it.each([['opencode','openCode'],['deepseek','dsh']])('adds an independent API f
  fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));
  await waitFor(()=>expect(dialog.getByRole('button',{name:'添加 Provider'})).toBeEnabled());
  fireEvent.click(dialog.getByRole('button',{name:'添加 Provider'}));
- await waitFor(()=>expect(create).toHaveBeenCalledWith(id,expect.objectContaining({id:'extra',fields:expect.objectContaining({protocol:'responses',models:['model-a','model-b']})})));
+ await waitFor(()=>expect(create).toHaveBeenCalledWith(id,expect.objectContaining({id:'extra',fields:expect.objectContaining({providerRateMultiplier:'0.09',protocol:'responses',models:['model-a','model-b']})})));
  expect(api.agentManagement.detectProvider).toHaveBeenCalledWith(id,expect.anything());
  await waitFor(()=>expect(refresh).toHaveBeenCalledWith({queryKey:['projects']}));
  expect(screen.queryByRole('dialog',{name:'新增 Provider'})).toBeNull();
@@ -454,4 +455,54 @@ it('shows the remaining weekly Grok allowance instead of an API wallet', async (
   fireEvent.click(screen.getByRole('button', {name:'编辑 Grok 2 · Codex'}));
   expect(await screen.findByText('每周额度剩余：')).toBeVisible();
   expect(screen.queryByText('钱包余额：')).toBeNull();
+});
+
+it.each(['opencode','deepseek','pi'])('edits a %s rate from the connection fields without sending model settings',async id=>{
+ provider={...provider,kind:'api',fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:''}]};
+ state={...state,agent:{...state.agent,id,label:id},providers:[provider],providerManagement:{...state.providerManagement,editor:'api'}};
+ mount();
+ fireEvent.click(await screen.findByRole('button',{name:'编辑 Fixture API · '+id}));
+ const dialog=within(screen.getByRole('dialog',{name:'编辑 Provider · Fixture API'}));
+ const input=dialog.getByLabelText('Provider 计费倍率');
+ expect(input.closest('.provider-connection-fields')).toBeVisible();
+ fireEvent.change(input,{target:{value:'0.09'}});
+ fireEvent.click(dialog.getByRole('button',{name:'保存倍率'}));
+ await waitFor(()=>expect(api.agentManagement.updateProvider).toHaveBeenCalledWith(id,'fixture',{fields:{providerRateMultiplier:'0.09'}}));
+ expect(api.agentManagement.detectProvider).not.toHaveBeenCalled();
+ expect(await screen.findByText('0.09×')).toBeVisible();
+});
+
+it('updates a rate directly from search without opening model settings', async()=>{
+ provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};
+ state={...state,providers:[provider]};
+ mount();
+ const search=await screen.findByRole('searchbox',{name:'搜索 Provider'});
+ fireEvent.change(search,{target:{value:'not-a-model'}});
+ expect(screen.queryByText('Fixture API')).toBeNull();
+ fireEvent.change(search,{target:{value:'model-b'}});
+ fireEvent.click(await screen.findByRole('button',{name:'设置倍率 Fixture API · Codex'}));
+ const dialog=within(screen.getByRole('dialog',{name:'修改倍率 · Fixture API · Codex'}));
+ expect(dialog.queryByLabelText('API Key')).toBeNull();
+ fireEvent.change(dialog.getByLabelText('Provider 计费倍率'),{target:{value:'0.5'}});
+ fireEvent.click(dialog.getByRole('button',{name:'保存倍率'}));
+ expect(await screen.findByText('0.5×')).toBeVisible();
+ expect(api.agentManagement.updateProvider).toHaveBeenCalledWith('codex','fixture',{fields:{providerRateMultiplier:'0.5'}});
+ expect(api.agentManagement.detectProvider).not.toHaveBeenCalled();
+});
+
+it('keeps the enabled models and default when replacing an API key and filtering models',async()=>{
+ const models=Array.from({length:9},(_,i)=>'model-'+i);
+ provider={...provider,kind:'api',models,defaultModel:models[4]};
+ state={...state,agent:{...state.agent,id:'pi',label:'Pi'},providers:[provider],providerManagement:{...state.providerManagement,editor:'api'}};
+ mount();
+ fireEvent.click(await screen.findByRole('button',{name:'编辑 Fixture API · Pi'}));
+ const dialog=within(screen.getByRole('dialog',{name:'编辑 Provider · Fixture API'}));
+ fireEvent.change(dialog.getByLabelText('API Key'),{target:{value:'fixture-key'}});
+ expect(dialog.getByLabelText('默认模型')).toHaveValue('model-4');
+ fireEvent.change(dialog.getByLabelText('搜索模型'),{target:{value:'model-1'}});
+ fireEvent.click(dialog.getByRole('checkbox',{name:'启用 model-1'}));
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Provider'}));
+ await waitFor(()=>expect(api.agentManagement.updateProvider).toHaveBeenCalledWith('pi','fixture',expect.objectContaining({
+   apiKey:'fixture-key',fields:expect.objectContaining({models:models.filter(m=>m!=='model-1'),defaultModel:'model-4'}),
+ })));
 });

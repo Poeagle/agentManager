@@ -225,17 +225,23 @@ export function estimateProviderApiCost(base:unknown,fields:Fields|undefined,mod
   const priceId=useDeepseek&&!deepseek?deepseekReferenceId(id,epoch):id;
   const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:estimateDeepseekBreakdown(priceId,epoch,tokens)):estimate?.breakdown;
   if(!breakdown)return null;
+  const {versionAt,multiplier,amount,breakdown:scaled}=applyProviderRate(fields,model,epoch,breakdown,!!official||deepseek||useProvider);
+  const source=useDeepseek?'deepseek':useProvider?'openrouter':catalog;
+  const snapshot=source&&pricingSnapshot(source,epoch);
+  const rateVersion=`${source}@${snapshot?.from??'bundled'}/${versionAt}`;
+  return {rateVersion,multiplier,unit:useDeepseek?'CNY' as const:'USD' as const,amount,breakdown:scaled};
+}
+
+export function applyProviderRate(fields:Fields|undefined,model:string,epoch:number,
+  breakdown:{input:number;cache:number;output:number;reasoning:number|null},fixed=false) {
   const version=versions(fields).find(entry=>entry.at<=epoch);
   const providerRate=version?.providerRate;
   const schedule=version?.providerBilling;
   const peak=providerRate!==undefined&&providerRate!==null&&schedule&&isPeak(epoch,schedule)?schedule.peakMultiplier??1:1;
   const modelRate=version?.rates&&Object.hasOwn(version.rates,model)?version.rates[model]:undefined;
-  const fallbackRate=official||deepseek||useProvider?1:providerRate??modelRate??version?.fallbackRate??configuredRate(fields);
+  const fallbackRate=fixed?1:providerRate??modelRate??version?.fallbackRate??configuredRate(fields);
   const multiplier=fallbackRate*peak;
   const {input,cache,output,reasoning}=breakdown;
-  const source=useDeepseek?'deepseek':useProvider?'openrouter':catalog;
-  const snapshot=source&&pricingSnapshot(source,epoch);
-  const rateVersion=`${source}@${snapshot?.from??'bundled'}/${version?.at??0}`;
-  return {rateVersion,multiplier,unit:useDeepseek?'CNY' as const:'USD' as const,amount:(input+cache+output)*multiplier,breakdown:{input:input*multiplier,cache:cache*multiplier,
+  return {versionAt:version?.at??0,multiplier,amount:(input+cache+output)*multiplier,breakdown:{input:input*multiplier,cache:cache*multiplier,
     output:output*multiplier,reasoning:reasoning===null?null:reasoning*multiplier}};
 }

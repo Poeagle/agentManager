@@ -274,6 +274,30 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers and updates a Provider multiplier with settings write only', async () => {
+  const admin = createUser({ username: 'billing-admin', password: 'fixture-password', role: 'admin' });
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('rate-tab','fixture','Rate','running','session','claude',?)").run(admin.id);
+  const launch = agentDocsLaunch(getSession('rate-tab')!)!;
+  const headers = { authorization: 'Bearer ' + launch.environment.AGENT_MANAGER_COLLABORATION_SESSION };
+  const endpoint_id = 'PUT /api/agent-management/:agentId/providers/:providerId';
+  const q = '设置 Provider 计费倍率';
+  const search = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({q,method:'PUT',limit:'1'}), headers });
+  expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const {getAgent} = await import('../src/services/agents/index.js');
+  await getAgent('pi').management.createProvider({id:'rate',kind:'api',apiKey:'fixture',
+    fields:{baseUrl:'https://gateway.invalid/v1',models:['fixture']}});
+  const payload = { endpoint_id, path_params:{agentId:'pi',providerId:'rate'},
+    body:{fields:{providerRateMultiplier:'0.09'}}, request_id:'rate-change' };
+  const saved = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json().result.data.state.providers[0].fields).toContainEqual(expect.objectContaining({key:'providerRateMultiplier',value:'0.09'}));
+  const denied = await invocation({...payload,request_id:'rate-denied',body:{fields:{providerRateMultiplier:'2'}}});
+  expect(denied.json()).toMatchObject({result:{status:'rejected',status_code:403}});
+  const read = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,
+    payload:{endpoint_id:'GET /api/agent-management/:agentId/providers/:providerId',path_params:payload.path_params}});
+  expect(read.json().data.provider.fields).toContainEqual(expect.objectContaining({key:'providerRateMultiplier',value:'0.09'}));
+});
+
 it('discovers and invokes Claude Provider reports with the caller’s permissions', async () => {
   const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
   createClaudeProvider({id:'gateway',name:'Team',apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://example.invalid'}});

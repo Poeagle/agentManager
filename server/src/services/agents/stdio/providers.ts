@@ -1,4 +1,5 @@
-import { providerModelMetadata } from '../provider-pricing.js';
+import { refreshStoredProviderBilling } from '../provider-billing.js';
+import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
 import { getDb } from '../../../db/index.js';
 import { environmentAccessChanged, environmentUserOverride } from '../environment-access.js';
 import {
@@ -82,6 +83,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       fields: [
         { key: 'baseUrl', label: 'OpenAI 兼容 API 地址', type: 'text', value: fields.baseUrl },
         { key: 'envKey', label: 'API Key', type: 'password', configured, value: '' },
+        ...(kind === 'api' ? providerRateFields(fields.baseUrl, fields) : []),
         { key: 'availableModels', label: '可选模型', type: 'string-list', value: fields.availableModels },
         ...['protocol', 'modelCapabilities', 'modelImageOverrides'].map((key) => ({
           key,
@@ -135,6 +137,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         baseUrl: endpoint(p.fields.baseUrl),
         chat: p.fields.protocol === 'chat_completions',
         key: key(p.id),
+        billing: { modelRateVersions: p.fields.modelRateVersions, providerRateMultiplier: p.fields.providerRateMultiplier },
       };
     },
   };
@@ -211,6 +214,10 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         fields.legacyBinding = true;
         fields.allowedUsers = migration?.allowedUsers ?? old?.allowedUsers ?? [];
       }
+      if (data.providerRateMultiplier !== undefined) fields.providerRateMultiplier = data.providerRateMultiplier;
+      else if (old?.baseUrl === baseUrl && old.providerRateMultiplier !== undefined)
+        fields.providerRateMultiplier = old.providerRateMultiplier;
+      saveModelRates(fields, old?.baseUrl === baseUrl ? old : undefined);
       saveModelCapabilities(fields, old, data.modelCapabilities, available);
       saveModelImageOverrides(fields, old, data.modelImageOverrides, available);
       if (apiKey)
@@ -232,6 +239,8 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     });
     return {
       inspect,
+      refreshProviderBilling: (providerId) =>
+        refreshStoredProviderBilling(agent, (p) => p.kind === 'api' && sealed(p.id) ? key(p.id) : '', { providerId }),
       catalogProviders: () =>
         all()
           .filter((p) => p.kind === 'api' && p.enabled)

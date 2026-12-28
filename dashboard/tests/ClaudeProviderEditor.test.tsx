@@ -45,9 +45,9 @@ it('saves model-specific Claude Code routing controls',async()=>{
 it('saves just the multiplier without detecting models',async()=>{
  vi.mocked(api.agentManagement.updateProvider).mockResolvedValue({state:{agent:{id:'claude',label:'Claude'},providers:[provider]} as any});
  mount();
- fireEvent.click(screen.getByText('Claude Code 设置',{exact:true}));
+ expect(screen.getByLabelText('Provider 计费倍率')).toBeVisible();
  fireEvent.change(screen.getByLabelText('Provider 计费倍率'),{target:{value:'2.5'}});
- fireEvent.click(screen.getByRole('button',{name:'保存 Provider'}));
+ fireEvent.click(screen.getByRole('button',{name:'保存倍率'}));
  await waitFor(()=>expect(api.agentManagement.updateProvider).toHaveBeenCalledWith('claude','gateway',{fields:{providerRateMultiplier:'2.5'}}));
  expect(api.agentManagement.detectModels).not.toHaveBeenCalled();
 });
@@ -76,7 +76,7 @@ it('saves only the models checked in the model table',async()=>{
  vi.mocked(api.agentManagement.detectModels).mockResolvedValue({models:provider.models.map(model=>({model,name:model,description:'',efforts:[],defaultEffort:''}))});
  vi.mocked(api.agentManagement.updateProvider).mockResolvedValue({state:{agent:{id:'claude',label:'Claude'},providers:[provider]} as any});
  mount();
- fireEvent.click(screen.getByRole('button',{name:'编辑模型'}));
+ expect(screen.getByLabelText('默认模型')).toHaveValue('claude-sonnet-5-5');
  fireEvent.click(screen.getByRole('checkbox',{name:'启用 claude-fable-5'}));
  fireEvent.click(screen.getByRole('checkbox',{name:'启用 claude-haiku-4-5'}));
  fireEvent.click(screen.getByRole('button',{name:'保存 Provider'}));
@@ -87,7 +87,7 @@ it('creates a Provider from one page and uses a fixed primary action',async()=>{
  vi.mocked(api.agentManagement.createProvider).mockResolvedValue({state:{agent:{id:'claude',label:'Claude'},providers:[provider]} as any});
  const onSaved=vi.fn();render(<QueryClientProvider client={client}><ClaudeProviderEditor readOnly={false} onSaved={onSaved}/></QueryClientProvider>);
  fireEvent.change(screen.getByLabelText('Claude Provider ID'),{target:{value:'second'}});fireEvent.change(screen.getByLabelText('Claude Provider 名称'),{target:{value:'Second'}});fireEvent.change(screen.getByLabelText('Claude API 地址'),{target:{value:'https://second.example'}});fireEvent.change(screen.getByLabelText('Claude API Key'),{target:{value:'secret'}});
- expect(screen.getByRole('button',{name:'添加 Provider'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'探测模型'}));const modelToggle=await screen.findByRole('checkbox',{name:'启用 claude-a'});expect(modelToggle).toBeEnabled();expect(screen.getByRole('status')).toHaveTextContent('模型编辑已开启');expect(screen.getByRole('button',{name:'完成编辑'})).toHaveAttribute('aria-pressed','true');expect(screen.getByRole('button',{name:'添加 Provider'})).toBeEnabled();fireEvent.click(screen.getByRole('button',{name:'添加 Provider'}));
+ expect(screen.getByRole('button',{name:'添加 Provider'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'探测模型'}));const modelToggle=await screen.findByRole('checkbox',{name:'启用 claude-a'});expect(modelToggle).toBeEnabled();expect(screen.getByLabelText('默认模型')).toHaveValue('claude-a');expect(screen.getByRole('button',{name:'添加 Provider'})).toBeEnabled();fireEvent.click(screen.getByRole('button',{name:'添加 Provider'}));
  await waitFor(()=>expect(api.agentManagement.createProvider).toHaveBeenCalledWith('claude',expect.objectContaining({id:'second',name:'Second',apiKey:'secret',fields:expect.objectContaining({baseUrl:'https://second.example',models:['claude-a']})})));
  expect(screen.getByRole('row',{name:/claude-a/})).toHaveTextContent('500,000');
  expect(screen.getByRole('row',{name:/claude-a/})).toHaveTextContent('支持');
@@ -100,7 +100,7 @@ it('adds a manually entered model when the provider has no catalog endpoint',asy
  render(<QueryClientProvider client={client}><ClaudeProviderEditor readOnly={false} onSaved={vi.fn()}/></QueryClientProvider>);
  fireEvent.change(screen.getByLabelText('Claude Provider ID'),{target:{value:'deepseek'}});fireEvent.change(screen.getByLabelText('Claude API 地址'),{target:{value:'https://api.deepseek.com/anthropic'}});fireEvent.change(screen.getByLabelText('Claude API Key'),{target:{value:'secret'}});fireEvent.click(screen.getByRole('button',{name:'探测模型'}));
  expect(await screen.findByText(/没有提供 \/models 目录/)).toBeVisible();
- fireEvent.click(screen.getByRole('button',{name:'填写模型'}));
+
  fireEvent.click(screen.getByText('手工添加模型',{exact:true}));
  fireEvent.change(screen.getByLabelText('手工添加 Claude 模型'),{target:{value:'deepseek-chat'}});fireEvent.click(screen.getByRole('button',{name:'添加'}));
  expect(screen.getByRole('checkbox',{name:'启用 deepseek-chat'})).toBeChecked();expect(screen.getByRole('button',{name:'添加 Provider'})).toBeEnabled();

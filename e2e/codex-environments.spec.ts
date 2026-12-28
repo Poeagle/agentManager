@@ -69,7 +69,8 @@ test('keeps Provider actions aligned and models and config files on one line', a
    return accountBox&&apiBox&&Math.abs(accountBox.x-apiBox.x)<1;
   }).toBe(true);
  }
- await expect.poll(()=>providerRegion.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+ await expect.poll(()=>providerRegion.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await expect(apiEdit).toBeInViewport({ratio:1});
 
  await accountRow.getByRole('button',{name:'展开Provider Fixture Account 的模型'}).click();
  const models=page.getByRole('table',{name:'Provider 模型'});
@@ -94,12 +95,12 @@ test('keeps Provider actions aligned and models and config files on one line', a
  await expect.poll(()=>dialog.getByRole('region',{name:/配置文件，/}).evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
 });
 
-test('saves the read-only Provider multiplier through the edit dialog',async({page})=>{
+test('edits API Provider multipliers from the list and the common connection fields',async({page})=>{
  const status=await(await page.request.get('/api/auth/status')).json();
  expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
- const agents=['codex','claude'].map((id,index)=>{
-  const agent={id,label:index?'Claude':'Codex',presentation:{icon:id,color:'#60a5fa'},capabilities:{}};
+ const agents=['codex','claude','opencode','deepseek','pi'].map((id,index)=>{
+  const agent={id,label:['Codex','Claude','openCode','dsh','Pi'][index],presentation:{icon:id,color:'#60a5fa'},capabilities:{}};
   const provider={id:'gateway',name:`${agent.label} Gateway`,kind:'compatible',managed:true,enabled:true,status:'ready',statusText:'Fixture ready',models:['model-a','model-b'],defaultModel:'model-a',fields:[
    {key:'baseUrl',label:'Responses API 地址',type:'text',value:'https://gateway.example/v1'},
    {key:'envKey',label:'API Key',type:'password',value:'',configured:true},
@@ -110,7 +111,7 @@ test('saves the read-only Provider multiplier through the edit dialog',async({pa
    {key:'defaultModel',label:'默认模型',type:'text',value:'model-a'},
    {key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:index?'1':'0.25',description:'按官方参考价估算'},
   ],authentication:{status:'authenticated',method:'加密 API Key'},configFiles:[],codexHome:'/fixture/codex',launchCommand:'codex app-server',launchArgs:[],pid:null};
-  return {agent,state:{agent,providers:[provider],defaults:[],providerManagement:{create:true}}};
+  return {agent,state:{agent,providers:[provider],defaults:[],providerManagement:{create:true,editor:index>=2?'api':undefined}}};
  });
  const updates:unknown[]=[];
  const engineRequests:string[]=[];
@@ -145,12 +146,18 @@ test('saves the read-only Provider multiplier through the edit dialog',async({pa
   const name=`${agent.label} Gateway`;
   const row=region.getByRole('row').filter({hasText:name});
   await expect(row.getByRole('cell',{name:agent.id==='codex'?'0.25×':'1×',exact:true})).toBeVisible();
-  await expect(row.getByRole('button',{name:/倍率/})).toHaveCount(0);
+  await row.getByRole('button',{name:/设置倍率/}).click();
+  const quick=page.getByRole('dialog',{name:'修改倍率 · '+name+' · '+agent.label});
+  await quick.getByLabel('Provider 计费倍率').fill('0.09');
+  await quick.getByRole('button',{name:'保存倍率'}).click();
+  await expect(quick).toHaveCount(0);
+  await expect(row.getByText('0.09×')).toBeVisible();
   await row.getByRole('button',{name:`编辑 ${name} · ${agent.label}`}).click();
   const dialog=page.getByRole('dialog',{name:`编辑 Provider · ${name}`});
-  if(agent.id==='claude')await dialog.getByText('Claude Code 设置',{exact:true}).click();
+  await expect(dialog.getByLabel('Provider 计费倍率')).toHaveValue('0.09');
+  await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue('model-a');
   await dialog.getByRole('textbox',{name:'Provider 计费倍率'}).fill('1.2');
-  await dialog.getByRole('button',{name:agent.id==='codex'?'保存倍率':'保存 Provider',exact:true}).click();
+  await dialog.getByRole('button',{name:'保存倍率',exact:true}).click();
   if(agent.id==='codex'){
    await expect(dialog.getByText('Provider 已保存',{exact:true})).toBeVisible();
    await dialog.getByRole('button',{name:`关闭编辑 Provider · ${name}`,exact:true}).click();
@@ -159,7 +166,7 @@ test('saves the read-only Provider multiplier through the edit dialog',async({pa
   await expect(row.getByRole('cell',{name:'1.2×',exact:true})).toBeVisible();
   expect(updates.at(-1)).toEqual({agent:agent.id,fields:{providerRateMultiplier:'1.2'}});
  }
- expect(updates.length).toBe(2);
+ expect(updates.length).toBe(10);
  expect(engineRequests).toEqual([]);
 });
 

@@ -1,4 +1,5 @@
 import { providerStream, type ProviderEvents } from './stream.js';
+import type { StoredProvider } from '../management-store.js';
 import type { TurnUsage } from './usage.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -14,7 +15,7 @@ export interface ModelSource {
     binding?: string | null,
   ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
   removed(binding: string): boolean;
-  route(binding: string): { baseUrl: string; chat: boolean; key: string };
+  route(binding: string): { baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
 }
 export function provider(source: ModelSource, context: AgentContext) {
   const { created_by_user_id, agent_environment_id } = context.session;
@@ -155,6 +156,7 @@ export async function openGateway(
         events.startup(text);
       }
       events?.progress('等待模型响应');
+      const requestedAt = new Date().toISOString();
       const result = await fetch(url, {
         method: 'POST',
         headers: {
@@ -188,10 +190,10 @@ export async function openGateway(
         await pipeline(
           upstream,
           providerStream(events, toolNames),
-          accounting.request(route.baseUrl, model, stream),
+          accounting.request(route.baseUrl, model, stream, route.billing, requestedAt),
           res,
         );
-      else if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, false), res);
+      else if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, false, route.billing, requestedAt), res);
       else await pipeline(upstream, res);
     } catch (error) {
       if (!controller.signal.aborted)

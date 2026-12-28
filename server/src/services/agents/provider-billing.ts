@@ -54,7 +54,7 @@ function usesAutomaticRate(provider:StoredProvider) {
 export async function refreshStoredProviderBilling(agentId:string,keyFor:(provider:StoredProvider)=>string,options:{fetch?:typeof fetch;now?:number;providerId?:string}={}):Promise<void>{
  const providers=readAgentManagement(agentId).providers.filter(provider=>provider.enabled&&usesAutomaticRate(provider)&&(!options.providerId||provider.id===options.providerId));
  for(const provider of providers){
-  const baseUrl=provider.fields.baseUrl;if(typeof baseUrl!=='string')continue;
+  const baseUrl=provider.fields.baseUrl;if(typeof baseUrl!=='string'||!sub2ApiOrigin(baseUrl))continue;
   const result=await readProviderBilling(baseUrl,keyFor(provider),{fetch:options.fetch,now:options.now});
   if(result.status!=='available')continue;
   updateAgentManagement(agentId,current=>({...current,providers:current.providers.map(latest=>{

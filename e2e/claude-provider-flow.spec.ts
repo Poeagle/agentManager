@@ -121,13 +121,13 @@ test('creates, discovers, edits and selects the same Claude Provider in a new se
  await row.getByRole('button',{name:/编辑 Xindu Real/}).click();
  const edit=page.getByRole('dialog',{name:'编辑 Provider · Xindu Real'});
  await expect(edit.getByLabel('Claude API 地址')).toHaveValue('https://xindu.example');
- await edit.getByText('Claude Code 设置',{exact:true}).click();
+
  const rate=edit.getByRole('textbox',{name:'Provider 计费倍率'});
  await rate.fill('1.2');
  const profileSaveResponse=page.waitForResponse(response=>
   new URL(response.url()).pathname==='/api/agent-management/claude/providers/xindu-real'
   &&response.request().method()==='PUT'&&response.ok());
- await edit.getByRole('button',{name:'保存 Provider'}).click();
+ await edit.getByRole('button',{name:'保存倍率'}).click();
  await profileSaveResponse;
  await expect(edit).toHaveCount(0);
  await expect(row).toContainText('1.2×');

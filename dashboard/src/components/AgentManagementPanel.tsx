@@ -8,7 +8,7 @@ import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable,ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricing';
 import {ImageInputToggle,StatusToggle} from './StatusToggle';
-import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
+import {DefaultModelSelect,ProviderRateInput,ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
 import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
 import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
@@ -586,6 +586,51 @@ function refreshProviderCatalog(client: ReturnType<typeof useQueryClient>) {
   void client.invalidateQueries({queryKey:['projects']});
 }
 
+function refreshRateQueries(client:ReturnType<typeof useQueryClient>) {
+  for(const key of ['agent-model-configs','agent-model-catalog','conversation-controls','conversation-usage-intervals','conversation-metadata-details'])
+    void client.invalidateQueries({queryKey:[key]});
+}
+
+function ProviderRateButton({agent,provider,field}:{
+  agent:AgentManagementState['agent'];provider:AgentProviderState;field:AgentManagementField;
+}) {
+  const client=useQueryClient();
+  const [draft,setDraft]=useState<string|null>(null);
+  const original=valueText(field.value);
+  const save=useMutation({
+    mutationFn:(value:string)=>api.agentManagement.updateProvider(agent.id,provider.id,{fields:{providerRateMultiplier:value}}),
+    onSuccess:({state})=>{
+      client.setQueryData(['agent-management',agent.id],{state});
+      const updated=state.providers.find(item=>item.id===provider.id);
+      if(updated)client.setQueryData(['agent-provider',agent.id,provider.id],updated);
+      refreshProviderCatalog(client);
+      refreshRateQueries(client);
+      setDraft(null);
+    },
+  });
+  const close=()=>{if(!save.isPending)setDraft(null);};
+  return <>
+    <button type="button" className="provider-rate-button" title={field.description} aria-haspopup="dialog"
+      aria-label={`设置倍率 ${provider.name} · ${agent.label}`} onClick={()=>{save.reset();setDraft(original);}}>
+      {original?`${Number(original)}×`:'设置'}<Pencil size={11}/>
+    </button>
+    {draft!==null&&<Dialog appearance="manager" width={390} title={`修改倍率 · ${provider.name} · ${agent.label}`} busy={save.isPending} onClose={close}>
+      <form className="provider-rate-dialog" onSubmit={event=>{
+        event.preventDefault();
+        if(!save.isPending&&draft.trim()!==original)save.mutate(draft.trim());
+      }}>
+        <ProviderRateInput field={field} value={draft} disabled={save.isPending} onChange={value=>{save.reset();setDraft(value);}}/>
+        <p>{field.description}</p>
+        {save.isError&&<p role="alert">{save.error.message}</p>}
+        <footer className="agent-management-actions">
+          <button type="button" className="agent-management-button" disabled={save.isPending} onClick={close}>取消</button>
+          <button type="submit" className="agent-management-button agent-management-button-primary" disabled={save.isPending||draft.trim()===original}>{save.isPending?'保存中…':'保存倍率'}</button>
+        </footer>
+      </form>
+    </Dialog>}
+  </>;
+}
+
 function ProviderEditor({
   agentId,
   provider: initialProvider,
@@ -651,9 +696,9 @@ function ProviderEditor({
     );
   const [fields, setFields] = useState<Record<string, string>>(() => providerFields(provider));
   const [saveApiKey, setSaveApiKey] = useState(false);
-  const rateField = apiMode ? provider.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly) : undefined;
+  const rateField = apiMode ? provider.fields.find(field=>field.key==='providerRateMultiplier') : undefined;
   const rate = fields.providerRateMultiplier?.trim() ?? '';
-  const rateChanged = !!rateField && rate!==valueText(rateField.value);
+  const rateChanged = !!rateField && !rateField.readOnly && rate!==valueText(rateField.value);
   const initialFields = providerFields(provider);
   const [selectedModels, setSelectedModels] = useState<string[]>(
     provider.models,
@@ -781,11 +826,7 @@ function ProviderEditor({
       if (state) queryClient.setQueryData(["agent-management", agentId], {state});
       else void queryClient.invalidateQueries({queryKey:["agent-management", agentId]});
       await queryClient.invalidateQueries({queryKey:['agent-model-configs',agentId]});
-      if (rateChanged) {
-        for (const key of ['agent-model-catalog','conversation-usage-intervals','conversation-metadata-details']) {
-          void queryClient.invalidateQueries({queryKey:[key]});
-        }
-      }
+      if (rateChanged) refreshRateQueries(queryClient);
       refreshProviderCatalog(queryClient);
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
@@ -1064,8 +1105,10 @@ function ProviderEditor({
           error={error} success={saved||detect.isSuccess}
           successMessage={saved?'Provider 已保存':'Provider 模型探测完成'}/>}
 
-          {managedModels&&!grokMode&&!geminiMode&&<ProviderConnectionFields name={displayName} endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
-            endpointLabel="OpenAI 兼容 API 地址" configured={provider.fields.some(field=>field.key==='envKey'&&field.configured)} disabled={readOnly||busy}
+          {managedModels&&!grokMode&&!geminiMode&&<ProviderConnectionFields name={displayName}
+            rate={rateField&&{field:rateField,value:fields.providerRateMultiplier||'',onChange:value=>setFields(current=>({...current,providerRateMultiplier:value}))}}
+            endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
+            endpointLabel="OpenAI 兼容 API 地址" configured={fields.baseUrl===initialFields.baseUrl&&provider.fields.some(field=>field.key==='envKey'&&field.configured)} disabled={readOnly||busy}
             onChange={(field,value)=>{
               if(field==='name'){setDisplayName(value);return;}
               if(field==='apiKey')setSaveApiKey(!!value);
@@ -1075,7 +1118,10 @@ function ProviderEditor({
             }}/>}
           {managedModels&&<section className="provider-models" aria-label="Provider 模型配置">
             <ProviderModelActions selected={selectedModels.length} total={modelRows.length} detecting={detect.isPending} disabled={readOnly||busy||!fields.baseUrl}
-              onDetect={readOnly?undefined:()=>detect.mutate()}/>
+              onDetect={readOnly?undefined:()=>detect.mutate()}>
+              <DefaultModelSelect models={selectedModels} value={fields.defaultModel||provider.defaultModel||''} disabled={readOnly||busy}
+                onChange={defaultModel=>setFields(current=>({...current,defaultModel}))}/>
+            </ProviderModelActions>
             {displayedProtocol&&<p role="status">已识别为 {recognizedProtocol(displayedProtocol)}。</p>}
             <ModelCatalogTable rows={modelRows} selected={selectedModels} locked={readOnly||busy}
               loading={modelConfigs.isPending} error={modelConfigs.error?.message} onRetry={()=>void modelConfigs.refetch()}
@@ -1106,16 +1152,7 @@ function ProviderEditor({
               </button>
             </div>
           </div>}
-          {(rateField||nativeApi)&&<div className="agent-management-form agent-management-engine-form">
-            {rateField&&<FieldEditor field={rateField} value={fields.providerRateMultiplier||''} disabled={readOnly||busy}
-              onChange={value=>setFields(current=>({...current,providerRateMultiplier:String(value)}))}/>}
-            {nativeApi&&<label className="agent-management-field"><span>默认模型</span>
-              <select aria-label="默认模型" disabled={readOnly||busy||!selectedModels.length}
-                value={selectedModels.includes(fields.defaultModel)?fields.defaultModel:selectedModels[0]??''}
-                onChange={event=>setFields(current=>({...current,defaultModel:event.target.value}))}>
-                {selectedModels.map(model=><option key={model}>{model}</option>)}
-              </select>
-            </label>}
+          {nativeApi&&<div className="agent-management-form agent-management-engine-form">
             {nativeApi&&!readOnly&&<form className="agent-management-field" onSubmit={event=>{
               event.preventDefault();
               const model=manualModel.trim();
@@ -1160,7 +1197,9 @@ function ProviderEditor({
             <AgentDefaultsEditor agentId={agentId} defaults={defaults} readOnly={readOnly} onDirtyChange={setDefaultsDirty}/>
           </ProviderAdvancedSettings>}
       </section>
-      {!readOnly&&managedModels&&<div className="agent-management-actions"><button type="button" className="agent-management-button agent-management-button-primary" disabled={busy||!rateOnly&&(usage.busy||!usage.verified||invalidContext||!selectedModels.length||modelConfigs.isPending||modelConfigs.isError)} onClick={()=>update.mutate()}><Save size={13}/>{rateOnly?'保存倍率':provider.enabled?'保存并重启':'保存'}</button></div>}
+      {!readOnly&&managedModels&&<div className="agent-management-actions provider-save-bar">
+        {!rateOnly&&engineChangeBlock&&<span>{engineChangeBlock}{rateField&&!rateField.readOnly?'，仍可单独修改倍率':''}</span>}
+        <button type="button" className="agent-management-button agent-management-button-primary" disabled={busy||!rateOnly&&(usage.busy||!usage.verified||invalidContext||!selectedModels.length||modelConfigs.isPending||modelConfigs.isError)} onClick={()=>update.mutate()}><Save size={13}/>{rateOnly?'保存倍率':provider.enabled?'保存并重启':'保存'}</button></div>}
       {operationOpen&&<Dialog appearance="manager" title={operationTitle} busy={busy} onClose={()=>{setOperationTitle('');setError('');}}>
         <OperationStatus busy={engineOperation.busy} message={engineOperation.message} progress={engineOperation.progress}
           success={engineOperation.success} successMessage={engineOperation.message} error={engineOperation.error}/>
@@ -1187,6 +1226,18 @@ function recognizedProtocol(protocol: 'responses' | 'chat_completions' | 'gemini
   return 'OpenAI Responses';
 }
 
+function storedApiModels(current?:AgentProviderState): Array<DetectedAgentModel & {supportsImages?:boolean}> {
+    const field=(key:string)=>current?.fields.find(f=>f.key===key);
+    const available=field('availableModels')?.value;
+    const metadata=(key:string)=>{
+      try{return JSON.parse(valueText(field(key)?.value)||'{}')??{};}catch{return {};}
+    };
+    const caps=metadata('modelCapabilities'), images=metadata('modelImageOverrides');
+    return (Array.isArray(available)?available:current?.models??[]).map(model=>({
+      model,name:model,efforts:[],...caps[model],supportsImages:images[model],
+    }));
+}
+
 function ApiProviderForm({
   agentId,
   direct,
@@ -1208,26 +1259,29 @@ function ApiProviderForm({
   const field = (key:string)=>current?.fields.find(f=>f.key===key);
   const originalUrl=valueText(field('baseUrl')?.value);
   const legacy=current?.kind==='shared_api';
+  const rateField=field('providerRateMultiplier');
+  const originalRate=valueText(rateField?.value);
+  const [rate,setRate]=useState(originalRate);
+  const [modelDirty,setModelDirty]=useState(false);
+  const [confirmDelete,setConfirmDelete]=useState(false);
   const [id, setId] = useState(current?.id??'');
   const [name, setName] = useState(current?.name??'');
   const [enabled,setEnabled]=useState(current?.enabled??true);
   const [baseUrl, setBaseUrl] = useState(originalUrl);
   const [apiKey, setApiKey] = useState('');
   const configured=!!field('envKey')?.configured && originalUrl===baseUrl;
-  const [models, setModels] = useState<Array<DetectedAgentModel & {supportsImages?:boolean}>>(()=>{
-    const available=field('availableModels')?.value;
-    const metadata=(key:string)=>{
-      try{return JSON.parse(valueText(field(key)?.value)||'{}')??{};}catch{return {};}
-    };
-    const caps=metadata('modelCapabilities'), images=metadata('modelImageOverrides');
-    return (Array.isArray(available)?available:current?.models??[]).map(model=>({
-      model,name:model,efforts:[],...caps[model],supportsImages:images[model],
-    }));
-  });
+  const [models,setModels]=useState(()=>storedApiModels(current));
   const [protocol, setProtocol] = useState<'responses'|'chat_completions'|'gemini'|null>(
     current ? field('protocol')?.value==='chat_completions'?'chat_completions':'responses' : null);
   const [selectedModels, setSelectedModels] = useState<string[]>(current?.models??[]);
   const [defaultModel, setDefaultModel] = useState(current?.defaultModel??'');
+  const rateChanged=!rateField?.readOnly&&rate.trim()!==originalRate;
+  const connectionChanged=baseUrl!==originalUrl||!!apiKey;
+  const configDirty=!current||connectionChanged||modelDirty||name!==current.name||enabled!==current.enabled||
+    defaultModel!==current.defaultModel||JSON.stringify(selectedModels)!==JSON.stringify(current.models);
+  const rateOnly=rateChanged&&!configDirty;
+  const dirty=rateChanged||(current?configDirty:!!(id||name||baseUrl||apiKey));
+  useEffect(()=>{onEditingChange(dirty);},[dirty,onEditingChange]);
   const probeVersion=useRef(0);
   const probeRequestVersion=useRef(0);
   const clearProbe=()=>{probeVersion.current++;setModels([]);setProtocol(null);setSelectedModels([]);setDefaultModel('');};
@@ -1243,13 +1297,20 @@ function ApiProviderForm({
         setModels([]);setProtocol(result.protocol);setSelectedModels([]);setDefaultModel('');
         return;
       }
-      setModels(result.models);
+      setModelDirty(true);
+      const previous=new Map(baseUrl===originalUrl?models.map(model=>[model.model,model]):[]);
+      setModels(result.models.map(item=>{
+        const prior=previous.get(item.model);
+        return {...item,supportsImages:prior?.supportsImages};
+      }));
       setProtocol(result.protocol);
       const ids=result.models.map(item=>item.model);
-      const retained=selectedModels.filter(model=>ids.includes(model));
+      const preferred=selectedModels.length?selectedModels:current?.models??[];
+      const retained=preferred.filter(model=>ids.includes(model));
       const selected=retained.length?retained:ids;
       setSelectedModels(selected);
-      setDefaultModel(selected.includes(defaultModel)?defaultModel:selected[0]??'');
+      const preferredDefault=defaultModel||current?.defaultModel||'';
+      setDefaultModel(selected.includes(preferredDefault)?preferredDefault:selected[0]??'');
       onEditingChange(true);
     },
   });
@@ -1257,12 +1318,14 @@ function ApiProviderForm({
     mutationFn: (action:'save'|'delete'|'convert') => {
       if(action==='delete')return api.agentManagement.deleteProvider(agentId,id);
       if(action==='convert')return api.agentManagement.updateProvider(agentId,id,{kind:'api'});
+      if(rateOnly)return api.agentManagement.updateProvider(agentId,id,{fields:{providerRateMultiplier:rate.trim()}});
       const input={
         name: name.trim() || id,
         kind: direct?'api':'responses',
         enabled,
         ...(apiKey && {apiKey}),
         fields: {
+          ...(rateChanged?{providerRateMultiplier:rate.trim()}:{}),
           baseUrl,models:selectedModels,defaultModel,protocol:protocol||'responses',
           ...modelCapabilitiesPayload(models),
           ...modelImageOverridesPayload(models),
@@ -1281,42 +1344,52 @@ function ApiProviderForm({
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
+      if(rateChanged)refreshRateQueries(queryClient);
       onClose();
     },
   });
   const busy = create.isPending || detect.isPending;
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
-  const canCreate = !readOnly && !busy && !!(id && baseUrl && (apiKey || configured) && selectedModels.length);
+  const canCreate = !readOnly && !busy && (rateOnly || configDirty && !!(id && baseUrl.trim() && (apiKey.trim() || configured) && selectedModels.length));
   if(legacy)return <div>
     <p>转换后可单独编辑地址、密钥和模型。原 Provider 保持不变。</p>
     <button className="agent-management-button" disabled={busy||readOnly} onClick={()=>create.mutate('convert')}>转为独立 API Key 配置</button>
     {create.isError && <OperationStatus busy={false} message="转换失败" error={create.error}/>}
   </div>;
   return (
-    <form className="agent-management-add-provider" onChange={()=>onEditingChange(true)} onSubmit={event => {
+    <form className="agent-management-add-provider" onSubmit={event => {
       event.preventDefault();
       if (canCreate) create.mutate('save');
     }}>
-      <ProviderConnectionFields id={id} idReadOnly={!!current} configured={configured} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
+      <div className="agent-management-section-title"><h4>连接配置</h4>
+        {protocol&&!(direct&&protocol==='gemini')&&<span className="provider-protocol" role="status">已识别为 {direct&&protocol==='chat_completions'?'Chat Completions':recognizedProtocol(protocol)}。</span>}
+        {current&&<label><StatusToggle aria-label="启用 Provider" checked={enabled} disabled={readOnly||busy} onChange={event=>setEnabled(event.target.checked)}/></label>}
+      </div>
+      <ProviderConnectionFields id={current?undefined:id}
+        rate={{field:rateField,value:rate,onChange:setRate}} configured={configured} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
         onChange={(field,value)=>{
           if(field==='id')setId(value);
           if(field==='name')setName(value);
           if(field==='endpoint'){setBaseUrl(value);clearProbe();}
-          if(field==='apiKey'){setApiKey(value);clearProbe();}
+          if(field==='apiKey'){
+            setApiKey(value);
+            if(!current||baseUrl!==originalUrl)clearProbe();
+            else probeVersion.current++;
+          }
         }}/>
       <section className="provider-models" aria-label="Provider 模型配置">
         <ProviderModelActions selected={selectedModels.length} total={models.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||(!apiKey&&!configured)}
-          onDetect={()=>{probeRequestVersion.current=probeVersion.current;detect.mutate();}}/>
+          onDetect={()=>{probeRequestVersion.current=probeVersion.current;detect.mutate();}}>
+          <DefaultModelSelect models={selectedModels} value={defaultModel} disabled={readOnly||busy} onChange={setDefaultModel}/>
+        </ProviderModelActions>
         <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
           selected={selectedModels} locked={readOnly||busy} loading={detect.isPending}
           onSelectedChange={selected=>{onEditingChange(true);setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
-          renderContext={row=><input type="number" min={1} aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy} value={row.metadata?.context_window??''} placeholder="未提供" onChange={event=>setModels(current=>current.map(model=>model.model===row.model?{...model,context_window:event.target.value?Number(event.target.value):null}:model))}/>}
+          renderContext={row=><span className="provider-model-number"><input type="number" min={1} aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy} value={row.metadata?.context_window??''} placeholder="未提供" onChange={event=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,context_window:event.target.value?Number(event.target.value):null}:model));}}/></span>}
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
-            onChange={supportsImages=>setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model))}/>}
+            onChange={supportsImages=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model));}}/>}
         />
-        {direct && protocol==='gemini'
-          ? <p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>
-          : protocol&&<p role="status">已识别为 {direct && protocol==='chat_completions'?'Chat Completions':recognizedProtocol(protocol)}。</p>}
+        {direct && protocol==='gemini'&&<p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>}
         {detect.isError&&probeRequestVersion.current===probeVersion.current&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={detect.error}/>}
       </section>
       <OperationStatus
@@ -1326,13 +1399,13 @@ function ApiProviderForm({
         error={create.isError ? create.error : undefined}
         success={create.isSuccess}
       />
-      <div className="agent-management-actions">
-        {current && <label><input type="checkbox" checked={enabled} disabled={readOnly||busy} onChange={event=>setEnabled(event.target.checked)}/>启用 Provider</label>}
-        {direct && selectedModels.length>1 && <label>默认模型 <select value={defaultModel} disabled={readOnly||busy} onChange={event=>setDefaultModel(event.target.value)}>
-          {selectedModels.map(model=><option key={model}>{model}</option>)}
-        </select></label>}
-        {current && !readOnly && <button className="agent-management-button" type="button" disabled={busy}
-          onClick={()=>{if(window.confirm('确定删除 '+current.name+'？'))create.mutate('delete');}}>删除 Provider</button>}
+      {!readOnly&&<div className="agent-management-actions provider-save-bar">
+        {current&&<div className="flex items-center gap-2">
+          {confirmDelete&&<button type="button" className="agent-management-button" disabled={busy} onClick={()=>setConfirmDelete(false)}>取消</button>}
+          <button className="agent-management-button agent-management-button-danger" type="button" disabled={busy}
+            onClick={()=>confirmDelete?create.mutate('delete'):setConfirmDelete(true)}><Trash2 size={13}/>{confirmDelete?'确认删除':'删除'}</button>
+        </div>}
+        {configDirty&&!canCreate&&!busy&&<span>{!id?'请填写 Provider ID':!baseUrl?'请填写 API 地址':!apiKey&&!configured?'请填写 API Key':models.length?'请至少启用一个模型':'请先探测模型'}</span>}
         <button
           type="submit"
           className="agent-management-button agent-management-button-primary"
@@ -1341,9 +1414,9 @@ function ApiProviderForm({
           {create.isPending ? (
             <Loader2 size={13} className="animate-spin" />
           ) : !current && <Plus size={13} />}
-          {current?'保存':'添加 Provider'}
+          {rateOnly?'保存倍率':current?'保存 Provider':'添加 Provider'}
         </button>
-      </div>
+      </div>}
     </form>
   );
 }
@@ -1376,12 +1449,15 @@ const providerColumns: TableColumn<ProviderRow>[] = [
   {key:'agent',title:'Agent',value:row=>row.state?.agent.label ?? harnessAgent.label},
   {key:'auth',title:'接入方式',value:row=>row.auth},
   {key:'connection',title:'连接',value:row=>row.connection},
+  {key:'defaultModel',title:'默认模型',value:row=>row.provider?.defaultModel},
   {key:'rate',title:'倍率',kind:'number',interactive:false,value:providerRate},
   {key:'status',title:'状态',value:row=>rowStatus(row)},
   {key:'balance',title:'余额',value:()=>null,interactive:false},
 ];
 
-function PhoneProviderTools({table, refreshing, refresh, add}: {
+function PhoneProviderTools({table, refreshing, refresh, add, search, clearSearch}: {
+  search: React.ReactNode;
+  clearSearch:()=>void;
   table: TableModel<ProviderRow>;
   refreshing: boolean;
   refresh: () => void;
@@ -1398,9 +1474,8 @@ function PhoneProviderTools({table, refreshing, refresh, add}: {
       </button>
       {add && <button type="button" aria-label="新增 Provider" onClick={add}><Plus size={19}/>新增</button>}
     </div>
+    {search}
     {open && <section aria-label="筛选和排序">
-      <input type="search" aria-label="搜索 Provider" placeholder="搜索 Provider" value={table.filters.name?.text ?? ''}
-        onChange={event=>table.setFilter('name',{text:event.target.value})}/>
       <select aria-label="筛选状态" value={table.filters.status?.values?.[0] ?? ''}
         onChange={event=>table.setFilter('status',{values:event.target.value ? [event.target.value] : []})}>
         <option value="">全部状态</option>
@@ -1409,7 +1484,7 @@ function PhoneProviderTools({table, refreshing, refresh, add}: {
       {['name','status'].map(key=><button type="button" key={key} onClick={()=>table.toggleSort(key)}>
         {key==='name'?'名称':'状态'} {table.sort?.key===key ? table.sort.direction==='asc'?'↑':'↓' : '↕'}
       </button>)}
-      <button type="button" onClick={table.reset}>重置</button>
+      <button type="button" onClick={()=>{table.reset();clearSearch();}}>重置</button>
     </section>}
   </div>;
 }
@@ -1465,6 +1540,8 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
   const enabled = provider?.enabled ?? row.environment?.enabled;
   const status = rowStatus(row, provider);
   const rate = providerRate(row);
+  const rateField = !readOnly && row.authMode==='api' && provider?.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly);
+  const rateButton = rateField&&provider&&row.state&&<ProviderRateButton agent={row.state.agent} provider={provider} field={rateField}/>;
   const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
   const quotaId=agentId==='codex'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
   const weekly = quotaId ? <CodexQuotaSummary id={quotaId}/>
@@ -1480,18 +1557,22 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
   </span>;
   const models = expanded && (modelExpansion ?? (codexEnvironmentCatalog
     ? <CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
-    : row.state?.providerManagement.editor==='api' && provider ? <div className="provider-model-expansion">{provider.models.join('、')}</div>
+    : row.state?.providerManagement?.editor==='api' && provider ? <div className="provider-model-expansion">
+      <ModelCatalogTable rows={storedApiModels(provider).filter(item=>provider.models.includes(item.model))
+        .map(item=>({model:item.model,name:item.name,context:item.context_window,images:item.supportsImages,metadata:item}))}/>
+    </div>
     : provider ? <ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/> : null));
   const modelLabel = `Provider ${name} 的模型`;
   if (phone) return <li>
     <div className="phone-provider-row">
       <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" onClick={onOpen}>
         <strong>{name}</strong>
-        <span>{agent.label} · {row.auth}{rate != null && ` · ${rate}×`}</span>
+        <span>{agent.label} · {row.auth}{!rateButton && rate != null && ` · ${rate}×`}</span>
         {balance && <span className="phone-provider-balance">{balance}</span>}
         {state}
         <ChevronRight size={18} aria-hidden/>
       </button>
+      {rateButton}
       {(row.state || row.harnessProvider) && <button type="button" className="phone-provider-models"
         aria-label={modelLabel} aria-expanded={expanded} onClick={onToggle}>模型<ChevronRight size={14}/></button>}
     </div>
@@ -1503,7 +1584,8 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
     <td title={agent.label}><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
     <td>{row.auth}</td>
     <td title={row.connection}>{row.connection || '—'}</td>
-    <td className="agent-provider-rate">{rate==null?'—':`${rate}×`}</td>
+    <td title={provider?.defaultModel||undefined}>{provider?.defaultModel||'—'}</td>
+    <td className="agent-provider-rate" aria-label={rate!=null?`${rate}×`:undefined}>{rateButton||(rate==null?'—':`${rate}×`)}</td>
     <td>{state}</td>
     <td className="agent-provider-balance">{balance ?? '—'}</td>
     <td className="agent-provider-actions"><TableActions>
@@ -1600,7 +1682,12 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
     rows.push({ key: `harness:${provider.id}`, state: null, name: provider.name, connection: provider.baseUrl,
       auth: provider.baseUrl ? 'API' : 'Harness', harnessProvider: provider });
   }
-  const table = useTableModel(rows, providerColumns);
+  const [search,setSearch]=useState('');
+  const term=search.trim().toLowerCase();
+  const matches=term?rows.filter(row=>[row.name,row.connection,row.state?.agent.label,row.provider?.id,...row.provider?.models??[]]
+    .some(value=>value?.toLowerCase().includes(term))):rows;
+  const table = useTableModel(matches, providerColumns);
+  const searchBox=<input type="search" className="provider-search" aria-label="搜索 Provider" placeholder="名称、引擎、地址或模型" value={search} onChange={event=>setSearch(event.target.value)}/>;
   const creatable = allStates.filter(state=>state.providerManagement?.create);
   const direct = creatable.find(state=>state.agent.id===activeAgent)?.providerManagement.editor==='api';
   const confirmDiscard = () => !dirty && !fileDirty || window.confirm('有未保存的修改，确定丢弃吗？');
@@ -1655,6 +1742,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
       <button type="button" role="tab" aria-selected={showModels} onClick={()=>setSettingsPage('models')}>模型资料</button>
     </div>}
     {!showModels && !phone && <div className="agent-provider-toolbar">
+      {searchBox}
       <span aria-live="polite">{table.rows.length} 个 Provider</span>
       <button type="button" className="agent-management-button" onClick={refresh} disabled={catalog.isFetching || accounts.isFetching}>
         <RefreshCw size={13} className={catalog.isFetching || accounts.isFetching ? 'animate-spin' : undefined}/>重新检测
@@ -1665,7 +1753,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
     </div>}
   </>;
   return <div className="agent-management-page">
-    {phone ? <PhoneProviderTools table={table} refreshing={catalog.isFetching || accounts.isFetching} refresh={refresh} add={add}/>
+    {phone ? <PhoneProviderTools search={searchBox} clearSearch={()=>setSearch('')} table={table} refreshing={catalog.isFetching || accounts.isFetching} refresh={refresh} add={add}/>
       : <AgentModelInformation navigation={navigation} active={showModels}/>}
     {harness.frame}
     {!showModels&&<>
@@ -1688,7 +1776,7 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
       : catalog.isError ? <div role="alert" className="agent-management-error-box">{catalog.error.message}<button onClick={refresh}>重试</button></div>
       : !table.rows.length ? <p role="status">{emptyMessage}</p>
       : <ul className="phone-provider-list" role="list" aria-label="Agent Provider">{entries}</ul>
-      : <DataTable label="Agent Provider" model={table} actions actionsWidth={168} expandable minWidth={900} className="agent-provider-table"
+      : <DataTable label="Agent Provider" model={table} actions actionsWidth={80} expandable minWidth={880} resetPageKey={term} className="agent-provider-table"
         loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
         empty={!table.rows.length} emptyMessage={emptyMessage}>{entries}</DataTable>}
     {dialog && <Dialog appearance="manager" className="agent-provider-dialog" title={title} size="image" width={1160}

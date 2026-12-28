@@ -308,3 +308,53 @@ function stateFor(id: string) {
     applySemantics: { settings: 'new_session', providers: 'immediate', detail: 'fixture' }, checkedAt: new Date().toISOString(),
   };
 }
+
+test('filters, updates and reloads a long API model list without losing the default or rate', async ({page},testInfo) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login', {
+    data:{username:'e2e-admin',password:'test-password'},
+  })).ok()).toBeTruthy();
+  const providers='/api/agent-management/pi/providers';
+  const id='pi-list-'+testInfo.workerIndex;
+  const models=Array.from({length:38},(_,i)=>'fixture-model-'+i);
+  const created=await page.request.post(providers,{data:{id,name:'Pi Test',kind:'api',apiKey:'fixture-only',
+    fields:{baseUrl:'https://gateway.invalid/v1',protocol:'responses',models,defaultModel:models[4],providerRateMultiplier:'0.25'}}});
+  expect(created.ok()).toBeTruthy();
+  try {
+    await page.goto('/');
+    await page.getByTitle('My account').click();
+    await page.getByRole('button',{name:'Agent 配置'}).click();
+    const search=page.getByRole('searchbox',{name:'搜索 Provider'});
+    await search.fill('fixture-model-37');
+    const row=page.getByRole('table',{name:'Agent Provider'}).getByRole('row').filter({hasText:'Pi Test'});
+    await expect(row).toContainText('0.25×');
+    await page.screenshot({path:testInfo.outputPath('provider-list.png')});
+    const edit=row.getByRole('button',{name:/编辑 Pi Test/});
+    await expect(edit).toBeInViewport({ratio:1});
+    await edit.click();
+    const dialog=page.getByRole('dialog',{name:'编辑 Provider · Pi Test'});
+    const save=dialog.getByRole('button',{name:'保存 Provider'});
+    await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue(models[4]);
+    await expect(save).toBeInViewport();
+    await page.screenshot({path:testInfo.outputPath('provider-desktop.png')});
+    await page.setViewportSize({width:390,height:750});
+    await expect(save).toBeInViewport();
+    expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await dialog.getByLabel('搜索模型').fill('model-37');
+    await dialog.getByRole('button',{name:'取消选中 (1)'}).click();
+    await dialog.getByLabel('默认模型',{exact:true}).selectOption(models[5]);
+    await page.screenshot({path:testInfo.outputPath('provider-phone.png')});
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await search.fill('Pi Test');
+    await expect(row).toContainText(models[5]);
+    await edit.click();
+    await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue(models[5]);
+    await expect(dialog.getByLabel('Provider 计费倍率')).toHaveValue('0.25');
+    await dialog.getByLabel('搜索模型').fill('model-37');
+    await expect(dialog.getByLabel('启用 fixture-model-37')).not.toBeChecked();
+    await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('');
+  } finally {
+    expect((await page.request.delete(providers+'/'+id)).ok()).toBeTruthy();
+  }
+});
