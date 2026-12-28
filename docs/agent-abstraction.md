@@ -216,6 +216,8 @@ Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由
 
 原生 Codex Provider 按环境认证方式展示，环境尚未确认时读取 Provider 的 `authentication.mode`。账号模式保留账号详情，模型目录只读。API 模式复用独立 API Provider 的连接配置和模型表，支持探测、选择默认模型、编辑上下文长度和图片输入。运行目录只写入启用模型，停用模型的设置按 Provider 和上游地址保留。
 
+仅对直连 `https://xindu.xyz/v1` 且启用模型均为 DeepSeek 系列的 Codex API Provider，启动时禁用上游拒绝的托管网页搜索和图像生成。保留函数工具和客户端工具搜索。已有进程重启后生效，其他模型组与本机协议桥接沿用原配置。
+
 平台管理的原生 Codex Engine 启动时通过本机 Socket 完成 Codex 初始化握手。平台在后台探测并恢复失效的 Engine，恢复失败时逐步延长重试间隔。显式停止会暂停当前后端进程的自动恢复，手动启动或重启会恢复监测。自动恢复沿用原有 Socket、配置和会话历史。Linux 系统服务使用本机用户级 systemd 时，从独立用户 scope 启动 Codex Engine ，让仍在运行的原生轮次在平台服务重启期间继续执行。服务缺少登录环境时，通过对应用户的运行目录连接用户级 systemd。
 
 平台启动时逐个恢复已启用的独立 Provider Engine，通过 Codex 初始化握手确认连接，并记录失败的 Provider ID 和原因。模型目录迁移期间，能握手的现有 Engine 继续运行。Provider 已启用但 Engine 离线时，可以使用「启动 Engine」保留原配置和会话绑定。进程仍在但连接无法确认时，启动操作返回错误。需要停止或重启 Engine 时，平台仍要求确认绑定 agent 均无任务执行。

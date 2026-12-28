@@ -665,6 +665,16 @@ async function nativeProviders(): Promise<AgentProviderState[]> {
   }];
 }
 
+// This Responses group rejects hosted tools even when the prompt never uses them.
+// Launch overrides also cover existing homes without rewriting their config.toml.
+function rejectsHostedTools(baseUrl: string, models: string[]): boolean {
+  if (!models.length || !models.every(model => /^deepseek-/i.test(model))) return false;
+  try {
+    const url = new URL(baseUrl);
+    return url.origin === 'https://xindu.xyz' && /^\/v1(?:\/responses)?\/?$/.test(url.pathname);
+  } catch { return false; }
+}
+
 function providerLaunch(provider: StoredProvider): { command: string; args: string[] } {
   const socket = managedCodexSocket(provider.id);
   const defaultModel = stringField(provider, 'defaultModel') || listField(provider, 'models')[0];
@@ -679,6 +689,8 @@ function providerLaunch(provider: StoredProvider): { command: string; args: stri
     '-c', `model_providers.${provider.id}.env_key=${JSON.stringify(envKey)}`,
     '-c', `model_providers.${provider.id}.requires_openai_auth=false`,
     '-c', `model_providers.${provider.id}.supports_websockets=false`,
+    ...(rejectsHostedTools(baseUrl, listField(provider, 'models'))
+      ? ['-c', 'web_search="disabled"', '-c', 'features.image_generation=false'] : []),
     ...(defaultModel ? ['-c', `model=${JSON.stringify(defaultModel)}`] : []),
   ];
   return {

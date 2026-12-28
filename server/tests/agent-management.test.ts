@@ -611,3 +611,24 @@ describe('native Codex Provider connection editing', () => {
   }
  });
 });
+
+describe('Codex hosted tools', () => {
+  it.each([
+    ['https://xindu.xyz/v1/', ['DeepSeek-V4.1-Flash', 'deepseek-v4-pro'], 'responses', true],
+    ['https://xindu.xyz/v1', ['gpt-6.2-sol'], 'responses', false],
+    ['https://xindu.xyz/v1', ['deepseek-v4-pro', 'gpt-6.2-sol'], 'responses', false],
+    ['https://xindu.xyz/v1', ['deepseek-v4-pro'], 'chat_completions', false],
+    ['https://xindu.xyz.example.org/v1', ['deepseek-v4-pro'], 'responses', false],
+  ] as const)('scopes launch overrides to compatible models at %s %s %s', async (baseUrl, models, protocol, disable) => {
+    const db = createTestDatabase();
+    try {
+      updateAgentManagement('codex', current => ({...current, providers: [{
+        id:'compat', name:'Compat', kind:'responses', enabled:false,
+        fields:{baseUrl, models:[...models], protocol, codexHome:join(db.dir,'compat')},
+      }]}));
+      const state = await codexManagement({id:'codex',label:'Codex'} as any).inspectProvider!('compat');
+      expect(state?.launchArgs?.includes('web_search="disabled"')).toBe(disable);
+      expect(state?.launchArgs?.includes('features.image_generation=false')).toBe(disable);
+    } finally { db.cleanup(); }
+  });
+});
