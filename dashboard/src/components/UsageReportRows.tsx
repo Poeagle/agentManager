@@ -10,7 +10,7 @@ import {TablePagination,tablePageCount,useTablePagination} from './table/TablePa
 import {groupUsage,usageUserTitle,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {sortGroups,usageFieldDescriptions} from './use-usage-table';
-import {formatApiCost,formatUsageTokens,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import {usdPerQuotaPoint,formatApiCost,formatUsageTokens,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 
 const quotaFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
 const countFormatter=new Intl.NumberFormat();
@@ -31,7 +31,7 @@ export function ReportDetails({title,children}:{title:string;children:ReactNode}
 
 function UsageCostCell({row}:{row:Metrics}){
  const amount=row.estimated_usd??null,quota=row.actual_quota??null;
- const ratio=row.usd_per_quota_point??(amount!==null&&quota!==null&&quota>0?amount/quota:null);
+ const ratio=usdPerQuotaPoint(row);
  return <td className="ci-usage-cost" data-field-description={usageFieldDescriptions.cost}
   title={row.usd_references?.map(r=>(r.reason==='spark'?'Spark':'缺少模型名')+' 参考 '+r.model+' · '+r.requests+' 笔').join('，')||(partialMoney(row)?'部分请求无法估价，额度按已知金额分摊。括号内为同期每百分点的参考金额。':usageFieldDescriptions.cost)}>
   {(amount!==null||quota!==null)&&<div>

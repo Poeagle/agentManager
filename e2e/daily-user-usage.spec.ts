@@ -691,8 +691,9 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await page.route('**/api/codex/environments', route => route.fulfill({
     json:{environments:[{id:'native',name:'Demo',kind:'native',auth_mode:'account',enabled:true}]},
   }));
+  const resetsAt = Math.floor(Date.now()/1000)+4*86400;
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
-    json:{quota:{remainingPercent:92,usedPercent:8,planType:'pro',checkedAt:'2026-12-26T10:31:07.123Z'}},
+    json:{quota:{remainingPercent:92,usedPercent:8,resetsAt,planType:'pro',checkedAt:'2026-12-26T10:31:07.123Z'}},
   }));
   await page.route('**/api/codex/environments/native/insights?from=*',route=>{
     const date=new URL(route.request().url()).searchParams.get('from');
@@ -709,9 +710,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       rows:[{date,requests:33,name:'今日工作台',estimated_usd:77.35,actual_quota:1.5,
         tokens:{input_tokens:12500,cached_input_tokens:200,output_tokens:500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
   });
+  const at=(days:number)=>new Date((resetsAt+(days-4)*86400)*1000).toISOString();
+  const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:8,remaining_percent:92};
+  await page.route('**/api/codex/environments/native/insights?view=cycle&limit=1',route=>
+    route.fulfill({json:{usage:{cycle,rows:[{estimated_usd:552.65,actual_quota:8}]}}}));
   await page.route('**/api/codex/environments/native/insights?view=cycle&dimension=project',route=>{
-    const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
-    const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:8,remaining_percent:92};
     const details={requests:1623,estimated_usd:552.65,actual_quota:8,
       usd_breakdown:{input:201.1,cache:120.1,output:231.45,reasoning:null},
       tokens:{input_tokens:881100000,cached_input_tokens:852000000,output_tokens:11500000,total_tokens:892600000},
@@ -729,7 +732,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     for (const width of [1600,1004,390,320]) {
       await page.setViewportSize({width,height:900});
       if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
-      await expect(account.getByText('(92%)')).toBeInViewport({ratio:1});
+      await expect(account.getByText('(92% | 69.08)')).toBeInViewport({ratio:1});
       await expect(account.getByText('58599.94 Credits')).toBeInViewport({ratio:1});
       await expect(account.locator('time')).toHaveText('12-26 18:31:07');
       await expect(account.locator('time')).toBeInViewport({ratio:1});
@@ -808,6 +811,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(users.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await page.keyboard.press('Escape');
       await expect(ranking).toHaveCount(0);
+      await expect(account).toContainText('(92% | 69.08)');
     }
   };
   await page.goto('/');
@@ -821,6 +825,6 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   balance = '0';
   await page.reload();
   await channel.getByRole('button',{name:'账号用量',exact:true}).click();
-  await expect(channel.locator('.conversation-active-account')).toContainText('(92%)');
+  await expect(channel.locator('.conversation-active-account')).toContainText('(92% | 69.08)');
   await expect(channel.locator('.conversation-active-account')).not.toContainText('Credits');
 });

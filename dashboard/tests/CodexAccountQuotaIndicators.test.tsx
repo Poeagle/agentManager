@@ -279,6 +279,55 @@ function codexHeader(id: string) {
   return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;
 }
 
+it('shows USD per point from the matching Codex cycle only and clears it on reset, switch or permission loss', async () => {
+  client.setQueryData(['auth-status'], {user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('account:a'),provider('b')]});
+  const resetsAt = Math.floor(Date.now()/1000)+86400;
+  const weekly = {...quota(96).quota, resetsAt, planType:'pro'};
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:weekly});
+  const cycle = {reset_at:new Date(resetsAt*1000).toISOString(),used_percent:4,remaining_percent:96};
+  // The first project accounts for half of the cycle's USD 90.24 and four points.
+  const report = {cycle,rows:[{estimated_usd:45.12,actual_quota:2}],total_rows:2,next_offset:1};
+  const path = '/codex/environments/account%3Aa/insights?view=cycle&limit=1';
+  vi.mocked(fetchJSON).mockImplementation(async url => url===path ? {usage:report} : {});
+  const view = render(codexHeader('account:a'));
+  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  expect(screen.getByTitle(/本轮每点额度.*22.56 USD/)).toHaveTextContent('22.56');
+  expect(vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes('insights'))).toHaveLength(1);
+  const refresh = () => act(async () => {await client.invalidateQueries({queryKey:['codex-insights']});});
+  for (const invalid of [
+    {...report,cycle:{...cycle,stale:true}}, {...report,cycle:{...cycle,used_percent:0}},
+    {...report,rows:[{estimated_usd:45.12,actual_quota:0}]},
+    {...report,cycle:{...cycle,reset_at:new Date((resetsAt-604800)*1000).toISOString()}},
+    {...report,rows:[{estimated_usd:null,actual_quota:null}]}, {...report,rows:[]},
+  ]) {
+    vi.mocked(fetchJSON).mockResolvedValueOnce({usage:invalid});
+    await refresh();
+    expect(await screen.findByText('(96%)')).toBeVisible();
+  }
+  await refresh();
+  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],
+    {quota:{...weekly,resetsAt:resetsAt+604800}});});
+  expect(await screen.findByText('(96%)')).toBeVisible();
+  await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],{quota:weekly});});
+  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  view.rerender(codexHeader('b'));
+  expect(screen.queryByText(/22.56/)).toBeNull();
+  view.rerender(codexHeader('account:a'));
+  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  await act(async () => {client.setQueryData(['rbac-me'],{permissions:{}});});
+  expect(await screen.findByText('(96%)')).toBeVisible();
+  await act(async () => {
+    client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+    client.setQueryData(['codex-environments'],{environments:[provider('account:a',{kind:'provider',auth_mode:'gemini'})]});
+  });
+  expect(await screen.findByText('(订阅)')).toBeVisible();
+  expect(screen.queryByTitle(/本轮每点额度/)).toBeNull();
+  vi.mocked(fetchJSON).mockReset();
+});
+
 it('shows only positive Credits for the bound subscription and clears them on switch or permission loss', async () => {
   client.setQueryData(['auth-status'], {user:{role:'admin'}});
   client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});

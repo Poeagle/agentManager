@@ -3,7 +3,7 @@ import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
-import { codexAccountStatusOptions } from './codex-account-status';
+import { codexAccountStatusOptions, useCyclePointAmount } from './codex-account-status';
 import { useClaudeSessionStatus } from './ClaudeProviderDialog';
 import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './CodexProviderPages';
 
@@ -14,24 +14,28 @@ type AccountStatus = {
   value?: string;
   color?: string;
   checkedAt?: string | null;
+  pointAmount?: string;
 };
 
 function SubscriptionCredits({id}: {id:string}) {
-  const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
-  const allowed = !permissions.isError && hasPermission(permissions.data, 'agent_api');
-  const {data, isError} = useQuery({...codexAccountStatusOptions(id), enabled:allowed});
-  if (!allowed || isError || data?.stale || data?.pending || data?.error || data?.usageCredits?.unlimited) return null;
+  const {data, isError} = useQuery(codexAccountStatusOptions(id));
+  if (isError || data?.stale || data?.pending || data?.error || data?.usageCredits?.unlimited) return null;
   const balance = Number(data?.usageCredits?.balance);
   if (!Number.isFinite(balance) || balance <= 0) return null;
   return <span className="whitespace-nowrap" title="剩余 Credits">{balance < 0.01 ? '<0.01' : balance.toFixed(2)} Credits</span>;
 }
 
-function CodexAccount({session, phone, isAdmin}: {session:Session; phone?:boolean; isAdmin:boolean}) {
+function CodexAccount({session, phone, user}: {session:Session; phone?:boolean; user:AuthStatus['user']}) {
+  const isAdmin = user?.role === 'admin';
+  const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
   const id = session.agent_environment_id || 'native';
   const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
-  if (!provider) return <SessionAccountStatus session={session} phone={phone} />;
   const quota = quotas.get(id);
+  const details = !phone && isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
+    !query.isError && provider?.auth_mode === 'account' && provider.kind !== 'provider';
+  const pointAmount = useCyclePointAmount(id, details && !quota?.isError ? user.id : undefined, quota?.data?.quota);
+  if (!provider) return <SessionAccountStatus session={session} phone={phone} />;
   const balance = balances.get(id);
   const allowance = grokAllowances.get(id);
   const status = provider.auth_mode === 'grok'
@@ -47,10 +51,9 @@ function CodexAccount({session, phone, isAdmin}: {session:Session; phone?:boolea
   return <SessionAccountStatus session={session} phone={phone} report={{
     id,quota:quota?.data?.quota,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
-    ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
+    ...status, value, pointAmount, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
-    {isAdmin && !query.isError && provider.auth_mode === 'account' && provider.kind !== 'provider' &&
-      <SubscriptionCredits id={id} />}
+    {details && <SubscriptionCredits id={id} />}
   </SessionAccountStatus>;
 }
 
@@ -68,16 +71,17 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
   const restricted=user?.role==='admin' && (access.isError || !hasPermission(access.data,'agent_api'));
   const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
   const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
+  const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount + ' USD';
   const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
-    title={status?.title ?? name}>
+    title={[status?.title ?? name, pointLabel].filter(Boolean).join('\n')}>
     <span className="truncate font-medium">{name}</span>
     {status?.plan && <span className="daily-usage-account-type">{status.plan}</span>}
-    {status?.value && <span className="whitespace-nowrap font-medium" style={{color:status.color}}>({status.value})</span>}
+    {status?.value && <span className="whitespace-nowrap font-medium" style={{color:status.color}}>({status.value}{status.pointAmount && ' | ' + status.pointAmount})</span>}
     {children}
     <AccountQuotaTime checkedAt={status?.checkedAt} />
   </span>;
   if (restricted || !name || !report || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
-  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} amount={amount} color={status?.color}
+  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} amount={pointLabel ? amount+'，'+pointLabel : amount} color={status?.color}
     account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
 }
 
@@ -88,7 +92,7 @@ export function ActiveSessionAccountStatus({session,phone}: {session:Session;pho
   const id = session.agent_environment_id;
   if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
   if (agent.id === 'codex' && (id || session.agent_account_label || agentNativeId(session))) {
-    return <CodexAccount session={session} phone={phone} isAdmin={isAdmin} />;
+    return <CodexAccount session={session} phone={phone} user={auth.data?.user ?? null} />;
   }
   return <SessionAccountStatus session={session} phone={phone} />;
 }

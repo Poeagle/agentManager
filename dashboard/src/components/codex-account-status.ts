@@ -1,5 +1,10 @@
 import {queryOptions,useQuery} from '@tanstack/react-query';
-import {api,fetchJSON} from '../lib/api';
+import {useEffect,useReducer} from 'react';
+import type {AccountRankingRow} from '../../../server/src/shared/account-metrics';
+import type {UsageResponse} from './ProviderUsageReport';
+import {usdPerQuotaPoint} from './usage-report-data';
+import {estimatedServerNow} from '../lib/display-clock';
+import {api,fetchJSON,type AgentWeeklyQuota} from '../lib/api';
 
 export type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
 export function codexAccountStatusOptions(id:string) {
@@ -19,4 +24,31 @@ export function useCodexAccountQuota(id:string,enabled=true) {
     staleTime:300_000,
     refetchInterval:300_000,
   });
+}
+
+export function useCyclePointAmount(id:string, userId:string|undefined, quota?:AgentWeeklyQuota|null) {
+  const reset = (quota?.resetsAt ?? 0) * 1000;
+  const enabled = !!userId && !!quota && !quota.stale && quota.usedPercent > 0 && reset > estimatedServerNow();
+  const [,refresh] = useReducer(n=>n+1,0);
+  useEffect(()=>{
+    if (!enabled) return;
+    const timer = setTimeout(refresh, Math.ceil(reset-estimatedServerNow()));
+    return ()=>clearTimeout(timer);
+  },[enabled,reset]);
+  const {data,isError} = useQuery({
+    queryKey:['codex-insights',id,'cycle-point',userId,reset],
+    // The server allocates before pagination. Every positive share has the
+    // same USD/point ratio, so a single flat row suffices even for large accounts.
+    queryFn:({signal})=>fetchJSON<UsageResponse<AccountRankingRow>>(
+      '/codex/environments/'+encodeURIComponent(id)+'/insights?view=cycle&limit=1',{signal}),
+    enabled, retry:false, staleTime:300_000, refetchInterval:300_000,
+  });
+  const usage = data?.usage;
+  const cycle = usage?.cycle;
+  const row = usage?.rows[0];
+  if (!enabled || isError || !cycle || cycle.stale || Date.parse(cycle.reset_at)!==reset ||
+      cycle.used_percent!==quota.usedPercent || !row || usage.error || usage.report_pending) return;
+  const rate = usdPerQuotaPoint(row);
+  if (rate==null || !Number.isFinite(rate) || rate<=0) return;
+  return rate.toFixed(2);
 }

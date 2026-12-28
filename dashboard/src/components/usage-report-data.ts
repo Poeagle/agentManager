@@ -11,6 +11,10 @@ const decimal=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const money=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 export const numeric=(n:number|null|undefined)=>n==null?'—':decimal.format(n);
 export const formatApiCost=(amount:number|null|undefined,currency:string)=>amount==null?'未提供':`${!currency||currency==='USD'||currency==='CNY'?'':`${currency} `}${money.format(amount)}`;
+export function usdPerQuotaPoint(row:Metrics){
+ const {estimated_usd:amount,actual_quota:points}=row;
+ return row.usd_per_quota_point??(amount!=null&&points!=null&&points>0?amount/points:null);
+}
 export function tokenMetrics(row:Metrics,apiMode:boolean,currency?:string){
  const tokens=row.tokens,unit=apiMode?currency:'USD',breakdown=apiMode?row.api_cost?.breakdown:row.usd_breakdown;
  const coverage=apiMode?row.api_cost?.coverage:row.usd_coverage,totalCost=apiMode?row.api_cost?.amount:row.estimated_usd;
