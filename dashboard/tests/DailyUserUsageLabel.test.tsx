@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone, _signal, dimension) => ({
     ...report,reconciliation:{assigned:18,copies:5,missing_project:2,unassigned:3,unassigned_tokens:4000,inherited:1,
       projects:[{account:'Account A',project:'Alpha',requests:20,mine_usd:15.25,others_usd:2,pending_usd:0.75,pending_requests:1,total_usd:18}]},
-    ...(dimension === 'engine' && {breakdown:{dimensions:['engine','project','model'],rows:[apiEngine,free]}}),
+    ...(dimension === 'engine' && {breakdown:{dimensions:['engine','project','model'],rows:[apiEngine,{...free,children:[{...group('alpha','Alpha',0.80),external_usage:{requests:199,estimated_usd:15.6414}}]}]}}),
   }));
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
     {id:apiEngine.key!,name:apiEngine.name,kind:'provider',enabled:true,auth_mode:'api',allowed_user_ids:null},
@@ -62,13 +62,17 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     await within(table).findByText('Free');
     expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
+    expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/全平台请求|项目金额核对|待确认 0.75/);
     if (role==='admin') {
-      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('已排除副本 5');
-      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('未归属 3（4,000 Token）');
-      await user.click(within(dialog).getByText(/项目金额核对/));
-      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('Account A / Alpha');
-      expect(within(dialog).getByLabelText('平台用量对账')).toHaveTextContent('本人 15.25 + 他人 2.00 + 待确认 0.75（1 次）');
       expect(await within(table).findByText('余额 12.34')).toBeVisible();
+      expect(api.auth.dailyUsage).toHaveBeenCalledWith('Asia/Shanghai',expect.any(AbortSignal),'engine','personal');
+      await user.click(within(table).getByRole('button',{name:'展开 account one'}));
+      const project=within(table).getByRole('row',{name:/Alpha/});
+      expect(project.nextElementSibling).toHaveTextContent('平台外用量（按目录） · 199 次 · 15.64 USD');
+      expect(project).not.toHaveTextContent('15.64');
+      await user.click(within(table).getByRole('button',{name:'收起 account one'}));
+      expect(table).not.toHaveTextContent('15.64');
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
     } else {
       expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();

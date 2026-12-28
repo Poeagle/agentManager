@@ -71,7 +71,6 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     refetchInterval: connected ? false : 30_000,
   });
   const breakdown = data?.breakdown;
-  const audit = isAdmin && data?.reconciliation;
   const date = useMemo(() => new Intl.DateTimeFormat('sv-SE', {timeZone:timezone}).format(day), [timezone,day]);
   const headerActions = <>
     <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
@@ -92,20 +91,6 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
       : !breakdown ? <p id={tableId} role="status" style={{height:data ? undefined : loadingHeight}}>{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
       : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines} pagerHost={pagerHost}/>}
-    {audit && <footer className="daily-usage-audit" aria-label="平台用量对账">
-      {!!audit.projects?.length&&<details className="daily-usage-project-audit">
-        <summary>项目金额核对 · {audit.projects.length} 项（USD）</summary>
-        <div>仅含同一时段内与账号逐笔匹配、能确认目录和金额的订阅请求。待确认部分不计入个人。</div>
-        {audit.projects.map((entry,index)=><div key={index}>
-          <b>{entry.account} / {entry.project}</b> · {count.format(entry.requests)} 次 · {entry.total_usd.toFixed(2)} = 本人 {entry.mine_usd.toFixed(2)} + 他人 {entry.others_usd.toFixed(2)} + 待确认 {entry.pending_usd.toFixed(2)}（{count.format(entry.pending_requests)} 次）
-        </div>)}
-      </details>}
-      <strong>全平台请求</strong>
-      <span>已归属 <b>{count.format(audit.assigned)}</b>（其中缺少项目 {count.format(audit.missing_project)}）</span>
-      <span>未归属 <b>{count.format(audit.unassigned)}</b>（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）</span>
-      {audit.copies!=null && <span>已排除副本 <b>{count.format(audit.copies)}</b></span>}
-      <span>已排除继承 <b>{count.format(audit.inherited)}</b></span>
-    </footer>}
   </Dialog>;
 }
 
@@ -124,6 +109,7 @@ interface DailyUsageRow {
   name: string;
   complete: boolean;
   engineKey?: string;
+  external?: DailyUsageGroup['external_usage'];
   metrics: ReturnType<typeof usageMetrics>;
   fee: ReturnType<typeof usageFee>;
 }
@@ -205,6 +191,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           id:JSON.stringify(nextPath),parent,depth,dimension,
           name:dimension==='channel' && group.key==='web' ? '平台' : group.name,
           complete:group.usage.complete,
+          external:dimension==='project' ? group.external_usage : undefined,
           engineKey:dimension==='engine' && group.key ? group.key : undefined,
           metrics:usageMetrics(group),fee:usageFee(group),
         };
@@ -278,6 +265,13 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           })}
           <td title={row.fee.title || undefined}>{row.fee.text || '—'}</td>
         </tr>
+        {row.external && <tr className="daily-usage-external">
+          <td colSpan={columns.length}>
+            <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
+              平台外用量（按目录） · <b>{count.format(row.external.requests)} 次</b> · <strong>{row.external.estimated_usd.toFixed(2)} USD</strong>
+            </span>
+          </td>
+        </tr>}
         {open && children && renderRows(children)}
       </Fragment>;
     });
