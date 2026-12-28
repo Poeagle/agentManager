@@ -19,6 +19,7 @@ const inputs = [
   {type:'mermaid',content:diagramExamples.find(x=>x.name==='单列任务闭环')!.source},
   {type:'mermaid',content:'flowchart LR\n subgraph input[输入]\n A[收件箱]:::highlight\n end\n A ==> B[处理] --> C[结果]'},
   {type:'mermaid',content:usageFork},
+  {type:'mermaid',content:diagramExamples.find(x=>x.name==='每周处理量')!.source},
 ];
 const endpoint = '/api/diagrams/render';
 test.use({deviceScaleFactor:2, viewport:{width:860,height:900}});
@@ -74,7 +75,7 @@ test('same chart, table and SVG pixels as chat while the API remains responsive'
         });
         if (tableWidth > width) await page.setViewportSize({width:tableWidth,height:900});
       }
-      const name=theme+'-'+width+'-'+['bar','pie','table','svg','feedback','branches','cycle','focus','unequal-fork'][index];
+      const name=theme+'-'+width+'-'+['bar','pie','table','svg','feedback','branches','cycle','focus','unequal-fork','comparison'][index];
       const chat=await target.screenshot({path:info.outputPath(name+'-chat.png')});
       if (input.type === 'table') await page.setViewportSize({width,height:900});
       const start=performance.now();
@@ -101,7 +102,7 @@ test('same chart, table and SVG pixels as chat while the API remains responsive'
       console.log(name,item.width,item.height,'px',Math.round(performance.now()-start),'ms',png.equals(chat)?'identical':'different');
       if (index!==2) {
         const svg=await (await request.get(endpoint+'/'+id+'/svg')).text();
-        for(const label of [['190','230','150'],['570','30','95%','5%'],[],['circle'],['L_I_F_', '更多算力与更完善的工具'],['L_F_B_', '生活、思考、体验与创造'],['L_H_A_', '归纳原因'],['收件箱', 'pointEnd-margin-emphasis'],['L_E_G_', '个人与项目用量']][index]) expect(svg).toContain(label);
+        for(const label of [['190','230','150'],['570','30','95%','5%'],[],['circle'],['L_I_F_', '更多算力与更完善的工具'],['L_F_B_', '生活、思考、体验与创造'],['L_H_A_', '归纳原因'],['收件箱', 'pointEnd-margin-emphasis'],['L_E_G_', '个人与项目用量'],['A 组 86','B 组 48','stroke-dasharray']][index]) expect(svg).toContain(label);
       }
       expect.soft(png.equals(chat),name).toBe(true);
     }

@@ -502,9 +502,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(chat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(form).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(prose).toHaveCSS('font-size', '16px');
-  await expect(prose).toHaveCSS('line-height', '27.52px');
+  await expect(prose).toHaveCSS('line-height', '26.4px');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
-  await expect(prose).toHaveCSS('font-family', /Songti SC/);
+  await expect(prose).toHaveCSS('font-family', /^Inter, .*PingFang SC.*sans-serif$/);
   const tableHeader = feed.locator('table th').first();
   const tableCell = feed.locator('table td').first();
   await expect(tableHeader).toHaveCSS('background-color', 'rgb(243, 244, 246)');
@@ -516,7 +516,7 @@ test('conversation controls share the project toolbar and rich content remains n
     context.fillRect(0, 0, 1, 1);
     return Array.from(context.getImageData(0, 0, 1, 1).data);
   })).toEqual([249, 249, 250, 255]);
-  await expect(tableHeader).toHaveCSS('font-family', /^Inter,/);
+  await expect(tableHeader).toHaveCSS('font-family', await prose.evaluate(el => getComputedStyle(el).fontFamily));
   await expect(tableCell).toHaveCSS('font-family', /^Inter,/);
   await expect(prose).toHaveCSS('font-kerning', 'normal');
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-kerning', 'normal');
@@ -527,7 +527,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
-  await expect(prose).toHaveCSS('font-family', /Songti SC/);
+  await expect(prose).toHaveCSS('font-family', /^Inter, .*PingFang SC.*sans-serif$/);
   await expect(feed.locator('blockquote p').first()).toHaveCSS('text-wrap-style', 'balance');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
@@ -564,7 +564,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(text).toHaveCSS('font-family', windowsFont);
   }
   await expect(prose).toHaveCSS('font-size', '16px');
-  await expect(prose).toHaveCSS('line-height', '27.52px');
+  await expect(prose).toHaveCSS('line-height', '26.4px');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -645,7 +645,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
-  await expect(answer.locator('h2')).toHaveCSS('font-size','22.5px');
+  await expect(answer.locator('h2')).toHaveCSS('font-size','25px');
   await expect(answer.locator('p').first()).toHaveCSS('font-size','20px');
   await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');

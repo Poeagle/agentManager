@@ -33,12 +33,14 @@
   font-kerning: normal;
 }
 .session-chat .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -.015em;
   text-wrap: balance;
 }
-.session-chat .conversation-markdown h1 {font-size: max(20px, 1.375rem);}
-.session-chat .conversation-markdown h2 {font-size: max(17px, 1.125rem);}
-.session-chat .conversation-markdown h3 {font-size: max(16px, 1rem);}
+.session-chat .conversation-markdown h1 {font-size: max(21px, 1.5rem);}
+.session-chat .conversation-markdown h2 {font-size: max(18px, 1.25rem);}
+.session-chat .conversation-markdown h3 {font-size: max(16px, 1.0625rem);}
 .session-chat .conversation-markdown blockquote {
   border-inline-start: 2px solid var(--accent-ink);
   padding: 0 0 0 12px;
@@ -49,11 +51,8 @@
 .session-chat .conversation-markdown blockquote > :last-child {margin-bottom: 0;}
 .session-chat .conversation-table-scroll {background-color: var(--bg-primary);}
 .session-chat .conversation-markdown table {
-  font-family: var(--app-font-family);
-  font-variant-numeric: tabular-nums;
-}
-:root[data-windows] .session-chat .conversation-markdown table {
   font-family: var(--prose-font);
+  font-variant-numeric: tabular-nums;
 }
 .session-chat .conversation-markdown a {color: var(--accent-ink);}
 .session-chat .conversation-markdown a:hover {text-decoration: underline;}

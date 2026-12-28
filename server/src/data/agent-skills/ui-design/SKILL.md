@@ -15,9 +15,9 @@ description: 设计、审查和优化 UI、网页、报表与信息可视化。�
 |---|---|
 | 看截图、评代码、精简或重做 | [设计审查与前后对比](references/review.md) |
 | 表格太挤、侧栏错位、对话或编辑器空间不足 | [密度、对齐与用色](references/dense-tools.md) |
-| 选字体、调字距、中西文混排、长文阅读 | [字体与排印](references/typography.md) |
+| 对话与报告排印、选字体、调字距、中西文混排 | [字体与排印](references/typography.md) |
 | 新建网页、做苹果风组件或按平台落实 HIG | [样式、组件与平台来源](references/apple.md) |
-| 查值、比较、趋势、分布与地图 | [数据图表](references/data.md) |
+| 比较两组趋势、标注读数、查值、分布与地图 | [数据图表](references/data.md) |
 | 追踪流程、系统结构、状态、因果或耗时 | [系统与机制](references/systems.md) |
 | 整理知识、论证、数学或科学关系 | [概念与示意](references/concepts.md) |
 | 选视觉编码、排图、拆图或组织多图叙事 | [图形含义与布局](references/composition.md) |

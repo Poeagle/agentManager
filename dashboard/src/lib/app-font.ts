@@ -20,7 +20,7 @@ export function applyAppFont(value:string|null|undefined):void {
   const style = document.documentElement.style;
   const font = appFontStack(value);
   style.setProperty('--app-font-family', font);
-  // A user-selected font also takes precedence over the conversation serif.
+  // A user-selected font also takes precedence over platform-specific reading defaults.
   if (font === DEFAULT_APP_FONT) style.removeProperty('--custom-app-font');
   else style.setProperty('--custom-app-font', font);
 }

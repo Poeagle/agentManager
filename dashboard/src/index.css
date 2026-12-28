@@ -5,8 +5,8 @@
   --page-gutter: 16px;
   --app-font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --prose-font: var(--custom-app-font, "Times New Roman", "Songti SC", STSong, SimSun, "Noto Serif CJK SC", serif);
-  --prose-text: 1rem/1.72 var(--prose-font);
+  --prose-font: var(--custom-app-font, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif);
+  --prose-text: 1rem/1.65 var(--prose-font);
   --reading-font-size: max(14px, .875rem);
   --code-font-size: max(13px, .8125rem);
   --code-line-height: calc(var(--code-font-size) * 1.5);

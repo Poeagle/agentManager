@@ -1,3 +1,4 @@
+import { DEFAULT_APP_FONT } from './app-font';
 import type { Mermaid } from 'mermaid';
 import type { PieDB } from 'mermaid/dist/diagrams/pie/pieTypes.js';
 import type xyDB from 'mermaid/dist/diagrams/xychart/xychartDb.js';
@@ -20,7 +21,20 @@ export function hasChartLayout(source: string) {
   return /^(?:xychart(?:-beta)?|pie)\b/i.test(source.replace(/^\s*%%[^\n]*$/gm, '').trimStart());
 }
 
-type Theme = ReturnType<typeof chartTheme>;
+function dataChartTheme(dark: boolean) {
+  const base = chartTheme(dark);
+  return {
+    ...base,
+    ink: dark ? '#f4f4f5' : '#191919',
+    muted: dark ? '#bdbdc2' : '#59595d',
+    rule: dark ? '#38383c' : '#e2e2e2',
+    border: dark ? '#707074' : '#aaaab0',
+    series: [dark ? '#a8cdff' : '#204f98', dark ? '#598fe5' : '#4382da', ...base.series.slice(2)],
+    contrast: base.series[1],
+  };
+}
+
+type Theme = ReturnType<typeof dataChartTheme>;
 type Attributes = Record<string, string | number>;
 
 function append(parent: SVGElement, tag: string, attrs: Attributes, text?: string) {
@@ -34,12 +48,12 @@ function append(parent: SVGElement, tag: string, attrs: Attributes, text?: strin
 function chart(theme: Theme, title: string) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('font-family', 'Arial, sans-serif');
+  svg.setAttribute('font-family', DEFAULT_APP_FONT);
   svg.style.backgroundColor = theme.paper;
   svg.style.fontVariantNumeric = 'tabular-nums';
   const context = document.createElement('canvas').getContext('2d')!;
   function measure(value: string, size = 14) {
-    context.font = '600 ' + size + 'px Arial, sans-serif';
+    context.font = '600 ' + size + 'px ' + DEFAULT_APP_FONT;
     return Math.ceil(context.measureText(value).width);
   }
   function label(parent: SVGElement, value: string, x: number, y: number, size = 14,
@@ -55,7 +69,7 @@ function chart(theme: Theme, title: string) {
     svg.setAttribute('width', String(width));
     svg.setAttribute('height', String(height));
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-    if (title) label(svg, title, width / 2, 23, 17, 'middle', theme.ink, 600);
+    if (title) label(svg, title, 12, 22, 17, 'start', theme.ink, 600);
     return svg;
   }
   return { svg, measure, label, header, finish, titleWidth: measure(title, 17) + 24 };
@@ -75,16 +89,22 @@ function ticks(min: number, max: number, count: number) {
   return [...values, max];
 }
 
+// Only thin ticks on numeric and time axes. Category names and bar labels
+// need a one-to-one association with their marks.
+const periodLabel = /^(?:[WQ]\d+|\d{1,4}(?:[-/:.]\d{1,2}){0,2}|(?:\d+[年月日周时分秒])+)$/i;
+
 function xyChart(db: typeof xyDB, theme: Theme, available: number) {
   const { plots, xAxis, yAxis } = db.getXYChartData();
   const data = plots[0]?.data;
   const bars = plots.filter(plot => plot.type === 'bar');
   const horizontal = db.getChartConfig().chartOrientation === 'horizontal';
-  // Keep Mermaid's own continuous scales, named series legends and point annotations.
+  // Direct labels cover one or two lines. Keep native legends for other named
+  // charts, continuous scales and author-supplied point annotations.
+  const compare = !bars.length && plots.length <= 2;
   if (!data?.length || data.length > 120 || yAxis.type !== 'linear' || bars.length > 1 ||
     (horizontal && (!bars.length || plots.length > 1)) ||
     (xAxis.type === 'linear' && (xAxis.min !== 1 || xAxis.max !== data.length)) ||
-    plots.some(plot => plot.title || ('pointLabels' in plot && plot.pointLabels) ||
+    plots.some(plot => (plot.title && !compare) || ('pointLabels' in plot && plot.pointLabels) ||
       plot.data.length !== data.length || plot.data.some(([,v]) => !Number.isFinite(v) || v < yAxis.min || v > yAxis.max))) return;
 
   const {svg, label, measure, header, titleWidth, finish} = chart(theme, db.getDiagramTitle());
@@ -100,19 +120,39 @@ function xyChart(db: typeof xyDB, theme: Theme, available: number) {
   const tickWidth = widest(marks.map(String), 13);
   const singleBar = bars.length === 1 && plots.length === 1;
   const n = labels.length;
-  const top = header + (yAxis.title ? 48 : 30);
+  const height = horizontal ? n * (available < 420 ? 42 : 54) : available < 420 ? 156 : 184;
+  const endings = compare ? plots.map(plot => {
+    const value = plot.data[n - 1][1];
+    return {value, text: plot.title ? plot.title + ' ' + value : String(value)};
+  }) : [];
   const negativeSpace = horizontal && min < 0 ? digits + 12 : 0;
   const left = (horizontal ? categories + negativeSpace : tickWidth) + 22;
-  const right = horizontal ? digits + 24 : 14;
   const pitch = Math.max(categories, singleBar ? digits : 0) + 12;
+  // Keep labels beside the last points unless they collide or squeeze the plot.
+  const endWidth = endings.length ? widest(endings.map(end => end.text), 14) + 20 : 0;
+  const crowded = endings.length === 2 &&
+    Math.abs(endings[0].value - endings[1].value) / (high - min) * height < 22;
+  const legend = compare && (crowded || endWidth > available * .27 || left + n * pitch + endWidth > available);
+  const right = horizontal ? digits + 24 : legend ? 14 : Math.max(14, endWidth);
+  const legendTop = header + (yAxis.title ? 30 : 4);
+  const legendStart = legend ? 12 + measure(labels[n - 1], 14) + 16 : 0;
+  const legendItem = endWidth + 24;
+  const stack = legendStart + legendItem * endings.length > available;
+  const legendHeight = legend ? (stack ? endings.length : 1) * 24 : 0;
+  const top = legendTop + legendHeight + (bars.length ? 22 : 18);
   const preferred = Math.min(available, Math.max(420, Math.min(800, 184 + n * 108)));
-  const width = Math.max(titleWidth, preferred, measure(yAxis.title) + 28, measure(xAxis.title) + 28,
-    left + right + (horizontal ? marks.length * (tickWidth + 12) : n * pitch));
-  const height = horizontal ? n * (available < 420 ? 42 : 54) : available < 420 ? 156 : 184;
+  const sparse = compare && n > 2 && labels.every(name => periodLabel.test(name));
+  const minimumSpan = horizontal ? marks.length * (tickWidth + 12) : (sparse ? 2 : n) * pitch;
+  const width = Math.max(titleWidth, preferred, legend ? legendStart + legendItem : 0,
+    measure(yAxis.title) + 28, measure(xAxis.title) + 28, left + right + minimumSpan);
   const bottom = top + height;
   const span = width - left - right;
   const slot = (horizontal ? height : span) / n;
-  const center = (i: number) => (horizontal ? top : left) + (i + .5) * slot;
+  const stretch = compare && n > 1;
+  const spacing = stretch ? (span - pitch) / (n - 1) : slot;
+  const center = (i: number) => stretch
+    ? left + pitch / 2 + i * spacing
+    : (horizontal ? top : left) + (i + .5) * slot;
   const scale = (v: number) => horizontal ? left + (v - min) / (high - min) * span : bottom - (v - min) / (high - min) * height;
   const zero = scale(0);
   if (bars.length && min < 0 && !marks.includes(0)) {
@@ -122,18 +162,27 @@ function xyChart(db: typeof xyDB, theme: Theme, available: number) {
   const foot = bottom + (min < 0 && !horizontal && singleBar ? 40 : 24);
   if (yAxis.title) label(svg, yAxis.title, 12, header + 20, 14, 'start', theme.muted, 500);
   if (xAxis.title) label(svg, xAxis.title, width / 2, foot + 25, 14, 'middle', theme.muted);
+  if (legend) label(svg, labels[n - 1], 12, legendTop + 17, 14, 'start', theme.muted, 500, {class:'legend-period'});
   for (const tick of marks) {
     const pos = scale(tick);
-    append(svg, 'line', { x1: horizontal ? pos : left, x2: horizontal ? pos : width - right,
+    append(svg, 'line', { x1: horizontal ? pos : left, x2: horizontal ? pos : stretch ? center(n - 1) : width - right,
       y1: horizontal ? top : pos, y2: horizontal ? bottom : pos, stroke: tick === 0 ? theme.border : theme.rule });
     label(svg, String(tick), horizontal ? pos : left - 10, horizontal ? foot : pos + 4, 13,
       horizontal ? 'middle' : 'end', theme.muted, 400, {class:'tick'});
   }
-  labels.forEach((name,i) => label(svg, name, horizontal ? left - negativeSpace - 10 : center(i), horizontal ? center(i) + 5 : foot,
-    14, horizontal ? 'end' : 'middle'));
+  // Space the selected ticks by whole data intervals, anchoring both ends.
+  const step = sparse ? Math.min(n - 1, Math.ceil(pitch / spacing)) : 1;
+  const intervals = Math.floor((n - 1) / step);
+  for (let tick = 0; tick <= intervals; tick++) {
+    const i = intervals ? Math.round(tick * (n - 1) / intervals) : 0;
+    label(svg, labels[i], horizontal ? left - negativeSpace - 10 : center(i), horizontal ? center(i) + 5 : foot,
+      14, horizontal ? 'end' : 'middle', theme.ink, 400, {class:'category'});
+  }
+  // Keep contrasting hues where lines cross bars.
+  const seriesColor = (i: number) => !compare && i === 1 ? theme.contrast : theme.series[i % theme.series.length];
   if (bars.length) {
     const thickness = Math.min(56, slot * .46);
-    const fill = theme.series[plots.indexOf(bars[0]) % theme.series.length];
+    const fill = seriesColor(plots.indexOf(bars[0]));
     bars[0].data.forEach(([,v],i) => {
       const p = center(i), end = scale(v), start = Math.min(zero, end), length = Math.abs(zero - end);
       append(svg, 'rect', {class:'bar', fill, rx: Math.min(4, thickness / 5, length / 4),
@@ -146,11 +195,28 @@ function xyChart(db: typeof xyDB, theme: Theme, available: number) {
   }
   plots.forEach((plot, i) => {
     if (plot.type !== 'line') return;
-    const color = theme.series[i % theme.series.length];
+    const color = seriesColor(i);
+    const line: Attributes = {stroke:color, 'stroke-width':1.8};
+    if (compare && i === 1) line['stroke-dasharray'] = '5 4';
     const group = append(svg, 'g', {class:'line-plot-' + i});
     const points = plot.data.map(([,v], index) => [center(index), scale(v)]);
-    append(group, 'path', {d:'M' + points.join(' L'), fill:'none', stroke:color, 'stroke-width':2.5, 'stroke-linejoin':'round'});
-    for (const [cx, cy] of points) append(group, 'circle', {cx, cy, r:3.6, fill:theme.paper, stroke:color, 'stroke-width':2});
+    append(group, 'path', {d:'M' + points.join(' L'), fill:'none', ...line, 'stroke-linejoin':'round'});
+    points.forEach(([cx, cy], index) => {
+      const last = index === n - 1;
+      const marker = append(group, 'circle', {cx, cy, r:last ? 3.8 : Math.min(3.2, spacing / 3), fill:last ? color : theme.paper, stroke:color, 'stroke-width':1.3});
+      if (step > 1) append(marker, 'title', {}, labels[index] + ' · ' + plot.data[index][1]);
+    });
+    if (!compare) return;
+    if (legend) {
+      const x = legendStart + (stack ? 0 : i * legendItem);
+      const y = legendTop + 12 + (stack ? i * 24 : 0);
+      append(group, 'line', {x1:x, x2:x + 23, y1:y, y2:y, ...line});
+      label(group, endings[i].text, x + 30, y + 5, 14, 'start', theme.ink, 500, {class:'legend'});
+    } else {
+      const [x,y] = points[n - 1];
+      label(group, endings[i].text, x + 10, y + 5, 14, 'start', theme.ink, 500,
+        {class:'endpoint', 'paint-order':'stroke', stroke:theme.paper, 'stroke-width':4});
+    }
   });
   return finish(width, foot + (xAxis.title ? 38 : 12));
 }
@@ -208,7 +274,7 @@ function pieChart(db: PieDB, theme: Theme, available: number) {
 // Unsupported chart options keep the native renderer, including its diagnostics.
 export async function renderChart(mermaid: Mermaid, source: string, dark: boolean, width: number) {
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
-  const theme = chartTheme(dark);
+  const theme = dataChartTheme(dark);
   const db = diagram.db;
   const svg = diagram.type === 'pie' && 'getSections' in db ? pieChart(db as PieDB, theme, width)
     : diagram.type === 'xychart' && 'getXYChartData' in db ? xyChart(db as typeof xyDB, theme, width) : undefined;

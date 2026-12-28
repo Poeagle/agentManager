@@ -504,11 +504,11 @@ for (const [scenario, title] of [
 async function routeDiagram(page: Page) {
   await page.route('**/mermaid-routing', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
   await page.goto('/mermaid-routing');
-  return (source: string, dark = false, zoom = 1) => page.evaluate(async ({ source, dark, zoom }) => {
+  return (source: string, dark = false, zoom = 1, width = 800) => page.evaluate(async ({ source, dark, zoom, width }) => {
     const modulePath = '/src/lib/mermaid-render.ts';
     const { renderMermaid } = await import(modulePath);
     document.body.style.zoom = String(zoom);
-    const svg = await renderMermaid(source, dark);
+    const svg = await renderMermaid(source, dark, false, width);
     document.body.style.zoom = '1';
     const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
     document.body.replaceChildren(root);
@@ -568,7 +568,7 @@ async function routeDiagram(page: Page) {
       }
     }
     return { crossings, detached, edges, tips, starts, centers, count: paths.length, lines, stroke: paths.length ? getComputedStyle(paths[0]).stroke : undefined };
-  }, { source, dark, zoom });
+  }, { source, dark, zoom, width });
 }
 
 async function checkChartExports(page: Page, source: string, name: string, output: string) {
@@ -883,6 +883,57 @@ test('Mermaid renders XY charts with unquoted multilingual categories and retain
   await diagram('xychart horizontal\n x-axis "阶段" ["A, B", 第二期, Q3]\n bar [3, 2, 4]', true);
   for (const label of ['A, B', '第二期', 'Q3']) await expect(svg.getByText(label, { exact: true })).toHaveCount(1);
   await expect(diagram(source.replace('32,', 'oops,'))).rejects.toThrow();
+});
+
+test('Mermaid labels the ends of comparable lines and separates coincident readings', async ({page}, info) => {
+  const draw = await routeDiagram(page);
+  const source = diagramExamples.find(e => e.name === '每周处理量')!.source;
+  const svg = page.locator('body > svg');
+  for (const dark of [false, true]) {
+    await draw(source, dark);
+    await expect(svg.locator('text').filter({hasText:'每周处理量'})).toHaveAttribute('text-anchor', 'start');
+    await expect(svg.locator('.endpoint')).toHaveText(['A 组 86', 'B 组 48']);
+    const lines = svg.locator('g[class^="line-plot-"] path');
+    await expect(lines.first()).toHaveCSS('stroke-dasharray', 'none');
+    await expect(lines.last()).not.toHaveCSS('stroke-dasharray', 'none');
+    await svg.screenshot({path:info.outputPath(dark ? 'comparison-dark.png' : 'comparison.png')});
+    await draw(source.replace('42, 48', '42, 86'), dark);
+    await expect(svg.locator('.legend')).toHaveText(['A 组 86', 'B 组 86']);
+    await draw(source, dark, 1, 280);
+    await expect(svg.locator('.legend-period')).toHaveText('W6');
+    await expect(svg.locator('.legend')).toHaveText(['A 组 86', 'B 组 48']);
+    expect((await svg.boundingBox())!.width).toBeLessThanOrEqual(280);
+    const boxes = await svg.locator('text').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+      }
+    }
+  }
+  await draw(source);
+  const files = await checkChartExports(page, source, '每周处理量', info.outputPath('comparison'));
+  expect(files.svg).toContain('A 组 86');
+});
+
+test('narrow time series retain every observation and both ends of the time axis', async ({page}) => {
+  const draw = await routeDiagram(page);
+  const source = `xychart
+    x-axis [1月,2月,3月,4月,5月,6月,7月,8月,9月,10月,11月,12月]
+    line "A" [18,17,22,24,33,40,55,67,86,95,96,98]`;
+  await draw(source, false, 1, 280);
+  const svg = page.locator('body > svg');
+  expect((await svg.boundingBox())!.width).toBeLessThanOrEqual(280);
+  await expect(svg.locator('circle')).toHaveCount(12);
+  const ticks = svg.locator('.category');
+  await expect(ticks.first()).toHaveText('1月');
+  await expect(ticks.last()).toHaveText('12月');
+  expect(await ticks.count()).toBeLessThan(12);
+  const boxes = await ticks.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+  expect(boxes.slice(1).every((box,i) => boxes[i].right < box.left)).toBe(true);
+  await draw(source);
+  await expect(ticks).toHaveCount(12);
+  await draw(source.replaceAll('月','厂'), false, 1, 280);
+  await expect(ticks).toHaveCount(12);
 });
 
 test('Mermaid fits decisions to text and connects the branches to the diamond', async ({ page }, info) => {

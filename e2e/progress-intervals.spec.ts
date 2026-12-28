@@ -104,14 +104,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  const sizes = ['22px','18px','16px','14px','14px','14px'];
+  const sizes = ['24px','20px','17px','14px','14px','14px'];
   for (const [index,heading] of (await headings.all()).entries()) {
     await expect(heading).toHaveCSS('font-size',sizes[index]);
-    await expect(heading).toHaveCSS('font-weight','700');
+    await expect(heading).toHaveCSS('font-weight','600');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','16px');
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','27.52px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','26.4px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');

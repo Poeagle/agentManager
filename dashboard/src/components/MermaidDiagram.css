@@ -1,4 +1,6 @@
 .mermaid-diagram {max-width:100%;min-width:0;margin:12px 0;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-primary);}
+.mermaid-diagram[data-chart] {border:0;}
+:root:not([data-theme="light"]) .mermaid-diagram[data-chart] {background:#121212;}
 .mermaid-diagram-body {position:relative;min-height:56px;}
 .mermaid-diagram-actions {position:absolute;inset-inline-end:2px;top:2px;display:flex;flex-direction:column;}
 .mermaid-diagram-actions button, .mermaid-diagram-zoom {

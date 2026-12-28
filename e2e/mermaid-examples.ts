@@ -984,6 +984,12 @@ F --> G[发送通知]` },
   { name: '复核比例', source: `pie showData
  "通过" : 570
  "待复核" : 30` },
+  { name: '每周处理量', source: `xychart
+    title "每周处理量"
+    x-axis [W1, W2, W3, W4, W5, W6]
+    y-axis "工单数（件）" 0 --> 100
+    line "A 组" [24, 33, 40, 55, 67, 86]
+    line "B 组" [20, 26, 31, 33, 42, 48]` },
   { name: '折线图', source: `xychart-beta
  title "两组趋势"
  x-axis [1月,2月,3月,4月,5月,6月]
