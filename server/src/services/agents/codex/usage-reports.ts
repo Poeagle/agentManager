@@ -230,6 +230,12 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   // One collection can publish several accounts and shared groups. Refresh
   // active dashboards once per pass, not once for every account.
   let changed=false;
+  function notify(){
+    if(changed&&runGeneration===generation){
+      changed=false;
+      broadcastEphemeral({type:codexInsightsUpdatedEvent});
+    }
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let done=false;
   let detach: (()=>void) | undefined;
@@ -242,6 +248,7 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
         if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
         if (!('day' in result) || !completeReport(result,snapshots.get(result.key)) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > usageReportCacheLimit) {
           unavailable.add(result.key);
+          if(!pendingKeys.size)notify();
           return;
         }
         if (result.fromDisk && snapshots.has(result.key)) return;
@@ -251,6 +258,8 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
         revision++;
         snapshotBytes += result.bytes;
         changed=true;
+        // The worker still drains the restart cache before it becomes idle.
+        if(!pendingKeys.size)notify();
       };
       const exit=(code:number)=>code===0 ? resolve() : reject(new Error('Usage report worker stopped'));
       child.on('message',receive);
@@ -271,7 +280,7 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   } finally {
     clearTimeout(timeout);
     if(restoreOnly&&changed)console.info('Restored usage reports (ms)',Math.round(performance.now()-started));
-    if(changed && runGeneration===generation) broadcastEphemeral({type:codexInsightsUpdatedEvent});
+    notify();
     detach?.();
     if(done && !restoreOnly && runGeneration===generation && child.threadId!==-1){
       idleWorker=child;

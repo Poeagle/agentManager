@@ -105,9 +105,8 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
         return {...report,bytes};
       } catch { return undefined; }
     },
-    write(report: Report, body: string, bytes: number): void {
-      if (![report.day, report.hour].some(usage => 'initialized' in usage && usage.initialized)) return;
-      const file = filename(report.key);
+    write(key: string, body: string, bytes: number): void {
+      const file = filename(key);
       const size = format.length + 65 + bytes;
       const nextTotal = total - (sizes.get(file) ?? 0) + size;
       if (nextTotal > usageReportCacheLimit) return;

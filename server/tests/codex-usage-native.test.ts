@@ -65,6 +65,26 @@ describe.skipIf(!engine&&!nativeScanner&&process.env.npm_lifecycle_event!=='test
   }
  });
 
+ it('matches complete Rust rankings after appends, delayed sender evidence, corrections and tariff changes',()=>{
+  const projects=[{key:'a',project_name:'A',cwd:'/a',user:'alice'}];
+  const model='gpt-6-astra',tier='priority';
+  const plans=[receiptPlan(model,tier,Date.now())];
+  const row=(i:number)=>({cwd:'/a',model,tier,_rate:0,_project:0,sender:i%3?'alice':null,allow_directory:1,
+    input_tokens:i+32,cached_input_tokens:12,output_tokens:2,reasoning_output_tokens:i===49?null:1,total_tokens:i+34 as number|null});
+  const rows=Array.from({length:48},(_,i)=>row(i));
+  const compare=()=>{
+   const batch=engine!.summarizeReceiptBatch!(JSON.stringify({projects,plans}),JSON.stringify(rows));
+   expect(batch).toBe(engine!.summarizeReceipts(JSON.stringify({projects,plans,rows})));
+  };
+  compare();
+  rows.push(row(48),row(49));compare();compare();
+  rows[0].sender='bob';compare();
+  rows[2].total_tokens=null;compare();
+  projects[0].project_name='moved';compare();
+  plans[0]=null;compare();
+  rows.length=24;compare();
+ });
+
  it('keeps the shared metric contract for API, missing tokens, reference prices and partial coverage',()=>{
   const breakdown={input:1,cache:0,output:2,reasoning:null};
   const a={estimated_usd:3,usd_breakdown:breakdown,actual_quota:1,usd_per_quota_point:3,tokens:{total_tokens:35,output_tokens:10},

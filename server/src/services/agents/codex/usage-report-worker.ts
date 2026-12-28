@@ -23,6 +23,19 @@ async function build(targets:ReportTarget[]) {
   const budget={remaining:8*1024*1024};
   let retainedBytes=0;
   loadModelPricing();
+  // Keep only the encoded bodies until the last report is readable. Bound
+  // the extra memory and flush in order even on unusually large deployments.
+  const pending:{key:string;body:string;size:number}[]=[];
+  let queuedBytes=0;
+  const flush=()=>{
+    for(const {key,body,size} of pending){
+      try { cache?.write(key,body,size); }
+      catch { console.warn('Usage restart snapshot write failed'); }
+    }
+    pending.length=0;
+    queuedBytes=0;
+  };
+  const batchStarted=performance.now();
   let released=false;
   for (const target of targets) {
     if(target.waitForCollection&&!released){
@@ -81,12 +94,17 @@ async function build(targets:ReportTarget[]) {
           retainedBytes+=size;
         }
       }
-      try { if(!target.group)cache?.write(report, body, Buffer.byteLength(body)); } catch { console.warn('Usage restart snapshot write failed'); }
+      if(cache&&!target.group&&(report.day.initialized||report.hour.initialized)){
+        const size=Buffer.byteLength(body);
+        pending.push({key:report.key,body,size});
+        queuedBytes+=size;
+        if(queuedBytes>=16*1024*1024)flush();
+      }
       const finished=performance.now();
       if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
         engine:usageCodec,ranking:Math.round(ranked-packed),publish:Math.round(transferred-ranked),
-        cache:Math.round(finished-transferred),total:Math.round(finished-started),
+        inlineCache:Math.round(finished-transferred),total:Math.round(finished-started),
         days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,
       }));
     } catch(error) {
@@ -94,6 +112,11 @@ async function build(targets:ReportTarget[]) {
       parentPort!.postMessage({ key: target.key });
     }
   }
+  const published=performance.now();
+  flush();
+  if(published-batchStarted>=100)console.info('Usage report batch (ms)',JSON.stringify({
+    ready:Math.round(published-batchStarted),restartCache:Math.round(performance.now()-published),
+  }));
   port.once('message',build);
   port.postMessage({done:true});
 }
