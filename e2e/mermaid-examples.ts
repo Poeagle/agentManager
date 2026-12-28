@@ -501,6 +501,24 @@ export const routingStress = [
  H -->|核验异常| B` },
 ] as const;
 
+// Reconstructed from the cluster screenshot, including two undirected pool links.
+export const nestedCluster = `flowchart TD
+  Web[Starfish Web] --> DN1
+  subgraph Cluster[DolphinDB 集群]
+    subgraph DN1[数据节点 DN1]
+      Main[工作流主任务] -->|submitJob| Queue[本地批处理队列]
+      Queue --> A[因子计算] & B[策略回测] & C[绩效归因]
+    end
+    subgraph DN2[数据节点 DN2]
+      P2[批处理线程池]
+    end
+    subgraph DN3[数据节点 DN3]
+      P3[批处理线程池]
+    end
+    A & B & C --> DB[(分布式数据库)]
+    P2 & P3 --- DB
+  end`;
+
 // Reconstructed from the screenshot of the nested batch worker pools.
 export const workerPools = `flowchart TD
  Web[Web 前端] --> Now & Delay
@@ -1151,5 +1169,6 @@ Service,Store,30` },
  end
  A-)L: 异步存档
  A-->>U: 订单状态`},
+  {name:'集群与同级数据节点', nodes:9, tips:8, undirected:2, source:nestedCluster},
   {name:'嵌套工作流与批处理线程池', nodes:13, tips:14, source:workerPools},
 ] as const;

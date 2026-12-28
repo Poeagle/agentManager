@@ -1,5 +1,5 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
-import { emphasizeFlowchartArrows, flowchartStyles, styleDiagram } from './mermaid-theme';
+import { emphasizeFlowchartArrows, flowchartStyles, shadeFlowchartGroups, styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -175,6 +175,7 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
         start.replaceChildren(mirrored);
       }
     }
+    shadeFlowchartGroups(diagram);
     emphasizeFlowchartArrows(diagram);
     for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
       shadow.setAttribute('dx', '0');

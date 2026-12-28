@@ -1,4 +1,4 @@
-import { usageFork, controlFlows, diagramExamples, parallelFlows, releaseFlow, routingStress, stagedFlow, workerPools } from './mermaid-examples';
+import { usageFork, controlFlows, diagramExamples, parallelFlows, releaseFlow, routingStress, stagedFlow, nestedCluster, workerPools } from './mermaid-examples';
 import {test,expect,type Locator,type Page} from '@playwright/test';
 import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
@@ -666,6 +666,37 @@ test('grouped flowchart keeps the outgoing and return lines straight across the 
   expect(heights[1].start - heights[0].start).toBeGreaterThan(8);
 });
 
+test('Mermaid separates nested groups and keeps sibling backgrounds consistent', async ({page}) => {
+  const render = await routeDiagram(page);
+  const group = (id: string) => page.locator(`g.cluster[id$="-${id}"] > rect`);
+  const fill = (id: string) => group(id).evaluate(rect => getComputedStyle(rect).fill);
+  for (const dark of [false, true]) {
+    await render(nestedCluster, dark);
+    const inner = await fill('DN1');
+    expect.soft(inner).not.toBe(await fill('Cluster'));
+    expect.soft(await fill('DN2')).toBe(inner);
+    expect.soft(await fill('DN3')).toBe(inner);
+
+    await render(`flowchart LR
+      subgraph Outer
+        subgraph Middle
+          subgraph Inner
+            A --> B
+          end
+        end
+      end
+      subgraph Peer
+        C --> D
+      end
+      B --> C
+      style Middle stroke:#336699`, dark, 0.8);
+    expect(await fill('Middle')).toBe(inner);
+    expect(await fill('Inner')).toBe(await fill('Outer'));
+    expect(await fill('Peer')).toBe(await fill('Outer'));
+    await expect(group('Middle')).toHaveCSS('stroke', 'rgb(51, 102, 153)');
+  }
+});
+
 test('Mermaid renders warm groups and honors explicit group styles', async ({page}, info) => {
   const render = await routeDiagram(page);
   const svg = page.locator('body > svg');
@@ -680,7 +711,10 @@ test('Mermaid renders warm groups and honors explicit group styles', async ({pag
     const group = dark
       ? ['rgb(53, 49, 43)', 'rgb(81, 75, 66)', 'rgb(244, 239, 229)']
       : ['rgb(239, 237, 230)', 'rgb(227, 223, 214)', 'rgb(35, 36, 33)'];
-    expect.soft(palette).toEqual([group, group]);
+    const nested = dark
+      ? ['rgb(72, 66, 56)', 'rgb(104, 96, 82)', group[2]]
+      : ['rgb(250, 249, 245)', 'rgb(208, 201, 189)', group[2]];
+    expect.soft(palette).toEqual([group, nested]);
     const rows = await svg.locator("g.node text > tspan").allTextContents();
     expect.soft(rows).toContain("facplf_workflow_run_helper");
   }
@@ -1681,7 +1715,7 @@ for (const dark of [false, true]) {
         return {problems, exchanges, messages: messages.length, captions, serviceCount, links};
       }, dark);
       if ('nodes' in example) {
-        expect.soft(result.tips, name).toHaveLength(result.count);
+        expect.soft(result.tips, name).toHaveLength(result.count - ('undirected' in example ? example.undirected : 0));
         expect.soft(result.centers, name).toHaveLength(example.nodes);
         if ('edges' in example) {
           expect.soft(result.edges.sort(), name).toEqual(example.edges.split(' ').sort());

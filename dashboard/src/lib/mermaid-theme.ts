@@ -10,6 +10,10 @@ export function flowchartStyles(dark: boolean) {
       stroke: ${dark ? '#514b42' : '#e3dfd6'};
       filter: none;
     }
+    .cluster[data-look="neo"] > rect[data-alternate] {
+      fill: ${dark ? '#484238' : '#faf9f5'};
+      stroke: ${dark ? '#686052' : '#d0c9bd'};
+    }
     .cluster .cluster-label text { fill: ${ink}; }
     .node.default[data-look="neo"] > .label-container {
       fill: ${dark ? '#24231f' : '#ffffff'};
@@ -30,6 +34,22 @@ export function flowchartStyles(dark: boolean) {
     .flowchart-link.edge-thickness-thick { stroke: ${accent}; stroke-width: 2.5px; }
     .marker.flowchart-v2 { stroke: ${ink}; fill: ${ink}; }
     .marker.flowchart-v2.emphasis { stroke: ${accent}; fill: ${accent}; }`;
+}
+
+// ELK emits nested groups as siblings. Measure the painted frames together
+// so translated groups use the same coordinates, even when zoomed.
+export function shadeFlowchartGroups(svg: SVGSVGElement) {
+  const rects = svg.querySelectorAll<SVGRectElement>('g.cluster[data-look="neo"] > rect');
+  if (rects.length < 2) return;
+  const frames = [...rects].map(rect => rect.getBoundingClientRect());
+  frames.forEach((box, index) => {
+    let depth = 0;
+    for (const outer of frames) {
+      if (outer.left < box.left && outer.top < box.top
+        && outer.right > box.right && outer.bottom > box.bottom) depth++;
+    }
+    if (depth % 2) rects[index].setAttribute('data-alternate', '');
+  });
 }
 
 // Mermaid shares marker definitions between normal and thick arrows. A separate
