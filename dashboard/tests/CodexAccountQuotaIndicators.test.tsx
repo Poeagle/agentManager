@@ -466,9 +466,8 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
         quota_segments:weekly?undefined:[{start:'00:00',end:'00:02',quota:null},{start:'00:02',end:'00:03',quota:0.43}],
         rows:[{...row,name:weekly?'本轮用户':'今日用户',actual_quota:weekly?48:0.43}]}};
     }
-    if(path.includes('dimension=model'))return {usage:{cycle,dimension:'model',rows:[{...row,name:'模型甲'}]}};
     if(path.includes('view=cycle'))return {usage:{cycle,dimension:'project',partial:true,rows:[{...row,children:[
-      {...row,name:'成员甲',directory_requests:3,children:[{...row,name:'模型甲'}]}]}]}};
+      {...row,name:'成员甲',directory_requests:3}]}]}};
     const date=new URL(path,'https://example.test').searchParams.get('from');
     return {usage:{dimension:'project',checked_at:date+'T00:03:45+08:00',timezone:'Asia/Taipei',
       quota_segments:[{start:'00:00',end:'00:02',quota:0.2},{start:'00:02',end:'00:03',quota:0.23}],
@@ -491,11 +490,10 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(within(header).getByRole('group',{name:'统计范围'})).toBeVisible();
   expect(within(header).queryByRole('group',{name:'排名维度'})).toBeNull();
   fireEvent.click(within(dialog).getByRole('button',{name:'展开 项目'}));
-  fireEvent.click(within(dialog).getByRole('button',{name:'展开 成员甲'}));
-  expect(within(dialog).getByText('模型甲')).toBeVisible();
+  expect(within(dialog).queryByRole('button',{name:'展开 成员甲'})).toBeNull();
   expect(within(dialog).queryByRole('columnheader',{name:'排名'})).toBeNull();
   expect(within(dialog).getByRole('rowheader',{name:'项目'})).toHaveTextContent('1 用户');
-  expect(within(dialog).getByRole('rowheader',{name:'成员甲'})).toHaveTextContent('1 模型');
+  expect(within(dialog).getByRole('rowheader',{name:'成员甲'})).toHaveTextContent(/^成员甲$/);
   expect(within(dialog).getByTitle(/3 笔按工作目录归属/)).toHaveTextContent('成员甲');
   fireEvent.click(within(dialog).getByRole('button',{name:'收起 项目'}));
   expect(header).toHaveTextContent('已用 48%');
@@ -553,8 +551,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   fireEvent.click(within(dialog).getByRole('button',{name:'项目'}));
   expect(within(dialog).getByRole('rowheader')).toHaveTextContent('项目');
   expect(within(dialog).getAllByRole('button',{name:'统计说明'})).toHaveLength(1);
-  fireEvent.click(within(dialog).getByRole('button',{name:'模型'}));
-  expect(await screen.findByRole('rowheader',{name:'模型甲'})).toBeVisible();
+  expect(within(dialog).queryByRole('button',{name:'模型'})).toBeNull();
   vi.mocked(fetchJSON).mockReset();
 });
 

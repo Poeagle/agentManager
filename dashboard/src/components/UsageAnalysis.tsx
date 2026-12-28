@@ -36,9 +36,9 @@ function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
  return item.totals;
 }
 
-// The table passes a single filtered leaf per model. Never sum the parent a second time.
+// The table passes a single filtered row per project and time bucket. Never sum the parent a second time.
 function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
- const projects=new Map<string,Entry>(), models=new Map<string,Entry>(), series=new Map<number,Totals>();
+ const projects=new Map<string,Entry>(), series=new Map<number,Totals>();
  const totals=blank(), incomplete=new Set<Metric>();
  const referenced=new Set<number>(),partialAmounts=new Set<number>();
  const references=apiMode?undefined:referenceSummary(rows).usd_references;
@@ -50,9 +50,8 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
   if (!Number.isFinite(stamp)) {undated=true;continue;}
   const targets=[totals];
   if(row.project_count==null){
-   const model=row.models?.[0]?.model;
    const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
-   targets.push(entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd),entry(models,model??'',model||'未知模型'));
+   targets.push(entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd));
   }
   if (!series.has(stamp)) series.set(stamp,blank());
   targets.push(series.get(stamp)!);
@@ -78,7 +77,7 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
   const peak=points.reduce((best,p)=>p.value>best.value?p:best);
   return [{key,points,firstAt:timeline[0].at,lastAt:timeline[timeline.length-1].at,mean:totals[key]!/points.length,peak,series,referenced,partialAmounts}];
  });
- return {totals,rates,projects,models,incomplete,undated,references};
+ return {totals,rates,projects,incomplete,undated,references};
 }
 
 function Ranking({title,entries,metric,total,currency}:{currency?:string;title:string;entries:Map<string,Entry>;metric:Metric;total:number|null}) {
@@ -301,12 +300,12 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
   [summaryRows,rows,overview,hourly,apiMode]);
  const ranking=useMemo(()=>{
   if(!ranks)return summary;
-  const projects=new Map<string,Entry>(),models=new Map<string,Entry>();
+  const projects=new Map<string,Entry>();
   for(const item of ranks){
-   (item.kind==='project'?projects:models).set(item.key,{label:item.label,path:item.path,
+   if(item.kind==='project')projects.set(item.key,{label:item.label,path:item.path,
     totals:{amount:apiMode?item.api_amount:item.amount,tokens:item.tokens,quota:item.quota}});
   }
-  return {projects,models};
+  return {projects};
  },[summary,ranks,apiMode]);
  const [selected,setMetric]=useState<Metric>('amount');
  if (!rows.length) return <p className="ci-muted">{empty}</p>;
@@ -336,7 +335,6 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
    key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {rankingControl??<div className="ci-rankings">
    <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
-   <Ranking currency={currency} title="模型占比" entries={ranking.models} metric={metric} total={totals[metric]}/>
   </div>}
   <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按所选时段内的预估金额占比分摊，1 点为 1 个百分点。'}</p>
  </div>;

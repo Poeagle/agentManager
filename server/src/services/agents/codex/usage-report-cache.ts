@@ -8,9 +8,8 @@ import type { ReportResult, ReportTarget } from './usage-reports.js';
 
 export const usageReportCacheLimit = 128 * 1024 * 1024;
 type Report = Omit<ReportResult, 'bytes'>;
-// Read v12 until the upgraded writer replaces the last pre-upgrade snapshot.
-const legacyFormat = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
-const format = `octoally-usage-report-13:${USAGE_RULE_VERSION}\n`;
+// Older snapshots contain model rankings. Rebuild from the unchanged receipt ledger.
+const format = `octoally-usage-report-14:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const filename = (key: string) => `${digest(key)}.report`;
 
@@ -128,8 +127,7 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
       if (!size || size > usageReportCacheLimit) return;
       try {
         const text = engine?.readSnapshot(join(root,file))??readFileSync(join(root, file), 'utf8');
-        const legacy=text.startsWith(legacyFormat);
-        if (!legacy&&!text.startsWith(format)) return;
+        if (!text.startsWith(format)) return;
         const separator = format.length + 64;
         const body = text.slice(separator + 1);
         if (text[separator] !== '\n' || digest(body) !== text.slice(format.length, separator)) return;
@@ -137,7 +135,6 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
         if (report.key !== key || !Array.isArray(report.day?.rows) || !Array.isArray(report.hour?.rows)
           || !Number.isFinite(Date.parse(report.generatedAt))) return;
         let bytes=Buffer.byteLength(body);
-        if(legacy)return {...report,bytes};
         for(const item of Object.values(report.hierarchy?.dates??{})){
           const block:unknown=item.orders;
           if(typeof block!=='string')return;

@@ -517,7 +517,7 @@ function combineBuckets(buckets:RankBucket[],range:RankRange){
     if(range.from&&date<range.from||range.to&&date>range.to||
        range.start_ms!=null&&at<range.start_ms||range.end_ms!=null&&at>range.end_ms)continue;
     for(const row of rows){
-      const key=row.kind+':'+row.key;
+      const key=row.key;
       const entry=sums.get(key);
       if(!entry){
         sums.set(key,{...row,...row.usd_references?{usd_references:row.usd_references.map(r=>({...r}))}:{}});
@@ -802,7 +802,6 @@ async function collectRankings(snapshot:ReportResult,unit:'hour'|'day',range:Ran
   return rangeShares(result.rows,snapshot[unit],unit,range,packed?.days.reduce((n,[,d])=>n+d.count,0)??source.length);
 }
 
-// Project and model ranks have the same denominator, never add both together.
 function rangeShares(rows:UsageRank[],usage:UsageReport,unit:'hour'|'day',range:RankRange,count:number){
   if(!('quota_basis' in usage)||usage.quota_basis!=='period')return rows;
   let points:number|null=null;
@@ -815,7 +814,7 @@ function rangeShares(rows:UsageRank[],usage:UsageReport,unit:'hour'|'day',range:
       points=(points??0)+sample.quota;
     }
   }
-  const total=rows.reduce((sum,row)=>sum+(row.kind==='project'?row.amount??0:0),0);
+  const total=rows.reduce((sum,row)=>sum+(row.amount??0),0);
   for(const row of rows)row.quota=quotaShare(row.amount,total,points);
   return rows;
 }

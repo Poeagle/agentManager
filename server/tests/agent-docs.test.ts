@@ -4507,7 +4507,7 @@ it('keeps schedule discovery on the requested object across Chinese word order',
   for (const [q,expected] of [
     ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
     ['定时任务列表','GET /api/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
-    ['项目用户模型交叉用量','GET /api/codex/environments/:id/insights'],
+    ['项目用户交叉用量','GET /api/codex/environments/:id/insights'],
     ['按工作目录统计非平台用户','GET /api/codex/environments/:id/insights'],
     ['账号用户排名','GET /api/codex/environments/:id/insights'],
     ['今日重置前后分段排名','GET /api/codex/environments/:id/insights'],

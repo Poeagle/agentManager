@@ -56,7 +56,7 @@ npm run test:regression:accounts
 | 问题 / 触发条件 | 预期结果 | 自动化用例 |
 |---|---|---|
 | Provider 增加时挤占工作区顶栏 | 顶栏保留一个 Codex 入口。Provider 标签显示额度或余额，切换时窗口保持居中和同样宽高。账号信息与 Token 摘要同一行，窄屏可横向滚动，使用重置卡后更新对应标签的额度。共享钱包仍可查看同组数据 | [顶栏 E2E](../e2e/workspace-header-accounts.spec.ts)、[额度权限与切换](../dashboard/tests/CodexAccountQuotaIndicators.test.tsx)、[共享钱包](../dashboard/tests/CodexEngineGrouping.test.tsx) |
-| 账号与 API 用量格式不一致，或网关倍率变更 | 时间、项目、模型行逐项附估算。倍率匹配确切模型和请求时间，缺证据时保持未知 | [CodexAccountInsights.test.tsx](../dashboard/tests/CodexAccountInsights.test.tsx)、[usage-periods.spec.ts](../e2e/usage-periods.spec.ts)、[model-pricing.test.ts](../server/tests/model-pricing.test.ts) |
+| 账号与 API 用量格式不一致，或网关倍率变更 | 时间、项目行逐项附估算，订阅日报可展开用户。倍率匹配确切模型和请求时间，缺证据时保持未知 | [CodexAccountInsights.test.tsx](../dashboard/tests/CodexAccountInsights.test.tsx)、[usage-periods.spec.ts](../e2e/usage-periods.spec.ts)、[model-pricing.test.ts](../server/tests/model-pricing.test.ts) |
 | Claude 官方模型经兼容网关接入 | 悬停显示发布日期、官方参考价和已配置倍率。编辑与重开 Provider 保留倍率 | [claude-agent.test.ts](../server/tests/claude-agent.test.ts)、[ConversationControls.test.tsx](../dashboard/tests/ConversationControls.test.tsx)、[claude-provider-flow.spec.ts](../e2e/claude-provider-flow.spec.ts) |
 | 两个登录账号都使用 openai Provider | 以环境 ID 路由，不能串到另一个账号 | [codex-environments.test.ts](../server/tests/codex-environments.test.ts) 的 two OpenAI accounts 用例 |
 | 普通用户未获授权，或管理员不在授权列表 | 普通用户不可见且直接请求拒绝；管理员默认有权配置和使用 | [codex-environments.test.ts](../server/tests/codex-environments.test.ts) 的 private accounts / direct REST / administrators 用例；[codex-environments.spec.ts](../e2e/codex-environments.spec.ts) |

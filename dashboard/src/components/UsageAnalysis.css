@@ -97,7 +97,7 @@
 .ci-ticks[data-dense=true] span:first-child {transform:translateX(-10%);}
 .ci-ticks[data-dense=true] span:last-child {transform:translateX(-100%);}
 .ci-no-chart {text-align:center; color:var(--text-secondary); padding:44px 0;}
-.ci-rankings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; border-block:1px solid var(--border); padding:12px 8px; }
+.ci-rankings { display:grid; grid-template-columns:minmax(0,1fr); border-block:1px solid var(--border); padding:12px 8px; }
 .ci-ranking header {justify-content:space-between; margin-bottom:6px;}
 .ci-ranking + .ci-ranking {border-left:1px solid var(--border);padding-left:18px;}
 .ci-share { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) 96px 54px; align-items:center; gap:10px; line-height:26px; }
@@ -108,7 +108,6 @@
 .ci-share i {display:block; height:100%; background:var(--series); border-radius:3px;}
 .ci-analysis :focus-visible,.ci-interval :focus-visible {outline:2px solid var(--accent); outline-offset:-1px;}
 @container (max-width:1000px) {
- .ci-rankings {grid-template-columns:minmax(0,1fr);}
  .ci-ranking + .ci-ranking {padding-left:0;border:0;}
 }
 @container (max-width:580px) {

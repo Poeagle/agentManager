@@ -52,46 +52,31 @@ struct Period {
     projects: HashSet<String>,
     ranks: Ranks,
 }
-type Ranks = IndexMap<(String, String), V>;
+type Ranks = IndexMap<String, V>;
 fn rank(ranks: &mut Ranks, project: &V, leaf: &V) {
-    let name = leaf["model"].as_str().unwrap_or("");
-    for (kind, key, label, path) in [
-        (
-            "project",
-            project[0].as_str().unwrap_or(""),
-            project[1].as_str().unwrap_or(""),
-            &project[2],
-        ),
-        (
-            "model",
-            name,
-            if name.is_empty() {
-                "未知模型"
-            } else {
-                name
-            },
-            &V::Null,
-        ),
-    ] {
-        let r=ranks.entry((kind.into(),key.into())).or_insert_with(||{
- let mut item=json!({"kind":kind,"key":key,"label":label,"tokens":null,"amount":null,"quota":null,"api_amount":null});
- if path.is_string(){item["path"]=path.clone()}item
- });
-        if r["path"] != *path {
-            r.as_object_mut().unwrap().remove("path");
+    let key = project[0].as_str().unwrap_or("");
+    let path = &project[2];
+    let r = ranks.entry(key.into()).or_insert_with(|| {
+        let mut item = json!({"kind":"project","key":key,"label":project[1],"tokens":null,"amount":null,"quota":null,"api_amount":null});
+        if path.is_string() {
+            item["path"] = path.clone()
         }
-        for (key, v) in [
-            ("tokens", &leaf["tokens"]["total_tokens"]),
-            ("amount", &leaf["estimated_usd"]),
-            ("api_amount", &leaf["api_cost"]["amount"]),
-            ("quota", &leaf["actual_quota"]),
-        ] {
-            if let Some(n) = v.as_f64().filter(|n| *n >= 0.) {
-                add(&mut r[key], n)
-            }
-        }
-        references(r, leaf);
+        item
+    });
+    if r["path"] != *path {
+        r.as_object_mut().unwrap().remove("path");
     }
+    for (key, v) in [
+        ("tokens", &leaf["tokens"]["total_tokens"]),
+        ("amount", &leaf["estimated_usd"]),
+        ("api_amount", &leaf["api_cost"]["amount"]),
+        ("quota", &leaf["actual_quota"]),
+    ] {
+        if let Some(n) = v.as_f64().filter(|n| *n >= 0.) {
+            add(&mut r[key], n)
+        }
+    }
+    references(r, leaf);
 }
 impl Period {
     fn new(date: &V, hour: &V, hourly: bool) -> Self {

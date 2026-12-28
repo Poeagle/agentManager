@@ -84,6 +84,11 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(native.statusCode,native.body).toBe(200);
   expect(native.json().usage.rows).toMatchObject([{tokens:{total_tokens:260}}]);
   expect((await app.inject({url:base+'/insights?granularity=bogus',headers})).statusCode).toBe(400);
+  expect((await app.inject({url:base+'/insights?dimension=model',headers})).statusCode).toBe(400);
+  const daily=(await app.inject({url:base+'/insights?dimension=day',headers})).json().usage;
+  expect(daily.groups).toMatchObject([{kind:'date',childKind:'project',childCount:1}]);
+  const child=await app.inject({url:base+'/insights?dimension=day&version='+daily.version+'&parent='+encodeURIComponent(daily.groups[0].key),headers});
+  expect(child.json().usage.groups).toMatchObject([{kind:'project',childCount:0,metrics:{tokens:{total_tokens:260}}}]);
  });
  it('keeps authorized Claude Providers available without native configuration and honors revocation',async()=>{
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:admin.id});
@@ -307,10 +312,12 @@ describe('Codex account environments and platform ACLs',()=>{
    expect((await read('&dimension=invalid')).statusCode).toBe(400);
    expect((await read('&secondary=user')).statusCode).toBe(400);
    expect((await read('&dimension=user&secondary=user')).statusCode).toBe(400);
-   const nested=await read('&dimension=model&secondary=user');
-   expect(nested.json().usage.rows[0]).toMatchObject({name:model,children:[{name:'未归属',
-     children:[{name:'Project',requests:2,actual_quota:41}]}]});
-   expect((await read('&dimension=model&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
+   expect((await read('&dimension=model')).statusCode).toBe(400);
+   expect((await read('&dimension=project&secondary=model')).statusCode).toBe(400);
+   const nested=await read('&dimension=project&secondary=user');
+   expect(nested.json().usage.rows[0]).toMatchObject({name:'Project',children:[{name:'未归属',requests:2,actual_quota:41}]});
+   expect(nested.json().usage.rows[0].children[0]).not.toHaveProperty('children');
+   expect((await read('&dimension=user&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
    expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);
    status(reset+60);
    await refreshUsageReports();

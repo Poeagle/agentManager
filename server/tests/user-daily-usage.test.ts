@@ -1064,11 +1064,12 @@ it('splits daily and weekly quota by USD when users have identical request and t
  expect(weekly.rows[1].actual_quota).toBeCloseTo(2);
  const projects=accountCycle({account:'native',dimension:'project'});
  expect(projects.rows).toMatchObject([{name:'same',requests:2,children:[
-   {name:'daily-other',requests:1,children:[{name:'gpt-6-astra',requests:1}]},
-   {name:'daily-owner',requests:1,children:[{name:'gpt-6-sol',requests:1}]}]}]);
+   {name:'daily-other',requests:1},
+   {name:'daily-owner',requests:1}]}]);
  expect(projects.rows[0].children![0].actual_quota).toBeCloseTo(10);
- expect(accountCycle({account:'native',dimension:'model',secondary:'user'}).rows[0])
-   .toMatchObject({name:'gpt-6-astra',children:[{name:'daily-other',children:[{name:'same',requests:1}]}]});
+ expect(projects.rows[0].children![0]).not.toHaveProperty('children');
+ expect(weekly.rows[0]).toMatchObject({name:'daily-other',children:[{name:'same',requests:1}]});
+ expect(weekly.rows[0].children![0]).not.toHaveProperty('children');
 
  const project=accountCycle({account:'native'}).rows[0];
  expect(project.actual_quota).toBe(12);

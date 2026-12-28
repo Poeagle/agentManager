@@ -195,7 +195,7 @@ it('seals complete minutes, overlays the open minute once and restores daily tre
   expect(rankingPage(index,{account,day,dimension:'project'},false).rows).toMatchObject([
     {name:'app',requests:3,actual_quota:6,children:[{name:'alice',requests:2},{name:'bob',requests:1}]}
   ]);
-  expect(rankingPage(index,{account,day,dimension:'model',secondary:'user'},false).rows[0].tokens.total_tokens).toBe(360);
+  expect(rankingPage(index,{account,day,dimension:'project',secondary:'user'},false).rows[0].tokens.total_tokens).toBe(360);
   const page=(offset:number)=>rankingPage(index,{account,day,dimension:'user',limit:1,offset},false);
   expect(page(0)).toMatchObject({next_offset:1,rows:[{name:'alice',actual_quota:4}],quota_segments:[
     {rows:[{name:'alice',actual_quota:6,requests:2,children:[{name:'app',tokens:{total_tokens:240}}]}]},

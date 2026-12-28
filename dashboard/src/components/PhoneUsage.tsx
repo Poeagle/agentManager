@@ -127,7 +127,7 @@ async function loadAccount(account:AccountReport,day:string,signal:AbortSignal):
   })};
 }
 
-const labels={project:'项目',user:'用户',model:'模型'};
+const labels={project:'项目',user:'用户'};
 function toRankingRow(details:AccountRankingRow):Row{
   return {name:details.name,details,tokens:details.tokens.total_tokens,quota:details.actual_quota,
     amount:details.estimated_usd,unit:'USD',partial:details.usd_coverage.covered<details.requests,
@@ -201,7 +201,7 @@ export function AccountRankingButton({account,userId,isAdmin,amount,color,name,c
   return <>
     {!children && <span className="phone-account-name" title={name}>{name}</span>}
     <button type="button" className={children?'desktop-account':'phone-account'}
-      aria-label={`${name} 当前会话剩余额度或余额 ${amount}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'、用户排名和模型排名':''}`} style={children?undefined:{color}}
+      aria-label={`${name} 当前会话剩余额度或余额 ${amount}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'和用户排名':''}`} style={children?undefined:{color}}
       aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
       {children || <span>{amount==='暂不可用'?'—':amount}</span>}
     </button>
@@ -325,7 +325,7 @@ function RankingEntry({row,levels,depth=0}:{row:Row;levels:RankingDimension[];de
     <tr data-depth={depth} className={open?'ranking-open':undefined}>
       <th scope="row" aria-label={row.name}>
         <UsageTreeLabel label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
-          kind={kind} childKind={levels[depth+1]} depth={depth} size={row.children?.length??0}
+          kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
           open={open} toggle={()=>setOpen(!open)}/>
       </th>
       <td className="ranking-detail">{exact(row.details?.requests)}</td>

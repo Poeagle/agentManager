@@ -334,9 +334,6 @@
   background: var(--bg-primary);
   pointer-events: none;
 }
-.ranking-period[data-dimension] { grid-template-columns: repeat(3, 1fr); }
-.ranking-period[data-dimension]::before { width: calc((100% - 4px) / 3); }
-.ranking-period[data-dimension="model"]::before { transform: translateX(200%); }
 .ranking-period[data-dimension="user"]::before,
 .ranking-period[data-period="today"]::before { transform: translateX(100%); }
 .ranking-period button {

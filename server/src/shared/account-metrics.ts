@@ -53,7 +53,7 @@ export function aggregateMetrics(rows:Metrics[]):Metrics{
 }
 
 export type UsageRank = ReferencedCost & {
- kind:'project'|'model'; key:string; label:string; path?:string;
+ kind:'project'; key:string; label:string; path?:string;
  tokens:number|null; quota:number|null; amount:number|null; api_amount:number|null;
 };
 
@@ -61,10 +61,10 @@ export type AccountCycle = {
   start_at:string; reset_at:string; checked_at:string; quota_checked_at:string;
   used_percent:number; remaining_percent:number; stale:boolean;
 };
-export const rankingDimensions=['project','user','model'] as const;
+export const rankingDimensions=['project','user'] as const;
 export type RankingDimension=typeof rankingDimensions[number];
-export function rankingOrder(first:RankingDimension,second?:RankingDimension){
-  return [first,...second?[second]:[],...rankingDimensions.filter(key=>key!==first&&key!==second)];
+export function rankingOrder(first:RankingDimension):RankingDimension[]{
+  return first==='project'?['project','user']:['user','project'];
 }
 // Preserve receipt paths in the ledger, but group reports by project name.
 // Keep the virtual superAgent project distinct from a real directory of that name.

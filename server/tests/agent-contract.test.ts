@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.9.0');
+    expect(contract.version).toBe('7.10.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
       .toContain('openCode and dsh send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
@@ -37,7 +37,7 @@ describe('Agent API contract', () => {
     for (const path of ['messages','tabs','batches','batches/:id/seal'])
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path==='/api/agent-docs/'+path)?.description).toMatch(/notification-only/i);
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
-    expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.request?.dimension?.type).toBe('project | user | model');
+    expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.request?.dimension?.type).toBe('project | user');
     expect(quota).toContain('quota_segments[].rows');
     expect(quota).toContain('unattributed');
     expect(quota).toContain('directory_requests');

@@ -60,7 +60,7 @@ test('period allocations remain coherent across dimensions, expansion and search
  await expect(page.getByText('用量报表采集：2026/11/14 16:00:00')).toBeVisible();
  await details.getByRole('button',{name:'关闭采集详情'}).click();
  await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('week');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
- await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');await expect(project().locator('td').nth(10)).toHaveText('50.0%');await page.getByRole('button',{name:'展开 A 模型'}).click();await expect(page.getByRole('row').filter({has:page.getByText('fixture-model',{exact:true})}).locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
+ await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');await expect(project().locator('td').nth(10)).toHaveText('50.0%');await expect(page.getByText('fixture-model',{exact:true})).toHaveCount(0);
  await page.getByLabel('统计维度').selectOption('hour');await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('month');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
 });
 
@@ -113,8 +113,8 @@ test('keeps large counts and costs readable and pins project names while scrolli
  expect(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath('combined-usage-cost.png')});
 
- await page.getByRole('button',{name:`展开 ${project} 模型`}).click();
- await expect(table.getByRole('row').filter({has:page.getByText('fixture-model',{exact:true})}).locator('td').nth(9)).toHaveText('150.29 | 15 (10.02)');
+ await expect(page.getByRole('option',{name:'模型'})).toHaveCount(0);
+ await expect(table.getByText('fixture-model',{exact:true})).toHaveCount(0);
  await page.setViewportSize({width:390,height:844});
  await expect(path).toHaveCSS('text-overflow','ellipsis');
  expect(await scroll.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
@@ -192,7 +192,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await expect(more).toBeFocused();
  await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · $72.00');
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('32.0%');
- await expect(page.getByRole('region',{name:'模型占比'})).toContainText('41.0%');
+ await expect(page.getByRole('region',{name:'模型占比'})).toHaveCount(0);
  await slider.press('Home');
  await expect(slider).toHaveAttribute('aria-valuetext','2026-11-01 · $58.00');
  await slider.hover({position:{x:5,y:18}});
@@ -312,8 +312,8 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await expect(page.getByRole('button',{name:/Token 总量/})).toContainText('444M');
  expect(await page.locator('.codex-insights').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath('usage-selection-mobile.png')});
- await page.getByRole('region',{name:'模型占比'}).scrollIntoViewIfNeeded();
- await expect(page.getByRole('region',{name:'模型占比'})).toBeInViewport();
+ await page.getByRole('region',{name:'项目占比'}).scrollIntoViewIfNeeded();
+ await expect(page.getByRole('region',{name:'项目占比'})).toBeInViewport();
  await page.getByRole('button',{name:'每日项目用量'}).click();
  await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-24');
  await expect(page.getByRole('table',{name:'用量统计'})).toBeVisible();
@@ -357,7 +357,7 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 16:00 · 60K');
 });
 
-test('keeps title, totals, pagination and close together in both ranking dialogs',async({page},info)=>{
+test('keeps title, totals, pagination and close together in the project ranking dialog',async({page},info)=>{
  const rows=Array.from({length:155},(_,i)=>{
   const metrics={tokens:{total_tokens:(155-i)*5995000}};
   return {date:'2026-11-30',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
@@ -369,36 +369,35 @@ test('keeps title, totals, pagination and close together in both ranking dialogs
  await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
  await page.getByRole('button',{name:'用量分析'}).click();
  await page.getByRole('button',{name:/Token 总量/}).click();
- for(const title of ['项目占比','模型占比']){
-  await page.setViewportSize({width:1080,height:800});
-  await page.getByRole('region',{name:title}).getByRole('button',{name:'查看全部 155 项'}).click();
-  const dialog=page.getByRole('dialog',{name:title});
-  const summary=dialog.getByText(/Token 总量.*155 项/);
-  const next=dialog.getByRole('button',{name:'下一页'});
-  const close=dialog.getByRole('button',{name:'关闭'+title});
-  const controls=[dialog.getByRole('heading',{name:title}),summary,dialog.getByRole('button',{name:'上一页'}),next,close];
-  const checkRow=async()=>{
-   const centers=await Promise.all(controls.map(async item=>{
-    const box=(await item.boundingBox())!;
-    return box.y+box.height/2;
-   }));
-   expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
-  };
-  await checkRow();
-  await dialog.screenshot({path:info.outputPath(title+'-desktop.png')});
-  await dialog.locator('.ci-share').last().scrollIntoViewIfNeeded();
-  await expect(next).toBeInViewport();
-  await next.click();
-  await expect(dialog.locator('.ci-share').first()).toBeInViewport();
-  await expect(dialog).toContainText('51 – 100');
-  await page.setViewportSize({width:390,height:800});
-  await checkRow();
-  await dialog.screenshot({path:info.outputPath(title+'-mobile.png')});
-  await page.setViewportSize({width:320,height:700});
-  for(const control of controls) await expect(control).toBeInViewport();
-  expect(await dialog.evaluate(node=>[node,node.querySelector('header')!].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
-  await close.click();
- }
+ const title='项目占比';
+ await page.setViewportSize({width:1080,height:800});
+ await page.getByRole('region',{name:title}).getByRole('button',{name:'查看全部 155 项'}).click();
+ const dialog=page.getByRole('dialog',{name:title});
+ const summary=dialog.getByText(/Token 总量.*155 项/);
+ const next=dialog.getByRole('button',{name:'下一页'});
+ const close=dialog.getByRole('button',{name:'关闭'+title});
+ const controls=[dialog.getByRole('heading',{name:title}),summary,dialog.getByRole('button',{name:'上一页'}),next,close];
+ const checkRow=async()=>{
+  const centers=await Promise.all(controls.map(async item=>{
+   const box=(await item.boundingBox())!;
+   return box.y+box.height/2;
+  }));
+  expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
+ };
+ await checkRow();
+ await dialog.screenshot({path:info.outputPath(title+'-desktop.png')});
+ await dialog.locator('.ci-share').last().scrollIntoViewIfNeeded();
+ await expect(next).toBeInViewport();
+ await next.click();
+ await expect(dialog.locator('.ci-share').first()).toBeInViewport();
+ await expect(dialog).toContainText('51 – 100');
+ await page.setViewportSize({width:390,height:800});
+ await checkRow();
+ await dialog.screenshot({path:info.outputPath(title+'-mobile.png')});
+ await page.setViewportSize({width:320,height:700});
+ for(const control of controls) await expect(control).toBeInViewport();
+ expect(await dialog.evaluate(node=>[node,node.querySelector('header')!].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+ await close.click();
 });
 
 test('retains legacy interval shares when the full denominator is unavailable on mobile',async({page})=>{
@@ -468,8 +467,8 @@ test('rolls up historical and current superAgent paths with separate agent drill
  await expect(page.getByText('QQ / QQ 机器人 / Demo',{exact:true})).toBeVisible();
  const bot=page.getByText('企微 / 运维平台群聊 / AI 运维平台',{exact:true});
  await expect(bot).toBeVisible();
- await web.getByRole('button').click();
- await expect(page.getByText('fixture',{exact:true})).toBeVisible();
+ await expect(web.getByRole('button')).toHaveCount(0);
+ await expect(page.getByText('fixture',{exact:true})).toHaveCount(0);
  await page.screenshot({path:info.outputPath('superagent-usage.png')});
  await page.setViewportSize({width:390,height:844});
  await expect(bot).toBeInViewport({ratio:1});
@@ -496,7 +495,8 @@ test('opens cached account periods and reads only expanded dates without replayi
   if(dimension){
     const detail={...row,requests:1,usd_coverage:{covered:1,total:1},usd_breakdown:{input:1,cache:0.2,output:0.8,reasoning:0}};
     return route.fulfill({json:{usage:{dimension,report_generated_at:'2026-12-26T13:00:00Z',
-      rows:[{...detail,name:'成员甲',children:[{...detail,name:'研发工作台',cwd:'/workspace',children:[{...detail,name:'测试模型'}]}]}]}}});
+      rows:dimension==='project'?[{...detail,name:'fixture',cwd:'/fixture',children:[{...detail,name:'成员甲'}]}]:
+        [{...detail,name:'成员甲',children:[{...detail,name:'研发工作台',cwd:'/workspace'}]}]}}});
   }
   const hourly=params.get('granularity')==='hour';
   const periods=params.get('view')==='periods';
@@ -527,8 +527,8 @@ test('opens cached account periods and reads only expanded dates without replayi
  await page.emulateMedia({colorScheme:'light'});
  await page.getByLabel('展开顺序').selectOption('user-project');
  await page.getByRole('button',{name:'展开 成员甲'}).click();
- await page.getByRole('button',{name:'展开 研发工作台 模型'}).click();
- await expect(page.getByText('测试模型',{exact:true})).toBeVisible();
+ await expect(page.getByText('研发工作台',{exact:true})).toBeVisible();
+ await expect(page.getByLabel('展开顺序').locator('option')).toHaveCount(2);
  await expect(page.locator('tr.ci-day')).toHaveCount(10);
  expect(queries.at(-1)).toContain('dimension=user&secondary=project');
  await page.locator('.ci-section').screenshot({path:info.outputPath('daily-users.png')});
@@ -550,14 +550,12 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
   const detail={...metrics,date:'2026-12-10',cwd:'/project',models:[{...metrics,model:'test'}]};
   const offset=Number(url.searchParams.get('offset')??0);
   if(url.searchParams.get('view')==='rankings')return route.fulfill({json:{usage:{view:'rankings',rows:[
-   {kind:'model',key:'test',label:'test',tokens:145000,amount:145,quota:14.5},
    {kind:'project',key:'project',label:'project',path:'/project',tokens:145000,amount:145,quota:14.5},
   ]}}});
   const count=offset?100:5000;
   const total=7439;
   return route.fulfill({json:{usage:{initialized:true,timezone:'UTC',quota_basis:'interval',partial:false,
    ...hourly&&periods?{view:'periods',rows,total_rows:rows.length,rankings:[
-    {kind:'model',key:'full',label:'全时段模型',tokens:2130000,amount:2130,quota:213},
     {kind:'project',key:'project',label:'全时段项目',tokens:2130000,amount:2130,quota:213},
    ]}:hourly?{
     rows:Array.from({length:Math.min(count,total-offset)},(_,j)=>({...detail,hour:rows[(j+offset)%rows.length].hour})),
@@ -572,15 +570,15 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  await page.getByRole('button',{name:'按小时'}).click();
  await expect(page.locator('.ci-average')).toContainText('2130 小时');
  console.log('Hourly chart ms',Date.now()-start,'requests',hourlyRequests.length);
- await expect(page.getByRole('region',{name:'模型占比'})).toContainText('全时段模型');
+ await expect(page.getByRole('region',{name:'模型占比'})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('全时段项目');
  expect(hourlyRequests).toEqual(['?granularity=hour&view=periods&include_rankings=true']);
  await page.getByRole('button',{name:/Token 总量/}).click();
  await expect(slider).toHaveAttribute('aria-valuetext',/1K/);
  await page.getByRole('button',{name:'近 7 天'}).click();
  await expect(page.locator('.ci-average')).toContainText('145 小时');
- await expect(page.getByRole('button',{name:'查看项目和模型占比'})).toHaveCount(0);
- await expect(page.getByRole('region',{name:'模型占比'})).toContainText('100.0%');
+ await expect(page.getByRole('button',{name:'查看项目占比'})).toHaveCount(0);
+ await expect(page.getByRole('region',{name:'项目占比'})).toContainText('100.0%');
  expect(hourlyRequests).toHaveLength(2);
  expect(hourlyRequests[1]).toContain('view=rankings');
 });
@@ -683,7 +681,7 @@ test('keeps yesterday expanded on a today-only patch and reloads it for a late c
   const date=p.get('from')!;
   details.push(date);
   const cwd=date===days[0]?'/today-'+tick:tick===2?'/corrected':'/yesterday';
-  return route.fulfill({json:{usage:{...meta,rows:[{...facts,cwd,date,models:[{...facts,model:'fixture'}]}]}}});
+  return route.fulfill({json:{usage:{...meta,dimension:'project',rows:[{...facts,cwd,name:'Project',actual_quota:null,usd_coverage:{covered:1,total:1},requests:1}]}}});
  });
  await page.goto('/tests/fixtures/usage-insights.html');
  await expect(page.getByText('/today-0',{exact:true})).toBeVisible();

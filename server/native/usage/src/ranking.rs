@@ -150,7 +150,7 @@ pub fn summarize_receipts(text: String) -> Result<String> {
     Ok(V::Array(groups.into_values().collect()).to_string())
 }
 
-type Groups = IndexMap<(V, V, V), V>;
+type Groups = IndexMap<(V, V), V>;
 fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
     for row in array(rows)? {
         let project = &input["projects"][row["_project"].as_u64().unwrap_or(0) as usize];
@@ -164,8 +164,10 @@ fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
         } else {
             &row["sender"]
         };
-        let id = (row["cwd"].clone(), user.clone(), row["model"].clone());
-        let fact=groups.entry(id).or_insert_with(||json!({"user":user,"model":row["model"],"project":project,"metrics":metrics(&json!(""))}));
+        let id = (row["cwd"].clone(), user.clone());
+        let fact = groups.entry(id).or_insert_with(
+            || json!({"user":user,"project":project,"metrics":metrics(&json!(""))}),
+        );
         let plan = &input["plans"][row["_rate"].as_u64().unwrap_or(0) as usize];
         let cost = price(row, plan);
         merge(
@@ -387,7 +389,6 @@ fn rank(input: &V, levels: &[&str]) -> Result<V> {
                 let name = match level {
                     "project" => &project["project_name"],
                     "user" if id.is_null() => &json!("未归属"),
-                    "model" if id.is_null() => &json!("未知模型"),
                     _ => id,
                 };
                 let mut row = metrics(name);
@@ -457,19 +458,14 @@ fn rank(input: &V, levels: &[&str]) -> Result<V> {
     Ok(result)
 }
 #[napi]
-pub fn ranking_orders(text: String) -> Result<String> {
+pub fn account_ranking_orders(text: String) -> Result<String> {
     let input = parse(&text)?;
     let mut orders = json!({});
     if input["day"].is_null() {
         orders["flat"] = rank(&input, &["project"])?
     }
-    for [a, b, c] in [
-        ["project", "user", "model"],
-        ["user", "model", "project"],
-        ["model", "project", "user"],
-    ] {
-        orders[format!("{a}{b}")] = rank(&input, &[a, b, c])?;
-        orders[format!("{a}{c}")] = rank(&input, &[a, c, b])?;
+    for [a, b] in [["project", "user"], ["user", "project"]] {
+        orders[format!("{a}{b}")] = rank(&input, &[a, b])?;
     }
     Ok(orders.to_string())
 }

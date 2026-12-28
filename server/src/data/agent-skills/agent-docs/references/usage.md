@@ -24,7 +24,7 @@
 
 有 `agent_api` 读权限的管理员先调 `GET /api/claude/environments`，将返回的 `id` 传给下列接口。权限不足返回 403，环境不可用返回 404。
 
-- 查 `claude_account.insights`，用 `platform_api.call` 调用 `GET /api/claude/environments/:id/insights`，例如 `path_params={"id":"anthropic"}`、`query={"dimension":"day","from":"2026-11-01","to":"2026-11-30","page":"0"}`。`dimension` 支持 `hour/day/week/month/total/project/model`。本地日期含首尾，周从周一开始，周和月扩展到自然周期。`search` 查项目、目录或模型，`project` 和 `model` 精确匹配 ID。用 `sort=total&direction=desc` 排序，`filters` 传 JSON 字符串，例如 `{"total":{"min":"1000"}}`。旧调用 `granularity=day|hour` 读取平铺的 `rows`。
+- 查 `claude_account.insights`，用 `platform_api.call` 调用 `GET /api/claude/environments/:id/insights`，例如 `path_params={"id":"anthropic"}`、`query={"dimension":"day","from":"2026-11-01","to":"2026-11-30","page":"0"}`。`dimension` 支持 `hour/day/week/month/total/project`。本地日期含首尾，周从周一开始，周和月扩展到自然周期。`search` 查项目、目录或模型，`project` 和 `model` 精确匹配 ID。用 `sort=total&direction=desc` 排序，`filters` 传 JSON 字符串，例如 `{"total":{"min":"1000"}}`。旧调用 `granularity=day|hour` 读取平铺的 `rows`。
 - 读取 `usage.groups`，按 `total` 翻页，`limit` 默认 10，最多 100。带回 `version` 和从 0 开始的 `page`，展开时用 `parent` 传分组 `key` 并重置页码。版本变化后从新首页读取。`summary` 覆盖所选范围，`sources` 反映全部来源，`inventory` 记录 Claude 扫描。核对 `partial`、缺价原因、未归属和原生来源待确认数。`api_pricing.today` 独立统计今日，历史 USD 与 CNY 按原值合计。
 - 查 `claude_account.balance`。例如 `GET /api/claude/environments/anthropic/balance?refresh=1` 强制刷新，默认复用 60 秒内的成功值。`status=available` 时读取 `amount` 和可选的 `todayActualCost`。`stale` 时标明 `lastSuccessAt`。`unsupported` 表示缺少余额协议，`unavailable` 表示读取失败。无效参数返回 400，读取期间配置变化返回 409，队列繁忙返回 503。`provider.usage.updated` 仅向有权的管理员浏览器通知变化的环境。
 
@@ -34,11 +34,11 @@
 
 查询「Codex 渠道用量归属」时，账号和余额分组报表都保留工作目录 `cwd`。带 `super_agent` 的行统一归入虚拟项目 `superAgent`，再按 `super_agent.id` 合并，显示 `super_agent.name`。例如同一个 agent 的旧产物目录和新工作目录只占一个明细分组，两个 QQ 会话的 ID 不同就分开统计。其余行按工作目录分组。平台专属目录缺少绑定时显示「未归属」。工作目录归类不能认定请求发起人或被委派的项目。
 
-查询某个 Codex 账号近期的项目消耗时把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。下一页将 `usage.next_offset` 和 `usage.version` 分别传给 `offset` 和 `version`，保留日期与粒度，直到偏移为 null。收到 409 丢弃全部旧页并从头查。默认首页最多 5,000 行，指定日期、offset 或 limit 后每页最多 100 行。以 `next_offset` 判定是否继续，末页实收累计行数应等于 `total_rows`。行数不符时停止汇总并重新查询。任一页 `partial=true` 时，即使末页 `next_offset=null`，也只能报告已覆盖部分。仅累计服务端已给出的份额，不能用可见项目金额重新分配全部观测额度。`summary.total_tokens` 覆盖本次查询的全部快照行，未知为 null。收到 `partial_reason=snapshot_limit` 表示仅覆盖快照内的记录。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按整日或整小时预估金额占比分摊的额度百分点。跨时段项目或模型排名用 view=rankings 按整个选区重算，不能相加各日项目份额。缺乏依据为 null。
+查询某个 Codex 账号近期的项目消耗时把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。下一页将 `usage.next_offset` 和 `usage.version` 分别传给 `offset` 和 `version`，保留日期与粒度，直到偏移为 null。收到 409 丢弃全部旧页并从头查。默认首页最多 5,000 行，指定日期、offset 或 limit 后每页最多 100 行。以 `next_offset` 判定是否继续，末页实收累计行数应等于 `total_rows`。行数不符时停止汇总并重新查询。任一页 `partial=true` 时，即使末页 `next_offset=null`，也只能报告已覆盖部分。仅累计服务端已给出的份额，不能用可见项目金额重新分配全部观测额度。`summary.total_tokens` 覆盖本次查询的全部快照行，未知为 null。收到 `partial_reason=snapshot_limit` 表示仅覆盖快照内的记录。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按整日或整小时预估金额占比分摊的额度百分点。跨时段项目排名用 view=rankings 按整个选区重算，不能相加各日项目份额。缺乏依据为 null。
 
 `quota_basis=period` 时，`quota_range` 为全部历史区间汇总。订阅额度与会话用量每分钟独立采集。项目分摊随扫描更新，尚未覆盖的区间等待后续扫描。页面每五分钟兜底读取缓存。排查「未分摊额度」时，按上例读取账号报表一次，查看 quota_range.unallocated_reasons 中的百分点（no_receipt 缺少回执、unknown_weight 估价依据不足、pending 待补采、identity 身份变化）。gap_reasons 统计无法比较的区间个数（gap 超时、window 窗口变化、rollback 读数回退、zero_shift 零读数重置时间后移、identity 身份变化），不得把区间数当作百分点。历史缺失诊断按无会话标识、未盘点到会话、会话存在但未匹配列出。重置时刻允许 1 秒取整差，末次采样必须早于两个重置时刻。observed 是有效观测，unallocated 是采样当时未分摊的部分，缺回执或缺权重的读数仍可按整个时段已知金额分配。quota_hours 排除待补采，legacy=true 仅供查看，seconds 是有效秒数，gaps 是无效区间数，identity_changes 表示登录身份变化次数（出现时停止该来源的项目分摊），legacy 是只有小时观测的旧档。未限定日期且账本完整时可查 `source_tokens` 的 platform、pending 与 external。external 为 null 代表缺少独立证据，不把 pending 全算作平台外。
 
-Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。模型明细在展开日期或小时后单独读取。周期行没有 `models` 属于正常情况。历史状态 `retained` 表示原账与历史原始文件不能完整核对，保留原账，采集详情显示差异。
+Codex 的公开美元估值按每次请求的模型、速度和输入长度选择价目表档位，再按会话、用户、项目、日期或小时汇总。Fast 费率已含速度倍率，原始 Token 数保持不变。订阅积分按独立的积分表估算。默认明细接口保留模型计价信息。周期行没有 `models` 属于正常情况。历史状态 `retained` 表示原账与历史原始文件不能完整核对，保留原账，采集详情显示差异。
 
 查询每小时消耗金额时，读取 `estimated_usd` 和 `usd_coverage`。部分缺价时金额保留已计价请求的小计，全部缺价时为 null。没有记录的小时不能当成零。订阅账号的 `usd_references` 仅在使用参考估价时返回，含 reason（spark 或 missing_model）、参考 model、requests 和 amount，已计入小计，不要重复相加。无独立费率的 Spark 参照 GPT-5.3-Codex，缺模型名时仅参考同账号当天唯一已知模型。保留原始模型和额度记录。
 
@@ -56,9 +56,9 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 单个账号已有完整的日或小时汇总时，可用上次同一查询的 `usage.version` 刷新。示例 `query={"view":"periods","granularity":"day","since":"0123456789abcdef01234567"}`。将示例版本替换为实际值。保持账号、粒度和 `include_rankings` 不变，省略日期、分页参数和 `version`。若 `usage.base_version` 匹配，先删除本地 `replace_dates` 中的所有日期，再插入返回行，同步最新元数据。没有替换行的日期即删除。此时 `total_rows` 是本次返回行数，合并后的行数应等于 `full_rows`。没有 `base_version` 就按普通分页读取完整结果。基准不匹配或行数不符时丢弃本次增量并去掉 `since` 重读。
 
-同时查看趋势和项目、模型占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
+同时查看趋势和项目占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
 
-订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，依次展开项目、用户和模型。
+订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，按项目展开用户。
 
 查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，可附加分组和分页参数。按 `cycle.start_at`（下次重置减去周窗口时长）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
 
@@ -66,7 +66,7 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"cycle","limit":10},"select":["usage.cycle","usage.rows.name","usage.rows.requests","usage.rows.tokens","usage.rows.estimated_usd","usage.rows.usd_coverage","usage.rows.actual_quota","usage.partial","usage.version","usage.next_offset"]}
 ```
 
-查账号项目、用户、模型交叉用量，管理员对单个订阅账号传 `dimension` 选择首层，`secondary` 可选不同的第二层，值为 `project`、`user`、`model`。未指定层级按项目、用户、模型补齐。只累计同一层的行，逐层读 `children`，子行已计入父行。本轮加 `view=cycle`，单日改传相同的 `from` 和 `to`，省略 view 和 granularity。重置日的单日报表包含重置前后的用量，`observed` 汇总当天可确认的额度增量。采集截止日发生重置时，按顺序读取 `quota_segments` 的本地起止时间、耗用和各段独立排名 `rows`，缺失额度保留 null。每个重置时刻 `start_ms` 是后一段包含的首毫秒。用同一个 `version` 和 `next_offset` 续页，分别拼接每一段的行。段内按该段金额占比分摊。全天合计只读顶层 `usage.rows`，其中还包含缺少时间的请求。同名项目合并，单日项目行读取 `cwd` 或多目录计数 `directory_count`。按用户统计时，优先采用平台发送人及原会话绑定。平台外按 `/data/<用户>/…` 或 `/home/<用户>/<项目>` 识别用户。`/home/xlli/<项目>` 归 xlli，`/home/xlli/<用户>/<项目>` 归内层用户。特例 `/home/xlli/ymchen` 的用户和项目均为 ymchen。无需注册，同名合并。用户行可选的 `directory_requests` 是已包含在 `requests` 中的目录归属笔数。例如某用户 10 笔中有 3 笔按目录识别，合计仍为 10 笔。用户跨项目合并，`unattributed=true` 的未归属行保留在分母。用户额度按同一时段用户预估金额占账号已计价总额的比例分摊。`usd_breakdown` 中 input 不含 cache，展示输入金额时二者相加，缓存率为 cached_input_tokens 除以 input_tokens。查询其他维度或时段时从首页重新读取。
+查账号项目与用户交叉用量，管理员对单个订阅账号传 `dimension=project` 或 `dimension=user`，第二层自动使用另一维度。可用 `secondary` 显式指定另一维度。旧的模型分组请求返回 400，核对计价请读取不带维度的明细。只累计同一层的行，逐层读 `children`，子行已计入父行。本轮加 `view=cycle`，单日改传相同的 `from` 和 `to`，省略 view 和 granularity。重置日的单日报表包含重置前后的用量，`observed` 汇总当天可确认的额度增量。采集截止日发生重置时，按顺序读取 `quota_segments` 的本地起止时间、耗用和各段独立排名 `rows`，缺失额度保留 null。每个重置时刻 `start_ms` 是后一段包含的首毫秒。用同一个 `version` 和 `next_offset` 续页，分别拼接每一段的行。段内按该段金额占比分摊。全天合计只读顶层 `usage.rows`，其中还包含缺少时间的请求。同名项目合并，单日项目行读取 `cwd` 或多目录计数 `directory_count`。按用户统计时，优先采用平台发送人及原会话绑定。平台外按 `/data/<用户>/…` 或 `/home/<用户>/<项目>` 识别用户。`/home/xlli/<项目>` 归 xlli，`/home/xlli/<用户>/<项目>` 归内层用户。特例 `/home/xlli/ymchen` 的用户和项目均为 ymchen。无需注册，同名合并。用户行可选的 `directory_requests` 是已包含在 `requests` 中的目录归属笔数。例如某用户 10 笔中有 3 笔按目录识别，合计仍为 10 笔。用户跨项目合并，`unattributed=true` 的未归属行保留在分母。用户额度按同一时段用户预估金额占账号已计价总额的比例分摊。`usd_breakdown` 中 input 不含 cache，展示输入金额时二者相加，缓存率为 cached_input_tokens 除以 input_tokens。查询其他维度或时段时从首页重新读取。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"user","view":"cycle"},"select":["usage.cycle","usage.rows","usage.partial","usage.version","usage.next_offset"]}
@@ -76,7 +76,7 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"project","secondary":"user","from":"2026-12-28","to":"2026-12-28"},"select":["usage.checked_at","usage.observed","usage.quota_segments.start","usage.quota_segments.end","usage.quota_segments.quota","usage.quota_segments.rows","usage.rows","usage.partial","usage.version","usage.next_offset"]}
 ```
 
-同一账号或余额分组只看项目和模型占比时，管理员可用 `view=rankings`。每行按 `kind` 区分项目和模型，两组分别求和。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
+同一账号或余额分组只看项目占比时，管理员可用 `view=rankings`。只返回 `kind=project` 的行。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"rankings","granularity":"hour","limit":10},"select":["usage.rows.kind","usage.rows.label","usage.rows.tokens","usage.version","usage.next_offset"]}

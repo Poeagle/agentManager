@@ -12,7 +12,7 @@ it('redistributes the observed quota by the entire period USD estimate',()=>{
 it('conserves the observed total across projects and models for each selected period',()=>{
  const rows=[row('2026-01-05','a',21),row('2026-01-05','b',31),row('2026-01-06','a',13),row('2026-01-06','b',15)];
  const hours=[{hour:'2026-01-05T10:00:00+00:00',quota:1.5},{hour:'2026-01-06T11:00:00+00:00',quota:2.2}];
- for(const dimension of ['day','week','month','total','project','model'] as const){const result=allocateUsagePeriods(rows,hours,dimension);const actual=result.reduce((sum,r)=>sum+(r.models?.[0].actual_quota??0),0);expect(actual).toBeCloseTo(3.7,12);}
+ for(const dimension of ['day','week','month','total','project'] as const){const result=allocateUsagePeriods(rows,hours,dimension);const actual=result.reduce((sum,r)=>sum+(r.models?.[0].actual_quota??0),0);expect(actual).toBeCloseTo(3.7,12);}
 });
 it('keeps consumption unknown when there is no observed quota or positive USD estimate',()=>{
  const r=[row('2026-01-05','a',0)];expect(allocateUsagePeriods(r,[{hour:'2026-01-05T10:00:00+00:00',quota:1}],'day')[0].models?.[0].actual_quota).toBeNull();

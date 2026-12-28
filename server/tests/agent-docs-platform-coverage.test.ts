@@ -683,8 +683,7 @@ it('finds and pages account usage for a date range through MCP when full history
     const rankings = {...args,query:{granularity:'day',view:'rankings',from:day,to:day},
       select:['usage.view','usage.rows.kind','usage.rows.tokens','usage.rows.quota','usage.rows.path']};
     expect((await call(rankings)).structuredContent).toMatchObject({data:{usage:{view:'rankings',
-      rows:expect.arrayContaining([expect.objectContaining({kind:'project',path:'/fixture/project-a',quota:null}),
-        expect.objectContaining({kind:'model'})])}}});
+      rows:expect.arrayContaining([expect.objectContaining({kind:'project',path:'/fixture/project-a',quota:null})])}}});
     const embedded=await app.inject({url:url+'&view=periods&include_rankings=true',headers:{cookie}});
     const since=embedded.json().usage.version;
     const incremental=await call({...args,query:{granularity:'hour',view:'periods',include_rankings:true,since},
@@ -704,10 +703,11 @@ it('finds and pages account usage for a date range through MCP when full history
     expect(fallback.json().usage.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({kind:'project',path:'/fixture/project-a',tokens:150}),
     ]));
+    expect(fallback.json().usage.rows.every((row:{kind:string})=>row.kind==='project')).toBe(true);
     const stamp=Date.parse(day+'T'+hour+':00:00'+offset);
     const brush=await call({...rankings,query:{granularity:'hour',view:'rankings',start_ms:String(stamp),end_ms:String(stamp)}});
     expect(brush.structuredContent).toMatchObject({data:{usage:{rows:expect.arrayContaining([
-      expect.objectContaining({kind:'model',tokens:300}),
+      expect.objectContaining({kind:'project',tokens:150}),
     ])}}});
     expect((await app.inject({url:url+'&view=rankings'})).statusCode).toBe(401);
     const member=createUser({username:'rank-member',password:'fixture-password',role:'member'});

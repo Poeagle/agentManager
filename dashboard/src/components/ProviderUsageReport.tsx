@@ -61,9 +61,7 @@ function rowTotals(rows:Row[]){
 }
 const noRows:Row[]=[];
 const dayOrders:Record<string,string>={
-  'project-user':'项目 → 用户 → 模型','user-project':'用户 → 项目 → 模型',
-  'model-project':'模型 → 项目 → 用户','model-user':'模型 → 用户 → 项目',
-  'project-model':'项目 → 模型 → 用户','user-model':'用户 → 模型 → 项目',
+  'project-user':'项目 → 用户','user-project':'用户 → 项目',
 };
 const narrowScreen=typeof window!=='undefined'?window.matchMedia?.('(max-width: 800px)'):undefined;
 function subscribeWidth(notify:()=>void) {
@@ -100,7 +98,7 @@ function useUsageAgentNames() {
 export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean, {numericOnly=false,live=false,analysis=false}={}) {
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [tableDimension,setDimension]=useState<Dimension>('day');
- const [order,setOrder]=useState('');
+ const [order,setOrder]=useState('project-user');
  const [chartInterval,setChartInterval]=useState<'day'|'hour'>('day');
  const dimension=analysis?chartInterval:tableDimension;
  const [search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
@@ -223,8 +221,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const stale=ranked&&ranked.report_generated_at!==data?.report_generated_at;
  const ranks=embedded??(ranked?.view==='rankings'&&!stale&&ranked.report_pending===undefined?ranked.rows:undefined);
  const rankingControl=!rankingRequested||ranks?undefined:
-   moving||ranking.isFetching||usage.isFetching?<span role="status">正在读取项目和模型占比…</span>:
-   <span role="alert">项目和模型占比暂不可用。<button className="ci-button" onClick={()=>void (stale?usage.refetch():ranking.refetch())}>重试</button></span>;
+   moving||ranking.isFetching||usage.isFetching?<span role="status">正在读取项目占比…</span>:
+   <span role="alert">项目占比暂不可用。<button className="ci-button" onClick={()=>void (stale?usage.refetch():ranking.refetch())}>重试</button></span>;
  const model=live?remote.table:local.table;
  const table={...model,
    toggleSort(key:string){setPage(0);model.toggleSort(key);},
@@ -318,13 +316,12 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      </div>:<label className="ci-dimension"><span>统计维度</span><select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});setExpandedPage(false);}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
      {canOrder&&<select aria-label="展开顺序" title="按日期展开明细" value={order}
        onChange={e=>{setOrder(e.target.value);setExpansion({});setExpandedPage(false);}}>
-       <option value="">项目 → 模型</option>
        {Object.entries(dayOrders).map(([key,label])=><option key={key} value={key}>{label}</option>)}
      </select>}
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
      {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
      <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
-     <button className="ci-button" onClick={()=>{table.reset();setOrder('');setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
+     <button className="ci-button" onClick={()=>{table.reset();setOrder('project-user');setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
      </>}
@@ -359,7 +356,6 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       {!apiMode&&incompletePricing&&<span>部分请求无法估价</span>}
       </ReportDetails>
     </div>}
-    {!calendar&&rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     {analysis?<>
       {Object.keys(table.filters).length>0&&<p className="ci-muted">已应用明细表列筛选</p>}
       <UsageAnalysis ranks={ranks} rankingControl={rankingControl} selection={selection} onSelect={selectRange} summaryRows={summaryRows}
@@ -370,8 +366,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>
-         <p>分摊额度 = 同期账号耗用 × 该项预估金额 ÷ 同期账号预估总额。按所选周期分别计算，项目和模型排名使用整个选区。单位为百分点，括号内是每个百分点对应的美元金额。缺少依据时显示 —。</p>
-         <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母。搜索与字段筛选不改变分母。</p>
+         <p>分摊额度 = 同期账号耗用 × 该项预估金额 ÷ 同期账号预估总额。按所选周期分别计算，项目排名使用整个选区。单位为百分点，括号内是每个百分点对应的美元金额。缺少依据时显示 —。</p>
+         <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目的预估金额为分母。搜索与字段筛选不改变分母。</p>
          <a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a>
         </ReportDetails>}
         <TablePagination label="用量统计" pagination={footerPagination}/>

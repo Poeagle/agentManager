@@ -127,7 +127,7 @@ it('shows a generation failure when the startup report is unavailable',async()=>
  expect(await screen.findByText('用量报表生成失败，等待后台重试')).toBeVisible();
  expect(screen.queryByText('所选范围暂无用量记录')).not.toBeInTheDocument();
 });
-it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $unit costs without currency symbols on date, project and model rows',async({mode,unit})=>{
+it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $unit costs without currency symbols on date and project rows',async({mode,unit})=>{
  const tokens={input_tokens:100,cached_input_tokens:60,reasoning_output_tokens:5,output_tokens:20,total_tokens:120};
  const breakdown={input:0.01,cache:0.002,reasoning:0.001,output:0.018};
  const api_cost={amount:0.03,breakdown,coverage:{covered:1,total:1}};
@@ -137,7 +137,7 @@ it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="itemized" name="Itemized" groupId={mode==='api'?'group':undefined}/></QueryClientProvider>);
  await screen.findByText('/itemized');
  fireEvent.click(screen.getByRole('button',{name:'展开本页'}));
- for(const label of ['2026-11-22','/itemized','fixture-model']){
+ for(const label of ['2026-11-22','/itemized']){
   const row=screen.getByText(label,{exact:true}).closest('tr')!;
   const amounts=mode==='api'?['0.01','<0.01','0.01','<0.01','0.02','0.03']:['0.01','<0.01','0.01','<0.01','0.02','0.03'];
   expect(within(row).getAllByTitle(`预估耗费 (${unit})`).map(element=>element.textContent?.trim())).toEqual(amounts.map(amount=>`(${amount})`));
@@ -157,7 +157,6 @@ it('renders long token counts compactly while retaining exact counts in titles',
  expect(within(summary).getByText('423.20M (—)')).toHaveAttribute('title', expect.stringContaining('输入'));
  expect(within(summary).getByText('340.92K (—)')).toHaveAttribute('title', expect.stringContaining('推理'));
  expect(within(summary).getByText('总量')).not.toHaveClass('sr-only');
-
 });
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
  const metric={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};
@@ -191,14 +190,14 @@ it('orders dollar estimates before spend share and uses amounts rather than Toke
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><div className="manager-ui"><CodexAccountInsights id="credit-share" name="Credits"/></div></QueryClientProvider>);
  await screen.findByText('/Alpha');const headers=screen.getAllByRole('columnheader').map(h=>h.textContent);expect(headers.slice(-2)).toEqual(['预估金额 | 额度','占比']);for(const header of screen.getAllByRole('columnheader'))expect(header).toHaveAttribute('title',expect.any(String));expect(screen.getByRole('columnheader',{name:'预估金额 | 额度'})).toHaveAttribute('title',expect.stringContaining('百分点'));const inputCell=within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[2];fireEvent.mouseOver(inputCell);expect(inputCell).toHaveAttribute('title',expect.stringContaining('输入 Token'));
  expect(within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[9]).toHaveTextContent('1.00 | 0.25 (4)');expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
- fireEvent.click(screen.getByRole('button',{name:'展开 Alpha 模型'}));expect(screen.getByText('cheap').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');
- fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'model'}});expect((await screen.findByText('expensive')).closest('tr')!.lastElementChild).toHaveTextContent('90.0%');
- fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect(screen.getByText('free').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
+ expect(screen.queryByRole('option',{name:'模型'})).toBeNull();
+ expect(screen.queryByText('cheap')).toBeNull();
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect((await screen.findByText('/Zero')).closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
 });
 it('exposes reset expiry and expands dates into project usage',async()=>{
  mockReport({usage:{checked_at:null,error:null,partial:true,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/project',estimated_usd:1,tokens:{input_tokens:10,cached_input_tokens:null,output_tokens:0,total_tokens:10}}]}},{account:{email:'fixture@example.invalid',plan:'pro'},resets:{availableCount:2,credits:[{status:'available',expiresAt:1800000000,grantedAt:1700000000}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="a" name="Fixture"/></QueryClientProvider>);
- expect(await screen.findByText('/project')).toBeVisible();const refresh=screen.getByRole('button',{name:'刷新缓存'});const summary=screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true);expect(summary.compareDocumentPosition(refresh)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();expect(screen.getAllByText('100.0%')).toHaveLength(2);expect(screen.getByText('模型明细不可用')).toBeVisible();expect(screen.queryByText('0 个模型')).toBeNull();
+ expect(await screen.findByText('/project')).toBeVisible();const refresh=screen.getByRole('button',{name:'刷新缓存'});const summary=screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true);expect(summary.compareDocumentPosition(refresh)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();expect(screen.getAllByText('100.0%')).toHaveLength(2);expect(screen.queryByText('模型明细不可用')).toBeNull();expect(screen.queryByText('0 个模型')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:/收起 2026-01-01/}));expect(screen.queryByText('/project')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:/展开 2026-01-01/}));expect(screen.getByText('/project')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:/^重置卡/}));expect(await screen.findByText('重置卡：2 张')).toBeVisible();expect(screen.getByText('服务未返回全部卡片明细。')).toBeVisible();
@@ -210,19 +209,20 @@ it('switches dimensions, recomputes range shares and applies dates before groupi
  await screen.findByText('/Alpha');const dimension=screen.getByRole('combobox',{name:'统计维度'});
  fireEvent.change(dimension,{target:{value:'week'}});expect((await screen.findByText('2026-11-09 ~ 2026-11-15'))).toBeVisible();expect((await screen.findByRole('columnheader',{name:'占比'}))).toBeVisible();
  fireEvent.change(dimension,{target:{value:'month'}});expect(screen.getByText('2026-11')).toBeVisible();
- fireEvent.change(dimension,{target:{value:'project'}});expect(screen.getByText('项目 ｜ 模型 ｜ 日期')).toBeVisible();const alpha=screen.getByText('/Alpha').closest('tr')!;expect(within(alpha).getByText('80.0%')).toBeVisible();
- fireEvent.change(dimension,{target:{value:'model'}});expect(screen.getByText('模型 ｜ 项目 ｜ 日期')).toBeVisible();expect(screen.getByText('model-two')).toBeVisible();expect(screen.getAllByText('60.0%')[0]).toBeVisible();
+ fireEvent.change(dimension,{target:{value:'project'}});expect(screen.getByText('项目 ｜ 日期')).toBeVisible();const alpha=screen.getByText('/Alpha').closest('tr')!;expect(within(alpha).getByText('80.0%')).toBeVisible();
+ expect(screen.getByText('2026-11-10')).toBeVisible();expect(screen.queryByText('model-two')).toBeNull();
  fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-10'}});expect(screen.getAllByText('75.0%')[0]).toBeVisible();
- fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Beta'}});expect(screen.queryByText('model-two')).toBeNull();expect(screen.getByText('model-one')).toBeVisible();
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Beta'}});expect(screen.queryByText('model-two')).toBeNull();expect(screen.getByText('/Beta')).toBeVisible();
 });
-it('expands project models and computes weighted cache rates with explicit unknown and zero handling',async()=>{
+it('merges project models and computes weighted cache rates with explicit unknown and zero handling',async()=>{
  const metrics=(input:number,cached:number|null)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:0,total_tokens:input});
  mockReport({usage:{checked_at:null,error:null,partial:true,timezone:'UTC',progress:{files_complete:3,files_total:10,bytes_read:1048576,bytes_total:2097152},rows:[{date:'2026-01-02',cwd:'/weighted',project_name:'Weighted',estimated_credits:1,tokens:metrics(1000,900),models:[{model:'model-large',estimated_credits:1,tokens:metrics(900,900)},{model:'model-small',estimated_credits:.1,tokens:metrics(100,0)},{model:'model-zero',estimated_credits:0,tokens:metrics(0,0)}]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="b" name="Models"/></QueryClientProvider>);
  await screen.findByText('/weighted');expect(screen.queryByText(/读取 3 个文件/)).toBeNull();expect(screen.getByRole('columnheader',{name:'工作目录'})).toBeVisible();expect(screen.getByText('/weighted').closest('td')).toHaveAttribute('title','/weighted');expect(within(screen.getByText('2026-01-02').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();
  expect(screen.getByLabelText('缓存率 90.00%')).toBeVisible();expect(screen.getAllByText('90.0%')).toHaveLength(2);expect(screen.queryByText('50.0%')).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'展开 Weighted 模型'}));expect(screen.getByText('model-large')).toBeVisible();expect(within(screen.getByText('model-large').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();expect(screen.getByText('model-small')).toBeVisible();expect(screen.getByText('model-zero')).toBeVisible();
- fireEvent.click(screen.getByRole('button',{name:'收起 Weighted 模型'}));expect(screen.queryByText('model-large')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'展开本页'}));expect(screen.getByText('model-large')).toBeVisible();
+ expect(screen.queryByRole('button',{name:/展开 Weighted/})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'展开本页'}));
+ expect(screen.queryByText(/model-(large|small|zero)/)).toBeNull();
 });
 it('distinguishes historical inventory and retains rows with unknown estimates',async()=>{
  const metric={tokens:{input_tokens:100,cached_input_tokens:80,output_tokens:10,total_tokens:110},estimated_credits:1,estimated_usd:1};
@@ -237,8 +237,8 @@ it('filters leaves before grouping and sorts parents and children numerically',a
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="filtered" name="Filter"/></QueryClientProvider>);
  await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.00%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/work/other')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'总量排序'}));fireEvent.click(screen.getByRole('button',{name:'总量排序'}));expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','descending');
- fireEvent.click((await screen.findByRole('button',{name:'展开 dolphindb_manager 模型'})));const large=(await screen.findByText('large')).closest('tr')!,small=(await screen.findByText('small')).closest('tr')!;expect(large.compareDocumentPosition(small)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
- fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within(screen.getByText('large').closest('tr')!).getAllByRole('cell')[10]).toHaveTextContent('82.7%');
+ expect(screen.queryByText('large')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within((await screen.findByText('/work/dolphindb_manager')).closest('tr')!).getAllByRole('cell')[10]).toHaveTextContent('83.5%');
  fireEvent.click(screen.getByRole('button',{name:'清除全部'}));expect(screen.getByText('/work/other')).toBeVisible();expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','none');
 });
 it('leaves missing usage cells blank while retaining an actual zero',async()=>{
@@ -327,12 +327,10 @@ it('partitions quota by displayed dollars and shows one common price per point d
  }});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="allocation" name="Allocation"/></QueryClientProvider>);
  await screen.findByText('/allocation');
- fireEvent.click(screen.getByRole('button',{name:'展开 allocation 模型'}));
+ expect(screen.queryByText('first')).toBeNull();
  const amount=(label:string)=>within(screen.getByText(label,{exact:true}).closest('tr')!).getAllByRole('cell')[9].textContent;
  expect(amount('/allocation')).toBe('3.00 | 0.0004 (7,500)');
- expect(amount('first')).toBe('1.00 | 0.0001 (7,500)');
- expect(amount('second')).toBe('1.00 | 0.0001 (7,500)');
- expect(amount('third')).toBe('1.00 | 0.0001 (7,500)');
+ expect(amount('2026-11-16')).toBe('3.00 | 0.0004 (7,500)');
 });
 it('computes the ratio from aggregate amounts and preserves partial pricing coverage',async()=>{
  const metric=(model:string,quota:number,covered:number)=>({model,tokens:{input_tokens:10,output_tokens:0,total_tokens:10},estimated_usd:1000,actual_quota:quota,usd_coverage:{covered,total:2}});
@@ -340,9 +338,7 @@ it('computes the ratio from aggregate amounts and preserves partial pricing cove
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="aggregate" name="Aggregate"/></QueryClientProvider>);
  const row=(await screen.findByText('/aggregate')).closest('tr')!;
  expect(within(row).getAllByRole('cell')[9].textContent).toBe('2,000.00 * | 30 (66.67)');
- fireEvent.click(screen.getByRole('button',{name:'展开 aggregate 模型'}));
- expect(within(screen.getByText('partial').closest('tr')!).getAllByRole('cell')[9].textContent).toBe('1,000.00 * | 20 (50)');
- expect(within(screen.getByText('complete').closest('tr')!).getAllByRole('cell')[9].textContent).toBe('1,000.00 | 10 (100)');
+ expect(screen.queryByText('partial')).toBeNull();
 });
 it('sorts and filters the combined column by numeric amount and preserves the share denominator',async()=>{
  const rows=[2,10,20].map(n=>({date:'2026-11-16',cwd:`/amount-${n}`,tokens:{},models:[{model:'model',tokens:{total_tokens:n},estimated_usd:n,actual_quota:1}]}));
@@ -509,10 +505,10 @@ it('distinguishes zero, partial and missing consumption without including unplac
  fireEvent.keyDown(slider,{key:'Home'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-10 10:00 · $0.00');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'/zero'}});
- expect(await screen.findAllByText('暂无可计算的占比')).toHaveLength(2);
+ expect(await screen.findAllByText('暂无可计算的占比')).toHaveLength(1);
 });
 
-it('uses API wallet pricing, measured hours and known model shares only',async()=>{
+it('uses API wallet pricing, measured hours and known project shares only',async()=>{
  const row=(hour:string,amount:number|null,model:string)=>{
   const tokens={total_tokens:12};
   const api_cost={amount,coverage:{covered:amount==null?0:1,total:1}};
@@ -529,7 +525,7 @@ it('uses API wallet pricing, measured hours and known model shares only',async()
  const slider=await screen.findByRole('slider');
  expect(slider).toHaveAttribute('aria-valuemax','17');
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('小时均值 ¥2.00');
- expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('75.0%');
+ expect(screen.queryByRole('region',{name:'模型占比'})).toBeNull();
  expect(screen.getByRole('region',{name:'项目占比'})).not.toHaveTextContent('Missing');
  fireEvent.keyDown(slider,{key:'ArrowLeft'});
  expect(slider).toHaveAttribute('aria-valuetext','2026-11-11 00:00 · 无记录');
@@ -540,7 +536,7 @@ it('uses API wallet pricing, measured hours and known model shares only',async()
  expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('Missing');
 });
 
-it('pages project and model rankings in centered dialogs without changing the six previews',async()=>{
+it('pages project rankings in centered dialogs without changing the six previews',async()=>{
  const rows=Array.from({length:51},(_,i)=>{
   const metrics={estimated_usd:51-i,tokens:{total_tokens:51-i}};
   return {date:'2026-12-01',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
@@ -551,19 +547,19 @@ it('pages project and model rankings in centered dialogs without changing the si
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="rankings" name="Fixture"/></QueryClientProvider>);
  try {
   fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
-  for (const [title,prefix] of [['项目占比','project'],['模型占比','model']]) {
-   const preview=within(await screen.findByRole('region',{name:title}));
-   fireEvent.click(preview.getByRole('button',{name:'查看全部 51 项'}));
-   const panel=within(screen.getByRole('dialog',{name:title}));
-   expect(panel.getByText(prefix+'-49')).toBeVisible();
-   expect(panel.queryByText(prefix+'-50')).toBeNull();
-   fireEvent.click(panel.getByRole('button',{name:'下一页'}));
-   expect(panel.getByText(prefix+'-50')).toBeVisible();
-   expect(panel.getByRole('button',{name:'下一页'})).toBeDisabled();
-   expect(preview.queryByText(prefix+'-6')).toBeNull();
-   fireEvent.click(panel.getByRole('button',{name:'关闭'+title}));
-   expect(screen.queryByRole('dialog')).toBeNull();
-  }
+  const title='项目占比',prefix='project';
+  const preview=within(await screen.findByRole('region',{name:title}));
+  fireEvent.click(preview.getByRole('button',{name:'查看全部 51 项'}));
+  const panel=within(screen.getByRole('dialog',{name:title}));
+  expect(panel.getByText(prefix+'-49')).toBeVisible();
+  expect(panel.queryByText(prefix+'-50')).toBeNull();
+  fireEvent.click(panel.getByRole('button',{name:'下一页'}));
+  expect(panel.getByText(prefix+'-50')).toBeVisible();
+  expect(panel.getByRole('button',{name:'下一页'})).toBeDisabled();
+  expect(preview.queryByText(prefix+'-6')).toBeNull();
+  fireEvent.click(panel.getByRole('button',{name:'关闭'+title}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region',{name:'模型占比'})).toBeNull();
  } finally {view.unmount();client.clear();}
 });
 
@@ -593,15 +589,15 @@ it('links a brushed time range to measured periods, account totals and shares ac
   expect(screen.getByLabelText('缓存率 60.00%')).toBeVisible();
   expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('峰值 $12.00 · 2026-11-03');
   expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('70.0%');
-  expect(screen.getByRole('region',{name:'模型占比'})).not.toHaveTextContent('Before');
+  expect(screen.getByRole('region',{name:'项目占比'})).not.toHaveTextContent('Before');
   fireEvent.click(screen.getByRole('button',{name:/分摊额度/}));
-  expect(screen.getByRole('region',{name:'模型占比'})).toHaveTextContent('Alpha-model4 点100.0%');
+  expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('Alpha4 点100.0%');
   expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('均值 2 点 · 2 天');
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Escape'});
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$160.00');
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$2.00');
-  fireEvent.click(screen.getByRole('region',{name:'模型占比'}));
+  fireEvent.click(screen.getByRole('region',{name:'项目占比'}));
   expect(screen.queryByRole('button',{name:'清除选区'})).toBeNull();
   expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('$160.00');
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
@@ -748,23 +744,26 @@ it('labels account usage from the current sidebar only and drops names on rename
  expect(rows[0].super_agent.name).toBe('网页 superAgent');
 });
 
-it('keeps the date on top while drilling through projects, submitting users and models',async()=>{
+it('keeps the date on top while drilling through projects and submitting users',async()=>{
  const date='2026-12-20',snapshot='2026-12-20T11:00:00Z';
  const m={tokens:{total_tokens:100},estimated_usd:5,actual_quota:2,requests:1,usd_coverage:{covered:1,total:1}};
  mockReport(path=>{
    const query=new URL(path,'https://example.test').searchParams;
    const dimension=query.get('dimension');
-   const [a,b,c]=dimension==='user'?['成员甲','研发','模型甲']:dimension==='model'?['模型甲','成员甲','研发']:['研发','成员甲','模型甲'];
-   const rows=dimension?[{...m,name:a,directory_requests:dimension==='user'?1:undefined,children:[{...m,name:b,directory_requests:dimension==='user'?undefined:1,children:[{...m,name:c}]}]}]:[{...m,date,project_count:1,cwd:''}];
+   const [a,b]=dimension==='user'?['成员甲','研发']:['研发','成员甲'];
+   const rows=dimension?[{...m,name:a,directory_requests:dimension==='user'?1:undefined,children:[{...m,name:b,directory_requests:dimension==='user'?undefined:1}]}]:[{...m,date,project_count:1,cwd:''}];
    return {usage:{report_generated_at:snapshot,view:'periods',dimension,initialized:true,timezone:'UTC',partial:false,rows}} as unknown as ReportFixture;
  });
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="cross" name="Usage"/></QueryClientProvider>);
  expect(await screen.findByText(date)).toBeVisible();
- for(const [order,a,b,c] of [['project-user','研发','成员甲','模型甲'],['user-project','成员甲','研发','模型甲'],['model-user','模型甲','成员甲','研发']]){
+ expect(screen.getByLabelText('展开顺序')).toHaveValue('project-user');
+ expect(within(screen.getByLabelText('展开顺序')).getAllByRole('option')).toHaveLength(2);
+ for(const [order,a,b] of [['project-user','研发','成员甲'],['user-project','成员甲','研发']]){
    fireEvent.change(screen.getByLabelText('展开顺序'),{target:{value:order}});
    fireEvent.click(await screen.findByRole('button',{name:'展开 '+a}));
-   fireEvent.click(await screen.findByRole('button',{name:new RegExp('展开 '+b)}));
-   expect(screen.getByText(c)).toBeVisible();
+   expect(screen.getByText(b)).toBeVisible();
+   expect(screen.queryByRole('button',{name:'展开 '+b})).toBeNull();
+
    expect(screen.getByTitle(/1 笔按工作目录归属/)).toHaveTextContent('成员甲');
    expect(screen.getByText(date)).toBeVisible();
  }
@@ -780,6 +779,7 @@ it('opens period totals before details and reuses a single authorized date acros
   calls.push(path);
   const hourly=path.includes('granularity=hour');
   const periods=path.includes('view=periods');
+  if(path.includes('dimension=project'))return {usage:{view:'day',dimension:'project',report_generated_at:snapshot,rows:[{...r,name:'fixture',cwd:'/fixture'}]}} as unknown as ReportFixture;
   const row={...r,...hourly?{hour}:{},...periods?{project_count:1,cwd:''}:{cwd:'/fixture',models:[{...r,model:'example'}]}};
   return {usage:{partial:true,progress:{history_state:'retained'},report_generated_at:snapshot,...periods?{view:'periods' as const}:{},quota_basis:'interval',initialized:true,timezone:'Asia/Shanghai',rows:[row]}};
  });
@@ -813,7 +813,7 @@ it('automatically reads shares without blocking the chart or downloading project
   if(hourly&&!periods)await pending;
   const row={...metrics,date,...hourly?{hour}:{}};
   return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
-    ...(periods?{view:'periods',rows:[{...row,project_count:1}]}:{view:'rankings',rows:[{kind:'model' as const,key:'test-model',label:'test-model',tokens:900,amount:metrics.estimated_usd,quota:metrics.actual_quota}]})}};
+    ...(periods?{view:'periods',rows:[{...row,project_count:1}]}:{view:'rankings',rows:[{kind:'project' as const,key:'test-project',label:'test-project',tokens:900,amount:metrics.estimated_usd,quota:metrics.actual_quota}]})}};
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="chart" name="Hourly"/></QueryClientProvider>);
@@ -826,18 +826,18 @@ it('automatically reads shares without blocking the chart or downloading project
   fireEvent.click(token);
   expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext',expect.stringContaining('900'));
   expect(screen.queryByText('未知模型')).toBeNull();
-  expect(screen.queryByRole('button',{name:'查看项目和模型占比'})).toBeNull();
-  expect(await screen.findByText('正在读取项目和模型占比…')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'查看项目占比'})).toBeNull();
+  expect(await screen.findByText('正在读取项目占比…')).toBeVisible();
   expect(screen.getByRole('slider')).toBeVisible();
   finish();
-  expect(await screen.findByRole('region',{name:'模型占比'})).toHaveTextContent('test-model');
+  expect(await screen.findByRole('region',{name:'项目占比'})).toHaveTextContent('test-project');
   expect(screen.getByRole('button',{name:/Token 总量/})).toHaveAttribute('aria-pressed','true');
   expect(paths[1]).toContain('view=rankings');
   expect(paths).toHaveLength(2);
   fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
-  await screen.findByText('正在读取项目和模型占比…');
+  await screen.findByText('正在读取项目占比…');
   expect(paths).toHaveLength(2);
-  expect(await screen.findByRole('region',{name:'模型占比'})).toHaveTextContent('test-model');
+  expect(await screen.findByRole('region',{name:'项目占比'})).toHaveTextContent('test-project');
   expect(paths[2]).toContain('start_ms='+Date.parse(hour)+'&end_ms='+Date.parse(hour));
  }finally{finish();view.unmount();client.clear();}
 });
@@ -854,7 +854,7 @@ it('retains the chart on a failed ranking read and only requests the chosen date
      if(paths.length===1)throw Error('temporary failure');
    }
    return {usage:{timezone:'Asia/Shanghai',partial:false,quota_basis:'interval',report_generated_at:date,
-     ...period?{view:'periods',rows:[{...row,cwd:'',project_count:1}]}:{view:'rankings',rows:[{kind:'model' as const,key:'test-model',label:'test-model',api_amount:null,tokens:77,amount:metrics.estimated_usd,quota:metrics.actual_quota}]}}};
+     ...period?{view:'periods',rows:[{...row,cwd:'',project_count:1}]}:{view:'rankings',rows:[{kind:'project' as const,key:'test-project',label:'test-project',api_amount:null,tokens:77,amount:metrics.estimated_usd,quota:metrics.actual_quota}]}}};
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="retry-chart" name="Hourly"/></QueryClientProvider>);
@@ -864,11 +864,11 @@ it('retains the chart on a failed ranking read and only requests the chosen date
    await screen.findByRole('slider');
    fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:date}});
    fireEvent.change(screen.getByLabelText('结束日期'),{target:{value:date}});
-   expect(screen.queryByRole('button',{name:'查看项目和模型占比'})).toBeNull();
+   expect(screen.queryByRole('button',{name:'查看项目占比'})).toBeNull();
    const alert=await screen.findByRole('alert');
    expect(screen.getByRole('button',{name:/Token 总量/})).toHaveTextContent('77');
    fireEvent.click(within(alert).getByRole('button',{name:'重试'}));
-   expect(await screen.findByRole('region',{name:'模型占比'})).toBeVisible();
+   expect(await screen.findByRole('region',{name:'项目占比'})).toBeVisible();
    expect(paths).toEqual(Array(2).fill('/codex/environments/retry-chart/insights?granularity=hour&view=rankings&from='+date+'&to='+date));
  }finally{view.unmount();client.clear();}
 });

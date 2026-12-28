@@ -190,7 +190,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await refresh.click();
   await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toBeVisible();
   await claudeDialog.getByRole('button',{name:'展开本页'}).click();
-  await expect(claudeDialog.getByText('claude-test',{exact:true})).toBeVisible();
+  await expect(claudeDialog.getByRole('row').filter({hasText:'Team history'})).toContainText('130');
+  await expect(claudeDialog.getByText('claude-test',{exact:true})).toHaveCount(0);
+  await expect(claudeDialog.getByRole('option',{name:'模型'})).toHaveCount(0);
   await claudeDialog.getByLabel('搜索项目或目录').fill('missing');
   await expect(claudeDialog.getByText('所选范围暂无用量记录')).toBeVisible();
   await claudeDialog.getByRole('tab',{name:/Other/}).click();

@@ -100,11 +100,10 @@ export function Group(props:GroupProps){
  const {node,depth,defaultOpen=false,expansion,setExpansion,remote}=props;
  const open=expansion[node.key]??defaultOpen,childKind=node.childKind??node.children[0]?.kind;
  const size=node.childCount??node.children.length;
- return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
+ return <><tr className={depth===0?'ci-day':'ci-project'}>
    <td data-field-description={usageFieldDescriptions.label}>
     <UsageTreeLabel label={node.label} title={node.title} kind={node.kind} childKind={childKind}
-      size={size} depth={depth} open={open} hideCount={depth===0&&props.hideProjectCount} missingModels={node.missingModels}
-      actionLabel={node.label+(node.kind==='project'&&childKind==='model'?' 模型':'')}
+      size={size} depth={depth} open={open} hideCount={depth===0&&props.hideProjectCount}
       toggle={()=>setExpansion(p=>({...p,[node.key]:!open}))}/>
    </td>
    <MetricCells {...props}/></tr>
@@ -144,8 +143,7 @@ export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,revis
 }
 
 
-// Expand only the requested day. All three levels use the day's full USD
-// denominator, even when the user opens just one project or one model.
+// Expand only the requested day. Both levels use the full day's USD denominator.
 export function RankingDetails({parent,order,date,path,queryKey,snapshot,revision,refresh,sort,expandAll}:{
  parent:GroupProps;order:string;date:string;path:string;queryKey:string[];snapshot:string;revision?:string;refresh:()=>void;
  sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
@@ -162,16 +160,16 @@ export function RankingDetails({parent,order,date,path,queryKey,snapshot,revisio
  useEffect(()=>{if(obsolete)reload();},[obsolete]);
  const children=useMemo(()=>{
    if(!usage||obsolete||usage.dimension!==dimension)return [];
-   const levels=rankingOrder(dimension,secondary);
+   const levels=rankingOrder(dimension);
    function groups(rows:AccountRankingRow[],prefix:string,depth:number):UsageGroup[]{
      return rows.map((row,index)=>{
        const key=JSON.stringify([prefix,row.name,row.cwd,index]);
-       return {key,kind:levels[depth],label:row.name,title:usageUserTitle(row.name,row.directory_requests),detail:row.directory_count?row.directory_count+' 个工作目录':row.cwd,metrics:row,missingModels:false,
-         children:row.children?groups(row.children,key,depth+1):[]};
+       return {key,kind:levels[depth],label:row.name,title:usageUserTitle(row.name,row.directory_requests),detail:row.directory_count?row.directory_count+' 个工作目录':row.cwd,metrics:row,
+         children:levels[depth+1]&&row.children?groups(row.children,key,depth+1):[]};
      });
    }
    return sortGroups(groups(usage.rows,date+order,0),sort);
- },[usage,obsolete,dimension,secondary,sort,date,order]);
+ },[usage,obsolete,dimension,sort,date,order]);
  const columnCount=parent.fields.length+1;
  if(result.isError||usage&&(!usage.report_generated_at||usage.dimension!==dimension))
    return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取用量明细失败</TableStateRow>;

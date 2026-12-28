@@ -206,10 +206,10 @@ it('pages the full selection beyond both former limits and rejects a stale revis
   expect(periods).toMatchObject({view:'periods',total_rows:2,next_offset:1,rows:[{date:'2026-12-02',tokens:{total_tokens:5001},actual_quota:null}]});
   const {readUsageRankings}=await import('../src/services/agents/codex/usage-reports.js');
   const selected=await readUsageRankings(target,'day',{from:'2026-12-02',to:'2026-12-02',limit:2});
-  expect(selected).toMatchObject({view:'rankings',total_rows:5002,next_offset:2});
-  expect(selected.rows.find(r=>r.kind==='model')).toMatchObject({tokens:5001,quota:4});
+  expect(selected).toMatchObject({view:'rankings',total_rows:5001,next_offset:2});
+  expect(selected.rows.map(r=>r.kind)).toEqual(['project','project']);
   expect(selected.rows.find(r=>r.kind==='project')).toMatchObject({amount:1,quota:1});
-  const brush=await readUsageRankings(target,'day',{start_ms:Date.parse('2026-12-02'),end_ms:Date.parse('2026-12-02'),offset:5001,limit:1});
+  const brush=await readUsageRankings(target,'day',{start_ms:Date.parse('2026-12-02'),end_ms:Date.parse('2026-12-02'),offset:5000,limit:1});
   expect(brush.rows).toMatchObject([{amount:3,quota:3}]);
   await expect(readUsageRankings(target,'day',{version:selected.version!,from:'2026-12-01'})).rejects.toMatchObject({statusCode:409});
   expect(periods.rows[0]).not.toHaveProperty('cwd');
@@ -233,10 +233,10 @@ it('prepares compact hour shares with separate model leaves and excludes undated
  const rows=[base,{...base,hour:null},{...base,cwd:'/old',super_agent:{id:'one'}},{...base,cwd:'/new',super_agent:{id:'two'}}];
  const report=packReport({day:{rows:[]},hour:{rows}} as any);
  const ranks=report.rankings?.hour;
- expect(ranks).toHaveLength(4);
+ expect(ranks).toHaveLength(2);
  expect(ranks?.find(row=>row.key==='superAgent')).toMatchObject({tokens:90,amount:6,api_amount:2,quota:4});
- expect(ranks?.find(row=>row.key==='a')).toMatchObject({tokens:99,amount:9,api_amount:3,quota:6});
- expect(ranks?.find(row=>row.key==='b')).toMatchObject({tokens:36,amount:0,api_amount:null,quota:null});
+ expect(ranks?.every(row=>row.kind==='project')).toBe(true);
+ expect(ranks?.find(row=>row.label==='example')).toMatchObject({tokens:45,amount:3,api_amount:1,quota:2});
  const fixture=createTestDatabase();
  const target=usageReportTarget(['native'],false);
  const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
@@ -252,14 +252,14 @@ it('prepares compact hour shares with separate model leaves and excludes undated
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });
 
-it('uses the entire ranked range for projects and models when daily quota jumps differ',()=>{
+it('uses the entire ranked range for projects when daily quota jumps differ',()=>{
  const rows=[['a',90,0.9],['b',10,0.1],['a',10,0.3],['b',90,2.7]].map(([model,estimated_usd,actual_quota],i)=>({
    date:i<2?'2026-12-27':'2026-12-28',cwd:'/'+model,tokens:{total_tokens:1},
    models:[{model,estimated_usd,actual_quota,tokens:{total_tokens:1}}],
  }));
  const day={rows,quota_basis:'period',quota_hours:[{hour:'2026-12-27T00:00:00Z',quota:1},{hour:'2026-12-28T00:00:00Z',quota:3}]};
  const report=packReport({day,hour:{rows:[]}} as unknown as Parameters<typeof packReport>[0]);
- expect(report.rankings?.day?.map(r=>r.quota)).toEqual([2,2,2,2]);
+ expect(report.rankings?.day?.map(r=>r.quota)).toEqual([2,2]);
 });
 
 it('counts same-name project directories once in calendars and rankings, retaining raw detail',()=>{
@@ -276,7 +276,7 @@ it('keeps only the derived report across disposal of the volatile index and reje
   const fixture = createTestDatabase();
   const {createAccountIndex,releaseAccountIndex}=await import('../src/db/account-index.js');
   const {openUsageReportCache,serializeReport,reportBytes}=await import('../src/services/agents/codex/usage-report-cache.js');
-  const {readdirSync,appendFileSync}=await import('node:fs');
+  const {readdirSync,appendFileSync,writeFileSync}=await import('node:fs');
   try {
     const target={key:'fixture',group:false,ids:['fixture']};
     const report={key:target.key,day:{initialized:true,rows:[]},hour:{initialized:true,rows:[]},generatedAt:new Date().toISOString()};
@@ -301,6 +301,13 @@ it('keeps only the derived report across disposal of the volatile index and reje
     const dir=join(fixture.dir,'usage-csv','reports');
     const files=readdirSync(dir);
     expect(files).toHaveLength(1);
+    const {USAGE_RULE_VERSION}=await import('../src/services/agents/codex/usage-csv.js');
+    const {createHash}=await import('node:crypto');
+    const old='octoally-usage-report-13:'+USAGE_RULE_VERSION+'\n'+createHash('sha256').update(body).digest('hex')+'\n'+body;
+    writeFileSync(join(dir,files[0]),old);
+    expect(cache.read(target.key)).toBeUndefined();
+    cache.write(report.key,body,Buffer.byteLength(body));
+    expect(cache.read(target.key)).toEqual({...saved,bytes});
     appendFileSync(join(dir,files[0]),'damaged');
     expect(cache.read(target.key)).toBeUndefined();
     openUsageReportCache(fixture.path,[]);

@@ -10,11 +10,11 @@
 
 ## AI 高频查询
 
-单个订阅账号的 `codex_account.insights` 从已发布的内存快照读取日报和本轮排名。`report_pending=true` 时等待下一次发布。身份和权限在读取时检查。跨版本分页返回 409，调用方应从第一页重读。
+单个订阅账号的 `codex_account.insights` 从已发布的内存快照读取日报和本轮排名。`report_pending=true` 时等待下一次发布。传 `dimension=project` 或 `dimension=user`，按项目展开用户或按用户展开项目。旧的模型维度请求返回 400，逐笔计价仍使用原模型。身份和权限在读取时检查。跨版本分页返回 409，调用方应从第一页重读。
 
 `codex_account.insights` 与 `codex_account.group_insights` 支持 `view=periods`，按 `granularity=day` 或 `hour` 返回快照内的日期或小时汇总。读取最近几小时可指定 `limit=5`，用 `select` 选取 `usage.rows.hour`、`usage.rows.tokens.total_tokens`、`usage.rows.actual_quota`、`usage.partial` 及 `usage.version`。未知额度保留 null。version 为 null 时还没有快照，不能据此判断为零用量。查看项目时去掉 view，按 from 和 to 限定日期。版本仅对同一视图和范围有效，409 时从该视图的第一页重读。
 
-需要同时查看趋势和占比时，给 `view=periods` 加上 `include_rankings=true`。无日期筛选的首页可附带 `usage.rankings`。若缺少该字段，再请求占比视图。管理员可以给同一账号或余额分组传 `view=rankings`。它从同一份快照按项目和模型分别汇总，`usage.rows` 的每行含 `kind`、`key`、`label`、可选 `path`、`tokens`、`amount`（美元）、`api_amount` 和 `quota`。两种分组分别统计，不能累加。允许按日期筛选，或用成对的 `start_ms` 和 `end_ms` 选择时段起点，包含两端。日标签按 UTC 零点换算。默认每页至多 5000 项，显式 limit 在 1–100 之间。用同一视图和筛选参数携带 version 和 offset 续页。改变快照或范围返回 409，项目与模型条目合计超过 25 万返回 413，并发范围查询繁忙返回 503。
+需要同时查看趋势和占比时，给 `view=periods` 加上 `include_rankings=true`。无日期筛选的首页可附带 `usage.rankings`。若缺少该字段，再请求占比视图。管理员可以给同一账号或余额分组传 `view=rankings`。它从同一份快照按项目汇总，`usage.rows` 的每行含 `kind=project`、`key`、`label`、可选 `path`、`tokens`、`amount`（美元）、`api_amount` 和 `quota`。允许按日期筛选，或用成对的 `start_ms` 和 `end_ms` 选择时段起点，包含两端。日标签按 UTC 零点换算。默认每页至多 5000 项，显式 limit 在 1–100 之间。用同一视图和筛选参数携带 version 和 offset 续页。改变快照或范围返回 409，项目条目超过 25 万返回 413，并发范围查询繁忙返回 503。
 
 `codex_account.read` 每次获取登录身份与运行配置，安装探测及文件配置后备值最多复用 10 秒。显式 `refresh=true` 重新探测并刷新模型，单选 `details.id` 仍跳过探测。`monitor.breakdown` 的 CPU 与内存排序复用 5 秒内的采样，`refresh=true` 请求新采样。
 

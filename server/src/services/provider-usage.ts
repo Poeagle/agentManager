@@ -3,9 +3,9 @@ import type Database from 'better-sqlite3';
 import {firstBinding,sourceProject} from './user-daily-usage.js';
 import {addMetrics,emptyMetrics,hourReader,type Hour,type Metrics} from './provider-hours.js';
 
-type Kind='date'|'project'|'model';
+type Kind='date'|'project';
 export type ProviderQuery={
-  dimension?:'hour'|'day'|'week'|'month'|'total'|'project'|'model';
+  dimension?:'hour'|'day'|'week'|'month'|'total'|'project';
   from?:string;to?:string;search?:string;project?:string;model?:string;
   filters?:Record<string,{text?:string;min?:string;max?:string}>;
   sort?:string;direction?:'asc'|'desc';page?:number;limit?:number;version?:string;parent?:string[];
@@ -51,17 +51,17 @@ function value(group:Group,key:string){
 const includes=(text:string,needle?:string)=>!needle||text.toLowerCase().includes(needle.toLowerCase());
 function groupPage(leaves:Leaf[],query:ProviderQuery,range:{from:string;to:string},version:string){
   const {dimension,filters={},sort,direction}=query;
-  const order:Kind[]=dimension==='project'?['project','model','date']:dimension==='model'?['model','project','date']:['date','project','model'];
+  const order:Kind[]=dimension==='project'?['project','date']:['date','project'];
   const reset=!!query.version&&query.version!==version;
   const parent=reset?[]:query.parent??[];
   const groups=new Map<string,{group:Group;children:Set<string>}>();
   for(const leaf of leaves){
-    const ids={date:period(leaf,dimension),project:leaf.project_id??'',model:leaf.model??''};
+    const ids={date:period(leaf,dimension),project:leaf.project_id??''};
     if(parent.some((id,index)=>ids[order[index]]!==id))continue;
     const kind=order[parent.length],id=ids[kind],childKind=order[parent.length+1];
     let entry=groups.get(id);
     if(!entry){
-      const label=kind==='project'?leaf.project_name:kind==='model'?leaf.model||'未知模型':
+      const label=kind==='project'?leaf.project_name:
         dimension==='total'?(range.from===range.to?range.from:`${range.from} ~ ${range.to}`):id;
       const detail=kind==='project'?leaf.cwd||'工作目录未知':undefined;
       entry={group:{kind,key:JSON.stringify([...parent,id]),label,detail,metrics:emptyMetrics(),childKind,childCount:0},children:new Set()};
@@ -79,7 +79,7 @@ function groupPage(leaves:Leaf[],query:ProviderQuery,range:{from:string;to:strin
     }))return [];
     group.childCount=children.size;
     addMetrics(summary,group.metrics);
-    return [{...group,children:[],missingModels:false}];
+    return [{...group,children:[]}];
   });
   entries.sort((a,b)=>{
     const key=sort??(a.kind==='date'?'label':'total');
@@ -169,7 +169,7 @@ export function readProviderUsage(db:Database.Database,agent:string,environments
             !includes(`${project_name} ${cwd} ${model??''}`,query.search)||!includes(label,query.filters?.label?.text)||!includes(cwd,query.filters?.cwd?.text))continue;
           if(!project_id)metrics.unassigned=count;
           if(source.environment==='native')metrics.native=count;
-          const id=JSON.stringify([hour??day,project_id,model]);
+          const id=JSON.stringify([hour??day,project_id,query.dimension?null:model]);
           let item=items.get(id);
           if(!item){item={date:day,hour,project_id,cwd,project_name,model,metrics:emptyMetrics()};items.set(id,item);}
           addMetrics(item.metrics,metrics);

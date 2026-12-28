@@ -53,12 +53,12 @@ const encoded=z.string().max(4096).transform((text,ctx)=>{
 });
 const bound=z.string().max(32).refine(value=>Number.isFinite(Number(value))).optional();
 const providerQuery=z.strictObject({
-  granularity:z.enum(['day','hour']).default('day'),dimension:z.enum(['hour','day','week','month','total','project','model']).optional(),
+  granularity:z.enum(['day','hour']).default('day'),dimension:z.enum(['hour','day','week','month','total','project']).optional(),
   from:usageDate,to:usageDate,search:z.string().max(256).optional(),project:z.string().max(256).optional(),model:z.string().max(256).optional(),
   sort:column.optional(),direction:z.enum(['asc','desc']).optional(),page:z.coerce.number().int().min(0).max(10_000_000).optional(),
   limit:z.coerce.number().int().min(1).max(100).optional(),version:z.string().regex(/^[a-f0-9]{24}$/).optional(),
   filters:encoded.pipe(z.partialRecord(column,z.strictObject({min:bound,max:bound,text:z.string().max(256).optional()}))).optional(),
-  parent:encoded.pipe(z.array(z.string().max(512)).max(2)).optional(),
+  parent:encoded.pipe(z.array(z.string().max(512)).max(1)).optional(),
 }).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({

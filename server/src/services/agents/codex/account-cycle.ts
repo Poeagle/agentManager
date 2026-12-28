@@ -67,7 +67,7 @@ type Weekly=ReturnType<typeof currentCycle>;
 type Receipt={at?:string|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
  &Record<typeof counters[number],number|null>;
 type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null};
-type Fact={project:Label;user:string|null;model:string|null;metrics:AccountRankingRow};
+type Fact={project:Label;user:string|null;metrics:AccountRankingRow};
 
 function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
   const db=getDb();
@@ -136,11 +136,11 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
     }
     const inferred=allow_directory?project.user:null;
     const user=sender??inferred;
-    const key=JSON.stringify([cwd,user,model]);
+    const key=JSON.stringify([cwd,user]);
     let fact=facts.get(key);
     if(!fact){
       const metrics:AccountRankingRow={name:'',requests:0,tokens:{},estimated_usd:null,usd_coverage:{covered:0,total:0},actual_quota:null};
-      facts.set(key,fact={project,user,model,metrics});
+      facts.set(key,fact={project,user,metrics});
     }
     const row=fact.metrics;
     const usd=receiptUsdEstimate(model,tier,tokens);
@@ -167,19 +167,19 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
   if(!day&&!weekly)return unavailable;
   const observed=day?day.observed:weekly!.cycle.used_percent;
   // Do not expand legacy view=cycle responses unless a dimension is requested.
-  const levels:RankingDimension[]=dimension?rankingOrder(dimension,secondary):['project'];
+  const levels:RankingDimension[]=dimension?rankingOrder(dimension):['project'];
   type Bucket={row:AccountRankingRow;directories?:Set<string>;children:Map<string|null,Bucket>};
   const groups=new Map<string|null,Bucket>();
   let count=0;
-  for(const {project,user,model,metrics} of facts){
-    const keys={project:project.key,user,model};
+  for(const {project,user,metrics} of facts){
+    const keys={project:project.key,user};
     let buckets=groups;
     for(const level of levels){
       const key=keys[level];
       let bucket=buckets.get(key);
       if(!bucket){
         if(++count>20000)return {...unavailable,overflow:true};
-        const name=level==='project'?project.project_name:level==='user'?user??'未归属':model??'未知模型';
+        const name=level==='project'?project.project_name:user??'未归属';
         const row:AccountRankingRow={name,requests:0,tokens:{},estimated_usd:null,usd_coverage:{covered:0,total:0},actual_quota:null};
         if(level==='user'&&user==null)row.unattributed=true;
         bucket={row,children:new Map()};
@@ -233,12 +233,12 @@ type DateIndex={day:RankingDay;signature:string;orders:Orders;cycleStart?:string
 export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
 
 function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,facts:Fact[]){
-  if(engine)return JSON.parse(engine.rankingOrders(JSON.stringify({account,day,weekly,facts}))) as Orders;
+  if(engine)return JSON.parse(engine.accountRankingOrders(JSON.stringify({account,day,weekly,facts}))) as Orders;
   const orders:Orders={};
   const query={account,day,limit:20000};
   if(!day)orders.flat=rank(query,weekly,facts);
-  for(const dimension of rankingDimensions)for(const secondary of rankingDimensions){
-    if(dimension===secondary)continue;
+  for(const dimension of rankingDimensions){
+    const secondary=rankingOrder(dimension)[1];
     orders[dimension+secondary]=rank({...query,dimension,secondary},weekly,facts);
   }
   return orders;
@@ -545,7 +545,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
 export function rankingPage(index:RankingIndex|undefined,query:CycleQuery,failed:boolean){
   const {day,dimension,secondary,offset=0,limit=usageReportPageSize}=query;
   const orders=day?index?.dates[day.date]?.orders:index?.cycle;
-  const key=dimension?dimension+rankingOrder(dimension,secondary)[1]:'flat';
+  const key=dimension?dimension+rankingOrder(dimension)[1]:'flat';
   const view=orders?.[key];
   if(!view||view.cycle&&Date.parse(view.cycle.reset_at)<=Date.now())
     return {...rank(query,null,[]),report_pending:!index&&!failed};

@@ -13,7 +13,7 @@ type UsageEngine={
  summarizeReceipts(text:string):string;
  updateReceiptGroups?(parent:string|null,next:string,data:string):string|null;
  summarizeReceiptBatch?(context:string,rows:string):string;
- rankingOrders(text:string):string;
+ accountRankingOrders(text:string):string;
  allocatePeriod(text:string):string;
  encodeRows(json:string):string;
  decodeRows(csv:string):string;
@@ -38,7 +38,7 @@ const library=(()=>{
  }
 })();
 export const engine=library&&typeof library.resolveCandidates==='function'&&
- typeof library.commitCsv==='function'&&existsSync(executable)?library:undefined;
+ typeof library.accountRankingOrders==='function'&&typeof library.commitCsv==='function'&&existsSync(executable)?library:undefined;
 export const nativeScanner=engine?executable:undefined;
 // The pre-existing CSV-only library is also built for Windows.
 export const csvCodec=library&&typeof library.encodeRows==='function'?library:undefined;
