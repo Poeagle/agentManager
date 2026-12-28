@@ -8,9 +8,41 @@ import type { ReportResult, ReportTarget } from './usage-reports.js';
 
 export const usageReportCacheLimit = 128 * 1024 * 1024;
 type Report = Omit<ReportResult, 'bytes'>;
-// Older snapshots contain model rankings. Rebuild from the unchanged receipt ledger.
+// Read the two formats accepted before the ranking upgrade until v14 replaces them.
+const plainTrees = `octoally-usage-report-12:${USAGE_RULE_VERSION}\n`;
+const threeLevels = `octoally-usage-report-13:${USAGE_RULE_VERSION}\n`;
 const format = `octoally-usage-report-14:${USAGE_RULE_VERSION}\n`;
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+// The first two levels already include every model at the original precision.
+// Keep only the two orders whose first two levels match the current contract.
+function upgradeRankings(report:Report){
+  const hierarchy=report.hierarchy;
+  function trim(orders:NonNullable<Report['hierarchy']>['cycle']){
+    for(const [key,view] of Object.entries(orders)){
+      if(key==='flat')continue;
+      if(key!=='projectuser'&&key!=='userproject'){
+        delete orders[key];
+        continue;
+      }
+      for(const rows of [view.rows,...(view.quota_segments??[]).map(segment=>segment.rows)]){
+        for(const row of rows??[])for(const child of row.children??[])delete child.children;
+      }
+      if(view.version)view.version=digest(format+view.version).slice(0,24);
+    }
+  }
+  if(hierarchy){
+    trim(hierarchy.cycle);
+    for(const item of Object.values(hierarchy.dates)){
+      trim(item.orders);
+      for(const fact of item.cycleFacts)if('model' in fact)delete fact.model;
+    }
+  }
+  for(const unit of ['day','hour'] as const){
+    const ranks=report.rankings?.[unit];
+    if(ranks)report.rankings![unit]=ranks.filter(row=>row.kind==='project');
+    for(const bucket of report.rankBuckets?.[unit]??[])bucket.rows=bucket.rows.filter(row=>row.kind==='project');
+  }
+}
 const filename = (key: string) => `${digest(key)}.report`;
 
 // Each ranking tree is immutable. Reuse only the encoded bytes of the
@@ -127,7 +159,9 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
       if (!size || size > usageReportCacheLimit) return;
       try {
         const text = engine?.readSnapshot(join(root,file))??readFileSync(join(root, file), 'utf8');
-        if (!text.startsWith(format)) return;
+        const plain=text.startsWith(plainTrees);
+        const upgrade=plain||text.startsWith(threeLevels);
+        if(!upgrade&&!text.startsWith(format))return;
         const separator = format.length + 64;
         const body = text.slice(separator + 1);
         if (text[separator] !== '\n' || digest(body) !== text.slice(format.length, separator)) return;
@@ -135,7 +169,7 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
         if (report.key !== key || !Array.isArray(report.day?.rows) || !Array.isArray(report.hour?.rows)
           || !Number.isFinite(Date.parse(report.generatedAt))) return;
         let bytes=Buffer.byteLength(body);
-        for(const item of Object.values(report.hierarchy?.dates??{})){
+        if(!plain)for(const item of Object.values(report.hierarchy?.dates??{})){
           const block:unknown=item.orders;
           if(typeof block!=='string')return;
           const limit=usageReportCacheLimit-bytes+block.length+2;
@@ -143,8 +177,12 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
           const raw=inflateRawSync(Buffer.from(block,'base64'),{maxOutputLength:limit});
           const extra=raw.length-block.length-2;
           item.orders=JSON.parse(raw.toString());
-          encoded.set(item.orders,{block,extra});
+          if(!upgrade)encoded.set(item.orders,{block,extra});
           bytes+=extra;
+        }
+        if(upgrade){
+          upgradeRankings(report);
+          bytes=reportBytes(report);
         }
         return {...report,bytes};
       } catch { return undefined; }

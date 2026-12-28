@@ -823,7 +823,7 @@ export async function readUsageRankings(target:ReportTarget,unit:'hour'|'day',
   options:RankRange&{limit?:number;offset?:number;version?:string}){
   const snapshot=snapshots.get(target.key);
   const {from,to,start_ms,end_ms,limit=usageResponseRowLimit,offset=0}=options;
-  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,unit,from,to,'rankings',start_ms,end_ms])).digest('hex').slice(0,24);
+  const version=createHash('sha256').update(JSON.stringify([target.key,snapshot?.generatedAt,unit,from,to,'project-rankings',start_ms,end_ms])).digest('hex').slice(0,24);
   if(options.version&&(!snapshot||options.version!==version))throw Object.assign(Error('占比已更新，请从首页重新查询'),{statusCode:409});
   const failed=reportFailed(target);
   if(!snapshot)return {view:'rankings',initialized:false,report_pending:!failed,partial:true,

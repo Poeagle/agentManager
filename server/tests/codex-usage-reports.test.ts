@@ -303,9 +303,30 @@ it('keeps only the derived report across disposal of the volatile index and reje
     expect(files).toHaveLength(1);
     const {USAGE_RULE_VERSION}=await import('../src/services/agents/codex/usage-csv.js');
     const {createHash}=await import('node:crypto');
-    const old='octoally-usage-report-13:'+USAGE_RULE_VERSION+'\n'+createHash('sha256').update(body).digest('hex')+'\n'+body;
-    writeFileSync(join(dir,files[0]),old);
-    expect(cache.read(target.key)).toBeUndefined();
+    const rows=[{name:'app',requests:3,children:[{name:'alice',requests:3,children:[{name:'m',requests:3}]}]}];
+    const orders={projectuser:{version:'old',rows,quota_segments:[{rows}]},userproject:{rows},modelproject:{rows}};
+    const ranks=[{kind:'model',amount:5},{kind:'project',amount:5}];
+    const legacy={...report,hierarchy:{dates:{day:{orders,cycleFacts:[{model:'m',user:'alice'}]}},cycle:orders},
+      rankings:{day:ranks},rankBuckets:{hour:[{rows:ranks}]}};
+    for(const version of [12,13]){
+      const raw=version===12?JSON.stringify(legacy):serializeReport(legacy as never).body;
+      const old='octoally-usage-report-'+version+':'+USAGE_RULE_VERSION+'\n'+createHash('sha256').update(raw).digest('hex')+'\n'+raw;
+      writeFileSync(join(dir,files[0]),old);
+      const restored=cache.read(target.key)!;
+      const view=restored.hierarchy!.dates.day.orders.projectuser;
+      expect(view.rows).toEqual([{name:'app',requests:3,children:[{name:'alice',requests:3}]}]);
+      expect(view.quota_segments![0].rows).toEqual(view.rows);
+      expect(view.version).not.toBe('old');
+      expect(Object.keys(restored.hierarchy!.cycle)).toEqual(['projectuser','userproject']);
+      expect(restored.hierarchy!.dates.day.cycleFacts).toEqual([{user:'alice'}]);
+      expect(restored.rankings!.day).toEqual([ranks[1]]);
+      expect(restored.rankBuckets!.hour![0].rows).toEqual([ranks[1]]);
+      const {bytes:upgradedBytes,...upgraded}=restored;
+      expect(reportBytes(upgraded)).toBe(upgradedBytes);
+      const converted=serializeReport(upgraded).body;
+      cache.write(report.key,converted,Buffer.byteLength(converted));
+      expect(cache.read(target.key)).toEqual(restored);
+    }
     cache.write(report.key,body,Buffer.byteLength(body));
     expect(cache.read(target.key)).toEqual({...saved,bytes});
     appendFileSync(join(dir,files[0]),'damaged');
