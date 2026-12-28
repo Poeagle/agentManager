@@ -1,3 +1,4 @@
+import {tokenColor, usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
 import { cacheHitColor, contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
@@ -27,11 +28,12 @@ function amountText(usage?: Usage | null) {
 }
 
 function usedColor(value:number) {
-  const percent = Math.max(0,Math.min(100,value));
-  const ramp = percent < 50
-    ? `color-mix(in srgb, var(--success), #be7a00 ${percent*2}%)`
-    : `color-mix(in srgb, #be7a00, var(--error) ${(percent-50)*2}%)`;
-  return `color-mix(in srgb, ${ramp} 77%, var(--text-primary))`;
+  return usageColor(value/100);
+}
+
+function QuotaShare({value}:{value:number|null}) {
+  const text=dailyQuotaText(value);
+  return <b style={{color:value!=null && text ? usedColor(value) : undefined}}>{text??'—'}</b>;
 }
 
 export function PhoneDailyUsage({userId}:{userId:string}) {
@@ -206,17 +208,18 @@ function AccountHeading({name,report,quota}:{name:string;report?:Report|null;quo
   const today=report?.observed===undefined?allocatedQuota(report?.rows??[]):report.observed;
   return <div className="ranking-account">
     <h3>{name}</h3>{weekly && <div className="ranking-week">
-      <span>已用 {weekly.used_percent}%</span><span>剩余 {weekly.remaining_percent}%</span>
+      <span>已用 <b style={{color:usedColor(weekly.used_percent)}}>{weekly.used_percent}%</b></span>
+      <span>剩余 <b style={{color:usedColor(100-weekly.remaining_percent)}}>{weekly.remaining_percent}%</b></span>
       {weekly.reset_at && <span>重置 {shortTime(weekly.reset_at)}</span>}
     </div>}
     {(cycle||report?.today) && <div className="ranking-range">
       <span>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
-      {!cycle && today!=null && <span>今日耗用 {dailyQuotaText(today)}</span>}
+      {!cycle && today!=null && <span>今日耗用 <QuotaShare value={today}/></span>}
       {weekly?.quota_checked_at && <span className="ranking-detail">额度采样 {shortTime(weekly.quota_checked_at)}</span>}
     </div>}
     {!cycle && report?.segments?.length && <div className="ranking-segments">
       {report.segments.map((segment,index,all)=><span key={index}>
-        {index===0?'重置前':index===all.length-1?'重置后':'第'+(index+1)+'段'} {segment.start}–{segment.end} <b>{dailyQuotaText(segment.quota)??'—'}</b>
+        {index===0?'重置前':index===all.length-1?'重置后':'第'+(index+1)+'段'} {segment.start}–{segment.end} <QuotaShare value={segment.quota}/>
       </span>)}
     </div>}
     {weekly?.stale && <p role="status">额度采样已过期，显示上次读数</p>}
@@ -240,9 +243,9 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     {difference!=null && Math.abs(difference)>=0.005 &&
       <span>{difference>0?'分摊差额':'分摊超出'} {dailyQuotaText(Math.abs(difference))}</span>}
     <div>{rows.length>0 && <>
-      <span title={exact(sum)}>{formatUsageTokens(sum)} Token</span>
-      {requests!=null && <span className="ranking-detail">{exact(requests)} 次请求</span>}
-      <span>预估 <b>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
+      <span title={exact(sum)}><b style={{color:tokenColor(sum)}}>{formatUsageTokens(sum)}</b> Token</span>
+      {requests!=null && <span className="ranking-detail"><b className="ranking-requests">{exact(requests)}</b> 次请求</span>}
+      <span>预估 <b className={amount==null?undefined:"ranking-amount"}>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
     </>}
       <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
         onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>

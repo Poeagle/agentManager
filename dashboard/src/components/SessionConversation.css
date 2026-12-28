@@ -1289,10 +1289,9 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 @media (max-width: 480px) {.conversation-brief-section {grid-template-columns:minmax(0,1fr);gap:.2rem;}}
 :root[data-theme="light"] .session-chat-cache-hit {--cache-hit-lightness:32%;}
 .session-chat-estimated-cost {color:#c4a1ff;font-variant-numeric:tabular-nums;}
-.session-chat-tool-counts {color:#79b4ff;font-variant-numeric:tabular-nums;}
+.session-chat-tool-counts {color:var(--usage-count);font-variant-numeric:tabular-nums;}
 :root[data-theme="light"] .session-chat-estimated-cost:not(.session-chat-estimated-cost--total) {color:#7e22ce;}
 .session-chat-estimated-cost--total {color:var(--error);font-weight:700;}
-:root[data-theme="light"] .session-chat-tool-counts {color:#1d4ed8;}
 
 /* Notifications share submission behavior but use a compact reading/reply view. */
 .session-chat[data-presentation=notification] .session-chat-feed{padding-block:16px}
@@ -1322,13 +1321,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-boundary {flex-wrap:nowrap;min-height:20px;line-height:20px;transition:color .18s ease;}
 .session-chat-boundary-info {display:flex;align-items:center;justify-content:center;gap:0 12px;flex-wrap:wrap;min-width:0;max-width:calc(100% - 40px);font-variant-numeric:tabular-nums;}
 .session-chat-boundary-info>span,.session-chat-boundary-info>time {max-width:100%;overflow-wrap:anywhere;}
-.session-boundary-tokens {
-  --boundary-low:#55d998;--boundary-mid:#ffc263;--boundary-high:#ff8585;
-  font-weight:600;white-space:nowrap;
-}
-:root[data-theme="light"] .session-boundary-tokens {
-  --boundary-low:#087443;--boundary-mid:#905704;--boundary-high:#c32128;
-}
+.session-boundary-tokens {font-weight:600;white-space:nowrap;}
 .session-chat-boundary-info time {font-size:10px;}
 .session-chat-boundary-title {display:inline-flex;align-items:center;gap:5px;font-weight:500;color:var(--text-secondary);transition:color .18s ease;}
 .session-chat-boundary[data-pending] .session-chat-boundary-title {color:var(--accent);}

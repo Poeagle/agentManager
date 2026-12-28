@@ -383,7 +383,10 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(row).toHaveTextContent('100 (0.10)');
   expect(row).toHaveTextContent('22 (0.49)');
   expect(row).toHaveTextContent('12.37K (0.99)');
-  expect(screen.getByText('已用 46%')).toBeVisible();
+  expect(screen.getByText('已用')).toHaveTextContent('已用 46%');
+  expect(screen.getByText('46%').style.color).toContain('color-mix');
+  expect(screen.getByText('54%').style.color).toBe(screen.getByText('46%').style.color);
+  expect(screen.getByText('Token',{selector:'span[title]'}).querySelector('b')?.style.color).toContain('--usage-low');
   expect(screen.getByText('分摊差额 44.77%')).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
   expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
@@ -425,7 +428,13 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   const dialog=await screen.findByRole('dialog',{name:'账号项目排名（1）'});
   const header=within(dialog).getByRole('heading',{name:'a'}).closest('header')!;
-  expect(within(dialog).getByText('34B Token')).toHaveAttribute('title','34,000,000,000');
+  const total=within(dialog).getByText('Token',{selector:'span[title]'});
+  expect(total).toHaveAttribute('title','34,000,000,000');
+  expect(total).toHaveTextContent('34B Token');
+  expect(total.querySelector('b')?.style.color).toContain('--usage-high');
+  expect(within(dialog).getByText('次请求').querySelector('b')).toHaveTextContent('23');
+  expect(within(header).getByText('48%').style.color).toContain('color-mix');
+  expect(within(header).getByText('52%').style.color).toBe(within(header).getByText('48%').style.color);
   const first=within(dialog).getByRole('rowheader',{name:'项目'}).closest('tr')!;
   expect(within(first).getByTitle('34,000,000,000 Token')).toHaveTextContent('34B (0.99)');
   expect(within(first).getByTitle('23,450,000 Token')).toHaveTextContent('23.45M');
@@ -461,6 +470,9 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(dialog).toHaveTextContent(/\d{2}-\d{2} 00:00 至 00:03/);
   expect(header).toHaveTextContent('重置前 00:00–00:02 0.20%');
   expect(header).toHaveTextContent('重置后 00:02–00:03 0.23%');
+  for(const share of ['0.20%','0.23%','0.43%']){
+    expect(within(header).getByText(share).style.color).toContain('color-mix');
+  }
   expect(dialog).toHaveTextContent('23 次请求');
   expect(dialog).toHaveTextContent('今日耗用 0.43%');
   expect(dialog).not.toHaveTextContent(/分摊差额|部分待确认/);
@@ -481,6 +493,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(await screen.findByRole('rowheader',{name:'今日用户'})).toBeVisible();
   expect(dialog).toHaveAccessibleName('账号用户排名（1）');
   expect(header).toHaveTextContent('重置前 00:00–00:02 —');
+  expect(within(header).getByText('—').style.color).toBe('');
   expect(header).not.toHaveTextContent('待确认');
   expect(dialog).toHaveTextContent('今日耗用 0.43%');
   fireEvent.click(within(dialog).getByRole('button',{name:'统计说明'}));

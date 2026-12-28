@@ -1,3 +1,4 @@
+import {tokenColor} from '../lib/usage-color';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {TableFrame} from './table/DataTable';
@@ -12,8 +13,6 @@ const labels={new:'新开会话',brief:'简要压缩',compact:'压缩',switch:'�
 const count=new Intl.NumberFormat('en').format;
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format;
 const percent=new Intl.NumberFormat('en',{style:'percent',maximumFractionDigits:1}).format;
-// Segment totals include repeated context across requests. They have no window limit.
-const segmentScale=30_000_000;
 const contextScale=250_000;
 
 function BoundaryTokens({value,windowSize,segment=false}:{
@@ -22,9 +21,7 @@ function BoundaryTokens({value,windowSize,segment=false}:{
   if(value==null||!Number.isFinite(value)||value<0)return <>—</>;
   const limit=windowSize&&Number.isFinite(windowSize)&&windowSize>0?windowSize:null;
   const occupancy=limit?value/limit:null;
-  const level=Math.min(1,occupancy??value/(segment?segmentScale:contextScale));
-  const endpoint=level<0.5?'var(--boundary-low)':'var(--boundary-high)';
-  const color=`color-mix(in srgb, ${endpoint} ${Math.abs(level*2-1)*100}%, var(--boundary-mid))`;
+  const color=tokenColor(value,limit??(segment?undefined:contextScale));
   return <span className="session-boundary-tokens" style={{color}}
     title={limit?`上下文窗口 ${count(limit)} Token`:undefined}>
     {count(value)}{occupancy!=null&&' ('+percent(occupancy)+')'}

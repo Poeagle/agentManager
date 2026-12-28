@@ -90,6 +90,10 @@
   --text-secondary: #bbbbbb;
   --accent: #0071e3;
   --accent-hover: #0064ca;
+  --usage-low: #55d998;
+  --usage-mid: #ffc263;
+  --usage-high: #ff8585;
+  --usage-count: #79b4ff;
   --success: #42d68c;
   --warning: #ffb340;
   --error: #ff8078;
@@ -116,6 +120,10 @@
   --text-secondary: #5b6472;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
+  --usage-low: #087443;
+  --usage-mid: #905704;
+  --usage-high: #c32128;
+  --usage-count: #1d4ed8;
   --success: #16a34a;
   --warning: #d97706;
   --error: #dc2626;

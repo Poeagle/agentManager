@@ -386,7 +386,7 @@
 .ranking-account .ranking-range, .ranking-account p, .ranking-segments {
   color: var(--text-secondary);
 }
-.ranking-segments b { color: var(--text-primary); font-weight: 600; }
+.ranking-account b, .ranking-summary b { font-weight: 600; }
 .ranking-toolbar { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .ranking-toolbar .ranking-period button { padding-inline: 8px; }
 .ranking-toolbar .ranking-summary { flex: 1 1 auto; }
@@ -421,7 +421,8 @@
   font-variant-numeric: tabular-nums;
 }
 .ranking-summary > div { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
-.ranking-summary b { color: var(--error); }
+.ranking-summary .ranking-requests { color: var(--usage-count); }
+.ranking-summary .ranking-amount { color: var(--error); font-weight: 700; }
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
 .account-ranking .table-wrap { max-height: 57dvh; }
 .ranking-info {

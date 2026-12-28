@@ -693,6 +693,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',rows:[{name:'成员甲',estimated_usd:77.35,actual_quota:1.5,
       requests:33,tokens:{input_tokens:12500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
     return route.fulfill({json:{usage:{dimension:'project',checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
+      quota_segments:[{start:'00:00',end:'00:37',quota:1.5},{start:'00:37',end:'00:40',quota:null},{start:'00:40',end:'00:42',quota:0}],
       rows:[{date,requests:33,name:'今日工作台',estimated_usd:77.35,actual_quota:1.5,
         tokens:{input_tokens:12500,cached_input_tokens:200,output_tokens:500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
   });
@@ -734,6 +735,19 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
       };
       await checkHeading();
+      const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-segments b, .ranking-summary b').evaluateAll(nodes=>{
+        const ctx=document.createElement('canvas').getContext('2d')!;
+        return nodes.map(node=>{
+          const color=getComputedStyle(node).color;
+          if(color===getComputedStyle(node.parentElement!).color)return 'neutral';
+          ctx.fillStyle=color;
+          ctx.fillRect(0,0,1,1);
+          const [r,g,b]=ctx.getImageData(0,0,1,1).data;
+          return r>g && r>b?'red':g>b?'green':'blue';
+        });
+      });
+      await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===1004||width===320?'midnight':'light');
+      expect(await colors()).toEqual(['green','green','red','blue','red']);
       await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
@@ -754,6 +768,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
       await expect(ranking).toContainText('00:00 至 00:42');
       await checkHeading();
+      expect(await colors()).toEqual(['green','green','green','green','neutral','green','green','blue','red']);
       await expect(ranking.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'用户'}).click();
