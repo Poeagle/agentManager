@@ -151,6 +151,10 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
       // The new weekly deadline identifies the reset even mid-hour. A
       // rollback alone, or a moving deadline at zero, is not evidence.
       const reset=(item.reset-7*86400)*1000;
+      // The provider can keep reporting the old week for several polls.
+      // Only a new deadline can backdate a split beyond the latest pair.
+      const previousDeadline=beforeDeadline??(clock?sample(item.start)?.reset_at:undefined);
+      const advanced=previousDeadline!=null&&item.reset>previousDeadline+1;
       // An isolated zero can temporarily advertise a new week. If the old
       // deadline returns, remove that boundary without bridging the gap.
       if(priorDeadline!=null&&Math.abs(item.reset-priorDeadline)<=1&&item.end<=cutoff!){
@@ -161,12 +165,13 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
         if(transient.quota!=null)previous.quota=(previous.quota??0)+transient.quota;
         priorDeadline=undefined;
       }else if(clock && item.reason!=='zero_shift' && item.reason!=='identity' &&
-         reset>Date.parse(item.start) && reset<=Date.parse(item.end) && reset<=Date.parse(cutoff!) &&
+         (reset>Date.parse(item.start)||advanced) && reset>(segments.at(-1)?.start_ms??0) &&
+         reset<=Date.parse(item.end) && reset<=Date.parse(cutoff!) &&
          usageDay(reset,timezone)===date){
         const time=clock.format(reset);
         if(time!=='00:00'){
           const previous=segments.at(-1)!;
-          priorDeadline=beforeDeadline??sample(item.start)?.reset_at;
+          priorDeadline=previousDeadline;
           segments.push({start:time,end:previous.end,start_ms:reset,quota:null});
           previous.end=time;
         }

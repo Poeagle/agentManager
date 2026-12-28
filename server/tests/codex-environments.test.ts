@@ -241,22 +241,25 @@ describe('Codex account environments and platform ACLs',()=>{
   const tokens={input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120};
   db.prepare("INSERT INTO codex_usage_scan_boundary VALUES('native',?)").run(checkpoint);
   const reset=Date.parse(at(50))/1000;
-  for(const [s,used] of [[-60,45],[0,64],[60,0],[120,1]]){
+  for(const [s,used] of [[-60,45],[0,64],[60,64],[90,0],[120,1]]){
     db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
-      .run(source,at(s),s<=0?reset:reset+604800,used);
+      .run(source,at(s),s<=60?reset:reset+604800,used);
   }
   publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[49,50].map(s=>
     [day,at(0),'/data/test/work','gpt-6-astra',null,tokens,1,null,null,at(-660),at(s),String(s)])});
-  const url='/api/codex/environments/native/insights?dimension=project&from='+day+'&to='+day;
+  const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
   try{
    await usageReports.refreshUsageReports();
-   const response=await app.inject({url,headers:{cookie:cookies.admin}});
-   expect(response.statusCode).toBe(200);
-   expect(response.json().usage).toMatchObject({rows:[{requests:2,last_active_ms:Date.parse(at(50))}],quota_segments:[
-     {quota:19,rows:[{requests:1,actual_quota:19,last_active_ms:Date.parse(at(49))}]},
-     {start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1,last_active_ms:Date.parse(at(50))}]}
-   ]});
-   expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(404);
+   for(const dimension of ['project','user']){
+    const query=url+'&dimension='+dimension;
+    const response=await app.inject({url:query,headers:{cookie:cookies.admin}});
+    expect(response.statusCode).toBe(200);
+    expect(response.json().usage).toMatchObject({rows:[{requests:2,last_active_ms:Date.parse(at(50))}],quota_segments:[
+      {quota:19,rows:[{requests:1,actual_quota:19,last_active_ms:Date.parse(at(49))}]},
+      {start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1,last_active_ms:Date.parse(at(50))}]}
+    ]});
+    expect((await app.inject({url:query,headers:{cookie:cookies.other}})).statusCode).toBe(404);
+   }
   }finally{await usageReports.stopUsageReports();}
  },30000);
  it('ranks only receipts in the current subscription cycle, including a partial first hour',async()=>{

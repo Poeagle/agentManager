@@ -1093,6 +1093,24 @@ it('discards temporary reset readings when the previous weekly deadline returns'
  expect(read(10)).toMatchObject([{start:'00:00',end:'08:11',quota:1},{start:'08:11',end:'08:14',quota:1}]);
 });
 
+it('splits at the reported weekly start even when old readings persist after it',async()=>{
+ const {quotaSummary}=await import('../src/services/agents/codex/quota-ledger.js');
+ initAccountUsage();
+ const at=(minute:number)=>new Date(Date.parse('2026-12-29T07:00:00Z')+minute*60000).toISOString();
+ const reset=Date.parse(at(29))+32000,week=604800,old=reset/1000+week-86400;
+ const samples=[25,26,0,0,26,26,26,0,0].map((used,i)=>({
+   checked_at:at(i+25),email:'fixture@example.invalid',used,
+   reset_at:i>=7?reset/1000+week:used===0?Date.parse(at(i+25))/1000+week:old
+ }));
+ const read=()=>quotaSummary('native','UTC','fixture',samples,at(33),[],at(33));
+ expect(read().segments).toMatchObject([
+   {start:'00:00',end:'07:29',quota:1},{start:'07:29',start_ms:reset,end:'07:33',quota:0}
+ ]);
+ expect(read().range.observed).toBe(1);
+ samples[7].reset_at=samples[8].reset_at=old;
+ expect(read().segments).toBeUndefined();
+});
+
 it('counts both sides of a same-day reset for today but only post-reset receipts for the cycle',async()=>{
  const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
