@@ -21,6 +21,7 @@ flowchart TB
   Ports --> Claude[Claude 适配器：Agent SDK、原生历史]
   Ports --> Stdio[托管进程与公开消息记录]
   Stdio --> OpenCode[OpenCode ACP]
+  Stdio --> Pi[Pi RPC]
   Stdio --> SDK[DeepSeek Harness SDK]
 ```
 
@@ -453,9 +454,9 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 不创建平台会话记录，也不注册 Agent 对话能力。部署和模型接入见
 [DeepSeek Harness 网页 agent](deepseek-harness-web.md)。
 
-## OpenCode 与 DeepSeek Harness 托管会话
+## OpenCode、DeepSeek Harness 与 Pi 托管会话
 
-项目的「打开」和「＋」提供 openCode（OpenCode，`opencode`）和 dsh（DeepSeek Harness SDK，`deepseek`）。各自的 API Provider 支持 Responses 和 Chat Completions。创建后可从同一 Provider 已启用的模型中切换。对话进行中也可以修改，当前轮次及工具续写继续使用原模型。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
+项目的「打开」和「＋」提供 openCode（OpenCode，`opencode`）、dsh（DeepSeek Harness SDK，`deepseek`）和 Pi（Pi Coding Agent，`pi`）。各自的 API Provider 支持 Responses 和 Chat Completions。创建后可从同一 Provider 已启用的模型中切换。对话进行中也可以修改，当前轮次及工具续写继续使用原模型。项目授权和 Provider 使用权限分别检查。对已保存授权名单的成员，项目管理员需按需开放新增类型。
 
 已验证的 Responses 模型 `gpt-6.2-sol`、`gpt-6.3-astra` 可在已有对话中选择默认、低、中、高推理强度。默认保留原生推理设置，低强度可缩短推理等待，也可能影响复杂问题的回答。Chat Completions 和未验证的模型不提供该选项。选择保存在当前绑定中，当前轮次及其工具续写保持不变。网关只对主请求覆盖显式选中的强度，沿用客户端的缓存标识作为会话路由提示。实际复用由上游决定。
 
@@ -465,11 +466,13 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
+Pi 使用 [RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)，本机验证版本为 `@earendil-works/pi-coding-agent@1.12.0`。安装到服务账号 PATH 或 managed-tools/bin，也可设置 `AGENTMANAGER_PI_BIN`。服务端以独立的配置目录启动 `pi --mode rpc`，禁用项目扩展自动加载与启动联网。模型只连接当前 Provider 的本机转发地址。平台 HTTP MCP 按当前身份接入。启动时核对会话、模型与工具审批扩展，缺少审批扩展时拒绝接收输入。投递回执和本轮结束分别以 prompt 响应和 agent_settled 事件为准，agent_end 不结束轮次。取消使用 abort，超时关闭进程。文字增量、工具执行和用户交互经适配器进入统一对话流。
+
 每个原生绑定在数据库目录下的 `managed-sessions` 中使用独立的 HOME、工作状态和公开消息 SQLite 日志。原生标识只作为数据保存。程序使用受限环境变量和单独进程组，模型请求经临时回环服务转发。回环凭据只允许请求该次启动指定的模型，服务逐次检查来源授权，真实模型密钥留在平台。平台工具按当前会话提供 HTTP MCP 身份。进程隔离不提供操作系统级文件沙箱，部署时仍需限制服务账号可访问的目录。
 
 `stdio` 实现进程管理、JSON-RPC、运行状态、公开历史、交互转发与释放。ACP 标准事件由 ACP 客户端转换。收到上游成功的流式响应头后立即转发并显示连接状态，首段公开正文到达后再显示消息。openCode 直接使用 ACP 正文增量。平台管理标签名，关闭原生标题生成以免首轮额外请求模型。独立配置目录的 `.npmrc` 默认使用离线模式，避免启动时重复联网安装插件，不影响项目 npm 配置。dsh 的 SDK 只提交完整消息，转发层从主请求的 Responses 或 Chat Completions 流中读取公开正文增量，SDK 提交时按原消息 ID 校正正文。工具参数、推理原文和标题请求不进入预览。正文出现后仍显示下一阶段，等待期间只按上游实际心跳更新，收到工具参数增量时展示本次请求累计收到的字符数。上游明确提供本次请求已声明的单个工具名时同步显示，多个工具共用计数时省略名称。短时多次更新会合并，下一段正文或原生工具事件清除提示。阶段提示不写入历史，上游未下发的文本无法预览。
 
-openCode 和 dsh 按原生调用 ID 合并工具事件。实时进展与详情使用同一状态，保留首次工具名、脱敏参数及文本结果或错误预览。刷新可从仍在运行的会话恢复当前轮次预览。原生元数据、非文本内容和参数生成增量不作为工具详情展示，预览不写入公开历史。
+openCode、dsh 和 Pi 按原生调用 ID 合并工具事件。实时进展与详情使用同一状态，保留首次工具名、脱敏参数及文本结果或错误预览。刷新可从仍在运行的会话恢复当前轮次预览。原生元数据、非文本内容和参数生成增量不作为工具详情展示，预览不写入公开历史。
 
 dsh 保留项目工作区写入模式，额外写入范围限当前 agent 经平台验证的产物目录。受管转发层向模型提供平台 MCP 工具时，省略部分 Provider 不接受的 Draft 7 `dependencies.action`，保留字段、类型和必填项。MCP 服务仍按完整动作契约校验参数和授权。
 
@@ -479,7 +482,7 @@ SDK 暂无单轮取消接口，停止时关闭独立进程，下次输入通过�
 
 管理员本人在自己创建的项目 agent 内提交输入时，适配器对原生工具审批使用单次允许。其他用户、共享代发、无法确认发起者或协议不提供单次允许时保留交互。用户提问始终保留，项目和 Provider 授权不变。
 
-新回复按轮次汇总经本机转发的 Responses 或 Chat Completions 请求和用量回执，按原生工具 ID 计次。单次请求只采信一份用量。缺回执标为不完整，无计价依据时费用未知。单轮统计随公开消息保存。新开或简要压缩前，没有独立统计来源的适配器将最终回答的统计随消息 ID 存入归档索引，旧索引在原历史仍可用时补齐。分页和刷新读取同一份回执。已有独立统计来源的适配器继续按来源关联查询。openCode 和 dsh 尚未接入跨会话累计用量和额度报表。旧消息不会补造用量。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。原网页会话仍留在 Harness。未声明自动重试、原生压缩和附件能力。新开走统一生命周期，旧记录归档后清理绑定目录。
+新回复按轮次汇总经本机转发的 Responses 或 Chat Completions 请求和用量回执，按原生工具 ID 计次。单次请求只采信一份用量。缺回执标为不完整，无计价依据时费用未知。单轮统计随公开消息保存。新开或简要压缩前，没有独立统计来源的适配器将最终回答的统计随消息 ID 存入归档索引，旧索引在原历史仍可用时补齐。分页和刷新读取同一份回执。已有独立统计来源的适配器继续按来源关联查询。openCode、dsh 和 Pi 尚未接入跨会话累计用量和额度报表。旧消息不会补造用量。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。原网页会话仍留在 Harness。未声明自动重试、原生压缩和附件能力。新开走统一生命周期，旧记录归档后清理绑定目录。
 
 参考 [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 和 [DeepSeek SDK 协议](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/protocol/README.md)。
 

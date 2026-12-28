@@ -152,7 +152,7 @@ for (const shell of [false, true]) {
           await content.getByRole('button',{name:'新增 Provider'}).tap();
           const editor = page.getByRole('dialog',{name:'新增 Provider'});
           await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
-          for(const id of ['opencode','deepseek']){
+          for(const id of ['opencode','deepseek','pi']){
             await editor.getByRole('combobox',{name:'Agent',exact:true}).selectOption(id);
             await expect(editor.getByLabel('Provider 接入类型')).toHaveValue('api');
             await expect(editor.getByLabel('API Key',{exact:true})).toBeVisible();

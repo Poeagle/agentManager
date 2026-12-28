@@ -429,7 +429,7 @@ for (const phone of [false, true]) {
         await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
       }
       const dialog=page.getByRole('dialog').last();
-      for(const cli_type of ['opencode','deepseek']){
+      for(const cli_type of ['opencode','deepseek','pi']){
         await dialog.getByLabel(phone?'类型':'选择打开方式').selectOption(cli_type);
         await expect(dialog.getByLabel(phone?'账号':'Provider',{exact:true})).toHaveValue('provider:mock');
         await dialog.getByLabel('模型',{exact:true}).selectOption('alternative');
@@ -448,7 +448,7 @@ test('creates and edits independent API Providers and selects them in managed pr
   await page.goto('/');
   await showProviderSettings(page);
   const id='oa'+info.retry;
-  for(const [cli,label] of [['opencode','openCode'],['deepseek','dsh']]){
+  for(const [cli,label] of [['opencode','openCode'],['deepseek','dsh'],['pi','Pi']]){
     const path='/api/agent-management/'+cli;
     await page.route('**'+path+'/detect-provider',route=>route.fulfill({json:{
       protocol:'responses',models:[{model:'fixture-gpt',name:'Test GPT',description:'',efforts:[]}]
@@ -456,7 +456,7 @@ test('creates and edits independent API Providers and selects them in managed pr
     await page.getByRole('button',{name:'新增 Provider'}).click();
     const dialog=page.getByRole('dialog',{name:'新增 Provider'});
     const agent=dialog.getByRole('combobox',{name:'Agent',exact:true});
-    await expect(agent.locator('option')).toContainText(['Codex','Claude','openCode','dsh','DeepSeek Harness（网页）']);
+    await expect(agent.locator('option')).toContainText(['Codex','Claude','openCode','dsh','Pi','DeepSeek Harness（网页）']);
     await agent.selectOption(cli);
     await expect(dialog.getByLabel('Provider 接入类型')).toHaveValue('api');
     await expect(dialog.getByText(/共享|关联已有/)).toHaveCount(0);
@@ -484,7 +484,7 @@ test('creates and edits independent API Providers and selects them in managed pr
   await page.getByRole('button',{name:'项目列表',exact:true}).click();
   await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
   const project=page.getByRole('dialog').last();
-  for(const cli of ['opencode','deepseek']){
+  for(const cli of ['opencode','deepseek','pi']){
     await project.getByLabel('选择打开方式').selectOption(cli);
     const provider=project.getByLabel('Provider',{exact:true});
     await provider.selectOption({label:cli+' independent'});
@@ -493,7 +493,7 @@ test('creates and edits independent API Providers and selects them in managed pr
   }
 });
 
-for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
+for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
   test.setTimeout(90_000);
   await prepareProjects(page);
   let advance: (() => void) | undefined;
@@ -727,7 +727,7 @@ for(const cli of ['opencode','deepseek'])test(cli+' reconciles live sends, tool 
 test.describe('managed mobile conversation',()=>{
   test.use({hasTouch:true,isMobile:true,viewport:{width:375,height:812},
     userAgent:'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148'});
-  for(const cli of ['opencode','deepseek'])test(cli+' sends twice on a phone without duplicate or pending rows',async({page}, info)=>{
+  for(const cli of ['opencode','deepseek','pi'])test(cli+' sends twice on a phone without duplicate or pending rows',async({page}, info)=>{
     await prepareProjects(page);
     const id='mobile'+cli+info.retry;
     const created=await page.request.post('/api/agent-management/'+cli+'/providers',{data:{

@@ -50,6 +50,7 @@ async function startFixtureServer(testRoot, scratch) {
     HOME: fakeHome,
     AGENTMANAGER_OPENCODE_BIN: managedEngine,
     AGENTMANAGER_DSH_BIN: managedEngine,
+    AGENTMANAGER_PI_BIN: managedEngine,
     TMPDIR: scratch,
     XDG_CONFIG_HOME: join(scratch, 'config'),
     AGENTMANAGER_ARCHIVE_KEY_FILE: 'auto',

@@ -2,13 +2,19 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { AgentSubmissionError } from '../submission.js';
 
 export type Json = Record<string, any>;
-export type Program = { command: string; args: string[]; env: Record<string, string> };
+// Each process owns its framing state. Drivers normalize other JSONL protocols here.
+export interface RpcCodec {
+  encode(request: Json): Json;
+  decode(record: Json): Json | undefined;
+}
+export type Program = { command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec };
 export class Rpc {
+  private codec?: RpcCodec;
   private child: ChildProcessWithoutNullStreams;
   private exited: Promise<void>;
   private pending = new Map<
     number,
-    { resolve: (result: Json) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+    { resolve: (result: Json) => void; reject: (err: Error) => void; timer: NodeJS.Timeout; accept?: () => void }
   >();
   private seq = 0;
   private closed = false;
@@ -18,6 +24,7 @@ export class Rpc {
     receive: (method: string, params: Json, id?: number | string) => void,
     onClose: () => void,
   ) {
+    this.codec = program.codec;
     this.child = spawn(program.command, program.args, {
       env: program.env,
       cwd,
@@ -55,14 +62,20 @@ export class Rpc {
         input = input.slice(end + 1);
         if (!line.trim()) continue;
         try {
-          const frame = JSON.parse(line);
-          if (frame.jsonrpc !== '2.0') throw Error();
+          const raw = JSON.parse(line);
+          if (!this.codec && raw.jsonrpc !== '2.0') throw Error();
+          const frame = this.codec ? this.codec.decode(raw) : raw;
+          if (!frame) continue;
           if (typeof frame.method === 'string') {
             receive(frame.method, frame.params ?? {}, frame.id);
             continue;
           }
           const call = this.pending.get(frame.id);
           if (!call) continue;
+          if (this.codec && frame.accepted) {
+            call.accept?.();
+            continue;
+          }
           this.pending.delete(frame.id);
           clearTimeout(call.timer);
           if (frame.error) call.reject(new Error('Agent RPC 请求失败 (' + Number(frame.error.code) + ')'));
@@ -77,9 +90,9 @@ export class Rpc {
   send(data: Json) {
     if (this.closed || !this.child.stdin.writable || this.child.stdin.writableLength > 4 * 1024 * 1024)
       throw Error('Agent 通道不可写');
-    this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...data }) + '\n');
+    this.child.stdin.write(JSON.stringify(this.codec ? this.codec.encode(data) : { jsonrpc: '2.0', ...data }) + '\n');
   }
-  call(method: string, params: Json, timeout = method === 'initialize' ? 120000 : 45000) {
+  call(method: string, params: Json, timeout = method === 'initialize' ? 120000 : 45000, accept?: () => void) {
     return new Promise<Json>((resolve, reject) => {
       if (this.pending.size >= 16) throw Error('待处理请求过多');
       const id = ++this.seq;
@@ -88,7 +101,7 @@ export class Rpc {
         this.pending.delete(id);
         reject(new AgentSubmissionError('原生请求超时，提交结果未知', 'unknown'));
       }, timeout);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, accept });
     });
   }
   async stop() {

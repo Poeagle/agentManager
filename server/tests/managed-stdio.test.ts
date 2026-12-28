@@ -28,14 +28,14 @@ import { Journal, homeFor } from '../src/services/agents/stdio/history.js';
 import { createTestDatabase } from './helpers/database.js';
 import * as manager from '../src/services/session-manager.js';
 
-// Both fake executables speak the wire protocol. No access to a local CLI or live models.
+// The fake executables speak the wire protocol. No access to a local CLI or live models.
 const program =
   '#!' +
   process.execPath +
   '\n' +
   readFileSync(new URL('./helpers/managed-engine.cjs', import.meta.url), 'utf8');
 
-describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
+describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => {
   let db: ReturnType<typeof createTestDatabase>, app: FastifyInstance, user: string, cookie: string;
   const engine = getAgent(agent);
   const binding = 'api:' + agent + ':fixture';
@@ -60,6 +60,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     writeFileSync(binary, program, { mode: 0o700 });
     vi.stubEnv('AGENTMANAGER_OPENCODE_BIN', binary);
     vi.stubEnv('AGENTMANAGER_DSH_BIN', binary);
+    vi.stubEnv('AGENTMANAGER_PI_BIN', binary);
     user = createUser({ username: 'fixture', password: 'password1' }).id;
     cookie = 'agentmanager_session=' + createSession(user);
     getDb()
@@ -209,10 +210,21 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
     expect((await create(option.id)).statusCode).toBe(200);
     expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(409);
   });
+  if (agent === 'pi') it('refuses to launch without the per-call approval hook', async () => {
+    const binary = join(db.dir, 'no-approval.cjs');
+    writeFileSync(binary, program.replace("commands: [{ name: 'octo-approval' }]", 'commands: []'), { mode: 0o700 });
+    vi.stubEnv('AGENTMANAGER_PI_BIN', binary);
+    const context = agentContext({
+      id: 'no-approval', agent_id: agent, created_by_user_id: user, agent_environment_id: binding, project_path: db.dir,
+    });
+    await expect(engine.launch.prepare(context, '')).rejects.toThrow('审批未就绪');
+    expect(readdirSync(join(homeFor(agent, randomUUID()), '..'))).toEqual([]);
+  });
   it('rejects a failed handshake before dispatch and cleans its isolated home', async () => {
     const missing = join(db.dir, 'missing-cli');
     vi.stubEnv('AGENTMANAGER_OPENCODE_BIN', missing);
     vi.stubEnv('AGENTMANAGER_DSH_BIN', missing);
+    vi.stubEnv('AGENTMANAGER_PI_BIN', missing);
     const context = agentContext({
       id: 'no-engine',
       agent_id: agent,
@@ -285,7 +297,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
           () => ({ progress, failed: vi.fn() }),
         );
         try {
-          const tools = [agent === 'deepseek' ? 'mcp__agent_manager__agents' : 'agent_manager_agents', 'external'].map(name => {
+          const tools = [agent !== 'opencode' ? 'mcp__agent_manager__agents' : 'agent_manager_agents', 'external'].map(name => {
             const spec = { name, parameters: schema };
             return chat ? { type: 'function', function: spec } : { type: 'function', ...spec };
           });
@@ -863,7 +875,13 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       await watch.respond(id, { decision: 'accept' });
       expect(() => watch.respond(id, { decision: 'accept' })).toThrow();
       await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('approved'));
-      if (agent === 'deepseek') {
+      if (agent === 'pi') {
+        await engine.input.submit(c, 'approve');
+        await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('command'));
+        await watch.respond(frame!.interactions[0].id, { decision: 'decline' });
+        await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('denied'));
+      }
+      if (agent !== 'opencode') {
         await engine.input.submit(c, 'ask');
         await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('question'));
         await watch.respond(frame!.interactions[0].id, { answers: { q: { answers: ['custom'] } } });
@@ -874,7 +892,7 @@ describe.each(['opencode', 'deepseek'])('%s managed sessions', (agent) => {
       expect(await engine.lifecycle.stopTurn(c, 'wrong')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, frame!.turn_id!)).toBe(true);
       await vi.waitFor(() => expect(frame?.busy).toBe(false));
-      if (agent === 'deepseek') {
+      if (agent !== 'opencode') {
         for (let i = 0; i < 2; i++)
           await expect(engine.input.submit(c, 'lost', 'unknown')).rejects.toMatchObject({
             submission: 'unknown',

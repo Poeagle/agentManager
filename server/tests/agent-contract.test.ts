@@ -13,14 +13,16 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.11.0');
+    expect(contract.version).toBe('7.12.0');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
-      .toContain('openCode and dsh send model_id or an advertised reasoning_effort');
+      .toContain('openCode, dsh and Pi send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
       .toContain('progress_label');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.messages).toContain('client_id');
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
+    expect(create?.keywords).toContain('Pi Coding Agent');
+    expect(create?.request?.environment_id?.description).toContain('opencode, deepseek, pi');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');
     for (const method of ['POST','PATCH','DELETE']) {
       const endpoint = contract.endpoints.find(e => e.method === method && e.path === (method === 'POST' ? '/api/projects' : '/api/projects/:id'));

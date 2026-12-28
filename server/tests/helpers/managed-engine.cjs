@@ -1,8 +1,12 @@
+const pi = process.argv.includes('rpc');
+const piConfig = pi && JSON.parse(require('node:fs').readFileSync(process.env.PI_CODING_AGENT_DIR + '/models.json')).providers.octo;
+const piEvent = event => console.log(JSON.stringify(event));
 const sdk = process.argv.includes('sdk');
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }));
 let turn, sessionId;
 const update = (update) => send({ method: 'session/update', params: { sessionId, update } });
 function output(text) {
+  if (pi) return piEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: text } });
   if (sdk) {
     send({
       method: 'session.event',
@@ -15,13 +19,33 @@ function output(text) {
 }
 function finish(text) {
   output(text);
+  if (pi) return piEvent({ type: 'agent_settled', aborted: false });
   send({ id: turn, result: sdk ? {} : { stopReason: 'end_turn' } });
 }
 let mode;
 require('node:readline')
   .createInterface({ input: process.stdin })
   .on('line', (line) => {
-    const { method, id, params: p, result } = JSON.parse(line);
+    const record = JSON.parse(line);
+    if (pi) {
+      const { type, id } = record;
+      const reply = data => piEvent({ type: 'response', id, command: type, success: true, data });
+      if (type === 'get_state') return reply({
+        sessionId: process.argv[process.argv.indexOf('--session-id') + 1],
+        model: { provider: 'octo', id: piConfig.models[0].id },
+      });
+      if (type === 'get_commands') return reply({ commands: [{ name: 'octo-approval' }] });
+      if (type === 'abort') return piEvent({ type: 'agent_settled', aborted: true });
+      if (type === 'extension_ui_response') return finish(record.value || (record.confirmed ? 'approved' : 'denied'));
+      if (type !== 'prompt') process.exit(7);
+      mode = record.message.split('\n').at(-1);
+      if (mode === 'lost') process.exit(5);
+      reply({ disposition: 'started' });
+      if (mode === 'ask' || mode === 'approve')
+        return piEvent({ type: 'extension_ui_request', id: 'one', method: mode === 'ask' ? 'input' : 'confirm', title: 'Which?' });
+      record.method = 'session/wait';
+    }
+    const { method, id, params: p, result } = record;
     if (method === 'initialize')
       return send({
         id,
@@ -78,7 +102,14 @@ require('node:readline')
       const args = { action: 'list', token: 'hidden-input' };
       const text = failed ? 'Permission denied' : 'Project agents';
       const native = (type, data) => send({ method: 'session.event', params: { sessionId, event: { type, data } } });
-      if (sdk) {
+      if (pi) {
+        const tool = { toolName: name, toolCallId: 'one' };
+        piEvent({ ...tool, type: 'tool_execution_start', args });
+        piEvent({ ...tool, type: 'tool_execution_update', partialResult: { content: [{ type: 'text', text: 'loading' }] } });
+        piEvent({ ...tool, type: 'tool_execution_end', isError: failed,
+          result: { content: [{ type: 'text', text }], details: 'hidden-data' } });
+        piEvent({ type: 'agent_end' });
+      } else if (sdk) {
         native('tool/call', { callId: 'one', name, arguments: JSON.stringify(args) });
         native('tool/result', { message: { toolCallId: 'one', toolName: name, isError: failed,
           content: [{ type: 'text', text }, { type: 'image', data: 'hidden-data' }] } });
@@ -108,17 +139,17 @@ require('node:readline')
             ? 'fresh answer'
             : undefined;
     if (mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
-      const target = sdk
+      const target = pi ? piConfig : sdk
         ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))
             .find((entry) => entry.id === 'llm-pi-ai').config.providers.octo
         : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.octo.options;
       const key = sdk ? process.env.OCTO_KEY : target.apiKey;
-      const model = sdk
+      const model = sdk || pi
         ? target.models[0].id
         : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).model.slice(5);
       if (mode === 'model') return finish(model);
       const call = () =>
-        fetch(target.baseURL + '/responses', {
+        fetch((target.baseURL ?? target.baseUrl) + '/responses', {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + key },
           body: JSON.stringify({
@@ -142,6 +173,10 @@ require('node:readline')
         });
       if (mode === 'stream' || mode === 'reject')
         return call().then(() => {
+          if (pi) {
+            if (mode === 'reject') piEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'error' } });
+            return piEvent({ type: 'agent_settled', aborted: false });
+          }
           if (mode === 'reject')
             return send({ id: turn, error: { code: -32000, message: 'private upstream' } });
           if (sdk) finish('首段追加完毕');
