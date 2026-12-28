@@ -412,17 +412,30 @@ it('separates carried scan warnings from an account whose older receipts cannot 
  const history_error='已核对 8，缺少原始回执 2，模型不同 1，日期不同 0';
  mockReport({usage:{
    initialized:true,partial:true,timezone:'UTC',checked_at:'2026-11-11T16:00:00Z',
-   progress:{history_state:'retained',history_error,errors:2,carried_errors:2,collection_error:'部分记录不可读取或缺少统计字段'},
+   progress:{history_state:'retained',history_error,files_complete:100,files_total:100,errors:2,carried_errors:2,collection_error:'部分记录不可读取或缺少统计字段'},
    rows:[{date:'2026-11-11',cwd:'/retained',tokens:{total_tokens:10}}],
  }});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
- await screen.findByText('数据不完整，历史核对有差异，已保留旧账');
- expect(screen.queryByRole('dialog')).toBeNull();
+ await screen.findByText('本次扫描无新增异常');
  fireEvent.click(screen.getByText('采集详情'));
- const history=within(screen.getByRole('dialog',{name:'采集详情'})).getByText('已采集，含历史异常 · 历史部分可核对，已保留旧账');
- expect(history).toBeVisible();
- expect(screen.getByText(history_error)).toBeVisible();
- expect(history).not.toHaveAttribute('title');
+ const dialog=within(screen.getByRole('dialog',{name:'采集详情'}));
+ expect(dialog.getByText('本次扫描完成 · 新增异常 0')).toBeVisible();
+ const toggle=dialog.getByText('历史核对与额度记录 · 既有异常 2');
+ expect(toggle.closest('details')?.open).toBe(false);
+ fireEvent.click(toggle);
+ expect(dialog.getByText(history_error)).toBeVisible();
+});
+
+it.each([[3,2,100],[2,2,99],[2,undefined,100],[1,2,100]])('keeps recent, incomplete and ambiguous scans visible (%s errors, %s carried, %s files)',async(errors,carried,complete)=>{
+ mockReport({usage:{initialized:true,partial:true,timezone:'UTC',checked_at:'2026-11-11T16:00:00Z',
+   progress:{history_state:'retained',history_error:'历史缺少回执',files_total:100,files_complete:complete,
+    errors,carried_errors:carried,collection_error:'部分记录不可读取或缺少统计字段'},rows:[]}});
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="current" name="Current"/></QueryClientProvider>);
+ await screen.findByText(/数据不完整/);
+ fireEvent.click(screen.getByText('采集详情'));
+ expect(screen.queryByText(/无新增异常/)).toBeNull();
+ expect(screen.getByText('历史缺少回执')).toBeVisible();
+ if(errors===3)expect(screen.getByText('本次新增异常 1 · 既有异常 2')).toBeVisible();
 });
 
 it('charts the full filtered report, keeps daily quota allocation before search and restores the table', async () => {
