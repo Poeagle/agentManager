@@ -104,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.17.0',
+    version:'7.18.0',
     updatedAt:'2026-12-28',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -278,8 +278,8 @@ export function getAgentApiContract() {
       },
       {
         category:'Session control', method:'POST', path:'/api/sessions/:id/engine', resource: 'session', operations: ['switch_engine'],
-        keywords:['切换 Engine','跨引擎切换','Codex 切换 Claude Code','Claude 共享 Codex Provider','Grok 订阅切换 Engine','完整迁移','简要迁移','空白切换'],
-        description:'Switch an idle agent between Codex and Claude Code. Administrator owner, write access and target account usage authorization required. Read controls.engine_targets then engine-models. Claude targets include authorized shared Codex Providers. Verify the selected environment against session.agent_environment_id and check controls.provider and controls.model after switching. Keeps the tab and sends no draft. Full retains the source. Brief and empty archive and delete the old conversation. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',
+        keywords:['切换 Engine','跨引擎切换','Codex 切换 Claude Code','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 dsh','切换到 OpenCode','完整迁移','简要迁移','空白切换'],
+        description:'Switch an idle agent between Codex, Claude Code, OpenCode, dsh (deepseek) and Pi. Only enabled, authorized Providers appear. Administrator owner, write access and target account usage authorization required. Read controls.engine_targets then engine-models. Claude targets include authorized shared Codex Providers. Verify the selected environment against session.agent_environment_id and check controls.provider and controls.model after switching. Keeps the tab and sends no draft. Full retains the source. Brief and empty archive and delete the old conversation. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',
         request:{expected_agent_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},agent_id:{type:'string',required:true},environment_id:{type:'string',required:true},model_id:{type:'string',required:true},reasoning_effort:{type:'string',required:false},mode:{type:'full | brief | empty',required:true}},
         response:{session:'Updated agent and native binding',history_id:'Source record ID',previous_conversation_deletion:'brief or empty: pending or failed. Retry failed cleanup by history_id.',warning:'Optional recovery warning'},
         errors:{400:'Invalid selection',403:'Access denied',404:'Session unavailable',409:'Busy, stale source or startup failed',503:'Unknown result. Read current controls before retrying.'},

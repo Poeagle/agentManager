@@ -205,7 +205,7 @@ it('discovers project moves and rejects an unauthorized caller',async()=>{
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';
-  for (const q of ['切换 Engine','Claude 共享 Codex Provider','Grok 订阅切换 Engine']) {
+  for (const q of ['切换 Engine','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 dsh','切换到 OpenCode']) {
     const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST'},headers});
     expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   }

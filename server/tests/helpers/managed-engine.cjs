@@ -23,6 +23,11 @@ function finish(text) {
   send({ id: turn, result: sdk ? {} : { stopReason: 'end_turn' } });
 }
 let mode;
+function inputMode(text) {
+  const last = text.split('\n').at(-1);
+  if (last === 'check-import') return text.includes('source-question') ? 'imported' : 'missing';
+  return last;
+}
 require('node:readline')
   .createInterface({ input: process.stdin })
   .on('line', (line) => {
@@ -38,7 +43,7 @@ require('node:readline')
       if (type === 'abort') return piEvent({ type: 'agent_settled', aborted: true });
       if (type === 'extension_ui_response') return finish(record.value || (record.confirmed ? 'approved' : 'denied'));
       if (type !== 'prompt') process.exit(7);
-      mode = record.message.split('\n').at(-1);
+      mode = inputMode(record.message);
       if (mode === 'lost') process.exit(5);
       reply({ disposition: 'started' });
       if (mode === 'ask' || mode === 'approve')
@@ -67,11 +72,12 @@ require('node:readline')
     if (method === 'session/cancel') return send({ id: turn, result: { stopReason: 'cancelled' } });
     if (method === 'session/prompt') {
       sessionId = p.sessionId;
-      mode = (p.prompt ?? p.contentBlocks)[0].text.split('\n').at(-1);
+      mode = inputMode((p.prompt ?? p.contentBlocks)[0].text);
       if (sdk && mode === 'lost') return process.exit(5);
       if (sdk) return send({ id, result: { messageId: 'receipt' } });
     } else if (method !== 'session/wait') return send({ id, result: {} });
     turn = id;
+    if (mode === 'imported' || mode === 'missing') return finish(mode);
     if (mode === 'wait') return;
     if (mode === 'crash') return process.exit(3);
     if (mode === 'approve')

@@ -797,3 +797,43 @@ test.describe('managed mobile conversation',()=>{
     await page.screenshot({path:info.outputPath(cli+'-phone.png')});
   });
 });
+
+test('switches managed engines in place and sends after reload', async ({page}, info) => {
+  await prepareProjects(page);
+  const id = 'transfer' + info.retry;
+  for (const cli of ['pi','deepseek','opencode']) {
+    const created = await page.request.post('/api/agent-management/'+cli+'/providers', {data:{
+      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],protocol:'responses'}
+    }});
+    expect(created.ok()).toBeTruthy();
+  }
+  await page.goto('/');
+  await page.getByRole('button',{name:'项目列表',exact:true}).click();
+  await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
+  const dialog=page.getByRole('dialog').last();
+  await dialog.getByLabel('选择打开方式').selectOption('opencode');
+  await dialog.getByLabel('Provider',{exact:true}).selectOption({label:id});
+  await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
+  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  const select=chat.getByLabel('选择 Engine',{exact:true});
+  const editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await expect(select).toBeEnabled();
+  await editor.fill('source-question');
+  await editor.press('Enter');
+  await expect(chat.getByText('done',{exact:true})).toBeVisible();
+  for (const target of ['pi','deepseek']) {
+    await select.selectOption(target);
+    const transfer=page.getByRole('dialog').last();
+    await transfer.getByLabel('目标账号').selectOption({label:id});
+    await transfer.getByLabel('目标模型').selectOption('other');
+    await transfer.getByRole('radio',{name:'完整迁移'}).check();
+    await transfer.getByRole('button',{name:'切换 Engine',exact:true}).click();
+    await expect(select).toHaveValue(target);
+    await page.reload();
+    await expect(select).toHaveValue(target);
+    await expect(chat.getByLabel('选择模型',{exact:true})).toHaveValue('other');
+    await editor.fill('check-import');
+    await editor.press('Enter');
+    await expect(chat.getByText('imported',{exact:true}).last()).toBeVisible();
+  }
+});

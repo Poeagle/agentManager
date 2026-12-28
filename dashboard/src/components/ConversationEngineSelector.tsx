@@ -80,7 +80,7 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
 
   return <Dialog title={`${agent.label} → ${target.label}`} busy={working} onClose={close} appearance="manager">
     <fieldset disabled={working} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm">
-      <label htmlFor={`engine-account-${sessionId}`}>目标账号</label>
+      <label htmlFor={`engine-account-${sessionId}`}>目标账号 / Provider</label>
       <select id={`engine-account-${sessionId}`} className="min-w-0" value={account} onChange={event=>{
         setAccount(event.target.value);setSelected('');setEffort('');setError('');
       }}>{target.environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}</select>

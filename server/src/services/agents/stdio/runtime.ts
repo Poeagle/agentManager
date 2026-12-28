@@ -60,12 +60,13 @@ export class Runtime implements Events {
     private onIdle: () => void,
     private usageFrame: (context: AgentContext) => ConversationUsageFrame | undefined,
     remote?: string,
+    history?: string,
   ) {
     this.remote = remote ?? '';
     this.messages = journal.page(context.nativeId!, { limit: 32 }).messages;
     this.prefix = this.messages.length
       ? ''
-      : [context.platformSkillInstructions, context.projectMoveBrief].filter(Boolean).join('\n\n');
+      : [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');
   }
   state(): AgentRuntime {
     const state = this.interactions.size

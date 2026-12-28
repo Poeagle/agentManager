@@ -2,7 +2,7 @@
 
 ## 切换 Engine
 
-在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.discover` 查 `session.switch_engine` 核对接口。
+在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。可在 Codex、Claude Code、OpenCode、dsh 和 Pi 之间切换。OpenCode、dsh、Pi 只列已启用且有权使用的 Provider，使用返回的环境 ID。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.discover` 查 `session.switch_engine` 核对接口。
 
 1. 用 `GET /api/sessions/:id/controls` 读取 `agent.id`、`native_id` 和 `engine_targets`。从目标的 `environments` 选账号。空列表表示当前没有可切换目标。
 2. 用 `GET /api/sessions/:id/engine-models` 查询 `agent_id` 和 `environment_id` 对应的 `models`。按返回值选 `model_id`，仅在 `reasoning_efforts` 提供选项时传 `reasoning_effort`。
@@ -13,6 +13,8 @@
 ```
 
 切换后用 `GET /api/sessions/:id/environments` 核对 `current` 与所选 `environment_id` 一致，再从 `controls` 核对 `provider` 和 `model`。例如共享环境 `claude-provider:_codex_example` 对应 `provider` 为 `_codex_example`。当前项 `can_control=false` 时可显示和使用，不能作为同引擎换号目标。
+
+例如切换到 Pi，使用 `agent_id=pi` 和目标列表中的 `environment_id`，从该环境选择模型。dsh 的 ID 是 `deepseek`。
 
 `full` 保留来源。`brief` 和 `empty` 在归档后删除旧平台记录和原生文件，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
 

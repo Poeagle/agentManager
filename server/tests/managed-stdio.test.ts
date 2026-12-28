@@ -129,6 +129,48 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  it('switches engines with a validated model and restores imported history exactly once', async () => {
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const target = agent === 'pi' ? 'opencode' : agent === 'deepseek' ? 'pi' : 'deepseek';
+    const next = getAgent(target);
+    const environment_id = 'api:' + target + ':fixture';
+    const headers = { cookie };
+    const { session } = (await create(binding)).json();
+    const root = '/api/sessions/' + session.id;
+    const controls = async () => (await app.inject({ url: root + '/controls', headers })).json();
+    expect((await controls()).engine_targets.map((a: any) => a.id)).not.toContain(target);
+    const add = await app.inject({ url: '/api/agent-management/' + target + '/providers', method:'POST', headers: write, payload: data });
+    expect(add.statusCode).toBe(200);
+    try {
+      const before = await controls();
+      expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: [{id: environment_id, name:'Fixture'}] }));
+      const url = root + '/engine-models?agent_id=' + target + '&environment_id=' + environment_id;
+      expect((await app.inject({url, headers})).json().models.map((m:any) => m.model_id)).toContain('model2');
+      const c = agentContext({ ...session, project_path: db.dir });
+      await engine.input.submit(c, 'source-question');
+      await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+      const payload = { expected_agent_id: agent, expected_native_id: before.native_id, agent_id: target,
+        environment_id, model_id:'model2', mode:'full' };
+      const transfer = () => app.inject({ url:root+'/engine', method:'POST', headers, payload });
+      getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run(environment_id,user);
+      expect((await app.inject({url, headers})).statusCode).toBe(403);
+      expect((await transfer()).statusCode).toBe(403);
+      getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(environment_id,user);
+      const switched = await transfer();
+      expect(switched.statusCode, switched.body).toBe(200);
+      expect((await transfer()).statusCode).toBe(409);
+      expect(await controls()).toMatchObject({agent:{id:target}, model:'model2',engine_transfer:{mode:'full'}});
+      const fresh = agentContext({ ...switched.json().session, project_path: db.dir });
+      await next.lifecycle.release(fresh);
+      for (const expected of ['imported','missing']) {
+        await next.input.submit(fresh, 'check-import');
+        await vi.waitFor(async () => expect((await next.runtime.read(fresh)).state).toBe('idle'));
+        const page = (await app.inject({url:root+'/conversation', headers})).json();
+        expect(page.messages.at(-1).text).toBe(expected);
+        expect(page.messages.at(-2).text).toBe('check-import');
+      }
+    } finally { await next.stream.shutdown?.(); }
+  });
   it('advertises usable sources and rejects missing, unavailable and revoked environments', async () => {
     const choices = async () =>
       (await app.inject({ url: '/api/projects', headers: { cookie } }))

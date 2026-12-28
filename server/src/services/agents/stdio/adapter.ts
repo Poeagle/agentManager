@@ -125,6 +125,11 @@ export function stdioAdapter(
       const preference = binding ?? requested ?? readModelPreference(c.session.created_by_user_id, c.session.id);
       const model = preference?.model ?? item.defaultModel;
       if (!item.models.includes(model)) throw Error('模型已不在 Provider 的可用列表');
+      // Before the first input a transferred session can be detached and
+      // resumed. The journal, not an in-memory flag, guards against replay.
+      const history = resume && !journal.page(handle, { limit: 1 }).messages.length
+        ? (await import('../../engine-transfer.js')).readEngineHistory(c.session.id, handle)
+        : c.engineTransfer?.history;
       runtime = new Runtime(
         driver,
         source,
@@ -137,6 +142,7 @@ export function stdioAdapter(
         },
         usageFrame,
         binding?.remote,
+        history,
       );
       const k = key(runtime.context);
       runtime.listeners.add((frame) => {
@@ -211,6 +217,7 @@ export function stdioAdapter(
       supportsPlatformTools: true,
       platformSkillDiscovery: 'catalog',
       supportsInitialClientId: true,
+      transferEnvironments: providers,
       collaborationEnvironmentId: (s) => s.agent_environment_id ?? '',
       collaborationOptions: async (user, _project, quota, env) =>
         providers(user)
@@ -229,7 +236,7 @@ export function stdioAdapter(
         return { preference: { model: s.model_id || p.defaultModel, effort: '' } };
       },
       prepare: async (c, task, resume, clientId) => {
-        const runtime = await launch(c, resume);
+        const runtime = await launch(c, resume, c.engineTransfer?.preference);
         const nativeId = runtime.context.nativeId!;
         if (!resume && task.trim()) {
           const identity = clientId ?? randomUUID();
