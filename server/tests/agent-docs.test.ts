@@ -4795,6 +4795,8 @@ it('projects only authorized identities without reading configuration, account r
   expect(selected.json().data.agents).toEqual(expect.arrayContaining([{agent:{id:'claude'}},{agent:{id:'codex'}}]));
   for (const probe of inspect) expect(probe).not.toHaveBeenCalled();
   const params={path_params:{id:'native'}};
+  const balance = await import('../src/services/agents/codex/engine-balance.js');
+  vi.spyOn(balance, 'cachedEngineBalance').mockReturnValue({ auth_mode: 'account', status: 'unsupported' });
   const ranking=await call('codex_account','insights',['usage.dimension','usage.rows'],{
     ...params,query:{view:'cycle',dimension:'user',secondary:'project'},
   });
