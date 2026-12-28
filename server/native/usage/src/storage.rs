@@ -60,6 +60,33 @@ pub fn read_csv(path: String) -> napi::Result<String> {
     super::decode_rows(body)
 }
 
+// A matching filename alone cannot establish that a new partition is
+// append-only. Check both the prefix and the entire new file on the same fd.
+#[napi]
+pub fn read_csv_tail(path: String, base: String, offset: u32) -> napi::Result<Option<String>> {
+    let mut body = Vec::new();
+    read_file(Path::new(&path))
+        .map_err(error)?
+        .read_to_end(&mut body)
+        .map_err(error)?;
+    let n = offset as usize;
+    if n == 0 || body.get(n - 1) != Some(&b'\n') {
+        return Ok(None);
+    }
+    let mut hash = Sha256::new();
+    hash.update(&body[..n]);
+    if !base.ends_with(&format!("{:x}.csv", hash.clone().finalize())) {
+        return Ok(None);
+    }
+    hash.update(&body[n..]);
+    if !path.ends_with(&format!("{:x}.csv", hash.finalize())) {
+        return Err(error("Usage CSV checksum mismatch"));
+    }
+    // Leave the line break in place as the decoder's empty header.
+    let tail = String::from_utf8(body.split_off(n - 1)).map_err(error)?;
+    super::decode_rows(tail).map(Some)
+}
+
 // Stage all changes before committing the manifest. A bounded set of concurrent
 // syncs lets the filesystem combine data barriers on the same block device.
 #[napi]
@@ -119,6 +146,17 @@ pub fn stage_csv(
     }
     result.map_err(error)
 }
+fn sync_batch(files: &[File]) -> Result<()> {
+    std::thread::scope(|scope| -> Result<()> {
+        let handles: Vec<_> = files.iter().map(|f| scope.spawn(|| f.sync_all())).collect();
+        for job in handles {
+            job.join()
+                .map_err(|_| anyhow::anyhow!("Usage sync failed"))??;
+        }
+        Ok(())
+    })
+}
+
 #[napi]
 pub fn commit_csv(
     root: String,
@@ -129,37 +167,47 @@ pub fn commit_csv(
     let dir = Path::new(&root);
     (|| -> Result<()> {
         let directory = File::open(dir)?;
-        for batch in files.chunks(4) {
-            std::thread::scope(|scope| -> Result<()> {
-                let handles: Vec<_> = batch
-                    .iter()
-                    .map(|file| {
-                        scope.spawn(move || -> Result<()> {
-                            read_file(&dir.join(file))?.sync_all()?;
-                            Ok(())
-                        })
-                    })
-                    .collect();
-                for job in handles {
-                    job.join()
-                        .map_err(|_| anyhow::anyhow!("Usage sync failed"))??
-                }
-                Ok(())
-            })?;
-        }
         let current = dir.join("manifest.json");
         let prior = dir.join("manifest.previous.json");
-        let stage = dir.join(temp);
-        if current.exists() {
-            ensure!(current.symlink_metadata()?.is_file(), "Invalid manifest");
-            fs::hard_link(&current, &stage)?;
-            let moved = fs::rename(&stage, prior);
-            // rename of links to the same inode is a no-op after a retry.
+        let stage = dir.join(&temp);
+        let mut next = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&stage)?;
+        // The manifest is still private. Submit its data with the partitions,
+        // so they share the same journal flush. The final rename remains last.
+        let result = (|| -> Result<()> {
+            next.write_all(manifest.as_bytes())?;
+            let mut pending = vec![next];
+            for file in &files {
+                pending.push(read_file(&dir.join(file))?);
+                if pending.len() == 4 {
+                    sync_batch(&pending)?;
+                    pending.clear();
+                }
+            }
+            if !pending.is_empty() {
+                sync_batch(&pending)?;
+            }
+            if current.exists() {
+                ensure!(current.symlink_metadata()?.is_file(), "Invalid manifest");
+                let link = dir.join(format!("{temp}.prior"));
+                fs::hard_link(&current, &link)?;
+                let moved = fs::rename(&link, &prior);
+                // rename of links to the same inode is a no-op after a retry.
+                let _ = fs::remove_file(&link);
+                moved?;
+            }
+            directory.sync_all()?;
+            fs::rename(&stage, &current)?;
+            directory.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
             let _ = fs::remove_file(&stage);
-            moved?;
         }
-        directory.sync_all()?;
-        replace(&current, &stage, manifest.as_bytes(), true)
+        result
     })()
     .map_err(error)
 }

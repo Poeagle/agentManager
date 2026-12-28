@@ -267,7 +267,7 @@ it('keeps only the derived report across disposal of the volatile index and reje
     expect(Buffer.byteLength(body)).toBeLessThan(bytes);
     expect(serializeReport(saved as never)).toEqual({body,bytes});
     createAccountIndex(fixture.path);
-    openUsageReportCache(fixture.path,[target]).write(report as never,body,Buffer.byteLength(body));
+    openUsageReportCache(fixture.path,[target]).write(report.key,body,Buffer.byteLength(body));
     releaseAccountIndex();
     createAccountIndex(fixture.path);
     const cache=openUsageReportCache(fixture.path,[target]);
@@ -394,4 +394,33 @@ it('sends just changed local dates, including late corrections and deletions, fo
   expect(await read(before)).not.toHaveProperty('base_version');
   expect((await read(before)).rows).toHaveLength(3);
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
+});
+
+it('notifies once when all accounts are readable without waiting for restart-cache IO',async()=>{
+ const fixture=createTestDatabase();
+ vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+ let notices=0;
+ const unsubscribe=subscribe(e=>{if(e.type==='codex.insights.updated')notices++;});
+ const child=Object.assign(new EventEmitter(),{terminate:async()=>0,unref:()=>{}});
+ const create=vi.spyOn(workers,'createCodexWorker').mockReturnValue(child as unknown as Worker);
+ try{
+  initAccountUsage();initModelPricing();
+  const pending=refreshUsageReports();
+  const targets=(create.mock.calls[0][1] as {targets:{key:string}[]}).targets;
+  try{
+   expect(targets.length).toBeGreaterThan(0);
+   for(const target of targets){
+    expect(notices).toBe(0);
+    const usage={initialized:true,rows:[]};
+    child.emit('message',{key:target.key,bytes:42,generatedAt:'2026-12-05T00:00:00Z',day:usage,hour:usage});
+   }
+   expect(notices).toBe(1);
+  }finally{
+   child.emit('exit',0);
+   await pending;
+  }
+  expect(notices).toBe(1);
+ }finally{
+  unsubscribe();create.mockRestore();await stopUsageReports();vi.unstubAllEnvs();fixture.cleanup();
+ }
 });

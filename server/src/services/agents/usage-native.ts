@@ -11,11 +11,13 @@ type UsageEngine={
  intervalWeights(text:string,change:number):string;
  tokenCost(input:number,cached:number,output:number,reasoning:number,inputRate:number,cacheRate:number,outputRate:number):number[]|null;
  summarizeReceipts(text:string):string;
+ summarizeReceiptBatch?(context:string,rows:string):string;
  rankingOrders(text:string):string;
  allocatePeriod(text:string):string;
  encodeRows(json:string):string;
  decodeRows(csv:string):string;
  readCsv(path:string):string;
+ readCsvTail?(path:string,base:string,offset:number):string|null;
  writeAtomic(path:string,temp:string,body:string):void;
  stageCsv(root:string,temp:string,prefix:string,base:string|null,body:string):string;
  commitCsv(root:string,files:string[],temp:string,manifest:string):void;

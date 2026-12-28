@@ -87,14 +87,14 @@ export function readPart(root:string,file:string){
 // CSV v3 contains the original receipt (including identities without a
 // projection). Only the business fields enter the hourly and pricing views.
 export const receiptColumns=['minute','event_id','seen_day','timezone','day','cwd','model','tier','provider','hour','at',...tokenFields,'metadata','legacy_key','request_key','expanded'];
-function minuteProjection(data:unknown[][],manifest:Manifest,date:string){
+function minuteProjection(data:unknown[][],manifest:Manifest,date:string,all=false){
  const rows:unknown[][]=[],fallback=new Set<string>();
  for(const row of data)if(row[0]==='summary'){
   const summary=row[1] as unknown[];
   rows.push(summary);
   fallback.add(JSON.stringify(summary.slice(2,5)));
  }
- const watermark=date===manifest.day?manifest.liveFrom:undefined;
+ const watermark=!all&&date===manifest.day?manifest.liveFrom:undefined;
  for(const row of data){
   const [minute,id,,,day,cwd,model,tier,provider,hour,at]=row;
   if(minute==='summary'||day==null||fallback.size&&fallback.has(JSON.stringify([cwd,model,tier])))continue;
@@ -110,7 +110,41 @@ function minuteProjection(data:unknown[][],manifest:Manifest,date:string){
 type Overlay=(account:string,date:string,timezone:string,start:number)=>unknown[][];
 // A synchronous report pass reads the same partition for usage, pricing and
 // rankings. Share the immutable projection only inside its read transaction.
-type Projection={digest:string;date:string;overlay?:Overlay;rows:unknown[][]};
+// Only the report worker retains decoded prefixes. The native reader verifies
+// both hashes on each pass. Never keep the mutable open-minute overlay.
+type ReceiptPrefix={
+ file:string;bytes:number;rows:unknown[][];
+ folded?:{closed:unknown[][];summary:unknown[][]};
+};
+const prefixes=new Map<string,ReceiptPrefix>();
+const prefixBudget=16*1024*1024;
+function receiptPrefix(root:string,manifest:Manifest,date:string,part:Part):ReceiptPrefix|undefined{
+ if(!codec?.readCsvTail||currentProjection===undefined||manifest.version!==3||date!==manifest.day||!part.detailed)return;
+ const file=part.usage,path=join(root,file);
+ const bytes=statSync(path).size;
+ if(bytes>prefixBudget)return;
+ const key=JSON.stringify([root,date,manifest.source,manifest.timezone]);
+ const old=prefixes.get(key);
+ const tail=old&&codec.readCsvTail(path,old.file,old.bytes);
+ const data=tail!=null?JSON.parse(tail) as unknown[][]:readPart(root,file);
+ if(data.some(row=>row[0]==='summary'))return;
+ const added=minuteProjection(data,manifest,date,true);
+ const rows=old&&tail!=null?old.rows.concat(added):added;
+ if(rows.length>25000)return;
+ const prefix:ReceiptPrefix={file,bytes,rows,folded:tail!=null?old?.folded:undefined};
+ prefixes.delete(key);
+ prefixes.set(key,prefix);
+ let total=0;
+ for(const cached of prefixes.values())total+=cached.bytes;
+ for(const [id,cached] of prefixes){
+   if(total<=prefixBudget&&prefixes.size<=8)break;
+   prefixes.delete(id);
+   total-=cached.bytes;
+ }
+ return prefix;
+}
+
+type Projection={digest:string;date:string;overlay?:Overlay;rows:unknown[][];prefix?:ReceiptPrefix;closed:number};
 let currentProjection:Projection|null|undefined;
 export function withMinuteProjection<T>(build:()=>T){
  const outer=currentProjection;
@@ -122,15 +156,23 @@ export function readMinuteRows(account:string,date:string,manifest:Manifest,over
  if(!part||manifest.account!==account)return [];
  if(currentProjection?.digest===manifest.digest&&currentProjection.date===date&&currentProjection.overlay===overlay)
   return currentProjection.rows;
- const data=readPart(usageCsvDirectory(account),part.usage);
- const rows=manifest.version===3?minuteProjection(data,manifest,date):data;
+ const root=usageCsvDirectory(account);
+ const prefix=receiptPrefix(root,manifest,date,part);
+ const watermark=manifest.liveFrom;
+ let rows:unknown[][];
+ if(prefix)rows=prefix.rows.filter(row=>watermark==null||!(Date.parse(String(row[10]))>=watermark));
+ else{
+   const data=readPart(root,part.usage);
+   rows=manifest.version===3?minuteProjection(data,manifest,date):data;
+ }
+ const closed=rows.length;
  if(overlay&&date===manifest.day&&manifest.liveFrom!=null&&manifest.checkpoint){
   const live=overlay(account,date,manifest.timezone,manifest.liveFrom);
   const legacy=new Set(rows.filter(row=>row.length<12).map(row=>JSON.stringify(row.slice(2,5))));
   for(const row of live)if(!legacy.size||!legacy.has(JSON.stringify(row.slice(2,5))))rows.push(row);
  }
  if(currentProjection!==undefined&&date===manifest.day&&rows.length<=25000)
-  currentProjection={digest:manifest.digest,date,overlay,rows};
+  currentProjection={digest:manifest.digest,date,overlay,rows,prefix,closed};
  return rows;
 }
 
@@ -300,6 +342,30 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  }
 }
 
+function hourlyProjection(rows:unknown[][],day:string){
+ const projection=currentProjection?.rows===rows?currentProjection:undefined;
+ const prefix=projection?.prefix,prior=prefix?.folded;
+ const closed=projection?.closed??0;
+ // Backdated appends and a moving watermark can change the set of visible
+ // receipts. Only reuse a fold when every included row is the same object.
+ const reuse=prior&&prior.closed.length<=closed&&prior.closed.every((row,i)=>row===rows[i])?prior:undefined;
+ const offset=reuse?.closed.length??0;
+ for(let i=offset;i<rows.length;i++){
+  const hour=rows[i][9],at=rows[i][10];
+  if(typeof hour!=='string'||!hour.startsWith(day+'T')||typeof at!=='string')return projectRows(rows,true);
+  const delta=Date.parse(at)-Date.parse(hour);
+  if(!(delta>=0&&delta<3600000))return projectRows(rows,true);
+ }
+ if(!prefix)return projectRows(rows,false);
+ // Restore the hour column expected by the receipt grouper. Each summary
+ // retains the session, provider, tier, null mask and original request count.
+ const asHours=(group:unknown[][])=>group.map(row=>[...row,row[1],null,null]);
+ const summary=closed===offset&&reuse?reuse.summary:
+  projectRows([...asHours(reuse?.summary??[]),...rows.slice(offset,closed)],false);
+ prefix.folded={closed:rows.slice(0,closed),summary};
+ return closed===rows.length?summary:projectRows([...asHours(summary),...rows.slice(closed)],false);
+}
+
 function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,hourly=false):UsageCsvSnapshot{
  const {day,timezone,checkpoint,source,account}=manifest;
  const result:UsageCsvSnapshot={meter:manifest.meter,day,timezone,checkpoint,source,current:[],history:[],quota:[],observed:[]};
@@ -309,10 +375,8 @@ function readDaily(manifest:Manifest,days?:ReadonlySet<string>,overlay?:Overlay,
    const raw=readMinuteRows(account,date,manifest,overlay);
    // Only the internal subscription report consumes these counters. Pricing
    // bands, resets and attribution continue to read the original receipts.
-   const fold=hourly&&date===day&&manifest.version===3&&pair.detailed&&
-    raw.every(r=>typeof r[9]==='string'&&r[9].startsWith(day+'T')&&
-     typeof r[10]==='string'&&Date.parse(r[10])>=Date.parse(r[9])&&Date.parse(r[10])<Date.parse(r[9])+3600000);
-   const rows=projectRows(raw,date===day&&!fold);
+   const rows=hourly&&date===day&&manifest.version===3&&pair.detailed
+     ?hourlyProjection(raw,day):projectRows(raw,date===day);
    for(const row of rows)(date===day?result.current:result.history).push(row);
   }
   const quota=days&&date!==day&&stamp(join(root,pair.quota))===pair.quotaStamp?pair.observed:readPart(root,pair.quota);

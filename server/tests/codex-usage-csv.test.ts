@@ -221,3 +221,57 @@ it('shares a minute projection within one report only and isolates different pub
  });
  expect(read()).not.toBe(result);
 });
+
+it('reuses only verified complete CSV prefixes across report passes and rereads the live minute',async()=>{
+ const {dailyManifest,readMinuteRows,withMinuteProjection,receiptColumns}=await import('../src/services/agents/codex/usage-csv.js');
+ const {engine}=await import('../src/services/agents/usage-native.js');
+ const day='2026-01-01',hour=day+'T00:00:00Z',account='delta';
+ const receipt=(n:number,cwd='/a')=>[hour,'event'+n,day,'UTC',day,cwd,'model',null,null,hour,day+'T00:0'+n+':05Z',
+   10,5,1,0,11,JSON.stringify({_session:'s'}),null,null,null];
+ const publish=(rows:unknown[][],minute:number)=>publishUsageCsv(account,{day,timezone:'UTC',current:[],history:[],quota:[],checkpoint:hour},undefined,
+   {from:null,liveFrom:Date.parse(hour)+minute*60000,archive:{dates:new Set([day]),dirty:new Set([day]),readings:new Map(),
+     state:encodeCsv(['relation','fields'],[]),receipts:()=>rows}});
+ let live=0;
+ const overlay=()=>{live++;return [];};
+ const read=()=>withMinuteProjection(()=>{
+   const result=readUsageCsv(account,false,new Set([day]),overlay,true)!;
+   const rows=readMinuteRows(account,day,dailyManifest(account)!,overlay);
+   return {rows,current:result.current};
+ });
+ publish([receipt(1),receipt(2)],2);
+ const first=read();
+ expect(first.rows).toHaveLength(1);
+ publish([receipt(1),receipt(2),receipt(3)],3);
+ const next=read();
+ expect(next.rows.map(r=>r[11])).toEqual(['event1','event2']);
+ if(engine)expect(next.rows[0]).toBe(first.rows[0]);
+ expect(next.current[0][6]).toBe(2);
+ expect(next.current[0][5]).toMatchObject({total_tokens:22});
+ publish([receipt(1),receipt(2),receipt(3)],4);
+ expect(read().current[0][6]).toBe(3);
+ publish([receipt(1,'/b'),receipt(2),receipt(3)],4);
+ const corrected=read();
+ expect(corrected.rows[0][2]).toBe('/b');
+ expect(corrected.current).toEqual(readUsageCsv(account,false,new Set([day]),undefined,true)!.current);
+ publish([receipt(1)],2);
+ expect(read().rows).toHaveLength(1);
+ expect(live).toBe(5);
+ const file=join(usageCsvDirectory(account),dailyManifest(account)!.dates[day].usage);
+ writeFileSync(file,encodeCsv(receiptColumns,[receipt(1,'/z')]));
+ expect(read).toThrow('checksum');
+});
+
+it('keeps the committed CSV generation readable on failed native batch sync and retries cleanly',async()=>{
+ const {engine}=await import('../src/services/agents/usage-native.js');
+ if(!engine)return;
+ const root=usageCsvDirectory('sync');
+ publishUsageCsv('sync',{day:'2026-01-01',timezone:'UTC',current:[],history:[],quota:[]});
+ const current=()=>readFileSync(join(root,'manifest.json'),'utf8');
+ const before=current();
+ expect(()=>engine.commitCsv(root,['missing.csv'],'stage.tmp','broken')).toThrow();
+ expect(current()).toBe(before);
+ expect(readdirSync(root).filter(name=>name.endsWith('.tmp'))).toEqual([]);
+ engine.commitCsv(root,[],'stage.tmp',before);
+ expect(readFileSync(join(root,'manifest.previous.json'),'utf8')).toEqual(before);
+ expect(readUsageCsv('sync')?.day).toBe('2026-01-01');
+});

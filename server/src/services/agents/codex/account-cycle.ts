@@ -109,7 +109,10 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
       }
       rows.push({...receipt,_project:id,_rate:rate});
     }
-    return JSON.parse(engine.summarizeReceipts(JSON.stringify({projects,plans,rows}))) as Fact[];
+    const result=engine.summarizeReceiptBatch
+      ?engine.summarizeReceiptBatch(JSON.stringify({projects,plans}),JSON.stringify(rows))
+      :engine.summarizeReceipts(JSON.stringify({projects,plans,rows}));
+    return JSON.parse(result) as Fact[];
   }
   const facts=new Map<string,Fact>();
   const paths=new Map<string,Label>();

@@ -145,8 +145,14 @@ fn merge(dst: &mut V, values: &V, count: f64, dirs: f64, cost: Option<(f64, &V, 
 #[napi]
 pub fn summarize_receipts(text: String) -> Result<String> {
     let input = parse(&text)?;
-    let mut groups = IndexMap::new();
-    for row in array(&input["rows"])? {
+    let mut groups = Groups::new();
+    accumulate(&input, &input["rows"], &mut groups)?;
+    Ok(V::Array(groups.into_values().collect()).to_string())
+}
+
+type Groups = IndexMap<(V, V, V), V>;
+fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
+    for row in array(rows)? {
         let project = &input["projects"][row["_project"].as_u64().unwrap_or(0) as usize];
         let inferred = if row["allow_directory"] == 1 {
             &project["user"]
@@ -158,7 +164,7 @@ pub fn summarize_receipts(text: String) -> Result<String> {
         } else {
             &row["sender"]
         };
-        let id = (&row["cwd"], user, &row["model"]);
+        let id = (row["cwd"].clone(), user.clone(), row["model"].clone());
         let fact=groups.entry(id).or_insert_with(||json!({"user":user,"model":row["model"],"project":project,"metrics":metrics(&json!(""))}));
         let plan = &input["plans"][row["_rate"].as_u64().unwrap_or(0) as usize];
         let cost = price(row, plan);
@@ -170,7 +176,70 @@ pub fn summarize_receipts(text: String) -> Result<String> {
             cost.as_ref().map(|(a, b)| (*a, b, 1.)),
         );
     }
-    Ok(V::Array(groups.into_values().collect()).to_string())
+    Ok(())
+}
+
+// Keep the ordered sums, including unknown counters, in this worker only.
+// Exact equality covers sender corrections, directory labels, pricing and
+// every token field. Replaying a suffix preserves floating-point addition order.
+struct ReceiptBatch {
+    context: String,
+    prefix: String,
+    groups: Groups,
+}
+thread_local! {
+    static BATCHES: std::cell::RefCell<Vec<ReceiptBatch>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[napi]
+pub fn summarize_receipt_batch(context: String, rows: String) -> Result<String> {
+    let input = parse(&context)?;
+    let prefix = rows
+        .strip_suffix(']')
+        .filter(|s| s.starts_with('['))
+        .ok_or_else(|| Error::from_reason("Invalid receipt batch"))?;
+    BATCHES.with(|cell| {
+        let mut batches = cell.borrow_mut();
+        let hit = batches.iter().rposition(|b| {
+            b.context == context
+                && prefix
+                    .strip_prefix(&b.prefix)
+                    .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(','))
+        });
+        let groups = if let Some(i) = hit {
+            let mut previous = batches.remove(i);
+            let tail = &prefix[previous.prefix.len()..];
+            if !tail.is_empty() {
+                let added = parse(&format!("[{}]", &tail[1..]))?;
+                accumulate(&input, &added, &mut previous.groups)?;
+            }
+            previous.groups
+        } else {
+            let mut all = Groups::new();
+            accumulate(&input, &parse(&rows)?, &mut all)?;
+            all
+        };
+        let out = serde_json::to_string(&groups.values().collect::<Vec<_>>())
+            .map_err(|_| Error::from_reason("Invalid receipt totals"))?;
+        // Eight bounded entries cover separate days, quota segments and
+        // accounts. Never retain a large project tree or a full history.
+        if prefix.len() >= 4096
+            && prefix.len() <= 2 * 1024 * 1024
+            && context.len() <= 65536
+            && groups.len() <= 128
+            && out.len() <= 131072
+        {
+            if batches.len() >= 8 {
+                batches.remove(0);
+            }
+            batches.push(ReceiptBatch {
+                context,
+                prefix: prefix.to_owned(),
+                groups,
+            });
+        }
+        Ok(out)
+    })
 }
 fn share(amount: Option<f64>, total: f64, points: Option<f64>) -> Option<f64> {
     let a = amount?;
