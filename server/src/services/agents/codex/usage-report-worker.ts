@@ -6,7 +6,7 @@ import { buildAccountUsageReports, cachedGroupUsage } from './account-usage.js';
 import { buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
-import { reportTransfer, reportRules, rankingDay, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
+import { reportTransfer, reportRules, rankingDays, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
 import { serializeReport, openUsageReportCache, restoreContext } from './usage-report-cache.js';
 
 const { path, targets } = workerData as { path:string; targets:ReportTarget[] };
@@ -15,14 +15,21 @@ const port = parentPort!;
 // budget for expanded rows. Larger accounts still use the verified file.
 const warm = new Map<string,ReportResult>();
 const warmLimit = 48 * 1024 * 1024;
-function build(targets:ReportTarget[]) {
+async function build(targets:ReportTarget[]) {
   let cache: ReturnType<typeof openUsageReportCache> | undefined;
   try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
   const retained = new Set(targets.map(target=>target.key));
   for (const key of warm.keys()) if (!retained.has(key)) warm.delete(key);
+  const budget={remaining:8*1024*1024};
   let retainedBytes=0;
   loadModelPricing();
+  let released=false;
   for (const target of targets) {
+    if(target.waitForCollection&&!released){
+      await new Promise<void>((resolve,reject)=>port.once('message',message=>
+        message==='committed'?resolve():reject(Error('Invalid collection boundary'))));
+      released=true;
+    }
     try {
       const started=performance.now();
       const prior=warm.get(target.key);
@@ -49,11 +56,11 @@ function build(targets:ReportTarget[]) {
           next.restoreContext=context.digest;
         usage=performance.now();
         if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
-        packReport(next);
+        packReport(next,prior,budget);
         packed=performance.now();
         const id=target.ids[0];
         if(!target.group&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
-          const days=(next.periods?.day??[]).map(row=>rankingDay(next,row.date)).filter(day=>day!==undefined);
+          const days=rankingDays(next);
           next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy);
         }
         ranked=performance.now();
@@ -87,10 +94,10 @@ function build(targets:ReportTarget[]) {
       parentPort!.postMessage({ key: target.key });
     }
   }
+  port.once('message',build);
   port.postMessage({done:true});
 }
 
 openWorkerDatabase(path,true);
 port.once('close', closeDb);
-port.on('message',build);
-build(targets);
+void build(targets);

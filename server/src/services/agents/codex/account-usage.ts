@@ -1032,6 +1032,8 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const day=cachedAccountUsage(id,deferred,{},rowLimit);
  const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input:deferred,day});
  const recalculated=day.rows.length;
+ type ReportRow=import('./usage-reports.js').UsageReport['rows'][number];
+ const originals=new Map<ReportRow,ReportRow>();
  if(incremental&&previous&&day.initialized&&hour.initialized){
    // Channel bindings may change without a new request on the original day.
    const channelLabel=channelWorkspaceLabels();
@@ -1042,7 +1044,10 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
       if(changed.has(row.date))continue;
       const models=row.models.map(m=>({...m}));
       const label=channelLabel(row.cwd);
-      output.push({...row,...label,models});
+      const copy={...row,...label,models};
+      output.push(copy);
+      if(!label||label.project_name===row.project_name&&label.super_agent?.id===row.super_agent?.id&&
+         label.super_agent?.name===row.super_agent?.name)originals.set(copy,row);
     }
     next.rows.sort((a,b)=>b.date.localeCompare(a.date)||String(('hour' in b?b.hour:null)||'').localeCompare(String(('hour' in a?a.hour:null)||''))||a.cwd.localeCompare(b.cwd));
     if(next.rows.length>rowLimit){next.partial=true;next.rows.length=rowLimit;}
@@ -1067,6 +1072,16 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    if(!applyReportQuota(report,report===hour,report.rows.length>=rowLimit)){
      report.partial=true;
      report.error??='额度核对未通过，部分时段缺少预估金额或分摊与观测不一致';
+   }
+ }
+ // Reuse immutable rows only after quota allocation. A late meter reading
+ // can move a share without changing the underlying request revision.
+ const sameQuota=(a:Metrics,b:Metrics)=>a.actual_quota===b.actual_quota&&a.usd_per_quota_point===b.usd_per_quota_point;
+ if(originals.size)for(const report of [day,hour]){
+   const rows:ReportRow[]=report.rows;
+   for(let i=0;i<rows.length;i++){
+     const row=rows[i],old=originals.get(row);
+     if(old&&sameQuota(row,old)&&row.models.every((m,j)=>sameQuota(m,old.models[j])))rows[i]=old;
    }
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'

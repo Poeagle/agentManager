@@ -155,6 +155,9 @@ export function startUsageArchive(){
   index.exec('CREATE INDEX codex_usage_detail_days ON codex_usage_records(account,day) WHERE day IS NOT NULL');
   initCollectorTables(index);
   initSampleTable(index);
+  // CSV archives span login identities. The ledger's (account,identity,end)
+  // key alone would scan every interval on each new minute.
+  index.exec('CREATE INDEX usage_archive_end ON codex_usage_intervals(account,end)');
   createPartitions(index);
   createUsageViews(index,false,true);
   if(legacy)accounts=restoreArchiveRows(index,registered,db);

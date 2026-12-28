@@ -1,3 +1,4 @@
+import {accountIndex} from '../../../db/account-index.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
 import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
@@ -232,15 +233,20 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
 
 // Resolve identities once per batch, independently of display order. Platform
 // sessions without proof of the sender must never fall back to path ownership.
-function attribution(account:string,start:number,end:number,receiptStart:number){
+function attribution(account:string,start:number,end:number,receiptStart:number,scope?:{date:string;rows:unknown[][]}){
   const db=getDb();
-  const sql=`${accountSenders(db,true)}
+  // The canonical receipt key and native session are both required by
+  // ledgerMatch. Unrelated sessions cannot supply an actor for these rows.
+  const sessions=scope?JSON.stringify([...new Set(scope.rows.map(row=>row[7]))]):undefined;
+  const live=!!scope&&!!accountIndex(db.name)&&
+    !db.prepare('SELECT 1 FROM usage_partitions WHERE account=? AND day=?').get(account,scope.date);
+  const sql=`${accountSenders(db,true,!!scope,live)}
     SELECT 'sender' kind,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END id,
       username,s.day FROM senders s LEFT JOIN users u ON u.id=s.actor WHERE s.actor IS NOT NULL
     UNION ALL SELECT 'platform',native_id,NULL,NULL FROM platform_sessions
     UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL,NULL FROM codex_usage_conflicts WHERE account=@account`;
   const lookup=new Map<string,string|null>(),platform=new Set<string>();
-  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
+  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart,sessions}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
     if(row.kind==='platform')platform.add(row.id);
     else lookup.set(row.id,row.username);
   }
@@ -328,7 +334,8 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
     let facts:Fact[],part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
-      let sender=recent?attribution(account,midnight-7*86400000,last,first-1):history;
+      const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
+      let sender=recent?attribution(account,midnight-7*86400000,last,first-1,scope):history;
       if(!sender||(!recent&&(midnight-86400000<low||midnight+2*86400000>high))){
         low=midnight-7*86400000;
         high=midnight+2*86400000;

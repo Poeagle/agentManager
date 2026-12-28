@@ -7,6 +7,7 @@ import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
 import {mergeReferences,usageProjectName,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
+import type {PublishedAccount} from './usage-collector.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -21,7 +22,7 @@ import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
-export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string };
+export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean };
 type PackedRows = { days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   hierarchy?:RankingIndex;
@@ -92,19 +93,35 @@ export function readAccountRanking(target:ReportTarget,query:Omit<CycleQuery,'ac
   return rankingPage(snapshot?.hierarchy,{...query,account:target.ids[0],day},failed);
 }
 
-export function rankingDay(snapshot:Omit<ReportResult,'bytes'>,date:string){
+// Group the hourly evidence once. A report has many dates, and a single
+// date request must agree with the index built for the entire report.
+type Totals={count:number;observations:Map<string,number>;amounts:Map<string,number|null|undefined>};
+function rankingTotals(snapshot:Omit<ReportResult,'bytes'>):Totals{
+  const report=snapshot.day,observations=new Map<string,number>();
+  if('quota_hours' in report)for(const sample of report.quota_hours){
+    if(sample.legacy)continue;
+    const date=sample.hour.slice(0,10);
+    observations.set(date,(observations.get(date)??0)+sample.quota);
+  }
+  return {observations,amounts:new Map(snapshot.periods?.day?.map(p=>[p.date,p.estimated_usd])),
+    count:snapshot.packed?.day?.days.reduce((n,[,d])=>n+d.count,0)??report.rows.length};
+}
+export function rankingDays(snapshot:Omit<ReportResult,'bytes'>){
+  const totals=rankingTotals(snapshot);
+  return (snapshot.periods?.day??[]).map(row=>rankingDay(snapshot,row.date,totals)).filter(day=>day!==undefined);
+}
+export function rankingDay(snapshot:Omit<ReportResult,'bytes'>,date:string,totals=rankingTotals(snapshot)){
   const report=snapshot.day;
   if(!report.initialized||!report.checked_at)return;
-  const count=snapshot.packed?.day?.days.reduce((n,[,d])=>n+d.count,0)??report.rows.length;
+  const {count,observations,amounts}=totals;
   const observed='quota_basis' in report && report.quota_basis==='period' && count<reportSnapshotRowLimit &&
     'identity_changes' in report.quota_range && !report.quota_range.identity_changes
-    ?report.quota_hours.reduce<number|null>((sum,sample)=>sample.legacy||sample.hour.slice(0,10)!==date?sum:(sum??0)+sample.quota,null)
+    ?observations.get(date)??null
     :null;
-  const period=snapshot.periods?.day?.find(row=>row.date===date);
   const quota_segments='quota_segments' in report&&date===usageDay(Date.parse(report.checked_at),report.timezone)
     ?report.quota_segments:undefined;
   return {date,checked_at:report.checked_at,timezone:report.timezone,observed,quota_segments,
-    report_generated_at:snapshot.generatedAt,accountUsd:period?.estimated_usd,partial:report.partial};
+    report_generated_at:snapshot.generatedAt,accountUsd:amounts.get(date),partial:report.partial};
 }
 
 export function usageTargetForEnvironments(environments: CodexEnvironment[], group: boolean): ReportTarget {
@@ -156,9 +173,13 @@ export function reportRules(){
   ]};
 }
 
-async function buildReports(runGeneration: number, restoreOnly=false) {
+async function buildReports(runGeneration: number, restoreOnly=false, first?:PublishedAccount) {
   const started=performance.now();
-  const targets = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
+  const targets:ReportTarget[] = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
+  if(first){
+    for(const target of targets)target.waitForCollection=target.group||target.ids[0]!==first.account;
+    targets.sort((a,b)=>Number(a.waitForCollection)-Number(b.waitForCollection));
+  }
   const retainedKeys = new Set(targets.map(target => target.key));
   const pendingKeys = new Set(retainedKeys);
   for (const key of snapshots.keys()) if (!retainedKeys.has(key)) discard(key);
@@ -210,6 +231,11 @@ async function buildReports(runGeneration: number, restoreOnly=false) {
       child.once('exit',exit);
       detach=()=>{child.off('message',receive);child.off('error',reject);child.off('exit',exit);};
       if(reuse){child.ref();child.postMessage(targets);}
+      if(first&&targets.some(t=>t.waitForCollection)){
+        void first.remaining.then(()=>{
+          if(worker===child&&generation===runGeneration&&!done)child.postMessage('committed');
+        });
+      }
     });
   } catch (error) {
     if (runGeneration !== generation) return;
@@ -234,11 +260,15 @@ export function restoreUsageReports(): Promise<void> {
   return active??refreshReports(3,true);
 }
 
-export function refreshUsageReports(): Promise<void> {
-  return refreshReports(3);
+export function refreshUsageReports(first?:PublishedAccount): Promise<void> {
+  if(active&&first){
+    const epoch=generation;
+    return first.remaining.then(()=>epoch===generation?refreshReports(3):undefined);
+  }
+  return refreshReports(3,false,first);
 }
 
-function refreshReports(retriesRemaining: number,restoreOnly=false): Promise<void> {
+function refreshReports(retriesRemaining: number,restoreOnly=false,first?:PublishedAccount): Promise<void> {
   if (active) {
     refreshQueued = true;
     return active;
@@ -252,7 +282,10 @@ function refreshReports(retriesRemaining: number,restoreOnly=false): Promise<voi
       if(restoreOnly){
         await buildReports(runGeneration,true).catch(()=>{}); // optional cache, never block collection
         restoreOnly=false;
-      }else await buildReports(runGeneration);
+      }else {
+        await buildReports(runGeneration,false,first);
+        first=undefined;
+      }
     } while (refreshQueued && generation === runGeneration);
   })().catch(error => {
     failed = true;
@@ -415,23 +448,45 @@ function combineBuckets(buckets:RankBucket[],range:RankRange){
   return [...sums.values()];
 }
 
-function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour'){
+type NativeDay={periods:Period[];buckets?:[string,UsageRank[]][];ranks?:UsageRank[]};
+type CachedDay={rows:ProjectUsage[];result:NativeDay;bytes:number};
+type CachedPage={rows:ProjectUsage[];data:string;bytes:number};
+// Weak keys are the expanded snapshot, retained only by the bounded warm
+// worker. Never trust row identity across a restart or a deserialized report.
+type Packing={days:CachedDay[];pages:CachedPage[];budget:{remaining:number}};
+const packing=new WeakMap<ProjectUsage[],Packing>();
+function sameRows(before:ProjectUsage[],after:ProjectUsage[],start=0,end=after.length){
+  return before.length===end-start&&before.every((row,i)=>row===after[start+i]);
+}
+function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour',prior?:Packing,next?:Packing){
   // Keep display labels and calendar parsing in the platform. The engine
   // reduces each model leaf once for both the chart and its rankings.
-  const days=new Map<string,unknown[][]>();
+  const days=new Map<string,ProjectUsage[]>();
   for(const row of rows){
-    const at=Date.parse(unit==='hour'?row.hour??'':row.date+'T00:00:00Z');
     let input=days.get(row.date);
     if(!input)days.set(row.date,input=[]);
-    input.push([row.date,row.hour,[usageProjectKey(row),usageProjectName(row),row.super_agent?null:row.cwd],
-      row.models?.length?row.models:[row],Number.isFinite(at)]);
+    input.push(row);
   }
   const periods:Period[]=[],buckets:RankBucket[]=[],totals:RankBucket[]=[];
+  const previous=new Map(prior?.days.map(d=>[d.rows[0].date,d]));
   let count=0,available=true;
-  for(const [date,input] of days){
-    const result=JSON.parse(engine!.summarizePeriods(JSON.stringify(input),unit==='hour',usageResponseRowLimit)) as {
-      periods:Period[];buckets?:[string,UsageRank[]][];ranks?:UsageRank[];
-    };
+  for(const [date,items] of days){
+    const old=previous.get(date);
+    let result:NativeDay,bytes:number;
+    if(old&&sameRows(old.rows,items))({result,bytes}=old);
+    else{
+      const input=items.map(row=>[
+        row.date,row.hour,[usageProjectKey(row),usageProjectName(row),row.super_agent?null:row.cwd],
+        row.models?.length?row.models:[row],Number.isFinite(Date.parse(unit==='hour'?row.hour??'':row.date+'T00:00:00Z')),
+      ]);
+      const output=engine!.summarizePeriods(JSON.stringify(input),unit==='hour',usageResponseRowLimit);
+      result=JSON.parse(output);
+      bytes=Buffer.byteLength(output);
+    }
+    if(next&&bytes<=next.budget.remaining){
+      next.budget.remaining-=bytes;
+      next.days.push({rows:items,result,bytes});
+    }
     for(const item of result.periods)periods.push(item);
     if(!result.buckets)count=Infinity;
     else for(const [key,items] of result.buckets){
@@ -446,11 +501,14 @@ function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour'){
     buckets:count<=30000&&Buffer.byteLength(JSON.stringify(buckets))<=6*1024*1024?buckets:undefined};
 }
 
-export function packReport(report:Omit<ReportResult,'bytes'>){
+export function packReport(report:Omit<ReportResult,'bytes'>,previous?:ReportResult,budget?:{remaining:number}){
   report.priceVersion=usageRateVersion();
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
-    const native=engine?nativePeriods(usage.rows as ProjectUsage[],dimension):undefined;
+    const prior=previous&&packing.get(previous[dimension].rows);
+    const next:Packing|undefined=engine&&report.revisions&&budget?{days:[],pages:[],budget}:undefined;
+    if(next)packing.set(usage.rows,next);
+    const native=engine?nativePeriods(usage.rows,dimension,prior,next):undefined;
     (report.periods??={})[dimension]=native?.periods??calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
     const buckets=native?native.buckets:rankBuckets(usage.rows as ProjectUsage[],dimension);
     if(buckets)(report.rankBuckets??={})[dimension]=buckets;
@@ -476,11 +534,22 @@ export function packReport(report:Omit<ReportResult,'bytes'>){
     }
     let rawBytes=0;
     for(let i=0;i<usage.rows.length;i+=usageReportPageSize){
-      const body=JSON.stringify(usage.rows.slice(i,i+usageReportPageSize));
+      const end=Math.min(usage.rows.length,i+usageReportPageSize);
+      const old=prior?.pages[blocks.length];
+      if(old&&sameRows(old.rows,usage.rows,i,end)){
+        blocks.push(old.data);
+        rawBytes+=old.bytes;
+        next?.pages.push(old);
+        continue;
+      }
+      const page=usage.rows.slice(i,end);
+      const body=JSON.stringify(page);
       const size=Buffer.byteLength(body);
       rawBytes+=size;
       if(size>16*1024*1024)throw Error('Oversize usage page');
-      blocks.push(engine?.packBlock(body)??deflateRawSync(body,{level:1}).toString('base64'));
+      const data=engine?.packBlock(body)??deflateRawSync(body,{level:1}).toString('base64');
+      blocks.push(data);
+      next?.pages.push({rows:page,data,bytes:size});
     }
     (report.packed??={})[dimension]={days:[...days],blocks,rawBytes};
     usage.rows=[];

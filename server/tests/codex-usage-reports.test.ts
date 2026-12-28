@@ -304,8 +304,22 @@ it('reuses the warm report worker, publishes changes and releases it on shutdown
   db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
   db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,timezone);
   for(const n of [1,2,3]){
-   write(n);
-   await refreshUsageReports();
+   if(n===2){
+    // The reader must leave the previous generation visible until the
+    // collector has committed this account, even on the warm worker.
+    let release!:()=>void;
+    const ready=new Promise<void>(resolve=>{release=resolve;});
+    const pending=refreshUsageReports({account:'another',remaining:ready});
+    try{
+     await new Promise(resolve=>setTimeout(resolve,100));
+     expect((await readUsageReport(target,'day')).rows[0].tokens.total_tokens).toBe(1);
+     write(n);
+    }finally{release();}
+    await pending;
+   }else{
+    write(n);
+    await refreshUsageReports();
+   }
    expect((await readUsageReport(target,'day')).rows[0].tokens.total_tokens).toBe(n);
   }
   expect(create.mock.calls.filter(([name])=>name==='usage-report-worker')).toHaveLength(1);

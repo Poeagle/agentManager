@@ -1022,10 +1022,14 @@ it('reuses unchanged dates and refreshes only the dirty date with full rebuild p
  const initial=await report(),again=await report(initial);
  expect(again.day.progress.recalculated_daily_rows).toBe(0);
  expect(again.day.rows).toEqual(initial.day.rows);
+ expect(again.day.rows[0]).toBe(initial.day.rows[0]);
+ expect(again.hour.rows[0]).toBe(initial.hour.rows[0]);
  await appendFile(path,line(3,'2026-01-01'));
  const next=await report(again),reference=buildAccountUsageReports('native',20000);
  expect(next.day.progress.recalculated_daily_rows).toBe(1);
  expect(next.day.rows).toEqual(reference.day.rows);
+ expect(next.day.rows.find(r=>r.date==='2026-01-02')).toBe(again.day.rows.find(r=>r.date==='2026-01-02'));
+ expect(next.day.rows.find(r=>r.date==='2026-01-01')).not.toBe(again.day.rows.find(r=>r.date==='2026-01-01'));
  expect(next.hour.rows).toEqual(reference.hour.rows);
  const db=getDb();
  const source=db.prepare("SELECT identity FROM codex_usage_sources WHERE account='native'").pluck().get();

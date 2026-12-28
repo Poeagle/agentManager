@@ -62,7 +62,9 @@ async function restoreBeforeScanning(signal:AbortSignal) {
   return false;
 }
 
-export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
+export type PublishedAccount={account:string;remaining:Promise<void>};
+
+export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?:PublishedAccount) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
   if (controller) return Promise.resolve(false);
   initAccountUsage();
   initAccountStatus();
@@ -98,23 +100,36 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
     const minute = Math.floor(Date.now() / collectionInterval) * collectionInterval;
     const maintenanceDue = minute >= nextMaintenance;
     if (maintenanceDue) nextMaintenance = minute + maintenanceInterval;
-    for (const { id, enabled } of environments) {
-      if (signal.aborted) return;
-      if (!enabled) {
-        if (maintenanceDue) await runUsageJob({ kind: 'publish-pending', account: id }).catch(() => {});
-        continue;
+    const multiple=environments.filter(e=>e.enabled).length>1;
+    let release:(()=>void)|undefined,started:Promise<void>|undefined;
+    try {
+      for (const { id, enabled } of environments) {
+        if (signal.aborted) return;
+        if (!enabled) {
+          if (maintenanceDue) await runUsageJob({ kind: 'publish-pending', account: id }).catch(() => {});
+          continue;
+        }
+        try {
+          await runUsageJob({ kind: 'collect', account: id });
+        } catch {
+          continue;
+        }
+        if (signal.aborted) return;
+        try {
+          await runUsageJob({ kind: 'publish', account: id });
+        } catch { continue; }
+        if (!started && afterCollection && !signal.aborted && multiple) {
+          // Only the committed account can be read while the writer advances.
+          const remaining=new Promise<void>(resolve=>{release=resolve;});
+          started=afterCollection(signal,{account:id,remaining}).catch(()=>{});
+        }
       }
-      try {
-        await runUsageJob({ kind: 'collect', account: id });
-      } catch {
-        continue;
-      }
-      if (signal.aborted) return;
-      await runUsageJob({ kind: 'publish', account: id }).catch(() => {});
+    } finally {
+      release?.();
     }
     // Publish current shares before potentially expensive legacy history work.
     try {
-      if (!signal.aborted) await afterCollection?.(signal);
+      if (!signal.aborted) await (started??afterCollection?.(signal));
     } finally {
       if (maintenanceDue) {
         for (const { id, enabled } of environments) {

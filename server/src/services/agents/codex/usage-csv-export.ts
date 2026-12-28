@@ -109,6 +109,7 @@ function projectQuota(account:string,timezone:string,today:string,source:string|
 
 export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean}={}) {
  const db=getDb();
+ const started=performance.now();
  let pending=usageCsvPending(account);
  const active=!!accountIndex(db.name);
  const staged=active?pendingSamples(db,account):undefined;
@@ -148,6 +149,7 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
    if(!intactParts(account,prior!))from=null;
   }catch{from=null;}
  }
+ const intervals=performance.now();
  const snapshot=projectUsageCsv(account,{rebuild:!from,incremental:true,fromDay:from??undefined,timezone});
  // Preserve the observation window with the same projection as the hours.
  // Never age out the only raw sample before the manifest has been committed.
@@ -158,8 +160,11 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  const cutoff=Date.parse(snapshot.checkpoint??'');
  const liveFrom=Number.isFinite(cutoff)&&usageDay(cutoff,timezone)===today
    ?Math.floor(cutoff/60000)*60000:undefined;
+ const projected=performance.now();
  const archive=archiveParts(db,account,timezone,from,pending?.revision);
+ const archived=performance.now();
  publishUsageCsv(account,snapshot,projection,{archive,from,liveFrom});
+ const written=performance.now();
  if(active){
   db.prepare('INSERT OR IGNORE INTO main.codex_csv_accounts VALUES(?)').run(account);
   staged?.commit();
@@ -174,6 +179,11 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
   if(part?.detailed)db.prepare('INSERT INTO account_ram.receipt_base VALUES(?,?,?)').run(account,today,part.usage);
   db.prepare('DELETE FROM account_ram.changed WHERE account=?').run(account);
  })();
+ const done=performance.now();
+ if(options.scheduled&&done-started>=100)console.info('Usage archive timings (ms)',JSON.stringify({
+  intervals:Math.round(intervals-started),projection:Math.round(projected-intervals),
+  archive:Math.round(archived-projected),write:Math.round(written-archived),finish:Math.round(done-written),
+ }));
 }
 
 

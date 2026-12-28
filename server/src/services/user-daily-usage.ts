@@ -116,7 +116,7 @@ const dailyBindings = (db:Database.Database)=>`${inputEvidence(db)}, ${nativeUsa
 // A directory identifies a project, never a sender. A missing client receipt
 // can use the original session owner only when the ledger and scope agree.
 // Keep this separate from proven, which is evidence of platform submission.
-function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false) {
+function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,live=false) {
   // Bound receipt joins before combining shards. The global union can
   // otherwise expand all historical rows when even one day is dirty.
   const schemas=statisticsSchemas(db);
@@ -151,7 +151,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false) {
       SELECT DISTINCT s.source,r.request_id,s.actor
       FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
       CROSS JOIN day_receipts r ON r.source=s.source AND r.input_id=i.message
-      CROSS JOIN ${receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
+      CROSS JOIN ${live?'codex_usage_live':receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND l.metadata->>'$._turn'=s.turn
         AND (EXISTS(SELECT 1 FROM projects d WHERE d.id=s.project AND d.path=l.cwd)
           OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
@@ -161,13 +161,14 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false) {
 // matches stay in the denominator without attributing them to a user.
 // A null binding may also mean multiple owners. Keep such sessions out
 // of the directory fallback, including retained tabs after deletion.
-export function accountSenders(db:Database.Database,narrow=false){
+export function accountSenders(db:Database.Database,narrow=false,scoped=false,live=false){
   return `WITH today AS MATERIALIZED (
     SELECT source FROM (
       SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
       UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
     ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
-  ), ${dailyEvidence(db,undefined,narrow)}, platform_sessions AS MATERIALIZED (
+      ${scoped?'AND native_id IN (SELECT value FROM json_each(@sessions))':''}
+  ), ${dailyEvidence(db,undefined,narrow,live)}, platform_sessions AS MATERIALIZED (
     SELECT b.receipt_native_id AS native_id FROM bindings b
     LEFT JOIN tracked t ON t.source=b.receipt_source
     WHERE b.binding_owner IS NOT NULL OR t.source IS NOT NULL
@@ -179,7 +180,7 @@ export function accountSenders(db:Database.Database,narrow=false){
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)
     ${dailyAttribution}
-    CROSS JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
+    CROSS JOIN ${live?'codex_usage_live':receiptLookup(db)} l ON ${ledgerMatch()}
     WHERE l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn
     GROUP BY l.event_id HAVING count(*)=1
   )`;

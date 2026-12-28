@@ -212,11 +212,13 @@ async function start() {
       app.log.warn({ err, agent: id }, 'Background session identity recovery failed');
     }
   }));
-  const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
+  const refreshReports = (first?:import('./services/agents/codex/usage-collector.js').PublishedAccount) => refreshUsageReports(first).catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
   // Schedule quota sampling and inventory at startup. Only scans, recalculation
   // and receipt reconciliation wait for the account index.
-  const usageReady = startAccountUsage(async () => { void refreshReports(); }, collectSessionStatisticsInventory);
+  const usageReady = startAccountUsage(async (_,first) => {
+    void refreshReports(first);
+  }, collectSessionStatisticsInventory);
   void usageReady.then(ready => {
     if (ready && !shuttingDown) void refreshReports();
   });
