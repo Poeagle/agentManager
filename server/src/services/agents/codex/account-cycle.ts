@@ -291,6 +291,10 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   const latest=days[0];
   const cutoff=latest?Date.parse(latest.checked_at):NaN;
   const openDate=latest?usageDay(cutoff,latest.timezone):'';
+  // The ledger already uses the report timezone. Padding this intersection
+  // by a UTC day would reprice yesterday whenever a zero-use window slides.
+  const cycleFirst=weekly&&latest?usageDay(start,latest.timezone):'';
+  const cycleLast=weekly&&latest?usageDay(end,latest.timezone):'';
   const firstRecent=Math.floor(cutoff/86400000)*86400000-2*86400000;
   const localZone=latest?.timezone===usageTimezone();
   // Closed days need no receipt scan on an ordinary minute tick. Check
@@ -305,7 +309,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   let useLedger=!csv;
   for(const day of days){
     const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
-    const inCycle=!!weekly&&midnight+2*86400000>start&&midnight-86400000<=end;
+    const inCycle=!!weekly&&date>=cycleFirst&&date<=cycleLast;
     const prior=previous?.dates[date];
     const utc=midnight/86400000;
     const recent=midnight>=firstRecent;

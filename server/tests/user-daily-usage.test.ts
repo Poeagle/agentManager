@@ -1447,3 +1447,36 @@ it('shares daily totals between the label and breakdowns only while the same use
    expect(totals()).toBe(3);
  }finally{statements.mockRestore();}
 });
+
+it('reuses the closed day when the current quota window moves forward at zero',async()=>{
+ vi.stubEnv('TZ','UTC');
+ const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {buildRankingIndex}=await import('../src/services/agents/codex/account-cycle.js');
+ const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
+ initAccountUsage();initAccountStatus();
+ const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
+ const date='2026-12-27',checked_at='2026-12-28T08:00:01.000Z';
+ const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(checked_at));
+ try{
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked_at);
+  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+  const status=(seconds:number)=>db.prepare("INSERT OR REPLACE INTO codex_account_status VALUES('native',?,?,?,NULL)").run(identity,JSON.stringify({
+   account:{email:'fixture@example.invalid'},quota:{windowDurationMins:10080,resetsAt:Date.now()/1000+604800-seconds,usedPercent:0,remainingPercent:100}
+  }),checked_at);
+  const at=date+'T20:00:00Z';
+  const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:5,total_tokens:15};
+  publishUsageCsv('native',{source:identity,timezone:'UTC',checkpoint:checked_at,day:'2026-12-28',current:[],quota:[],
+   history:[[date,at,'/app','gpt-6-sol',null,tokens,1,null,null,at,at,'event']]});
+  const days=[{date,checked_at,timezone:'UTC',observed:2,partial:false}];
+  status(70);
+  const first=buildRankingIndex('native',days);
+  status(10);
+  const moved=buildRankingIndex('native',days,first);
+  expect(moved.cycle.flat.cycle?.start_at).not.toEqual(first.cycle.flat.cycle?.start_at);
+  expect(moved.cycle.flat.rows).toEqual([]);
+  expect(moved.dates[date].orders).toBe(first.dates[date].orders);
+ }finally{clock.mockRestore();vi.unstubAllEnvs();}
+});
