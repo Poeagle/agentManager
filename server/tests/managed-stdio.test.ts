@@ -22,7 +22,7 @@ import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/ma
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { TurnUsage } from '../src/services/agents/stdio/usage.js';
-import { openGateway, startupInstructions } from '../src/services/agents/stdio/provider.js';
+import { openGateway, startupInstructions, useChatCompletions } from '../src/services/agents/stdio/provider.js';
 import { sharedApi } from '../src/services/agents/codex/shared-api.js';
 import { Journal, homeFor } from '../src/services/agents/stdio/history.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -563,6 +563,48 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       expect((await read('?include_context=true&after=' + messages[0].id)).json()).not.toHaveProperty('startup_context');
       expect((await app.inject({ url: url + '?include_context=true' })).statusCode).toBe(401);
     } finally { upstream.mockRestore(); }
+  });
+  it('drains an active turn before server shutdown and respects the deadline', async () => {
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session, project_path:db.dir});
+    await engine.input.submit(c,'wait');
+    const deadline = new AbortController();
+    let drained = false;
+    const pending = engine.lifecycle.drainForShutdown!(deadline.signal).then(() => { drained = true; });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+    await engine.lifecycle.stopTurn(c);
+    await pending;
+    expect(drained).toBe(true);
+    expect(await engine.input.submit(c,'new')).toBe(false);
+    await engine.stream.shutdown?.();
+    await engine.input.submit(c,'wait');
+    const timed = engine.lifecycle.drainForShutdown!(deadline.signal);
+    deadline.abort();
+    await timed;
+    expect((await engine.runtime.read(c)).state).toBe('running');
+  });
+  it('distinguishes missing upstream routes, user stops and server shutdown without replay', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const upstream = vi.spyOn(globalThis,'fetch').mockImplementation(async () => new Response('sensitive upstream', {status:404}));
+    const read = async () => (await engine.history.read(c, {}))?.messages.at(-1);
+    try {
+      await engine.input.submit(c,'reject');
+      await vi.waitFor(async () => expect((await read())?.text).toMatch(/HTTP 404.*Responses/));
+      expect((await read())?.text).not.toContain('sensitive');
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally { upstream.mockRestore(); }
+    await engine.input.submit(c,'wait');
+    await engine.lifecycle.stopTurn(c);
+    await vi.waitFor(async () => expect((await read())?.text).toBe('任务已停止'));
+    await engine.input.submit(c,'wait');
+    await engine.stream.shutdown?.();
+    expect((await read())?.text).toContain('服务关闭');
+    expect((await engine.runtime.read(c)).state).toBe('interrupted');
+    await engine.input.submit(c,'resume-check');
+    await vi.waitFor(async () => expect((await read())?.text).toBe('done'));
+    expect((await engine.history.read(c,{}))?.messages.filter(m=>m.text==='wait')).toHaveLength(2);
   });
   it('reconciles repeated inputs and supports HTTP cursors in both directions', async () => {
     const { session } = (await create(binding)).json();
@@ -1146,6 +1188,21 @@ describe('managed model receipts', () => {
     for await (const chunk of tap) chunks.push(chunk);
     expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
   }
+  it('uses detailed DeepSeek receipts only for the verified endpoint and models', () => {
+    const route = {baseUrl:'https://xindu.xyz/v1/',chat:false};
+    expect(useChatCompletions(route,'DeepSeek-V4.1-Flash')).toBe(true);
+    expect(useChatCompletions(route,'gpt-6.2-sol')).toBe(false);
+    expect(useChatCompletions({...route,baseUrl:'https://xindu.xyz.example.org/v1'},'deepseek-v4.1-flash')).toBe(false);
+    expect(useChatCompletions({...route,chat:true},'gpt-6.2-sol')).toBe(true);
+  });
+  it('reads DeepSeek hit/miss and thinking counts without inventing zero', async () => {
+    for (const [hit,miss,thinking,cache,reasoning] of [[14,20,7,14,7],[0,34,0,0,0],[35,0,19,null,null],[5,20,1,null,1]]) {
+      const meter = new TurnUsage();
+      await request(meter,false,JSON.stringify({usage:{prompt_tokens:34,completion_tokens:9,
+        prompt_cache_hit_tokens:hit,prompt_cache_miss_tokens:miss,completion_thinking_tokens:thinking}}));
+      expect(meter.last).toMatchObject({input_tokens:34,cached_input_tokens:cache,reasoning_output_tokens:reasoning});
+    }
+  });
   it('aggregates Responses and Chat Completions once per request and prices per request', async () => {
     const usage = new TurnUsage();
     const raw = {
@@ -1222,21 +1279,23 @@ describe('managed provider events', () => {
     expect(startupInstructions({ instructions: 'x'.repeat(262145) }, false)).toBe('');
     expect(startupInstructions({ input: 'private task' }, false)).toBe('');
   });
-  it('preserves split Unicode and only previews public text across both protocols', async () => {
+  it('separates visible summary events from text, encrypted reasoning and tools across both protocols', async () => {
     const preview = vi.fn(),
       progress = vi.fn(),
       failed = vi.fn();
-    const tap = providerStream({ preview, progress, failed });
+    const thinking = vi.fn();
+    const tap = providerStream({ preview, progress, failed, thinking });
     const frames = [
       'event: ping',
       ': PING',
       'event: keepalive\ndata: ping',
       'data: {"type":"response.created"}',
       'data: {"type":"response.output_item.added","item":{"type":"reasoning"}}',
-      'data: {"type":"response.reasoning_summary_text.delta","delta":"hidden"}',
+      'data: {"type":"response.reasoning_summary_text.delta","delta":"计划😀"}',
+      'data: {"type":"response.reasoning_text.delta","delta":"private"}',
       'data: {"type":"response.function_call_arguments.delta","delta":"private"}',
       'data: {"type":"response.output_text.delta","delta":"正文😀"}',
-      'data: {"choices":[{"delta":{"reasoning_content":"hidden","content":"追加"}}]}',
+      'data: {"choices":[{"delta":{"reasoning_content":"可见摘要","content":"追加"}}]}',
       'data: [DONE]  ',
     ];
     for (const byte of Buffer.from(frames.join('\r\n\r\n'))) tap.write(Buffer.from([byte]));
@@ -1246,6 +1305,7 @@ describe('managed provider events', () => {
     expect(forwarded).not.toContain('event: ping');
     expect(forwarded).toContain('private');
     expect(forwarded).toContain('data: [DONE]\n\n');
+    expect(thinking.mock.calls).toEqual([['计划😀'], ['可见摘要']]);
     expect(preview.mock.calls).toEqual([['正文😀'], ['追加']]);
     expect(progress.mock.calls.flat()).toEqual([
       '已连接模型服务，等待正文',

@@ -27,6 +27,16 @@ export function provider(source: ModelSource, context: AgentContext) {
   return selected;
 }
 
+// This gateway's Responses translation drops the cache and reasoning
+// counters. Select the native protocol before opening the client, never
+// resubmit a turn to recover missing usage.
+export function useChatCompletions(route: {baseUrl: string; chat: boolean}, model: string) {
+  if (route.chat) return true;
+  if (!/^deepseek-v4(?:\.1-flash|-flash|-pro)$/i.test(model)) return false;
+  const url = new URL(route.baseUrl);
+  return url.origin === 'https://xindu.xyz' && /^\/v1\/?$/.test(url.pathname);
+}
+
 // Only advertise the Responses models verified to accept all three efforts.
 // A provider alias or a chat-completions route alone is insufficient evidence.
 export function reasoningEfforts(model: string, chat: boolean): string[] {
@@ -67,7 +77,7 @@ export async function openGateway(
   turnEffort?: () => string,
 ) {
   const binding = provider(source, context).id;
-  const { chat } = source.route(binding);
+  const chat = useChatCompletions(source.route(binding), model);
   const suffix = chat ? '/chat/completions' : '/responses';
   const token = randomBytes(32).toString('hex');
   const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
@@ -106,7 +116,7 @@ export async function openGateway(
       if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
         events = observe?.();
       const route = source.route(binding);
-      if (chat !== route.chat || !provider(source, context).models.includes(model)) throw Error();
+      if (chat !== useChatCompletions(route, model) || !provider(source, context).models.includes(model)) throw Error();
       const url = new URL(route.baseUrl);
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
@@ -171,7 +181,9 @@ export async function openGateway(
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
       });
       if (!result.ok || !result.body) {
-        events?.failed('Provider 请求失败（HTTP ' + result.status + '）');
+        events?.failed(result.status === 404
+          ? 'Provider 请求失败（HTTP 404） · 请检查 ' + (chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用'
+          : 'Provider 请求失败（HTTP ' + result.status + '）');
         await result.body?.cancel();
         res
           .writeHead(result.status, { 'content-type': 'application/json' })

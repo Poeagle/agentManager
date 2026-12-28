@@ -202,6 +202,12 @@ it('discovers project moves and rejects an unauthorized caller',async()=>{
   expect(move.json()).toMatchObject({result:{status:'rejected',status_code:403}});
 });
 
+it('discovers visible reasoning summaries through authorized conversation history', async () => {
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'查看思考摘要',method:'GET'},
+    headers:{authorization:'Bearer '+memberToken}});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/sessions/:id/conversation',invoke:true});
+});
+
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';

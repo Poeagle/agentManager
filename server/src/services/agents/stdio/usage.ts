@@ -12,13 +12,16 @@ function receipt(usage: any): Tokens | null {
   const input = count(usage?.input_tokens ?? usage?.prompt_tokens);
   const output = count(usage?.output_tokens ?? usage?.completion_tokens);
   if (input === null || output === null) return null;
-  const cached = count((usage.input_tokens_details ?? usage.prompt_tokens_details)?.cached_tokens);
-  const reasoning = count((usage.output_tokens_details ?? usage.completion_tokens_details)?.reasoning_tokens);
+  const cached = count(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens
+    ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens);
+  const missed = count(usage.prompt_cache_miss_tokens);
+  const reasoning = count(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens
+    ?? usage.completion_thinking_tokens);
   return {
     input_tokens: input,
     output_tokens: output,
     total_tokens: count(usage.total_tokens) ?? input + output,
-    cached_input_tokens: cached !== null && cached <= input ? cached : null,
+    cached_input_tokens: cached !== null && cached <= input && (missed === null || missed + cached === input) ? cached : null,
     reasoning_output_tokens: reasoning !== null && reasoning <= output ? reasoning : null,
   };
 }
@@ -98,6 +101,7 @@ function monitor(stream: boolean, record: (tokens: Tokens) => void) {
 }
 
 export class TurnUsage {
+  constructor(private onReceipt?: () => void) {}
   private requests = 0;
   private receipts = 0;
   // A turn can issue multiple requests. Context occupancy uses only the latest.
@@ -131,7 +135,10 @@ export class TurnUsage {
         }
       const estimate =
         estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
-      if (!estimate || (this.cost && estimate.unit !== this.cost.unit)) return;
+      if (!estimate || (this.cost && estimate.unit !== this.cost.unit)) {
+        this.onReceipt?.();
+        return;
+      }
       this.priced++;
       const a = this.cost?.breakdown,
         b = estimate.breakdown;
@@ -147,6 +154,7 @@ export class TurnUsage {
           reasoning: a?.reasoning === null || b.reasoning === null ? null : (a?.reasoning ?? 0) + b.reasoning,
         },
       };
+      this.onReceipt?.();
     });
   }
   snapshot(

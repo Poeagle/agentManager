@@ -12,7 +12,7 @@ export interface AgentCompaction {
 type AgentStreamEvent = {
     type: 'queue';
     messages: ConversationMessage[];
-} | ConversationUsageFrame | {
+} | ConversationUsageFrame | import('../conversation-file-stream.js').ConversationProgressStatisticsFrame | {
     type: 'settings';
     service_tier?: string | null;
     model: string;

@@ -41,6 +41,8 @@ export class Runtime implements Events {
   private messages: AgentMessage[];
   private output?: AgentMessage;
   private previewing = false;
+  private summary = '';
+  private summaryTimer?: NodeJS.Timeout;
   private progress?: string;
   private providerError = '';
   private idleTimer?: NodeJS.Timeout;
@@ -192,9 +194,16 @@ export class Runtime implements Events {
             const state = this.streamState();
             for (const emit of this.listeners) emit({ type: 'patch', upserts: [], deltas: [], state });
           },
+          thinking: (text) => {
+            if (this.turn !== turn || this.output?.text || this.summary.length >= 65536) return;
+            const first = !this.summary;
+            this.summary += text.slice(0, 65536 - this.summary.length);
+            if (first) this.flushSummary();
+            else this.summaryTimer ??= setTimeout(() => this.flushSummary(), 100).unref();
+          },
           preview: this.driver.completedMessagesOnly
             ? (text) => {
-                if (this.turn !== turn || (this.output && !this.previewing)) return;
+                if (this.turn !== turn || (this.output?.text && !this.previewing)) return;
                 this.previewing = true;
                 this.appendText(text);
               }
@@ -262,14 +271,49 @@ export class Runtime implements Events {
       this.stopping = undefined;
     }
   }
-  async close() {
+  async close(shuttingDown = false) {
     this.retired = true;
-    if (this.turn) this.finish(this.turn, '会话已关闭');
+    if (this.turn) this.finish(this.turn, shuttingDown ? '服务关闭，本轮执行中断。请核对已完成的工具操作后再继续。' : '会话已关闭');
     await this.disconnect();
     await this.starting?.catch(() => {});
     this.watchers.clear();
     this.listeners.clear();
     this.journal.close();
+  }
+  private flushSummary() {
+    clearTimeout(this.summaryTimer);
+    this.summaryTimer = undefined;
+    if (!this.turn || !this.summary || this.output?.text) return;
+    const text = redactText(this.summary);
+    this.output = {
+      id: this.output?.id ?? conversationMessageId('', 'assistant', randomUUID()),
+      turn_id: this.turn, timestamp: this.output?.timestamp ?? now(),
+      role: 'assistant', text: '', streaming: true, phase: 'commentary',
+      content_blocks: [{type:'thinking', index:0, text}],
+    };
+    for (const emit of this.listeners)
+      emit({type:'patch', upserts:[this.output], deltas:[], state:this.streamState()});
+  }
+  private endSummary() {
+    if (this.summaryTimer) this.flushSummary();
+    this.summary = '';
+  }
+  progressFrame(): AgentStreamFrame | undefined {
+    if (!this.turn || !this.context.nativeId) return;
+    const recorded = this.usage?.snapshot(this.turn, '', this.started, now());
+    if (!recorded?.tokens) return;
+    const {tokens, requests, tool_calls, tool_rounds, complete, cost} = recorded;
+    const counts = {tokens, requests, tool_calls, tool_rounds, complete, cost};
+    return {
+      type: 'progress_statistics', native_id: this.context.nativeId,
+      progress: {turn_id:this.turn, ...counts, segment:{
+        ...counts, id:this.turn, start_at:this.started, end_at:null, elapsed_ms:null, end_reason:null,
+      }},
+    };
+  }
+  private reportProgress() {
+    const frame = this.progressFrame();
+    if (frame) for (const emit of this.listeners) emit(frame);
   }
   text(value: string) {
     if (!this.turn || !value) return;
@@ -286,6 +330,7 @@ export class Runtime implements Events {
     this.appendText(value);
   }
   private appendText(value: string) {
+    this.endSummary();
     const clearProgress = !!this.progress;
     this.progress = undefined;
     const previous = this.output;
@@ -296,10 +341,11 @@ export class Runtime implements Events {
       timestamp: previous?.timestamp ?? now(),
       role: 'assistant',
       text: (previous?.text ?? '') + value,
+      ...(previous?.content_blocks ? {content_blocks: previous.content_blocks} : {}),
       streaming: true,
       phase: 'final',
     };
-    if (previous) {
+    if (previous?.text) {
       for (const emit of this.listeners)
         emit({
           type: 'patch',
@@ -318,7 +364,9 @@ export class Runtime implements Events {
     this.previewing = false;
     const old = this.activities.find((a) => a.id === id);
     if (!old) {
+      this.endSummary();
       this.usage?.tool(id);
+      this.reportProgress();
       if (this.output) {
         this.append({ ...this.output, streaming: false, phase: 'commentary' });
         this.output = undefined;
@@ -428,7 +476,9 @@ export class Runtime implements Events {
     this.actor = actor;
     // An edit during generation must not change subsequent tool calls in this turn.
     this.turnEffort = this.effort;
-    this.usage = new TurnUsage();
+    this.usage = new TurnUsage(() => {
+      if (this.turn === turn) this.reportProgress();
+    });
     clearTimeout(this.idleTimer);
     this.turn = turn;
     this.started = timestamp;
@@ -463,7 +513,8 @@ export class Runtime implements Events {
     if (this.turn !== turn) return;
     clearTimeout(this.interruptTimer);
     this.progress = undefined;
-    const failure = reason || this.failure || (this.previewing || !this.output ? '未收到完整的模型回复' : '');
+    this.endSummary();
+    const failure = reason || this.failure || (this.previewing || !this.output?.text ? '未收到完整的模型回复' : '');
     this.failure = this.interrupted || !failure ? '' : this.providerError || failure;
     this.previewing = false;
     try {
@@ -481,6 +532,8 @@ export class Runtime implements Events {
           timestamp: now(),
           phase: 'error',
           text: this.interrupted ? '任务已停止' : this.failure,
+          ...(this.retired && !this.interrupted && this.failure === reason
+            ? {error:{code:'session_closed',will_retry:false}} : {}),
         });
     } catch {
       this.failure = '无法保存回复，请检查存储空间';

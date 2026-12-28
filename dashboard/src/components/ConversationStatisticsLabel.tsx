@@ -28,6 +28,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const totalInput=valid(totalInputTokens(tokens)),cached=valid(tokens?.cached_input_tokens),output=valid(tokens?.output_tokens);
  const cacheCountersConsistent=!value?.reasons?.includes('counter_mismatch');
  const input=cacheCountersConsistent?uncachedInputTokens(tokens):null;
+ const combinedInput=cacheCountersConsistent&&cached===null&&input===null&&totalInput!=null;
  const hit=cacheCountersConsistent?recordedCachePercent(tokens):null;
  const hitText=hit===null?'—':percent(hit)+'%';
  const partialPrefix=!coverage&&!complete?'≥':'';
@@ -40,6 +41,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
   description,
+  combinedInput?'上游未返回缓存明细，总输入包含缓存命中的部分。':'',
   `Total ${exact(tokens?.total_tokens)}; Input ${exact(input)} (uncached); Cache ${exact(cached)}; total input ${exact(totalInput)}; cache hit ${hitText}; Reasoning ${exact(tokens?.reasoning_output_tokens)} (included in Output); Output ${exact(output)}.`,
   shared?`${value?.shared_messages} updates share the same model request. Per-update usage cannot be split reliably; this request group used ${tokens?.total_tokens==null?'unknown':number(tokens.total_tokens)} tokens.`:'',
   coverage&&coverage!=='complete'?coverageLabel+'。'+(value?.reasons??[]).map(reason=>coverageReason[reason]).join('、'):!complete?'Partial recorded interval: ≥ marks a lower bound.':'',
@@ -55,7 +57,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
     title={cost?.unit===''?`Estimated ${label}`:`Estimated ${label} (${currency(cost)})`}>{formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete)}</span></Fragment>;
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
- const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊）">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];
+ const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊）">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{combinedInput?<>总输入 {formatted(totalInput)}</>:formatted(input)}{!combinedInput&&fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];
  return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}
   tabIndex={collapsible?0:undefined} onClick={collapsible?event=>{event.preventDefault();event.currentTarget.focus();}:undefined}
   onKeyDown={collapsible?event=>{if(event.key==='Escape')event.currentTarget.blur();}:undefined}>

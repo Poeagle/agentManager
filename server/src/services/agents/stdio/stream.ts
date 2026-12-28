@@ -4,6 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 export interface ProviderEvents {
   startup?(instructions: string): void;
   progress(label: string): void;
+  thinking?(text: string): void;
   preview?(text: string): void;
   failed(reason: string): void;
 }
@@ -84,6 +85,10 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
       (delta?.reasoning_content && !delta.content)
     )
       change('模型正在推理');
+    // Expose only the provider's display stream. Never copy reasoning
+    // items, signatures, encrypted state, or tool argument deltas.
+    const summary = type === 'response.reasoning_summary_text.delta' ? event.delta : delta?.reasoning_content;
+    if (typeof summary === 'string' && summary) events?.thinking?.(summary);
     const text = type === 'response.output_text.delta' ? event.delta : delta?.content;
     if (typeof text === 'string' && text) {
       reportArguments();

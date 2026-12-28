@@ -29,7 +29,9 @@ export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOp
     <div className="session-chat-metadata-row"><span className="session-chat-message-meta">
       {startedAt&&Number.isFinite(Date.parse(startedAt))?<time dateTime={startedAt} title="Progress start time; this update is still running">{formatConversationTimestamp(startedAt)}</time>:<span>Time pending</span>}
       {showStatistics&&elapsed!==null&&<span className="session-chat-message-duration" data-hours={elapsed>=3600000} data-minutes={elapsed>=60000} title="Elapsed time since this progress update started">Elapsed: {formatElapsedEnglish(elapsed)}</span>}
-      {showStatistics&&<ConversationStatisticsLabel statistics={statistics} interval/>}
+      {showStatistics&&(!statistics?.tokens&&!statistics?.interval?.tokens&&!hasLatestUsage&&!statistics?.requests&&!statistics?.tool_calls
+        ? <span className="session-chat-message-statistics">等待用量回执</span>
+        : <ConversationStatisticsLabel statistics={statistics} interval/>)}
       {showStatistics&&hasLatestUsage&&<span className="session-chat-message-statistics" title={`Latest native request usage observed at ${formatConversationTimestamp(liveUsage!.observed_at)}`}>
         Latest request · {formatTokens(latest?.total_tokens)} tokens · input {formatTokens(latest?.input_tokens)} · cache {formatTokens(latest?.cached_input_tokens)} · output {formatTokens(latest?.output_tokens)}
       </span>}

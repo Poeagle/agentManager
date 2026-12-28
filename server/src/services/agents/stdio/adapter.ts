@@ -56,6 +56,7 @@ export function stdioAdapter(
     };
   }
   const live = new Map<string, Runtime>();
+  let draining = false;
   const get = (c: AgentContext) => {
     const runtime = c.nativeId ? live.get(c.nativeId) : undefined;
     if (
@@ -83,7 +84,7 @@ export function stdioAdapter(
     if (!page) state = 'unknown';
     else if (!last) state = 'ready';
     else if (last.role === 'assistant' && last.phase === 'final') state = 'idle';
-    else if (last.phase === 'error' && last.text !== '任务已停止') state = 'failed';
+    else if (last.phase === 'error' && last.text !== '任务已停止' && last.error?.code !== 'session_closed') state = 'failed';
     return {
       source: 'managed_stdio', session_id: c.nativeId, state, reason: state,
       observed_at: new Date().toISOString(), last_activity_at: last?.timestamp ?? null,
@@ -91,13 +92,13 @@ export function stdioAdapter(
     };
   }
   const closing = new Map<string, Promise<void>>();
-  async function release(c: AgentContext) {
+  async function release(c: AgentContext, shuttingDown = false) {
     const handle = c.nativeId;
     if (!handle) return;
     const runtime = get(c);
     if (!runtime) return closing.get(handle);
     live.delete(handle);
-    const done = runtime.close().finally(() => closing.delete(handle));
+    const done = runtime.close(shuttingDown).finally(() => closing.delete(handle));
     closing.set(handle, done);
     await done;
   }
@@ -106,6 +107,7 @@ export function stdioAdapter(
     purge(id, c);
   }
   async function launch(c: AgentContext, resume = false, requested?: ModelPreference) {
+    if (draining) throw Error('服务正在关闭，未启动会话');
     if (!c.projectPath || !c.session.id || !c.session.created_by_user_id)
       throw Error('缺少会话身份或工作目录');
     const item = provider(source, c);
@@ -355,7 +357,7 @@ export function stdioAdapter(
       supportsInitialClientIdentity: true,
       messageId,
       submit: async (c, text, clientId, attachments, options) => {
-        if (attachments?.length || options?.afterCurrentTurn) return false;
+        if (draining || attachments?.length || options?.afterCurrentTurn) return false;
         provider(source, c);
         const runtime =
           get(c) ??
@@ -371,7 +373,11 @@ export function stdioAdapter(
       scope: (c) => c.session.id ?? '',
       observe: (c, emit) => {
         const runtime = get(c);
-        if (runtime) emit(runtime.snapshot());
+        if (runtime) {
+          emit(runtime.snapshot());
+          const progress = runtime.progressFrame();
+          if (progress && c.streamFormat !== 'state') emit(progress);
+        }
         else
           emit({
             type: 'snapshot',
@@ -399,10 +405,28 @@ export function stdioAdapter(
         });
       },
       shutdown: async () => {
-        await Promise.all([...closing.values(), ...[...live.values()].map((r) => release(r.context))]);
+        try {
+          await Promise.all([...closing.values(), ...[...live.values()].map((r) => release(r.context, true))]);
+        } finally { draining = false; }
       },
     },
     lifecycle: {
+      drainForShutdown: async signal => {
+        draining = true;
+        if (signal.aborted) return;
+        const active = [...live.values()].filter(r => r.snapshot().busy);
+        if (!active.length) return;
+        await new Promise<void>(resolve => {
+          const check = () => {
+            if (!signal.aborted && active.some(r => r.snapshot().busy)) return;
+            signal.removeEventListener('abort', check);
+            for (const runtime of active) runtime.watchers.delete(check);
+            resolve();
+          };
+          signal.addEventListener('abort', check, {once:true});
+          for (const runtime of active) runtime.watchers.add(check);
+        });
+      },
       release,
       discardFresh: discard,
       prepareFresh: async (c, preference) => {

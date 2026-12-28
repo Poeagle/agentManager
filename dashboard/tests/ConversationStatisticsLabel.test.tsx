@@ -106,7 +106,7 @@ describe('English message metadata',()=>{
   const view=render(<ConversationStatisticsLabel statistics={{...base,tokens:full,cost:null}}/>);
   expect(label()).toHaveTextContent('120｜0｜100 (100%)');
   view.rerender(<ConversationStatisticsLabel statistics={{...base,tokens:{...full,cached_input_tokens:null},cost:null}}/>);
-  expect(label()).toHaveTextContent('120｜—｜—');
+  expect(label()).toHaveTextContent('120｜总输入 100｜—');
   expect(label()).toHaveAttribute('title',expect.stringContaining('total input 100'));
  });
  it('marks partial credit estimates and never rounds tiny positive estimates to zero',()=>{
@@ -150,4 +150,9 @@ it('shows each context reading against its own window without capping the percen
  view.rerender(<ConversationBoundary kind="compact" before_tokens={100} before_window={0}/>);
  expect(boundary).toHaveTextContent('100 → — Token');
  expect(boundary).not.toHaveTextContent('%');
+});
+it('labels aggregate input when the provider omits the cache and reasoning split',()=>{
+ render(<ConversationStatisticsLabel statistics={{...base,cost:null,tokens:{total_tokens:16000,input_tokens:15910,output_tokens:90}}}/>);
+ expect(label()).toHaveTextContent('16K｜总输入 15.9K｜—｜—｜90');
+ expect(label().title).toContain('未返回缓存明细');
 });

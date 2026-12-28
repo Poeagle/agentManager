@@ -518,6 +518,8 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
       await pause();
       res.write('event: ping\n\n: PING\n\ndata: {"type":"response.created"}\n\n');
       await pause();
+      res.write('data: {"type":"response.reasoning_summary_text.delta","delta":"可见思考摘要"}\n\n');
+      await pause();
       delta('首段');
       await pause();
       delta('追加');
@@ -630,6 +632,9 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByText('模型已响应，等待正文',{exact:true})).toBeVisible();
     expect(requested.at(-1)).toBe('model1');
     advance!();
+    const summary = chat.locator('.session-chat-thinking-preview').filter({hasText:'可见思考摘要'});
+    await expect(summary).toBeVisible();
+    advance!();
     await expect(chat.getByText('首段',{exact:true})).toBeVisible();
     advance!();
     await expect(chat.getByText('首段追加',{exact:true})).toBeVisible();
@@ -646,6 +651,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat).not.toContainText('私密');
     await page.reload();
     await expect(toolProgress).toBeVisible();
+    await expect(summary).toBeVisible();
     await expect(chat.getByText('首段追加',{exact:true})).toBeVisible();
     await expect(models).toHaveValue('model1');
     await models.selectOption('gpt-6.2-sol');
@@ -674,6 +680,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const tool=chat.getByRole('button',{name:/agent_manager_agents.*失败/});
     for(const reload of [false,true]){
       if(reload)await page.reload();
+      await expect(chat.locator('.session-chat-progress-pending .session-chat-message-statistics').first()).toHaveAttribute('title', /Total 120.*Cache 60/);
       await tool.click();
       const details=page.getByRole('dialog',{name:'工具调用详情'});
       await expect(details.locator('header')).toContainText('agent_manager_agents');
@@ -689,6 +696,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     expect(efforts.slice(-2)).toEqual(['low','low']);
     await page.reload();
     await expect.poll(rows).toEqual([...first,'stream','首段追加完毕','reject','approve','approved','meter','measured']);
+    await expect(summary).toBeVisible();
     await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
     await assertSettled();
     const signal=(state:string)=>page.getByRole('img',{name:({opencode:'openCode',deepseek:'dsh',pi:'Pi'}[cli]+' '+state),exact:true}).first();

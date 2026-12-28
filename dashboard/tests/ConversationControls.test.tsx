@@ -184,6 +184,12 @@ describe('compact conversation controls',()=>{
   await waitFor(()=>expect(tokens).toHaveTextContent('Tokens Total｜Input｜Cache｜Reasoning｜Output : 331M｜2.4M｜328M｜286.3K｜627.8K'));
   expect(api.agent.controls).toHaveBeenCalledTimes(calls);
  });
+ it('shows total input including cache when only basic counts were returned',async()=>{
+  data={...data,usage:{total:{total_tokens:16000,input_tokens:15910,output_tokens:90},last:{},window:128000}};
+  mount();const tokens=await screen.findByLabelText('Cumulative token usage');
+  expect(tokens).toHaveTextContent('Tokens Total｜总输入｜Output : 16K｜15.9K｜90');
+  expect(tokens).not.toHaveTextContent(/Cache|Reasoning/);
+ });
  it('shows known zero token counts and omits missing cumulative metrics',async()=>{
   data={...data,usage:{total:{input_tokens:0,output_tokens:1000},last:{},window:475000}};
   mount();const tokens=await screen.findByLabelText('Cumulative token usage');

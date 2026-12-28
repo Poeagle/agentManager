@@ -17,7 +17,7 @@ import type {
   AgentProviderInput,
 } from '../types.js';
 import type { Driver } from './protocol.js';
-import type { ModelSource } from './provider.js';
+import { useChatCompletions, type ModelSource } from './provider.js';
 
 function fail(message: string, statusCode = 400): never {
   throw Object.assign(Error(message), { statusCode });
@@ -61,6 +61,9 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   }
   function describe(p: StoredProvider): AgentProviderState {
     const { id, name, enabled, kind, fields } = p;
+    const models = Array.isArray(fields.models) ? fields.models : [];
+    const detailedChat = kind === 'api' && typeof fields.baseUrl === 'string' && URL.canParse(fields.baseUrl)
+      && models.length > 0 && models.every(model => useChatCompletions({baseUrl:String(fields.baseUrl), chat:false}, model));
     const configured = !!sealed(id) && kind === 'api';
     return {
       id,
@@ -68,7 +71,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       kind,
       enabled,
       managed: true,
-      models: Array.isArray(fields.models) ? fields.models : [],
+      models,
       defaultModel: typeof fields.defaultModel === 'string' ? fields.defaultModel : null,
       status: configured && enabled ? 'ready' : 'warning',
       statusText:
@@ -89,7 +92,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
           key,
           label: key,
           type: 'text' as const,
-          value: fields[key],
+          value: key === 'protocol' && detailedChat ? 'chat_completions' : fields[key],
         })),
       ],
     };

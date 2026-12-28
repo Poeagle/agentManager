@@ -19,7 +19,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 |---|---|---|
 | 查项目或汇总进展 | 问哪些项目或 agent 在跑，直接用 `projects.running`。查项目用 `projects.list`，查具体进度用 `agents.list` 加 `include_latest:true`。单个用 `agents.read`。[状态](references/tabs.md#读取进展) | 区分执行中、阻塞、待验收和已完成 |
 | 调整 Provider 计费倍率或配置 openCode、dsh 或 Pi 的[独立 API Provider](references/providers.md) | 查 `agent_config.list` 的 `state.providerManagement`，在目标引擎新增或编辑 | 以项目 `launch_providers` 核对可用模型 |
-| 新建 agent 或查看运行状态 | [会话接口](references/sessions.md)含 openCode、dsh 或 Pi 的 Provider 选择、逐轮用量和会话累计用量核对，只创建托管对话，传 `mode=session`。运行程序用定时程序入口 | 核对会话 ID 和运行状态，启动中不重复创建 |
+| 新建 agent 或查看运行状态 | [会话接口](references/sessions.md)含 openCode、dsh 或 Pi 的 Provider 选择、可见思考摘要、逐轮用量和会话累计用量核对，只创建托管对话，传 `mode=session`。运行程序用定时程序入口 | 核对会话 ID 和运行状态，启动中不重复创建 |
 | 派工、追问或验收 | [派工与验收](references/collaboration.md#派工与验收)用 `agents.send` 或 `agents.create`。[轮后投递](references/messages.md#投递机制) | 在 `agents.inbox` 定位回传，`agents.read_message` 核实结果和交付物 |
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 创建、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
