@@ -732,6 +732,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台1 用户');
+      await expect(ranking.getByRole('group',{name:'今日时段'})).toHaveCount(0);
       const checkHeading=async()=>{
         if(width<1004)return;
         const tops=await ranking.locator('header h3, .ranking-week span, .ranking-range span').evaluateAll(
@@ -740,7 +741,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
       };
       await checkHeading();
-      const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-segment b, .ranking-summary b').evaluateAll(nodes=>{
+      const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b').evaluateAll(nodes=>{
         const ctx=document.createElement('canvas').getContext('2d')!;
         return nodes.map(node=>{
           const color=getComputedStyle(node).color;
@@ -770,17 +771,32 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       expect(offsets[1]).toBeLessThan(offsets[2]);
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'今日'}).click();
-      await expect(ranking.getByRole('rowheader')).toHaveText(['重置前 00:00–00:37','今日工作台','重置后 00:37–00:42','今日工作台']);
-      await expect(ranking.locator('tbody tr td:last-child')).toHaveText(['1.50%','1.50%','0.00%','0.00%']);
-      expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
-      await expect(ranking).toContainText('00:00 至 00:42');
-      await checkHeading();
-      expect(await colors()).toEqual(['green','green','green','green','blue','red','green','green']);
-      await expect(ranking.getByRole('cell',{name:'12K'})).toHaveCount(width>=880?2:0);
+      const periods=ranking.getByRole('group',{name:'今日时段'});
+      await expect(periods.getByRole('button',{name:'总计',pressed:true})).toBeVisible();
+      const dimension=ranking.getByRole('group',{name:'排名维度'});
+      expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
+      for(const [name,time,amount,share] of [
+        ['总计','00:00 至 00:42','77.35','1.50%'],
+        ['重置前','00:00 至 00:37','75.35','1.50%'],
+        ['重置后','00:37 至 00:42','2.00','0.00%'],
+      ]){
+        await periods.getByRole('button',{name}).click();
+        await expect(periods.getByRole('button',{name,pressed:true})).toBeVisible();
+        await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
+        await expect(ranking.locator('tbody tr td:last-child')).toHaveText(share);
+        await expect(ranking.locator('.ranking-summary')).toContainText(amount+' USD');
+        await expect(ranking.locator('.ranking-range')).toContainText(time);
+        await expect(ranking.locator('.ranking-range')).toContainText(share);
+        await checkHeading();
+        expect(await colors()).toEqual(['green','green','green','green','blue','red']);
+        expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+        expect(await ranking.locator('.ranking-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+      }
       await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'用户'}).click();
       const users=page.getByRole('dialog',{name:'账号用户排名'});
       await expect(users.getByRole('rowheader')).toHaveText('成员甲');
+      await expect(users.getByRole('group',{name:'今日时段'})).toHaveCount(0);
       await expect(users.locator('header')).toContainText('00:00 至 00:42');
       await expect(users.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await page.keyboard.press('Escape');

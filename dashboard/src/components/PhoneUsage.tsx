@@ -1,5 +1,5 @@
 import {tokenColor, usageColor} from '../lib/usage-color';
-import { aggregateMetrics, rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
+import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
 import { cacheHitColor, contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
 import { Info } from 'lucide-react';
@@ -68,7 +68,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
 }
 
 type Row = {name:string;children?:Row[]; details?:Metrics & {requests?:number;directory_requests?:number}; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];segments?:QuotaSegment[];observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Report = {rows:Row[];segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -149,6 +149,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
   const subscription=account.mode==='quota';
   const [cycle,setCycle]=useState(subscription);
   const [dimension,setDimension]=useState<RankingDimension>('project');
+  const [selectedStart,setSelectedStart]=useState<number|string|null>(null);
   const query=useQuery({
     queryKey:[account.mode==='provider'?'claude-insights':'codex-insights',account.id,'ranking',userId,account.mode,
       dimension,cycle?'cycle':day,cycle?account.quota?.resetsAt:null],
@@ -170,12 +171,24 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     <button type="button" aria-pressed={cycle} onClick={()=>setCycle(true)}>本轮</button>
     <button type="button" aria-pressed={!cycle} onClick={()=>setCycle(false)}>今日</button>
   </div>;
-  const dimensions=subscription && <div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
+  const segments=subscription&&!cycle&&!query.isError?splitRanking(query.data):undefined;
+  const segment=segments?.find(s=>(s.start_ms??s.start)===selectedStart);
+  const report:Report|null|undefined=segment?{
+    segment,rows:segment.rows.map(toRankingRow),observed:segment.quota,partial:segment.partial,
+    today:day.slice(5)+' '+segment.start+' 至 '+segment.end,
+  }:query.data;
+  const dimensions=subscription && <><div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
     {rankingDimensions.map(key=><button key={key} type="button" aria-pressed={dimension===key}
       onClick={()=>setDimension(key)}>{labels[key]}</button>)}
-  </div>;
+  </div>
+  {segments && <div className="ranking-period ranking-reset" role="group" aria-label="今日时段">
+    {segments.map((item,index)=><button type="button" key={item.start_ms??item.start}
+      aria-pressed={segment===item} title={item.start+'–'+item.end}
+      onClick={()=>setSelectedStart(item.start_ms??item.start)}>{segmentName(index,segments.length)}</button>)}
+    <button type="button" aria-pressed={!segment} onClick={()=>setSelectedStart(null)}>总计</button>
+  </div>}</>;
   return <Ranking dimension={dimension} dimensions={dimensions} title={subscription?'账号'+labels[dimension]+'排名':'当前账号今日项目排名'} byQuota={subscription} query={query}
-    name={name} actions={actions} cycle={cycle} report={query.data}
+    name={name} actions={actions} cycle={cycle} report={report}
     quota={account.quota} onPeriod={subscription?setCycle:undefined} onClose={onClose}/>;
 }
 
@@ -222,10 +235,10 @@ function AccountHeading({name,report,quota}:{name:string;report?:Report|null;quo
     </div>}
     {(cycle||report?.today) && <div className="ranking-range">
       <span>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
-      {!cycle && today!=null && <span>今日耗用 <QuotaShare value={today}/></span>}
+      {!cycle && (report?.segment||today!=null) && <span>{report?.segment?'本段':'今日'}耗用 <QuotaShare value={today}/></span>}
       {weekly?.quota_checked_at && <span className="ranking-detail">额度采样 {shortTime(weekly.quota_checked_at)}</span>}
     </div>}
-    {!cycle && !splitRanking(report) && !!report?.segments?.length && <div className="ranking-segments">
+    {!cycle && !splitRanking(report) && report?.segments && report.segments.length>1 && <div className="ranking-segments">
       {report.segments.map((segment,index,all)=><span key={index}>
         {segmentName(index,all.length)} {segment.start}–{segment.end} <QuotaShare value={segment.quota}/>
       </span>)}
@@ -261,7 +274,7 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
-      <p>{splitRanking(report)?'各段独立排名，顶部汇总为全天用量。':'按耗用额度从高到低排名。'}{label}耗用额度 = {cycle?'本轮':splitRanking(report)?'该段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
+      <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
       {cycle && allocated!=null && <p>本轮已分摊 {dailyQuotaText(allocated)}</p>}
     </div>}
   </div>;
@@ -305,24 +318,6 @@ function RankingTokens({metrics}:{metrics:Metrics}){
   </>;
 }
 
-function SegmentRows({segments,levels}:{segments:(QuotaSegment & {rows:AccountRankingRow[]})[];levels:RankingDimension[]}){
-  return segments.map(({start,end,start_ms,quota,rows},index)=>{
-    const total=aggregateMetrics(rows);
-    const count=rows.reduce((sum,row)=>sum+row.requests,0);
-    return <Fragment key={start_ms??start}>
-      <tr className="ranking-segment">
-        <th scope="row">{segmentName(index,segments.length)} <span>{start}–{end}</span>{!rows.length && ' 暂无请求'}</th>
-        <td className="ranking-detail ranking-requests">{exact(count)}</td>
-        <RankingTokens metrics={total}/>
-        <td className="ranking-compact">{formatUsageTokens(total.tokens.total_tokens)}</td>
-        <td className="ranking-compact">{formatEstimatedTokenCost(total.estimated_usd,'USD',(total.usd_coverage?.covered??0)<count)}</td>
-        <td><QuotaShare value={quota}/></td>
-      </tr>
-      {rows.map((row,i)=><RankingEntry key={row.name+i} row={toRankingRow(row)} levels={levels}/>)}
-    </Fragment>;
-  });
-}
-
 function RankingEntry({row,levels,depth=0}:{row:Row;levels:RankingDimension[];depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
@@ -356,6 +351,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     ((b[key]??-1)-(a[key]??-1)) || ((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
   const partial=report?.partial || rows?.some(row=>row.partial);
   const segments=subscription&&!cycle?splitRanking(report):undefined;
+  const viewKey=label+(cycle?'cycle':report?.segment?.start_ms??report?.segment?.start??'today');
   const unplaced=segments&&rows?rows.reduce((n,r)=>n+(r.details?.requests??0),0)
     -segments.reduce((n,s)=>n+s.rows.reduce((sum,r)=>sum+r.requests,0),0):0;
   const retry=<button type="button" onClick={()=>void query.refetch()}>重试</button>;
@@ -366,7 +362,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     body=<p role="status">本轮重置时间或用量尚未确认，可切换到今日。{retry}</p>;
   else body=<>
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
-    {!rows?.length && !segments ? <p role="status">{rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
+    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<>{!subscription&&<th>排名</th>}<th>{label}{subscription && <span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span>}</th>
         {subscription && <><th className="ranking-detail">请求次数</th><th className="ranking-detail">输入</th>
@@ -375,7 +371,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
         <th>Token{subscription && <span className="ranking-detail"> (USD)</span>}</th>
         <th className={subscription?'ranking-compact':undefined} aria-sort={byQuota?undefined:'descending'}>预估金额</th>{byQuota&&<th aria-sort="descending">耗用额度</th>}
       </>}>
-      {segments?<SegmentRows segments={segments} levels={levels}/>:rows?.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels}/>:<tr key={index}>
+      {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
         <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
@@ -389,9 +385,9 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
   return <Dialog dismissOnTap title={heading} hideTitle={subscription} actions={controls} onClose={onClose} size={subscription?'lg':'md'}
     touchHandlers={touchHandlers} className={subscription?'phone-ranking account-ranking':'phone-ranking'} maxHeight="80dvh">
     {subscription && <div className="ranking-toolbar">{dimensions}
-      {!query.isError && report && (!cycle||report.cycle) && <AccountSummary key={label+cycle} label={label} report={report}/>}
+      {!query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}
-    {subscription ? <div key={label+(cycle?'cycle':'today')} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
+    {subscription ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
   </Dialog>;
 }
 

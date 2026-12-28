@@ -390,6 +390,7 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(screen.getByText('分摊差额 44.77%')).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
   expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
+  expect(screen.queryByRole('group',{name:'今日时段'})).toBeNull();
   expect(screen.getByText(/等待今日采集/)).toBeVisible();
   expect(screen.queryByText('上个自然日')).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'本轮'}));
@@ -508,7 +509,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   vi.mocked(fetchJSON).mockReset();
 });
 
-it('shows both reset periods in one table with independent trees and a single day total',async()=>{
+it('switches between reset periods and the daily total without stacking rows or losing the dimension',async()=>{
   client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
@@ -528,20 +529,40 @@ it('shows both reset periods in one table with independent trees and a single da
   render(codexHeader('a'));
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   fireEvent.click(await screen.findByRole('button',{name:'今日'}));
-  const table=await screen.findByRole('table');
-  expect(table).toHaveTextContent('重置前 00:00–08:11');
-  expect(table).toHaveTextContent('重置后 08:11–08:23');
-  expect(screen.getByRole('dialog')).toHaveTextContent('11 次请求');
-  const rows=within(table).getAllByRole('rowheader',{name:'共享项目'});
-  expect(rows).toHaveLength(2);
-  expect(rows[0].closest('tr')).toHaveTextContent('19.00%');
-  expect(rows[1].closest('tr')).toHaveTextContent('0.00%');
-  fireEvent.click(within(table).getAllByRole('button',{name:'展开 共享项目'})[1]);
-  expect(within(table).getByText('后段明细')).toBeVisible();
-  expect(within(table).queryByText('前段明细')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'用户'}));
-  expect(await screen.findAllByRole('rowheader',{name:'甲'})).toHaveLength(2);
-  expect(screen.getAllByRole('table')).toHaveLength(1);
+  const dialog=screen.getByRole('dialog');
+  const periods=await within(dialog).findByRole('group',{name:'今日时段'});
+  expect(within(periods).getAllByRole('button').map(b=>b.textContent)).toEqual(['重置前','重置后','总计']);
+  const pick=(name:string)=>fireEvent.click(within(dialog).getByRole('button',{name}));
+  const check=(name:string,count:number,quota:string)=>{
+    expect(within(dialog).getByRole('button',{name,pressed:true})).toBeVisible();
+    expect(within(dialog).getByRole('table')).toHaveTextContent(quota);
+    expect(within(dialog).getAllByRole('rowheader')).toHaveLength(1);
+    expect(dialog).toHaveTextContent(count+' 次请求');
+    expect(within(dialog).getByText('Token',{selector:'span[title]'})).toHaveAttribute('title',(count*100).toLocaleString('en-US'));
+    expect(dialog).toHaveTextContent('预估 '+count+'.00 USD');
+  };
+  check('总计',11,'19.00%');
+  const calls=vi.mocked(fetchJSON).mock.calls.length;
+  pick('重置前');
+  check('重置前',9,'19.00%');
+  expect(dialog).toHaveTextContent('00:00 至 08:11');
+  pick('展开 共享项目');
+  expect(within(dialog).getByText('前段明细')).toBeVisible();
+  pick('重置后');
+  check('重置后',2,'0.00%');
+  expect(dialog).toHaveTextContent('08:11 至 08:23');
+  expect(dialog).toHaveTextContent('本段耗用 0.00%');
+  pick('展开 共享项目');
+  expect(within(dialog).getByText('后段明细')).toBeVisible();
+  expect(within(dialog).queryByText('前段明细')).toBeNull();
+  expect(vi.mocked(fetchJSON).mock.calls).toHaveLength(calls);
+  pick('用户');
+  expect(await within(dialog).findByRole('rowheader',{name:'甲'})).toBeVisible();
+  check('重置后',2,'0.00%');
+  pick('总计');
+  check('总计',11,'19.00%');
+  pick('本轮');
+  expect(within(dialog).queryByRole('group',{name:'今日时段'})).toBeNull();
   vi.mocked(fetchJSON).mockReset();
 });
 

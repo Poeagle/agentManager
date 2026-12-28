@@ -389,19 +389,13 @@
 .ranking-account b, .ranking-summary b { font-weight: 600; }
 .ranking-toolbar { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .ranking-toolbar .ranking-period button { padding-inline: 8px; }
+.ranking-toolbar .ranking-reset { display: flex; flex-wrap: wrap; max-width: 100%; }
+.ranking-reset::before { display: none; }
+.ranking-reset button[aria-pressed=true] { background: var(--bg-primary); }
 .ranking-toolbar .ranking-summary { flex: 1 1 auto; }
 .ranking-toolbar .ranking-summary > div:not(.ranking-notes) { white-space: nowrap; }
 .account-ranking .ci-group-label { width: 100%; box-sizing: border-box; }
 .account-ranking .ci-group-title { white-space: normal; overflow-wrap: anywhere; }
-.account-ranking tr.ranking-segment {
-  background: color-mix(in srgb, var(--accent-ink) 10%, var(--bg-primary));
-  font-weight: 600;
-}
-.account-ranking .ranking-segment th span {
-  white-space: nowrap;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
 .account-ranking tr[data-depth="0"] { background: color-mix(in srgb, var(--accent-ink) 4%, transparent); }
 .account-ranking tr[data-depth="1"] th { font-weight: 500; }
 .account-ranking tr[data-depth="2"] th { font-weight: 400; color: var(--text-secondary); }
