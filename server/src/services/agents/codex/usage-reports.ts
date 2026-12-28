@@ -1,3 +1,4 @@
+import {engine} from '../usage-native.js';
 import {getDb} from '../../../db/index.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {rankingPage,type RankingIndex,type CycleQuery} from './account-cycle.js';
@@ -5,7 +6,7 @@ import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {mergeReferences,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
+import {mergeReferences,usageProjectName,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
 import type { Worker } from 'node:worker_threads';
@@ -414,22 +415,55 @@ function combineBuckets(buckets:RankBucket[],range:RankRange){
   return [...sums.values()];
 }
 
+function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour'){
+  // Keep display labels and calendar parsing in the platform. The engine
+  // reduces each model leaf once for both the chart and its rankings.
+  const days=new Map<string,unknown[][]>();
+  for(const row of rows){
+    const at=Date.parse(unit==='hour'?row.hour??'':row.date+'T00:00:00Z');
+    let input=days.get(row.date);
+    if(!input)days.set(row.date,input=[]);
+    input.push([row.date,row.hour,[usageProjectKey(row),usageProjectName(row),row.super_agent?null:row.cwd],
+      row.models?.length?row.models:[row],Number.isFinite(at)]);
+  }
+  const periods:Period[]=[],buckets:RankBucket[]=[],totals:RankBucket[]=[];
+  let count=0,available=true;
+  for(const [date,input] of days){
+    const result=JSON.parse(engine!.summarizePeriods(JSON.stringify(input),unit==='hour',usageResponseRowLimit)) as {
+      periods:Period[];buckets?:[string,UsageRank[]][];ranks?:UsageRank[];
+    };
+    for(const item of result.periods)periods.push(item);
+    if(!result.buckets)count=Infinity;
+    else for(const [key,items] of result.buckets){
+      count+=items.length;
+      if(count<=30000)buckets.push({date:key.slice(0,10),at:Date.parse(key),rows:items});
+    }
+    if(result.ranks)totals.push({date,at:0,rows:result.ranks});
+    else available=false;
+  }
+  const ranks=available?combineBuckets(totals,{}):undefined;
+  return {periods,ranks:ranks&&ranks.length<=usageResponseRowLimit?ranks:undefined,
+    buckets:count<=30000&&Buffer.byteLength(JSON.stringify(buckets))<=6*1024*1024?buckets:undefined};
+}
+
 export function packReport(report:Omit<ReportResult,'bytes'>){
   report.priceVersion=usageRateVersion();
   for(const dimension of ['day','hour'] as const){
     const usage=report[dimension];
-    (report.periods??={})[dimension]=calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
-    const buckets=rankBuckets(usage.rows as ProjectUsage[],dimension);
+    const native=engine?nativePeriods(usage.rows as ProjectUsage[],dimension):undefined;
+    (report.periods??={})[dimension]=native?.periods??calendarPeriods(usage.rows as ProjectUsage[],dimension==='hour');
+    const buckets=native?native.buckets:rankBuckets(usage.rows as ProjectUsage[],dimension);
     if(buckets)(report.rankBuckets??={})[dimension]=buckets;
     // Reuse the worker's expanded rows for the default chart. Leave unusual
     // high-cardinality snapshots on the same lazy path as filtered ranges.
     const groups=new Map<string,UsageRank>();
-    for(const row of usage.rows){
+    if(!native)for(const row of usage.rows){
       accumulateRanks(groups,row,dimension,{});
       if(groups.size>usageResponseRowLimit)break;
     }
-    if(groups.size<=usageResponseRowLimit){
-      const rows=rangeShares([...groups.values()],usage,dimension,{},usage.rows.length);
+    const ranked=native?native.ranks:groups.size<=usageResponseRowLimit?[...groups.values()]:undefined;
+    if(ranked){
+      const rows=rangeShares(ranked,usage,dimension,{},usage.rows.length);
       if(Buffer.byteLength(JSON.stringify(rows))<=256*1024)(report.rankings??={})[dimension]=rows;
     }
     if(usage.rows.length<=usageResponseRowLimit)continue;
@@ -446,7 +480,7 @@ export function packReport(report:Omit<ReportResult,'bytes'>){
       const size=Buffer.byteLength(body);
       rawBytes+=size;
       if(size>16*1024*1024)throw Error('Oversize usage page');
-      blocks.push(deflateRawSync(body,{level:1}).toString('base64'));
+      blocks.push(engine?.packBlock(body)??deflateRawSync(body,{level:1}).toString('base64'));
     }
     (report.packed??={})[dimension]={days:[...days],blocks,rawBytes};
     usage.rows=[];

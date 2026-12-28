@@ -1,3 +1,4 @@
+import {engine} from '../usage-native.js';
 import type {QuotaSegment} from '../../../shared/account-metrics.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
@@ -49,6 +50,12 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
     }
     if(!covered||!(Date.parse(covered)>=end))item.reason='pending';
     else if(!batch.length)item.reason='no_receipt';
+    if(engine&&!item.reason){
+      const prices=batch.map(e=>[e.hour,estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens))]);
+      const result=JSON.parse(engine.intervalWeights(JSON.stringify(prices),change)) as Pick<Interval,'hours'|'weight'>|null;
+      if(result){yield {...item,...result};continue;}
+      item.reason='unknown_weight';
+    }
     const weights=new Map<string,number>();
     let total=0;
     if(!item.reason)for(const e of batch){

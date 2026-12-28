@@ -1,4 +1,4 @@
-import { withMinuteProjection } from './usage-csv.js';
+import { usageCodec, withMinuteProjection } from './usage-csv.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
@@ -65,6 +65,7 @@ function build(targets:ReportTarget[]) {
       }
       const {body,bytes}=serializeReport(report);
       port.postMessage(reportTransfer({ ...report, bytes },prior?.generatedAt===target.previousGeneration?prior:undefined));
+      const transferred=performance.now();
       if(expanded && bytes+retainedBytes <= warmLimit){
         const size=bytes+Object.values(report.packed??{}).reduce((sum,part)=>sum+(part?.rawBytes??0),0);
         if(size+retainedBytes <= warmLimit){
@@ -73,11 +74,12 @@ function build(targets:ReportTarget[]) {
           retainedBytes+=size;
         }
       }
-      try { if(!target.group)cache?.write(report, body, Buffer.byteLength(body)); } catch { /* Keep serving the in-memory report. */ }
+      try { if(!target.group)cache?.write(report, body, Buffer.byteLength(body)); } catch { console.warn('Usage restart snapshot write failed'); }
       const finished=performance.now();
       if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
         restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
-        ranking:Math.round(ranked-packed),publish:Math.round(finished-ranked),total:Math.round(finished-started),
+        engine:usageCodec,ranking:Math.round(ranked-packed),publish:Math.round(transferred-ranked),
+        cache:Math.round(finished-transferred),total:Math.round(finished-started),
         days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,
       }));
     } catch(error) {

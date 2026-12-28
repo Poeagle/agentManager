@@ -1,3 +1,4 @@
+import {nativeScanner} from '../src/services/agents/codex/usage-scanner.js';
 import {execFile} from 'node:child_process';
 import {mkdir,writeFile,appendFile,utimes,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -15,7 +16,7 @@ const record=(at:string,total:number,last:number)=>JSON.stringify({type:'event_m
 async function file(name:string,body:string){const path=join(home,'sessions',name+'.jsonl');await writeFile(path,body);await utimes(path,new Date('2026-11-11T16:30:00Z'),new Date('2026-11-11T16:30:00Z'));return path;}
 beforeEach(async()=>{
  vi.stubEnv('TZ','UTC');vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-11T16:34:00Z'));fixture=createTestDatabase();home=join(fixture.dir,'codex');await mkdir(join(home,'sessions'),{recursive:true});vi.stubEnv('CODEX_HOME',home);initAccountUsage();
- vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
+ vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
  vi.spyOn(balance,'cachedEngineBalance').mockReturnValue({auth_mode:'api',status:'available',groupKey:'fixture',providerId:'fixture-provider'});
 });
 afterEach(async()=>{await stopUsageScans();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.unstubAllEnvs();vi.useRealTimers();});

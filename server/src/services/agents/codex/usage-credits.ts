@@ -72,6 +72,14 @@ export function usdReferenceRateDate(){
 }
 // Public USD estimates are per request. Never select a context band from
 // aggregated counters, or apply the credit multiplier to a Fast API tariff.
+// Pass each distinct tariff once, never select a context band from an aggregate.
+export function receiptPlan(model:string|null,tier:string|null,now:number){
+ if(!model)return null;
+ const api=(!tier||['default','standard','fast','priority'].includes(tier))&&apiTariffAt('openai',model,now,tier);
+ if(api)return {bands:api.bands};
+ const rate=creditRate(model),multiplier=speedMultiplier(model,tier,'credits');
+ return rate&&multiplier!==null?{bands:[{rates:rate.rates}],multiplier,divisor:CREDITS_PER_USD}:null;
+}
 export function receiptUsdEstimate(model:string|null,tier:string|null,tokens:Record<string,number|null>){
  const now=Date.now();
  if(model && (!tier || ['default','standard','fast','priority'].includes(tier)) &&

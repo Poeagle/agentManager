@@ -1,3 +1,4 @@
+import {engine as usageEngine} from '../usage-native.js';
 import {reopenDates,writableRecords} from './usage-partitions.js';
 import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
@@ -243,6 +244,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     native_id:options.nativeId,checkpoints,reconcile:!!options.preserveExisting,save_checkpoints:!options.nativeId};
    const commandOptions={resident:options.resident&&incremental&&mode==='daily'?id:undefined,timeoutMs:mode!=='daily'?300000:120000,maxOutputBytes:256*1024*1024,signal:controller.signal};
    const scanStartedAt=new Date().toISOString();
+   if(commandOptions.resident)console.info('Usage scan started',usageEngine?'rust':'python',scanStartedAt);
    const started=performance.now();let sent=0,received=0;
    const scan=async (parameters:Record<string,unknown>)=>{
     const body=JSON.stringify({...input,...parameters});
@@ -511,6 +513,19 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
 function applyReportQuota(report:{rows:(Metrics & {date:string;hour?:string|null;models:Metrics[]})[];
  quota_hours?:QuotaHour[];quota_range?:{identity_changes?:number;start:string|null}},hourly:boolean,truncated:boolean){
  const samples=truncated||report.quota_range?.identity_changes?[]:report.quota_hours??[];
+ if(usageEngine&&report.rows.every(r=>r.models.length)){
+  const data=usageEngine.allocatePeriod(JSON.stringify({
+   samples:samples.filter(s=>!s.legacy).map(s=>[hourly?s.hour:s.hour.slice(0,10),s.quota]),
+   rows:report.rows.map(r=>[hourly?r.hour??'':r.date,r.models.map(m=>m.estimated_usd)])
+  }));
+  const {rows,complete}=JSON.parse(data) as {rows:[number|null,number|null,(number|null)[]][];complete:boolean};
+  report.rows.forEach((r,i)=>{
+   const [rate,q,items]=rows[i];
+   r.actual_quota=q;r.usd_per_quota_point=rate??undefined;
+   r.models.forEach((m,j)=>{m.actual_quota=items[j];m.usd_per_quota_point=items[j]==null?undefined:rate??undefined;});
+  });
+  return complete;
+ }
  const observed=assignPeriodQuota(report.rows,samples,(date,hour)=>hourly?hour??'':date);
  for(const row of report.rows){
   for(const model of row.models){

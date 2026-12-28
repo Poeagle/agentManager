@@ -1,15 +1,10 @@
-import {createRequire} from 'node:module';
+import {engine as codec,csvCodec} from '../usage-native.js';
 import {tokenFields} from '../../conversation-usage.js';
 import {copyFileSync,constants,statSync,mkdirSync,readFileSync,writeFileSync,renameSync,openSync,fsyncSync,closeSync,existsSync,unlinkSync,readdirSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {config} from '../../../config.js';
 
-type Codec={encodeRows:(json:string)=>string;decodeRows:(csv:string)=>string};
-const codec=(()=>{
- try{return createRequire(import.meta.url)('../../../../node_modules/usage-native.node') as Codec;}
- catch{return undefined;}
-})();
 export const usageCodec=codec?'rust':'js';
 
 // Increment when persisted interpretation of native usage records changes.
@@ -18,14 +13,14 @@ export const USAGE_RULE_VERSION=8;
 /** All fields are JSON encoded before CSV quoting: embedded newlines remain
  * physical single lines, so incomplete writes can never become valid rows. */
 export function encodeCsv(columns:string[],rows:unknown[][]){
- if(codec&&rows.length>=32&&rows.every(row=>row.length))return columns.join(',')+'\n'+codec.encodeRows(JSON.stringify(rows));
+ if(csvCodec&&rows.length&&rows.every(row=>row.length))return columns.join(',')+'\n'+csvCodec.encodeRows(JSON.stringify(rows));
  const cell=(v:unknown)=>'"'+JSON.stringify(v??null).replaceAll('"','""')+'"';
  return columns.join(',')+'\n'+rows.map(row=>row.map(cell).join(',')+'\n').join('');
 }
 export function decodeCsv(text:string):unknown[][]{
- if(codec&&text.length>=4096){
+ if(csvCodec){
   if(!text.endsWith('\n'))throw Error('Incomplete CSV');
-  return JSON.parse(codec.decodeRows(text));
+  return JSON.parse(csvCodec.decodeRows(text));
  }
  const lines=text.split('\n');if(lines.pop()!=='')throw Error('Incomplete CSV');lines.shift();
  return lines.map(line=>{const fields:string[]=[];let value='',quoted=false;
@@ -33,7 +28,9 @@ export function decodeCsv(text:string):unknown[][]{
   if(quoted)throw Error('Invalid CSV');fields.push(value);return fields.map(v=>JSON.parse(v));});
 }
 export function writeUsageCacheFile(path:string,text:string){
- const temp=path+'.'+randomUUID()+'.tmp';let fd:number|undefined;
+ const temp=path+'.'+randomUUID()+'.tmp';
+ if(codec)return codec.writeAtomic(path,temp,text);
+ let fd:number|undefined;
  try{fd=openSync(temp,'wx',0o600);writeFileSync(fd,text);fsyncSync(fd);closeSync(fd);fd=undefined;renameSync(temp,path);const directory=openSync(dirname(path),'r');try{fsyncSync(directory);}finally{closeSync(directory);}}
  finally{if(fd!==undefined)closeSync(fd);if(existsSync(temp))unlinkSync(temp);}
 }
@@ -81,6 +78,7 @@ export function dailyManifest(account:string,previous=false):Manifest|null{
 export const statePattern=/^state-[a-f0-9]{64}\.csv$/;
 export function readPart(root:string,file:string){
  if(!partPattern.test(file)&&!statePattern.test(file))throw Error('Invalid daily partition');
+ if(codec)return JSON.parse(codec.readCsv(join(root,file))) as unknown[][];
  const text=readFileSync(join(root,file),'utf8');
  if(!file.endsWith(hash(text)+'.csv'))throw Error('Usage CSV checksum mismatch');
  return decodeCsv(text);
@@ -158,6 +156,7 @@ export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:It
 // Keep exact receipt timestamps for price thresholds and resets inside a minute.
 // Existing hourly consumers see a bounded projection, never both representations.
 function projectRows(rows:unknown[][],current:boolean){
+ if(codec)return JSON.parse(codec.projectRows(JSON.stringify(rows),current)) as unknown[][];
  const groups=new Map<string,unknown[]>();
  for(const row of rows){
   if(row.length<12)continue;
@@ -234,7 +233,14 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  const keys=new Set([...usage.keys(),...observed.keys(),...samples.keys(),day]);
  if(archive)for(const date of archive.dates)keys.add(date);
  if(compatible&&increment)for(const date of Object.keys(old!.dates))keys.add(date);
+ const staged:string[]=[];
+ function stage(prefix:string,text:string,base:string|null=null){
+  const file=codec!.stageCsv(root,randomUUID()+'.tmp',prefix,base,text);
+  staged.push(file);
+  return file;
+ }
  function save(kind:'usage'|'quota',date:string,text:string){
+  if(codec)return stage(kind+'-'+date+'-',text);
   const name=kind+'-'+date+'-'+hash(text)+'.csv',path=join(root,name);
   if(!existsSync(path)||readFileSync(path,'utf8')!==text)writeUsageCacheFile(path,text);
   return name;
@@ -250,7 +256,9 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
   const unchanged=prior?.detailed&&detail.length===0&&increment?.from&&archive?.tracked&&!archive.dirty.has(date);
   const delta=prior?.detailed&&date===day&&old?.day===day&&increment?.from===day&&!detail.length
    ?archive?.appended?.(date,prior.usage):undefined;
-  const file=keep||unchanged?prior.usage:delta?appendReceipts(root,date,prior!.usage,delta):save('usage',date,archive?
+  const file=keep||unchanged?prior.usage:delta?
+    codec?stage('usage-'+date+'-',codec.encodeRows(JSON.stringify(delta)),prior!.usage)
+     :appendReceipts(root,date,prior!.usage,delta):save('usage',date,archive?
     encodeCsv(receiptColumns,[...archive.receipts(date),...detail.map(row=>['summary',row,...Array(receiptColumns.length-2).fill(null)])]):
     encodeCsv(columns,detail));
   const detailed=keep?prior.detailed:archive?detail.length===0:detail.every(row=>row.length===columns.length);
@@ -269,7 +277,8 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
   dates[date]={detailed,usage:file,quota,usageStamp:stamp(join(root,file)),quotaStamp:stamp(join(root,quota)),observed:hours};
  }
  let state:string|undefined;
- if(archive){
+ if(archive&&codec)state=stage('state-',archive.state);
+ else if(archive){
   state='state-'+hash(archive.state)+'.csv';
   const path=join(root,state);
   if(!existsSync(path)||readFileSync(path,'utf8')!==archive.state)writeUsageCacheFile(path,archive.state);
@@ -279,9 +288,12 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot,project
  if(old?.digest===digest)return;
  // Only the manifest commits the generation. Never rewrite an active partition
  // in place. Keep one previous generation for interrupted scans and recovery.
- if(old)writeUsageCacheFile(metadata(root,true),JSON.stringify(old));
- else if(existsSync(metadata(root,false)))writeUsageCacheFile(metadata(root,true),readFileSync(metadata(root,false),'utf8'));
- writeUsageCacheFile(metadata(root,false),JSON.stringify({...body,digest}));
+ if(codec)codec.commitCsv(root,staged,randomUUID()+'.tmp',JSON.stringify({...body,digest}));
+ else{
+  if(old)writeUsageCacheFile(metadata(root,true),JSON.stringify(old));
+  else if(existsSync(metadata(root,false)))writeUsageCacheFile(metadata(root,true),readFileSync(metadata(root,false),'utf8'));
+  writeUsageCacheFile(metadata(root,false),JSON.stringify({...body,digest}));
+ }
  const retained=new Set([...Object.values(dates),...Object.values(old?.dates??{})].flatMap(p=>[p.usage,p.quota]));
  for(const name of readdirSync(root))if((partPattern.test(name)&&!retained.has(name))||(statePattern.test(name)&&name!==state&&name!==old?.state)){
   try{unlinkSync(join(root,name));}catch{/* Retry after the next successful publication. */}
@@ -332,11 +344,7 @@ export function readUsageCsv(account:string,previous=false,days?:ReadonlySet<str
  function selected(text:string){
   if(!days)return decodeCsv(text);
   if(!days.size)return [];
-  if(codec&&text.length>=4096){
-  if(!text.endsWith('\n'))throw Error('Incomplete CSV');
-  return JSON.parse(codec.decodeRows(text));
- }
- const lines=text.split('\n');
+  const lines=text.split('\n');
   return decodeCsv(lines.filter((line,i)=>!i||!line||days.has(line.slice(3,13))).join('\n'));
  }
  return {day:manifest.day,timezone:manifest.timezone,checkpoint:manifest.checkpoint??null,source:manifest.source??null,current:selected(contents.current),history:selected(contents.history),quota:decodeCsv(contents.quota),observed:decodeCsv(contents.observed)};

@@ -1,3 +1,4 @@
+import {nativeScanner,USAGE_SCAN} from './usage-scanner.js';
 import {residentScan,scannerScript} from './usage-scan-process.js';
 export {stopResidentScans} from './usage-scan-process.js';
 import {spawn,execFile,type ChildProcess} from 'child_process';
@@ -88,11 +89,18 @@ async function commandInput(command:string,args:string[],env:NodeJS.ProcessEnv,i
  });
 }
 export async function accountCommandInput(connection:AccountConnection,script:string,input:string,options?:InputOptions):Promise<string> {
+ if(script===USAGE_SCAN&&nativeScanner){
+  const args=[...sshArguments(connection),connection.username+'@127.0.0.1','exec '+shellSingleQuote(nativeScanner)+(options?.resident?' --resident':'')];
+  const env=await sshEnvironment(connection);
+  return options?.resident?residentScan(options.resident,'ssh',args,env,input,options):commandInput('ssh',args,env,input,options);
+ }
  if(options?.resident)return residentScan(options.resident,'ssh',[...sshArguments(connection),`${connection.username}@127.0.0.1`,`python3 -u -c ${shellSingleQuote(scannerScript(script))}`],await sshEnvironment(connection),input,options);
  return commandInput('ssh',[...sshArguments(connection),`${connection.username}@127.0.0.1`,`python3 -c ${shellSingleQuote(script)}`],await sshEnvironment(connection),input,options);
 }
 export async function localCommandInput(script:string,input:string,options?:InputOptions):Promise<string> {
  const env:NodeJS.ProcessEnv={PATH:process.env.PATH,HOME:process.env.HOME,CODEX_HOME:process.env.CODEX_HOME,LANG:process.env.LANG};
+ if(script===USAGE_SCAN&&nativeScanner)
+  return options?.resident?residentScan(options.resident,nativeScanner,['--resident'],env,input,options):commandInput(nativeScanner,[],env,input,options);
  if(options?.resident)return residentScan(options.resident,'python3',['-u','-c',scannerScript(script)],env,input,options);
  return commandInput('python3',['-c',script],env,input,options);
 }

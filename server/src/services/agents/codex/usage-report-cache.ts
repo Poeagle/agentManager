@@ -1,5 +1,6 @@
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
-import { createHash } from 'node:crypto';
+import {engine} from '../usage-native.js';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { USAGE_RULE_VERSION, writeUsageCacheFile, dailyManifest } from './usage-csv.js';
@@ -27,7 +28,7 @@ export function serializeReport(report:Report){
     let cached=encoded.get(item.orders);
     if(!cached){
       const raw=JSON.stringify(item.orders);
-      const block=deflateRawSync(raw,{level:1}).toString('base64');
+      const block=engine?.packBlock(raw)??deflateRawSync(raw,{level:1}).toString('base64');
       cached={block,extra:Buffer.byteLength(raw)-block.length-2};
       encoded.set(item.orders,cached);
     }
@@ -79,7 +80,7 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
       const size = sizes.get(file);
       if (!size || size > usageReportCacheLimit) return;
       try {
-        const text = readFileSync(join(root, file), 'utf8');
+        const text = engine?.readSnapshot(join(root,file))??readFileSync(join(root, file), 'utf8');
         const legacy=text.startsWith(legacyFormat);
         if (!legacy&&!text.startsWith(format)) return;
         const separator = format.length + 64;
@@ -110,7 +111,14 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
       const size = format.length + 65 + bytes;
       const nextTotal = total - (sizes.get(file) ?? 0) + size;
       if (nextTotal > usageReportCacheLimit) return;
-      writeUsageCacheFile(join(root, file), format + digest(body) + '\n' + body);
+      const text=format + digest(body) + '\n' + body;
+      if(engine){
+        const actual=engine.writeSnapshot(join(root,file),join(root,file+'.'+randomUUID()+'.tmp'),text,usageReportCacheLimit-total+(sizes.get(file)??0));
+        total+=actual-(sizes.get(file)??0);
+        sizes.set(file,actual);
+        return;
+      }
+      writeUsageCacheFile(join(root,file),text);
       sizes.set(file, size);
       total = nextTotal;
     },

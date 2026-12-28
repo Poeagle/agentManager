@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+export {nativeScanner} from '../usage-native.js';
 
 type Cursor={length:number;modified:string;ctime?:string;eof:boolean;child_checked?:boolean;errors:number;issues?:Record<string,number>};
 

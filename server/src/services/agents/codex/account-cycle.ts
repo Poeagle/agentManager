@@ -9,7 +9,8 @@ import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/
 import {cachedAccountStatus} from './account-status.js';
 import {addBreakdown,usageDirectoryPresenter,usageIdentity} from './account-usage.js';
 import {getCodexEnvironment} from './environments.js';
-import {receiptUsdEstimate,usageRateVersion} from './usage-credits.js';
+import {engine} from '../usage-native.js';
+import {receiptPlan,receiptUsdEstimate,usageRateVersion} from './usage-credits.js';
 import {dailyManifest,readMinuteRows} from './usage-csv.js';
 import {usageReportPageSize} from './usage-blocks.js';
 
@@ -88,6 +89,28 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
 }
 
 function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>){
+  if(engine){
+    const ids=new Map<string,number>(),prices=new Map<string,number>();
+    const projects:Label[]=[],plans:ReturnType<typeof receiptPlan>[]=[],rows=[];
+    const now=Date.now();
+    for(const receipt of receipts){
+      const {cwd,model,tier}=receipt;
+      let id=ids.get(cwd);
+      if(id===undefined){
+        const label=directory(cwd);
+        id=projects.push({...label,key:usageProjectKey(label),user:label.super_agent?null:directoryUser(cwd)})-1;
+        ids.set(cwd,id);
+      }
+      const key=JSON.stringify([model,tier]);
+      let rate=prices.get(key);
+      if(rate===undefined){
+        rate=plans.push(receiptPlan(model,tier,now))-1;
+        prices.set(key,rate);
+      }
+      rows.push({...receipt,_project:id,_rate:rate});
+    }
+    return JSON.parse(engine.summarizeReceipts(JSON.stringify({projects,plans,rows}))) as Fact[];
+  }
   const facts=new Map<string,Fact>();
   const paths=new Map<string,Label>();
   for(const {sender,allow_directory,cwd,model,tier,...tokens} of receipts){
@@ -196,6 +219,7 @@ type DateIndex={day:RankingDay;signature:string;orders:Orders;cycleStart?:string
 export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
 
 function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,facts:Fact[]){
+  if(engine)return JSON.parse(engine.rankingOrders(JSON.stringify({account,day,weekly,facts}))) as Orders;
   const orders:Orders={};
   const query={account,day,limit:20000};
   if(!day)orders.flat=rank(query,weekly,facts);

@@ -5,13 +5,14 @@ import {join} from 'node:path';
 import {expect, it, vi} from 'vitest';
 import {closeDb, getDb} from '../src/db/index.js';
 import {startUsageArchive, flushUsageArchive} from '../src/services/agents/codex/usage-archive.js';
-import {dailyManifest, usageCsvDirectory} from '../src/services/agents/codex/usage-csv.js';
+import {usageCsvDirectory} from '../src/services/agents/codex/usage-csv.js';
 import {createTestTempDirectory} from '../../scripts/test-temp-directory.mjs';
 import {createTestDatabase} from './helpers/database.js';
 
-// A FIFO holds one real partition open until we finish testing the HTTP server.
+// Hold the manifest read open. Native CSV readers reject non-regular files,
+// so the partition itself must remain a real, checksummed file.
 // This does not depend on machine speed, fixture size or an artificial production delay.
-it.skipIf(process.platform==='win32')('allows login and authorized reads while a CSV partition is stalled, then publishes the report',async()=>{
+it.skipIf(process.platform==='win32')('allows login and authorized reads while CSV restore is stalled, then publishes the report',async()=>{
   const fixture=createTestDatabase();
   const scratch=createTestTempDirectory('octoally-startup-');
   let writer:number|undefined;
@@ -19,11 +20,11 @@ it.skipIf(process.platform==='win32')('allows login and authorized reads while a
   try {
     startUsageArchive();
     const day='2026-12-03';
-    // Hold a write transaction on the index before blocking on the day file.
+    // The registered account starts reading its manifest inside the restore transaction.
     getDb().prepare("INSERT INTO codex_usage_file_checkpoints VALUES('native','file','{}')").run();
     getDb().prepare("INSERT INTO codex_usage_event_ids VALUES('native',zeroblob(32),?,'UTC')").run(day);
     flushUsageArchive('native');
-    const file=join(usageCsvDirectory('native'),dailyManifest('native')!.dates[day].usage);
+    const file=join(usageCsvDirectory('native'),'manifest.json');
     closeDb();
     const partition=readFileSync(file);
     unlinkSync(file);

@@ -1,3 +1,4 @@
+import {engine} from '../usage-native.js';
 import {accountIndex} from '../../../db/account-index.js';
 import type Database from 'better-sqlite3';
 import { tokenFields } from '../../conversation-usage.js';
@@ -57,6 +58,18 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
   const added = new Map<string,Tokens>();
   const conflicts:Array<{key:string;tokens:Tokens}>=[];
   const retained=db.prepare('SELECT '+tokenFields.join(',')+' FROM '+(active?'codex_usage_live':'codex_usage_records')+' WHERE account=? AND event_id=unhex(?) AND day IS NOT NULL');
+  if(engine){
+    if(!replay)for(const event of candidates){
+      const key=event.request_key;
+      if(!key||!known.has(key)||prior.has(key))continue;
+      const row=retained.get(account,key) as Tokens|undefined;
+      if(row)prior.set(key,row);
+    }
+    const data=engine.resolveCandidates(JSON.stringify({candidates,known:[...known],prior:Object.fromEntries(prior)}),replay);
+    return data===null?null:JSON.parse(data) as {
+      events:Omit<Candidate,'alias_key'>[];conflicts?:{key:string;tokens:Tokens}[];rows:UsageRow[];event_keys:Record<string,string>
+    };
+  }
   const groups = new Map<string, UsageRow>();
   const dayKeys = new Map<string, Buffer[]>();
   const events = [];

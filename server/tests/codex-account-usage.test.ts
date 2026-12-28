@@ -33,7 +33,7 @@ import {initModelPricing,pricingSources,refreshModelPricing} from '../src/servic
 import {exportUsageCsv,usageCsvPending} from '../src/services/agents/codex/usage-csv-export.js';
 import {readUsageCsv,usageCsvDirectory} from '../src/services/agents/codex/usage-csv.js';
 import {resolveTargetUsage} from '../src/services/agents/codex/usage-target.js';
-import {USAGE_SCAN} from '../src/services/agents/codex/usage-scanner.js';
+import {nativeScanner,USAGE_SCAN} from '../src/services/agents/codex/usage-scanner.js';
 let fixture:ReturnType<typeof createTestDatabase>;
 const tokens={total_tokens:10,input_tokens:10,cached_input_tokens:null,output_tokens:0,reasoning_output_tokens:null};
 const row={day:'2026-01-01',cwd:'/project',model:null,tier:null,requests:1,tokens};
@@ -43,7 +43,7 @@ it('recovers recorded hours from real history while retaining unknown deleted hi
  const turn=(id:string,time:string,total:number,last:number)=>JSON.stringify({type:'turn_context',payload:{turn_id:id,model:'gpt-6.1-sol'}})+'\n'+JSON.stringify({type:'event_msg',timestamp:time,payload:{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{...tokens,input_tokens:last,total_tokens:last}}}})+'\n';
  try{
   await mkdir(join(home,'sessions'));const path=join(home,'sessions','sample.jsonl');await writeFile(path,header+turn('a','2026-01-01T01:12:00Z',10,10)+turn('b','2026-01-01T02:03:00Z',30,20));
-  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
+  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
   await collectAccountUsage('native');const original=cachedAccountUsage('native').rows[0].tokens.total_tokens;expect(original).toBe(30);
   const stale = 'f'.repeat(64);
   getDb().prepare("INSERT INTO codex_usage_file_checkpoints VALUES('native',?,'{}')").run(stale);
@@ -83,7 +83,7 @@ afterEach(async()=>{await stopAccountUsage();await stopUsageScans();fixture.clea
 
 function runUsageScanner(script: string, input: string): Promise<string> {
  return new Promise((resolve, reject) => {
-  const child = execFile('python3', ['-c', script], { maxBuffer: 1024 * 1024 }, (error, output) => error ? reject(error) : resolve(output));
+  const child = execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script], { maxBuffer: 1024 * 1024 }, (error, output) => error ? reject(error) : resolve(output));
   child.stdin!.end(input);
  });
 }
@@ -180,7 +180,7 @@ it('captures the final Codex request before platform history deletion and retain
    usage:{input_tokens:input,cached_input_tokens:0,output_tokens:5,reasoning_output_tokens:0,total_tokens:input+5}});
  await writeFile(path,line('session_meta',{id:native,cwd:fixture.dir})+line('event_msg',{type:'task_started',turn_id:'turn'})+usage('first',1024));
  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{
-   const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));
+   const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));
    child.stdin!.end(input);
  }));
  await collectAccountUsage('native');
@@ -248,7 +248,7 @@ it('reprocesses old Fast metadata on a rule upgrade and preserves data if histor
  const path=join(home,'sessions','rollout-fixture.jsonl');
  try{
   await mkdir(join(home,'sessions'));const body=entry('session_meta',{cwd:'/project'})+entry('turn_context',{model:'gpt-6.1-sol'})+entry('event_msg',{type:'thread_settings_applied',thread_settings:{service_tier:'priority'}})+entry('event_msg',{type:'token_count',info:{total_token_usage:tokens,last_token_usage:tokens}},'2026-01-02T11:59:00Z');await writeFile(path,body);
-  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
+  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
   await collectAccountUsage('native');const db=getDb();db.prepare('UPDATE codex_usage_events SET tier=NULL').run();db.prepare('UPDATE codex_usage_dedup_events SET tier=NULL').run();db.prepare('DELETE FROM codex_usage_rule_versions').run();
   const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');exportUsageCsv('native',{rebuild:true});
   const before=cachedAccountUsage('native');expect(before.partial).toBe(true);const old=before.rows[0].estimated_credits!;
@@ -328,7 +328,7 @@ it('retains actual JSONL requests after deletion, archive/copy, compaction and N
  const today=new Date('2026-01-02T15:00:00Z');
  try{
   await mkdir(join(home,'sessions'));await mkdir(join(home,'archived_sessions'));await writeFile(a,header('a','turn-a')+record('2026-01-02T12:00:00Z',100,100));await writeFile(b,header('b','turn-b')+record('2026-01-02T12:00:00Z',200,200));
-  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(JSON.stringify({...JSON.parse(input),home}));}));
+  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(JSON.stringify({...JSON.parse(input),home}));}));
   await collectAccountUsage('native');expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(300);
   await rm(a);await appendFile(b,record('2026-01-02T13:00:00Z',250,50));await utimes(b,today,today);await collectAccountUsage('native');expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(350);
   await copyFile(b,join(home,'archived_sessions','copy.jsonl'));await utimes(join(home,'archived_sessions','copy.jsonl'),today,today);

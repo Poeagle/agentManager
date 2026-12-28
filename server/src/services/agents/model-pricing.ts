@@ -1,3 +1,4 @@
+import {engine as usageEngine} from './usage-native.js';
 import {getDb} from '../../db/index.js';
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
@@ -183,6 +184,12 @@ export function estimatePublicApiCost(catalog:TokenCatalog,model:string|null,at:
 
 export function tokenPriceBreakdown(tokens:Record<string,number|null>,rates:TokenRates){
  const {input_tokens:input,cached_input_tokens:cached,output_tokens:output}=tokens;
+ if(usageEngine){
+  if(typeof input!=='number'||typeof cached!=='number'||typeof output!=='number')return null;
+  const reason=tokens.reasoning_output_tokens;
+  const parts=usageEngine.tokenCost(input,cached,output,typeof reason==='number'?reason:-1,rates.input,rates.cached??-1,rates.output);
+  return parts?{input:parts[0],cache:parts[1],output:parts[2],reasoning:parts[3]<0?null:parts[3]}:null;
+ }
  if(input==null||cached==null||output==null||![input,cached,output].every(value=>Number.isSafeInteger(value)&&value>=0)||cached>input||cached>0&&rates.cached===null)return null;
  const reasoning=tokens.reasoning_output_tokens;
  return {input:(input-cached)*rates.input/1e6,cache:cached*(rates.cached??0)/1e6,output:output*rates.output/1e6,

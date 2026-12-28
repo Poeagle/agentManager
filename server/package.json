@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "db:maintenance": "tsx src/db/maintenance-cli.ts",
+    "test:usage-native": "npm run build:usage-native && vitest run codex-usage codex-account codex-environment user-daily-usage model-pricing codex-quota codex-engine-balance",
     "build:usage-native": "node scripts/build-usage-native.mjs",
     "bench:history": "npm run build && node scripts/benchmark-history.mjs && node scripts/benchmark-history.mjs --dense",
     "build": "tsc && mkdir -p dist/data dist/services/agents && cp src/data/statusline.sh dist/data/ && rm -rf dist/data/agent-skills && cp -R src/data/agent-skills dist/data/ && cp src/services/agents/static-model-catalog.json dist/services/agents/",

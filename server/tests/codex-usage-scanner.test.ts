@@ -3,9 +3,9 @@ import {mkdtemp,mkdir,writeFile,appendFile,rm,symlink,utimes} from 'node:fs/prom
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {afterEach,beforeEach,describe,expect,it} from 'vitest';
-import {USAGE_SCAN} from '../src/services/agents/codex/usage-scanner.js';
+import {nativeScanner,USAGE_SCAN} from '../src/services/agents/codex/usage-scanner.js';
 let home:string,file:string;
-function scan(mode='full',day='2026-01-02',options:Record<string,unknown>={}){return new Promise<any>((resolve,reject)=>{const child=execFile('python3',['-c',USAGE_SCAN],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(JSON.parse(out)));child.stdin!.end(JSON.stringify({home,mode,day,...options}));});}
+function scan(mode='full',day='2026-01-02',options:Record<string,unknown>={}){return new Promise<any>((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',USAGE_SCAN],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(JSON.parse(out)));child.stdin!.end(JSON.stringify({home,mode,day,...options}));});}
 const meta=JSON.stringify({type:'session_meta',payload:{cwd:'/project'}})+'\n';
 const context=JSON.stringify({type:'turn_context',payload:{model:'gpt-6.1-sol'}})+'\n';
 const record=(stamp:string,total:number,last:number)=>JSON.stringify({type:'event_msg',timestamp:stamp,payload:{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{total_tokens:last,input_tokens:last,output_tokens:0}}}})+'\n';

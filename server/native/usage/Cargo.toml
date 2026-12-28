@@ -10,3 +10,17 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = {version = "2.16", default-features = false, features = ["napi6"]}
 napi-derive = "2.16"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+chrono = "0.4"
+chrono-tz = "0.10"
+flate2 = "1"
+regex = "1"
+anyhow = "1"
+indexmap = "2"
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+inotify = { version = "0.11", default-features = false }
