@@ -355,7 +355,7 @@ const answer=(...items:object[])=>({role:'assistant' as const,content:JSON.strin
 it('synthesizes complementary rules after checking coverage, preserves retrieval and supports undo',async()=>{
   await complementary();
   const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(plan))
-    .mockResolvedValueOnce(answer({ids:plan.ids,verdict:'complete',reason:'发布准备和失败处理均已覆盖。'}));
+    .mockResolvedValueOnce(answer({ids:plan.ids,samePurpose:true,verdict:'complete',reason:'发布准备和失败处理均已覆盖。'}));
   const r=await run();
   expect(r.proposals).toMatchObject([{action:'merge',status:'applied',after:[{title:plan.title,content:plan.content}]}]);
   expect(call).toHaveBeenCalledTimes(2);
@@ -385,7 +385,7 @@ it('falls back only when unconfigured, reports the account model and respects pr
   vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:false,model:'',api_key:'',endpoint:'',timeout_ms:1000});
   const client=vi.fn()
     .mockResolvedValueOnce({...answer(plan),model:'account-default'})
-    .mockResolvedValueOnce({...answer({ids:plan.ids,verdict:'complete',reason:'内容完整'}),model:'account-default'});
+    .mockResolvedValueOnce({...answer({ids:plan.ids,samePurpose:true,verdict:'complete',reason:'内容完整'}),model:'account-default'});
   vi.spyOn(registry,'agentDescriptors').mockReturnValue([{id:'test'} as never]);
   vi.spyOn(registry,'getAgent').mockReturnValue({backgroundModel:client} as never);
   const platform=vi.spyOn(model,'callModel').mockRejectedValue(Error('unexpected'));
@@ -584,4 +584,20 @@ it('budgets client requests separately from the context limit, preserves topics 
   expect(pending.size).toBeGreaterThan(0);
   expect(seen.size+pending.size).toBe(74);
   expect(seen.has('m0') && seen.has('m73')).toBe(true);
+});
+
+it('keeps report interactions separate from quota accounting without an explicit same-purpose review',async()=>{
+  await save('graph','用量图表拖动选择日期，点击空白恢复。');
+  await save('balance','用量额度缺测时保留未知。');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  const proposed={...plan,ids:['graph','balance'],title:'用量',description:'用量报表',
+    content:'拖选日期，点空白恢复。额度缺测保持未知。',reason:'同属用量。'};
+  const review={ids:proposed.ids,verdict:'complete',reason:'保留了原文的规则。'};
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(proposed)).mockResolvedValueOnce(answer(review))
+    .mockResolvedValueOnce(answer(proposed)).mockResolvedValueOnce(answer({...review,samePurpose:false}));
+  for(let i=0;i<2;i++) {
+    expect((await run()).proposals).toMatchObject([{action:'review',status:'retained'}]);
+    expect((await get('balance'))?.item.revision).toBe(1);
+    expect((await get('graph'))?.item.revision).toBe(1);
+  }
 });

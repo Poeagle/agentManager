@@ -189,7 +189,7 @@ function batches<T>(groups:T[][], limit=64000) {
 }
 
 const editInstructions = [
-  '逐条读正文，判断下次遇到什么情况要做什么。主题相同、用途互补的内容合并，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。',
+  '逐条读正文，判断下次遇到什么情况要做什么。仅合并服务于同一具体用途的互补内容。若只共享主题词，或回答不同问题，分开保留，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。',
   'simplify 精简一条，consolidate 合并 2 至 8 条并保留首个 ID。标题点明规则，description 说明何时查，正文首句直接写结论或动作。删掉过程、重复、套话和一次性结果。保留改变判断的条件、权限、例外、数值、必要命令与依据。不能补写来源没有的事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
   'archive 仅归档一条有依据确认过时的记忆。conflict 指出 2 至 8 条间无法消解的分歧。split 按独立原文章节拆分一条。',
   '每项只含 action、ids（原 ID 数组，不能重复使用）、reason（依据，最多 300 字）。仅 simplify 和 consolidate 加 title（120 字内）、description（300 字内）、content（2400 字内）。无改动返回 []。',
@@ -198,7 +198,7 @@ const focusInstructions = [
   '逐条编辑长记忆。读者只需要知道下一次该如何判断、操作。先提炼决定，再按用途分点。删除任务回放、重复解释和不影响执行的例子。保留独有规则、例外、具体数值、必要命令和可追溯入口。不可编造。',
   '每条返回一个对象，按输入顺序组成 JSON 数组。可以精简时返回 {"action":"simplify","ids":["原ID"],"reason":"删去了什么","title":"直接点题","description":"何时查阅","content":"精简后的完整正文"}。无法无损精简才返回 {"action":"keep","ids":["原ID"],"reason":"需保留的具体依据"}。reason 最多 300 字。',
 ].join('\n');
-const reviewInstructions = '独立核对每组原文和结果。首句能指导下次行动，条件、权限、例外、关键数值和必要命令完整，无臆测和冗余，或有充分依据归档时，才通过。逐组返回 {"ids":["原顺序的全部ID"],"verdict":"complete","reason":"复核依据，300 字内"}。有冲突用 conflict，遗漏、失真、空泛或依据不足用 incomplete。';
+const reviewInstructions = '逐条对照每个来源和结果，核实默认行为、触发条件、权限、例外、关键数值和必要命令均完整。首句能指导下次行动，无臆测和冗余，或有充分依据归档时，才通过。另行判断合并来源是否回答同一个具体问题。仅共享主题或对象不算同一用途，例如报表交互与计费口径要分开。逐组返回 {"ids":["原顺序的全部ID"],"verdict":"complete","samePurpose":true,"reason":"复核依据，300 字内"}。不同用途填 samePurpose=false，单条填 true。有冲突用 conflict，遗漏、失真、空泛或依据不足用 incomplete。';
 
 // The model sees only eligible memories. The platform resolves identities, verifies revisions and owns every write.
 export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void) {
@@ -224,7 +224,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     z.strictObject({action:z.literal('consolidate'),ids,...rewrite}),
   ]);
   const list = z.array(z.unknown()).max(24);
-  const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,verdict:z.enum(['complete','conflict','incomplete'])});
+  const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,samePurpose:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
   const sourceDoc = ({id,title,description,content}:Doc)=>({id,title,description,content});
   const input = candidates.map(d=>({...sourceDoc(d),...(changed?.has(d.id) && {changed:true})}));
   let stage='准备';
@@ -362,6 +362,10 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
         if (action==='simplify' || action==='consolidate' || action==='archive') {
           const matches=reviews.filter(r=>JSON.stringify(r.ids)===JSON.stringify(ids));
           const review=matches.length===1 ? matches[0] : undefined;
+          if (action==='consolidate' && review?.verdict==='complete' && review.samePurpose!==true) {
+            if (!add(run,'review','复核未确认所有来源服务于同一用途，保留各条原文。',before,[])) return pending;
+            continue;
+          }
           if (review?.verdict!=='complete') {
             if (!review) {
               invalid=true;
