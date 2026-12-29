@@ -1,3 +1,4 @@
+import {walletDetails,type WalletDetails} from './balance-protocol.js';
 import {library,libraryKeys} from './api-keys.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from './management-store.js';
 import {saveProviderBillingSnapshot,type ProviderBillingSnapshot} from './provider-pricing.js';
@@ -6,7 +7,7 @@ const supportedOrigins=new Set(['https://sub.wanzhao.top','https://xindu.xyz']);
 const MAX_RESPONSE_BYTES=32768;
 
 export type ProviderBillingFailure='unsupported'|'missing_key'|'unauthorized'|'invalid_response'|'timeout'|'network'|'too_large';
-export type ProviderBillingResult={status:'available';snapshot:ProviderBillingSnapshot}|{status:'unavailable';error:ProviderBillingFailure};
+export type ProviderBillingResult={status:'available';snapshot:ProviderBillingSnapshot;details?:WalletDetails}|{status:'unavailable';error:ProviderBillingFailure};
 
 function object(value:unknown):Record<string,unknown>{return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};}
 function positive(value:unknown):number|null{return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;}
@@ -44,7 +45,10 @@ export async function readProviderBilling(baseUrl:string,key:string,options:{fet
   const chunks:Uint8Array[]=[];let size=0;
   try{while(true){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>(options.maxBytes??MAX_RESPONSE_BYTES)){await reader.cancel();return {status:'unavailable',error:'too_large'};}chunks.push(item.value);}}finally{reader.releaseLock();}
   let data:unknown;try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return {status:'unavailable',error:'invalid_response'};}
-  const snapshot=parseProviderBilling(data,options.now);return snapshot?{status:'available',snapshot}:{status:'unavailable',error:'invalid_response'};
+  const snapshot=parseProviderBilling(data,options.now);
+  const details=walletDetails(data);
+  if(Object.values(details).some(v=>typeof v==='string'&&v.includes(key)))return {status:'unavailable',error:'invalid_response'};
+  return snapshot?{status:'available',snapshot,...(Object.keys(details).length?{details}:{})}:{status:'unavailable',error:'invalid_response'};
  }catch{return {status:'unavailable',error:controller.signal.aborted?'timeout':'network'};}finally{clearTimeout(timer);}
 }
 

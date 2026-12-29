@@ -28,3 +28,18 @@ describe('wallet provider protocols',()=>{
   expect(await readWallet('https://xindu.xyz','key',{timeoutMs:1,fetch:((_url:unknown,init:RequestInit)=>new Promise((_resolve,reject)=>init.signal?.addEventListener('abort',()=>reject(Error('aborted'))))) as typeof fetch})).toMatchObject({error:'timeout'});
  });
 });
+
+it('keeps only public Sub2API key and usage fields, including zero values',async()=>{
+ const payload={balance:10,group:{name:'Team'},key_name:'dev',expires_at:'2030-01-01T00:00:00Z',isValid:true,
+  usage:{today:{requests:0,tokens:0,actual_cost:0},total:{requests:50,tokens:700,actual_cost:2.3}},api_key:'private-data'};
+ const result=await readWallet('https://xindu.xyz/v1','private-data',{fetch:async()=>Response.json(payload)});
+ expect(result).toMatchObject({keyName:'dev',groupName:'Team',expiresAt:new Date(payload.expires_at).toISOString(),valid:true,todayTokens:0,totalTokens:700,totalRequests:50});
+ expect(JSON.stringify(result)).not.toContain('private-data');
+});
+
+it('reports a rate-limited key with no wallet amount and honors an exhausted status',()=>{
+ const result=parseWallet('sub2api',{mode:'quota_limited',isValid:true,status:'quota_exhausted',
+  usage:{rpm:0,tpm:20,today:{cache_read_tokens:42},total:{input_tokens:177,output_tokens:100}}});
+ expect(result).toMatchObject({status:'available',upstreamStatus:'quota_exhausted',todayCacheReadTokens:42,totalInputTokens:177,totalOutputTokens:100,rpm:0,tpm:20});
+ expect(result).not.toHaveProperty('amount');
+});

@@ -2,7 +2,8 @@
  * explicitly registered; Responses API compatibility says nothing about billing. */
 export type BalanceProtocol = 'sub2api' | 'deepseek';
 export type BalanceFailure = 'missing_key' | 'unauthorized' | 'unsupported' | 'invalid_response' | 'timeout' | 'network' | 'too_large';
-export type WalletResult = {status:'available';amount:number;currency:string;mode:string|null;todayActualCost:number|null;todayRequests:number|null;totalActualCost:number|null} | {status:'unavailable'|'unsupported';error:BalanceFailure};
+export interface WalletDetails {keyName?:string;groupName?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;}
+export type WalletResult = WalletDetails & {status:'available';amount?:number;currency:string;mode:string|null;todayActualCost:number|null;todayRequests:number|null;totalActualCost:number|null} | {status:'unavailable'|'unsupported';error:BalanceFailure};
 
 const protocols:Record<string,BalanceProtocol>={
  'https://sub.wanzhao.top':'sub2api',
@@ -17,6 +18,28 @@ const number=(value:unknown):number|null=>{
  return typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 };
 const record=(value:unknown):Record<string,any>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,any>:{};
+export function walletDetails(value:unknown):WalletDetails{
+ const data=record(value),usage=record(data.usage),today=record(usage.today),total=record(usage.total);
+ const key=record(data.api_key),group=record(data.group),quota=record(data.quota);
+ const details:WalletDetails={};
+ const label=(value:unknown)=>typeof value==='string'&&value.trim()&&value.length<=80&&!/[\x00-\x1f]|sk-|Bearer /i.test(value)?value.trim():undefined;
+ const subscription=record(data.subscription);
+ if(['active','disabled','quota_exhausted','expired'].includes(data.status))details.upstreamStatus=data.status;
+ const text={keyName:label(data.key_name??data.api_key_name??key.name),groupName:label(data.group_name??group.name??data.group??(Object.keys(subscription).length?data.planName:undefined)),
+   accountName:label(data.account_name??record(data.account).name),planName:label(data.planName??data.plan_name)};
+ for(const [k,v] of Object.entries(text))if(v)Object.assign(details,{[k]:v});
+ for(const [k,v] of Object.entries({todayTokens:today.tokens??today.total_tokens,totalTokens:total.tokens??total.total_tokens,
+   todayInputTokens:today.input_tokens,todayOutputTokens:today.output_tokens,todayCacheReadTokens:today.cache_read_tokens,
+   totalInputTokens:total.input_tokens,totalOutputTokens:total.output_tokens,totalCacheReadTokens:total.cache_read_tokens,
+   rpm:usage.rpm,tpm:usage.tpm,totalRequests:total.requests,quotaLimit:quota.limit??quota.total,quotaUsed:quota.used,concurrency:data.current_concurrency,
+   upstreamRate:data.effective_rate_multiplier??data.rate_multiplier??group.rate_multiplier})){
+   const n=number(v);if(n!==null)Object.assign(details,{[k]:n});
+ }
+ const expires=data.expires_at??key.expires_at??record(data.subscription).expires_at;
+ if(typeof expires==='string'&&Number.isFinite(Date.parse(expires)))details.expiresAt=new Date(expires).toISOString();
+ if(typeof data.isValid==='boolean')details.valid=data.isValid;
+ return details;
+}
 export function parseWallet(protocol:BalanceProtocol,value:unknown):WalletResult {
  const data=record(value);
  if(protocol==='deepseek'){
@@ -25,9 +48,9 @@ export function parseWallet(protocol:BalanceProtocol,value:unknown):WalletResult
   return {status:'available',amount,currency:first.currency,mode:null,todayActualCost:null,todayRequests:null,totalActualCost:null};
  }
  const amount=number(data.balance)??number(data.remaining)??number(record(data.quota).remaining);
- if(amount===null)return {status:'unavailable',error:'invalid_response'};
  const usage=record(data.usage),today=record(usage.today),total=record(usage.total);
- return {status:'available',amount,currency:typeof data.unit==='string'&&data.unit.trim()?data.unit:'USD',mode:typeof data.mode==='string'?data.mode:null,todayActualCost:number(today.actual_cost),todayRequests:number(today.requests),totalActualCost:number(total.actual_cost)};
+ if(amount===null&&!(data.mode==='quota_limited'&&typeof data.isValid==='boolean'))return {status:'unavailable',error:'invalid_response'};
+ return {...walletDetails(data),status:'available',...amount!==null?{amount}:{},currency:typeof data.unit==='string'&&data.unit.trim()?data.unit:'USD',mode:typeof data.mode==='string'?data.mode:null,todayActualCost:number(today.actual_cost),todayRequests:number(today.requests),totalActualCost:number(total.actual_cost)};
 }
 
 export async function readWallet(baseUrl:string,key:string,options:{fetch?:typeof fetch;timeoutMs?:number;maxBytes?:number}={}):Promise<WalletResult>{
@@ -44,6 +67,8 @@ export async function readWallet(baseUrl:string,key:string,options:{fetch?:typeo
   const reader=response.body?.getReader();if(!reader)return {status:'unavailable',error:'invalid_response'};
   const chunks:Uint8Array[]=[];let size=0;const max=options.maxBytes??262144;
   try{while(true){const result=await reader.read();if(result.done)break;size+=result.value.byteLength;if(size>max){await reader.cancel();return {status:'unavailable',error:'too_large'};}chunks.push(result.value);}}finally{reader.releaseLock();}
-  try{return parseWallet(protocol,JSON.parse(Buffer.concat(chunks).toString('utf8')));}catch{return {status:'unavailable',error:'invalid_response'};}
+  try{const parsed=parseWallet(protocol,JSON.parse(Buffer.concat(chunks).toString('utf8')));
+   for(const [k,v] of Object.entries(parsed))if(typeof v==='string'&&v.includes(key)&&['keyName','groupName','accountName','planName','currency','mode'].includes(k))return {status:'unavailable',error:'invalid_response'};
+   return parsed;}catch{return {status:'unavailable',error:'invalid_response'};}
  }catch{return {status:'unavailable',error:controller.signal.aborted?'timeout':'network'};}finally{clearTimeout(timer);}
 }

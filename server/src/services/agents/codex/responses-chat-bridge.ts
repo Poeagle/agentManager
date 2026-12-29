@@ -292,7 +292,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const authorization = request.headers.authorization ?? '';
     if (authorization !== `Bearer ${expected}`) return reply.code(401).send({ error: { message: 'Provider 代理凭证无效', type: 'authentication_error' } });
     const provider = runtimeProviders('codex').find(item => item.id === providerId);
-    const sharedKey=providerId.startsWith('_key_');
+    const sharedKey=providerId.startsWith('_key_')||!!provider?.fields.upstreamId;
     if(sharedKey&&(!provider?.enabled||!Array.isArray(provider.fields.models)||!provider.fields.models.includes(request.body?.model)))
       return reply.code(403).send({error:{message:'Key 或模型不可用',type:'invalid_request_error'}});
     if (providerId.startsWith('_claude_') || (sharedKey && provider?.fields.protocol==='anthropic_messages')) {

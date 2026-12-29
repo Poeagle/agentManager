@@ -16,6 +16,7 @@ import {useProviderUsage} from '../lib/use-provider-usage';
 import {useCodexAccountQuota} from './codex-account-status';
 import {CodexAccountModelExpansion,CodexAccountProvider} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
+import type {CodexEngineBalance} from '../lib/api';
 import {BalanceSummary} from './CodexEngineBalance';
 import {CodexAccountProviderEditor} from './CodexAccountProviderEditor';
 import {ClaudeProviderEditor} from './ClaudeProviderEditor';
@@ -1243,6 +1244,7 @@ function ApiProviderForm({
   const originalUrl=shared?.upstream.baseUrl??valueText(field('baseUrl')?.value);
   const parent=shared?.upstream.id?{upstreamId:shared.upstream.id}:{baseUrl:originalUrl};
   const direct=!shared;
+  const reported=shared&&current?.enabled&&!readOnly?queryClient.getQueryData<CodexEngineBalance>(['codex-engine-balance','provider:'+current.id]):undefined;
   const [account,setAccount]=useState(valueText(field('account')?.value));
   const [group,setGroup]=useState(valueText(field('group')?.value));
   const [initialize,setInitialize]=useState<string[]>(()=> {
@@ -1370,14 +1372,16 @@ function ApiProviderForm({
         {protocol&&!(direct&&protocol==='gemini')&&<span className="provider-protocol" role="status">已识别为 {direct&&protocol==='chat_completions'?'Chat Completions':recognizedProtocol(protocol)}。</span>}
         {current&&<label><StatusToggle aria-label="启用 Provider" checked={enabled} disabled={readOnly||busy} onChange={event=>setEnabled(event.target.checked)}/></label>}
       </div>
+      {shared&&current&&'aliases' in current&&Array.isArray(current.aliases)&&current.aliases.length>1&&
+        <div className="key-conflict">此 Key 也用于 {current.aliases.filter(name=>name!==current.name).join('、')}，保存或删除会同时影响这些配置。</div>}
       {shared?<div className="provider-connection-fields library-fields">
         <label className="agent-management-field"><span>Key 名称</span><input required maxLength={80} placeholder="例如 日常开发" disabled={readOnly||busy} value={name} onChange={e=>setName(e.target.value)}/></label>
-        <label className="agent-management-field"><span>账号</span><input list="upstream-accounts" placeholder="可选" maxLength={80} value={account} disabled={readOnly||busy} onChange={e=>setAccount(e.target.value)}/></label>
+        <label className="agent-management-field"><span>账号</span><input list="upstream-accounts" placeholder={reported?.accountName?'上游 · '+reported.accountName:'可选'} maxLength={80} value={account} disabled={readOnly||busy} onChange={e=>setAccount(e.target.value)}/></label>
         <datalist id="upstream-accounts">{[...new Set(shared.upstream.keys.map(p=>valueText(p.fields.find(f=>f.key==='account')?.value)).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</datalist>
-        <label className="agent-management-field"><span>分组</span><input placeholder="上游分组" maxLength={80} value={group} disabled={readOnly||busy} onChange={e=>setGroup(e.target.value)}/></label>
+        <label className="agent-management-field"><span>分组</span><input placeholder={reported?.groupName?'上游 · '+reported.groupName:'上游分组'} maxLength={80} value={group} disabled={readOnly||busy} onChange={e=>setGroup(e.target.value)}/></label>
         <label className="agent-management-field"><span>API Key</span><input type="password" autoComplete="new-password" value={apiKey} disabled={readOnly||create.isPending}
           placeholder={configured?'留空保持不变':'粘贴 API Key'} onChange={e=>{setApiKey(e.target.value);if(!current)clearProbe();else invalidateProbe();}}/></label>
-        <ProviderRateInput field={rateField} value={rate} onChange={setRate} disabled={busy||readOnly}/>
+        <ProviderRateInput field={rateField} value={rate} onChange={setRate} disabled={busy||readOnly} placeholder={reported?.upstreamRate?'上游 · '+reported.upstreamRate+'×':undefined}/>
       </div>:<ProviderConnectionFields
         rate={{field:rateField,value:rate,onChange:setRate}} configured={configured} name={name} endpoint={baseUrl} apiKey={apiKey} endpointLabel="OpenAI 兼容 API 地址" disabled={readOnly||create.isPending}
         onChange={(field,value)=>{

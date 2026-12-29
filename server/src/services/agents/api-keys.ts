@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
 import { openAgentSecret, readAgentManagement, type StoredProvider } from './management-store.js';
 
@@ -85,4 +85,105 @@ export function assertKeyUnused(id: string) {
       .get('provider:' + id, 'claude-provider:_codex_' + id)
   )
     throw Object.assign(Error('仍有 agent 使用此 Key，请先关闭'), { statusCode: 409 });
+}
+
+export type KeyRef = { agent: string; record: StoredProvider; route: string; url: string; local?: string };
+
+// Never put secrets or credential fingerprints into a DTO or database. Remember only
+// process-local equality tokens for unchanged encrypted values between list requests.
+const comparisonKey = randomBytes(32);
+const comparisons = new Map<string, string>();
+function fingerprint(value: string) {
+  return createHmac('sha256', comparisonKey).update(value).digest('hex');
+}
+function identity(agent: string, id: string) {
+  const value = sealed(agent, id);
+  if (!value) return;
+  const encrypted = JSON.stringify([agent, id, value]);
+  let token = comparisons.get(encrypted);
+  if (!token) {
+    try {
+      token = fingerprint(apiSecret(agent, id));
+    } catch {
+      return;
+    }
+    if (comparisons.size >= 512) comparisons.clear();
+    comparisons.set(encrypted, token);
+  }
+  return token;
+}
+
+export function keyInventory() {
+  const urls = new Map(upstreamRows().map((p) => [p.id, String(p.fields.baseUrl)]));
+  const groups = new Map<string, KeyRef[]>();
+  for (const agent of [library, 'codex', 'claude', ...localSources]) {
+    for (const p of readAgentManagement(agent).providers) {
+      if (
+        (agent === 'codex' && p.id === 'native') ||
+        (agent === 'claude' && p.id === 'anthropic') ||
+        (localSources.has(agent) && p.kind !== 'api')
+      )
+        continue;
+      const raw = agent === library ? urls.get(String(p.fields.upstreamId)) : p.fields.baseUrl;
+      if (typeof raw !== 'string' || !URL.canParse(raw) || !Array.isArray(p.fields.models) || !p.fields.models.length)
+        continue;
+      const parsed = new URL(raw);
+      if (
+        !['http:', 'https:'].includes(parsed.protocol) ||
+        parsed.username ||
+        parsed.password ||
+        parsed.search ||
+        parsed.hash
+      )
+        continue;
+      const url = parsed.href.replace(/\/+$/, '');
+      const token = identity(agent, p.id);
+      if (!token) continue;
+      const route = agent === 'claude' ? '_claude_' + p.id : localSources.has(agent) ? apiAlias(agent, p.id) : p.id;
+      const local = localSources.has(agent)
+        ? (p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id
+        : agent === 'claude'
+          ? 'claude-provider:' + p.id
+          : undefined;
+      const key = url + ' ' + token;
+      const entries = groups.get(key) ?? [];
+      entries.push({ agent, record: p, route, url, local });
+      groups.set(key, entries);
+    }
+  }
+  const all = [...groups.values()];
+  return { all, bySecret: (url: string, value: string) => groups.get(url + ' ' + fingerprint(value.trim())) };
+}
+
+// Filter after authorization. Historical bindings keep their own route and ACL.
+export function uniqueKeyChoices<T extends { api_key_id?: string; enabled?: boolean }>(
+  choices: T[],
+  inventory = keyInventory(),
+) {
+  const allowed = new Map(choices.filter((c) => c.api_key_id).map((c) => [c.api_key_id, c]));
+  const byRoute = new Map<string, KeyRef>();
+  for (const members of inventory.all) {
+    const authorized = members.filter((m) => allowed.has(m.route));
+    const canonical = authorized.find((m) => allowed.get(m.route)?.enabled !== false) ?? authorized[0];
+    if (canonical) for (const member of authorized) byRoute.set(member.route, canonical);
+  }
+  // The adapter presents the local binding first. If two credentials share a
+  // label, preserve that preference without ever equating their routing IDs.
+  const selected = new Map<string, T>();
+  for (const choice of choices) {
+    const canonical = byRoute.get(choice.api_key_id ?? '');
+    if (!canonical) continue;
+    const name = JSON.stringify([canonical.url, canonical.record.name.trim()]);
+    const prior = selected.get(name);
+    if (!prior || (prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);
+  }
+  const visible = new Set(selected.values());
+  return choices.flatMap((choice) => {
+    const canonical = byRoute.get(choice.api_key_id ?? '');
+    if (!canonical) return [choice];
+    if (!visible.has(choice)) return [];
+    return canonical.route === choice.api_key_id
+      ? [choice]
+      : [{ ...choice, api_key_id: canonical.route, name: canonical.record.name }];
+  });
 }

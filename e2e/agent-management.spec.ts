@@ -318,7 +318,7 @@ test('filters, updates and reloads a long API model list without losing the defa
   const id='pi-list-'+testInfo.workerIndex;
   const models=Array.from({length:38},(_,i)=>'fixture-model-'+i);
   const created=await page.request.post(providers,{data:{id,name:'Pi Test',kind:'api',apiKey:'fixture-only',
-    fields:{baseUrl:'https://gateway.invalid/v1',protocol:'responses',models,defaultModel:models[4],providerRateMultiplier:'0.25'}}});
+    fields:{baseUrl:'https://pi-models.invalid/v1',protocol:'responses',models,defaultModel:models[4],providerRateMultiplier:'0.25'}}});
   expect(created.ok()).toBeTruthy();
   try {
     await page.goto('/');
@@ -329,11 +329,12 @@ test('filters, updates and reloads a long API model list without losing the defa
     const row=page.getByRole('row').filter({hasText:'Pi Test'});
     await expect(row).toContainText('0.25×');
     await page.screenshot({path:testInfo.outputPath('provider-list.png')});
-    const edit=row.getByRole('button',{name:/编辑 Pi Test/});
+    const edit=row.getByRole('button',{name:/编辑 Key Pi Test/});
     await expect(edit).toBeInViewport({ratio:1});
     await edit.click();
-    const dialog=page.getByRole('dialog',{name:'编辑 Provider · Pi Test'});
-    const save=dialog.getByRole('button',{name:'保存 Provider'});
+    const dialog=page.getByRole('dialog',{name:/编辑 Key · /});
+    const save=dialog.getByRole('button',{name:'保存 Key'});
+    await expect(dialog.getByText(/重启|Engine|运行信息/)).toHaveCount(0);
     await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue(models[4]);
     await expect(save).toBeInViewport();
     await page.screenshot({path:testInfo.outputPath('provider-desktop.png')});
@@ -356,5 +357,59 @@ test('filters, updates and reloads a long API model list without losing the defa
     await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('');
   } finally {
     expect((await page.request.delete(providers+'/'+id)).ok()).toBeTruthy();
+  }
+});
+
+test('deduplicates stored API credentials across engines and refreshes upstream usage',async({page},testInfo)=>{
+  const auth=await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+  const id='legacy-'+testInfo.workerIndex;
+  const saved:string[]=[];
+  try{
+    for(const agent of ['pi','deepseek']){
+      const endpoint='/api/agent-management/'+agent+'/providers';
+      const created=await page.request.post(endpoint,{data:{id,name:'研发组',kind:'api',apiKey:'sample-only',
+        fields:{baseUrl:'https://team.invalid/v1',protocol:'responses',models:['gpt-5','gpt-5-mini'],defaultModel:'gpt-5'}}});
+      expect(created.ok()).toBeTruthy();
+      saved.push(endpoint+'/'+id);
+    }
+    await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{
+      auth_mode:'api',status:'available',amount:route.request().url().includes('refresh=1')?86.25:87.45,currency:'USD',
+      groupName:'通用模型',accountName:'研发团队',keyName:'开发环境',todayActualCost:1.55,totalActualCost:119.13,todayRequests:58,
+      todayTokens:19620,totalRequests:4168,totalTokens:4291850,upstreamRate:0.1,concurrency:0,
+    }}));
+    await page.goto('/');
+    await page.getByTitle('My account').click();
+    await page.getByRole('button',{name:'Agent 配置'}).click();
+    const group=page.getByRole('region',{name:'team.invalid'});
+    await expect(group).toContainText('1 / 1 启用');
+    await expect(group.getByRole('row')).toHaveCount(2);
+    await expect(group).toContainText('通用模型');
+    await group.getByRole('button',{name:'更新 研发组 的余额和用量'}).click();
+    await expect(group).toContainText('86.25');
+    await group.getByRole('button',{name:'研发组 用量与详情'}).click();
+    await expect(group).toContainText('当前并发0');
+    await expect(group).toContainText('累计 Token');
+    await page.screenshot({path:testInfo.outputPath('shared-usage.png')});
+    await page.setViewportSize({width:390,height:800});
+    expect(await group.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:testInfo.outputPath('shared-phone.png')});
+    await page.setViewportSize({width:1280,height:720});
+    await group.getByRole('button',{name:'编辑 Key 研发组'}).click();
+    const dialog=page.getByRole('dialog',{name:/编辑 Key/});
+    await expect(dialog.getByText(/重启|Engine|运行信息/)).toHaveCount(0);
+    await expect(dialog.getByLabel('分组',{exact:true})).toHaveAttribute('placeholder','上游 · 通用模型');
+    await page.screenshot({path:testInfo.outputPath('shared-editor.png')});
+    await dialog.getByLabel('Key 名称',{exact:true}).fill('开发组');
+    await dialog.getByRole('button',{name:'保存 Key'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(group).toContainText('开发组');
+    await page.reload();
+    await page.getByTitle('My account').click();
+    await page.getByRole('button',{name:'Agent 配置'}).click();
+    await expect(group).toContainText('1 / 1 启用');
+    await expect(group).toContainText('开发组');
+  }finally{
+    for(const path of saved)expect((await page.request.delete(path)).ok()).toBeTruthy();
   }
 });

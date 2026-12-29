@@ -15,7 +15,7 @@ import {saveCodexEnvironment,visibleCodexEnvironments,engineForEnvironment,envir
 import {watchSessionEnvironment,canUseEnvironment,canControlEnvironment} from '../src/services/agents/environment-access.js';
 import {engineForThread,rememberCodexThread,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {getAgent} from '../src/services/agents/index.js';
-import {updateAgentManagement} from '../src/services/agents/management-store.js';
+import {sealAgentSecret,updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as transport from '../src/services/agents/codex/account-transport.js';
 import {join} from 'node:path';
 import {stopUsageJobs} from '../src/services/agents/codex/usage-collection-jobs.js';
@@ -33,6 +33,24 @@ describe('Codex account environments and platform ACLs',()=>{
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it('refreshes shared Key usage directly and rejects invalid or unauthorized refreshes before contacting the upstream',async()=>{
+  updateAgentManagement('codex',state=>({...state,providers:[{id:'wallet',name:'Team',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m']}}]}));
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:wallet',sealAgentSecret('fixture','codex-provider:wallet'));
+  const fetch=vi.fn(async(url:URL)=>Response.json(url.pathname==='/v1/usage'?
+   {balance:10,usage:{today:{actual_cost:0,requests:8},total:{actual_cost:2.5,tokens:241}}}:
+   {billing_scope:'token',resolved_rate_multiplier:0.2,effective_rate_multiplier:0.1,group_name:'Dev'}));
+  vi.stubGlobal('fetch',fetch);
+  const read=(cookie:string,suffix='?refresh=1')=>app.inject({url:'/api/codex/environments/provider:wallet/balance'+suffix,headers:{cookie}});
+  expect((await read(cookies.admin,'?refresh=0')).statusCode).toBe(400);
+  expect((await read(cookies.owner)).statusCode).toBe(403);
+  expect(fetch).not.toHaveBeenCalled();
+  const result=await read(cookies.admin);
+  expect(result.statusCode).toBe(200);
+  expect(result.json()).toMatchObject({amount:10,todayActualCost:0,todayRequests:8,totalActualCost:2.5,totalTokens:241,groupName:'Dev',upstreamRate:0.1});
+  expect(result.body).not.toContain('fixture');
+  expect((await read(cookies.admin,'')).json()).toEqual(result.json());
+  expect(fetch).toHaveBeenCalledTimes(2);
+ });
  it('coalesces wallet reads, expires stale values on upstream denial and rechecks roles',async()=>{
   const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
   createClaudeProvider({id:'wallet',name:'Test',apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://xindu.xyz'}});

@@ -82,7 +82,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         const item = owner.choices(user).find((o) => o.id === owner.bindingFor(p.id));
         return item ? [{ ...item, id, name: p.name }] : [];
       }
-      const { allowedUsers, models, defaultModel } = p.fields;
+      const { allowedUsers, models, defaultModel } = forEngine(p,agent).fields;
       if (
         p.kind !== 'api' ||
         (Array.isArray(allowedUsers) && !allowedUsers.includes(user)) ||
@@ -97,7 +97,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     });
     if(localOnly)return local;
     const sources=new Map(apiSources().map(p=>[owner.bindingFor(p.id),p]));
-    const shared=owner.choices(user).flatMap(choice=>{
+    const shared=owner.choices(user,undefined,agent).flatMap(choice=>{
       const p=sources.get(choice.id);
       if(p?.fields.sourceAgent===agent||local.some(item=>item.id===choice.id))return [];
       return [{...choice,api_key_id:choice.id.slice(owner.bindingFor('').length),
@@ -110,7 +110,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     ...owner,
     choices: (user, id) => {
       if (id?.startsWith(owner.bindingFor(''))) {
-        const choice = owner.choices(user,id).find(item=>item.id===id);
+        const choice = owner.choices(user,id,agent).find(item=>item.id===id);
         if(!choice)return [];
         const key=id.startsWith(owner.bindingFor('_key_')) ? apiSources().find(p=>owner.bindingFor(p.id)===id) : undefined;
         if(key?.fields.sourceAgent===agent)return [];

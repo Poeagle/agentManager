@@ -13,6 +13,7 @@ export interface ModelSource {
   choices(
     user: string,
     binding?: string | null,
+    engine?: string,
   ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
   metadata?(binding:string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;

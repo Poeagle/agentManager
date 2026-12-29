@@ -814,9 +814,10 @@ test.describe('managed mobile conversation',()=>{
     userAgent:'Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148'});
   for(const cli of ['opencode','deepseek','pi'])test(cli+' sends twice on a phone without duplicate or pending rows',async({page}, info)=>{
     await prepareProjects(page);
+    // Different mobile scenarios must not collapse into one credential in the shared catalog.
     const id='mobile'+cli+info.retry;
     const created=await page.request.post('/api/agent-management/'+cli+'/providers',{data:{
-      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],defaultModel:'other',protocol:'responses'}
+      id,name:id,kind:'api',apiKey:'fixture-only-'+id,fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],defaultModel:'other',protocol:'responses'}
     }});
     expect(created.ok()).toBeTruthy();
     await page.goto('/');
@@ -848,7 +849,7 @@ test('switches managed engines in place and sends after reload', async ({page}, 
   const id = 'transfer' + info.retry;
   for (const cli of ['pi','deepseek','opencode']) {
     const created = await page.request.post('/api/agent-management/'+cli+'/providers', {data:{
-      id,name:id,kind:'api',apiKey:'fixture-only',fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],protocol:'responses'}
+      id,name:id,kind:'api',apiKey:'fixture-only-'+id,fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],protocol:'responses'}
     }});
     expect(created.ok()).toBeTruthy();
   }

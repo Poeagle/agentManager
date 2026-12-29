@@ -14,7 +14,7 @@ function signedIn(id: string) {
   return grokCredentialConfigured(id) || geminiCredentialConfigured(id);
 }
 
-function providers(user: string, only?: string | null) {
+function providers(user: string, only?: string | null, agent?: string) {
   return runtimeProviders('codex').flatMap(({ id, name, fields, enabled }) => {
     const binding = 'provider:' + id;
     if (only && only !== binding) return [];
@@ -43,7 +43,8 @@ function providers(user: string, only?: string | null) {
         id: binding,
         name: brand && !name.toLowerCase().includes(brand.toLowerCase()) ? brand + ' · ' + name : name,
         models,
-        defaultModel: models.find((m) => m === fields.defaultModel) ?? models[0],
+        defaultModel:
+          models.find((m) => m === ((agent && fields['default:' + agent]) || fields.defaultModel)) ?? models[0],
       },
     ];
   });
@@ -53,8 +54,8 @@ function providers(user: string, only?: string | null) {
 export const sharedApi: ModelSource = {
   probe: detectProviderProtocol,
   bindingFor: (id) => 'provider:' + id,
-  choices: (user, only) => [
-    ...(only?.startsWith('provider:_sub_') ? [] : providers(user, only)),
+  choices: (user, only, agent) => [
+    ...(only?.startsWith('provider:_sub_') ? [] : providers(user, only, agent)),
     ...(!only || only.startsWith('provider:_sub_') ? subscriptionAccounts(user, only?.slice(9)) : []).map(
       ({ alias, name, catalog }) => ({
         id: 'provider:' + alias,
