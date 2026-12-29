@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, Plus, Server, Pencil, Trash2, Check, RefreshCw, Search } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   api,
   fetchJSON,
@@ -10,8 +10,12 @@ import {
   type UpstreamKey,
   type UpstreamResult,
 } from '../lib/api';
-import { BalanceSummary, useEngineBalance } from './CodexEngineBalance';
+import { BalanceSummary, engineBalanceOptions } from './CodexEngineBalance';
 import { Dialog } from './Dialog';
+import { formatDisplayTimestamp } from '../lib/display-clock';
+import { DataTable, TableDetailRow, TableExpandButton, TableFrame } from './table/DataTable';
+import { TableActions, TableActionButton } from './table/TableActions';
+import { useTableModel, type TableColumn } from './table/use-table-model';
 import './UpstreamLibrary.css';
 
 export type EngineOption = { id: string; label: string };
@@ -23,7 +27,14 @@ export type KeyEditor = {
   onEditingChange: (value: boolean) => void;
   onBusyChange: (value: boolean) => void;
 };
-type Entry = { id: string; provider: UpstreamKey; origin?: string; content?: ReactNode };
+type Entry = {
+  id: string;
+  provider: UpstreamKey;
+  origin?: string;
+  content?: (row: KeyData) => ReactNode;
+  status?: string;
+  balanceId?: string;
+};
 type Group = ApiUpstream & { entries: Entry[] };
 type Editor = { type: 'upstream' | 'key'; group: Group; current?: AgentProviderState };
 const blank: Group = { id: '', baseUrl: '', name: '', keys: [], initialize: [], entries: [] };
@@ -450,27 +461,12 @@ export function UpstreamLibrary({
             </header>
             {expanded &&
               (g.visible.length ? (
-                <div className="library-entries" role="table" aria-label={g.name + ' 的 Key'}>
-                  <div className="library-columns" role="row">
-                    {['Key 名称', '账号', '分组', '默认模型', '倍率', '状态', '余额', '操作'].map((label) => (
-                      <span role="columnheader" key={label}>
-                        {label}
-                      </span>
-                    ))}
-                  </div>
-                  {g.visible.map(({ id, provider: p, content }) =>
-                    content ? (
-                      <div key={id}>{content}</div>
-                    ) : (
-                      <KeyRow
-                        key={id}
-                        item={p}
-                        readOnly={readOnly}
-                        edit={(current) => open({ type: 'key', group: g, current })}
-                      />
-                    ),
-                  )}
-                </div>
+                <KeyTable
+                  label={g.name + ' 的 Key'}
+                  entries={g.visible}
+                  readOnly={readOnly}
+                  edit={(current) => open({ type: 'key', group: g, current })}
+                />
               ) : (
                 <div className="library-empty">尚未添加 Key</div>
               ))}
@@ -521,30 +517,10 @@ export function UpstreamLibrary({
   );
 }
 
-function KeyRow({ item, readOnly, edit }: { item: UpstreamKey; readOnly: boolean; edit: (p: UpstreamKey) => void }) {
-  const [expanded, setExpanded] = useState(false);
-  const [variant, setVariant] = useState('');
-  const records = [item, ...(item.variants ?? [])];
-  const p = records.find((k) => k.id === variant) ?? item;
-  const binding = 'provider:' + p.id;
-  const client = useQueryClient();
-  const refresh = useMutation({
-    mutationFn: (id: string) =>
-      fetchJSON<CodexEngineBalance>('/codex/environments/' + encodeURIComponent(id) + '/balance?refresh=1'),
-    onSuccess: (data, id) => client.setQueryData(['codex-engine-balance', id], data),
-  });
-  const { data } = useEngineBalance(binding, !readOnly && p.enabled);
-  const info = !readOnly && p.enabled ? data : undefined;
+function keyData(p: UpstreamKey, info?: CodexEngineBalance) {
   const account = field(p, 'account') || info?.accountName;
   const group = field(p, 'group') || info?.groupName;
   const rate = field(p, 'providerRateMultiplier') || info?.upstreamRate;
-  const money = (n?: number | null) =>
-    n == null
-      ? '—'
-      : (info?.currency === 'USD' ? '$' : (info?.currency ?? '')) +
-        n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  const count = (n?: number | null) => (n == null ? '—' : n.toLocaleString());
-  const aliases = p.aliases?.filter((v) => v !== p.name);
   const status = !p.enabled
     ? '已停用'
     : info?.upstreamStatus === 'expired'
@@ -556,61 +532,184 @@ function KeyRow({ item, readOnly, edit }: { item: UpstreamKey; readOnly: boolean
           : info?.valid === false
             ? '已失效'
             : '已启用';
+  const money = (n?: number | null) =>
+    n == null
+      ? '—'
+      : (info?.currency === 'USD' ? '$' : (info?.currency ?? '')) +
+        n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const count = (n?: number | null) => (n == null ? '—' : n.toLocaleString('en-US'));
+  return { provider: p, info, account, group, rate, status, money, count };
+}
+
+export type KeyData = ReturnType<typeof keyData>;
+const columns: TableColumn<KeyData & { entry: Entry }>[] = [
+  { key: 'name', title: 'Key 名称', value: (r) => r.provider.name },
+  { key: 'account', title: '账号', value: (r) => r.account },
+  { key: 'group', title: '分组', value: (r) => r.group },
+  { key: 'model', title: '默认模型', value: (r) => r.provider.defaultModel },
+  { key: 'rate', title: '倍率', value: (r) => r.rate, kind: 'number', filterMode: 'range' },
+  { key: 'status', title: '状态', value: (r) => r.status },
+  { key: 'balance', title: '余额', value: (r) => r.info?.amount, kind: 'number', filterMode: 'range' },
+  { key: 'requests', title: '今日请求', value: (r) => r.info?.todayRequests, kind: 'number', filterMode: 'range' },
+  { key: 'today', title: '今日费用', value: (r) => r.info?.todayActualCost, kind: 'number', filterMode: 'range' },
+  { key: 'total', title: '累计费用', value: (r) => r.info?.totalActualCost, kind: 'number', filterMode: 'range' },
+];
+export const keyColumnCount = columns.length + 2;
+type KeyActions = { readOnly: boolean; edit: (provider: UpstreamKey) => void };
+
+function KeyTable({ label, entries, ...actions }: KeyActions & { label: string; entries: Entry[] }) {
+  const [variants, setVariants] = useState<Record<string, string>>({});
+  const selected = entries.map(
+    ({ id, provider }) => provider.variants?.find((key) => key.id === variants[id]) ?? provider,
+  );
+  const bindings = entries.map((entry, index) => {
+    const p = selected[index];
+    if (actions.readOnly || !p.enabled) return undefined;
+    return entry.content ? entry.balanceId : 'provider:' + p.id;
+  });
+  const ids = [...new Set(bindings.filter((id): id is string => !!id))];
+  const balances = useQueries({ queries: ids.map(engineBalanceOptions) });
+  const byId = new Map(ids.map((id, i) => [id, balances[i].data]));
+  const rows = entries.map((entry, index) => {
+    const binding = bindings[index];
+    const key = keyData(selected[index], binding ? byId.get(binding) : undefined);
+    return { entry, ...key, status: entry.status ?? key.status };
+  });
+  const table = useTableModel(rows, columns);
+  return (
+    <>
+      {table.active && (
+        <button type="button" className="library-reset" onClick={table.reset}>
+          清除列筛选和排序
+        </button>
+      )}
+      <DataTable
+        label={label}
+        model={table}
+        className="library-entries"
+        expandable
+        actions
+        fitWidth
+        actionsWidth={76}
+        empty={!table.rows.length}
+        emptyMessage="没有符合筛选条件的 Key"
+      >
+        {table.rows.map((row) => {
+          const { entry } = row;
+          return entry.content ? (
+            <Fragment key={entry.id}>{entry.content(row)}</Fragment>
+          ) : (
+            <KeyRow
+              key={entry.id}
+              row={row}
+              {...actions}
+              item={entry.provider}
+              select={(id) => setVariants((current) => ({ ...current, [entry.id]: id }))}
+            />
+          );
+        })}
+      </DataTable>
+    </>
+  );
+}
+
+export function KeyUsageCells({ row }: { row: KeyData }) {
+  const { info, money, count } = row;
+  return (
+    <>
+      {' '}
+      <td>{count(info?.todayRequests)}</td>
+      <td>{money(info?.todayActualCost)}</td>
+      <td>{money(info?.totalActualCost)}</td>
+    </>
+  );
+}
+
+function KeyRow({
+  row,
+  item,
+  readOnly,
+  edit,
+  select,
+}: KeyActions & {
+  row: KeyData;
+  item: UpstreamKey;
+  select: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const { provider: p, info, account, group, rate, status, money, count } = row;
+  const records = [item, ...(item.variants ?? [])];
+  const binding = 'provider:' + p.id;
+  const client = useQueryClient();
+  const refresh = useMutation({
+    mutationFn: (id: string) =>
+      fetchJSON<CodexEngineBalance>('/codex/environments/' + encodeURIComponent(id) + '/balance?refresh=1'),
+    onSuccess: (data, id) => client.setQueryData(['codex-engine-balance', id], data),
+  });
+  const aliases = p.aliases?.filter((v) => v !== p.name);
   const detail = [
-    ['上游 Key 名称', info?.keyName],
-    ['上游账号', info?.accountName],
-    ['上游分组', info?.groupName],
-    ['上游倍率', info?.upstreamRate ? info.upstreamRate + '×' : null],
+    ['上游 Key 名称', info?.keyName !== p.name ? info?.keyName : null],
+    ['上游账号', info?.accountName !== account ? info?.accountName : null],
+    ['上游分组', info?.groupName !== group ? info?.groupName : null],
+    ['上游倍率', info?.upstreamRate != null && Number(rate) !== info.upstreamRate ? info.upstreamRate + '×' : null],
     ['计费方案', info?.planName],
-    ['到期时间', info?.expiresAt ? new Date(info.expiresAt).toLocaleString() : null],
-    ['今日 Token', count(info?.todayTokens)],
-    ['今日输入', count(info?.todayInputTokens)],
-    ['今日输出', count(info?.todayOutputTokens)],
-    ['今日缓存读取', count(info?.todayCacheReadTokens)],
-    ['累计请求', count(info?.totalRequests)],
-    ['累计 Token', count(info?.totalTokens)],
-    ['累计输入', count(info?.totalInputTokens)],
-    ['累计输出', count(info?.totalOutputTokens)],
-    ['累计缓存读取', count(info?.totalCacheReadTokens)],
-    ['每分钟请求', count(info?.rpm)],
-    ['每分钟 Token', count(info?.tpm)],
+    ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
+    ['每分钟请求', info?.rpm],
+    ['每分钟 Token', info?.tpm],
     ['已用额度', info?.quotaUsed != null ? money(info.quotaUsed) : null],
     ['额度上限', info?.quotaLimit != null ? money(info.quotaLimit) : null],
     ['当前并发', info?.concurrency],
-    ['更新时间', info?.checkedAt ? new Date(info.checkedAt).toLocaleString() : null],
+    ['更新时间', info?.checkedAt ? formatDisplayTimestamp(info.checkedAt) : null],
     ['其他名称', aliases?.join('、')],
     ['可用模型', p.models.join('、')],
   ];
+  const usage = [
+    [
+      '今日',
+      info?.todayRequests,
+      info?.todayInputTokens,
+      info?.todayCacheReadTokens,
+      info?.todayOutputTokens,
+      info?.todayTokens,
+      info?.todayActualCost,
+    ],
+    [
+      '累计',
+      info?.totalRequests,
+      info?.totalInputTokens,
+      info?.totalCacheReadTokens,
+      info?.totalOutputTokens,
+      info?.totalTokens,
+      info?.totalActualCost,
+    ],
+  ] as const;
+  const hasUsage = usage.some(([, ...values]) => values.some((value) => value != null));
   return (
     <>
-      <div className="library-row shared-key-row" role="row">
-        <strong role="cell">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={p.name + ' 用量与详情'}
-            title={p.name}
+      <tr className="library-row">
+        <td>
+          <TableExpandButton
+            expanded={expanded}
+            label={p.name + ' 用量与详情'}
             onClick={() => setExpanded(!expanded)}
-          >
-            <ChevronDown size={14} />
-            <span>{p.name}</span>
-          </button>
-        </strong>
-        <span role="cell" title={account}>
-          {account || '—'}
-        </span>
-        <span role="cell">{group ? <em title={group}>{group}</em> : '—'}</span>
-        <span role="cell" title={p.models.join(' · ')}>
-          {p.defaultModel}
-        </span>
-        <span role="cell" title={field(p, 'providerRateMultiplier') ? '已配置倍率' : '上游返回的倍率'}>
-          {rate ? rate + '×' : '—'}
-        </span>
-        <span role="cell" className="agent-provider-status">
-          <i className={'agent-management-dot ' + (status === '已启用' ? 'ready' : 'unknown')} />
-          {status}
-        </span>
-        <span role="cell" className="key-balance">
+          />
+        </td>
+        <td title={p.name}>
+          <strong>{p.name}</strong>
+        </td>
+        <td title={account}>{account || '—'}</td>
+        <td title={group}>{group || '—'}</td>
+        <td title={p.models.join(' · ')}>{p.defaultModel || '—'}</td>
+        <td title={field(p, 'providerRateMultiplier') ? '已配置倍率' : '上游返回的倍率'}>
+          {rate != null ? rate + '×' : '—'}
+        </td>
+        <td>
+          <span className="agent-provider-status">
+            <i className={'agent-management-dot ' + (status === '已启用' ? 'ready' : 'unknown')} />
+            {status}
+          </span>
+        </td>
+        <td className="key-balance">
           {!readOnly && p.enabled ? (
             <button
               type="button"
@@ -629,76 +728,82 @@ function KeyRow({ item, readOnly, edit }: { item: UpstreamKey; readOnly: boolean
           ) : (
             '—'
           )}
-        </span>
-        <button
-          className="agent-management-button"
-          aria-label={(readOnly ? '查看' : '编辑') + ' Key ' + p.name}
-          onClick={() => edit(p)}
-        >
-          {readOnly ? '查看' : '编辑'}
-        </button>
-      </div>
+        </td>
+        <KeyUsageCells row={row} />
+        <td>
+          <TableActions>
+            <TableActionButton aria-label={(readOnly ? '查看' : '编辑') + ' Key ' + p.name} onClick={() => edit(p)}>
+              {!readOnly && <Pencil size={12} />}
+              {readOnly ? '查看' : '编辑'}
+            </TableActionButton>
+          </TableActions>
+        </td>
+      </tr>
       {refresh.isError && refresh.variables === binding && (
-        <div className="key-conflict" role="alert">
-          更新失败，请稍后再试
-        </div>
+        <TableDetailRow columnCount={keyColumnCount}>
+          <div role="alert">更新失败，请稍后再试</div>
+        </TableDetailRow>
       )}
       {records.length > 1 && (
-        <div className="key-conflict">
-          同名的凭据不同，请选择要处理的记录，分别改名。
-          <select aria-label="同名凭据" value={p.id} onChange={(e) => setVariant(e.target.value)}>
-            {records.map((k, index) => (
-              <option key={k.id} value={k.id}>
-                {index + 1} ·{' '}
-                {[
-                  field(k, 'account'),
-                  field(k, 'group'),
-                  k.sources?.map((s) => s.split(':')[0]).join(' / '),
-                  k.defaultModel,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {info &&
-        (info.todayActualCost != null ||
-          info.totalActualCost != null ||
-          info.todayRequests != null ||
-          info.expiresAt) && (
-          <div className="key-usage">
-            <span>
-              今日费用 <b>{money(info.todayActualCost)}</b>
-            </span>
-            <span>
-              累计费用 <b>{money(info.totalActualCost)}</b>
-            </span>
-            {info.todayRequests != null && (
-              <span>
-                今日请求 <b>{count(info.todayRequests)}</b>
-              </span>
-            )}
-            {info.expiresAt && (
-              <span>
-                到期 <b>{new Date(info.expiresAt).toLocaleDateString()}</b>
-              </span>
-            )}
-            {info.status === 'stale' && <span>上次同步</span>}
+        <TableDetailRow columnCount={keyColumnCount}>
+          <div className="key-conflict">
+            同名的凭据不同，请选择要处理的记录，分别改名。
+            <select aria-label="同名凭据" value={p.id} onChange={(e) => select(e.target.value)}>
+              {records.map((k, index) => (
+                <option key={k.id} value={k.id}>
+                  {index + 1} ·{' '}
+                  {[
+                    field(k, 'account'),
+                    field(k, 'group'),
+                    k.sources?.map((s) => s.split(':')[0]).join(' / '),
+                    k.defaultModel,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </option>
+              ))}
+            </select>
           </div>
-        )}
+        </TableDetailRow>
+      )}
       {expanded && (
-        <dl className="key-details">
-          {detail
-            .filter(([, value]) => value != null && value !== '—' && value !== '')
-            .map(([title, value]) => (
-              <div key={title}>
-                <dt>{title}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-        </dl>
+        <TableDetailRow columnCount={keyColumnCount}>
+          {hasUsage && (
+            <TableFrame
+              label={p.name + ' 用量'}
+              className="key-usage"
+              fitWidth
+              pagination={false}
+              header={['周期', '请求', '输入', '缓存读取', '输出', 'Token', '费用'].map((label) => (
+                <th scope="col" key={label}>
+                  {label}
+                </th>
+              ))}
+            >
+              {usage.map(([period, requests, input, cache, output, tokens, cost]) => (
+                <tr key={period}>
+                  <td>{period}</td>
+                  <td>{count(requests)}</td>
+                  <td>{count(input)}</td>
+                  <td>{count(cache)}</td>
+                  <td>{count(output)}</td>
+                  <td>{count(tokens)}</td>
+                  <td>{money(cost)}</td>
+                </tr>
+              ))}
+            </TableFrame>
+          )}
+          <dl className="key-details">
+            {detail
+              .filter(([, value]) => value != null && value !== '')
+              .map(([title, value]) => (
+                <div key={title}>
+                  <dt>{title}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+          </dl>
+        </TableDetailRow>
       )}
     </>
   );

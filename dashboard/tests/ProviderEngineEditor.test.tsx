@@ -13,12 +13,12 @@ beforeEach(()=>{
  vi.clearAllMocks();client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const fixture=createFixture();provider=fixture.provider;configs=fixture.configs;
  state={agent:{id:'codex',label:'Codex'},providers:[provider],defaults:[],providerManagement:{create:true}} as AgentManagementState;
- vi.mocked(api.agentManagement.list).mockImplementation(async()=>({agents:[{agent:state.agent,state}]} as any));vi.mocked(api.agentManagement.get).mockImplementation(async()=>({state}));vi.mocked(api.agentManagement.provider).mockImplementation(async()=>({provider}));vi.mocked(api.agentManagement.modelConfigs).mockImplementation(async()=>({models:configs}));
+ vi.mocked(api.agentManagement.list).mockImplementation(async()=>({agents:[{agent:state.agent,state}]}));vi.mocked(api.agentManagement.get).mockImplementation(async()=>({state}));vi.mocked(api.agentManagement.provider).mockImplementation(async()=>({provider}));vi.mocked(api.agentManagement.modelConfigs).mockImplementation(async()=>({models:configs}));
  vi.mocked(api.agentManagement.modelCatalog).mockImplementation(async()=>({models:provider.models.map(model=>({vendor:'OpenAI',model,providers:[provider.name],context_window:200000,api_pricing:{currency:'USD',source:'official',reference_only:true,bands:[{rates:{input:2,cached:0.2,output:8}}]}}))}));
  vi.mocked(api.agentManagement.updateModelConfigs).mockImplementation(async(_id,patches)=>{configs=configs.map(c=>({...c,...patches.find(p=>p.model===c.model)}));return {models:configs};});
  vi.mocked(api.agentManagement.detectModels).mockResolvedValue({models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
  vi.mocked(api.agentManagement.detectProvider).mockReset().mockResolvedValue({protocol:'responses',models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
- vi.mocked(api.agentManagement.updateProvider).mockImplementation(async(_agentId,_providerId,input)=>{provider={...provider,models:input.fields?.models as string[]??provider.models,defaultModel:String(input.fields?.defaultModel??provider.defaultModel),fields:provider.fields.map(field=>({...field,value:input.fields?.[field.key]??field.value}))};state={...state,providers:[provider]};return {state} as any;});
+ vi.mocked(api.agentManagement.updateProvider).mockImplementation(async(_agentId,_providerId,input)=>{provider={...provider,models:input.fields?.models as string[]??provider.models,defaultModel:String(input.fields?.defaultModel??provider.defaultModel),fields:provider.fields.map(field=>({...field,value:input.fields?.[field.key]??field.value}))};state={...state,providers:[provider]};return {state};});
  vi.mocked(api.agentManagement.updateProviderStream).mockImplementation(async(_id,_p,input)=>{provider={...provider,models:input.fields?.models as string[]||provider.models,fields:provider.fields.map(f=>({...f,value:input.fields?.[f.key]??f.value}))};state={...state,providers:[provider]};return {provider,state};});
  vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[],users:[]});vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:false,verified:true});
 });
@@ -336,14 +336,14 @@ it('opens Grok authorization once when that access type is selected', async () =
 it('discards a late response when the Key changes',async()=>{
  const upstream={id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[]};
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
- let finish!:(value:any)=>void;
+ let finish!:(value:Awaited<ReturnType<typeof api.agentManagement.detectKey>>)=>void;
  const detect=vi.spyOn(api.agentManagement,'detectKey').mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
  mount();fireEvent.click(await screen.findByRole('button',{name:'添加 Key'}));
- fireEvent.change(screen.getByLabelText('Key 名称'),{target:{value:'new'}});
+ fireEvent.change(screen.getByRole('textbox',{name:'Key 名称'}),{target:{value:'new'}});
  fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'fixture'}});
  fireEvent.click(screen.getByRole('button',{name:'探测模型'}));await waitFor(()=>expect(detect).toHaveBeenCalled());
  fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'another'}});
- await act(async()=>finish({protocol:'responses',models:[{model:'stale',name:'Stale',efforts:[]}]}));
+ await act(async()=>finish({protocol:'responses',models:[{model:'stale',name:'Stale',description:'',defaultEffort:'',efforts:[]}]}));
  expect(screen.queryByText('Stale')).toBeNull();expect(screen.getByRole('button',{name:'保存 Key'})).toBeDisabled();
 });
 
@@ -521,4 +521,30 @@ it('edits an old shared Key once without showing or restarting the backing engin
  await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({id:'fixture',name:'日常',initialize:[]})));
  expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
  expect(api.agentManagement.providerActionStream).not.toHaveBeenCalled();
+});
+
+it('sorts and filters upstream keys by the displayed costs and keeps the usage rows with their Key',async()=>{
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
+  {...provider,sources:['codex:fixture']},{...provider,id:'small',name:'Small API',sources:['pi:small']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ for(const [id,cost] of [['fixture',12],['small',2]] as const){
+  client.setQueryData(['codex-engine-balance','provider:'+id],{
+   status:'available',currency:'USD',amount:10,todayActualCost:cost,todayRequests:0,totalTokens:1234,
+  });
+ }
+ mount();
+ const table=within(await screen.findByRole('table',{name:'fixture.invalid 的 Key'}));
+ fireEvent.click(table.getByRole('button',{name:'展开Small API 用量与详情'}));
+ fireEvent.click(table.getByRole('button',{name:'今日费用排序'}));
+ expect(table.getAllByRole('row')[1]).toHaveTextContent('Small API');
+ expect(table.getAllByRole('row')[2]).toContainElement(table.getByRole('table',{name:'Small API 用量'}));
+ const today=within(table.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
+ expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','—','—','—','$2.00']);
+ fireEvent.click(table.getByRole('button',{name:'筛选今日费用'}));
+ const popup=within(screen.getByRole('dialog',{name:'今日费用筛选'}));
+ fireEvent.change(popup.getByLabelText('最小值'),{target:{value:'10'}});
+ fireEvent.submit(screen.getByRole('dialog',{name:'今日费用筛选'}));
+ expect(table.queryByText('Small API')).toBeNull();
+ expect(table.queryByRole('table',{name:'Small API 用量'})).toBeNull();
+ expect(table.getByText('$12.00')).toBeVisible();
 });

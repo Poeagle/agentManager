@@ -376,7 +376,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{
       auth_mode:'api',status:'available',amount:route.request().url().includes('refresh=1')?86.25:87.45,currency:'USD',
       groupName:'通用模型',accountName:'研发团队',keyName:'开发环境',todayActualCost:1.55,totalActualCost:119.13,todayRequests:58,
-      todayTokens:19620,totalRequests:4168,totalTokens:4291850,upstreamRate:0.1,concurrency:0,
+      todayTokens:1177187,todayInputTokens:230250,todayOutputTokens:16991,todayCacheReadTokens:929946,
+      totalRequests:11349,totalTokens:1018405949,totalInputTokens:158551758,totalOutputTokens:4206567,totalCacheReadTokens:855647624,
+      upstreamRate:0.1,concurrency:0,planName:'钱包余额',rpm:0,tpm:0,checkedAt:'2026-12-29T04:53:57Z',
     }}));
     await page.goto('/');
     await page.getByTitle('My account').click();
@@ -389,11 +391,35 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(group).toContainText('86.25');
     await group.getByRole('button',{name:'研发组 用量与详情'}).click();
     await expect(group).toContainText('当前并发0');
-    await expect(group).toContainText('累计 Token');
+    await page.mouse.move(0,0);
+    const tableArea=async (name:string) => {
+      const box=await group.boundingBox();
+      const nav=await page.locator('.library-nav').boundingBox();
+      await page.screenshot({path:testInfo.outputPath(name+'.png'), clip:{x:box!.x-8,y:nav!.y-6,width:box!.width+16,height:box!.y+box!.height-nav!.y+16}});
+    };
+    await tableArea('api-table-dark');
+    await page.evaluate(()=>document.documentElement.dataset.theme='light');
+    await tableArea('api-table');
+    await page.setViewportSize({width:1550,height:850});
+    await tableArea('api-wide');
+    const keys=group.getByRole('table',{name:'team.invalid 的 Key'});
+    const row=keys.getByRole('row').filter({has:page.getByRole('button',{name:'编辑 Key 研发组'})});
+    await expect(row.getByRole('cell',{name:'$1.55',exact:true})).toBeVisible();
+    for (const width of [1550,1280]){
+      await page.setViewportSize({width,height:850});
+      expect(await keys.locator(':scope > thead .smart-table-sort span').evaluateAll(labels=>labels.filter(label=>label.scrollWidth>label.clientWidth+1).map(label=>label.textContent))).toEqual([]);
+    }
+    await expect(keys.getByRole('button',{name:'今日费用排序'})).toBeVisible();
+    const usage=keys.getByRole('table',{name:'研发组 用量'});
+    await expect(usage.getByRole('row').filter({hasText:'今日'}).getByRole('cell')).toHaveText(['今日','58','230,250','929,946','16,991','1,177,187','$1.55']);
+    await expect(usage.getByRole('row').filter({hasText:'累计'})).toContainText('1,018,405,949');
     await page.screenshot({path:testInfo.outputPath('shared-usage.png')});
     await page.setViewportSize({width:390,height:800});
     expect(await group.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
-    await page.screenshot({path:testInfo.outputPath('shared-phone.png')});
+    await expect(usage.getByRole('columnheader',{name:'周期'})).toBeVisible();
+    expect(await usage.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
+    await page.setViewportSize({width:390,height:1040});
+    await tableArea('shared-phone');
     await page.setViewportSize({width:1280,height:720});
     await group.getByRole('button',{name:'编辑 Key 研发组'}).click();
     const dialog=page.getByRole('dialog',{name:/编辑 Key/});

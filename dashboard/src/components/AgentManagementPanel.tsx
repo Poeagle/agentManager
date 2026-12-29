@@ -1,5 +1,5 @@
 import {CustomerKeys} from './CustomerKeys';
-import {EngineChoices,UpstreamLibrary,type KeyEditor} from './UpstreamLibrary';
+import {EngineChoices,UpstreamLibrary,keyColumnCount,KeyUsageCells,type KeyData,type KeyEditor} from './UpstreamLibrary';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import {ProviderDeleteDialog} from './ProviderDeleteDialog';
 import {AgentModelInformation} from './AgentModelInformation';
@@ -1539,7 +1539,7 @@ function GrokAllowanceSummary({id}:{id:string}) {
 
 function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpen, onChanged}: {
   phone: boolean;
-  library?:boolean;
+  library?:KeyData;
   row: ProviderRow;
   readOnly: boolean;
   expanded:boolean;
@@ -1552,7 +1552,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const agentId = agent.id;
   const enabled = provider?.enabled ?? row.environment?.enabled;
   const status = rowStatus(row, provider);
-  const rate = providerRate(row);
+  const rate = library?.rate ?? providerRate(row);
   const rateField = !readOnly && row.authMode==='api' && provider?.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly);
   const rateButton = rateField&&provider&&<ProviderRateButton agent={row.state.agent} provider={provider} field={rateField}/>;
   const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
@@ -1577,15 +1577,17 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     : provider ? <ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/> : null);
   const modelLabel = `Provider ${name} 的模型`;
   if(library)return <>
-    <div className="library-row" role="row">
-      <strong role="cell"><TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/>{name}</strong>
-      <span role="cell">—</span><span role="cell">—</span>
-      <span role="cell" title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</span>
-      <span role="cell" className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</span>
-      {state}<span role="cell" className="agent-provider-balance">{balance??'—'}</span>
-      <button className="agent-management-button" aria-label={label} onClick={onOpen}>{action}</button>
-    </div>
-    {models}
+    <tr className="library-row">
+      <td><TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/></td>
+      <td title={name}><strong>{name}</strong></td>
+      <td>{library.account||'—'}</td><td>{library.group||'—'}</td>
+      <td title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</td>
+      <td className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</td>
+      <td>{state}</td><td className="agent-provider-balance">{balance??'—'}</td>
+      <KeyUsageCells row={library}/>
+      <td><TableActions><TableActionButton aria-label={label} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
+    </tr>
+    {expanded&&<TableDetailRow columnCount={keyColumnCount}>{models}</TableDetailRow>}
   </>;
   if (phone) return <li>
     <div className="phone-provider-row">
@@ -1741,12 +1743,12 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     setDialog({...dialog,accountDetails:!dialog.accountDetails});
   };
   const showModels=settingsPage==='models';
-  const entry = (row:ProviderRow,library=false)=><ProviderEntry phone={phone} library={library} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
+  const entry = (row:ProviderRow,library?:KeyData)=><ProviderEntry phone={phone} library={library} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
         onToggle={()=>setExpandedProviders(current=>{const next=new Set(current);if(next.has(row.key))next.delete(row.key);else next.add(row.key);return next;})}
         onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
         onOpen={()=>setDialog({type:'edit',row,accountDetails:readOnly||row.authMode==='account'||row.environment?.kind==='account'})}/>;
   const entries=table.rows.map(row=>entry(row));
-  const legacy=rows.filter(isApi).map(row=>({id:row.key,provider:row.provider!,origin:row.state.agent.label,content:entry(row,true)}));
+  const legacy=rows.filter(isApi).map(row=>({id:row.key,provider:row.provider!,origin:row.state.agent.label,status:rowStatus(row),balanceId:row.balanceId,content:(key:KeyData)=>entry(row,key)}));
   const emptyMessage = pageRows.length ? '没有符合筛选条件的 Provider' : '暂无配置';
   const add = readOnly || catalog.isPending ? undefined : ()=>setDialog({type:'add',agentId:'codex',kind:'account'});
   const tabs=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
