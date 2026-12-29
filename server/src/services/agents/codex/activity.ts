@@ -39,6 +39,12 @@ export function codexConversationActivity(item: any, completed: boolean, previou
       catch { args = undefined; }
     }
     label = '调用工具 · ' + (qualifiedName || (item.type === 'mcpToolCall' ? 'MCP 工具' : '工具'));
+  } else if (item.type === 'imageView') {
+    toolName = 'view_image';
+    const path = typeof item.path === 'string' && !/^data:/i.test(item.path) ? item.path : '';
+    const filename = activityLabelPreview(path.split(/[\\/]/).at(-1));
+    label = filename ? '查看图片 · ' + filename : previous?.label ?? '查看图片';
+    args = path ? {path} : undefined;
   } else if (item.type === 'fileChange') {
     label = '修改文件 · ' + (activityLabelPreview((item.changes || []).slice(0, 3).map((change: any) => change.path).filter(Boolean).join('、')) || '项目文件');
     args = Array.isArray(item.changes) ? {paths:item.changes.map((change: any) => change?.path)} : undefined;

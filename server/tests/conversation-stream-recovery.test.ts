@@ -39,7 +39,7 @@ beforeEach(async()=>{
   }
   if(method==='thread/queue/list'){const offset=Number(params.cursor||0),limit=params.limit??100;result={data:queueItems.slice(offset,offset+limit),nextCursor:offset+limit<queueItems.length?String(offset+limit):null};if(holdQueue){releaseQueue=()=>socket.send(JSON.stringify({id,result}));return;}}
   if(method==='thread/turns/list')result={data:[{id:'turn',status:nativeActive?'inProgress':'completed',itemsView:paginated?'summary':params.itemsView,items:oversized&&params.itemsView!=='notLoaded'?[{id:'large-tool',type:'commandExecution',aggregatedOutput:'x'.repeat(2*1024*1024+4096)}]:[]}]};
-  if(method==='thread/items/list'){result={data:pageItems.map(item=>({item})),nextCursor:'older-items'};if(holdItems){releaseItems=()=>socket.send(JSON.stringify({id,result}));return;}}
+  if(method==='thread/items/list'){result={data:pageItems.map(item=>item.item ? item : {item}),nextCursor:'older-items'};if(holdItems){releaseItems=()=>socket.send(JSON.stringify({id,result}));return;}}
   socket.send(JSON.stringify({id,result}));
  });});
  await new Promise<void>(resolve=>server.listen(join(dir,'sock'),resolve));
@@ -159,6 +159,32 @@ describe('native stream recovery and incremental transport',()=>{
   send('item/agentMessage/delta',{itemId:'after-reconnect',delta:'still streaming'});
   await vi.waitFor(()=>expect(frames.some(frame=>frame.type==='patch'&&frame.upserts.some(message=>message.text==='still streaming'))).toBe(true));
   expect(requests.some(request=>request.params?.itemsView==='full')).toBe(false);
+ });
+ it('restores image progress and streams successive image views without assistant text',async()=>{
+  const time=Date.now()-16000;
+  paginated=true;
+  pageItems=[{turnId:'turn',item:{type:'imageView',id:'first',path:'/project/first.png'},startedAtMs:time,completedAtMs:time+10}];
+  observe();
+  await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'snapshot',busy:true,stage:'tools',activities:[
+   {id:'first',status:'completed',tool_name:'view_image',label:'查看图片 · first.png',duration_ms:10,completed_at:new Date(time+10).toISOString()}
+  ]}));
+  const item={type:'imageView',id:'second',path:'C:/private/second.png',result:'PRIVATE_IMAGE_DATA'};
+  send('item/started',{item,startedAtMs:time+100});
+  await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'patch',state:{stage:'tools',activities:[
+   {id:'first'},{id:'second',status:'running',label:'查看图片 · second.png'}
+  ]}}));
+  send('item/completed',{item,completedAtMs:time+125});
+  await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'patch',state:{activities:[
+   {id:'first'},{id:'second',status:'completed',duration_ms:25}
+  ]}}));
+  send('item/completed',{turnId:'other',item:{...item,id:'foreign'}});
+  send('item/completed',{item:{...item,id:'third',path:'third.png'}});
+  await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'patch',state:{activities:[
+   {id:'first'},{id:'second'},{id:'third',status:'completed',label:'查看图片 · third.png'}
+  ]}}));
+  expect(JSON.stringify(frames)).not.toMatch(/PRIVATE_IMAGE_DATA|foreign/);
+  send('turn/started',{turn:{id:'new-turn'}});
+  await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'snapshot',turn_id:'new-turn',activities:[]}));
  });
  it('pages recent items and sends only changed text until an immediate completion update',async()=>{
   paginated=true;observe();await vi.waitFor(()=>expect(frames.some(frame=>frame.type==='snapshot')).toBe(true));

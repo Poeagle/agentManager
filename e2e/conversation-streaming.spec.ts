@@ -469,6 +469,17 @@ test('publishes generated Codex images during an active stream and after reload'
   const sourcePath=`/native/.codex/generated_images/thread/${imageName}`;
   const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=';
   emit('turn/started',{threadId,turn:{id:imageTurn}});
+  const progress=chat.locator('.session-chat-live-tool');
+  for(const name of ['first.png','second.png']){
+   const item={id:'view-'+name,type:'imageView',path:'/project/'+name};
+   emit('item/started',{threadId,turnId:imageTurn,item,startedAtMs:Date.now()});
+   await expect(progress).toContainText(name);
+   emit('item/completed',{threadId,turnId:imageTurn,item,completedAtMs:Date.now()});
+   await expect(progress).toContainText('完成');
+   await expect(chat.getByText('Waiting for codex',{exact:true})).toHaveCount(0);
+  }
+  await expect(progress).toContainText('等待下一步');
+  await expect(progress).not.toContainText('first.png');
   appendFileSync(log,record({type:'task_started',turn_id:imageTurn})+
    record({type:'item_completed',turn_id:imageTurn,item:{type:'Extension',kind:'image_gen.generation',id:'generated-image',status:'completed',savedPath:sourcePath,result:png}}));
   const generated=chat.getByRole('img',{name:imageName,exact:true});
@@ -517,6 +528,7 @@ test('publishes generated Codex images during an active stream and after reload'
    record({type:'task_complete',turn_id:imageTurn,last_agent_message:imageAnswer}));
   for (const replay of [false,true]) {
     if (replay) await page.reload();
+    await expect(progress).toHaveCount(0);
     await expect(chat.getByText('图片已生成。',{exact:true})).toBeVisible();
     await expect(generated).toHaveCount(1);
     const gallery=chat.getByRole('group',{name:'图片缩略图'});

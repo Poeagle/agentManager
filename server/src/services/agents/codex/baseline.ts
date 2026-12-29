@@ -11,7 +11,13 @@ export async function readCodexBaseline(request:Request,threadId:string){
   if(metadataOnly){turn.items=[];continue;}
   if(turn.status==='inProgress'&&turn.itemsView==='summary'){
    try{const page=await request('thread/items/list',{threadId,turnId:turn.id,limit:8,sortDirection:'desc'});
-    if(Array.isArray(page.data)&&page.data.length)turn.items=page.data.map((entry:any)=>entry.item??entry).reverse();
+    if(Array.isArray(page.data)&&page.data.length)turn.items=page.data.map((entry:any)=>{
+      // The native item page stores lifecycle times on the envelope.
+      if(!entry.item)return entry;
+      return {...entry.item,
+        ...(typeof entry.startedAtMs==='number'?{startedAtMs:entry.startedAtMs}:{}),
+        ...(typeof entry.completedAtMs==='number'?{completedAtMs:entry.completedAtMs}:{})};
+    }).reverse();
    }catch{/* Older native services retain the bounded summary and live events. */}
   }
  }

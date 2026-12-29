@@ -88,3 +88,15 @@ it('uses activity snapshots only as a fallback and never double-counts a tool al
  const fallback=withObservedToolCounts(null,2,'turn');expect(fallback).toMatchObject({tool_calls:2,tool_rounds:1,complete:false,tokens:null});
  const step={...live,sequence:0,segment_id:'segment',tokens:null,tool_calls:0,tool_rounds:0};expect(withObservedToolCounts(step,2,'turn')).toBe(step);
 });
+
+it('shows the latest completed tool and time since completion while waiting for the next step',()=>{
+  const props={number:1,startedAt,now,statistics:null,connected:true,showStatistics:false};
+  const image={...tool,tool_name:'view_image',input_preview:undefined,label:'查看图片 · first.png',status:'completed' as const,completed_at:startedAt};
+  const view=render(<ConversationProgressPending agent={agent} {...props} tool={image}/>);
+  expect(screen.getByRole('button')).toHaveTextContent('first.png');
+  expect(screen.getByRole('button')).toHaveTextContent('等待下一步 12s');
+  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...image,completed_at:null}}/>);
+  expect(screen.getByRole('button')).not.toHaveTextContent('12s');
+  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={tool}/>);
+  expect(screen.getByRole('button')).not.toHaveTextContent('等待下一步');
+});

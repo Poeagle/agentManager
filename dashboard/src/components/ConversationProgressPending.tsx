@@ -20,6 +20,7 @@ export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOp
   const command=tool?(tool.input_preview||englishActivity(tool.label)).replace(/\s+/g,' ').trim():'';
   const characters=Array.from(command);
   const summary=characters.length>100?`${characters.slice(0,100).join('')}…`:command;
+  const waiting=connected&&tool?.status==='completed' ? elapsedBetween(tool.completed_at,now) : null;
   const latest=liveUsage?.usage.last;
   const formatTokens=(value:number|null|undefined)=>typeof value==='number'&&Number.isFinite(value)
     ?new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value):'—';
@@ -40,7 +41,8 @@ export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOp
     {tool?<button type="button" className="conversation-card-trigger session-chat-live-tool" aria-haspopup="dialog"
       aria-expanded={toolOpen} onClick={()=>onOpenTool?.(tool)}>
       <ConversationCardSummary icon={<SquareTerminal size={14}/>} title={summary} tooltip={command}
-        meta={tool.status==='running'?<Loader2 size={12} className="animate-spin" aria-hidden="true"/>:tool.status==='failed'?'失败':'完成'}/>
+        meta={tool.status==='running'?<Loader2 size={12} className="animate-spin" aria-hidden="true"/>:tool.status==='failed'?'失败':
+          waiting!==null&&waiting>=1000?<span aria-live="off">完成 · 等待下一步 {formatElapsedEnglish(waiting)}</span>:'完成'}/>
     </button>:<div className="session-chat-progress-execution"><Loader2 size={12} className={connected?'animate-spin':undefined}/><span>{connected?'Waiting for update…':'Reconnecting…'}</span></div>}
   </div>;
 }

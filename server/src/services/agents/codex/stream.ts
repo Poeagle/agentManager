@@ -548,13 +548,14 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   function acceptActivity(item:any,completed:boolean,baseline=false) {
     const previous=activities.get(item?.id);
     const activity=codexConversationActivity(item,completed,previous,baseline?null:Date.now(),commands);
-    if(!activity)return;
+    if(!activity)return false;
     activity.turn_id=turnId;
     activity.after_message_id=previous && Object.hasOwn(previous,'after_message_id')?previous.after_message_id:[...items.values()].reverse().find(entry=>!entry.reasoning)?.message.id??null;
     if(item.type==='contextCompaction')compaction={...activity};
     activities.set(activity.id,activity);
     if(activities.size>8)activities.delete(activities.keys().next().value!);
     changed();
+    return true;
   }
   let queueReading=false,queueAgain=false;
   async function readQueue(){
@@ -683,16 +684,17 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         // but cannot replace text, activities or completion already seen live.
         if(busy||newer) for(const item of turn.items||[]) {
           if(newer&&(items.has(item.id)||activities.has(item.id)))continue;
+          let isActivity=false;
           if(!newer||busy){
             // Recover missing activities even if unrelated live events arrived
             // during the baseline read; known live items were excluded above.
-            acceptActivity(item.type==='contextCompaction'&&(turn.items||[]).length===1&&typeof turn.startedAt==='number'?{...item,startedAtMs:turn.startedAt*1000}:item,['completed','failed','declined'].includes(item.status) || typeof item.completedAtMs==='number' || item.type==='contextCompaction'&&item!==(turn.items||[]).at(-1),true);
+            isActivity=acceptActivity(item.type==='contextCompaction'&&(turn.items||[]).length===1&&typeof turn.startedAt==='number'?{...item,startedAtMs:turn.startedAt*1000}:item,['completed','failed','declined'].includes(item.status) || typeof item.completedAtMs==='number' || (item.type==='contextCompaction'||item.type==='imageView')&&item!==(turn.items||[]).at(-1),true);
           }
           const streaming=!newer&&item===(turn.items||[]).at(-1) && ['agentMessage','reasoning'].includes(item.type) && !item.completedAtMs;
           acceptItem(item,turn.id,streaming,!streaming&&item.type==='agentMessage'?(typeof item.completedAtMs==='number'?item.completedAtMs:null):typeof item.startedAtMs==='number'?item.startedAtMs:typeof item.completedAtMs==='number'?item.completedAtMs:null);
           if(newer)continue;
           if(item.type==='agentMessage' && item.text?.length) stage=streaming?'answering':codexMessagePhase(item.phase,item.delivery)==='final'?'finishing':'tools';
-          else if(['commandExecution','mcpToolCall','dynamicToolCall','fileChange','webSearch','contextCompaction'].includes(item.type))stage='tools';
+          else if(isActivity)stage='tools';
         }
         if(!busy&&!newer)for(const item of turn.items||[])if(item.type==='contextCompaction'){acceptActivity(item,true,true);if(compaction&&turn.status==='interrupted')compaction={...compaction,status:'interrupted'};}
         if(turn.error&&!newer){
@@ -777,6 +779,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     }
     else if(frame.method==='item/started'||frame.method==='item/completed') {
       if(data.item?.type==='reasoning'&&(!busy||data.turnId!==turnId))return;
+      if(data.turnId && turnId && data.turnId!==turnId && data.item?.type==='imageView')return;
       if (nativeRetry && data.turnId === turnId) {
         const item = data.item;
         const started = data.startedAtMs ?? item?.startedAtMs;
@@ -787,10 +790,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
             (typeof started === 'number' ? started >= Date.parse(nativeRetry.started_at) : !items.has(item.id))))) endNativeRetry();
       }
       if(data.item?.type==='contextCompaction'&&frame.method==='item/started'){busy=true;stage='tools';}
-      acceptActivity({...data.item,...(typeof data.startedAtMs==='number'?{startedAtMs:data.startedAtMs}:{}),...(typeof data.completedAtMs==='number'?{completedAtMs:data.completedAtMs}:{})},frame.method==='item/completed');
+      const isActivity=acceptActivity({...data.item,...(typeof data.startedAtMs==='number'?{startedAtMs:data.startedAtMs}:{}),...(typeof data.completedAtMs==='number'?{completedAtMs:data.completedAtMs}:{})},frame.method==='item/completed');
       acceptItem(data.item,data.turnId,frame.method==='item/started',frame.method==='item/completed'?(data.completedAtMs??data.item?.completedAtMs??Date.now()):(data.startedAtMs??data.item?.startedAtMs));
       if(data.item?.type==='agentMessage' && data.item.text?.length) stage=frame.method==='item/completed'?(codexMessagePhase(data.item.phase,data.item.delivery)==='final'?'finishing':'tools'):'answering';
-      else if(frame.method==='item/started' && ['commandExecution','mcpToolCall','dynamicToolCall','fileChange','webSearch','contextCompaction'].includes(data.item?.type)) {stage='tools';changed();}
+      else if(isActivity && (frame.method==='item/started'||stage==='waiting')) stage='tools';
       if(frame.method==='item/completed'&&data.item?.type==='contextCompaction'){
         invalidateCodexPlatformSkills(threadId);
         void syncNativeState();
