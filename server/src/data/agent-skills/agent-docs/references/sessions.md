@@ -97,6 +97,8 @@ openCode、dsh 和 Pi 的底栏使用当前原生会话的回执。若两次请�
 
 仅网页登录的所有者管理员可在 `POST /api/sessions/:id/new-conversation` 中附加纯文本复核，例如 `{"brief":true,"expected_native_id":"原会话标识","brief_check_input":"简要历史与本次草稿的完整文本"}`。文本最多 64 KiB。切换成功后可带回 `send_guard`，只检查新绑定，不提交消息。缺少复核结果时单独调用 `input-check`，不要重复切换。身份变化、自动规则仍命中或未取得确认时保留草稿并停止发送。附件、批量输入和 agent 调用沿用独立检查。未授权的附加复核返回 403，参数无效返回 400。
 
+OpenCode、dsh 和 Pi 在长时间闲置后，服务端可能已为命中自动新开或简要压缩规则的项目会话准备好空会话。原绑定保持有效。按原流程提交一次，发送时以当前规则和权限为准。不要为提速另行调用创建接口。
+
 ## 网页预备新 agent
 
 浏览器以当前用户身份调用 `POST /api/sessions/prepare`，例如 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"codex","environment_id":"native","count":1}`。可带与创建相同的 `launch_preference`。项目目录中 `idle_prepare:true` 表示支持网页预备。Codex 一次可准备 1 至 50 条。OpenCode、dsh 和 Pi 一次准备一条，示例为 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"pi","environment_id":"获授权的 Provider ID","launch_preference":{"model_id":"已启用的模型"}}`。收到 `ready:true` 只表示预备完成。随后同一账号通过 `POST /api/sessions` 逐个领取，使用相同选项，去掉 `count` 并添加 `require_prepared:true`。缺少匹配预留返回 409，先刷新准备状态。禁止重复提交结果未知的创建请求。

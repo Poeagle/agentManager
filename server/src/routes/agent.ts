@@ -10,6 +10,7 @@ import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import { engineTargets, engineTransferInfo, pendingTransferBrief } from '../services/engine-transfer.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
+import {warmAutomaticSwitches} from '../services/agents/automatic-standbys.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
 import {validateBatch,rememberBatch} from '../services/conversation-batches.js';
 import {conversationQuestionReply} from '../services/conversation-question-reply.js';
@@ -1187,7 +1188,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
   app.addHook('onListen',async()=>{
     if(!config.manageCodexEngines)return;
-    stopStandbys=(await import('../services/agents/codex/standbys.js')).startStandbys();
+    stopStandbys=(await import('../services/agents/codex/standbys.js')).startStandbys(warmAutomaticSwitches);
     stopNativeEngineRecovery = startNativeCodexEngineRecovery({
       onError: err => app.log.warn({err}, '原生 Codex Engine 自动恢复失败，将重试'),
       onRecovered: ({pid}) => app.log.info({pid}, '原生 Codex Engine 已自动恢复'),
@@ -2019,7 +2020,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
            !userCanAccessSession(user.id,id,'write')||!canAccessAgentSession(user.id,id))return;
         const current=getSession(id);
         if(!current||current.created_by_user_id!==user.id||current.parent_session_id||current.mode!=='session'||
-           current.private_knowledge_state==='isolated'||current.agent_session_host!=='managed'||
+           current.private_knowledge_state==='isolated'||sessionAgentHost(current,adapter)!=='managed'||
            !['running','detached'].includes(current.status)||!canUseSessionEnvironment(current,user.id)||
            nativeConversationId(current)!==nativeId||session.agent_environment_id!==current.agent_environment_id||
            current.project_id!==session.project_id||agentForSession(current)!==adapter)return;

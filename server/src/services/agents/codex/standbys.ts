@@ -48,7 +48,8 @@ export async function reconcileStandbys(signal:AbortSignal,previousProjects=new 
   return {...standbyCoverage(),missing:standbyGaps()};
 }
 
-export function startStandbys(){
+export function startStandbys(maintain:(signal:AbortSignal)=>Promise<void>){
+  let maintaining=false,nextMaintenance=0;
   const controller=new AbortController();
   let current:Promise<void>|undefined,again=false;
   let timer:NodeJS.Timeout;
@@ -59,6 +60,14 @@ export function startStandbys(){
     if(current){again=true;return;}
     clearTimeout(timer);
     timer=setTimeout(()=>{
+      // Share the existing maintenance tick. Slow CLI handshakes must not
+      // delay native recovery or its shutdown. Each adapter owns cancellation.
+      if(!maintaining && performance.now()>=nextMaintenance){
+        maintaining=true;
+        nextMaintenance=performance.now()+60_000;
+        void maintain(controller.signal).catch(()=>console.warn('Automatic switch preparation failed'))
+          .finally(()=>{maintaining=false;});
+      }
       current=reconcileStandbys(controller.signal,projects).then(coverage=>{
         const key=JSON.stringify(coverage);
         if(last!==key&&!controller.signal.aborted)console.info('[Codex standby]',coverage);

@@ -468,6 +468,7 @@ export function stdioAdapter(
         });
       },
       release,
+      warmOnAutomaticSwitch: true,
       warmFresh,
       discardFresh: discard,
       prepareFresh: async (c, preference) => {

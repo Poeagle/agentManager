@@ -860,9 +860,11 @@ export interface AgentLifecyclePort {
   drainForShutdown?(signal: AbortSignal): Promise<void>;
   /** Static capability: preparing a fresh session can accept a model preference. */
   supportsFreshModel?: boolean;
+  /** Opt in to preparing a blank when the automatic send rule already requires a switch. */
+  warmOnAutomaticSwitch?: boolean;
   /** Best-effort only. No input, binding change or durable history is allowed.
    * Foreground preparation still validates the actual settings and ownership. */
-  warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'): Promise<void>;
+  warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'|'automatic'): Promise<void>;
   /** Overlap a read-only check of an existing reservation with foreground work.
    * No creation, binding changes or cached authorization. */
   probeFresh?(context: AgentContext): void;

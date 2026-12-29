@@ -891,6 +891,69 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     } finally { finish(); await change; spy.mockRestore(); }
   });
 
+  it('prepares a long-idle automatic brief before the user returns, without starting another process on send', async () => {
+    const {warmAutomaticSwitches} = await import('../src/services/agents/automatic-standbys.js');
+    const fields = {...data.fields, modelCapabilities:JSON.stringify({model2:{context_window:128000}})};
+    expect((await app.inject({url:path+'/fixture',method:'PUT',headers:write,payload:{...data,fields}})).statusCode).toBe(200);
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session, project_path:db.dir});
+    // No live source or foreground hint survives a restart.
+    await engine.stream.shutdown?.();
+    const log = new Journal(homeFor(agent,c.nativeId!));
+    const timestamp = new Date(Date.now()-189*60_000).toISOString();
+    const id = randomUUID();
+    try {
+      log.save({id,role:'user',text:'111',turn_id:id,timestamp});
+      log.save({id:randomUUID(),role:'assistant',phase:'final',text:'reply',turn_id:id,timestamp,
+        statistics:{turn_id:id,sequence:0,requests:1,tool_calls:0,tool_rounds:0,complete:true,item_at:timestamp,
+          tokens:{input_tokens:20854,output_tokens:195,total_tokens:21049}}},
+        {input_tokens:20854,total_tokens:21049},'model2');
+    } finally { log.close(); }
+    const policy = (minutes:number) => getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+      .run('conversation_send_guard',JSON.stringify({enabled:true,rules:[{action:'brief',conditions:{operator:'and',
+        conditions:[{type:'idle_minutes',value:minutes},{type:'context_percent',value:5}]}}]}));
+    const signal = new AbortController().signal;
+    const homes = () => readdirSync(join(homeFor(agent,c.nativeId!), '..'));
+    const spy = vi.spyOn(Rpc.prototype,'call');
+    const starts = () => spy.mock.calls.filter(([method])=>['initialize','get_state'].includes(method)).length;
+    try {
+      policy(240);
+      await warmAutomaticSwitches(signal);
+      expect(homes()).toEqual([c.nativeId]);
+      policy(120);
+      deny();
+      await warmAutomaticSwitches(signal);
+      expect(homes()).toEqual([c.nativeId]);
+      getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(binding,user);
+      await warmAutomaticSwitches(signal);
+      const ready = homes().find(home=>home!==c.nativeId);
+      expect(ready).toBeDefined();
+      expect(manager.getSession(session.id)?.native_session_id).toBe(c.nativeId);
+      await warmAutomaticSwitches(signal);
+      expect(starts()).toBe(1);
+      const url = '/api/sessions/'+session.id;
+      const post = (action:string,payload:Record<string,unknown>) =>
+        app.inject({method:'POST',url:url+'/'+action,headers:{cookie},payload});
+      const draft = {source:'conversation',input:'123221',client_id:randomUUID()};
+      const blocked = await post('input',draft);
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json().send_guard).toMatchObject({required_action:'brief',native_id:c.nativeId,can_new:true});
+      const brief = await app.inject({url:url+'/conversation/brief?expected_native_id='+c.nativeId+'&draft_bytes=6',headers:{cookie}});
+      expect(brief.json().prefix).toContain('111');
+      const input = brief.json().prefix + draft.input;
+      const switched = await post('new-conversation',{expected_native_id:c.nativeId,brief:true,brief_check_input:input});
+      expect(switched.json()).toMatchObject({ok:true,send_guard:{native_id:ready,required_action:null}});
+      const next = agentContext({...manager.getSession(session.id)!,project_path:db.dir});
+      expect(next.nativeId).toBe(ready);
+      expect((await engine.history.read(next,{}))?.messages).toEqual([]);
+      const sent = await post('input',{...draft,input,expected_native_id:ready,guard_token:switched.json().send_guard.token});
+      expect(sent.statusCode).toBe(202);
+      await vi.waitFor(async()=>expect((await engine.runtime.read(next)).state).toBe('idle'));
+      expect((await engine.history.read(next,{}))?.messages.filter(m=>m.role==='user').map(m=>m.text)).toEqual([input]);
+    } finally { spy.mockRestore(); }
+  });
+
   it('renews a visible blank past idle shutdown and releases it when interest stops', async () => {
     const {session} = (await create(binding)).json();
     const c = agentContext({...session,project_path:db.dir},{actorUserId:user});
