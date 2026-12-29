@@ -422,7 +422,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ranking-summary > div { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
-.ranking-summary .ranking-requests { color: var(--usage-count); }
+.account-ranking .ranking-requests { color: var(--usage-count); }
 .ranking-summary .ranking-amount { color: var(--error); font-weight: 700; }
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
 .account-ranking .table-wrap { max-height: 57dvh; }
@@ -448,7 +448,8 @@
 }
 @media (max-width: 440px) {
   .account-ranking .phone-ranking-table :is(th, td) { padding-inline: 2px; }
-  .account-ranking .phone-ranking-table .ranking-activity { padding-inline-end: 6px; }
+  .account-ranking .phone-ranking-table thead th { font-size: 11px; }
+  .account-ranking > header + div { padding-inline: 10px; }
   .account-ranking button.ci-group-label {
     display: grid;
     grid-template-columns: 16px 14px minmax(0, 1fr);
@@ -458,11 +459,10 @@
   .account-ranking tr[data-depth="1"] .ci-model-toggle-spacer { width: 9px; }
 }
 @media (max-width: 374px) {
-  .account-ranking .phone-ranking-table thead th { font-size: 11px; }
+  .account-ranking .phone-ranking-table thead th { min-width: calc(2em + 6px); white-space: normal; text-wrap: balance; }
   .account-ranking .ci-count { display: none; }
   .account-ranking > header { gap: 8px 4px; padding-inline: 10px; }
   .account-ranking > header h3 { font-size: 14px; }
-  .account-ranking > header + div { padding-inline: 10px; }
   .ranking-account > div { column-gap: 6px; }
   .ranking-summary > div { column-gap: 6px; }
 }

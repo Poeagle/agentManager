@@ -637,6 +637,8 @@ it('switches between reset periods and the daily total without stacking rows or 
     expect(within(dialog).getByRole('table')).toHaveTextContent(quota);
     expect(within(dialog).getAllByRole('rowheader')).toHaveLength(1);
     expect(dialog).toHaveTextContent(count+' 次请求');
+    expect(within(dialog).getByRole('columnheader',{name:'调用次数'})).toBeVisible();
+    expect(within(dialog).getByRole('cell',{name:String(count)})).toBeVisible();
     expect(within(dialog).getByText('Token',{selector:'span[title]'})).toHaveAttribute('title',(count*100).toLocaleString('en-US'));
     expect(dialog).toHaveTextContent('预估 '+count+'.00 USD');
   };

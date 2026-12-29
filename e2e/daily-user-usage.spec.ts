@@ -745,6 +745,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台1 用户');
       await expect(ranking.getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
+      await expect(ranking.getByRole('columnheader',{name:'调用次数'})).toBeInViewport({ratio:1});
+      await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});
       await expect(ranking.locator('.ranking-activity time')).toHaveAttribute('datetime',at(-1));
       await expect(ranking.getByRole('group',{name:'今日时段'})).toHaveCount(0);
       const checkHeading=async()=>{
@@ -788,14 +790,15 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(periods.getByRole('button',{name:'总计',pressed:true})).toBeVisible();
       const dimension=ranking.getByRole('group',{name:'排名维度'});
       expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
-      for(const [name,time,amount,share] of [
-        ['总计','00:00 至 00:42','77.35','1.50%'],
-        ['重置前','00:00 至 00:37','75.35','1.50%'],
-        ['重置后','00:37 至 00:42','2.00','0.00%'],
+      for(const [name,time,amount,share,calls] of [
+        ['总计','00:00 至 00:42','77.35','1.50%','33'],
+        ['重置前','00:00 至 00:37','75.35','1.50%','31'],
+        ['重置后','00:37 至 00:42','2.00','0.00%','2'],
       ]){
         await periods.getByRole('button',{name}).click();
         await expect(periods.getByRole('button',{name,pressed:true})).toBeVisible();
         await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
+        await expect(ranking.getByRole('cell',{name:calls,exact:true})).toBeVisible();
         await expect(ranking.locator('td.ranking-activity')).toHaveText(name==='重置前'?'00:36':'00:41');
         await expect(ranking.locator('tbody tr td:last-child')).toHaveText(share);
         await expect(ranking.locator('.ranking-summary')).toContainText(amount+' USD');
@@ -815,6 +818,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(users.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await users.getByRole('button',{name:'展开 成员甲'}).click();
       await expect(users.getByRole('rowheader',{name:'reportstudy'})).toHaveText('reportstudy');
+      await expect(users.getByRole('cell',{name:'33',exact:true})).toHaveCount(2);
       await expect(users.locator('td.ranking-activity')).toHaveText(['00:41','00:41']);
       await expect(users.locator('.ranking-activity time').last()).toBeInViewport({ratio:1});
       expect(await users.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
