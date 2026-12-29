@@ -1,0 +1,355 @@
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
+import { createUser } from '../src/auth.js';
+import { getDb } from '../src/db/index.js';
+import { createTestDatabase } from './helpers/database.js';
+import { getAgent, agentContext } from '../src/services/agents/index.js';
+import {
+  collectAccountStatus,
+  initAccountStatus,
+  publicAccountStatus,
+} from '../src/services/agents/codex/account-status.js';
+import * as balance from '../src/services/agents/codex/engine-balance.js';
+import * as stream from '../src/services/agents/codex/stream.js';
+import { managedProviders } from '../src/services/agents/stdio/providers.js';
+import { openGateway } from '../src/services/agents/stdio/provider.js';
+import { sharedApi } from '../src/services/agents/codex/shared-api.js';
+import { claudeRuntimeProvider, visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
+import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
+import Fastify from 'fastify';
+import { WebSocketServer } from 'ws';
+import { createServer } from 'node:http';
+let db: ReturnType<typeof createTestDatabase>, user: string;
+const rpc = vi.fn();
+const model = 'gpt-test',
+  binding = 'provider:_sub_native';
+const completion = {
+  type: 'response.completed',
+  response: {
+    id: 'resp_id',
+    model,
+    status: 'completed',
+    output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello' }] }],
+    usage: { input_tokens: 2000, input_tokens_details: { cached_tokens: 1728 }, output_tokens: 3 },
+  },
+};
+const post = globalThis.fetch;
+const upstream = vi.fn();
+function deny() {
+  getDb()
+    .prepare(
+      'INSERT OR REPLACE INTO agent_environment_user_access(environment_id,user_id,allowed,can_control) VALUES(?,?,0,0)',
+    )
+    .run('native', user);
+}
+beforeEach(async () => {
+  vi.clearAllMocks();
+  db = createTestDatabase();
+  initAccountStatus();
+  user = createUser({ username: 'reader', password: 'fixture-only' }).id;
+  rpc.mockImplementation(async (method: string) => {
+    switch (method) {
+      case 'config/read':
+        return { config: { model } };
+      case 'account/read':
+        return { account: { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'pro' } };
+      case 'getAuthStatus':
+        return { authMethod: 'chatgpt', authToken: 'opaque-fixture' };
+      case 'model/list':
+        return {
+          data: [
+            {
+              model,
+              displayName: model,
+              supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+              secret: 'never-publish',
+            },
+            { model: 'hidden', hidden: true },
+          ],
+        };
+      default:
+        return {};
+    }
+  });
+  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) => callback(rpc));
+  await collectAccountStatus('native');
+  vi.spyOn(balance, 'cachedEngineModelCatalog').mockReturnValue({
+    state: 'ready',
+    checked_at: null,
+    default_model: model,
+    models: [
+      {
+        model,
+        name: model,
+        description: '',
+        defaultEffort: 'high',
+        efforts: [{ value: 'high', description: '' }],
+      },
+    ],
+  });
+  upstream.mockImplementation(
+    async () =>
+      new Response('data: ' + JSON.stringify(completion) + '\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  );
+  vi.stubGlobal('fetch', upstream);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  db.cleanup();
+});
+it.each(['pi', 'deepseek', 'opencode'])(
+  'binds %s to an authorized subscription and preserves the cache across reconnects',
+  async (agent) => {
+    const engine = getAgent(agent);
+    const choices = engine.environment!.choices!(user);
+    expect(choices).toContainEqual(
+      expect.objectContaining({ id: binding, models: [model], reasoning_efforts: { [model]: ['high'] } }),
+    );
+    expect(JSON.stringify([choices, publicAccountStatus('native')])).not.toMatch(
+      /never-publish|opaque-fixture|supportedReasoning/,
+    );
+    const launch = engine.launch!.validateCollaborationLaunch!;
+    const pick = { agent_id: agent, environment_id: binding, model_id: model, reasoning_effort: 'high' };
+    expect(await launch(user, 'project', pick)).toMatchObject({ preference: { model, effort: 'high' } });
+    expect(await launch(user, 'project', { ...pick, reasoning_effort: 'invalid' })).toHaveProperty('error');
+    const source = managedProviders(agent, sharedApi).source;
+    const request = async (nativeId: string, stream = true, revoked = false) => {
+      const context = {
+        ...agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user, agent_environment_id: binding }),
+        nativeId,
+      };
+      const gateway = await openGateway(source, context, model, undefined, undefined, () => 'high');
+      try {
+        if (revoked) deny();
+        const r = await post(gateway.url + '/responses', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            input: [{ role: 'user', content: 'hello' }],
+            prompt_cache_key: 'random-client-value',
+            tools: [{ type: 'function', name: 'read' }],
+            stream,
+            max_output_tokens: 100,
+          }),
+        });
+        expect(r.status).toBe(revoked ? 403 : 200);
+        const text = await r.text();
+        if (!revoked) expect(text).toContain('1728');
+        expect(text).not.toContain('opaque-fixture');
+      } finally {
+        await gateway.close();
+      }
+    };
+    await request('first');
+    await request('first', false);
+    await request('second');
+    const calls = upstream.mock.calls.map(([url, init]) => {
+      expect(String(url)).toBe('https://chatgpt.com/backend-api/codex/responses');
+      const body = JSON.parse(init.body);
+      expect(body).toMatchObject({
+        model,
+        store: false,
+        stream: true,
+        reasoning: { effort: 'high' },
+        tools: [{ type: 'function', name: 'read' }],
+      });
+      expect(body).not.toHaveProperty('max_output_tokens');
+      expect(body.prompt_cache_key).not.toBe('random-client-value');
+      expect(new Headers(init.headers).get('session_id')).toBe(body.prompt_cache_key);
+      return body.prompt_cache_key;
+    });
+    expect(calls[0]).toBeTruthy();
+    expect(calls[0]).toBe(calls[1]);
+    expect(calls[0]).not.toBe(calls[2]);
+    await request('third', true, true);
+    expect(upstream).toHaveBeenCalledTimes(3);
+    expect(engine.environment!.canUse(binding, user)).toBe(false);
+  },
+);
+it('converts Claude requests with a scope-bound credential and refuses reuse after revocation', async () => {
+  const env = 'claude-provider:_codex__sub_native';
+  expect(visibleClaudeEnvironments(user).map((p) => p.id)).toContain(env);
+  const session = { id: 'fixture', agent_environment_id: env, created_by_user_id: user };
+  getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p', 'test', db.dir, user);
+  getDb()
+    .prepare(
+      "INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id) VALUES('fixture','p','test','running','session','claude','claude','test-native',?,?)",
+    )
+    .run(user, env);
+  const provider = claudeRuntimeProvider(session, undefined, { materializeNative: false })!;
+  const app = Fastify();
+  try {
+    await app.register(protocolProxyPlugin);
+    const send = (key: string) =>
+      app.inject({
+        url: '/claude-providers/' + provider.id + '/v1/messages',
+        method: 'POST',
+        headers: { 'x-api-key': key },
+        payload: { model, messages: [{ role: 'user', content: 'hi' }] },
+      });
+    expect((await send('wrong')).statusCode).toBe(401);
+    const result = await send(provider.authToken);
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({
+      content: [{ type: 'text', text: 'hello' }],
+      usage: { cache_read_input_tokens: 1728 },
+    });
+    deny();
+    expect((await send(provider.authToken)).statusCode).toBe(403);
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally {
+    await app.close();
+  }
+});
+
+it('uses the selected local account socket and rechecks access while authorization is in flight', async () => {
+  vi.mocked(stream.withCodexConnection).mockRestore();
+  const socket = db.dir + '/fixture.sock';
+  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socket);
+  const listener = createServer();
+  const wss = new WebSocketServer({ server: listener });
+  let revoke = false;
+  wss.on('connection', (peer) =>
+    peer.on('message', async (data) => {
+      const { id, method, params } = JSON.parse(String(data));
+      if (!id) return;
+      if (revoke && method === 'getAuthStatus') deny();
+      peer.send(JSON.stringify({ id, result: await rpc(method, params) }));
+    }),
+  );
+  try {
+    await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(socket, resolve));
+    const { sendSubscription } = await import('../src/services/agents/codex/subscription.js');
+    const send = () =>
+      sendSubscription(
+        '_sub_native',
+        user,
+        'session',
+        {
+          model,
+          input: [
+            { role: 'system', content: 'instructions' },
+            { role: 'user', content: 'hi' },
+          ],
+          stream: true,
+        },
+        new AbortController().signal,
+      );
+    expect((await send()).ok).toBe(true);
+    expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
+      instructions: 'instructions',
+      input: [{ role: 'user', content: 'hi' }],
+    });
+    revoke = true;
+    await expect(send()).rejects.toThrow('账号已变化');
+    expect(upstream).toHaveBeenCalledTimes(1);
+  } finally {
+    for (const peer of wss.clients) peer.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  }
+});
+
+it('refreshes once on a rejected bearer and never resubmits an ambiguous failure', async () => {
+  const { sendSubscription } = await import('../src/services/agents/codex/subscription.js');
+  const payload = { model, input: 'hi', stream: true };
+  const send = () => sendSubscription('_sub_native', user, 'one', payload, new AbortController().signal);
+  upstream.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect((await send()).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith('getAuthStatus', { includeToken: true, refreshToken: true });
+  expect(upstream.mock.calls[0][1].body).toEqual(upstream.mock.calls[1][1].body);
+  upstream.mockRejectedValueOnce(Error('fixture timeout'));
+  await expect(send()).rejects.toThrow('fixture timeout');
+  expect(upstream).toHaveBeenCalledTimes(3);
+  rpc.mockResolvedValueOnce({ account: { email: 'changed@example.invalid', type: 'chatgpt' } });
+  await expect(send()).rejects.toThrow('订阅登录已变化');
+  expect(upstream).toHaveBeenCalledTimes(3);
+});
+it('keeps the exact tool pair and signed reasoning in a repeated prefix and disallows unsupported continuations', async () => {
+  const { sendSubscription } = await import('../src/services/agents/codex/subscription.js');
+  const input = [
+    { role: 'user', content: 'hi' },
+    { type: 'reasoning', encrypted_content: 'fixture-record', summary: [] },
+    { type: 'function_call', name: 'read', call_id: 'call_1', arguments: '{}' },
+    { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
+  ];
+  const send = (body: object) =>
+    sendSubscription(
+      '_sub_native',
+      user,
+      'one',
+      { model, input, stream: true, ...body },
+      new AbortController().signal,
+    );
+  expect((await send({ previous_response_id: 'resp_not_retained' })).status).toBe(400);
+  await send({});
+  await send({ input: [...input, { role: 'user', content: 'more' }] });
+  for (const [, init] of upstream.mock.calls)
+    expect(JSON.parse(init.body).input.slice(0, input.length)).toEqual(input);
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+it('distinguishes unknown cache counts, explicit misses and DeepSeek cache receipts', async () => {
+  const { geminiUsage } = await import('../src/services/agents/codex/gemini-bridge.js');
+  const { chatUsageToResponsesUsage: usage } =
+    await import('../src/services/agents/codex/responses-chat-bridge.js');
+  expect(geminiUsage({ promptTokenCount: 16 })?.input_tokens_details?.cached_tokens).toBeUndefined();
+  expect(
+    geminiUsage({ promptTokenCount: 16, cachedContentTokenCount: 0 })?.input_tokens_details.cached_tokens,
+  ).toBe(0);
+  expect(usage({ prompt_tokens: 16 }).input_tokens_details?.cached_tokens).toBeUndefined();
+  expect(
+    usage({ prompt_tokens: 16, prompt_cache_hit_tokens: 12, prompt_cache_miss_tokens: 4 }).input_tokens_details
+      .cached_tokens,
+  ).toBe(12);
+  expect(
+    usage({ prompt_tokens: 16, prompt_cache_hit_tokens: 12, prompt_cache_miss_tokens: 6 }).input_tokens_details
+      ?.cached_tokens,
+  ).toBeUndefined();
+});
+it.each(['pi', 'opencode', 'deepseek'])(
+  'routes %s Grok and Gemini subscriptions to the existing authenticated bridge',
+  async (agent) => {
+    const { saveGrokCredential, grokCliBaseUrl } =
+      await import('../src/services/agents/codex/grok-subscription.js');
+    const { saveGeminiCredential, geminiCodeAssistBase } =
+      await import('../src/services/agents/codex/gemini-subscription.js');
+    const { updateAgentManagement } = await import('../src/services/agents/management-store.js');
+    const creds = {
+      accessToken: 'fixture-access',
+      refreshToken: 'fixture-refresh',
+      expiresAt: Date.now() + 3600000,
+      email: 'fixture@example.invalid',
+    };
+    saveGrokCredential('grok', creds);
+    saveGeminiCredential('gemini', { ...creds, projectId: 'test', tierName: 'Test', tierId: 'test' });
+    updateAgentManagement('codex', (current) => ({
+      ...current,
+      providers: ['grok', 'gemini'].map((id) => ({
+        id,
+        name: id,
+        kind: 'responses',
+        enabled: true,
+        fields: {
+          models: [id + '-test'],
+          authMode: id + '_subscription',
+          baseUrl: id === 'grok' ? grokCliBaseUrl : geminiCodeAssistBase,
+          protocol: id === 'grok' ? 'responses' : 'gemini',
+        },
+      })),
+    }));
+    const source = managedProviders(agent, sharedApi).source;
+    for (const id of ['gemini', 'grok']) {
+      const selected = source.choices(user).find((p) => p.id === 'provider:' + id);
+      expect(selected?.models).toEqual([id + '-test']);
+      const route = source.route(selected!.id);
+      expect(route.baseUrl).toMatch(
+        new RegExp('^http://127[.]0[.]0[.]1:[0-9]+/api/codex-providers/' + id + '/v1$'),
+      );
+      expect(JSON.stringify([route, selected])).not.toMatch(/fixture-access|fixture-refresh/);
+    }
+  },
+);

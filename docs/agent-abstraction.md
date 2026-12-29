@@ -27,6 +27,14 @@ flowchart TB
 
 DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实例。Agent Manager 的 Provider 表格复用上游与模型的展示形式，Harness 插件负责读写其原生 Provider、凭据和模型选择，Agent Manager 保存与当前实例绑定的默认 Provider 和模型标识。此能力由网页 agent 使用，运行在 Harness 的对话由其自身管理。[DeepSeek Harness 网页 agent](deepseek-harness-web.md)
 
+### 创建 agent 和复用账号
+
+创建时按引擎展示一项「账号 / API Key」，其中包含已授权的可用账号和 API。切换引擎按来源标识匹配，创建后固定环境，撤权、模型不兼容或来源失效时拒绝请求。原生会话保留自身的历史、工具和恢复协议。托管引擎通过 ModelSource 选择模型和推理强度。使用权不包含环境控制权、凭据导出或将订阅转换成 API Key 的权限。
+
+Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。仅明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
+
+跨引擎调用 Codex 订阅时按用户、账号、平台和原生会话、模型生成稳定缓存键，保留历史前缀、工具调用配对和加密推理内容。使用完整历史及 store=false，不接受依赖上游保留状态的续接。重连复用相同键，新开会话使用新键。不同引擎的系统提示和工具定义可不同，缓存命中以各上游实际回执为准。未报告缓存数保持未知，明确报告 0 才计为未命中。
+
 ### Codex 的 Grok 订阅接入
 
 xAI Responses 仅支持服务端原生工具搜索。桥接器把 Codex 的客户端 `tool_search` 转成普通函数，收到调用后恢复为 Codex 搜索事件。后续请求携带已发现的工具定义和配对的调用结果。

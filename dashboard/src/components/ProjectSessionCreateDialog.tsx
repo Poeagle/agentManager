@@ -13,42 +13,59 @@ import { conversationClientId } from '../lib/conversation-timeline';
 
 type PhoneContext={userId:string;sessions:Session[]};
 
-function LaunchModel({phone,projectId,cli,account,value,onChange}:{
-  phone:PhoneContext;projectId:string;cli:string;account:string;value:string;onChange:(value:string)=>void;
+function Effort({levels,value,onChange}:{levels?:string[];value:string;onChange:(level:string)=>void}) {
+  if(!levels?.length)return null;
+  return <div className="project-open-mode">
+    <label htmlFor="launch-effort">推理强度</label>
+    <div className="project-open-select-wrap">
+      <select id="launch-effort" value={value} onChange={e=>onChange(e.target.value)}>
+        <option value="">默认</option>
+        {levels.filter(level=>level!=='default').map(level=><option key={level} value={level}>{level}</option>)}
+      </select><ChevronDown size={15} aria-hidden/>
+    </div>
+  </div>;
+}
+
+function LaunchModel({phone,projectId,cli,account,value,onChange,known,effort,onEffort}:{
+  known?:string[];effort:string;onEffort:(value:string)=>void;phone?:PhoneContext;projectId:string;cli:string;account:string;value:string;onChange:(value:string)=>void;
 }) {
-  const available=phone.sessions.filter(s=>s.project_id===projectId && s.created_by_user_id===phone.userId && !s.parent_session_id);
+  const available=phone?.sessions.filter(s=>s.project_id===projectId && s.created_by_user_id===phone.userId && !s.parent_session_id)??[];
   const same=available.find(s=>sessionAgent(s).id===cli);
   const source=cli==='codex'?undefined:same ?? available.find(s=>s.mode==='session');
   const catalog=useQuery({
-    queryKey:['phone-launch-models',phone.userId,projectId,cli,account,source?.id],
+    queryKey:['launch-models',phone?.userId,projectId,cli,account,source?.id],
+    enabled:!known?.length,
     queryFn:async({signal})=>{
       if(cli==='codex'){
         const {models}=await api.codexEnvironments.scheduledModels(projectId,account);
-        return models.map(m=>m.model);
+        return models.map(m=>({id:m.model,efforts:m.efforts?.map(e=>e.value)}));
       }
       if(!source)return [];
       if(same){
         const {models}=await api.codexEnvironments.sessionModels(same.id,account,signal);
-        return models.map(m=>m.model);
+        return models.map(m=>({id:m.model,efforts:undefined}));
       }
       const {models}=await api.sessions.engineModels(source.id,cli,account);
-      return models.map(m=>m.model_id);
+      return models.map(m=>({id:m.model_id,efforts:undefined}));
     },
     staleTime:30_000,retry:false,
   });
-  const models=catalog.data;
+  const models=known?.length?known:catalog.data?.map(m=>m.id);
+  const pending=!known?.length && catalog.isPending;
+  if(!phone && !pending && !models?.length)return null;
   return <>
     <div className="project-open-mode">
       <label htmlFor="phone-agent-model">模型</label>
-      {catalog.isPending || models?.length ? <div className="project-open-select-wrap">
-        <select id="phone-agent-model" value={value} disabled={catalog.isPending} onChange={e=>onChange(e.target.value)}>
-          <option value="">{catalog.isPending?'正在读取…':'账号默认'}</option>
+      {pending || models?.length ? <div className="project-open-select-wrap">
+        <select id="phone-agent-model" value={value} disabled={pending} onChange={e=>onChange(e.target.value)}>
+          <option value="">{pending?'正在读取…':'账号默认'}</option>
           {models?.map(id=><option key={id} value={id}>{id}</option>)}
         </select><ChevronDown size={15} aria-hidden/>
       </div> : <input id="phone-agent-model" type="text" maxLength={160} autoComplete="off" autoCapitalize="none"
           value={value} placeholder="留空使用账号默认" onChange={e=>onChange(e.target.value)}/>}
     </div>
-    {!catalog.isPending && !models?.length && <p className="project-open-message" role="status">
+    {cli==='codex' && <Effort levels={catalog.data?.find(m=>m.id===value)?.efforts} value={effort} onChange={onEffort}/>}
+    {!pending && !models?.length && <p className="project-open-message" role="status">
       暂无模型列表，可输入模型 ID 或使用默认模型。
       {catalog.isError && <button type="button" onClick={()=>void catalog.refetch()}>重试</button>}
     </p>}
@@ -64,7 +81,11 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   // Leave marked text and its selection to the native IME until creation.
   const nameField=useRef<HTMLTextAreaElement>(null);
   const composing=useRef(false);
-  const [model,setModel]=useState('');
+  const [model,chooseModel]=useState('');
+  const [effort,setEffort]=useState('');
+  const [known,setKnown]=useState<string[]>();
+  const [control,setControl]=useState<boolean>();
+  const setModel=useCallback((id:string)=>{chooseModel(id);setEffort('');},[]);
   const [engine,setEngine]=useState(()=>projectOpenModes(project)[0]?.id);
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
   const [preferred,setPreferred]=useState<string>();
@@ -72,18 +93,21 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const selected=providers?.find(item=>item.id===environmentId)??providers?.find(item=>preferred&&item.api_key_id===preferred)??providers?.[0];
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
-  const chooseEnvironment=useCallback((id:string|undefined,key?:string)=>{
+  const activeModel=selected && (selected.models.includes(model)?model:selected.defaultModel);
+  const chooseEnvironment=useCallback((id:string|undefined,key?:string,models?:string[],canControl?:boolean)=>{
+    setKnown(models);
+    setControl(canControl);
     if(id)setPreferred(key);
     setModel('');
     setEnvironmentId(id);
-  },[]);
+  },[setModel]);
   const markEnvironmentReady=useCallback((ready:boolean)=>{
     setEnvironmentReady(ready);
   },[]);
   const standby=useQuery({
-    queryKey:['agent-standby',project.id,environmentId,model.trim()],
+    queryKey:['agent-standby',project.id,environmentId,model.trim(),effort],
     enabled:engine==='codex'&&environmentReady&&!!environmentId,
-    queryFn:()=>api.sessions.prepare(project,environmentId!,model.trim()||undefined),
+    queryFn:()=>effort?api.sessions.prepare(project,environmentId!,model.trim(),undefined,effort):api.sessions.prepare(project,environmentId!,model.trim()||undefined),
     retry:false,refetchOnMount:'always',refetchInterval:60_000,gcTime:0,
   });
   const mutation = useMutation({
@@ -92,8 +116,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
       const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode,
         ...(phone && name ? {tab_name:name} : {}),
-        ...(selected?{environment_id:selected.id,launch_preference:{model_id:selected.models.includes(model)?model:selected.defaultModel}}:{}),
-        ...(phone && !providers && model.trim() && environmentId ? {launch_preference:{model_id:model.trim()}} : {}),
+        ...(selected?{environment_id:selected.id,launch_preference:{model_id:activeModel!,...effort&&{reasoning_effort:effort}}}:{}),
+        ...(!providers && model.trim() && environmentId ? {launch_preference:{model_id:model.trim(),...effort&&{reasoning_effort:effort}}} : {}),
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
         ...(mode === 'session' ? { cli_type: cli, ...(cli==='codex'&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
@@ -145,7 +169,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       </div>}
       {providers && (selected ? <>
         <div className="project-open-mode">
-          <label htmlFor="launch-provider">{phone?'账号':'Provider'}</label>
+          <label htmlFor="launch-provider">{phone?'账号':'账号 / API Key'}</label>
           <div className="project-open-select-wrap">
             <select id="launch-provider" value={selected.id} onChange={e=>chooseEnvironment(e.target.value,providers.find(p=>p.id===e.target.value)?.api_key_id)}>
               {providers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
@@ -155,18 +179,19 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         <div className="project-open-mode">
           <label htmlFor="launch-model">模型</label>
           <div className="project-open-select-wrap">
-            <select id="launch-model" value={selected.models.includes(model)?model:selected.defaultModel} onChange={e=>setModel(e.target.value)}>
+            <select id="launch-model" value={activeModel} onChange={e=>setModel(e.target.value)}>
               {selected.models.map(m=><option key={m} value={m}>{m}</option>)}
             </select><ChevronDown size={15} aria-hidden/>
           </div>
         </div>
-      </> : <p role="alert" className="project-open-error">暂无已授权的 API Provider，请先在 Agent 配置中添加或启用。</p>)}
+        <Effort levels={selected.reasoning_efforts?.[activeModel!]} value={effort} onChange={setEffort}/>
+      </> : <p role="alert" className="project-open-error">暂无已授权的账号或 API Key，请先在 Agent 配置中添加或启用。</p>)}
       {cli === 'codex' ? <CodexCreateEnvironment preferred={preferred} phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment preferred={preferred} phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
       {cli==='codex' && environmentReady && (standby.isError
         ? <p className="project-open-message" role="alert">{standby.error.message} <button type="button" onClick={()=>void standby.refetch()}>重新准备</button></p>
         : !standby.data?.ready && <p className="project-open-message" role="status">正在准备备用线程…</p>)}
-      {phone && cli && environmentId && environmentReady && <LaunchModel key={cli+':'+environmentId}
+      {!providers && cli && environmentId && environmentReady && control!==false && <LaunchModel known={known} effort={effort} onEffort={setEffort} key={cli+':'+environmentId}
         phone={phone} projectId={project.id} cli={cli} account={environmentId} value={model} onChange={setModel}/>}
       {phone ? <label className="phone-create-memory">
         个人记忆与 Skill

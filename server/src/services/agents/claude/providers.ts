@@ -1,3 +1,4 @@
+import {subscriptionAccounts,subscriptionProviders} from '../codex/subscription.js';
 import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
 import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
@@ -203,7 +204,7 @@ function adaptiveThinkingField(
 }
 
 function configuredProviders(): StoredProvider[] {
-  return runtimeProviders('claude');
+  return [...runtimeProviders('claude'), ...subscriptionProviders()];
 }
 
 /** Native Anthropic uses the same encrypted provider store after migration. */
@@ -827,7 +828,7 @@ export function claudeSessionAccountLabel(session: { agent_environment_id?: stri
 
 export function visibleClaudeEnvironments(userId: string) {
   const shared = configuredProviders().filter(p => p.id.startsWith('_codex_')).map(p => ({
-    ...p, status: 'ready', authentication: { status: 'authenticated' },
+    ...p, models:modelField(p), status: 'ready', authentication: { status: 'authenticated' },
   }));
   return [...enabledClaudeProviders(), ...shared].flatMap(provider => {
     const id = claudeEnvironmentName(provider.id);
@@ -835,8 +836,8 @@ export function visibleClaudeEnvironments(userId: string) {
     if (!provider.enabled || !claudeProviderAccess(provider.id, userId)) return [];
     const native = provider.id === 'anthropic';
     return [{id, name:native ? 'Anthropic 原生' : provider.name,
-      kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,
-      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null,
+      kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,launch_models:provider.models,
+      auth_mode:provider.id.startsWith('_codex__sub_') ? 'account' : provider.authentication.status === 'authenticated' ? 'api' : null,
       can_control:provider.id.startsWith('_codex_') ? false : canControlClaudeEnvironment(id,userId)}];
   });
 }
@@ -844,6 +845,7 @@ export function visibleClaudeEnvironments(userId: string) {
 export function claudeProviderAccess(providerId: string, userId: string): boolean {
   if (providerId.startsWith('_codex_')) {
     const sourceId = providerId.slice('_codex_'.length);
+    if(sourceId.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===sourceId);
     return canUseEnvironment('codex', sourceId === 'native' ? 'native' : `provider:${sourceId}`, userId);
   }
   return hasClaudeAccess(claudeEnvironmentName(providerId), userId);
@@ -918,6 +920,7 @@ export function claudeUsageEngines(userId: string) {
 function hasClaudeAccess(environmentId: string, userId: string) {
   if (environmentId.startsWith('claude-provider:_codex_')) {
     const id = environmentId.slice('claude-provider:_codex_'.length);
+    if(id.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===id);
     const source = id === 'native' ? id : `provider:${id}`;
     return environmentRecord(source)?.enabled !== 0 && canUseEnvironment('codex', source, userId);
   }
@@ -961,7 +964,7 @@ export function canControlClaudeEnvironment(
 }
 
 export function claudeRuntimeProvider(
-  session: { agent_environment_id?: string | null },
+  session: import('../types.js').AgentSession,
   environmentAccess?: (environmentId: string) => boolean,
   options: { materializeNative?: boolean } = { materializeNative: true },
 ): ClaudeProviderRuntime | null {
@@ -980,9 +983,12 @@ export function claudeRuntimeProvider(
       statusCode: 409,
     });
   const shared = providerId.startsWith('_codex_');
-  const authToken = shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
+  const ticket = providerId.startsWith('_codex__sub_') && session.created_by_user_id && session.id
+    ? sealAgentSecret(JSON.stringify([session.created_by_user_id,session.id]),'claude-session:'+providerId)
+    : undefined;
+  const authToken = ticket ?? (shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
     ? nativeClaudeProviderApiKey()
-    : claudeProviderApiKey(providerId);
+    : claudeProviderApiKey(providerId));
   const baseUrl = shared ? `http://127.0.0.1:${config.port}/api/claude-providers/${encodeURIComponent(providerId)}` : stringField(provider, 'baseUrl');
   if (!authToken || !baseUrl)
     throw Object.assign(Error('Claude Provider 缺少 API 地址或密钥'), {

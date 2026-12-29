@@ -787,7 +787,7 @@ export interface AgentControlResult extends ModelPreference {
   pending?: boolean;
 }
 export interface AgentEnvironmentPort {
-  choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string}>;
+  choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string;reasoning_efforts?:Record<string,string[]>}>;
   /** Normalize an adapter-declared environment id before persisting it. */
   storageId?(id: string): string;
   /** Validate an adapter-owned environment or empty id for a new session. */

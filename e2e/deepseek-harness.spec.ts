@@ -416,7 +416,7 @@ for (const phone of [false, true]) {
         const response=await route.fetch();
         const body=await response.json();
         for(const agent of body.agents)if(agent.launch_providers)agent.launch_providers=[
-          {id:'provider:mock',name:'Mock',defaultModel:'default',models:['default','alternative']}];
+          {id:'provider:mock',name:'Codex · Fixture Pro',defaultModel:'default',models:['default','alternative'],reasoning_efforts:{alternative:['high']}}];
         await route.fulfill({response,json:body});
       });
       await page.route('**/api/sessions',async route=>{
@@ -432,12 +432,13 @@ for (const phone of [false, true]) {
       const dialog=page.getByRole('dialog').last();
       for(const cli_type of ['opencode','deepseek','pi']){
         await dialog.getByLabel(phone?'类型':'选择打开方式').selectOption(cli_type);
-        await expect(dialog.getByLabel(phone?'账号':'Provider',{exact:true})).toHaveValue('provider:mock');
+        await expect(dialog.getByLabel(phone?'账号':'账号 / API Key',{exact:true})).toHaveValue('provider:mock');
         await dialog.getByLabel('模型',{exact:true}).selectOption('alternative');
+        await dialog.getByLabel('推理强度',{exact:true}).selectOption('high');
         expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
         const pending=page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/api/sessions'));
         await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
-        expect((await pending).postDataJSON()).toMatchObject({cli_type,environment_id:'provider:mock',launch_preference:{model_id:'alternative'}});
+        expect((await pending).postDataJSON()).toMatchObject({cli_type,environment_id:'provider:mock',launch_preference:{model_id:'alternative',reasoning_effort:'high'}});
         await expect(dialog.getByRole('alert')).toContainText('测试环境已停用');
       }
     });
@@ -497,7 +498,7 @@ test('creates one upstream and selects its API key across managed project dialog
   const project=page.getByRole('dialog').last();
   for(const cli of ['opencode','deepseek','pi','claude','codex']){
     await project.getByLabel('选择打开方式').selectOption(cli);
-    const provider=project.getByLabel(/^(Provider|新会话 Claude Provider|新 agent Codex 环境)$/);
+    const provider=project.getByLabel(/^(账号 \/ API Key|新会话 Claude Provider|新 agent Codex 环境)$/);
     if(cli==='opencode')await provider.selectOption({label:'Test gateway / review · A'});
     await expect(provider).toHaveValue((cli==='claude'?'claude-provider:_codex_':'provider:')+id);
     if(cli==='pi')await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-mini');
@@ -569,7 +570,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
     const dialog=page.getByRole('dialog').last();
     await dialog.getByLabel('选择打开方式').selectOption(cli);
-    await dialog.getByLabel('Provider',{exact:true}).selectOption({label:id});
+    await dialog.getByLabel('账号 / API Key',{exact:true}).selectOption({label:id});
     await dialog.getByLabel('模型',{exact:true}).selectOption('gpt-6.2-sol');
     await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
     const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
@@ -831,7 +832,7 @@ test('switches managed engines in place and sends after reload', async ({page}, 
   await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
   const dialog=page.getByRole('dialog').last();
   await dialog.getByLabel('选择打开方式').selectOption('opencode');
-  await dialog.getByLabel('Provider',{exact:true}).selectOption({label:id});
+  await dialog.getByLabel('账号 / API Key',{exact:true}).selectOption({label:id});
   await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const select=chat.getByLabel('选择 Engine',{exact:true});

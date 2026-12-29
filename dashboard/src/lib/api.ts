@@ -477,12 +477,12 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    prepare: (project:Pick<Project,'id'|'path'>, environment:string, model?:string,count?:number) =>
+    prepare: (project:Pick<Project,'id'|'path'>, environment:string, model?:string,count?:number,effort?:string) =>
       fetchJSON<{ready:true;count:number}>('/sessions/prepare',{method:'POST',body:JSON.stringify({
         project_id:project.id,project_path:project.path,cli_type:'codex',environment_id:environment,count,
-        ...(model?{launch_preference:{model_id:model}}:{}),
+        ...(model?{launch_preference:{model_id:model,...effort&&{reasoning_effort:effort}}}:{}),
       })}),
-    create: (data: { project_path: string; require_prepared?:boolean; tab_name?:string; launch_preference?:{model_id:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
+    create: (data: { project_path: string; require_prepared?:boolean; tab_name?:string; launch_preference?:{model_id:string;reasoning_effort?:string}; allow_private_knowledge?: boolean; task?: string; mode?: 'session'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
       fetchJSON<{ ok: boolean; session: Session }>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -1595,7 +1595,7 @@ export interface ConversationContextBreakdown {
  categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
 }
 export interface ConversationUsageUpdate {native_id:string;usage:NonNullable<ConversationControlsData['usage']>;observed_at:string}
-export interface CodexEnvironment {id:string;api_key_id?:string;name:string;kind:'native'|'provider'|'account';auth_mode?:'account'|'api'|'grok'|'gemini'|null;subscription_plan?:string|null;balance_group?:string|null;source?:'managed_host'|'managed_provider'|'system_user';provider?:string;enabled:boolean;allowed_user_ids:string[]|null;can_control?:boolean;connection?:{username:string;port:number;identityFile:string;codexCommand:string;codexHome:string;authMethod?:'key'|'password';password?:string;passwordConfigured?:boolean}}
+export interface CodexEnvironment {launch_models?:string[];id:string;api_key_id?:string;name:string;kind:'native'|'provider'|'account';auth_mode?:'account'|'api'|'grok'|'gemini'|null;subscription_plan?:string|null;balance_group?:string|null;source?:'managed_host'|'managed_provider'|'system_user';provider?:string;enabled:boolean;allowed_user_ids:string[]|null;can_control?:boolean;connection?:{username:string;port:number;identityFile:string;codexCommand:string;codexHome:string;authMethod?:'key'|'password';password?:string;passwordConfigured?:boolean}}
 export interface CodexEngineBalance {auth_mode:'account'|'api'|null;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:string|null}
 export interface ProviderUsageTab {id:string;user_id:string|null;username:string;project_id:string|null;project_name:string;name:string;status:string;native_id:string|null;model:string|null;busy:boolean|null}
 export interface EnvironmentCheck {stage:string;ok:boolean;message:string}

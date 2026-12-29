@@ -1,0 +1,213 @@
+import { createHash } from 'node:crypto';
+import { cachedAccountStatus, officialSubscription } from './account-status.js';
+import { allCodexEnvironments, engineForEnvironment, subscriptionAlias } from './environments.js';
+import { runInCodexEngine } from './engine-context.js';
+import { withCodexConnection } from './stream.js';
+import type { StoredProvider } from '../management-store.js';
+
+import { cachedEngineModelCatalog } from './engine-balance.js';
+import { getDb } from '../../../db/index.js';
+import { canUseEnvironment } from '../environment-access.js';
+
+// Reuse the existing periodic quota and model snapshots. A project listing
+// must not open a transport, contact an upstream or start an agent.
+export function subscriptionAccounts(user?: string, only?: string) {
+  const db = getDb();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_account_status'").get())
+    return [];
+  if (user !== undefined && !db.prepare('SELECT 1 FROM users WHERE id=? AND disabled=0').get(user)) return [];
+  return allCodexEnvironments(true).flatMap((e) => {
+    if (only && subscriptionAlias(e.id) !== only) return [];
+    if (!e.enabled || e.kind === 'provider' || (user !== undefined && !canUseEnvironment('codex', e.id, user)))
+      return [];
+    const status = cachedAccountStatus(e.id, e);
+    if (!status.official_subscription || !status.account?.email) return [];
+    const snapshot = cachedEngineModelCatalog(e.id, e);
+    const allowed = snapshot.models.filter((m) => /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(m.model));
+    const models = allowed.map((m) => m.model);
+    if (!models.length) return [];
+    const efforts = Object.fromEntries(allowed.map((m) => [m.model, m.efforts.map((e) => e.value)]));
+    const catalog = {
+      models,
+      efforts,
+      defaultModel: models.find((id) => id === snapshot.default_model) ?? models[0],
+    };
+    return [
+      {
+        alias: subscriptionAlias(e.id),
+        account: e.id,
+        name: 'Codex · ' + e.name,
+        email: String(status.account.email),
+        catalog,
+      },
+    ];
+  });
+}
+
+const endpoint = 'https://chatgpt.com/backend-api/codex/responses';
+type Json = Record<string, any>;
+
+export function subscriptionProviders(): StoredProvider[] {
+  return subscriptionAccounts().map(({ alias, name, catalog }) => ({
+    id: '_codex_' + alias,
+    name,
+    kind: 'shared',
+    enabled: true,
+    fields: {
+      models: catalog.models,
+      defaultModel: catalog.defaultModel,
+      protocol: 'responses',
+      baseUrl: endpoint,
+    },
+  }));
+}
+
+function check(alias: string, user: string, model: string) {
+  const account = subscriptionAccounts(user, alias)[0];
+  if (!account || !account.catalog.models.includes(model)) throw Error('账号或模型不可用');
+  return account;
+}
+
+// The existing account engine owns login and refresh. Neither client receives
+// its bearer token. The destination cannot be set by an agent or a Provider.
+async function authorization(account: string, email: string, refresh: boolean) {
+  const engine = await engineForEnvironment(account);
+  return runInCodexEngine(engine, () =>
+    withCodexConnection(async (request) => {
+      const [auth, runtime] = await Promise.all([request('account/read', {}), request('config/read', {})]);
+      if (auth.account?.email !== email || !officialSubscription(auth.account.type, runtime?.config))
+        throw Error('订阅登录已变化');
+      const result = await request('getAuthStatus', { includeToken: true, refreshToken: refresh });
+      const token = result.authToken;
+      if (!['chatgpt', 'chatgptAuthTokens'].includes(result.authMethod) || typeof token !== 'string' || !token)
+        throw Error('订阅登录不可用');
+      // A workspace hint is optional. Only the upstream validates this token.
+      let workspace: unknown;
+      try {
+        const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        workspace = claims['https://api.openai.com/auth']?.chatgpt_account_id;
+      } catch {
+        /* opaque token */
+      }
+      return {
+        authorization: 'Bearer ' + token,
+        ...(typeof workspace === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(workspace)
+          ? { 'ChatGPT-Account-Id': workspace }
+          : {}),
+      };
+    }),
+  );
+}
+
+async function completed(response: Response) {
+  if (!response.body) throw Error('订阅未返回响应');
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      pending += done ? '\n' : value;
+      const lines = pending.split('\n');
+      pending = lines.pop()!;
+      if (pending.length > 16 * 1024 * 1024) throw Error('订阅响应过大');
+      for (const line of lines) {
+        if (!line.startsWith('data:') || line.slice(5).trim() === '[DONE]') continue;
+        const event = JSON.parse(line.slice(5));
+        if (['response.completed', 'response.incomplete'].includes(event.type) && event.response)
+          return Response.json(event.response);
+      }
+      if (done) throw Error('订阅响应不完整');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function sendSubscription(
+  alias: string,
+  user: string,
+  conversation: string,
+  payload: Json,
+  signal: AbortSignal,
+) {
+  const { account, email } = check(alias, user, payload.model);
+  if (
+    !conversation ||
+    payload.previous_response_id ||
+    payload.conversation ||
+    (Array.isArray(payload.input) && payload.input.some((item: Json) => item?.type === 'item_reference'))
+  )
+    return new Response(null, { status: 400 });
+  const key = createHash('sha256')
+    .update(JSON.stringify([user, account, conversation, payload.model]))
+    .digest('hex');
+  const input = typeof payload.input === 'string' ? [{ role: 'user', content: payload.input }] : payload.input;
+  if (!Array.isArray(input)) return new Response(null, { status: 400 });
+  // This endpoint requires SSE, store=false and full history. Preserve order,
+  // tool call IDs and encrypted reasoning, including when the SDK reconnects.
+  const first = input[0];
+  const system =
+    !payload.instructions && ['system', 'developer'].includes(first?.role) ? first.content : undefined;
+  const instructions =
+    typeof system === 'string'
+      ? system
+      : Array.isArray(system) &&
+          system.every((part: Json) => part?.type === 'input_text' && typeof part.text === 'string')
+        ? system.map((part: Json) => part.text).join('\n')
+        : undefined;
+  const body = JSON.stringify({
+    model: payload.model,
+    instructions: instructions ?? payload.instructions ?? '',
+    store: false,
+    stream: true,
+    input: (instructions !== undefined ? input.slice(1) : input).map((item) =>
+      item?.role === 'system' ? { ...item, role: 'developer' } : item,
+    ),
+    tools: payload.tools,
+    tool_choice: payload.tool_choice,
+    parallel_tool_calls: payload.parallel_tool_calls,
+    reasoning: payload.reasoning,
+    text: payload.text,
+    include: payload.include ?? ['reasoning.encrypted_content'],
+    prompt_cache_key: key,
+  });
+  const send = async (refresh: boolean) => {
+    signal.throwIfAborted();
+    const headers = await authorization(account, email, refresh);
+    // Token rotation can change auth.json and invalidate the model snapshot.
+    // Recheck the live grant after the RPC without requiring another catalog fetch.
+    const current = allCodexEnvironments(true).find((e) => e.id === account);
+    if (
+      !current?.enabled ||
+      !canUseEnvironment('codex', account, user) ||
+      !getDb().prepare('SELECT 1 FROM users WHERE id=? AND disabled=0').get(user) ||
+      cachedAccountStatus(account, current).account?.email !== email
+    )
+      throw Error('账号已变化');
+    return fetch(endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      body,
+      headers: {
+        ...headers,
+        accept: 'text/event-stream',
+        'content-type': 'application/json',
+        'OpenAI-Beta': 'responses=experimental',
+        session_id: key,
+        conversation_id: key,
+      },
+    });
+  };
+  let response = await send(false);
+  // Retry only explicit authentication rejection. Never replay an accepted turn.
+  if (response.status === 401) {
+    await response.body?.cancel();
+    response = await send(true);
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    return new Response(null, { status: response.status });
+  }
+  return payload.stream ? response : completed(response);
+}

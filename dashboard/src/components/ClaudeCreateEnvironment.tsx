@@ -5,7 +5,7 @@ import {api} from '../lib/api';
 
 export function ClaudeCreateEnvironment({onChange,onReady,preferred,phone}:{
   phone?:boolean;
-  preferred?:string;onChange:(id:string|undefined,key?:string)=>void;
+  preferred?:string;onChange:(id:string|undefined,key?:string,models?:string[])=>void;
   onReady:(ready:boolean)=>void;
 }) {
   const query=useQuery({
@@ -18,10 +18,10 @@ export function ClaudeCreateEnvironment({onChange,onReady,preferred,phone}:{
  const choice=available?.find(e=>e.id===chosen)??available?.find(e=>preferred&&e.api_key_id===preferred)??available?.[0];
  const selected=choice?.id||'';
   useEffect(()=>{
-    onChange(selected||undefined,choice?.api_key_id);
+    onChange(selected||undefined,choice?.api_key_id,choice?.launch_models);
     if(query.isPending)return;
     onReady(!!selected&&!query.isError);
-  },[selected,choice?.api_key_id,query.isError,query.isPending,onChange,onReady]);
+  },[selected,choice?.api_key_id,choice?.launch_models,query.isError,query.isPending,onChange,onReady]);
   return <div className="project-open-environment">
     <label className="project-open-environment-label" htmlFor="claude-create-provider">{phone?'账号':'账号 / API Key'}</label>
     <div className="project-open-environment-controls">
@@ -44,6 +44,6 @@ export function ClaudeCreateEnvironment({onChange,onReady,preferred,phone}:{
     </div>
     {query.isError&&<p role="alert" className="project-open-error">读取 Claude Provider 失败，请刷新后重试。</p>}
     {query.isSuccess&&!selected&&<p role="alert" className="project-open-error">没有可用的 Claude Provider。</p>}
-    <p className="project-open-hint">新会话使用所选 Provider 的模型和凭据；可在对话底部切换。</p>
+    <p className="project-open-hint">可在对话底部切换模型。</p>
   </div>;
 }

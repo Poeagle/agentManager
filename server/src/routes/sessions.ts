@@ -1002,7 +1002,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (mode !== undefined && mode !== 'session') return reply.status(400).send({ error: 'mode must be session' });
     const environmentId=(req.body as {environment_id?:unknown}).environment_id;
     const environmentCapability=getAgent(cliType).environment;
-    if(environmentCapability?.choices&&!environmentId)return reply.code(400).send({error:"请选择 API Provider"});
+    if(environmentCapability?.choices&&!environmentId)return reply.code(400).send({error:"请选择账号或 API Key"});
     if(environmentCapability?.choices && !environmentCapability.choices(req.user!.id).some(p=>p.id===environmentId))
       return reply.code(403).send({error:'无权使用所选 Provider'});
     if(environmentId!==undefined){if(typeof environmentId!=='string')return reply.code(400).send({error:'环境仅适用于会话模式'});if(cliType!=='codex'&&!environmentCapability)return reply.code(400).send({error:'当前 Agent 不支持选择环境'});try{assertEnvironmentUse(cliType,environmentId,req.user!.id);}catch{return reply.code(403).send({error:'无权使用所选环境'});}}

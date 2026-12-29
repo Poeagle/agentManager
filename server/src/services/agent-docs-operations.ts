@@ -83,7 +83,7 @@ const entries = [
     ['POST /api/events', 'event.report', 'Claude Hook 事件上报，由运行时发送', undefined, 'internal'],
   ]),
   ...operations('Codex 和 Claude 账号', [
-    ['GET /api/claude/environments', 'claude_account.list', '列出当前用户获准使用的 Claude Provider', 'Requires agent_api read. Returns enabled, authorized environments only. Native uses anthropic in this list.'],
+    ['GET /api/claude/environments', 'claude_account.list', '列出当前用户获准使用的 Claude 账号、订阅和 API Key', 'Requires agent_api read. Returns enabled, authorized environments only. Native uses anthropic in this list. Match api_key_id across engines and choose a model from launch_models. Use id as environment_id.'],
     ['GET /api/claude/environments/:id/insights', null, '查询 Claude Provider 用量报表，按日期分页查询 Claude 用量、项目 Token、采集异常和估价覆盖率', 'Admin with agent_api read. Visible id, dimension, from/to, search, project, model, filters, sort, direction, page, limit, version, parent. Returns groups, summary, sources, inventory, version and api_pricing.today. Legacy granularity=day|hour returns rows.'],
     ['GET /api/claude/environments/:id/balance', null, '查询 Claude Provider 钱包余额和今日实际扣费', 'Administrator with agent_api read. Visible id and optional refresh=1. Returns status, optional amount, todayActualCost, stale and lastSuccessAt.'],
     ['GET /api/codex/environments', null, '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图。普通列表包含 auth_mode 和已授权可读取的 subscription_plan，无法确认时为 null。'],

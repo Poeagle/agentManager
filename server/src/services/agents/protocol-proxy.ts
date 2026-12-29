@@ -1,3 +1,6 @@
+import {sendSubscription,subscriptionProviders,subscriptionAccounts} from './codex/subscription.js';
+import {getDb} from '../../db/index.js';
+import {openAgentSecret} from './management-store.js';
 import {providerApiUrl} from './codex/provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
@@ -29,20 +32,28 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
   app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: limit }, async (request, reply) => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
-    if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
+    let ticket: {user:string;conversation:string} | undefined;
+    if (alias.startsWith('_codex__sub_')) {
+      try {
+        const [user,tab] = JSON.parse(openAgentSecret(String(request.headers['x-api-key'] ?? ''),'claude-session:'+alias));
+        const row=getDb().prepare("SELECT native_session_id FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null}|undefined;
+        if (!row || !subscriptionAccounts(user).some(a=>a.alias===alias.slice(7)))return failure(reply,403,'账号不可用');
+        ticket={user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
+      } catch { return failure(reply,401,'会话凭证无效'); }
+    } else if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
-    const source = runtimeProviders('codex').find(item => item.id === id && item.enabled);
+    const source = (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : runtimeProviders('codex')).find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
-    if (id.startsWith('_key_') && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
+    if ((ticket || id.startsWith('_key_')) && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
       return failure(reply,403,'Key 或模型不可用');
     const messages = source.fields.protocol==='anthropic_messages';
     const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : source.fields.protocol === 'gemini' ? 'gemini' : 'responses';
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
     const useCodexBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
     const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
-    const apiKey = useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
-    if (!apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
+    const apiKey = ticket ? undefined : useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
+    if (!ticket && !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     let body: Json;
     try {
       if (!request.body || typeof request.body.model !== 'string' || !Array.isArray(request.body.messages)) throw Error('Anthropic Messages 请求无效');
@@ -53,14 +64,14 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const controller = new AbortController();
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge ? 600_000 : 120_000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge || ticket ? 600_000 : 120_000);
     timeout.unref();
     try {
       if (messages) {
         const url=providerApiUrl(source.fields.baseUrl,'models').replace(/\/models$/, '/messages');
         const response=await fetch(url,{
           method:'POST',redirect:'error',signal:controller.signal,body:JSON.stringify(body),
-          headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
+          headers:{'x-api-key':apiKey!,'anthropic-version':'2023-06-01','content-type':'application/json'},
         });
         if(!response.ok||!response.body)return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
         return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
@@ -69,8 +80,8 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
-      let response = await send();
-      if (body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
+      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal) : await send();
+      if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
         delete body.stream_options;
         response = await send();
       }
@@ -87,7 +98,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       return protocol === 'chat_completions' ? chatToMessages(payload, String(request.body.model)) : responseToMessages(payload, String(request.body.model));
     } catch (error) {
         if (controller.signal.aborted && !timedOut) return reply;
-      request.log.warn({ err: error, providerId: id }, 'Claude to Codex protocol bridge failed');
+      request.log.warn({ ...(!ticket && {err:error}), providerId: id }, 'Claude to Codex protocol bridge failed');
         return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
     } finally { clearTimeout(timeout); }
   });

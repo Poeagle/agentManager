@@ -28,7 +28,7 @@ export const openCode: Driver = {
           name: 'OctoAlly',
           npm: chat ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
           options: { baseURL: url, apiKey: token },
-          models: { [model]: { name: model } },
+          models: { [model]: { name: model, ...(!chat && { options: { store: false } }) } },
         },
       },
       permission: 'ask',

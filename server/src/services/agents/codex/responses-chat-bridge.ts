@@ -123,13 +123,17 @@ export function chatCompletionToResponse(chat: JsonObject): JsonObject {
 export function chatUsageToResponsesUsage(usage: JsonObject): JsonObject {
   const promptDetails = usage.prompt_tokens_details ?? {};
   const completionDetails = usage.completion_tokens_details ?? {};
+  const cached = promptDetails.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens;
+  const missed = usage.prompt_cache_miss_tokens;
+  const known = Number.isSafeInteger(cached) && cached >= 0 && cached <= usage.prompt_tokens &&
+    (missed == null || (Number.isSafeInteger(missed) && missed >= 0 && cached + missed === usage.prompt_tokens));
   const cacheWrite = promptDetails.cache_write_tokens ?? promptDetails.cache_creation_input_tokens;
   return {
     input_tokens: usage.prompt_tokens ?? 0,
     output_tokens: usage.completion_tokens ?? 0,
     total_tokens: usage.total_tokens ?? 0,
     input_tokens_details: {
-      cached_tokens: promptDetails.cached_tokens ?? 0,
+      ...(known ? { cached_tokens: cached } : {}),
       ...(cacheWrite != null ? { cache_write_tokens: cacheWrite } : {}),
     },
     output_tokens_details: { reasoning_tokens: completionDetails.reasoning_tokens ?? 0 },

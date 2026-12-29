@@ -108,18 +108,25 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   // Preserve the original binding when restoring a session from an older client.
   const source: ModelSource = {
     ...owner,
-    choices: (user, id) => (id?.startsWith(owner.bindingFor('')) ? providers(user) : providers(user,!!id)),
+    choices: (user, id) => {
+      if (id?.startsWith(owner.bindingFor(''))) {
+        const choice = owner.choices(user,id).find(item=>item.id===id);
+        if(!choice)return [];
+        const key=id.startsWith(owner.bindingFor('_key_')) ? apiSources().find(p=>owner.bindingFor(p.id)===id) : undefined;
+        if(key?.fields.sourceAgent===agent)return [];
+        return [{...choice,defaultModel:key?String(forEngine(key,agent).fields.defaultModel||choice.defaultModel):choice.defaultModel}];
+      }
+      return providers(user,!!id);
+    },
     removed(id) {
       const p = all().find((item) => binding(item) === id);
       if (p) return p.kind === 'shared_api' && owner.removed(owner.bindingFor(p.id));
       return !id.startsWith(owner.bindingFor('')) || owner.removed(id);
     },
     route(id) {
+      if (id.startsWith(owner.bindingFor(''))) return owner.route(id);
       const p = all().find((item) => binding(item) === id);
-      if (!p) {
-        if (id.startsWith(owner.bindingFor(''))) return owner.route(id);
-        fail('Provider 不存在', 404);
-      }
+      if (!p) fail('Provider 不存在', 404);
       if (!p.enabled) fail('Provider 已停用');
       if (p.kind === 'shared_api') return owner.route(owner.bindingFor(p.id));
       return {
@@ -144,6 +151,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       .filter((u) => owner.choices(u.id).some((o) => o.id === original))
       .map((u) => u.id);
     const route = owner.route(original);
+    if (route.send || route.delegated) fail("订阅账号无法转换为 API Key");
     return {
       apiKey: route.key,
       allowedUsers,

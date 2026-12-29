@@ -20,7 +20,8 @@ export function stdioAdapter(
   owner: ModelSource,
 ): AgentDefinition {
   registerApiSource(id);
-  const { source, management, providers, metadataFor } = managedProviders(id, owner, driver.modelLimits);
+  const { source, management, providers: available, metadataFor } = managedProviders(id, owner, driver.modelLimits);
+  const providers: NonNullable<import('../types.js').AgentEnvironmentPort['choices']> = available;
   const descriptor: AgentDefinition['descriptor'] = {
     id,
     label,
@@ -240,14 +241,14 @@ export function stdioAdapter(
             agent_id: id,
             environment_id: p.id,
             name: p.name,
-            models: p.models.map((model_id) => ({ model_id, reasoning_efforts: [], service_tiers: [] })),
+            models: p.models.map((model_id) => ({ model_id, reasoning_efforts: p.reasoning_efforts?.[model_id] ?? [], service_tiers: [] })),
             ...(quota ? { quota: { status: 'unknown' as const, windows: [] } } : {}),
           })),
       validateCollaborationLaunch: async (user, _project, s) => {
         const p = providers(user).find((item) => item.id === s.environment_id);
-        if (!p || s.reasoning_effort || s.service_tier || (s.model_id && !p.models.includes(s.model_id)))
+        if (!p || (s.reasoning_effort && !p.reasoning_efforts?.[s.model_id || p.defaultModel]?.includes(s.reasoning_effort)) || s.service_tier || (s.model_id && !p.models.includes(s.model_id)))
           return { error: '无权使用所选 Provider 或模型配置不可用' };
-        return { preference: { model: s.model_id || p.defaultModel, effort: '' } };
+        return { preference: { model: s.model_id || p.defaultModel, effort: s.reasoning_effort || '' } };
       },
       prepare: async (c, task, resume, clientId) => {
         const runtime = await launch(c, resume, c.engineTransfer?.preference);
@@ -284,7 +285,7 @@ export function stdioAdapter(
       validate: async (c, raw) => {
         const value = raw as Partial<ModelPreference> | null;
         const selected = provider(source, c);
-        const efforts = value?.model ? reasoningEfforts(value.model, source.route(selected.id).chat) : [];
+        const efforts = value?.model ? selected.reasoning_efforts?.[value.model] ?? reasoningEfforts(value.model, source.route(selected.id).chat) : [];
         if (
           !value ||
           typeof value.model !== 'string' ||
@@ -324,7 +325,7 @@ export function stdioAdapter(
         const chat = source.route(selected.id).chat;
         const metadata = metadataFor(selected.id);
         const choices = selected.models.map((model) => {
-          const levels = reasoningEfforts(model, chat);
+          const levels = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
           return {
             model,
             name: model,

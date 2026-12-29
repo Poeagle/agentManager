@@ -105,7 +105,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.21.0',
+    version:'7.22.0',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -184,9 +184,9 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'GET',
         path: '/api/projects', resource: 'project', operations: ['list'],
-        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'Pi Coding Agent', 'launch_providers'],
+        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'Pi Coding Agent', 'launch_providers', '跨引擎订阅账号', 'Pi 使用 Codex 账号', 'Grok 订阅', 'Gemini 订阅'],
         description: 'List projects visible to the authenticated user. Each project includes tool_access flags: can_session, can_terminal, and session_clients.',
-        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional launch_providers (authorized id, name, models and defaultModel including shared upstream API keys). Intersect with project session_clients.' },
+        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional launch_providers (authorized id, name, models, defaultModel, optional api_key_id for matching sources across engines and optional reasoning_efforts keyed by model. Includes compatible shared API keys and verified subscription accounts). Intersect with project session_clients.' },
       },
       {
         category: 'Projects',
@@ -372,7 +372,7 @@ export function getAgentApiContract() {
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
           cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode.' },
-          environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek, pi), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
+          environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek, pi), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id and a reasoning_effort advertised for that model. Pass only the chosen environment_id, never a separate Provider or login. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },
         errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active agent limit reached' },
@@ -987,7 +987,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id', resource: 'operation', operations: ['read'],description:'Read settled or partial receipts for a request_id owned by the source agent.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments', resource: 'codex_account', operations: ['list'],
-        description: 'List Codex Engines available to the current account. API Key requests also require platform settings read permission.',
+        description: 'List Codex Engines available to the current account. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
       },
       {
         category:'Agents', method:'GET', path:'/api/claude/environments/:id/insights', resource: 'claude_account', operations: ['insights'],

@@ -1,3 +1,4 @@
+import {assertKeyUnused} from '../api-keys.js';
 import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage.js';
 import {randomUUID} from 'crypto';
 import {getDb} from '../../../db/index.js';
@@ -6,6 +7,9 @@ import {runtimeProviders,readAgentManagement,updateAgentManagement,sealAgentSecr
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,environmentRecord,validateEnvironmentUsers,environmentAccessChanged} from '../environment-access.js';
 import {ensureAccountTransport,validateAccountConnection,closeAccountTransport,checkAccountProject,type AccountConnection} from './account-transport.js';
 import {configuredCodexEngines,defaultCodexEngine,runInCodexEngine,type CodexEngine} from './engine-context.js';
+export function subscriptionAlias(id:string) {
+ return '_sub_' + id.replace(':','_');
+}
 export interface CodexEnvironment {id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;allowed_user_ids:string[]|null;connection?:AccountConnection;provider?:string;retired?:boolean}
 function publicAccountConnection(value:Record<string,unknown>):AccountConnection {
  const {password:_,encryptedPassword,...connection}=value;
@@ -17,14 +21,14 @@ export function environmentConnection(environment:CodexEnvironment):AccountConne
  const value=environmentRecord(environment.id);const stored=value?JSON.parse(value.config):{};
  return {...environment.connection,...environment.connection.authMethod==='password'&&stored.encryptedPassword?{password:openAgentSecret(stored.encryptedPassword,'codex-ssh:'+environment.id)}:{}};
 }
-export function allCodexEnvironments():CodexEnvironment[] {
+export function allCodexEnvironments(accountsOnly=false):CodexEnvironment[] {
  const records=getDb().prepare("SELECT * FROM agent_environments WHERE agent_id='codex'").all() as import('../environment-access.js').EnvironmentRecord[];
  const overrides=new Map(records.map(r=>[r.id,r]));
  const permissions=(id:string)=>{const r=overrides.get(id);return {enabled:r?.enabled!==0,allowed_user_ids:r?.allowed_user_ids?JSON.parse(r.allowed_user_ids) as string[]:null};};
  const management=readAgentManagement('codex');
  const nativeName=typeof management.defaults.nativeDisplayName==='string'?management.defaults.nativeDisplayName.trim():'';
  const result:CodexEnvironment[]=[{id:'native',name:nativeName||overrides.get('native')?.name||'本机默认 Codex',kind:'native',...permissions('native')}];
- for(const p of runtimeProviders('codex').filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
+ if(!accountsOnly)for(const p of runtimeProviders('codex').filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
  for(const r of records.filter(r=>r.kind==='account'&&!JSON.parse(r.config).retired))result.push({id:r.id,name:r.name,kind:'account',enabled:!!r.enabled,allowed_user_ids:r.allowed_user_ids?JSON.parse(r.allowed_user_ids):[],connection:publicAccountConnection(JSON.parse(r.config))});
  return result;
 }
@@ -51,6 +55,7 @@ export async function saveCodexEnvironment(input:unknown,id?:string):Promise<Cod
  const name=typeof p.name==='string'?p.name.trim():old?.name||'';if(!name||name.length>120)throw Object.assign(Error('环境名称必须为 1–120 个字符'),{statusCode:400});
  if(p.enabled!==undefined&&typeof p.enabled!=='boolean')throw Object.assign(Error('启用状态必须为布尔值'),{statusCode:400});
  const connection=kind==='account'?validateAccountConnection(p.connection??old?.connection):undefined;
+ if(old?.kind==='account'&&connection&&old.connection&&(connection.username!==old.connection.username||connection.codexHome!==old.connection.codexHome))assertKeyUnused(subscriptionAlias(environmentId));
  if(old?.kind==='account'&&connection&&old.connection&&(connection.username!==old.connection.username||connection.codexHome!==old.connection.codexHome)&&getDb().prepare('SELECT 1 FROM sessions WHERE agent_environment_id=? LIMIT 1').get(environmentId))throw Object.assign(Error('已有会话绑定该环境，请新建环境以更换系统用户或 CODEX_HOME，避免改变原会话归属'),{statusCode:409});
  if(old?.kind==='account'&&(p.connection!==undefined||p.enabled===false))await assertEnvironmentIdle(environmentId);
  const priorConfig=old?JSON.parse(environmentRecord(environmentId)?.config||'{}'):{};
@@ -69,7 +74,7 @@ export async function saveCodexEnvironment(input:unknown,id?:string):Promise<Cod
 }
 export async function deleteCodexEnvironment(id:string):Promise<void>{
  const e=getCodexEnvironment(id);if(e.kind!=='account')throw Object.assign(Error('内置环境只能调整授权或停用，请在 Provider 管理中删除 API 接入'),{statusCode:409});
- assertEnvironmentUnused(id);await closeAccountTransport(id);
+ assertEnvironmentUnused(id);assertKeyUnused(subscriptionAlias(id));await closeAccountTransport(id);
  if(getDb().prepare('SELECT 1 FROM sessions WHERE agent_environment_id=? LIMIT 1').get(id)){
   const stored=JSON.parse(environmentRecord(id)!.config);getDb().prepare('UPDATE agent_environments SET enabled=0,config=? WHERE id=?').run(JSON.stringify({...stored,retired:true}),id);
  }else {getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=?').run(id);getDb().prepare('DELETE FROM agent_environments WHERE id=?').run(id);}

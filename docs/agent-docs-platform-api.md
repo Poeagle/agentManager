@@ -1,5 +1,11 @@
 # `agent-docs` 全平台能力设计
 
+## 账号与引擎选择
+
+7.22.0 起，创建 agent 时一次选择账号或 API Key。先通过 `project.list` 找到目标引擎。Pi、OpenCode、DeepSeek Harness 的 `agents[].launch_providers` 按当前用户授权提供可选来源、模型和可选的 `reasoning_efforts` 映射。Codex、Claude 分别从 `codex_account.list`、`claude_account.list` 获取环境。Codex 的 `can_control` 表示可控制环境，Claude 的 `launch_models` 表示已知的创建模型。
+
+`api_key_id` 是跨引擎匹配同一来源的不透明标识，订阅也可返回该标识。提交目标引擎实际返回的 `environment_id`，模型和推理强度按该环境的可用值填写。禁止从匹配标识拼接环境或推断凭据。无权使用、已停用和不支持的选择由服务端拒绝。模型代理只供本机运行时使用，平台 API 不提供订阅令牌。
+
 ## 统一调用契约
 
 通用 JSON 端点按实际注册的 HTTP 方法和路由建立索引。接口详情里的 `request` 以字段名为键，`in` 指明 path_params、query 或 body，`required` 表示无条件必填。空对象表示无入参。条件要求由接口说明与业务校验确认。`output.path` 为 data 或 result.data，`output.fields` 列出可用的顶层字段，实际返回随状态和权限变化。

@@ -1,3 +1,4 @@
+import {subscriptionAlias} from '../services/agents/codex/environments.js';
 import {rankingDimensions} from '../shared/account-metrics.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
@@ -282,7 +283,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
      (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
    const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
-   return {...summary,...(environment.provider||summary.auth_mode==='api'?{api_key_id:environment.provider??'native'}:{}),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
+   return {...summary,can_control:canControlEnvironment(environment.id,req.user!.id),api_key_id:environment.provider??(summary.auth_mode==='api'?'native':subscriptionAlias(environment.id)),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
   })};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/balance',async(req,reply)=>{

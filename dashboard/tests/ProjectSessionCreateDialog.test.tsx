@@ -112,7 +112,7 @@ describe('shared project creation dialog', () => {
     } finally { mounted.dispose(); }
   });
   it('omits standalone shell even with program execution permission', async () => {
-    const user = userEvent.setup(), mounted = mount();
+    const mounted = mount();
     try {
       expect(screen.queryByRole('option',{name:/Terminal|终端/i})).not.toBeInTheDocument();
       expect(api.sessions.create).not.toHaveBeenCalled();
@@ -229,13 +229,13 @@ it.each(['codex','claude'])('creates a named phone %s agent after the keyboard c
 });
 
 describe('catalog-based managed launchers',()=>{
-  it.each(['opencode','deepseek'])('submits the authorized provider and model on %s',async id=>{
+  it.each(['opencode','deepseek','pi'])('submits the authorized provider and model on %s',async id=>{
     const client=new QueryClient();
     const agent={...builtinAgentDescriptors()[0],id,label:id,launch_providers:[
       {id:'provider:mock',name:'Mock',models:['one','two'],defaultModel:'one'},
       {id:'provider:second',name:'Second',models:['other'],defaultModel:'other'}]};
     const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:[id]}};
-    const providerLabel=id==='deepseek'?'账号':'Provider';
+    const providerLabel=id==='deepseek'?'账号':'账号 / API Key';
     const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={fixture}
       phone={id==='deepseek'?{userId:'u',sessions:[]}:undefined} onClose={()=>{}} onSessionCreated={()=>{}}/></QueryClientProvider>);
     try {
@@ -248,6 +248,30 @@ describe('catalog-based managed launchers',()=>{
       await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
         cli_type:id,environment_id:'provider:mock',launch_preference:{model_id:'two'}})));
     } finally{view.unmount();client.clear();}
+  });
+  it('uses one source selector, keeps its account across engines and resets model effort',async()=>{
+    const client=new QueryClient();
+    const catalog=['pi','opencode'].map(id=>({...builtinAgentDescriptors()[0],id,label:id,launch_providers:[
+      {id:'api:'+id+':key',name:'API / A',models:['api'],defaultModel:'api'},
+      {id:'provider:_sub_native',api_key_id:'_sub_native',name:'Codex · Example Pro',models:['one','two'],defaultModel:'one',
+        reasoning_efforts:{one:['low','high'],two:['medium']}}]}));
+    const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={{...project,agent_catalog:catalog,
+      tool_access:{...project.tool_access!,session_clients:['pi','opencode']}}} onClose={vi.fn()} onSessionCreated={vi.fn()}/></QueryClientProvider>);
+    try {
+      const choose=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}});
+      expect(screen.getAllByLabelText('账号 / API Key')).toHaveLength(1);
+      choose('选择打开方式','pi');
+      choose('账号 / API Key','provider:_sub_native');
+      choose('推理强度','high');
+      choose('模型','two');
+      expect(screen.getByLabelText('推理强度')).toHaveValue('');
+      choose('选择打开方式','opencode');
+      expect(screen.getByLabelText('账号 / API Key')).toHaveValue('provider:_sub_native');
+      choose('推理强度','low');
+      await userEvent.click(screen.getByRole('button',{name:'新建 agent'}));
+      await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
+        cli_type:'opencode',environment_id:'provider:_sub_native',launch_preference:{model_id:'one',reasoning_effort:'low'}})));
+    } finally {view.unmount();client.clear();}
   });
   it('blocks creation without an accessible provider',()=>{
     const client=new QueryClient();

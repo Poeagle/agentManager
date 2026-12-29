@@ -1,5 +1,9 @@
 # Provider 协议、共享与授权
 
+## 跨引擎使用同一账号
+
+在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
+
 ## 一个上游使用多个 Key
 
 在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。已有引擎配置同址归组，仍在原条目编辑，原授权和会话绑定保持有效。

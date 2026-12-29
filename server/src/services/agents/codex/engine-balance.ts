@@ -18,8 +18,7 @@ type AuthMode='account'|'api';
 type Cached={auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};
 const pending=new Map<string,Promise<void>>();
 let timer:ReturnType<typeof setTimeout>|undefined,stopped=true;
-function sourceIdentity(id:string):string {
- const e=getCodexEnvironment(id);
+function sourceIdentity(id:string,e=getCodexEnvironment(id)):string {
  const p=e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
  const sealed=e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
  const env=typeof p?.fields.envKey==='string'?process.env[p.fields.envKey]||'':'';
@@ -31,9 +30,9 @@ type ModelSnapshot = Awaited<ReturnType<typeof loadEnvironmentModelCatalog>>;
 const modelCatalogs = new Map<string, { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean }>();
 const loadingModels = new Map<string, Promise<void>>();
 
-export function cachedEngineModelCatalog(id: string) {
+export function cachedEngineModelCatalog(id: string, environment?:ReturnType<typeof getCodexEnvironment>) {
  const cached = modelCatalogs.get(id);
- const entry = cached && cached.identity === sourceIdentity(id) ? cached : undefined;
+ const entry = cached && cached.identity === sourceIdentity(id,environment) ? cached : undefined;
  const checked_at = entry?.checked_at ?? null;
  const stale = entry?.failed || (checked_at && Date.now()-Date.parse(checked_at)>600_000);
  return {

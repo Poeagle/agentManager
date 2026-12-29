@@ -1,7 +1,7 @@
 import { providerStream, type ProviderEvents } from './stream.js';
 import type { StoredProvider } from '../management-store.js';
 import type { TurnUsage } from './usage.js';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -16,7 +16,11 @@ export interface ModelSource {
   ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
   metadata?(binding:string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;
-  route(binding: string): { baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
+  route(binding: string): {
+    delegated?: boolean;
+    promptCacheKey?: boolean;
+    send?: (user:string,conversation:string,payload:Record<string,unknown>,signal:AbortSignal)=>Promise<Response>;
+    baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
 }
 export function provider(source: ModelSource, context: AgentContext) {
   const { created_by_user_id, agent_environment_id } = context.session;
@@ -24,7 +28,7 @@ export function provider(source: ModelSource, context: AgentContext) {
     created_by_user_id &&
     source.choices(created_by_user_id, agent_environment_id).find((item) => item.id === agent_environment_id);
   if (!selected || (context.environmentAccess && !context.environmentAccess(selected.id)))
-    throw Error('请先选择有权使用的 API Provider');
+    throw Error('请先选择有权使用的账号或 API Key');
   return selected;
 }
 
@@ -79,6 +83,9 @@ export async function openGateway(
 ) {
   const binding = provider(source, context).id;
   const chat = useChatCompletions(source.route(binding), model);
+  const sessionKey = context.nativeId ? createHash('sha256').update(JSON.stringify([
+    context.session.created_by_user_id,binding,context.session.agent_id,context.session.id,context.nativeId,model,
+  ])).digest('hex') : undefined;
   const suffix = chat ? '/chat/completions' : '/responses';
   const token = randomBytes(32).toString('hex');
   const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
@@ -90,10 +97,7 @@ export async function openGateway(
       if (
         req.method !== 'POST' ||
         req.url !== '/v1' + suffix ||
-        req.headers.authorization !== 'Bearer ' + token ||
-        !source
-          .choices(context.session.created_by_user_id!, binding)
-          .some((p) => p.id === binding && p.models.includes(model))
+        req.headers.authorization !== 'Bearer ' + token
       ) {
         res.writeHead(403).end();
         return;
@@ -109,7 +113,10 @@ export async function openGateway(
       }
       let body = Buffer.concat(chunks);
       const payload = JSON.parse(body.toString());
-      if (payload.model !== model) {
+      // Revalidate the binding once, after the last byte arrives and before reading credentials.
+      const selected = source.choices(context.session.created_by_user_id!, binding).find(p=>p.id===binding);
+      if (payload.model !== model || !selected?.models.includes(model) ||
+          (context.environmentAccess && !context.environmentAccess(binding))) {
         res.writeHead(403).end();
         return;
       }
@@ -117,19 +124,23 @@ export async function openGateway(
       if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
         events = observe?.();
       const route = source.route(binding);
-      if (chat !== useChatCompletions(route, model) || !provider(source, context).models.includes(model)) throw Error();
+      if (chat !== useChatCompletions(route, model)) throw Error();
       const url = new URL(route.baseUrl);
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
       let changed = false;
-      const efforts = reasoningEfforts(model, chat);
+      const efforts = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
       // Reuse the SDK's opaque cache key for gateways that route on session
       // headers. No cross-turn state in the proxy, and no client header passthrough.
       const cacheKey = payload.prompt_cache_key;
-      const affinity = efforts.length && typeof cacheKey === 'string' &&
-        /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey) ? cacheKey : undefined;
+      const affinity = !chat && typeof cacheKey === 'string' &&
+        /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey) ? cacheKey : sessionKey;
+      if (route.promptCacheKey && !cacheKey && affinity) {
+        payload.prompt_cache_key = affinity;
+        changed = true;
+      }
       const effort = turnEffort?.();
-      if (events && effort && effort !== 'default' && efforts.includes(effort)) {
+      if ((events || route.send) && effort && effort !== 'default' && efforts.includes(effort)) {
         payload.reasoning = { ...payload.reasoning, effort };
         changed = true;
       }
@@ -168,7 +179,9 @@ export async function openGateway(
       }
       events?.progress('等待模型响应');
       const requestedAt = new Date().toISOString();
-      const result = await fetch(url, {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]);
+      const result = route.send ? await route.send(context.session.created_by_user_id!,
+        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal) : await fetch(url, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + key,
@@ -179,7 +192,7 @@ export async function openGateway(
         },
         redirect: 'error',
         body,
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
+        signal,
       });
       if (!result.ok || !result.body) {
         events?.failed(result.status === 404

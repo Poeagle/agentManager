@@ -83,6 +83,11 @@ export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
 export function providerRemoved(agentId: string, providerId: string): boolean {
   if (agentId === 'claude' && providerId.startsWith('_codex_')) return providerRemoved('codex', providerId.slice(7));
   if (agentId === 'codex' && providerId.startsWith('_claude_')) return providerRemoved('claude', providerId.slice(8));
+  if (agentId==='codex' && providerId.startsWith('_sub_')) {
+    if (providerId==='_sub_native') return false;
+    return !getDb().prepare("SELECT 1 FROM agent_environments WHERE agent_id='codex' AND id=?")
+      .get(providerId.slice(5).replace('account_', 'account:'));
+  }
   if (agentId==='codex' && providerId.startsWith('_key_')) return !apiSources().some(key=>key.id===providerId);
   if (!providerId || providerId === 'native') return false;
   const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as {value:string} | undefined;
