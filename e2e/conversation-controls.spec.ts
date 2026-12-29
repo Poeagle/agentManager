@@ -178,7 +178,9 @@ test('model controls use native capabilities and a docked file stays readable wh
     expect(inputs).toHaveLength(0);
   } finally { await phone.close(); }
   await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('Context 40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
+  await expect(modelSelect.locator('option:checked')).toHaveText('Model A');
   await modelSelect.hover();
+  await expect(page.getByRole('tooltip').locator('strong').first()).toHaveText('Model A');
   await expect(page.getByRole('tooltip')).toContainText('当前可用上下文40,000 tokens');
   await expect(page.getByRole('tooltip')).toContainText('模型目录窗口1,050,000 tokens');
   await page.getByRole('button',{name:'开启 Fast 模式'}).click();await expect(page.getByRole('button',{name:'关闭 Fast 模式'})).toHaveAttribute('aria-pressed','true');expect(tier).toBe('priority');

@@ -319,10 +319,31 @@ describe('compact conversation controls',()=>{
   expect(tooltip).toHaveTextContent('输入 2.4 · 缓存命中 0.12 · 输出 12');
  });
 
- it('removes the provider prefix only for API engines while retaining account labels',async()=>{
+ it.each(['codex','claude','pi','deepseek','opencode'])('keeps the %s API binding out of model labels even without authentication metadata',async agent=>{
+  const provider='_key_0123456789abcdef01234567';
+  data={...data,agent:sessionAgent({cli_type:agent}),provider,model:'gpt-6.3-astra',
+   models:[{...data.models[0],provider,model:'gpt-6.3-astra',name:'GPT 6.3 Astral'},{...data.models[1],provider}]};
+  client.setQueryData(['session-environments','s'],{current:'bound',environments:[
+   {id:'bound',name:'Gateway · Demo',kind:'provider',provider,auth_mode:null,can_control:true},
+  ]});
+  mount();
+  const select=await screen.findByRole('combobox',{name:'选择模型'});
+  expect(select).toHaveDisplayValue('GPT 6.3 Astral');
+  expect(select).toHaveAttribute('title','GPT 6.3 Astral · 默认');
+  expect(within(select).getByRole('option',{name:'Model B'})).toBeVisible();
+  fireEvent.focus(select);
+  expect(screen.getByRole('tooltip')).not.toHaveTextContent(provider);
+  fireEvent.change(select,{target:{value:JSON.stringify([provider,'model-b'])}});
+  await waitFor(()=>expect(api.agent.setControls).toHaveBeenCalledWith('s',{provider,model:'model-b',effort:'low'}));
+ });
+ it('uses the account display name only when a model belongs to another environment',async()=>{
   data={...data,provider:'provider-a',models:[{...data.models[0],provider:'provider-a',name:'DeepSeek V4.1 Flash'},{...data.models[1],provider:'provider-b'}]};
   vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:provider-a',environments:[{id:'provider:provider-a',name:'API',kind:'provider',provider:'provider-a',auth_mode:'api',enabled:true,allowed_user_ids:null,can_control:true},{id:'provider:provider-b',name:'Account',kind:'provider',provider:'provider-b',auth_mode:'account',enabled:true,allowed_user_ids:null,can_control:true}]});
-  mount();const model=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(within(model).getByRole('option',{name:'DeepSeek V4.1 Flash'})).toBeVisible());expect(within(model).getByRole('option',{name:'provider-b · Model B'})).toBeVisible();expect(model).toHaveAttribute('title',expect.stringContaining('DeepSeek V4.1 Flash'));
+  mount();
+  const model=await screen.findByRole('combobox',{name:'选择模型'});
+  expect(await within(model).findByRole('option',{name:'Account · Model B'})).toBeVisible();
+  expect(model).toHaveDisplayValue('DeepSeek V4.1 Flash');
+  expect(model).toHaveAttribute('title',expect.stringContaining('DeepSeek V4.1 Flash'));
  });
  it('shows the cumulative cache hit rate before context and updates it live',async()=>{
   data={...data,usage:{...data.usage!,total:{total_tokens:400000,input_tokens:1000,cached_input_tokens:974}}};

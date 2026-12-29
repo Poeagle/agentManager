@@ -68,9 +68,9 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
     ?{...baseline,usage:update.usage,usage_observed_at:update.observed_at}:baseline;
   const selected=data?.pending||{model:data?.model||'',effort:data?.effort||'',provider:data?.provider||undefined};
   const modelLabel=(m:ConversationControlsData['models'][number])=>{
-    const envs=environments.data?.environments||[],current=envs.find(e=>e.id===environments.data?.current);
-    const target=(!m.provider||m.provider===data?.provider)?current:envs.find(e=>e.provider===m.provider);
-    return target?.auth_mode==='api'?m.name:`${m.provider?`${m.provider} · `:''}${m.name}`;
+    if(!m.provider||m.provider===data?.provider)return m.name;
+    const other=environments.data?.environments.find(e=>e.provider===m.provider);
+    return other?.name&&other.id!==environments.data?.current?`${other.name} · ${m.name}`:m.name;
   };
   const model=data?.models.find(m=>m.model===selected.model&&(!m.provider||!selected.provider||m.provider===selected.provider)),usage=data?.usage;
   const summary=metadata&&metadata.native_id===data?.native_id?metadata:null;
