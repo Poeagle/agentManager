@@ -994,6 +994,10 @@ it('groups directory users without a platform account, but keeps verified sender
  db.prepare("UPDATE codex_usage_status SET checked_at=? WHERE account='native'").run(next.checked_at);
  exportUsageCsv('native');
  const closed=buildRankingIndex('native',[next]);
+ // Restore the on-disk signature written before shared receipts were added.
+ const previous=JSON.parse(closed.dates[day.date].signature);
+ if(previous.length===8)previous.splice(2,1);
+ closed.dates[day.date].signature=JSON.stringify(previous);
  const stable=buildRankingIndex('native',[next],closed);
  expect(stable.dates[day.date].orders===closed.dates[day.date].orders).toBe(true);
  tab('late-binding','event-0',other);

@@ -464,7 +464,12 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       const change=recent
         ?recentBindings?createHash('sha256').update(JSON.stringify(ids?recentBindings.filter(b=>ids.has(b.native_id)):recentBindings)).digest('hex'):null
         :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
-      return JSON.stringify([context,file,shared?.revisions.get(date),date>=openDate,day.observed,day.accountUsd,day.partial,change]);
+      // Before gateway accounting the signature had no receipt revision.
+      // Preserve those immutable days until a shared request actually lands.
+      const revision=shared?.revisions.get(date);
+      const fields=[date>=openDate,day.observed,day.accountUsd,day.partial,change];
+      if(revision==null&&prior?.signature===JSON.stringify([context,file,...fields]))return prior.signature;
+      return JSON.stringify([context,file,revision,...fields]);
     }
     let signature=signatureFor(prior&&closedSessions.get(prior.orders));
     // Older snapshots lack activity times. Only rebuild closed dates contributing
