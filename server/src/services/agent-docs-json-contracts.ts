@@ -30,7 +30,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {},
     fields: ['server_resources'],
   },
-  'GET /api/agent-management/customer-keys': {input:{},fields:['accounts','keys','local_only']},
+  'GET /api/agent-management/customer-keys': {input:{},fields:['accounts','keys','internal_keys','local_only']},
   'DELETE /api/agent-management/customer-keys/:id': {input:{id:pathParam},fields:['ok']},
   'GET /api/agent-management': {
     input: {},

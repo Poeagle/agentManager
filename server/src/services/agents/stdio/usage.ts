@@ -118,7 +118,7 @@ export class TurnUsage {
     }
   }
 
-  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString()) {
+  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens)=>void) {
     const request = ++this.turn.requests;
     // An overlapping request still belongs to the item that opened it.
     const item = this.item;
@@ -131,6 +131,7 @@ export class TurnUsage {
       this.turn.record(tokens, estimate);
       item.record(tokens, estimate);
       this.onReceipt?.();
+      record?.(tokens);
     });
   }
 

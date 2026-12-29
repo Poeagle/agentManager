@@ -157,7 +157,7 @@ require('node:readline')
       const call = () =>
         fetch((target.baseURL ?? target.baseUrl) + '/responses', {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + key },
+          headers: { ...target.headers, Authorization: 'Bearer ' + key },
           body: JSON.stringify({
             model,
             stream: true,

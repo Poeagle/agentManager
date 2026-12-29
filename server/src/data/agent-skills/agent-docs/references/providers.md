@@ -75,7 +75,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 ## 协议与授权
 
 - `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。
-- `POST /api/claude-providers/:providerId/v1/messages` 仅供本机 Claude Code 运行时使用。顶层 `system` 与 `messages` 内的系统消息（如 `{"role":"system","content":[{"type":"text","text":"提示"}]}`）可使用字符串或文本块，按顺序合并为 Responses 的 `developer` 或 Chat Completions 的 `system` 提示。未知角色或非文本系统块返回 400。共享的 xAI Responses Provider 通过 Codex 本机桥接处理 Grok 订阅。两个本机路由按 Provider 派生凭据鉴权，并继承来源 Provider 的启用状态和用户访问授权，不能作为 Agent 或浏览器调用的通用上游代理。
+- `POST /api/claude-providers/:providerId/v1/messages` 仅供本机 Claude Code 运行时使用。顶层 `system` 与 `messages` 内的系统消息（如 `{"role":"system","content":[{"type":"text","text":"提示"}]}`）可使用字符串或文本块，按顺序合并为 Responses 的 `developer` 或 Chat Completions 的 `system` 提示。未知角色或非文本系统块返回 400。共享的 xAI Responses Provider 通过 Codex 本机桥接处理 Grok 订阅。共享账号的 Claude Code 会话使用账号内部 Key 和运行会话标识，Responses 桥使用来源凭据鉴权，并继承来源 Provider 的启用状态和用户访问授权，不能作为 Agent 或浏览器调用的通用上游代理。
 - 协议为 `gemini` 的 Codex Provider 由本机 Responses 桥接转发到 Gemini `generateContent` 或 `streamGenerateContent`。官方主机 `generativelanguage.googleapis.com` 使用 `x-goog-api-key`，其他兼容地址使用 Bearer。`cloudcode-pa.googleapis.com` 是订阅入口，外层带 project，内层才是 generateContent。Claude 共享该 Provider 时仍调用 `/v1/messages`，先转成 Responses 再进入这条桥。探测在 OpenAI 模型列表无效或主机为官方 Gemini 时读取 `/models`，并用最多 8 个输出 token 的最小生成确认协议，400 给出的不超过 64 的 `maxOutputTokens` 下限会重试一次。
 - Codex 与 Claude 环境列表会显示另一 Agent 中已启用且当前用户有权使用的 Provider。Claude Code 的 Anthropic Messages 请求可经 Responses 或 Chat Completions 上游运行，Codex Responses 请求可经 Anthropic Messages Provider 运行。流式文本、工具调用和工具结果会映射回目标协议。
 - 上游是 `api.x.ai` 或 `cli-chat-proxy.grok.com` 且协议为 Responses 时，同一入口会改写 `tools[].type=custom`，并把返回的 `function_call` 恢复成 `custom_tool_call`。保存的地址以 `/responses` 结尾时不会再拼一次。
@@ -85,13 +85,15 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 客户 Key」选账号、复制固定 Base URL、按客户签发独立 Key。仅对上游允许向外部客户提供 API 服务的来源操作。普通个人订阅不具备这项授权。已另签授权的 Codex 或 Grok 订阅须由管理员在浏览器核验协议并登记编号。关闭订阅授权会撤销该账号的全部客户 Key。
+管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
 
-通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。只有上游已授权、用户明确要求签发并指定接收方式时，才通过网页或 [私密传输](files.md) 使用 `customer_key.create`。名称用于区分客户，有效期 1–365 天，每日上限 1–1000000 次。不要将一次性 `secret` 放入对话、日志或项目文件。
+按需为外部调用签发独立的手动 Key。仅对上游允许向外部客户提供 API 服务的来源操作。普通个人订阅不具备这项授权。已另签授权的 Codex、Grok 或 Gemini 订阅须由管理员在浏览器核验协议并登记编号。关闭订阅授权会撤销该账号的全部客户 Key。
+
+通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。只有上游已授权、用户明确要求签发并指定接收方式时，才通过网页或 [私密传输](files.md) 使用 `customer_key.create`。名称用于区分客户，有效期 1–365 天，每日上限 1–1000000 次。可选 `concurrency_limit` 为 1–8 的整数，默认 4。不要将一次性 `secret` 放入对话、日志或项目文件。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
-{"endpoint_id":"POST /api/agent-management/customer-keys","body":{"account":"<账号 ID>","name":"<客户名称>","models":["<已启用模型>"],"daily_limit":100,"days":30,"authorized":true}}
+{"endpoint_id":"POST /api/agent-management/customer-keys","body":{"account":"<账号 ID>","name":"<客户名称>","models":["<已启用模型>"],"daily_limit":100,"concurrency_limit":2,"days":30,"authorized":true}}
 JSON
 ```
 

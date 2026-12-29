@@ -1,0 +1,69 @@
+import type { AgentEnvironmentPort } from './types.js';
+import { deriveAgentSecret, type StoredProvider } from './management-store.js';
+
+export interface ModelAccount {
+  id: string;
+  kind: string;
+  environment: string;
+  customerEligible: boolean;
+}
+
+// Retain previously issued customer addresses and grants. No engine, process,
+// model or session ID participates in the account's public path.
+export function modelAccount(
+  binding: string,
+  environment: string,
+  kind: string,
+  login: string | undefined,
+  endpoint: unknown,
+  protocol: unknown,
+): ModelAccount {
+  const id = deriveAgentSecret(
+    'customer-source:' + JSON.stringify([binding, kind, login, endpoint, protocol]),
+  ).slice(0, 24);
+  return { id, kind, environment, customerEligible: kind === 'API' || !!login };
+}
+
+export type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']>>[number] & {
+  accountName?: string;
+};
+
+export interface ModelSource {
+  account(user: string, binding: string): ModelAccount;
+  bindingFor(id: string): string;
+  probe(endpoint: string, key: string): Promise<import('./types.js').AgentProviderDetection>;
+  choices(user: string, binding?: string | null, engine?: string): ModelChoice[];
+  metadata?(binding: string): StoredProvider['fields'] | undefined;
+  removed(binding: string): boolean;
+  route(binding: string): {
+    delegated?: boolean;
+    promptCacheKey?: boolean;
+    send?: (
+      user: string,
+      conversation: string,
+      payload: Record<string, unknown>,
+      signal: AbortSignal,
+      usage?: { cwd: string; actor?: string },
+    ) => Promise<Response>;
+    baseUrl: string;
+    chat: boolean;
+    key: string;
+    billing?: StoredProvider['fields'];
+  };
+}
+// This gateway's Responses translation drops the cache and reasoning
+// counters. Select the native protocol before opening the client, never
+// resubmit a turn to recover missing usage.
+export function useChatCompletions(route: { baseUrl: string; chat: boolean }, model: string) {
+  if (route.chat) return true;
+  if (!/^deepseek-v4(?:\.1-flash|-flash|-pro)$/i.test(model)) return false;
+  const url = new URL(route.baseUrl);
+  return url.origin === 'https://xindu.xyz' && /^\/v1\/?$/.test(url.pathname);
+}
+
+export interface AccountSource extends Pick<
+  ModelSource,
+  'choices' | 'account' | 'route' | 'removed' | 'metadata'
+> {
+  accepts(binding: string): boolean;
+}

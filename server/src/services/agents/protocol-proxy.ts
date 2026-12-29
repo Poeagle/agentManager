@@ -1,6 +1,8 @@
-import {sendSubscription,subscriptionProviders,subscriptionAccounts} from './codex/subscription.js';
+import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
-import {openAgentSecret} from './management-store.js';
+import {runtimeBinding,internalRequest,recordModelUsage} from './model-gateway.js';
+import {modelAccounts} from './model-accounts.js';
+import {responseUsage} from './response-usage.js';
 import {providerApiUrl} from './codex/provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
@@ -33,14 +35,20 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
-    if (alias.startsWith('_codex__sub_')) {
+    const runtime=runtimeBinding(String(request.headers['x-api-key']??''),request.headers['x-octo-runtime']);
+    if (runtime) {
+      if (runtime.protocol!=='messages'||!alias.startsWith('_codex_')||request.headers.origin||
+          ['x-agentmanager-client-ip','forwarded','x-forwarded-for','x-real-ip','x-forwarded-host','x-forwarded-proto'].some(k=>k in request.headers))
+        return failure(reply,403,'仅允许本机运行会话');
+      const user=runtime.owner,tab=runtime.agent.session_id;
+      const binding='provider:'+alias.slice(7);
       try {
-        const [user,tab] = JSON.parse(openAgentSecret(String(request.headers['x-api-key'] ?? ''),'claude-session:'+alias));
         const row=getDb().prepare("SELECT native_session_id,(SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd, EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;cwd:string|null;shared:number}|undefined;
-        if (!row || !subscriptionAccounts(user).some(a=>a.alias===alias.slice(7)))return failure(reply,403,'账号不可用');
-        ticket={user,cwd:row.cwd??'',actor:row.shared?undefined:user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
+        if (!row || !modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
+            modelAccounts.account(user,binding).id!==runtime.account) return failure(reply,403,'账号不可用');
+        if(alias.startsWith('_codex__sub_'))ticket={user,cwd:row.cwd??'',actor:row.shared?undefined:user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
       } catch { return failure(reply,401,'会话凭证无效'); }
-    } else if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
+    } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
     const source = (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : runtimeProviders('codex')).find(item => item.id === id && item.enabled);
@@ -61,12 +69,15 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     } catch (error) {
       return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
     }
+    if (runtime && runtime.active.size>=8) return failure(reply,429,'并发请求已达上限');
     const controller = new AbortController();
+    runtime?.active.add(controller);
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge || ticket ? 600_000 : 120_000);
     timeout.unref();
     try {
+      if(runtime)internalRequest(runtime.account);
       if (messages) {
         const url=providerApiUrl(source.fields.baseUrl,'models').replace(/\/models$/, '/messages');
         const response=await fetch(url,{
@@ -86,6 +97,12 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         response = await send();
       }
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
+      if (runtime && response.body) {
+        const meter=responseUsage(!!body.stream,tokens=>recordModelUsage('internal',runtime.account,tokens));
+        response=new Response(response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+          transform(chunk,out){meter.write(chunk);out.enqueue(chunk)},flush(){meter.end()}
+        })),{headers:response.headers});
+      }
       if (body.stream) {
         if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });
         reply.hijack();
@@ -100,6 +117,6 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         if (controller.signal.aborted && !timedOut) return reply;
       request.log.warn({ ...(!ticket && {err:error}), providerId: id }, 'Claude to Codex protocol bridge failed');
         return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
-    } finally { clearTimeout(timeout); }
+    } finally { runtime?.active.delete(controller); clearTimeout(timeout); }
   });
 };

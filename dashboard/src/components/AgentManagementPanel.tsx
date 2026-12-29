@@ -1752,7 +1752,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const tabs=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
     {([['api','API 上游'],['accounts','官方账号'],['models','模型资料']] as const).map(([id,label])=>
       <button type="button" key={id} role="tab" aria-selected={settingsPage===id} onClick={()=>{setSettingsPage(id);setSearch('');}}>{label}</button>)}
-    {administrator&&!readOnly&&<button type="button" role="tab" aria-selected={settingsPage==='customers'} onClick={()=>setSettingsPage('customers')}>客户 Key</button>}
+    {administrator&&!readOnly&&<button type="button" role="tab" aria-selected={settingsPage==='customers'} onClick={()=>setSettingsPage('customers')}>模型 API</button>}
   </div>;
   if(settingsPage==='customers'&&administrator&&!readOnly)return <div className="agent-management-page">{tabs}<CustomerKeys/></div>;
   const navigation=<>

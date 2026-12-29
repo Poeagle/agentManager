@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.27.0 在 `customer_key.list` 新增 `internal_keys`，按账号汇总内部 Key 的本机地址、可用模型、当前连接的 agent 和用量。该列表只提供元数据。原有 `keys` 仅含独立签发的手动 Key，新增 `concurrency_limit`。创建时可传 1–8 的整数，省略时和已有 Key 一样默认为 4。参数无效返回 400，超出并发返回 429。撤销接口只接受手动 Key，内部记录 ID 返回 404。
+
 7.26.1 起，dsh 通过 DeepSeek Harness SDK 创建托管会话。用 `project.list` 读取可用来源，创建时传 `cli_type=deepseek`。平台设置仅返回当前支持的键，写入时忽略已停用的键。
 
 7.26.0 增加[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。管理员用 `customer_key.list` 查看账号地址和 Key 的模型、日限、到期时间、累计用量及撤销时间。最多返回 1000 行，优先返回未撤销且未到期的 Key，再按创建时间倒序排列。时间戳使用 Unix 毫秒。`customer_key.create` 仅用私密传输，返回 `{id,secret,base_url}`，达到 1000 个有效 Key 返回 409。结果未知时先核对列表，不能恢复密钥时撤销后重新签发。`customer_key.revoke` 按 ID 幂等撤销，成功返回 `{ok:true}`，未知 ID 返回 404。订阅授权登记和关闭限管理员登录网页执行。客户推理接口单独使用客户 Key，不开放给平台工具调用。

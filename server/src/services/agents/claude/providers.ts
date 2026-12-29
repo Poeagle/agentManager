@@ -1,3 +1,5 @@
+import {modelAccounts} from '../model-accounts.js';
+import {issueModelSecret,bindModelGateway} from '../model-gateway.js';
 import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} from '../codex/subscription.js';
 import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
@@ -47,6 +49,7 @@ export interface ClaudeProviderRuntime {
   name: string;
   baseUrl: string;
   authToken: string;
+  bindMessages?: (model:string)=>ReturnType<typeof bindModelGateway>;
   models: string[];
   defaultModel: string | null;
   haikuModel: string | null;
@@ -987,10 +990,12 @@ export function claudeRuntimeProvider(
       statusCode: 409,
     });
   const shared = providerId.startsWith('_codex_');
-  const ticket = providerId.startsWith('_codex__sub_') && session.created_by_user_id && session.id
-    ? sealAgentSecret(JSON.stringify([session.created_by_user_id,session.id]),'claude-session:'+providerId)
+  // Diagnostics have no session. SDK turns always get a short-lived runtime
+  // handle in addition to the same internal Key as Responses/Chat clients.
+  const account = shared && session.created_by_user_id && session.id
+    ? modelAccounts.account(session.created_by_user_id,'provider:'+providerId.slice(7))
     : undefined;
-  const authToken = ticket ?? (shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
+  const authToken = account ? issueModelSecret(account.id) : (shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
     ? nativeClaudeProviderApiKey()
     : claudeProviderApiKey(providerId));
   const baseUrl = shared ? `http://127.0.0.1:${config.port}/api/claude-providers/${encodeURIComponent(providerId)}` : stringField(provider, 'baseUrl');
@@ -1006,6 +1011,7 @@ export function claudeRuntimeProvider(
     name: provider.name,
     baseUrl,
     authToken,
+    ...(account ? {bindMessages:(model:string)=>bindModelGateway(account.id,'messages',{...session,agent_id:'claude'},model)} : {}),
     ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),
     billingFields: {
       modelRateVersions: provider.fields.modelRateVersions ?? null,

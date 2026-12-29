@@ -1,3 +1,9 @@
+import {
+  agentKeyPrefix,
+  dispatchAgentRequest,
+  internalKeys,
+  recordModelUsage,
+} from '../services/agents/model-gateway.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -10,7 +16,6 @@ import {
   issueCustomerKey,
   keyList,
   lookupCustomerKey,
-  recordCustomerUsage,
   reserveCustomerRequest,
   customerOrigin,
 } from '../services/agents/customer-models.js';
@@ -24,6 +29,7 @@ const create = z.strictObject({
   models: z.array(z.string().min(1).max(160)).min(1).max(256),
   days: z.number().int().min(1).max(365),
   daily_limit: z.number().int().min(1).max(1000000),
+  concurrency_limit: z.number().int().min(1).max(8).default(4),
   authorized: z.literal(true),
 });
 
@@ -37,12 +43,14 @@ function authenticate(req: FastifyRequest) {
   return lookupCustomerKey(token, (req.params as { account: string }).account);
 }
 
-async function gate(req: FastifyRequest, reply: FastifyReply) {
+async function gate(req: FastifyRequest, reply: FastifyReply, protocol: string) {
   reply.header('Cache-Control', 'no-store');
   const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
   // Require an explicit HTTPS reverse-proxy origin for off-host requests.
   // Never trust a client IP supplied via the dashboard dev proxy.
-  const origin = customerOrigin();
+  const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+  const internal = token.startsWith(agentKeyPrefix) && token.length === agentKeyPrefix.length + 43;
+  const origin = internal ? undefined : customerOrigin();
   if (
     !local ||
     req.headers['x-agentmanager-client-ip'] !== undefined ||
@@ -54,6 +62,19 @@ async function gate(req: FastifyRequest, reply: FastifyReply) {
     (origin && (req.headers.host !== new URL(origin).host || req.headers['x-forwarded-proto'] !== 'https'))
   )
     return fail(reply, 403, 'Model gateway access denied');
+  if (internal) {
+    // Keep the native stream intact (including SDKs sending text/plain).
+    // Runtime grants are loopback-only even when the customer proxy is enabled.
+    reply.hijack();
+    await dispatchAgentRequest(
+      token,
+      (req.params as { account: string }).account,
+      protocol,
+      req.raw,
+      reply.raw,
+    );
+    return reply;
+  }
   if (!authenticate(req)) return fail(reply, 401, 'Invalid or expired customer key');
 }
 
@@ -131,13 +152,17 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
   const admin = async (req: FastifyRequest, reply: FastifyReply) => {
     reply.header('Cache-Control', 'private, no-store');
     if (req.user?.role !== 'admin' || req.apiKeyGrants)
-      return reply.code(403).send({ error: '仅管理员可管理客户 Key' });
+      return reply.code(403).send({ error: '仅管理员可管理模型 API Key' });
   };
-  app.get(management, { onRequest: admin }, async (req) => ({
-    accounts: customerSources(req.user!.id).map((source) => source.info),
-    keys: keyList(),
-    local_only: !customerOrigin(),
-  }));
+  app.get(management, { onRequest: admin }, async (req) => {
+    const accounts = customerSources(req.user!.id).map((source) => source.info);
+    return {
+      accounts,
+      keys: keyList(),
+      internal_keys: internalKeys(req.user!.id, accounts),
+      local_only: !customerOrigin(),
+    };
+  });
   app.put<{ Params: { account: string } }>(
     management + '/subscriptions/:account',
     { onRequest: admin },
@@ -184,21 +209,21 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
   app.post(management, { onRequest: admin }, async (req, reply) => {
     const parsed = create.safeParse(req.body);
     if (!parsed.success)
-      return reply.code(400).send({ error: '请确认对外服务授权、模型、每日请求上限和有效期' });
+      return reply.code(400).send({ error: '请确认对外服务授权、模型、每日请求上限、并发上限和有效期' });
     const input = parsed.data;
     const source = customerSources(req.user!.id).find((s) => s.info.id === input.account);
     if (!source?.info.enabled) return reply.code(403).send({ error: '账号不可用或未获对外服务授权' });
     if (input.models.some((m) => !source.info.models.some((o) => o.model === m)))
       return reply.code(400).send({ error: '包含未启用的模型' });
     const issued = issueCustomerKey(req.user!.id, source, input);
-    if (!issued) return reply.code(409).send({ error: '已达到有效客户 Key 上限' });
+    if (!issued) return reply.code(409).send({ error: '已达到有效手动 Key 上限' });
     return issued;
   });
   app.delete<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
     const result = getDb()
       .prepare('UPDATE customer_model_keys SET revoked_at=COALESCE(revoked_at,?) WHERE id=?')
       .run(Date.now(), req.params.id);
-    if (!result.changes) return reply.code(404).send({ error: '客户 Key 不存在' });
+    if (!result.changes) return reply.code(404).send({ error: '手动 Key 不存在' });
     return { ok: true };
   });
 
@@ -208,7 +233,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     app.route({
       url: base + '/' + path,
       method: path === 'models' ? 'GET' : 'POST',
-      onRequest: gate,
+      onRequest: async (req, reply) => gate(req, reply, path),
       bodyLimit: 4 * 1024 * 1024,
       async handler(req, reply) {
         const key = authenticate(req);
@@ -246,7 +271,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
-        if (count >= 4 || total >= 64 || !reserveCustomerRequest(key.id))
+        if (count >= key.concurrency_limit || total >= 64 || !reserveCustomerRequest(key.id))
           return fail(reply, 429, 'Request limit reached');
         active.set(key.id, count + 1);
         total++;
@@ -284,7 +309,9 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           reply.raw.flushHeaders();
           await pipeline(
             Readable.fromWeb(upstream.body as any),
-            monitorModelUsage(type === 'text/event-stream', (tokens) => recordCustomerUsage(key.id, tokens)),
+            monitorModelUsage(type === 'text/event-stream', (tokens) =>
+              recordModelUsage('customer', key.id, tokens),
+            ),
             reply.raw,
           );
           return reply;

@@ -1,3 +1,4 @@
+import { useChatCompletions, type ModelSource } from '../model-source.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
 import { isAdmin } from '../../../auth.js';
@@ -11,7 +12,7 @@ import type { AgentContext, AgentMessage, AgentRuntime, ModelPreference } from '
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
 import { Journal } from './history.js';
-import { openGateway, provider, useChatCompletions, type Gateway, type ModelSource } from './provider.js';
+import { openGateway, provider, type Gateway } from './provider.js';
 import type { Driver, Events, Interaction, ToolUpdate } from './protocol.js';
 import { Rpc } from './rpc.js';
 
@@ -157,7 +158,7 @@ export class Runtime implements Events {
     clearTimeout(this.idleTimer);
     if (!this.turn && !this.retired) this.idleTimer = setTimeout(this.onIdle, 300000).unref();
   }
-  // A live turn keeps its own process and single-model gateway. Reconnect the
+  // A live turn keeps its own process and single-model binding. Reconnect the
   // same native session only when the next input actually needs another model.
   selectModel(model: string, effort: string) {
     this.journal.selectModel(this.context, model, effort);

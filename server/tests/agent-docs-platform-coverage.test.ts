@@ -1708,9 +1708,13 @@ it('issues a customer key only over private transport and revokes it as the curr
   await getAgent('pi').management.createProvider({id:'fixture',kind:'api',apiKey:'fixture',
     fields:{baseUrl:'https://gateway.invalid/v1',models:['fixture']}});
   const list = {endpoint_id:'GET /api/agent-management/customer-keys'};
-  const account = (await invoke(list)).json().data.accounts[0].id;
+  const inventory = (await invoke(list)).json().data;
+  const account = inventory.accounts[0].id;
+  expect(inventory.internal_keys).toMatchObject([{account,agents:[],models:['fixture']}]);
+  expect(inventory.keys).toEqual([]);
+  expect((await invocation(list)).statusCode).toBe(403);
   const payload = {endpoint_id:'POST /api/agent-management/customer-keys',
-    body:{account,name:'customer',models:['fixture'],days:7,daily_limit:10,authorized:true}};
+    body:{account,name:'customer',models:['fixture'],days:7,daily_limit:10,concurrency_limit:2,authorized:true}};
   expect((await invoke({...payload,request_id:'not-public'})).statusCode).toBe(422);
   const output = join(fixture.dir,'customer.json');
   const receipt = await python(['call-transport','--output',output],payload,token);
@@ -1721,5 +1725,8 @@ it('issues a customer key only over private transport and revokes it as the curr
   const revoke = {endpoint_id:'DELETE /api/agent-management/customer-keys/:id',path_params:{id}};
   expect((await invocation({...revoke,request_id:'denied'})).json().result.status_code).toBe(403);
   expect((await invoke({...revoke,request_id:'revoke-key'})).json().result.data.ok).toBe(true);
-  expect((await invoke(list)).json().data.keys[0].revoked_at).toBeGreaterThan(0);
+  const after = (await invoke(list)).json().data;
+  expect(after.keys[0].revoked_at).toBeGreaterThan(0);
+  expect(after.keys[0].concurrency_limit).toBe(2);
+  expect(after.internal_keys).toEqual(inventory.internal_keys);
 });

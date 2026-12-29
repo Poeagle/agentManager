@@ -1,3 +1,4 @@
+import { modelAccount, useChatCompletions, type ModelSource } from '../model-source.js';
 import { refreshStoredProviderBilling } from '../provider-billing.js';
 import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
 import { getDb } from '../../../db/index.js';
@@ -17,7 +18,6 @@ import type {
   AgentProviderInput,
 } from '../types.js';
 import type { Driver } from './protocol.js';
-import { useChatCompletions, type ModelSource } from './provider.js';
 
 import {apiAlias,assertKeyUnused,apiSources,forEngine} from '../api-keys.js';
 import { fail, endpoint, modelList, credential } from '../api-validation.js';
@@ -108,6 +108,14 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   // Preserve the original binding when restoring a session from an older client.
   const source: ModelSource = {
     ...owner,
+    account(user,id) {
+      if (id.startsWith(owner.bindingFor(''))) return owner.account(user,id);
+      const p=all().find(item=>binding(item)===id);
+      if (!p?.enabled) fail('Provider 不可用');
+      if(p.kind==='shared_api') return owner.account(user,owner.bindingFor(p.id));
+      return modelAccount(owner.bindingFor(apiAlias(agent,p.id)), id, 'API', undefined,
+        p.fields.baseUrl,p.fields.protocol);
+    },
     choices: (user, id) => {
       if (id?.startsWith(owner.bindingFor(''))) {
         const choice = owner.choices(user,id,agent).find(item=>item.id===id);

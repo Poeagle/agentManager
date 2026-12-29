@@ -1,3 +1,4 @@
+import { listenModelGateway } from './helpers/model-gateway.js';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { agentRoutes } from '../src/routes/agent.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
@@ -17,7 +18,7 @@ import * as balance from '../src/services/agents/codex/engine-balance.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { openGateway } from '../src/services/agents/stdio/provider.js';
-import { sharedApi } from '../src/services/agents/codex/shared-api.js';
+import { modelAccounts } from '../src/services/agents/model-accounts.js';
 import { claudeRuntimeProvider, visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
 import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
 import Fastify from 'fastify';
@@ -38,6 +39,7 @@ const completion = {
   },
 };
 const post = globalThis.fetch;
+let platform: ReturnType<typeof Fastify>;
 const upstream = vi.fn();
 function deny() {
   getDb()
@@ -49,6 +51,9 @@ function deny() {
 beforeEach(async () => {
   vi.clearAllMocks();
   db = createTestDatabase();
+  platform=Fastify();
+  platform.addHook('onRequest', authHook);
+  await listenModelGateway(platform);
   initAccountStatus();
   user = createUser({ username: 'reader', password: 'fixture-only' }).id;
   rpc.mockImplementation(async (method: string) => {
@@ -99,7 +104,8 @@ beforeEach(async () => {
   );
   vi.stubGlobal('fetch', upstream);
 });
-afterEach(() => {
+afterEach(async () => {
+  await platform.close();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -188,7 +194,7 @@ it.each([
   writeAgentManagement('codex', { defaults: { nativeDisplayName: 'ym' }, providers: [] });
   const session = { agent_environment_id: environment, created_by_user_id: user, agent_id: agent };
   expect(getAgent(agent).identity.accountLabel!(session)).toBe('ym');
-  expect(sharedApi.choices(user).find(p => p.id === binding)?.name).toBe('Codex · ym');
+  expect(modelAccounts.choices(user).find(p => p.id === binding)?.name).toBe('Codex · ym');
 });
 
 it.each(['pi', 'deepseek', 'opencode'])(
@@ -206,7 +212,7 @@ it.each(['pi', 'deepseek', 'opencode'])(
     const pick = { agent_id: agent, environment_id: binding, model_id: model, reasoning_effort: 'high' };
     expect(await launch(user, 'project', pick)).toMatchObject({ preference: { model, effort: 'high' } });
     expect(await launch(user, 'project', { ...pick, reasoning_effort: 'invalid' })).toHaveProperty('error');
-    const source = managedProviders(agent, sharedApi).source;
+    const source = managedProviders(agent, modelAccounts).source;
     const request = async (nativeId: string, stream = true, revoked = false) => {
       const context = {
         ...agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user, agent_environment_id: binding }),
@@ -217,7 +223,7 @@ it.each(['pi', 'deepseek', 'opencode'])(
         if (revoked) deny();
         const r = await post(gateway.url + '/responses', {
           method: 'POST',
-          headers: { authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json' },
+          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json' },
           body: JSON.stringify({
             model,
             input: [{ role: 'user', content: 'hello' }],
@@ -274,14 +280,19 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
     )
     .run(user, env);
   const provider = claudeRuntimeProvider(session, undefined, { materializeNative: false })!;
+  const grant=provider.bindMessages!(model);
+  const pi=await openGateway(managedProviders('pi',modelAccounts).source,{
+    ...agentContext({id:'pi',agent_id:'pi',created_by_user_id:user,agent_environment_id:binding}),nativeId:'pi-native'
+  },model);
   const app = Fastify();
   try {
+    expect(pi.token===provider.authToken).toBe(true);
     await app.register(protocolProxyPlugin);
     const send = (key: string) =>
       app.inject({
         url: '/claude-providers/' + provider.id + '/v1/messages',
         method: 'POST',
-        headers: { 'x-api-key': key },
+        headers: { 'x-api-key': key,...grant.headers },
         payload: { model, messages: [{ role: 'user', content: 'hi' }] },
       });
     expect((await send('wrong')).statusCode).toBe(401);
@@ -295,8 +306,12 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
       .toEqual([{requests:1,total:2003}]);
     deny();
     expect((await send(provider.authToken)).statusCode).toBe(403);
+    await grant.close();
+    expect((await send(provider.authToken)).statusCode).toBe(401);
     expect(upstream).toHaveBeenCalledTimes(1);
   } finally {
+    await grant.close();
+    await pi.close();
     await app.close();
   }
 });
@@ -436,7 +451,7 @@ it.each(['pi', 'opencode', 'deepseek'])(
         },
       })),
     }));
-    const source = managedProviders(agent, sharedApi).source;
+    const source = managedProviders(agent, modelAccounts).source;
     for (const id of ['gemini', 'grok']) {
       const selected = source.choices(user).find((p) => p.id === 'provider:' + id);
       expect(selected?.models).toEqual([id + '-test']);

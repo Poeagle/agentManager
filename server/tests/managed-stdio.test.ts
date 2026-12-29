@@ -1,4 +1,6 @@
-import { readActivityCommand } from '../src/services/conversation-activity.js';
+import { useChatCompletions } from '../src/services/agents/model-source.js';
+import { listenModelGateway } from './helpers/model-gateway.js';
+import { readActivityCommand, redactText } from '../src/services/conversation-activity.js';
 import { Rpc } from '../src/services/agents/stdio/rpc.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
@@ -24,8 +26,8 @@ import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/ma
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { TurnUsage } from '../src/services/agents/stdio/usage.js';
-import { openGateway, startupInstructions, useChatCompletions } from '../src/services/agents/stdio/provider.js';
-import { sharedApi } from '../src/services/agents/codex/shared-api.js';
+import { openGateway, startupInstructions } from '../src/services/agents/stdio/provider.js';
+import { modelAccounts } from '../src/services/agents/model-accounts.js';
 import { Journal, homeFor } from '../src/services/agents/stdio/history.js';
 import { createTestDatabase } from './helpers/database.js';
 import * as manager from '../src/services/session-manager.js';
@@ -42,6 +44,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
   const engine = getAgent(agent);
   const binding = 'api:' + agent + ':fixture';
   const other = agent === 'opencode' ? 'deepseek' : 'opencode';
+  let origin: string;
   let write: { cookie: string };
   const path = '/api/agent-management/' + agent + '/providers';
   const data = {
@@ -97,6 +100,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     await app.register(sessionRoutes, { prefix: '/api' });
     await app.register(agentRoutes, { prefix: '/api' });
     await app.register(agentDocsRoutes, { prefix: '/api' });
+    origin = await listenModelGateway(app);
     write = {
       cookie:
         'agentmanager_session=' +
@@ -231,7 +235,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
         })
       ).statusCode,
     ).toBe(400);
-    const own = managedProviders(agent, sharedApi).source;
+    const own = managedProviders(agent, modelAccounts).source;
     expect(own.route(binding).key === data.apiKey).toBe(true);
     const saved = await update({
       name: 'Edited',
@@ -249,7 +253,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect(saved.statusCode).toBe(200);
     expect(saved.body).not.toContain(data.apiKey);
     expect(engine.environment!.choices!(user)[0]).toMatchObject({ name: 'Edited', models: ['model2'] });
-    expect(sharedApi.choices(user)[0]).toMatchObject({ name: 'Fixture', models: ['model1', 'model2'] });
+    expect(modelAccounts.choices(user)[0]).toMatchObject({ name: 'Fixture', models: ['model1', 'model2'] });
     expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
     expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });
@@ -265,7 +269,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     const saved = await change({ models: [model], providerRateMultiplier: '0.09' });
     expect(saved.statusCode).toBe(200);
     expect(saved.body).not.toContain(data.apiKey);
-    const managed = managedProviders(agent, sharedApi);
+    const managed = managedProviders(agent, modelAccounts);
     const multiplier = () => managed.metadataFor(binding)(model).api_pricing?.provider_multiplier;
     expect(multiplier()).toBe(0.09);
     const context = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
@@ -280,7 +284,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
         { headers: { 'content-type': 'text/event-stream' } }));
     const request = async (stream: boolean) => {
       const result = await send(gateway.url + '/responses', { method: 'POST',
-        headers: { Authorization: 'Bearer ' + gateway.token }, body: JSON.stringify({ model, stream }) });
+        headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token }, body: JSON.stringify({ model, stream }) });
       await result.text();
       expect(result.status).toBe(200);
       return usage.snapshot('t', 'm', null, new Date().toISOString())!.cost!;
@@ -309,7 +313,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       Response.json({ billing_scope: 'token', resolved_rate_multiplier: 0.4, effective_rate_multiplier: 0.4 }));
     try {
-      const read = () => managedProviders(agent, sharedApi).metadataFor('api:' + agent + ':auto')(model);
+      const read = () => managedProviders(agent, modelAccounts).metadataFor('api:' + agent + ':auto')(model);
       await engine.management.refreshProviderBilling!('auto');
       expect(read().api_pricing?.provider_multiplier).toBe(0.4);
       await engine.management.updateProvider('auto', { fields: { providerRateMultiplier: '0.6' } });
@@ -328,8 +332,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     });
     const url = path + '/fixture';
     const convert = () => app.inject({ url, method: 'PUT', headers: write, payload: { kind: 'api' } });
-    const own = managedProviders(agent, sharedApi).source;
-    const oldKey = sharedApi.route('provider:fixture').key;
+    const own = managedProviders(agent, modelAccounts).source;
+    const oldKey = modelAccounts.route('provider:fixture').key;
     await expect(
       engine.management.updateProvider('fixture', { kind: 'api' }, undefined, user),
     ).rejects.toMatchObject({ statusCode: 403 });
@@ -372,7 +376,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
   });
   it('forwards stream headers and reports the connection before the first body byte', async () => {
     const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
-    const source = managedProviders(agent, sharedApi).source;
+    const source = managedProviders(agent, modelAccounts).source;
     const send = globalThis.fetch;
     const progress = vi.fn(), preview = vi.fn();
     const usage = new TurnUsage();
@@ -383,7 +387,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }),
         { headers: { 'content-type': 'text/event-stream' } }));
     const request = send(gateway.url + '/responses', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + gateway.token },
+      method: 'POST', headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token },
       body: JSON.stringify({ model: 'model1', stream: true, tools: [{ type: 'function', name: 'read' }], input: 'hello' }),
     });
     let headers = false;
@@ -402,7 +406,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
   });
   it('sends compatible platform tool schemas while preserving fields, tool inputs and unrelated tools', async () => {
     const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
-    const source = managedProviders(agent, sharedApi).source;
+    const source = managedProviders(agent, modelAccounts).source;
     const send = globalThis.fetch;
     const received: any[] = [];
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
@@ -435,7 +439,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
           });
           const result = await send(gateway.url + (chat ? '/chat/completions' : '/responses'), {
             method: 'POST',
-            headers: { Authorization: 'Bearer ' + gateway.token },
+            headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token },
             body: JSON.stringify({ model: 'model1', tools, input }),
           });
           expect(await result.text()).toBe('{}');
@@ -457,7 +461,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       context: agentContext({ agent_id: agent }),
       env: { XDG_CONFIG_HOME: db.dir },
       home: db.dir,
-      gateway: { url: 'http://127.0.0.1:1/v1', model: 'model1', chat: false, token: 'fixture', close: async () => {} },
+      gateway: { headers:{'x-octo-runtime':'test'}, url: 'http://127.0.0.1:1/v1', model: 'model1', chat: false, token: 'fixture', close: async () => {} },
     });
     expect(JSON.parse(program.env.OPENCODE_CONFIG_CONTENT)).toMatchObject({
       model: 'octo/model1',
@@ -467,7 +471,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
   it('reuses the native Responses cache identity without forwarding arbitrary client headers', async () => {
     const model = 'gpt-6.3-astra';
     const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
-    const source = managedProviders(agent, sharedApi).source;
+    const source = managedProviders(agent, modelAccounts).source;
     const gateway = await openGateway({
       ...source,
       choices: (owner, id) => source.choices(owner, id).map(p => ({ ...p, models: [model] })),
@@ -483,7 +487,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       for (const identity of [key, key, 'invalid key', undefined]) {
         await (await send(gateway.url + '/responses', {
           method: 'POST',
-          headers: { authorization: 'Bearer ' + gateway.token, 'session-id': 'untrusted' },
+          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'session-id': 'untrusted' },
           body: JSON.stringify({ model, prompt_cache_key: identity, tools: [{ type: 'function', name: 'read' }] }),
         })).text();
       }
@@ -494,29 +498,80 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       await gateway.close();
     }
   });
+  it('shares the platform port and isolates simultaneous sessions, cancellation and revocation', async () => {
+    const source = managedProviders(agent, modelAccounts).source;
+    const open = (id: string) => openGateway(source, {
+      ...agentContext({id,agent_id:agent, created_by_user_id:user, agent_environment_id:binding}), nativeId:id,
+    },'model1');
+    const a = await open('first'), b = await open('second');
+    const send = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis,'fetch').mockImplementation(async () => Response.json({ok:true}));
+    const post = (g:typeof a, url=a.url, headers={}) => send(url+'/responses',{
+      method:'POST', headers:{authorization:'Bearer '+g.token,...g.headers,...headers}, body:JSON.stringify({model:'model1'}),
+    });
+    try {
+      expect(new URL(a.url).origin).toBe(origin);
+      expect(a.url).toBe(b.url);
+      expect(a.token===b.token).toBe(true);
+      expect(a.headers).not.toEqual(b.headers);
+      expect(redactText(a.headers['x-octo-runtime'])).toBe('[隐藏]');
+      expect(redactText(a.token)).toBe('[隐藏]');
+      expect((await post({...a,headers:{}})).status).toBe(401);
+      expect((await post(a,a.url,{'x-forwarded-for':'203.0.113.1'})).status).toBe(403);
+      expect((await post(a,a.url.replace(/gateway\/[^/]+/,'gateway/other'))).status).toBe(403);
+      await Promise.all([a,b].map(async g=>expect((await post(g)).status).toBe(200)));
+      const ids=upstream.mock.calls.map(([,opts])=>new Headers(opts?.headers).get('session-id'));
+      expect(ids[0]).toBeTruthy();
+      expect(ids[0]).not.toBe(ids[1]);
+      let started!:()=>void;
+      const ready = new Promise<void>(resolve=>{started=resolve});
+      upstream.mockImplementationOnce(async (_,opts)=>new Promise((_,reject)=>{
+        opts!.signal!.addEventListener('abort',()=>reject(new Error('cancelled')),{once:true});
+        started();
+      }));
+      const pending=post(a).then(r=>r.ok,()=>false);
+      await ready;
+      await a.close();
+      expect(await pending).toBe(false);
+      expect((await post(a)).status).toBe(401);
+      expect((await post(b)).status).toBe(200);
+      expect(upstream).toHaveBeenCalledTimes(4);
+      expect(JSON.stringify(upstream.mock.calls)).not.toContain('x-octo-runtime');
+      const listing=await app.inject({url:'/api/agent-management/customer-keys',headers:write});
+      const record=listing.json().internal_keys.find((k:any)=>k.base_url===b.url);
+      expect(record).toMatchObject({requests:4,agents:[{agent_id:agent,model:'model1'}]});
+      expect(listing.body.includes(a.token)).toBe(false);
+      await b.close();
+      const idle=await app.inject({url:'/api/agent-management/customer-keys',headers:write});
+      expect(idle.json().internal_keys.find((k:any)=>k.id===record.id).agents).toEqual([]);
+    } finally {
+      upstream.mockRestore();
+      await Promise.all([a.close(),b.close()]);
+    }
+  });
   it('denies mismatched gateway credentials, routes, models and revoked bindings', async () => {
     const context = agentContext({
       agent_id: agent,
       created_by_user_id: user,
       agent_environment_id: binding,
     });
-    const gateway = await openGateway(managedProviders(agent, sharedApi).source, context, 'model1');
+    const gateway = await openGateway(managedProviders(agent, modelAccounts).source, context, 'model1');
     const post = (model: string, token = gateway.token, path = '/responses') =>
       fetch(gateway.url + path, {
         method: 'POST',
-        headers: { Authorization: 'Bearer ' + token },
+        headers: { ...gateway.headers, Authorization: 'Bearer ' + token },
         body: JSON.stringify({ model }),
       });
     try {
-      expect((await post('model1', 'invalid')).status).toBe(403);
+      expect((await post('model1', 'invalid')).status).toBe(401);
       expect((await post('model2')).status).toBe(403);
-      expect((await post('model1', gateway.token, '/other')).status).toBe(403);
+      expect((await post('model1', gateway.token, '/other')).ok).toBe(false);
       deny();
       expect((await post('model1')).status).toBe(403);
     } finally {
       await gateway.close();
     }
-    await expect(post('model1')).rejects.toThrow();
+    expect((await post('model1')).status).toBe(401);
   });
   it('restores idle, stopped and unfinished signals and usage without launching the CLI', async () => {
     const { session } = (await create(binding)).json();

@@ -535,6 +535,22 @@ describe('Claude Agent SDK runtime',()=>{
       thinking:{type:'adaptive'},
     });
   });
+  it('attaches the account Key and releases the Messages runtime header after a shared Claude turn',async()=>{
+    sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];
+    const close=vi.fn(async()=>{});
+    const bindMessages=vi.fn(()=>({token:'fixture',url:'http://127.0.0.1',headers:{'x-octo-runtime':'fixture-runtime'},close}));
+    const runtime=ensureClaudeRuntime(session,'/tmp',undefined,{model:'demo',effort:''},false,{
+      id:'_codex_demo',name:'Shared',baseUrl:'http://127.0.0.1',authToken:'fixture',bindMessages,
+      models:['demo'],defaultModel:'demo',haikuModel:null,subagentModel:null,effort:null,autoCompactWindow:null,
+      adaptiveThinking:false,contextWindow:null,maxOutputTokens:null,
+    });
+    await runtime.submit('hello');
+    await vi.waitFor(()=>expect(close).toHaveBeenCalledTimes(1));
+    expect(bindMessages).toHaveBeenCalledWith('demo');
+    expect(sdk.queries.at(-1)?.options.env).toMatchObject({
+      ANTHROPIC_CUSTOM_HEADERS:'x-octo-runtime: fixture-runtime',ANTHROPIC_API_KEY:'fixture',ANTHROPIC_AUTH_TOKEN:'',
+    });
+  });
   it('keeps simultaneously active Claude providers isolated by session runtime',async()=>{
     sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];
     const other='019ff001-1212-7212-8212-121212121299';

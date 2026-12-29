@@ -15,7 +15,7 @@ export const deepSeek: Driver = {
   command,
   modelLimits,
   completedMessagesOnly: true,
-  program({ env, home, context, gateway: { model, chat, url, token } }) {
+  program({ env, home, context, gateway: { model, chat, url, token, headers } }) {
     const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
     const servers = mcp
       ? {
@@ -51,6 +51,7 @@ export const deepSeek: Driver = {
               apiKeyEnv: 'OCTO_KEY',
               api: chat ? 'openai-completions' : 'openai-responses',
               baseURL: url,
+              headers,
               models: [{ id: model, ...modelLimits }],
               retryPolicy: { mode: 'normal', maxRetries: 0 },
             },

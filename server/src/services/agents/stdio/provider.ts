@@ -1,32 +1,12 @@
 import { providerStream, type ProviderEvents } from './stream.js';
-import type { StoredProvider } from '../management-store.js';
-import type { TurnUsage } from './usage.js';
-import { createHash, randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import { bindModelGateway, internalRequest, recordModelUsage } from '../model-gateway.js';
+import { useChatCompletions, type ModelSource } from '../model-source.js';
+import { monitorModelUsage, type TurnUsage } from './usage.js';
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { AgentContext, AgentEnvironmentPort } from '../types.js';
+import type { AgentContext } from '../types.js';
 
-type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']>>[number] & {
-  accountName?: string;
-};
-
-export interface ModelSource {
-  bindingFor(id: string): string;
-  probe(endpoint: string, key: string): Promise<import('../types.js').AgentProviderDetection>;
-  choices(
-    user: string,
-    binding?: string | null,
-    engine?: string,
-  ): ModelChoice[];
-  metadata?(binding:string): StoredProvider['fields'] | undefined;
-  removed(binding: string): boolean;
-  route(binding: string): {
-    delegated?: boolean;
-    promptCacheKey?: boolean;
-    send?: (user:string,conversation:string,payload:Record<string,unknown>,signal:AbortSignal,usage?:{cwd:string;actor?:string})=>Promise<Response>;
-    baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
-}
 export function provider(source: ModelSource, context: AgentContext) {
   const { created_by_user_id, agent_environment_id } = context.session;
   const selected =
@@ -35,16 +15,6 @@ export function provider(source: ModelSource, context: AgentContext) {
   if (!selected || (context.environmentAccess && !context.environmentAccess(selected.id)))
     throw Error('请先选择有权使用的账号或 API Key');
   return selected;
-}
-
-// This gateway's Responses translation drops the cache and reasoning
-// counters. Select the native protocol before opening the client, never
-// resubmit a turn to recover missing usage.
-export function useChatCompletions(route: {baseUrl: string; chat: boolean}, model: string) {
-  if (route.chat) return true;
-  if (!/^deepseek-v4(?:\.1-flash|-flash|-pro)$/i.test(model)) return false;
-  const url = new URL(route.baseUrl);
-  return url.origin === 'https://xindu.xyz' && /^\/v1\/?$/.test(url.pathname);
 }
 
 // Only advertise the Responses models verified to accept all three efforts.
@@ -76,7 +46,7 @@ export function startupInstructions(payload: any, chat: boolean) {
   return text.length <= 256 * 1024 ? text : '';
 }
 
-// A short-lived loopback credential is scoped to one process, one model and one route.
+// Scope the runtime handle to one process, model and route. The account key is shared.
 // Recheck source authorization on every request, including native tool continuations.
 export async function openGateway(
   source: ModelSource,
@@ -92,23 +62,15 @@ export async function openGateway(
   const sessionKey = context.nativeId ? createHash('sha256').update(JSON.stringify([
     context.session.created_by_user_id,binding,context.session.agent_id,context.session.id,context.nativeId,model,
   ])).digest('hex') : undefined;
-  const suffix = chat ? '/chat/completions' : '/responses';
-  const token = randomBytes(32).toString('hex');
-  const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
+  const owner = context.session.created_by_user_id!;
+  const account = source.account(owner, binding);
+  const protocol = chat ? 'chat/completions' : 'responses';
+  const suffix = '/' + protocol;
+  const grant = bindModelGateway(account.id, protocol, context.session,model, async (req, res, cancelled) => {
     const accounting = usage?.();
     const sender = actor?.();
     let events: ProviderEvents | undefined;
-    const controller = new AbortController();
-    res.once('close', () => controller.abort());
     try {
-      if (
-        req.method !== 'POST' ||
-        req.url !== '/v1' + suffix ||
-        req.headers.authorization !== 'Bearer ' + token
-      ) {
-        res.writeHead(403).end();
-        return;
-      }
       const chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of req) {
@@ -120,9 +82,11 @@ export async function openGateway(
       }
       let body = Buffer.concat(chunks);
       const payload = JSON.parse(body.toString());
+      cancelled.throwIfAborted();
       // Revalidate the binding once, after the last byte arrives and before reading credentials.
       const selected = source.choices(context.session.created_by_user_id!, binding).find(p=>p.id===binding);
       if (payload.model !== model || !selected?.models.includes(model) ||
+          source.account(owner,binding).id !== account.id ||
           (context.environmentAccess && !context.environmentAccess(binding))) {
         res.writeHead(403).end();
         return;
@@ -179,13 +143,14 @@ export async function openGateway(
       const key = route.key;
       if (events?.startup) {
         let text = startupInstructions(payload, chat);
-        for (const secret of [token, key, context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION]) {
+        for (const secret of [grant.token, grant.headers['x-octo-runtime'], key, context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION]) {
           if (secret) text = text.replaceAll(secret, '[隐藏]');
         }
         events.startup(text);
       }
       const requestedAt = new Date().toISOString();
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]);
+      const signal = AbortSignal.any([cancelled, AbortSignal.timeout(600000)]);
+      internalRequest(account.id);
       const result = route.send ? await route.send(context.session.created_by_user_id!,
         JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender}) : await fetch(url, {
         method: 'POST',
@@ -218,17 +183,13 @@ export async function openGateway(
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
       // A successful SSE connection can precede the first model event by seconds.
       if (stream) res.flushHeaders();
-      if (stream && accounting)
-        await pipeline(
-          upstream,
-          providerStream(events, toolNames),
-          accounting.request(route.baseUrl, model, stream, route.billing, requestedAt),
-          res,
-        );
-      else if (accounting) await pipeline(upstream, accounting.request(route.baseUrl, model, false, route.billing, requestedAt), res);
-      else await pipeline(upstream, res);
+      const record=(tokens:Record<string,number|null>)=>recordModelUsage('internal',account.id,tokens);
+      const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record)
+        ?? monitorModelUsage(stream,record);
+      if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
+      else await pipeline(upstream,meter,res);
     } catch (error) {
-      if (!controller.signal.aborted)
+      if (!cancelled.aborted)
         events?.failed(
           error instanceof Error && error.name === 'TimeoutError'
             ? 'Provider 请求超时'
@@ -238,20 +199,6 @@ export async function openGateway(
       res.end();
     }
   });
-  server.maxConnections = 8;
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw Error('Provider 代理启动失败');
-  return {
-    chat,
-    model,
-    url: 'http://127.0.0.1:' + address.port + '/v1',
-    token,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
-  };
+  return {chat, model, ...grant};
 }
 export type Gateway = Awaited<ReturnType<typeof openGateway>>;

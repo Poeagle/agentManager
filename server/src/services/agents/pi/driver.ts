@@ -59,14 +59,14 @@ const command=()=>process.env.AGENTMANAGER_PI_BIN || 'pi';
 export const pi: Driver = {
   command,
   modelLimits,
-  program({ context, env, home, remote, gateway: { model, url, chat, token } }) {
+  program({ context, env, home, remote, gateway: { model, url, chat, token, headers } }) {
     const dir = join(home, '.pi', 'agent');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const save = (file: string, data: unknown) =>
       writeFileSync(join(dir, file), JSON.stringify(data), { mode: 0o600 });
     save('models.json', {
       providers: { octo: {
-        baseUrl: url, apiKey: token, api: chat ? 'openai-completions' : 'openai-responses',
+        baseUrl: url, apiKey: token, headers, api: chat ? 'openai-completions' : 'openai-responses',
         models: [{ id: model, name: model, ...modelLimits }],
       } },
     });

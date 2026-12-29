@@ -1,10 +1,11 @@
+import { modelAccount, type AccountSource } from '../model-source.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
 import { allCodexEnvironments, engineForEnvironment, subscriptionAlias } from './environments.js';
 import { runInCodexEngine } from './engine-context.js';
 import { withCodexConnection } from './stream.js';
-import type { StoredProvider } from '../management-store.js';
+import { providerRemoved, type StoredProvider } from '../management-store.js';
 
 import { cachedEngineModelCatalog } from './engine-balance.js';
 import { getDb } from '../../../db/index.js';
@@ -219,3 +220,26 @@ export async function sendSubscription(
   if (usage) response = observeSubscription(response, account, payload.model, requestedAt, usage);
   return payload.stream ? response : completed(response);
 }
+
+// Only cross-engine inference goes through this adapter. A native Codex
+// session stays on its own account engine, with its original login lifecycle.
+export const codexAccounts: AccountSource = {
+  accepts: binding=>binding.startsWith('provider:_sub_'),
+  choices: (user,only) => subscriptionAccounts(user,only?.slice(9)).map(
+    ({alias,name,accountName,catalog})=>({
+      id:'provider:'+alias, name, ...(only?{accountName}:{}),
+      models:catalog.models,defaultModel:catalog.defaultModel,reasoning_efforts:catalog.efforts,
+    })),
+  account(user,binding){
+    const sub=subscriptionAccounts(user,binding.slice(9))[0];
+    if(!sub)throw Error('账号不可用');
+    return modelAccount(binding,sub.account,'Codex',sub.email,'https://chatgpt.com',undefined);
+  },
+  removed: binding => providerRemoved('codex',binding.slice(9)),
+  route(binding) {
+    return {
+      baseUrl:'https://chatgpt.com', chat:false, key:'',
+      send:(user,conversation,payload,signal,usage)=>sendSubscription(binding.slice(9),user,conversation,payload,signal,usage),
+    };
+  },
+};

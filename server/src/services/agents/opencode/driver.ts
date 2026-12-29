@@ -6,7 +6,7 @@ const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
 export const openCode: Driver = {
   command,
   ...acp((id) => 'octo/' + id),
-  program({ env, gateway: { chat, model, url, token } }) {
+  program({ env, gateway: { chat, model, url, token, headers } }) {
     // OpenCode also runs a background plugin install when default plugins
     // are disabled. Scope offline mode to its private config, never the project.
     const dir = join(env.XDG_CONFIG_HOME, 'opencode');
@@ -27,7 +27,7 @@ export const openCode: Driver = {
         octo: {
           name: 'OctoAlly',
           npm: chat ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
-          options: { baseURL: url, apiKey: token },
+          options: { baseURL: url, apiKey: token, headers },
           models: { [model]: { name: model, ...(!chat && { options: { store: false } }) } },
         },
       },

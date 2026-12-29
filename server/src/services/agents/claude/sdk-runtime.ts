@@ -1350,6 +1350,7 @@ export class ClaudeRuntime {
     const input = new ClaudeInputStream();
     this.input = input;
     let completedSuccessfully = false;
+    let messages: ReturnType<NonNullable<ClaudeProviderRuntime["bindMessages"]>> | undefined;
     try {
       if (!pending.nativeUuid)
         pending.nativeUuid = randomUUID() as Pending["nativeUuid"];
@@ -1370,6 +1371,10 @@ export class ClaudeRuntime {
             model,
           )
         : undefined;
+      if (providerEnvironment && this.provider?.bindMessages) {
+        messages = this.provider.bindMessages(model || this.provider.defaultModel || '');
+        providerEnvironment.ANTHROPIC_CUSTOM_HEADERS = 'x-octo-runtime: ' + messages.headers['x-octo-runtime'];
+      }
       const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
       if (abort.signal.aborted) return;
       this.setPlatformPrefix('');
@@ -1485,6 +1490,7 @@ export class ClaudeRuntime {
         this.upsertError(`error:${this.turnId}`, text, claudeErrorCode(text));
       }
     } finally {
+      await messages?.close();
       this.questions.clear();
       if (this.pendingModelMismatch && this.queryModel) {
         const observed = this.pendingModelMismatch;

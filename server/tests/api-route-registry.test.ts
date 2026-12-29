@@ -128,7 +128,11 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toContain('statistics.conclusion');
     expect(catalog.search('创建客户 API Key', {settings:'write'}, 1, 'POST')).toMatchObject([
       {endpoint_id:'POST /api/agent-management/customer-keys',transport:'secret'}]);
-    expect(catalog.describe('GET /api/agent-management/customer-keys',{settings:'write'})).toMatchObject({invoke:true});
+    expect(catalog.describe('GET /api/agent-management/customer-keys',{settings:'write'})).toMatchObject({invoke:true,parameters:expect.stringContaining('internal_keys')});
+    expect(catalog.search('内部共享 Key',{settings:'write'},1,'GET')).toMatchObject([
+      {endpoint_id:'GET /api/agent-management/customer-keys'}]);
+    expect(catalog.describe('POST /api/agent-management/customer-keys',{settings:'write'})?.parameters)
+      .toContain('concurrency_limit');
     expect(catalog.describe('POST /api/model-gateway/:account/v1/responses',grants)?.invoke).toBeUndefined();
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
     const resetGrants = {agent_api:'write',settings:'write'} as const;

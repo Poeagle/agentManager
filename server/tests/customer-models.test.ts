@@ -12,6 +12,18 @@ import { collectAccountStatus, initAccountStatus } from '../src/services/agents/
 import * as balance from '../src/services/agents/codex/engine-balance.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 
+import { config } from '../src/config.js';
+import { agentContext } from '../src/services/agents/index.js';
+import { modelAccounts } from '../src/services/agents/model-accounts.js';
+import { managedProviders } from '../src/services/agents/stdio/providers.js';
+import { openGateway, type Gateway } from '../src/services/agents/stdio/provider.js';
+import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
+import {
+  geminiCodeAssistBase,
+  saveGeminiCredential,
+} from '../src/services/agents/codex/gemini-subscription.js';
+
+const network = globalThis.fetch;
 let db: ReturnType<typeof createTestDatabase>,
   app: ReturnType<typeof Fastify>,
   admin: string,
@@ -56,6 +68,7 @@ beforeEach(async () => {
   installPlatformApiRegistry(app);
   app.addHook('onRequest', authHook);
   await app.register(agentRoutes, { prefix: '/api' });
+  await app.register(codexProviderProxyPlugin, { prefix: '/api' });
   await app.register(customerModelRoutes, { prefix: '/api' });
   issuer = createUser({ username: 'manager', password: 'fixture-only', role: 'admin' }).id;
   admin = 'agentmanager_session=' + createSession(issuer);
@@ -324,3 +337,145 @@ it('requires a matching HTTPS proxy on loopback and fails closed for invalid set
     ).statusCode,
   ).toBe(403);
 });
+
+it('enforces per-key concurrency independently of daily limits and releases slots', async () => {
+  const { one, key } = await setup();
+  for (const concurrency_limit of [0, 9, 1.5]) {
+    expect((await issue(one.id, { concurrency_limit })).statusCode).toBe(400);
+  }
+  const second = (await issue(one.id, { concurrency_limit: 1 })).json();
+  expect((await list()).keys.map((k: any) => k.concurrency_limit).sort()).toEqual([1, 4]);
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  upstream.mockImplementationOnce(async () => {
+    await blocked;
+    return Response.json({ output: [] });
+  });
+  const pending = Promise.resolve(send(second, input));
+  try {
+    await vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(1));
+    expect((await send(second, input)).statusCode).toBe(429);
+    expect((await send(key, input)).statusCode).toBe(200);
+  } finally {
+    release();
+  }
+  expect((await pending).statusCode).toBe(200);
+  expect((await send(second, input)).statusCode).toBe(200);
+});
+
+it.each(['Grok', 'Gemini'])(
+  'shares one %s login across engines, never a runtime or manual grant',
+  async (kind) => {
+    const grok = kind === 'Grok';
+    const previous = config.port;
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    config.port = Number(new URL(origin).port);
+    const gateways: Gateway[] = [];
+    try {
+      writeAgentManagement('codex', {
+        defaults: {},
+        providers: [
+          {
+            id: 'sample',
+            kind: 'api',
+            enabled: true,
+            name: 'Example',
+            fields: {
+              authMode: grok ? 'grok_subscription' : 'gemini_subscription',
+              baseUrl: grok ? grokCliBaseUrl : geminiCodeAssistBase,
+              protocol: grok ? 'responses' : 'gemini',
+              models: ['m1'],
+            },
+          },
+        ],
+      });
+      function login(email: string) {
+        const credential = {
+          email,
+          accessToken: 'fixture',
+          refreshToken: 'fixture',
+          expiresAt: Date.now() + 3600000,
+        };
+        if (grok) saveGrokCredential('sample', credential);
+        else
+          saveGeminiCredential('sample', {
+            ...credential,
+            projectId: 'managed-project',
+            tierId: 'g1',
+            tierName: 'fixture',
+          });
+      }
+      login('one@example.invalid');
+      const calls: string[] = [];
+      upstream.mockImplementation(async (url, options) => {
+        if (String(url).startsWith(origin + '/api/codex-providers/')) return network(url, options);
+        calls.push(new URL(url).hostname);
+        return Response.json(
+          grok
+            ? { id: 'resp', status: 'completed', output: [], usage: { input_tokens: 7, output_tokens: 1 } }
+            : {
+                response: {
+                  candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'hello' }] } }],
+                  usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 1, totalTokenCount: 8 },
+                },
+              },
+        );
+      });
+      const account = (await list()).accounts[0];
+      expect(account).toMatchObject({ kind, enabled: false });
+      const open = async (agent_id: string) => {
+        const context = {
+          ...agentContext({
+            id: agent_id,
+            agent_id,
+            created_by_user_id: issuer,
+            agent_environment_id: 'provider:sample',
+          }),
+          nativeId: 'native-' + agent_id,
+        };
+        const gateway = await openGateway(managedProviders(agent_id, modelAccounts).source, context, 'm1');
+        gateways.push(gateway);
+        return gateway;
+      };
+      for (const id of ['pi', 'opencode', 'deepseek']) await open(id);
+      const request = async (g: Gateway, headers: Record<string, string> = g.headers) => {
+        const res = await network(g.url + '/responses', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + g.token, ...headers },
+          body: JSON.stringify({ model: 'm1', input: [{ role: 'user', content: 'ok' }] }),
+        });
+        await res.text();
+        return res.status;
+      };
+      expect(new Set(gateways.map((g) => g.token)).size).toBe(1);
+      expect(new Set(gateways.map((g) => g.url))).toEqual(new Set([account.base_url]));
+      expect(await request(gateways[0], {})).toBe(401);
+      const inventory = await list();
+      expect(inventory.internal_keys).toHaveLength(1);
+      expect(inventory.internal_keys[0].agents).toHaveLength(3);
+      expect(inventory.keys).toHaveLength(0);
+      expect(JSON.stringify(inventory).includes(gateways[0].token)).toBe(false);
+      for (const gateway of gateways) expect(await request(gateway)).toBe(200);
+      expect(calls).toEqual(Array(3).fill(new URL(grok ? grokCliBaseUrl : geminiCodeAssistBase).hostname));
+      expect((await list()).internal_keys[0]).toMatchObject({
+        requests: 3,
+        today: 3,
+        receipts: 3,
+        input_tokens: 21,
+      });
+      await gateways[0].close();
+      expect(await request(gateways[0])).toBe(401);
+      expect(await request(gateways[1])).toBe(200);
+      expect((await list()).internal_keys[0].agents).toHaveLength(2);
+      expect((await open('pi')).token === gateways[0].token).toBe(true);
+      login('two@example.invalid');
+      expect(await request(gateways[1])).toBe(403);
+      expect((await list()).accounts[0].id).not.toBe(account.id);
+    } finally {
+      await Promise.all(gateways.map((g) => g.close()));
+      config.port = previous;
+    }
+  },
+);

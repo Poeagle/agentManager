@@ -59,16 +59,17 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await page.goto('/');
     await page.getByTitle('My account').click();
     await page.getByRole('button', { name: 'Agent 配置' }).click();
-    await page.getByRole('tab', { name: '客户 Key' }).click();
-    const panel = page.getByRole('region', { name: '客户模型服务' });
-    const label = await panel.getByRole('option', { name: /Routing fixture/ }).textContent();
-    await panel.getByRole('combobox').selectOption({ label: label! });
-    await panel.getByRole('button', { name: '创建客户 Key' }).click();
-    const form = page.getByRole('dialog', { name: '创建客户 Key' });
-    await form.getByLabel('客户 / Key 名称').fill('integration customer');
+    await page.getByRole('tab', { name: '模型 API' }).click();
+    const panel = page.getByRole('region', { name: '模型 API 服务' });
+    await panel.getByRole('button', { name: '创建 API Key' }).click();
+    const form = page.getByRole('dialog', { name: '创建 API Key' });
+    const label = await form.getByRole('option', { name: /Routing fixture/ }).textContent();
+    await form.getByLabel('上游账号').selectOption({ label: label! });
+    await form.getByLabel('并发上限').fill('2');
+    await form.getByLabel('Key 名称').fill('integration customer');
     await form.getByRole('checkbox', { name: /我已确认/ }).check();
     await form.getByRole('button', { name: '创建', exact: true }).click();
-    const created = page.getByRole('dialog', { name: '客户 Key 已创建' });
+    const created = page.getByRole('dialog', { name: 'API Key 已创建' });
     const base = await created.getByLabel('地址', { exact: true }).inputValue();
     expect(new URL(base).origin).toBe('http://127.0.0.1:' + (process.env.E2E_API_PORT || 43110));
     const headers = {
@@ -83,8 +84,13 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const row = panel.getByRole('row').filter({ hasText: 'integration customer' });
     await expect(row).toContainText('700');
     await expect(row).toContainText('300');
+    await row.getByRole('button', { name: '详情' }).click();
+    await expect(
+      page.getByRole('dialog', { name: 'Key 详情' }).getByText('2', { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(panel.getByRole('button', { name: '创建客户 Key' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: '创建 API Key' })).toBeVisible();
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
     await row.getByRole('button', { name: '撤销' }).click();
     await page.getByRole('button', { name: '确认撤销' }).click();
@@ -98,4 +104,105 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
     await client.dispose();
   }
+});
+
+test('internal and manual keys share one table and keep usage readable on desktop and phone', async ({
+  page,
+}, info) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect(
+    (
+      await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+        data: { username: 'e2e-admin', password: 'test-password' },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  let populated = false;
+  const accounts = ['Codex · 测试账号', 'Grok · 示例账号', '研发平台 / 项目组', '开放平台 / 推理服务'].map(
+    (name, i) => ({
+      id: 'source-' + i,
+      name,
+      enabled: i > 1,
+      kind: ['Codex', 'Grok', 'API', 'API'][i],
+      models: [{ model: 'demo-model', protocol: 'responses' }],
+      base_url: 'http://127.0.0.1:42020/api/model-gateway/demo-account-' + i + '-123456789/v1',
+    }),
+  );
+  const keys = ['北区研发团队', '移动端联调', '数据分析服务'].map((name, i) => ({
+    id: 'key-' + i,
+    account: 'source-' + (2 + (i % 2)),
+    name,
+    models: ['demo-model'],
+    today: [42, 100, 0][i],
+    concurrency_limit: 2,
+    daily_limit: 100,
+    requests: 1501,
+    receipts: 1501,
+    input_tokens: 32412,
+    cached_tokens: 25250,
+    output_tokens: 945,
+    expires_at: Date.now() + 864000000,
+    revoked_at: i === 2 ? Date.now() : null,
+    last_used_at: null,
+  }));
+  const internal_keys = accounts.map((a, i) => ({
+    ...keys[0],
+    id: 'internal-' + a.id,
+    account: a.id,
+    base_url: a.base_url,
+    agents: i ? [] : ['Pi', 'OpenCode'].map((agent_id) => ({ agent_id, model: 'demo-model' })),
+  }));
+  await page.route('**/api/agent-management/customer-keys', (r) =>
+    r.fulfill({ json: { accounts, internal_keys, keys: populated ? keys : [], local_only: true } }),
+  );
+  await page.setViewportSize({ width: 1360, height: 790 });
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button', { name: 'Agent 配置' }).click();
+  await page.getByRole('tab', { name: '模型 API' }).click();
+  const panel = page.getByRole('region', { name: '模型 API 服务' });
+  await expect(panel.getByText('Codex · 测试账号', { exact: true }).first()).toBeAttached();
+  const capture = async (name: string) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath(name + '.png') });
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  };
+  await capture('empty');
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  await capture('empty-light');
+  await expect(panel.getByRole('table')).toHaveCount(1);
+  await expect(panel.getByRole('table').getByText('自动', { exact: true })).toHaveCount(4);
+  const shared = panel.getByRole('row').filter({ hasText: 'Pi、OpenCode' });
+  await expect(shared).toHaveCount(1);
+  await expect(shared.getByRole('button', { name: '撤销' })).toHaveCount(0);
+  await shared.getByRole('button', { name: '详情' }).click();
+  await page.getByRole('button', { name: '登记授权' }).click();
+  await expect(page.getByRole('dialog', { name: '登记上游授权' })).toBeVisible();
+  await page.getByRole('button', { name: '取消' }).click();
+  await panel.getByRole('button', { name: '创建 API Key' }).click();
+  await expect(page.getByRole('dialog', { name: '创建 API Key' }).getByLabel('上游账号')).toHaveValue(
+    'source-2',
+  );
+  await capture('create');
+  await page.getByRole('button', { name: '取消' }).click();
+  populated = true;
+  await panel.getByRole('button', { name: '刷新' }).click();
+  await expect(panel.getByText('北区研发团队')).toBeVisible();
+  await capture('list');
+  const search = panel.getByRole('searchbox');
+  await panel.getByLabel('筛选类型').selectOption({ label: '自动' });
+  await expect(panel.locator('tbody tr')).toHaveCount(4);
+  await panel.getByLabel('筛选类型').selectOption('');
+  await search.fill('北区');
+  await expect(panel.getByText('移动端联调')).toHaveCount(0);
+  await search.clear();
+  await panel.getByLabel('筛选状态').selectOption({ label: '已撤销' });
+  await expect(panel.getByText('北区研发团队')).toHaveCount(0);
+  await panel.getByLabel('筛选状态').selectOption('');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture('phone');
+  await expect(panel.getByRole('table')).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: '复制地址' }).first()).toBeVisible();
+  await search.fill('OpenCode');
+  await expect(panel.locator('tbody tr')).toHaveCount(1);
 });

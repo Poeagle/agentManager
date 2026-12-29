@@ -1,15 +1,11 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { getDb } from '../../db/index.js';
-import { config } from '../../config.js';
-import { sharedApi } from './codex/shared-api.js';
-import { subscriptionAccounts } from './codex/subscription.js';
-import { readGrokCredential } from './codex/grok-subscription.js';
+import { issueModelSecret, keyDigest as digest, modelBaseUrl } from './model-gateway.js';
+import { modelAccounts } from './model-accounts.js';
 import { canControlEnvironment } from './environment-access.js';
-import { deriveAgentSecret } from './management-store.js';
 import { providerApiUrl } from './codex/provider-probe.js';
-import { useChatCompletions } from './stdio/provider.js';
+import { useChatCompletions } from './model-source.js';
 
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export function customerOrigin() {
   const configured = process.env.AGENTMANAGER_CUSTOMER_ORIGIN;
   if (!configured) return;
@@ -28,32 +24,11 @@ function licensed(id: string) {
 }
 
 export function customerSources(user: string, binding?: string) {
-  const subscriptions = new Map(
-    (!binding || binding.startsWith('provider:_sub_')
-      ? subscriptionAccounts(user, binding?.slice(9))
-      : []
-    ).map((a) => ['provider:' + a.alias, a]),
-  );
-  return sharedApi.choices(user, binding).flatMap((choice) => {
-    const sub = subscriptions.get(choice.id);
-    const providerId = choice.id.slice('provider:'.length);
-    if (providerId.startsWith('_sub_') && !sub) return [];
-    const fields = sub ? undefined : sharedApi.metadata?.(choice.id);
-    const grok = fields?.authMode === 'grok_subscription';
-    if (!sub && !grok && fields?.authMode && fields.authMode !== 'api') return [];
-    if (!canControlEnvironment(sub?.account ?? (providerId === 'native' ? 'native' : choice.id), user))
-      return [];
+  return modelAccounts.choices(user, binding).flatMap((choice) => {
     try {
-      const route = sharedApi.route(choice.id);
-      const login = sub?.email ?? (grok ? readGrokCredential(providerId)?.email : undefined);
-      if ((grok || sub) && !login) return [];
-      // Neither names nor raw credentials occur in customer URLs. A replacement
-      // login or destination must not silently inherit an earlier customer's grant.
-      const kind = sub ? 'Codex' : grok ? 'Grok' : 'API';
-      const id = deriveAgentSecret(
-        'customer-source:' +
-          JSON.stringify([choice.id, kind, login, fields?.baseUrl ?? route.baseUrl, fields?.protocol]),
-      ).slice(0, 24);
+      const { id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
+      if (!customerEligible || !canControlEnvironment(environment, user)) return [];
+      const route = modelAccounts.route(choice.id);
       const models = choice.models.map((model) => ({
         model,
         protocol: useChatCompletions(route, model) ? 'chat/completions' : 'responses',
@@ -64,8 +39,7 @@ export function customerSources(user: string, binding?: string) {
         kind,
         models,
         enabled: kind === 'API' || licensed(id),
-        base_url:
-          (customerOrigin() ?? 'http://127.0.0.1:' + config.port) + '/api/model-gateway/' + id + '/v1',
+        base_url: modelBaseUrl(id, customerOrigin()),
       };
       return [{ info, binding: choice.id, route }];
     } catch {
@@ -79,7 +53,7 @@ export function keyList() {
   return getDb()
     .prepare(
       `SELECT id,account,name,created_at,expires_at,revoked_at,last_used_at,
-    daily_limit,CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,
+    daily_limit,concurrency_limit,CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,
     requests,receipts,CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
     CASE WHEN receipts>0 THEN output_tokens END AS output_tokens,
     CASE WHEN cache_receipts=receipts AND receipts>0 THEN cached_tokens END AS cached_tokens,
@@ -99,6 +73,7 @@ export function issueCustomerKey(
     models: string[];
     days: number;
     daily_limit: number;
+    concurrency_limit: number;
   },
 ) {
   const db = getDb();
@@ -111,12 +86,12 @@ export function issueCustomerKey(
   )
     return;
   const id = randomBytes(12).toString('hex');
-  const secret = 'sk-octo-' + randomBytes(32).toString('base64url');
+  const secret = issueModelSecret();
   const now = Date.now();
   db.prepare(
     `INSERT INTO customer_model_keys
-    (id,issuer,account,binding,token_hash,name,models,created_at,expires_at,daily_limit)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    (id,issuer,account,binding,token_hash,name,models,created_at,expires_at,daily_limit,concurrency_limit)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     issuer,
@@ -128,6 +103,7 @@ export function issueCustomerKey(
     now,
     now + input.days * 86400000,
     input.daily_limit,
+    input.concurrency_limit,
   );
   return { id, secret, base_url: source.info.base_url };
 }
@@ -136,12 +112,12 @@ export function lookupCustomerKey(token: string, account: string) {
   if (!/^sk-octo-[A-Za-z0-9_-]{43}$/.test(token)) return;
   return getDb()
     .prepare(
-      `SELECT k.id,k.issuer,k.binding,k.models FROM customer_model_keys k
+      `SELECT k.id,k.issuer,k.binding,k.models,k.concurrency_limit FROM customer_model_keys k
     JOIN users u ON u.id=k.issuer WHERE token_hash=? AND account=? AND revoked_at IS NULL
     AND expires_at>? AND u.role='admin' AND u.disabled=0`,
     )
     .get(digest(token), account, Date.now()) as
-    { id: string; issuer: string; binding: string; models: string } | undefined;
+    { id: string; issuer: string; binding: string; models: string; concurrency_limit: number } | undefined;
 }
 
 // Reserve before forwarding. Concurrent requests cannot both take the last
@@ -159,22 +135,6 @@ export function reserveCustomerRequest(id: string) {
       .run(Date.now(), id, Date.now()).changes === 1
   );
 }
-export function recordCustomerUsage(id: string, tokens: Record<string, number | null>) {
-  getDb()
-    .prepare(
-      `UPDATE customer_model_keys SET receipts=receipts+1,
-    input_tokens=input_tokens+?,output_tokens=output_tokens+?,cached_tokens=cached_tokens+?,
-    cache_receipts=cache_receipts+? WHERE id=?`,
-    )
-    .run(
-      tokens.input_tokens,
-      tokens.output_tokens,
-      tokens.cached_input_tokens ?? 0,
-      Number(tokens.cached_input_tokens != null),
-      id,
-    );
-}
-
 export async function forwardCustomerModel(
   source: Source,
   key: { id: string; issuer: string },

@@ -1,0 +1,180 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { getDb } from '../../db/index.js';
+import { deriveAgentSecret } from './management-store.js';
+import { agentDescriptors } from './registry.js';
+import { savedSessionTabName } from '../session-tabs.js';
+import type { AgentContext } from './types.js';
+import { config } from '../../config.js';
+
+export const keyDigest = (value: string) => createHash('sha256').update(value).digest('hex');
+export const agentKeyPrefix = 'sk-octo-agent-';
+export function issueModelSecret(account?: string) {
+  return account
+    ? agentKeyPrefix + deriveAgentSecret('internal-model:' + account)
+    : 'sk-octo-' + randomBytes(32).toString('base64url');
+}
+
+export function modelBaseUrl(account: string, origin = 'http://127.0.0.1:' + config.port) {
+  return origin + '/api/model-gateway/' + account + '/v1';
+}
+
+type Handler = (req: IncomingMessage, res: ServerResponse, signal: AbortSignal) => Promise<void>;
+type AgentLink = { agent_id: string; session_id: string; model: string; name?: string };
+type Binding = {
+  owner: string;
+  project?: string | null;
+  agent: AgentLink;
+  digest: string;
+  account: string;
+  protocol: string;
+  handle?: Handler;
+  active: Set<AbortController>;
+};
+
+// A runtime owns its callbacks and outstanding requests, never the platform listener.
+// The runtime handle is opaque. Store only a digest of the shared account key.
+const bindings = new Map<string, Binding>();
+export function bindModelGateway(
+  account: string,
+  protocol: string,
+  session: AgentContext['session'],
+  model: string,
+  handle?: Handler,
+) {
+  if (bindings.size >= 8192) throw Error('运行中的模型连接已达上限');
+  const token = issueModelSecret(account);
+  // Use the platform's existing secret redaction prefix for diagnostic text.
+  const id = 'sk-octo-runtime-' + randomBytes(24).toString('base64url');
+  const active = new Set<AbortController>();
+  bindings.set(id, {
+    account,
+    protocol,
+    handle,
+    active,
+    digest: keyDigest(token),
+    owner: session.created_by_user_id!,
+    project: session.project_id,
+    agent: { agent_id: session.agent_id ?? '', session_id: session.id ?? '', model },
+  });
+  return {
+    token,
+    url: modelBaseUrl(account),
+    headers: { 'x-octo-runtime': id },
+    async close() {
+      bindings.delete(id);
+      for (const controller of active) controller.abort();
+    },
+  };
+}
+
+export function runtimeBinding(token: string, runtime: string | string[] | undefined) {
+  const binding = typeof runtime === 'string' && bindings.get(runtime);
+  return binding && binding.digest === keyDigest(token) ? binding : undefined;
+}
+
+export async function dispatchAgentRequest(
+  token: string,
+  account: string,
+  protocol: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+) {
+  const binding = runtimeBinding(token, req.headers['x-octo-runtime']);
+  if (!binding?.handle) return res.writeHead(401).end();
+  if (binding.account !== account || binding.protocol !== protocol) return res.writeHead(403).end();
+  if (binding.active.size >= 8) return res.writeHead(429).end();
+  const controller = new AbortController();
+  binding.active.add(controller);
+  const abort = () => controller.abort();
+  const cancel = () => {
+    if (!res.writableEnded) res.destroy();
+  };
+  const timer = setTimeout(abort, 30000).unref();
+  req.once('end', clear);
+  function clear() {
+    clearTimeout(timer);
+  }
+  res.once('close', abort);
+  controller.signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await binding.handle(req, res, controller.signal);
+  } finally {
+    clear();
+    req.off('end', clear);
+    res.off('close', abort);
+    controller.signal.removeEventListener('abort', cancel);
+    binding.active.delete(controller);
+  }
+}
+
+// These counters span runtime restarts. Do not retain the session handle,
+// caller credentials or message text in the inventory.
+export function internalRequest(account: string) {
+  getDb()
+    .prepare(
+      `INSERT INTO internal_model_usage(id,day,day_requests,last_used_at,requests)
+    VALUES(?,date('now'),1,?,1) ON CONFLICT(id) DO UPDATE SET
+    day_requests=CASE WHEN day=excluded.day THEN day_requests+1 ELSE 1 END,
+    day=excluded.day,last_used_at=excluded.last_used_at,requests=requests+1`,
+    )
+    .run(account, Date.now());
+}
+
+export function recordModelUsage(
+  scope: 'internal' | 'customer',
+  id: string,
+  tokens: Record<string, number | null>,
+) {
+  const table = scope === 'internal' ? 'internal_model_usage' : 'customer_model_keys';
+  getDb()
+    .prepare(
+      `UPDATE ${table} SET receipts=receipts+1,
+    input_tokens=input_tokens+?,output_tokens=output_tokens+?,cached_tokens=cached_tokens+?,
+    cache_receipts=cache_receipts+? WHERE id=?`,
+    )
+    .run(
+      tokens.input_tokens,
+      tokens.output_tokens,
+      tokens.cached_input_tokens ?? 0,
+      Number(tokens.cached_input_tokens != null),
+      id,
+    );
+}
+
+export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[]) {
+  const labels = new Map(agentDescriptors().map((a) => [a.id, a.label]));
+  const links = new Map<string, { agent_id: string; label?: string; model: string; name?: string }[]>();
+  for (const { account, agent, owner, project } of bindings.values()) {
+    const list = links.get(account) ?? [];
+    list.push({
+      agent_id: agent.agent_id,
+      label: labels.get(agent.agent_id),
+      model: agent.model,
+      name: project && owner === user ? savedSessionTabName(agent.session_id, owner, project) : undefined,
+    });
+    links.set(account, list);
+  }
+  const query = getDb().prepare(`SELECT last_used_at,
+    CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,requests,receipts,
+    CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
+    CASE WHEN receipts>0 THEN output_tokens END AS output_tokens,
+    CASE WHEN cache_receipts=receipts AND receipts>0 THEN cached_tokens END AS cached_tokens
+    FROM internal_model_usage WHERE id=?`);
+  return accounts.map(({ id, models }) => ({
+    id: 'internal-' + id,
+    account: id,
+    base_url: modelBaseUrl(id),
+    agents: links.get(id) ?? [],
+    models: models.map((m) => m.model),
+    ...((query.get(id) as object) ?? {
+      last_used_at: null,
+      today: 0,
+      requests: 0,
+      receipts: 0,
+      input_tokens: null,
+      output_tokens: null,
+      cached_tokens: null,
+    }),
+  }));
+}

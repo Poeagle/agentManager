@@ -360,6 +360,13 @@ function createCurrentSchema(): void {
       last_heartbeat_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS internal_model_usage (
+      id TEXT PRIMARY KEY, day TEXT NOT NULL, day_requests INTEGER NOT NULL DEFAULT 0,
+      last_used_at INTEGER, requests INTEGER NOT NULL DEFAULT 0, receipts INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_tokens INTEGER NOT NULL DEFAULT 0, cache_receipts INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS customer_model_grants (
       account TEXT PRIMARY KEY, approved_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       approved_at INTEGER NOT NULL, reference TEXT NOT NULL
@@ -637,6 +644,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
        (plan.data!==undefined && db.pragma('data_version',{simple:true})!==plan.data))
       throw Error('Database changed during migration preparation');
     createCurrentSchema();
+    addColumn('customer_model_keys','concurrency_limit','INTEGER NOT NULL DEFAULT 4');
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
     addColumn('session_user_access','shared_history','TEXT');
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_isolated_recipient

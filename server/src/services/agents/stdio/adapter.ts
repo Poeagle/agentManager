@@ -1,3 +1,4 @@
+import { type ModelSource } from '../model-source.js';
 import { stdioStandby } from './standby.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
@@ -6,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { capabilities, type AgentContext, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
 import { Journal, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
-import { provider, reasoningEfforts, type ModelSource } from './provider.js';
+import { provider, reasoningEfforts } from './provider.js';
 import type { Driver } from './protocol.js';
 import {findExecutable} from '../management-cli.js';
 import {registerApiSource} from '../api-keys.js';

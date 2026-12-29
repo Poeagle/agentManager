@@ -18,7 +18,7 @@ import { getAgent } from '../src/services/agents/index.js';
 import { allCodexEnvironments } from '../src/services/agents/codex/environments.js';
 import { visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
-import { sharedApi } from '../src/services/agents/codex/shared-api.js';
+import { modelAccounts } from '../src/services/agents/model-accounts.js';
 
 let db: ReturnType<typeof createTestDatabase>, app: ReturnType<typeof Fastify>, user: string, admin: string;
 beforeEach(async () => {
@@ -74,19 +74,19 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   for (const agent of ['pi', 'opencode', 'deepseek']) {
     expect(choices(agent).map((p) => p.id)).toContain(binding);
     expect(choices(agent)[0].name).toContain('day');
-    expect(managedProviders(agent, sharedApi).source.route(binding).key === payload.apiKey).toBe(true);
+    expect(managedProviders(agent, modelAccounts).source.route(binding).key === payload.apiKey).toBe(true);
   }
   expect((await write({ ...payload, id, apiKey: 'rotated-only' })).body).not.toContain('rotated-only');
-  expect(sharedApi.route(binding).key === 'rotated-only').toBe(true);
+  expect(modelAccounts.route(binding).key === 'rotated-only').toBe(true);
   getDb()
     .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
     .run(binding, user);
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(1);
   for (const agent of ['pi', 'opencode', 'deepseek']) expect(choices(agent).map((p) => p.id)).not.toContain(binding);
   expect((await write({ ...payload, id, enabled: false })).statusCode).toBe(200);
-  expect(sharedApi.choices(admin).some((p) => p.id === binding)).toBe(false);
+  expect(modelAccounts.choices(admin).some((p) => p.id === binding)).toBe(false);
   expect((await write({ action: 'delete_key', id })).statusCode).toBe(200);
-  expect(sharedApi.removed(binding)).toBe(true);
+  expect(modelAccounts.removed(binding)).toBe(true);
 });
 
 it('initializes independent defaults, retries only failures and keeps unselected engines available', async () => {
@@ -286,7 +286,7 @@ it('deduplicates equivalent stored keys, keeps bindings and edits without starti
   expect(init).not.toHaveBeenCalled();
   expect(readAgentManagement('deepseek').providers[0].enabled).toBe(false);
   expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'team')).toHaveLength(1);
-  expect(sharedApi.route('provider:old').key === 'same-fixture').toBe(true);
+  expect(modelAccounts.route('provider:old').key === 'same-fixture').toBe(true);
   expect((await write({ ...body, id: undefined, account: 'another', apiKey: 'different-fixture' })).statusCode).toBe(
     409,
   );
