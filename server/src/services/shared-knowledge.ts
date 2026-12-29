@@ -1168,6 +1168,8 @@ export async function* knowledgeLocations(): AsyncGenerator<KnowledgeScope> {
 // Retire unaccepted drafts without executing them. Shift the version because undo
 // indexes may move. Reads are side-effect free; the next mutation stores the result.
 function currentDreamLog(log?: DreamLog): DreamLog | undefined {
+  // Older AI passes marked an entire batch seen even when only one ID was returned.
+  if (log?.settings.ai && !log.individualReview) log={...log,seen:{}};
   if (!log || !log.runs.some(r => r.proposals.some(p => ['pending','dismissed'].includes(p.status)))) return log;
   const seen = {...log.seen};
   const runs = log.runs.map(run => {

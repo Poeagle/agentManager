@@ -1086,6 +1086,9 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
   expect(detail.json().endpoint.request.command.description).toContain('without approval');
+  const edit=await app.inject({url:'/api/agent-docs/apis',query:{q:'逐条精简记忆',method:'POST'},headers});
+  expect(edit.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
+  expect(detail.json().endpoint.request.command.description).toContain('coverage per source');
   for (const action of ['apply','dismiss']) {
     const payload={version:0,command:{action,run:'00000000-0000-4000-a000-000000000000',index:0}};
     expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(400);

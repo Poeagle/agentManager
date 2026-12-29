@@ -105,7 +105,7 @@ function add(run: DreamRun, action: DreamProposal['action'], reason: string, bef
   return true;
 }
 
-export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, validated = new Set<string>()) {
+export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, validated = new Set<string>(), skillsOnly=false) {
   const memories = docs.filter(d => d.kind === 'memory');
   const skills = docs.filter(d => d.kind === 'skill');
   const used = new Set(run.proposals.flatMap(p=>p.before));
@@ -122,7 +122,7 @@ export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, val
     titles.set(key,(titles.get(key) ?? 0)+1);
   }
   const ordered = [...memories].sort((a,b)=>b.content.length-a.content.length || a.title.length-b.title.length);
-  for (const doc of run.modelSource ? [] : ordered) {
+  for (const doc of skillsOnly ? [] : ordered) {
     if (used.has(doc)) continue;
     const before = [doc];
     let keywords = doc.keywords;
@@ -147,7 +147,7 @@ export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, val
     const parts = paragraphs(doc.content);
     const unique = run.mode==='auto' ? [...new Set(parts)] : parts.filter((part,i)=>!i || part!==parts[i-1]);
     const trimmed = unique.join('\n\n');
-    if (!run.modelSource && trimmed.length < doc.content.length && (unique.length<parts.length || run.mode==='auto')) {
+    if (!skillsOnly && trimmed.length < doc.content.length && (unique.length<parts.length || run.mode==='auto')) {
       if (!add(run,'simplify','去除重复段落或多余空行。',[doc],[{...doc,content:trimmed}])) return;
       continue;
     }
@@ -171,12 +171,12 @@ export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, val
 
 // Keep related sources together. A catalogue only orders the work, it cannot
 // decide which standalone memories deserve a read.
-function batches<T>(groups:T[][], limit=64000) {
+function batches<T>(groups:T[][], limit=64000, maxItems=2000) {
   const result:T[][]=[];
   let batch:T[]=[], size=2;
   for (const group of groups) {
     const cost=JSON.stringify(group).length;
-    if (batch.length && size+cost>limit) {
+    if (batch.length && (size+cost>limit || batch.length+group.length>maxItems)) {
       result.push(batch);
       batch=[];
       size=2;
@@ -189,19 +189,31 @@ function batches<T>(groups:T[][], limit=64000) {
 }
 
 const editInstructions = [
-  '逐条读正文，判断下次遇到什么情况要做什么。仅合并服务于同一具体用途的互补内容。若只共享主题词，或回答不同问题，分开保留，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。',
-  'simplify 精简一条，consolidate 合并 2 至 8 条并保留首个 ID。标题点明规则，description 说明何时查，正文首句直接写结论或动作。删掉过程、重复、套话和一次性结果。保留改变判断的条件、权限、例外、数值、必要命令与依据。不能补写来源没有的事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
-  'archive 仅归档一条有依据确认过时的记忆。conflict 指出 2 至 8 条间无法消解的分歧。split 按独立原文章节拆分一条。',
-  '每项只含 action、ids（原 ID 数组，不能重复使用）、reason（依据，最多 300 字）。仅 simplify 和 consolidate 加 title（120 字内）、description（300 字内）、content（2400 字内）。无改动返回 []。',
+  '逐条编辑给下次执行任务的 agent 用的记忆。每个待查 ID 必须且只能出现一次，不能只挑几条。先独立问：读者需要做什么决定？首句能否直接作答？',
+  'simplify 精简一条。首句直接给结论或动作，必要条件、操作、例外分点。把多处重复归成一句，删掉讨论过程、套话、一次性结果和无用背景。长段落逐句审查，不要仅换词。保留独有规则、权限和必要依据，数值、次数、限制词、命令与行内代码原样保留，不新增事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
+  'consolidate 合并 2 至 8 条，保留首个 ID。仅当同一具体任务要一起查，能更精炼地回答同一个问题时合并。分别可用的规则即使主题相同也分开编辑。conflict 标出无法消解的分歧。archive 仅限原文明示已经失效的单条。split 仅按独立的原文章节拆分。',
+  '能删掉过程、重复、冗长铺垫就直接写精简稿，已有清晰结论且无冗余才 keep。每项只含 action、ids（原 ID 数组）、reason（用一句话说明具体依据）。仅 simplify 和 consolidate 加 title（点明规则）、description（何时查）、content（精简后的完整正文，上限 2400 字）。',
 ].join('\n');
-const focusInstructions = [
-  '逐条编辑长记忆。读者只需要知道下一次该如何判断、操作。先提炼决定，再按用途分点。删除任务回放、重复解释和不影响执行的例子。保留独有规则、例外、具体数值、必要命令和可追溯入口。不可编造。',
-  '每条返回一个对象，按输入顺序组成 JSON 数组。可以精简时返回 {"action":"simplify","ids":["原ID"],"reason":"删去了什么","title":"直接点题","description":"何时查阅","content":"精简后的完整正文"}。无法无损精简才返回 {"action":"keep","ids":["原ID"],"reason":"需保留的具体依据"}。reason 最多 300 字。',
+const focusInstructions = '逐条独立处理漏答或复核未通过的原文。参考 feedback 指出的缺项，重新写完整结果。只允许 simplify 和 keep，无法无损精简就 keep。';
+const reviewInstructions = [
+  '独立校对。逐个来源先找出不可删的规则，尤其是首次、次数、否定、默认值、权限、数值、命令和例外，再逐项反查结果。检查新增事实、条件改变、首句空泛或冗余。归档必须另填 expired，摘录原文中明确说明整条已失效的连续原句。遗漏或不能确认用 incomplete，矛盾用 conflict，全部通过才 complete。',
+  '每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
+  '判断合并时先分别问各来源在解决什么具体问题。只有读者需要一起查才是同一用途。报表交互、读数来源、费用分摊、对账各自独立。无法用一个具体问题涵盖时，samePurpose 必须是 false。',
 ].join('\n');
-const reviewInstructions = '逐条对照每个来源和结果，核实默认行为、触发条件、权限、例外、关键数值和必要命令均完整。首句能指导下次行动，无臆测和冗余，或有充分依据归档时，才通过。另行判断合并来源是否回答同一个具体问题。仅共享主题或对象不算同一用途，例如报表交互与计费口径要分开。逐组返回 {"ids":["原顺序的全部ID"],"verdict":"complete","samePurpose":true,"reason":"复核依据，300 字内"}。不同用途填 samePurpose=false，单条填 true。有冲突用 conflict，遗漏、失真、空泛或依据不足用 incomplete。';
+
+// The reviewer can miss a literal even while reporting complete coverage.
+// Ignore list numbering, but keep operational numbers and inline code intact.
+function missingDetails(before:Doc[], content:string) {
+  const text=before.map(d=>d.content).join('\n').replace(/^\s*\d+[.)、] +/gm,'');
+  const literals = [...text.matchAll(/`([^`\n]+)`|\d+(?:[.:]\d+)*%?|首次|每次|仅限|除外|不得|禁止|[一二三四五六七八九十两]+次/gu)];
+  const numbers=new Set(content.match(/\d+(?:[.:]\d+)*%?/g));
+  const missing = literals.map(m=>m[1] ?? m[0]).filter(value=>
+    /^\d/.test(value) ? !numbers.has(value) : !content.includes(value));
+  return [...new Set(missing)];
+}
 
 // The model sees only eligible memories. The platform resolves identities, verifies revisions and owns every write.
-export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void) {
+export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void, history:DreamRun[]=[]) {
   const { readAiConfig } = await import('./platform-ai/config.js');
   const { callModel, ModelRequestError } = await import('./platform-ai/model.js');
   const { z } = await import('zod');
@@ -210,6 +222,9 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const candidates = docs.filter(d=>d.kind==='memory' && !used.has(d));
   const pending = new Set(candidates.filter(d=>!changed || changed.has(d.id)).map(d=>d.id));
   if (!pending.size) return pending;
+  const undone=history.flatMap(r=>r.proposals.filter(p=>p.status==='undone' && p.action==='merge'));
+  const repeatsUndo=(group:Doc[])=>undone.some(p=>group.filter(doc=>
+    p.before.some(old=>old.id===doc.id && old.revision+2===doc.revision)).length>=2);
   const ids = z.array(z.string()).min(2).max(8);
   const reason = z.string().trim().min(1).max(300);
   const rewrite = {reason,title:z.string().trim().min(1).max(120),
@@ -224,11 +239,11 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     z.strictObject({action:z.literal('consolidate'),ids,...rewrite}),
   ]);
   const list = z.array(z.unknown()).max(24);
-  const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,samePurpose:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
+  const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,expired:z.string().trim().min(3).max(300).optional(),coverage:z.array(z.string().trim().min(2).max(300)).max(8).optional(),samePurpose:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
   const sourceDoc = ({id,title,description,content}:Doc)=>({id,title,description,content});
   const input = candidates.map(d=>({...sourceDoc(d),...(changed?.has(d.id) && {changed:true})}));
   let stage='准备';
-  const deadline = AbortSignal.timeout(300000);
+  const deadline = AbortSignal.timeout(900000);
   const timedOut=(error:unknown)=>error instanceof Error && (error.name==='TimeoutError' ||
     ((error instanceof ModelRequestError || error instanceof AiClientUnavailableError) && error.message.includes('超时')));
   try {
@@ -261,150 +276,170 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     // Native clients have to start, read and emit a complete reply within
     // one request timeout. Keep the full catalogue for cross-topic matches.
     const client=!config.enabled || isClientSource(config.source);
-    const bodyLimit=client ? 11000 : 64000;
+    // Leave room for an explicit decision and a complete rewrite for each ID.
+    const bodyLimit=client ? 4300 : 7600;
+    const instruction=editInstructions+(changed ? '\n增量检查，每项至少含一条 changed 记忆。未标记的是对照资料，不单独改写。' : '\n全量检查。');
+    const askBatch=async (phase:string,prompt:string,data:unknown)=>{
+      try { return list.parse(await ask(phase,prompt,data)); }
+      catch (error) {
+        if (deadline.aborted || !(timedOut(error) || error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
+        const cause=timedOut(error) ? '超时' : '返回的 JSON 或结构不完整';
+        run.warning=(run.modelSource==='account'?'账号模型':'辅助模型')+'在'+phase+'阶段'+cause+'，未完成的记忆留待下次检查。';
+        return undefined;
+      }
+    };
     let work=[input];
-    if (JSON.stringify(input).length>bodyLimit) {
+    if (input.length>10 || JSON.stringify(input).length>bodyLimit) {
       const catalogue=input.map(({id,title,description,changed})=>({id,title,description:description.slice(0,90),changed}));
       const available=new Map(input.map(d=>[d.id,d]));
       const topics:typeof input[]=[];
       for (const catalog of batches(catalogue.map(d=>[d]),63980)) {
         if (changed && !catalog.some(d=>d.changed)) continue;
-        const groups=z.array(ids).max(24).parse(await ask('主题分组',
-          '按用途列出最多 24 组互补或冲突的 ID 数组，每组 2 至 8 项，互不重叠。优先包含 changed 项。独立条目另行处理。',{catalog}));
-        for (const group of groups) {
+        const groups=await askBatch('主题分组',
+          '根据查阅用途找互补或冲突的资料，返回最多24组ID数组，每组2至8项，互不重叠。只共享主题、回答不同问题的不要分组。优先包含 changed 项。独立条目另行处理。',{catalog});
+        for (const item of groups ?? []) {
+          const parsed=ids.safeParse(item);
+          if (!parsed.success) continue;
+          const group=parsed.data;
           if (!group.some(id=>pending.has(id)) || !group.every(id=>available.has(id)) || new Set(group).size!==group.length) continue;
           topics.push(group.map(id=>available.get(id)!));
           group.forEach(id=>available.delete(id));
         }
       }
       for (const d of available.values()) if (pending.has(d.id)) topics.push([d]);
-      work=batches(topics,bodyLimit);
+      work=batches(topics,bodyLimit,10);
     }
-    const limits=client ? '每批最多 3 项，优先处理最影响后续决策的内容，回复控制在 1600 字内。' :
-      '每批最多 24 项，优先处理最影响后续决策的内容，回复控制在 6000 字内。';
-    const instruction=editInstructions+limits+(changed ? '增量检查，每项至少含一条 changed 记忆。' : '全量检查，所有条目均可整理。');
-    const askBatch=async (phase:string,prompt:string,data:unknown)=>{
-      try { return list.parse(await ask(phase,prompt,data)); }
-      catch (error) {
-        if (!timedOut(error) || deadline.aborted) throw error;
-        run.warning=(run.modelSource==='account'?'账号模型':'辅助模型')+'在'+phase+'阶段超时，未完成的记忆留待下次检查。';
-        return undefined;
-      }
-    };
-    const queue=work.map(selected=>({selected,focus:false}));
-    batchLoop: for (const {selected,focus} of queue) {
-      const raw=focus ? await askBatch('长记忆精简',focusInstructions,selected)
-        : await askBatch('正文整理',instruction,selected);
-      if (!raw) continue;
-      // A project-wide answer can overlook verbose standalone notes. Use the
-      // existing long-note threshold, and never enqueue a second follow-up.
-      if (!focus && !raw.length) {
-        const long=selected.filter(d=>pending.has(d.id) && d.content.length>1000);
-        for (const group of batches(long.map(d=>[d]),5500)) queue.push({selected:group,focus:true});
-        for (const d of selected) if (d.content.length<=1000) pending.delete(d.id);
-        continue;
-      }
-      let invalid=false;
-      const suggestions=raw.flatMap(item=>{
-        const result=schema.safeParse(item);
-        if (result.success) return [result.data];
-        invalid=true;
-        return [];
-      });
-      const selectedIds = new Set(selected.map(d=>d.id));
-      const lookup = new Map(candidates.filter(d=>selectedIds.has(d.id)).map(d=>[d.id,d]));
-      const checked = new Set<string>();
-      const valid = suggestions.flatMap(s=>{
-        const before=s.ids.flatMap(id=>lookup.get(id) ?? []);
-        if (before.length!==s.ids.length || new Set(before).size!==before.length ||
-            before.some(d=>checked.has(d.id) || d.startup!==before[0].startup) ||
-            (changed && !before.some(d=>changed.has(d.id)))) {
-          invalid=true;
-          return [];
+    const retry=new Map<string,string>();
+    const rejected=new Set<string>();
+    const originals=new Map(candidates.map(d=>[d.id,d]));
+    // One bounded second pass. Only the original bodies and review issues
+    // go back to the editor. No draft can approve itself.
+    for (const focus of [false,true]) {
+      const round=focus ? batches(input.filter(d=>retry.has(d.id) && pending.has(d.id)).map(d=>[d]),bodyLimit,10) : work;
+      for (const selected of round) {
+        const raw=await askBatch(focus?'单条复查':'正文整理',focus?editInstructions+'\n'+focusInstructions:instruction,
+          focus ? selected.map(d=>({...d,feedback:retry.get(d.id)})) : selected);
+        if (!raw) continue;
+        let invalid=false;
+        const selectedIds=new Set(selected.map(d=>d.id));
+        const checked=new Set<string>();
+        const valid=raw.flatMap(item=>{
+          const parsed=schema.safeParse(item);
+          if (!parsed.success) { invalid=true; return []; }
+          const s=parsed.data;
+          const before=s.ids.flatMap(id=>selectedIds.has(id) ? originals.get(id) ?? [] : []);
+          if (before.length!==s.ids.length || new Set(before).size!==before.length ||
+              before.some(d=>checked.has(d.id) || d.startup!==before[0].startup) ||
+              !before.some(d=>pending.has(d.id)) || (focus && s.action!=='simplify' && s.action!=='keep')) {
+            invalid=true;
+            return [];
+          }
+          if (s.action==='merge' && (!covers(before[0],before[1]) || repeatsUndo(before))) return [];
+          s.ids.forEach(id=>checked.add(id));
+          if (s.action==='keep') {
+            if (focus && rejected.has(s.ids[0]) && !add(run,'review',retry.get(s.ids[0])!,before,[])) return [];
+            pending.delete(s.ids[0]);
+            return [];
+          }
+          if (s.action==='simplify' && s.content.length>=before[0].content.length) {
+            if (focus) invalid=true;
+            else retry.set(s.ids[0],'简化后的正文没有缩短，不能无损精简则明确保留。');
+            return [];
+          }
+          return [{suggestion:s,before}];
+        });
+        for (const d of selected) if (pending.has(d.id) && !checked.has(d.id)) {
+          if (focus) invalid=true;
+          else retry.set(d.id,'未得到该条的有效判断。');
         }
-        if (focus && s.action!=='simplify' && s.action!=='keep') {
-          invalid=true;
-          return [];
+        const drafts=valid.flatMap(({suggestion:s,before})=>{
+          if (s.action!=='simplify' && s.action!=='consolidate' && s.action!=='archive') return [];
+          const result=s.action==='archive' ? {archive:true,reason:s.reason}
+            : {title:s.title,description:s.description,content:s.content};
+          return [{ids:s.ids,sources:before.map(sourceDoc),result}];
+        });
+        const reviews:ReturnType<typeof decision.parse>[]=[];
+        for (const group of batches(drafts.map(d=>[d]),client?11000:22000)) {
+          const replies=await askBatch('独立复核',reviewInstructions,group);
+          for (const item of replies ?? []) {
+            const review=decision.safeParse(item);
+            if (review.success && group.some(d=>JSON.stringify(d.ids)===JSON.stringify(review.data.ids))) reviews.push(review.data);
+            else invalid=true;
+          }
         }
-        if (s.action==='keep') {
-          if (focus) checked.add(s.ids[0]);
-          else invalid=true;
-          return [];
-        }
-        if (s.action==='merge' && !covers(before[0],before[1])) return [];
-        if (s.action==='simplify' && s.content.length>=before[0].content.length) return [];
-        s.ids.forEach(id=>checked.add(id));
-        return [{suggestion:s,before}];
-      });
-      const drafts=valid.flatMap(({suggestion:s,before})=>{
-        if (s.action!=='simplify' && s.action!=='consolidate' && s.action!=='archive') return [];
-        const result=s.action==='archive' ? {archive:true,reason:s.reason}
-          : {title:s.title,description:s.description,content:s.content};
-        return [{ids:s.ids,sources:before.map(sourceDoc),result}];
-      });
-      const reviews:ReturnType<typeof decision.parse>[]=[];
-      for (const group of batches(drafts.map(d=>[d]))) {
-        const replies=await askBatch('独立复核',reviewInstructions,group);
-        if (!replies) continue batchLoop;
-        for (const item of replies) {
-          const review=decision.safeParse(item);
-          if (review.success && group.some(d=>JSON.stringify(d.ids)===JSON.stringify(review.data.ids))) reviews.push(review.data);
-          else invalid=true;
-        }
-      }
-      for (const {suggestion,before} of valid) {
-        const {action,ids} = suggestion;
-        const [doc,other] = before;
-        if (action==='conflict') {
-          if (!add(run,'review',suggestion.reason,before,[])) return pending;
-          continue;
-        }
-        if (action==='simplify' || action==='consolidate' || action==='archive') {
-          const matches=reviews.filter(r=>JSON.stringify(r.ids)===JSON.stringify(ids));
-          const review=matches.length===1 ? matches[0] : undefined;
-          if (action==='consolidate' && review?.verdict==='complete' && review.samePurpose!==true) {
-            if (!add(run,'review','复核未确认所有来源服务于同一用途，保留各条原文。',before,[])) return pending;
+        for (const {suggestion,before} of valid) {
+          const {action,ids}=suggestion;
+          const [doc,other]=before;
+          const done=()=>ids.forEach(id=>pending.delete(id));
+          if (action==='conflict') {
+            if (!add(run,'review',suggestion.reason,before,[])) return pending;
+            done();
             continue;
           }
-          if (review?.verdict!=='complete') {
+          if (action==='simplify' || action==='consolidate' || action==='archive') {
+            const matches=reviews.filter(r=>JSON.stringify(r.ids)===JSON.stringify(ids));
+            const review=matches.length===1 ? matches[0] : undefined;
             if (!review) {
               invalid=true;
-              for (const id of ids) checked.delete(id);
+              if (!add(run,'review','未收到完整的独立复核结果，保留来源。',before,[])) return pending;
+              continue;
             }
-            if (!add(run,'review',review?.reason ?? '未收到完整的独立复核结果，保留来源。',before,[])) return pending;
-            continue;
-          }
-          if (action==='archive') {
-            if (!add(run,'archive',suggestion.reason,before,[])) return pending;
+            let issue=review.verdict==='complete' ? '' : review.reason;
+            if (!issue && action==='archive' && (!review.expired || !doc.content.includes(review.expired)))
+              issue='未找到原文已失效的依据。';
+            if (!issue && action==='consolidate') {
+              if (repeatsUndo(before)) issue='这些来源的合并已撤销，原文尚未修改。';
+              else if (review.samePurpose!==true) issue='复核未确认所有来源服务于同一用途。';
+              else if (review.coverage?.length!==ids.length || !review.coverage.every(quote=>suggestion.content.includes(quote)))
+                issue='复核缺少逐条来源在结果中的依据。';
+              else if (suggestion.content.length>=before.reduce((sum,d)=>sum+d.content.length,0))
+                issue='合并没有精简正文。';
+            }
+            if (!issue && action!=='archive') {
+              const missing=missingDetails(before,suggestion.content);
+              if (missing.length) issue=('缺少原文中的限制、数值或代码：'+missing.join('、')).slice(0,290);
+            }
+            if (issue) {
+              if (!focus && review.verdict!=='conflict' && action!=='archive') {
+                for (const id of ids) if (pending.has(id)) retry.set(id,issue);
+                if (action==='simplify') { rejected.add(doc.id); continue; }
+              }
+              if (!add(run,'review',issue,before,[])) return pending;
+              if (focus || review.verdict==='conflict' || action==='archive') done();
+              continue;
+            }
+            if (action==='archive') {
+              if (!add(run,'archive',suggestion.reason,before,[])) return pending;
+            } else {
+              const {title,description,content,reason}=suggestion;
+              const keywords=[...new Set([...doc.keywords,...before.map(d=>d.title),...before.flatMap(d=>d.keywords)])]
+                .filter(word=>word!==title && word.length<=80).slice(0,12);
+              if (!add(run,action==='simplify'?'simplify':'merge',reason,before,[{...doc,title,description,content,keywords}])) return pending;
+            }
             run.proposals[run.proposals.length-1].verification=review.reason;
+            done();
             continue;
           }
-          const {title,description,content,reason} = suggestion;
-          const keywords=[...new Set([...doc.keywords,...before.map(d=>d.title),...before.flatMap(d=>d.keywords)])]
-            .filter(word=>word!==title && word.length<=80).slice(0,12);
-          if (!add(run,action==='simplify'?'simplify':'merge',reason,before,[{...doc,title,description,content,keywords}])) return pending;
-          run.proposals[run.proposals.length-1].verification=review.reason;
-          continue;
+          if (action === 'merge') {
+            if (!covers(doc,other) || !related(terms(doc.title),terms(other.title)) || other.title.length > 80) continue;
+            const keywords = [...new Set([...doc.keywords,...other.keywords,other.title])];
+            if (keywords.length > 12) continue;
+            if (!add(run,action,'同义标题，完整保留原文和检索关键词。',before,[{...doc,keywords}])) return pending;
+          } else {
+            if (doc.startup || !doc.content.startsWith('## ') || /^(?:\s*\x60{3}|\s*~~~)/m.test(doc.content)) continue;
+            const parts = doc.content.split(/\n+(?=## )/);
+            if (parts.length < 2 || parts.length > 5 || parts.some(p=>!/^## [^\n]{1,120}\n+\s*适用(?:条件|场景)[：:]\s*\S/.test(p))) continue;
+            const after = parts.map((content,i)=>({...doc,content,title:content.split('\n')[0].slice(3).trim(),
+              ...(i ? {id:'part-'+randomUUID(),revision:0} : {})}));
+            if (after.some(d=>!d.title) || new Set(after.map(d=>d.title)).size !== after.length) continue;
+            if (!add(run,action,'各章节独立说明适用场景，按原文拆分。',before,after)) return pending;
+          }
+          done();
         }
-        if (action === 'merge') {
-          if (!covers(doc,other) || !related(terms(doc.title),terms(other.title)) || other.title.length > 80) continue;
-          const keywords = [...new Set([...doc.keywords,...other.keywords,other.title])];
-          if (keywords.length > 12) continue;
-          if (!add(run,action,'同义标题，完整保留原文和检索关键词。',before,[{...doc,keywords}])) return pending;
-        } else {
-          if (doc.startup || !doc.content.startsWith('## ') || /^(?:\s*\x60{3}|\s*~~~)/m.test(doc.content)) continue;
-          const parts = doc.content.split(/\n+(?=## )/);
-          if (parts.length < 2 || parts.length > 5 || parts.some(p=>!/^## [^\n]{1,120}\n+\s*适用(?:条件|场景)[：:]\s*\S/.test(p))) continue;
-          const after = parts.map((content,i)=>({...doc,content,title:content.split('\n')[0].slice(3).trim(),
-            ...(i ? {id:'part-'+randomUUID(),revision:0} : {})}));
-          if (after.some(d=>!d.title) || new Set(after.map(d=>d.title)).size !== after.length) continue;
-          if (!add(run,action,'各章节独立说明适用场景，按原文拆分。',before,after)) return pending;
-        }
+        if (invalid) run.warning ??= '部分整理建议或复核结果格式不完整，未确认的内容保留原文。';
       }
-      if (focus && checked.size!==selected.length) invalid=true;
-      if (invalid) run.warning='部分整理建议或复核结果格式不完整，未确认的内容保留原文。';
-      for (const d of selected) if (!invalid || checked.has(d.id)) pending.delete(d.id);
     }
+    if (pending.size) run.warning ??= '部分记忆缺少逐条判断，留待下次检查。';
   } catch (error) {
     const source=run.modelSource==='account'?'账号模型':'辅助模型';
     const cause=deadline.aborted || timedOut(error) ? '超时'

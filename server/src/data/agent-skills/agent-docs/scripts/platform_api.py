@@ -439,7 +439,9 @@ def print_response(response, token):
 def open_request(opener, request):
     # The listener can briefly disappear during a local platform reload.
     if request.get_method() != "GET" or urlsplit(request.full_url).hostname not in ("127.0.0.1", "::1"):
-        return opener.open(request, timeout=30)
+        # Dream runs have a bounded 15-minute model budget. Never replay a write.
+        dream = request.get_method() == "POST" and urlsplit(request.full_url).path.endswith("/knowledge/dreams")
+        return opener.open(request, timeout=930 if dream else 30)
 
     deadline = time.monotonic() + READ_STARTUP_WAIT_SECONDS
     while True:

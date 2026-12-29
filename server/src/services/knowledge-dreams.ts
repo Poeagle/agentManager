@@ -13,6 +13,7 @@ import { planDream, refineDream, relatedMemories } from './dream-planner.js';
 export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'checked'> & {
   actor?: string;
   daily?: string;
+  individualReview?: boolean;
   seen: Record<string, number>;
 };
 const defaults: DreamSettings = { enabled:true, time:'03:00', mode:'smart', ai:false, onChanges:false };
@@ -156,13 +157,14 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           ? new Set(changed.map(d => d.id)) : undefined;
         const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
         run.incremental = !!incremental && reviewed.length < memories.length;
+        // Promote exact validated procedures before an AI rewrite breaks the evidence chain.
+        planDream(docs,run,incremental,snapshot.validated,settings.ai);
         const pending = settings.ai && memories.length
-          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize)
+          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs)
           : new Set<string>();
         for (const id of pending) delete seen['memory:'+id];
         run.reviewed = reviewed.length-pending.size;
         run.validated = reviewed.filter(d=>!pending.has(d.id) && snapshot.validated.has(d.id)).length;
-        planDream(docs,run,incremental,snapshot.validated);
         run.skipped = memories.length - run.proposals.filter(p=>p.status!=='retained').reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
       }
     }
@@ -174,6 +176,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         log.actor = userId;
       } else if (cmd.action === 'run') {
         log.settings = effective(scope,previous);
+        log.individualReview = log.settings.ai;
         log.checked = new Date(now).toISOString();
         if (trigger === 'daily') log.daily = today;
         if (run) {

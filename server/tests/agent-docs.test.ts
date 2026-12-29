@@ -2772,6 +2772,9 @@ class RestartingOpener:
         return 'archive available'
 
 with patch('time.sleep') as sleep:
+    with patch.object(RestartingOpener, 'open') as run:
+        open_request(RestartingOpener(), Request('http://127.0.0.1:1/api/agent-docs/knowledge/dreams?scope=project', data=b'{}'))
+        assert run.call_count == 1 and run.call_args.kwargs['timeout'] > 900
     opener = RestartingOpener()
     assert open_request(opener, Request('http://127.0.0.1:1/api/agent-docs/memory')) == 'archive available'
     assert opener.calls == 2 and sleep.call_count == 1
