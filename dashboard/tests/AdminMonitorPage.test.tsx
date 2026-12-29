@@ -117,6 +117,40 @@ beforeEach(() => {
 afterEach(resetServerClock);
 
 describe('administrator monitor page', () => {
+  it('loads the overview independently and samples only expanded sessions',async()=>{
+    const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const user=userEvent.setup();
+    render(<QueryClientProvider client={client}><AdminMonitorPage onBack={vi.fn()} onOpenSession={vi.fn()}/></QueryClientProvider>);
+    await user.click(await screen.findByRole('button',{name:'展开用户 operator'}));
+    expect(vi.mocked(api.admin.monitor).mock.calls.map(args=>args[0])).toEqual([[]]);
+    await user.click(screen.getByRole('button',{name:'展开项目 DolphinDB Manager'}));
+    expect(vi.mocked(api.admin.monitor).mock.calls.at(-1)?.[0]).toEqual(['session-live-1234']);
+    await user.click(screen.getByRole('switch',{name:'显示最近已结束会话'}));
+    expect(vi.mocked(api.admin.monitor).mock.calls.at(-1)?.[0]).toEqual(['session-ended','session-live-1234']);
+    await user.click(screen.getByRole('button',{name:'收起用户 operator'}));
+    await user.click(screen.getByTitle('立即刷新'));
+    expect(vi.mocked(api.admin.monitor).mock.calls.at(-1)?.[0]).toEqual([]);
+    client.clear();
+  });
+
+  it('keeps the overview when detail reads fail and retries without opening a foreign project',async()=>{
+    const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const user=userEvent.setup();
+    const project=response.users[0].projects[0];
+    const summary={...response,users:[{...response.users[0],projects:[{...project,sessions:[session({last_output:null,agent_state:null})]}]}]};
+    vi.mocked(api.admin.monitor).mockResolvedValueOnce(summary).mockRejectedValueOnce(new Error('timeout'));
+    const view=render(<QueryClientProvider client={client}><AdminMonitorPage ownedProjectIds={new Set()} onBack={vi.fn()} onOpenSession={vi.fn()}/></QueryClientProvider>);
+    await user.click(await screen.findByRole('button',{name:'展开用户 operator'}));
+    await user.click(screen.getByRole('button',{name:'展开项目 DolphinDB Manager'}));
+    expect(await screen.findByText(/会话详情刷新失败/)).toBeVisible();
+    expect(screen.getByText('Operator Chen')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'打开 agent 性能排查'})).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button',{name:'重试'}));
+    expect(await screen.findByText('正在分析慢查询日志…')).toBeVisible();
+    view.unmount();
+    client.clear();
+  });
+
   it('shows only online logins by default and lets administrators inspect unconnected unexpired logins',async()=>{
     const online=response.users[0].login_sessions![0],offline={...online,login_ip:'192.0.2.20',last_ip:'192.0.2.20',presence:{state:'offline' as const,connections:0,last_heartbeat_at:null}},stale={...online,login_ip:'192.0.2.30',last_ip:'192.0.2.30',presence:{state:'unresponsive' as const,connections:0,last_heartbeat_at:'2026-07-31T10:00:00Z'}};
     vi.mocked(api.admin.monitor).mockResolvedValue({...response,login_session_policy:{idle_ttl_days:30},users:[{...response.users[0],login_sessions:[online,offline,stale]}]});

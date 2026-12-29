@@ -11,7 +11,7 @@ const pathParam: Field = {in:'path_params',type:'string',required:true};
 // present on every variant. A missing input block uses the rich route schema.
 const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'GET /api/admin/monitor': {
-    input: {},
+    input: {details:query()},
     fields: ['generated_at', 'login_session_policy', 'server_resources', 'active_users', 'active_sessions', 'memory_sampled_sessions', 'total_memory_bytes', 'users'],
   },
   'DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId': {

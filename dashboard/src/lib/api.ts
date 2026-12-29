@@ -445,7 +445,10 @@ export const api = {
       fetchJSON<{ ok: boolean }>(`/rbac/users/${userId}/roles`, { method: 'PUT', body: JSON.stringify({ role_ids: roleIds }) }),
   },
   admin: {
-    monitor: () => fetchJSON<AdminMonitorResponse>('/admin/monitor'),
+    monitor: (ids: string[], signal: AbortSignal) => fetchJSON<AdminMonitorResponse>(
+      '/admin/monitor?details=' + (ids.length ? ids.map(encodeURIComponent).join(',') : 'none'),
+      {signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)])},
+    ),
     serverResources: () => fetchJSON<Pick<AdminMonitorResponse, 'server_resources'>>('/admin/server-resources'),
     resourceBreakdown: (kind:'cpu'|'memory'|'disk',path?:string,refresh=false) => fetchJSON<ResourceBreakdown>(`/admin/resource-breakdown?${new URLSearchParams({kind,...path?{path}:{},...refresh?{refresh:'true'}:{}})}`),
     renameMonitorTab: (userId: string, projectId: string, sessionId: string, name: string) =>

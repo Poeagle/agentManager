@@ -317,23 +317,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
   const [updateDismissed, setUpdateDismissed] = useState(false);
 
-  const allProjects = useMemo(() => projectsData?.projects ?? [], [projectsData]);
-  const ownedProjects = useMemo(() => allProjects.filter(project => project.owner_id === authUser.id), [allProjects, authUser.id]);
-  const projects = handset ? ownedProjects : allProjects;
-  const phoneProjectIds = useMemo(() => handset ? new Set(ownedProjects.map(p=>p.id)) : undefined, [handset,ownedProjects]);
+  const projects = useMemo(() => (projectsData?.projects ?? []).filter(project => project.owner_id === authUser.id),
+    [projectsData, authUser.id]);
+  const ownedProjectIds = useMemo(() => new Set(projects.map(project => project.id)), [projects]);
   const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(null);
   const createSessionProject = projects.find((item) => item.id === createSessionProjectId);
   useEffect(() => {
     if (createSessionProjectId) void loadProjectView().catch(() => {});
   }, [createSessionProjectId]);
   const sessions = useMemo(() => sessionsData?.sessions ?? [], [sessionsData]);
-  const allowedProjectIds = useMemo(() => new Set(allProjects.map((project) => project.id)), [allProjects]);
-  // Ownership is a mobile display filter. Never save it as a tab closure on the desktop.
-  const sharedTabs = useMemo(
-    () => projectsLoaded ? projectTabsState.filter((tab) => allowedProjectIds.has(tab.projectId)) : projectTabsState,
-    [allowedProjectIds, projectTabsState, projectsLoaded],
-  );
-  const projectTabs=useMemo(()=>phoneProjectIds?sharedTabs.filter(tab=>phoneProjectIds.has(tab.projectId)):sharedTabs,[phoneProjectIds,sharedTabs]);
+  // Wait for the signed-in user's directory before rendering saved tab names.
+  const projectTabs = useMemo(() => projectTabsState.filter(tab => ownedProjectIds.has(tab.projectId)),
+    [projectTabsState, ownedProjectIds]);
   // Tab order is user-controlled, but mounted project views may contain live
   // conversation panes. Keep their DOM order stable so reordering a tab
   // never detaches and reinserts the underlying conversation page.
@@ -439,8 +434,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const mobileTitle = currentProject?.customName?.trim() || currentProject?.projectName ||
     availableTools.find(tool => tool.id === activeTool)?.title || (showProjectDirectory ? '项目列表' : '选择项目');
   const fileTool = activeTool === 'explorer' || activeTool === 'git' ? activeTool : undefined;
-  const toolProject = ownedProjects.find(project => project.id === toolProjectId)
-    ?? ownedProjects.find(project => project.id === lastProject?.projectId) ?? ownedProjects[0];
+  const toolProject = projects.find(project => project.id === toolProjectId)
+    ?? projects.find(project => project.id === lastProject?.projectId) ?? projects[0];
   const visibleToolProjectId = fileTool ? toolProject?.id : undefined;
   useEffect(() => {
     if (visibleToolProjectId) setToolProjectMounts(current => current.has(visibleToolProjectId) ? current : new Set(current).add(visibleToolProjectId));
@@ -567,9 +562,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
   // Debounced write-back of the shared tab set to the server (after hydration).
   useEffect(() => {
-    if (!serverHydrated || (handset && (!projectsLoaded || homeVisible))) return;
+    if (!serverHydrated || !projectsLoaded || homeVisible) return;
     // Retain the browser's selection if it reloads before the shared write completes.
-    const state = { projectTabs:sharedTabs, activeTab, projectOrder, lastProjectId: activeProjectId ?? lastProject?.projectId ?? null, toolProjectId: toolProject?.id };
+    const state = { projectTabs, activeTab, projectOrder, lastProjectId: activeProjectId ?? lastProject?.projectId ?? null, toolProjectId: toolProject?.id };
     saveAppState(authUser.id, state, true);
     let cancelled = false;
     const timeout = setTimeout(() => {
@@ -578,7 +573,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       }).catch(() => {});
     }, 500);
     return () => { cancelled = true; clearTimeout(timeout); };
-  }, [authUser.id, serverHydrated, handset, homeVisible, projectsLoaded, sharedTabs, activeTab, projectOrder, activeProjectId, lastProject, toolProject?.id]);
+  }, [authUser.id, serverHydrated, homeVisible, projectsLoaded, projectTabs, activeTab, projectOrder, activeProjectId, lastProject, toolProject?.id]);
 
   const reorderProjectTabs = useCallback((targetProjectId: string) => {
     if (!draggingProjectTabId || draggingProjectTabId === targetProjectId) return;
@@ -753,11 +748,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   };
 
   const openNotification=useCallback((notification:Notification)=>{
-    if(!notification.project_id || (phoneProjectIds && !phoneProjectIds.has(notification.project_id)))return;
+    if(!notification.project_id || !ownedProjectIds.has(notification.project_id))return;
     handleOpenProject(notification.project_id,notification.project_name);
     setConversationTarget({sessionId:notification.session_id,focus:{...notificationFocus(notification),view:'chat'}});
     setFocusSessionId(notification.session_id);
-  },[handleOpenProject,phoneProjectIds]);
+  },[handleOpenProject,ownedProjectIds]);
 
   const [openSessionIds, setOpenSessionIds] = useState<Record<string, string[]>>({});
   const handleSessionTabsChanged = useCallback((projectId: string, ids: string[]) => {
@@ -886,7 +881,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     try { return normalizeOrder(JSON.parse(localStorage.getItem(pendingKey) ?? '[]')); }
     catch { return []; }
   });
-  const pendingProjects = handset ? pendingIds.flatMap(id => ownedProjects.find(p => p.id === id) ?? []) : [];
+  const pendingProjects = handset ? pendingIds.flatMap(id => projects.find(p => p.id === id) ?? []) : [];
   function savePendingProjects(ids: string[]) {
     setPendingIds(ids);
     try {
@@ -1021,7 +1016,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </div>
         </div>
         <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
-          <NotificationCenter projectIds={phoneProjectIds} userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
+          <NotificationCenter projectIds={ownedProjectIds} userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
           <AgentProviderStatuses agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadAgents={hasPermission(permissionsQuery.data,'agent_api')} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
         </div>
         <div className="workspace-header-tools">
@@ -1329,7 +1324,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <div className="h-full">
               <ErrorBoundary label="项目列表">
                 <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
-                  <ProjectDashboard ownerId={handset?authUser.id:undefined}
+                  <ProjectDashboard ownerId={authUser.id}
                     onOpenProject={handleOpenProject}
                     onOpenSession={(projectId, sessionId) => {
                       const project = projects.find((item) => item.id === projectId);
@@ -1369,7 +1364,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </div>}
         {fileTool && <div className="workspace-tool-project-bar">
           {toolProject ? <>
-            <WorkspaceProjectPicker key={fileTool} projects={ownedProjects} selected={toolProject} onSelect={projectId => {
+            <WorkspaceProjectPicker key={fileTool} projects={projects} selected={toolProject} onSelect={projectId => {
               setToolProjectId(projectId);
               if (fileTool === 'explorer') revealFileTree(projectId);
             }} />
@@ -1496,7 +1491,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       </Suspense>
 
       <Suspense fallback={null}>
-        {platformSection && <PlatformCenter agents={projectsData?.agents} phoneAppearance={phoneAppearance} fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
+        {platformSection && <PlatformCenter ownedProjectIds={ownedProjectIds} agents={projectsData?.agents} phoneAppearance={phoneAppearance} fromPhoneHome={homeVisible} currentUser={authUser} onLogout={onLogout} initialSection={platformSection} onClose={closePlatformCenter} onOpenSession={(projectId, sessionId) => {
           const project = projects.find((value) => value.id === projectId);
           if (!project) return;
           handleOpenProject(projectId, project.name);

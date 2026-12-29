@@ -328,7 +328,8 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     await recipient.goto('/');
     await recipient.getByRole('button',{name:'项目列表',exact:true}).click();
     const directory=recipient.getByRole('table',{name:'项目列表',exact:true});
-    await expect(directory.getByRole('row').filter({hasText:'权限层级验收项目'})).toBeVisible();
+    await expect(directory).toBeVisible();
+    await expect(directory.getByRole('row').filter({hasText:'权限层级验收项目'})).toHaveCount(0);
     const list=await reader.request.get(`/api/sessions?project_id=${project.id}`);
     expect(list.ok()).toBe(true);
     expect((await list.json()).sessions.map((session:{id:string})=>session.id)).toContain(shared);
@@ -361,6 +362,8 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     await expect(row.getByRole('cell').last()).toHaveText('可操作');
     await expect(locked.getByRole('cell').last()).toHaveText('未授权');
     expect((await (await reader.request.get(`/api/sessions/${shared}`)).json()).session.my_access_level).toBe('write');
+    // The narrow layout has scrolled to the agent's grant column.
+    await page.setViewportSize({width:1440,height:880});
     await grant('','未授权');
     expect((await reader.request.get(`/api/sessions/${shared}`)).status()).toBe(404);
     await locked.getByRole('combobox').selectOption('read');
@@ -378,7 +381,8 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     expect(id).toBeTruthy();
     expect((await reader.request.get(`/api/sessions/${privateTab}`)).status()).toBe(404);
     await recipient.reload();
-    await directory.getByRole('button',{name:project.name,exact:true}).click();
+    await expect(directory.getByText(project.name,{exact:true})).toHaveCount(0);
+    await recipient.getByRole('combobox',{name:'分享给我的 agent'}).selectOption(id);
     const pane=recipient.getByRole('region',{name:'共享对话'});
     await expect(pane).toContainText('项目评审结果：通过。');
     await expect(pane.getByRole('textbox')).toHaveCount(0);

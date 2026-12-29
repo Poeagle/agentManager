@@ -139,9 +139,16 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   // Administrator monitoring view: user -> open/active projects -> sessions.
   // Active sessions are never truncated; for ended sessions we keep the most
   // recent 20 per user/project so the page remains useful on long-lived installs.
-  app.get('/admin/monitor', async (req, reply) => {
+  app.get<{Querystring: {details?: string}}>('/admin/monitor', async (req, reply) => {
     if (!requirePermission(req, reply, 'monitor')) return;
     reply.header('Cache-Control', 'no-store');
+    // Visibility and counts are independent of the requested native samples.
+    const details = req.query.details;
+    const ids = details === 'none' ? [] : typeof details === 'string' ? details.split(',') : undefined;
+    if (details !== undefined && (!ids || ids.length > 100 || ids.some(id => !/^[A-Za-z0-9_-]{1,128}$/.test(id)))) {
+      return reply.code(400).send({error:'Invalid monitor details'});
+    }
+    const requested = ids && new Set(ids);
     const countsOnly=selectsOnly(req,'active_users','active_sessions');
     const serverResourcesPromise = countsOnly ? undefined : serverResourceSampler.read();
     const db = getDb();
@@ -255,7 +262,9 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     const tabSessionPlaceholders = tabSessionIds.length > 0 ? tabSessionIds.map(() => '?').join(', ') : 'NULL';
     const rawSessionRows = db.prepare(`
       WITH ranked AS (
-        SELECT s.*,
+        SELECT s.id, s.project_id, s.task, s.status, s.mode, s.cli_type, s.agent_id, s.agent_environment_id,
+               s.native_session_id, s.claude_session_id, s.codex_session_id, s.pid, s.terminal_cols,
+               s.created_by_user_id, s.started_at, s.completed_at, s.created_at, s.updated_at,
                ROW_NUMBER() OVER (
                  PARTITION BY s.created_by_user_id, COALESCE(s.project_id, '')
                  ORDER BY COALESCE(s.started_at, s.created_at) DESC
@@ -311,11 +320,12 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
 
     const sampleSession = async (session: typeof sessionRows[number]) => {
       const isActive = activeStatuses.has(session.status);
+      const sampleNative = !requested || requested.has(session.id);
       const linked = Boolean(session.native_session_id || session.codex_session_id || session.claude_session_id);
       const [sandbox, runtime, preview] = await Promise.all([
         isActive ? measureSandboxCgroup(session.id) : null,
-        isActive && (linked || session.mode === 'session') ? readAgentRuntime(session, true).catch(() => null) : null,
-        linked ? Promise.resolve().then(() => readConversationPreview(session)).catch(() => null) : null,
+        sampleNative && isActive && (linked || session.mode === 'session') ? readAgentRuntime(session, true).catch(() => null) : null,
+        sampleNative && linked ? Promise.resolve().then(() => readConversationPreview(session)).catch(() => null) : null,
       ]);
       const resources = !isActive ? unknownResources
         : sandbox ?? unknownResources;

@@ -72,3 +72,21 @@ test('project editor keeps a failed draft and retries only that file', async ({p
   expect(readFileSync(join(path,'AGENTS.md'),'utf8')).toBe('edited');
   expect(readFileSync(join(path,'CLAUDE.md'),'utf8')).toBe('external edit');
 });
+
+test('desktop restores only owned projects for an administrator',async({page})=>{
+  const {needsSetup}=await (await page.request.get('/api/auth/status')).json();
+  const {user}=await (await page.request.post(needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).json();
+  const projects=[['mine','本人项目',user.id],['other','其他账号项目','member'],['unknown','未归属项目',null]].map(([id,name,owner_id])=>
+    ({id,name,owner_id,path:'/test/'+id,color:'',description:null,created_at:'2026-01-01'}));
+  await page.route(/\/api\/projects(?:\?.*)?$/,route=>route.fulfill({json:{projects}}));
+  await page.route('**/api/git/status?*',route=>route.fulfill({json:{branch:'main',files:[]}}));
+  await page.request.put('/api/user-state/app',{data:{value:{activeTab:'project-other',projectTabs:projects.map(p=>({projectId:p.id,projectName:p.name}))}}});
+  await page.goto('/');
+  const nav=page.getByRole('navigation',{name:'项目导航'});
+  await expect(nav.getByText('本人项目',{exact:true})).toBeVisible();
+  await expect(nav.getByText(/其他账号项目|未归属项目/)).toHaveCount(0);
+  await page.getByRole('button',{name:'项目列表',exact:true}).click();
+  const directory=page.getByRole('table',{name:'项目列表',exact:true});
+  await expect(directory.getByText('本人项目',{exact:true})).toBeVisible();
+  await expect(directory.getByText(/其他账号项目|未归属项目/)).toHaveCount(0);
+});

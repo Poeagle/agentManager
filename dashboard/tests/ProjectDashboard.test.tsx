@@ -45,12 +45,20 @@ beforeEach(() => {
 afterEach(() => {client.clear(); vi.restoreAllMocks();});
 async function mount() {
   const open = vi.fn();
-  render(<QueryClientProvider client={client}><ProjectDashboard projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} onOpenSession={open} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ProjectDashboard ownerId="admin" projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} onOpenSession={open} /></QueryClientProvider>);
   await screen.findByRole('button', { name: '打开项目 Zulu' });
   return open;
 }
 
 describe('project table interactions', () => {
+  it('keeps granted and ownerless entries out of the directory and Git requests',async()=>{
+    vi.mocked(api.projects.list).mockResolvedValue({projects:[projects[0],
+      {...projects[1],owner_id:'member'}, {...projects[2],owner_id:null}]});
+    await mount();
+    expect(screen.queryByText('Alpha')).not.toBeInTheDocument();
+    expect(screen.queryByText('Denied')).not.toBeInTheDocument();
+    expect(vi.mocked(api.git.status).mock.calls.map(([path])=>path)).toEqual(['/workspace/Zulu']);
+  });
   it('keeps project descriptions in their own sortable and filterable column', async () => {
     vi.mocked(api.projects.list).mockResolvedValue({ projects: [
       { ...projects[0], description: 'pyswordfish 调度' },
@@ -257,7 +265,7 @@ it('limits simultaneous Git reads and discards queued work after leaving the pro
     await gate;
     return {branch:'main',ahead:0,behind:0,files:[],remoteUrl:null};
   });
-  const page=render(<QueryClientProvider client={client}><ProjectDashboard projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} /></QueryClientProvider>);
+  const page=render(<QueryClientProvider client={client}><ProjectDashboard ownerId="admin" projectOrder={[]} onProjectOrderChange={vi.fn()} onOpenProject={vi.fn()} /></QueryClientProvider>);
   try {
     await screen.findByRole('button',{name:'打开项目 Repo 0'});
     expect(api.git.status).toHaveBeenCalledTimes(4);

@@ -2,7 +2,7 @@ import { createLimitedRead } from '../lib/limited-read';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActionButton, TableActions } from './table/TableActions';
-import { Fragment, memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { lazy, Suspense, Fragment, memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type Project } from '../lib/api';
@@ -41,8 +41,13 @@ import { ProjectSessionTable } from './ProjectSessionTable';
 import { Dialog } from './Dialog';
 import {FolderBrowser} from './FolderBrowser';
 
+import {agentNativeId} from '../lib/agents';
+import {SharedHistoryPane} from './SharedHistory';
+
+const SharedConversation = lazy(() => import('./SessionWorkspacePane').then(module => ({default:module.SessionWorkspacePane})));
+
 interface ProjectDashboardProps {
-  ownerId?: string;
+  ownerId: string;
   onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session', cliType?: string) => void;
   onOpenSession?: (projectId: string, sessionId: string) => void;
   projectOrder: string[];
@@ -1146,7 +1151,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
 
   const allProjects = useMemo(() => {
     const available=projectsData?.projects ?? [];
-    return ownerId ? available.filter(project=>project.owner_id===ownerId) : available;
+    return available.filter(project => project.owner_id === ownerId);
   }, [projectsData?.projects,ownerId]);
   const [searchQuery, setSearchQuery] = useState('');
   const [allColumns, setAllColumns] = useState(false);
@@ -1182,6 +1187,16 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
 
   // Sessions — driven by WebSocket invalidation, no polling needed
   const { data: sessionsData } = useWorkspaceSessionList();
+
+  // Direct agent grants remain reachable without listing the granting project.
+  const [sharedId,setSharedId] = useState('');
+  const shared = useMemo(() => {
+    const otherProjects = new Set(projectsData?.projects.filter(p => p.owner_id && p.owner_id !== ownerId).map(p => p.id));
+    return (sessionsData?.sessions ?? []).filter(s => s.project_id && otherProjects.has(s.project_id) &&
+      !s.tab_closed && s.my_access_level && (s.private_knowledge_state === 'isolated' || s.created_by_user_id !== ownerId));
+  }, [projectsData, sessionsData, ownerId]);
+  const selected = shared.find(s => s.id === sharedId);
+  useEffect(() => { if (sharedId && !selected) setSharedId(''); }, [sharedId,selected]);
 
   const activeSessionsByProject = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1261,6 +1276,18 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
                 </span>
               </button>
             </div>
+            {shared.length > 0 && <select aria-label="分享给我的 agent" value={sharedId} onChange={event=>setSharedId(event.target.value)}
+              className="max-w-48 rounded border border-[var(--border)] bg-[var(--bg-primary)] p-1 text-xs">
+              <option value="">分享给我的 agent（{shared.length}）</option>
+              {shared.map(s => <option key={s.id} value={s.id}>{s.tab_name || s.task || 'agent'} · {s.id.slice(0,8)}</option>)}
+            </select>}
+            {selected && <Dialog size="lg" title="分享给我的 agent" onClose={()=>setSharedId('')}>
+              <div key={selected.id} className="h-[70dvh]">
+                {selected.private_knowledge_state === 'isolated' && !agentNativeId(selected)
+                  ? <SharedHistoryPane session={selected}/>
+                  : <Suspense fallback={<p role="status">正在读取对话…</p>}><SharedConversation session={selected} userId={ownerId} active/></Suspense>}
+              </div>
+            </Dialog>}
             <div className="relative min-w-0 flex-[1_1_12rem] max-w-md max-sm:order-last max-sm:basis-full">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
               <input
@@ -1311,7 +1338,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
             </div>}
             <DataTable label="项目列表" className={allColumns ? undefined : "workspace-project-directory"} model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[166px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
-              empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '你目前没有被分配任何项目，请联系管理员。'}>{projectTable.rows.map((project) => {
+              empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '暂无本人创建的项目。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);
                   return <Fragment key={project.id}><tr data-project-id={project.id}
                     style={{ opacity: draggingProjectId === project.id ? .65 : 1, outline: projectDropTargetId === project.id ? '1px solid var(--accent)' : undefined }}

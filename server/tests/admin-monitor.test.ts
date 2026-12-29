@@ -97,6 +97,15 @@ describe('administrator monitoring', () => {
     app.addHook('onRequest', async (req) => { req.user = req.headers['x-fixture-actor'] === 'other' ? other : admin; });
     await app.register(userRoutes, { prefix: '/api' });
     try {
+      for (const details of ['none', 'another-session']) {
+        const summary = await app.inject('/api/admin/monitor?details=' + details);
+        expect(summary.statusCode).toBe(200);
+        expect(summary.json().users[0].projects[0].sessions[0]).toMatchObject({
+          id:'active', status:'running', agent_state:null, last_output:null, last_activity_at:null,
+        });
+      }
+      const selected = await app.inject('/api/admin/monitor?details=active');
+      expect(selected.json().users[0].projects[0].sessions[0]).toMatchObject({agent_state:'idle',last_output:message});
       const result = await app.inject('/api/admin/monitor');
       expect(result.statusCode).toBe(200);
       expect(result.json().users[0].projects[0].sessions[0]).toMatchObject({
@@ -160,6 +169,8 @@ describe('administrator monitoring', () => {
     });
     await app.register(userRoutes, { prefix: '/api' });
 
+    expect((await app.inject('/api/admin/monitor?details=none')).statusCode).toBe(403);
+    expect((await app.inject({url:'/api/admin/monitor?details=s1,,s2',headers:{'x-test-role':'admin'}})).statusCode).toBe(400);
     const denied = await app.inject({ method: 'GET', url: '/api/admin/monitor' });
     expect(denied.statusCode).toBe(403);
 

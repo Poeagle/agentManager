@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 用户与会话监控
+
+7.30.0 的 `monitor.read` 支持按会话采样。工作区项目列表和侧栏按当前账号的项目所有权筛选，管理员同样适用。平台授权目录和监控仍按各自权限读取。监控首次加载用 `details=none`，展开项目时只采样可见会话，详见[调用示例](../server/src/data/agent-skills/agent-docs/references/api.md#查找和调用平台-api)。
+
 ## 账号与引擎选择
 
 7.29.0 管理员可直接为自己能管理的 API 上游和已登录的订阅账号签发模型 Key。用 `customer_key.list` 选择 `enabled` 的账号，调用 `customer_key.create` 只需传 `account`、`name` 和 `models`。可选的 `daily_limit`、`concurrency_limit`、`days` 分别默认 100、4、30。移除订阅登记接口，旧版网页在刷新前提交的 `authorized:true` 仍可接受。已撤销的 Key 保持失效，按 Key 停用请用 `customer_key.revoke`。网络访问范围不变。

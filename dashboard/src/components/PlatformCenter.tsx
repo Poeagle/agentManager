@@ -32,8 +32,8 @@ const sections = [
 ] as const;
 export type PlatformSection = typeof sections[number]['id'];
 
-export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
-  agents?: AgentDescriptor[]; phoneAppearance?: { theme: ReactNode; fontSize: ReactNode }; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
+export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromPhoneHome, currentUser, initialSection = 'account', onClose, onOpenSession, onLogout }: {
+  ownedProjectIds?: ReadonlySet<string>; agents?: AgentDescriptor[]; phoneAppearance?: { theme: ReactNode; fontSize: ReactNode }; fromPhoneHome?: boolean; currentUser: AuthUser; initialSection?: PlatformSection; onClose: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void; onLogout: () => void;
 }) {
   const query = usePermissions();
@@ -163,7 +163,7 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
                   {current.id === 'agents' && <AgentManagement administrator={currentUser.role==='admin'} readOnly={configReadOnly} />}
                   {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}
-                  {current.id === 'monitor' && <Monitor onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}
+                  {current.id === 'monitor' && <Monitor ownedProjectIds={ownedProjectIds} onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}
                 </Suspense>
               </div>
             </div>

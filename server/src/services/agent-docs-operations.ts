@@ -72,7 +72,7 @@ const entries = [
     ['GET /api/browse', 'file.browse', '浏览用于注册项目的目录', 'Query: path?'],
   ]),
   ...operations('系统监控', [
-    ['GET /api/admin/monitor', 'monitor.read', '查看全平台用户、项目和 agent 监控'],
+    ['GET /api/admin/monitor', 'monitor.read', '查看全平台用户与会话监控、项目和 agent 概况', 'Query: details=none for overview or comma-separated session IDs (up to 100) for native state and output. Omit for all details.'],
     ['GET /api/admin/resource-breakdown', 'monitor.breakdown', '查看 CPU 内存或磁盘占用明细', 'Query: kind=cpu|memory|disk, path?, refresh=true bypasses the last sample (5 seconds for CPU/memory)'],
     ['PATCH /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', 'monitor.update_agent', '从监控页重命名 agent', 'Body: name'],
     ['DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', 'monitor.delete_agent', '从监控页移除指定 agent'],

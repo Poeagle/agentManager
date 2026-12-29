@@ -124,14 +124,15 @@ function toggleSet(setter: Dispatch<SetStateAction<Set<string>>>, key: string) {
   });
 }
 
-const MonitorPermissions = createContext({ canWrite: true, canDelete: true, canOpenSessions: true });
+const MonitorPermissions = createContext({ canWrite: true, canDelete: true, canOpen: (_id: string | null): boolean => true });
 
-export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDelete = true, canOpenSessions = true }: {
+export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWrite = true, canDelete = true, canOpenSessions = true }: {
   onBack: () => void;
   onOpenSession: (projectId: string, sessionId: string) => void;
   canWrite?: boolean;
   canDelete?: boolean;
   canOpenSessions?: boolean;
+  ownedProjectIds?: ReadonlySet<string>;
 }) {
   const [search, setSearch] = useState('');
   const [showHistory, setShowHistory] = useState(false);
@@ -141,7 +142,8 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
   const resourceQuery = useServerResources();
   const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['admin-monitor'],
-    queryFn: () => api.admin.monitor(),
+    queryFn: ({signal}) => api.admin.monitor([],signal),
+    retry: false,
     refetchInterval: 5_000,
     refetchOnWindowFocus: true,
   });
@@ -187,6 +189,37 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
     { key: 'device', title: '浏览器 / 系统', value: ({ user }) => loginDevice(user.login_sessions?.[0]?.user_agent) },
     { key: 'login', title: '所示登录的活动时间', value: ({ user }) => user.login_sessions?.[0]?.last_seen_at, kind: 'date', format: (value) => absoluteTime(value == null ? null : String(value)) },
   ]);
+  // Keep the overview usable while the slower native reads finish.
+  const visibleIds = usersTable.rows.flatMap(({user,projects}) =>
+    !query && !expandedUsers.has(user.id) ? [] : projects.flatMap(({project,sessions},index) =>
+      query || expandedProjects.has(`${user.id}:${project.id ?? `unassigned-${index}`}`) ? sessions.map(s => s.id) : []
+    )).sort();
+  const details = useQuery({
+    queryKey: ['admin-monitor-details', visibleIds],
+    enabled: visibleIds.length > 0,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 5_000,
+    queryFn: async ({signal}) => {
+      const samples = new Map<string, AdminMonitorSession>();
+      for (let start = 0; start < visibleIds.length; start += 100) {
+        const ids = visibleIds.slice(start, start + 100);
+        const result = await api.admin.monitor(ids, signal);
+        const selected = new Set(ids);
+        for (const user of result.users) for (const project of user.projects) {
+          for (const session of project.sessions) if (selected.has(session.id)) samples.set(session.id,session);
+        }
+      }
+      return samples;
+    },
+  });
+  function withSample(session: AdminMonitorSession) {
+    const sample = details.data?.get(session.id);
+    if (!sample || sample.updated_at !== session.updated_at || sample.status !== session.status ||
+        sample.created_by_user_id !== session.created_by_user_id || sample.project_id !== session.project_id) return session;
+    const {agent_state,agent_state_reason,process_state,last_activity_at,last_output,last_output_at} = sample;
+    return {...session, agent_state,agent_state_reason,process_state,last_activity_at,last_output,last_output_at};
+  }
   const referenceTime = tableTime(data?.generated_at ?? null) ?? 0;
   const onlineUsers = data?.users.filter((user) => user.online).length ?? 0;
   const openProjects = data?.users.reduce((total, user) => total + user.open_projects, 0) ?? 0;
@@ -194,12 +227,15 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
   const allCollapsed = users.length > 0 && users.every(({ user }) => !expandedUsers.has(user.id));
 
   return (
-    <MonitorPermissions.Provider value={{ canWrite, canDelete, canOpenSessions }}>
+    <MonitorPermissions.Provider value={{ canWrite, canDelete, canOpen: id => canOpenSessions && !!id && (!ownedProjectIds || ownedProjectIds.has(id)) }}>
     <div className="h-full overflow-y-auto" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
       <div className="page-content flex min-h-full flex-col py-3">
         <header className="mb-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2"><TableActionButton onClick={onBack} title="返回" ><ArrowLeft className="h-3.5 w-3.5" /></TableActionButton><h1 className="text-base font-semibold">用户与会话监控</h1></div>
-          <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>{data ? `采样于 ${absoluteTime(data.generated_at)}` : '读取中'}<TableActionButton onClick={() => { void refetch(); }} disabled={isFetching}  title="立即刷新"><RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /></TableActionButton></div>
+          <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>{data ? `采样于 ${absoluteTime(data.generated_at)}` : error ? '读取失败' : '读取中'}<TableActionButton onClick={() => {
+            void refetch();
+            if (visibleIds.length) void details.refetch({cancelRefetch:false});
+          }} disabled={isFetching}  title="立即刷新"><RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /></TableActionButton></div>
         </header>
 
         <ServerResourceOverview resources={resourceQuery.data?.server_resources} loading={resourceQuery.isLoading} />
@@ -209,6 +245,8 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
           <span>活动会话 {data.active_sessions}</span>
           <span>会话内存 <MemoryTotal bytes={data.total_memory_bytes} sampled={data.memory_sampled_sessions} active={data.active_sessions} /></span>
           <span>打开项目 / agent {openProjects} / {openTabs}</span>
+          {details.isLoading && <span role="status">正在读取会话详情…</span>}
+          {details.isError && <span role="status">会话详情刷新失败 <button onClick={() => void details.refetch()}>重试</button></span>}
           {error && <span role="status">刷新失败，显示最近一次成功采样</span>}
         </div>}
 
@@ -251,7 +289,7 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
                 <UserTree
                   key={user.id}
                   user={user}
-                  projects={projects}
+                  projects={projects.map(entry => ({...entry,sessions:entry.sessions.map(withSample)}))}
                   collapsed={collapsed}
                   onToggle={() => toggleSet(setExpandedUsers, user.id)}
                   expandedProjects={query ? new Set(projects.map(({ project }, index) => `${user.id}:${project.id ?? `unassigned-${index}`}`)) : expandedProjects}
@@ -435,7 +473,8 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
   onOpen: () => void;
   onChanged: () => Promise<unknown>;
 }) {
-  const { canWrite, canDelete, canOpenSessions } = useContext(MonitorPermissions);
+  const { canWrite, canDelete, canOpen } = useContext(MonitorPermissions);
+  const canOpenSessions = canOpen(projectId);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(tab.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -558,7 +597,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
 }
 
 function BackgroundSessionRow({ session, referenceTime, onOpen }: { session: AdminMonitorSession; referenceTime: number; onOpen: () => void }) {
-  const { canOpenSessions } = useContext(MonitorPermissions);
+  const canOpenSessions = useContext(MonitorPermissions).canOpen(session.project_id);
   return (
     <tr  style={{ borderTop: '1px solid var(--border)' }}>
       <td ><button onClick={onOpen} disabled={!canOpenSessions} className="flex min-w-0 items-center gap-2 text-left"><TerminalSquare className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} /><span className="min-w-0"><span className="block truncate font-semibold" title={session.task}>{session.task}</span><span className="mt-0.5 block text-[10px]" style={{ color: 'var(--text-muted)' }}>{sessionType(session)} · 后台会话</span></span></button></td>

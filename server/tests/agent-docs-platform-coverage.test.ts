@@ -285,6 +285,19 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers the monitoring overview for authorized users only',async()=>{
+  const endpoint_id='GET /api/admin/monitor';
+  const payload={endpoint_id,query:{details:'none'},select:['users.active_sessions']};
+  expect([403,404]).toContain((await invocation(payload)).statusCode);
+  setUserRoles(member.id,['admin']);
+  const headers={authorization:'Bearer '+memberToken};
+  const search=await app.inject({url:'/api/agent-docs/apis',query:{q:'用户与会话监控',method:'GET'},headers});
+  expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const result=await invocation(payload);
+  expect(result.statusCode).toBe(200);
+  expect(result.json().data.users).toContainEqual({active_sessions:1});
+});
+
 it('discovers public settings, ignores retired keys and rejects unauthorized updates', async () => {
   const admin = createUser({username:'settings-admin', password:'fixture-test', role:'admin'});
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('settings-tab','fixture','Settings','running','session','claude',?)").run(admin.id);
