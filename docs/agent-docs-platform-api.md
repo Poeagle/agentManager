@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 客户 Key 的流式响应与调用状态
+
+7.35.3 明确 `customer_key.calls` 的 `http_status` 仅表示上游 HTTP 状态。订阅流式请求收到 200 后，无法识别的响应按 `response.failed` 结束。详见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 ## 客户 Key 探测成功后提问
 
 7.35.2 的 `customer_model.responses` 支持客户端自定义工具、命名空间、工具查找和内联调用历史。探测只读模型列表。生成请求在受理前校验参数、工具和输入，失败时返回分类错误码。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。

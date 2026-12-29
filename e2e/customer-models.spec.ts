@@ -110,7 +110,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const send = () =>
       client.post(base + '/responses', {
         headers,
-        data: { model: 'fixture-model', input: 'hello **world**' },
+        data: { model: 'fixture-model', input: 'hello **world**' + '\n\n这是一段用于验证长请求滚动和换行的文字。'.repeat(40) },
       });
     expect((await send()).status()).toBe(200);
     await panel.getByRole('button', { name: '刷新' }).click();
@@ -169,6 +169,13 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog.locator('strong').filter({ hasText: '成功' })).toBeVisible();
       await expect(dialog.locator('img')).toHaveCount(0);
       await expectCentered(dialog);
+      const box = (await dialog.boundingBox())!;
+      expect(box.width).toBeCloseTo((await logs.boundingBox())!.width, 0);
+      expect(box.height).toBeCloseTo(844 * 0.8, 0);
+      expect(await dialog.evaluate((el) => {
+        const body = el.lastElementChild!;
+        return body.scrollHeight > body.clientHeight && body.scrollWidth <= body.clientWidth + 1;
+      })).toBe(true);
       await dialog.screenshot({ path: info.outputPath('dialog-' + width + '.png') });
       await dialog.getByText('查看原文').click();
       await expect(dialog).toContainText('hello **world**');
@@ -391,6 +398,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expectCentered(logs);
   await expect(panel).toBeVisible();
   await expect(logs.getByText('62.4')).toBeVisible();
+  await expect(logs.getByText('上游 HTTP 429')).toBeVisible();
   await logs.screenshot({ path: info.outputPath('records.png') });
   await logs.getByRole('button', { name: '下一页记录' }).click();
   await expect(logs.getByText('192.168.0.90')).toBeVisible();

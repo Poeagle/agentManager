@@ -359,7 +359,7 @@ it('issues directly on the Grok bridge and rejects replacement logins', async ()
   expect((await send(key, input)).statusCode).toBe(403);
 });
 
-it('lets admins issue directly for a Codex subscription with default limits and revoke it', async () => {
+async function subscriptionKey() {
   initAccountStatus();
   const rpc = vi.fn(
     async (method: string) =>
@@ -396,6 +396,71 @@ it('lets admins issue directly for a Codex subscription with default limits and 
   });
   expect(response.statusCode).toBe(200);
   const key = response.json();
+  return key;
+}
+
+it('recognizes subscription SSE without a reliable content type and never replays or exposes an invalid 200', async () => {
+  const key = await subscriptionKey();
+  const sse =
+    'event: response.output_text.delta\r\ndata: {"type":"response.output_text.delta","delta":"你好"}\r\n\r\n' +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":12},"output_tokens":2}}}\n\n';
+  for (const type of [
+    undefined,
+    'text/plain',
+    'application/octet-stream',
+    'text/event-stream, text/event-stream',
+  ]) {
+    const frame =
+      type === 'text/plain'
+        ? sse.replace(
+            '{"type":"response.output_text.delta"',
+            '{"sequence_number":1,"type":"response.output_text.delta"',
+          )
+        : sse;
+    const bytes = new TextEncoder().encode(frame);
+    const body = new ReadableStream({
+      start(controller) {
+        for (const chunk of [bytes.slice(0, 2), bytes.slice(2, 37), bytes.slice(37, 81), bytes.slice(81)])
+          controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    upstream.mockResolvedValueOnce(new Response(body, { headers: type ? { 'content-type': type } : {} }));
+    const answer = await send(key, question);
+    expect(answer.statusCode).toBe(200);
+    expect(answer.headers['content-type']).toContain('text/event-stream');
+    expect(answer.body).toBe(frame);
+  }
+  expect((await list()).keys[0]).toMatchObject({ today: 4, receipts: 4, cached_tokens: 48 });
+  upstream.mockResolvedValueOnce(
+    new Response('<html>private upstream page</html>', { headers: { 'content-type': 'text/html' } }),
+  );
+  const failure = await send(key, question);
+  expect(failure.headers['content-type']).toContain('text/event-stream');
+  expect(failure.body).toContain('response.failed');
+  expect(failure.body).not.toContain('private');
+  expect(upstream).toHaveBeenCalledTimes(5);
+  const calls = (await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } })).json()
+    .calls;
+  expect(calls[0]).toMatchObject({ status: 'failed', stream: true, http_status: 200, input_tokens: null });
+  expect(calls[1]).toMatchObject({ status: 'success', stream: true, cached_tokens: 12 });
+});
+
+it('preserves requested streaming on a pre-stream failure and rejects untrusted HTML', async () => {
+  const { key } = await setup();
+  upstream.mockResolvedValueOnce(
+    new Response('<html>private upstream page</html>', { headers: { 'content-type': 'text/html' } }),
+  );
+  const result = await send(key, question);
+  expect(result.statusCode).toBe(502);
+  expect(result.body).not.toContain('private');
+  const calls = (await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } })).json()
+    .calls;
+  expect(calls[0]).toMatchObject({ status: 'failed', stream: true, http_status: 200 });
+});
+
+it('lets admins issue directly for a Codex subscription with default limits and revoke it', async () => {
+  const key = await subscriptionKey();
   const [record] = (await list()).keys;
   expect(record).toMatchObject({ daily_limit: 100, concurrency_limit: 4 });
   expect(record.expires_at - record.created_at).toBe(30 * 86400000);

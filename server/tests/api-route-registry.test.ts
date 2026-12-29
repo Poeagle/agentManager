@@ -148,6 +148,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toBeUndefined();
     const responses = catalog.describe('POST /api/v1/responses',grants);
     expect(responses).toMatchObject({transport:'user',parameters:expect.stringContaining('client tool_search')});
+    expect(responses?.parameters).toContain('response.failed');
     expect(responses?.invoke).toBeUndefined();
     expect(catalog.search('客户调用 Responses 模型',grants,1,'POST')).toMatchObject([
       {endpoint_id:'POST /api/v1/responses',transport:'user'}]);

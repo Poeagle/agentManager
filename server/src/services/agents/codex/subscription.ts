@@ -130,6 +130,50 @@ async function completed(response: Response) {
   }
 }
 
+// The subscription endpoint always speaks Responses SSE. Some proxies omit
+// or duplicate Content-Type. Verify the first data frame before re-labelling
+// an unknown body, retaining only a bounded prefix and no upstream error text.
+function subscriptionStream(response: Response): Response {
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (response.body && type === 'text/event-stream') return response;
+  const headers = { 'content-type': 'text/event-stream; charset=utf-8' };
+  const kind = !response.body ? 'empty' : !type ? 'missing-type' : type === 'text/html' ? 'html' : 'unexpected-type';
+  const failure = () => {
+    console.warn('Invalid Codex subscription stream', { kind, status: response.status });
+    const error = { code: 'invalid_response', message: '订阅已接受请求，但未返回可识别的 Responses 事件流，请先核对调用记录。' };
+    const event = { type: 'response.failed', response: { object: 'response', status: 'failed', error } };
+    return new TextEncoder().encode(`event: response.failed\ndata: ${JSON.stringify(event)}\n\n`);
+  };
+  if (!response.body) return new Response(failure(), { headers });
+  const prefix = new Uint8Array(8192);
+  let length = 0;
+  let confirmed = false;
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      if (confirmed) return controller.enqueue(chunk);
+      const part = chunk.subarray(0, prefix.length - length);
+      prefix.set(part, length);
+      const previous = length;
+      length += part.length;
+      const text = new TextDecoder().decode(prefix.subarray(0, length)).trimStart();
+      const event = /^event:[ \t]*(?:response\.[\w.]+|error)[ \t]*\r?\ndata:[ \t]*\{/m;
+      const data = /^data:[ \t]*\{[ \t]*"type"[ \t]*:[ \t]*"(?:response\.|error")/m;
+      if (/^(?:event:|data:|:|id:|retry:)/.test(text) && (event.test(text) || data.test(text))) {
+        confirmed = true;
+        if (previous) controller.enqueue(prefix.subarray(0, previous));
+        controller.enqueue(chunk);
+      } else if (length === prefix.length || text.startsWith('<')) {
+        controller.enqueue(failure());
+        controller.terminate();
+      }
+    },
+    flush(controller) {
+      if (!confirmed) controller.enqueue(failure());
+    },
+  }));
+  return new Response(body, { headers });
+}
+
 export async function sendSubscription(
   alias: string,
   user: string,
@@ -220,6 +264,7 @@ export async function sendSubscription(
     await response.body?.cancel();
     return new Response(null, { status: response.status });
   }
+  if (payload.stream) response = subscriptionStream(response);
   if (usage) response = observeSubscription(response, account, payload.model, requestedAt, usage);
   return payload.stream ? response : completed(response);
 }

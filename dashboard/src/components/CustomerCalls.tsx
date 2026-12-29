@@ -143,8 +143,9 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
   return (
     <Dialog
       appearance="manager"
-      size="lg"
-      width={900}
+      size="image"
+      width={1110}
+      maxHeight="80dvh"
       title="调用详情"
       className="ck-dialog"
       onClose={close}
@@ -161,7 +162,7 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
           <span>{row.ip}</span>
           <span>{row.protocol}</span>
           <span>
-            {labels[row.status]} {row.http_status}
+            {labels[row.status]} {row.http_status && `· 上游 HTTP ${row.http_status}`}
           </span>
           <span>推理 Token {number(row.reasoning_tokens)}</span>
         </header>
@@ -236,7 +237,8 @@ function Records({ url }: { url: string }) {
                 <td>
                   {r.model}
                   <small>
-                    {r.protocol === 'responses' ? 'Responses' : 'Chat'} · {r.stream ? '流式' : '非流式'}
+                    {r.protocol === 'responses' ? 'Responses' : 'Chat'}
+                    {r.stream ? ' · 流式' : r.status === 'failed' && r.input_tokens == null ? '' : ' · 非流式'}
                   </small>
                 </td>
                 <td>
@@ -246,7 +248,7 @@ function Records({ url }: { url: string }) {
                   >
                     {labels[r.status]}
                   </span>
-                  {r.status === 'failed' && r.http_status && <small>HTTP {r.http_status}</small>}
+                  {r.status === 'failed' && r.http_status && <small>上游 HTTP {r.http_status}</small>}
                 </td>
                 <td data-label="输入">{number(r.input_tokens)}</td>
                 <td data-label="缓存">{number(r.cached_tokens)}</td>

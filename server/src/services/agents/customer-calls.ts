@@ -75,7 +75,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     tools = '',
     clipped = false;
   let endState: string | undefined;
-  let streamed = false;
+  let streamed: boolean | undefined;
   function append(delta: unknown, tool = false) {
     if (typeof delta !== 'string' || !delta) return;
     last = performance.now();
@@ -125,7 +125,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     const db = getDb();
     const updated = db
       .prepare(
-        `UPDATE customer_model_calls SET status=?,http_status=?,duration_ms=?,stream=?,
+        `UPDATE customer_model_calls SET status=?,http_status=?,duration_ms=?,stream=COALESCE(?,stream),
      first_token_ms=?,tokens_per_second=?,input_tokens=?,cached_tokens=?,output_tokens=?,reasoning_tokens=?
      WHERE key_id=? AND id=?`,
       )
@@ -133,7 +133,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
         status === 'success' ? (endState ?? status) : status,
         http,
         elapsed,
-        Number(streamed),
+        streamed === undefined ? null : Number(streamed),
         first === undefined ? null : Math.round(first - start),
         speed,
         tokens.input_tokens ?? null,
