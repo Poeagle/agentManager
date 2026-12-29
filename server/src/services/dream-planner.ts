@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { memoryWritingRule } from '../shared/knowledge-dreams.js';
 import type { DreamDocument as Doc, DreamRun, DreamProposal, DreamTopic } from '../shared/knowledge-dreams.js';
 
 // Compare exact paragraphs only outside Markdown lists, code, quotes and tables.
@@ -189,15 +190,17 @@ function batches<T>(groups:T[][], limit=64000, maxItems=2000) {
 }
 
 const editInstructions = [
-  '逐条编辑给下次执行任务的 agent 用的记忆。每个待查 ID 必须且只能出现一次，不能只挑几条。先独立问：读者需要做什么决定？首句能否直接作答？',
-  'simplify 精简一条。首句直接给结论或动作，必要条件、操作、例外分点。把多处重复归成一句，删掉讨论过程、套话、一次性结果和无用背景。按决定重组，不逐句转述。保留分点，合并重复主语和条件。以 targetChars 为参考，不能损失条件来凑字数。超过百字的原文至少缩短一成才算精简。保留独有规则、权限和必要依据，数值、次数、限制词、命令与行内代码原样保留，不新增事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
+  memoryWritingRule,
+  '短文也检查。去掉“用户要求”“依据用户反馈”等转述。首句不要堆时间、会话或任务 ID。必要标识和维护入口放在对应操作旁。不要把不同任务的操作串成一段。',
+  '按下次任务需要逐条编辑。每个待查 ID 必须且只能出现一次。',
+  'simplify 精简一条。首句直接给结论。归纳成短句，合并重复主语和条件，保留清单。targetChars 是大致篇幅，无需计数。保留独有规则、权限和必要依据，数值、次数、限制词、命令与行内代码原样保留，不新增事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
   'consolidate 合并 2 至 8 条，保留首个 ID。仅当同一具体任务要一起查，能更精炼地回答同一个问题时合并。分别可用的规则即使主题相同也分开编辑。conflict 标出无法消解的分歧。archive 仅限原文明示已经失效的单条。split 仅按独立的原文章节拆分。',
   '能消除冗余就重写。信息密集、只能微调或不能无损缩短时用 keep。每项只含 action、ids（原 ID 数组）、reason（用一句话说明具体依据）。仅 simplify 和 consolidate 加 title（点明规则）、description（何时查）、content（精简后的完整正文，上限 2400 字）。',
 ].join('\n');
 const focusInstructions = '逐条独立处理漏答或复核未通过的原文。参考 feedback 指出的缺项，重新写完整结果。只允许 simplify 和 keep，无法无损精简就 keep。';
 const reviewInstructions = [
   '独立校对。逐个来源先找出不可删的规则，尤其是首次、次数、否定、默认值、权限、数值、命令和例外，再逐项反查结果。检查新增事实、条件改变、首句空泛或冗余。归档必须另填 expired，摘录原文中明确说明整条已失效的连续原句。遗漏或不能确认用 incomplete，矛盾用 conflict，全部通过才 complete。',
-  '每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
+  '另查结果标题能否区分规则，描述能否说明何时查，正文是否把来源、过程或本次交付误当长期规则。每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
   '判断合并时先分别问各来源在解决什么具体问题。只有读者需要一起查才是同一用途。报表交互、读数来源、费用分摊、对账各自独立。无法用一个具体问题涵盖时，samePurpose 必须是 false。',
 ].join('\n');
 
@@ -205,10 +208,20 @@ function listEntries(text:string) {
   return text.match(/^\s*(?:[-*+]|\d+[.)、])\s+/gm)?.length ?? 0;
 }
 
+// The date of a screenshot can stay in the original revision. Effective
+// dates, version numbers and operational identifiers still need to survive.
+function withoutEvidenceDate(text:string) {
+  return text.replace(/((?:依据为|依据是|来源[：:])\s*)20\d{2}[-./年]\d{1,2}[-./月]\d{1,2}(?=日?\s*的?\s*用户(?:截图|反馈|确认|要求))/gu,'$1');
+}
+
+function hasNarration(text:string) {
+  return withoutEvidenceDate(text)!==text || /(?:^|[。\n])\s*(?:依据用户(?:对|的|反馈)|用户(?:明确)?要求[，,：:]|本轮已(?:完成|提交|部署)|本次已(?:完成|提交|部署))/u.test(text);
+}
+
 // The reviewer can miss a literal even while reporting complete coverage.
 // Ignore list numbering, but keep operational numbers and inline code intact.
 function missingDetails(before:Doc[], content:string) {
-  const text=before.map(d=>d.content).join('\n').replace(/^\s*\d+[.)、] +/gm,'');
+  const text=before.map(d=>withoutEvidenceDate(d.content)).join('\n').replace(/^\s*\d+[.)、] +/gm,'');
   const literals = [...text.matchAll(/`([^`\n]+)`|\d+(?:[.:]\d+)*%?|首次|每次|仅限|除外|不得|禁止|[一二三四五六七八九十两]+次/gu)];
   const numbers=new Set(content.match(/\d+(?:[.:]\d+)*%?/g));
   const missing = literals.map(m=>m[1] ?? m[0]).filter(value=>
@@ -264,7 +277,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       authorize?.();
       if (config.enabled) {
         run.model=config.model || undefined;
-        const result=await callModel(config,messages,undefined,deadline,{maxTokens:8000,userId,toolChoice:'none'});
+        const result=await callModel(config,messages,undefined,deadline,{maxTokens:8000,userId,toolChoice:'none',fastDraft:phase!=='独立复核'});
         return JSON.parse(result.content ?? '');
       }
       const {agentDescriptors,getAgent} = await import('./agents/registry.js');
@@ -283,7 +296,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     // Leave room for an explicit decision and a complete rewrite for each ID.
     const bodyLimit=client ? 2100 : 7600;
     const itemLimit=client ? 4 : 10;
-    const prompt=editInstructions+(client ? '\n直接输出紧凑 JSON，reason 不超过 40 字。' : '');
+    const prompt=editInstructions+(client ? '\n直接输出紧凑 JSON，reason 用短语，避免逐句复述。' : '');
     const instruction=prompt+(changed ? '\n增量检查，每项至少含一条 changed 记忆。未标记的是对照资料，不单独改写。' : '\n全量检查。');
     const askBatch=async (phase:string,prompt:string,data:unknown)=>{
       try { return list.parse(await ask(phase,prompt,data)); }
@@ -349,13 +362,18 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
           if (s.action==='merge' && (!covers(before[0],before[1]) || repeatsUndo(before))) return [];
           s.ids.forEach(id=>checked.add(id));
           if (s.action==='keep') {
+            if (!focus && hasNarration(before[0].content)) {
+              retry.set(s.ids[0],'检查短文中的过程和来源转述，改为读者能直接执行的规则。');
+              return [];
+            }
             if (focus && rejected.has(s.ids[0]) && !add(run,'review',retry.get(s.ids[0])!,before,[])) return [];
             pending.delete(s.ids[0]);
             return [];
           }
           if (s.action==='simplify') {
             const original=before[0].content;
-            const minimum=original.length>100 ? Math.ceil(original.length*0.1) : 1;
+            const structured=original.length>100 && !original.includes('\n') && listEntries(s.content)>=2;
+            const minimum=original.length>100 && !structured ? Math.ceil(original.length*0.1) : 1;
             const issue=original.length-s.content.length<minimum
               ? '仅微调措辞。按决定重组，无法无损缩短则保留。'
               : listEntries(original)>=3 && listEntries(s.content)<2 ? '保留原文分点，避免把操作清单压成长段。' : '';
@@ -416,6 +434,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
               else if (suggestion.content.length>=before.reduce((sum,d)=>sum+d.content.length,0))
                 issue='合并没有精简正文。';
             }
+            if (!issue && action!=='archive' && hasNarration(suggestion.content))
+              issue='正文仍有任务回放或来源转述。';
             if (!issue && action!=='archive') {
               const missing=missingDetails(before,suggestion.content);
               if (missing.length) issue=('缺少原文中的限制、数值或代码：'+missing.join('、')).slice(0,290);

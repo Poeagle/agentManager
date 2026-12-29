@@ -163,11 +163,11 @@ async function requestStreamedChat(config: AiConfig, body: Record<string, unknow
   return {usage, choices: [{message: {content: content || null, ...(calls.size ? {tool_calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call)} : {})}}]};
 }
 
-export async function callModel(config: AiConfig, messages: ModelMessage[], tools?: ModelTool[], signal?: AbortSignal, options?: {maxTokens?: number; onContent?: (content: string) => void; onUsage?: (usage: ModelUsage) => void; userId?: string; toolChoice?: 'auto' | 'none'; responseFormat?: ModelResponseFormat}): Promise<ModelMessage> {
+export async function callModel(config: AiConfig, messages: ModelMessage[], tools?: ModelTool[], signal?: AbortSignal, options?: {maxTokens?: number; fastDraft?:boolean; onContent?: (content: string) => void; onUsage?: (usage: ModelUsage) => void; userId?: string; toolChoice?: 'auto' | 'none'; responseFormat?: ModelResponseFormat}): Promise<ModelMessage> {
   if (!config.enabled) throw new Error('辅助模型尚未启用');
   if (!isClientSource(config.source) && (!config.api_key || !config.endpoint || !config.model))
     throw new Error('辅助模型配置不完整');
-  if(isClientSource(config.source)){const response=await runAiClient(config.source!,{messages:messages,tools,model:config.model,tool_choice:options?.toolChoice,response_format:options?.responseFormat},config.timeout_ms,signal);if(response.content)options?.onContent?.(response.content);return response;}
+  if(isClientSource(config.source)){const response=await runAiClient(config.source!,{messages:messages,tools,model:config.model,tool_choice:options?.toolChoice,response_format:options?.responseFormat},config.timeout_ms,signal,undefined,{fastDraft:options?.fastDraft});if(response.content)options?.onContent?.(response.content);return response;}
   const body = {
     model: config.model, messages: messages,
     ...(options?.responseFormat ? {response_format: options.responseFormat} : {}),

@@ -12,7 +12,11 @@ sandboxIt('supports generic adapters through JSON stdin without shell interpolat
 });
 sandboxIt.each(['codex','claude'] as const)('normalizes %s native output and disables native host tools',async kind=>{
  const file=join(dir,kind);writeFileSync(file,`#!${process.execPath}\nconst reply={content:JSON.stringify(process.argv.slice(2)),tool_calls:[]};process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify(${kind==='codex'?"{type:'item.completed',item:{type:'agent_message',text:JSON.stringify(reply)}}":"{structured_output:reply}"})));`);chmodSync(file,0o755);
- const result=await runAiClient({kind,executable:file},{messages:[{role:'user',content:'test'}]},5000);const args=JSON.parse(result.content!);if(kind==='codex'){expect(args).toContain('--ignore-user-config');expect(args).toContain('read-only');expect(args).toContain('shell_tool');}else{expect(args).toContain('--tools');expect(args[args.indexOf('--tools')+1]).toBe('');expect(args).toContain('--strict-mcp-config');}
+ const result=await runAiClient({kind,executable:file},{messages:[{role:'user',content:'test'}]},5000);const args=JSON.parse(result.content!);if(kind==='codex'){expect(args).toContain('--ignore-user-config');expect(args).toContain('read-only');expect(args).toContain('shell_tool');
+  expect(args.join(' ')).not.toContain('model_reasoning_effort');
+  const edit=await runAiClient({kind,executable:file},{messages:[]},5000,undefined,undefined,{fastDraft:true});
+  expect(JSON.parse(edit.content!)).toContain('model_reasoning_effort="low"');
+  }else{expect(args).toContain('--tools');expect(args[args.indexOf('--tools')+1]).toBe('');expect(args).toContain('--strict-mcp-config');}
 
 });
 sandboxIt('returns tool requests as data and rejects unlisted tools',async()=>{

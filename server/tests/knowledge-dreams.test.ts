@@ -458,6 +458,8 @@ it('distills a standalone memory after independent review, preserving retrieval 
   const result=await run();
   expect(result.proposals).toMatchObject([{action:'simplify',status:'applied',verification:approved.reason}]);
   expect(call.mock.calls[0][1][0].content).toMatch(/simplify.*结论/);
+  expect(call.mock.calls[0][4]?.fastDraft).toBe(true);
+  expect(call.mock.calls[1][4]?.fastDraft).toBe(false);
   expect(call.mock.calls[1][1][0].content).toMatch(/例外/);
   expect(JSON.parse(call.mock.calls[1][1][1].content!)).toMatchObject([{sources:[{content:verbose}],result:{content:edit.content}}]);
   expect(await get('rule')).toMatchObject({content:edit.content+'\n',item:{title:edit.title,keywords:['昨日发布排查记录']}});
@@ -753,4 +755,29 @@ it('keeps the original when an edit only saves punctuation or flattens a structu
   expect(first.proposals.some(p=>p.status==='applied')).toBe(false);
   expect((await get('rule'))?.item.revision).toBe(1);
   expect(call.mock.calls.some(c=>c[1][1].content?.includes('feedback'))).toBe(true);
+});
+
+it('distinguishes evidence dates from operative dates, and flags provenance even on short memories',async()=>{
+  await save('rule','发布前导出配置，预览环境除外。依据为 2026-12-25 的用户截图和本轮验收。');
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(keep('rule')))
+    .mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved));
+  const result=await run();
+  expect(result.proposals).toMatchObject([{status:'applied',action:'simplify'}]);
+  expect(call.mock.calls[0][1][0].content).toMatch(/标题.*描述.*首句/);
+  expect((await get('rule'))?.content.trim()).toBe(edit.content);
+  await save('rule','从 2026-12-25 起，发布前导出配置，预览环境除外。',edit.title,2);
+  call.mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved)).mockResolvedValueOnce(answer(keep('rule')));
+  expect((await run()).proposals).toMatchObject([{status:'retained'}]);
+  expect((await get('rule'))?.content).toContain('2026-12-25');
+});
+
+it('accepts readable sections even when restructuring a dense procedure saves less than ten percent',async()=>{
+  const lines=['发布前先备份，预览环境除外。','部署前检查当前账号的权限和目标环境的版本。','切换前留存旧配置，检查回滚步骤和备份位置。','先在隔离环境试运行，确认导入后回读结果与原配置一致。','生产发布失败时先切回旧版本，保留日志供排查。'];
+  const body=lines.join('');
+  await save('rule','根据上次的讨论结果，我们最后一致确认，'+body);
+  await enableAi();
+  const content=lines.join('\n- ');
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({...edit,content})).mockResolvedValueOnce(answer(approved));
+  expect((await run()).proposals).toMatchObject([{status:'applied',after:[{content}]}]);
 });

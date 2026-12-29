@@ -1,3 +1,5 @@
+export const memoryWritingRule = '一条只答一个问题。标题点明规则，描述写何时查，首句给下次可执行的结论。只留必要条件、操作和例外，多项分点。依据写入 reason，省去过程和一次性结果。';
+
 export type DreamSettings = {
   enabled: boolean;
   time: string;
