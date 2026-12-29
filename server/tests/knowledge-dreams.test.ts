@@ -440,3 +440,105 @@ it('reviews a 98-item project as a whole without title filters or a write on mis
   expect(await runAccountModel(scope.userId,[],new AbortController().signal)).toBeUndefined();
   expect(launch).not.toHaveBeenCalled();
 });
+
+const verbose='为了解决此前出现的问题，昨天我们进行了多轮沟通和测试，最后确认发布前必须导出配置。预览环境除外。上述过程已经验证通过。';
+const edit={action:'simplify',ids:['rule'],title:'发布前备份配置',description:'发布服务时',
+  content:'发布前导出配置，预览环境除外。',reason:'删除排查经过，保留例外。'};
+const approved={ids:edit.ids,verdict:'complete',reason:'保留发布条件和预览例外。'};
+
+it('distills a standalone memory after independent review, preserving retrieval and undo',async()=>{
+  await save('rule',verbose,'昨日发布排查记录');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved));
+  const result=await run();
+  expect(result.proposals).toMatchObject([{action:'simplify',status:'applied',verification:approved.reason}]);
+  expect(call.mock.calls[0][1][0].content).toMatch(/simplify.*结论/);
+  expect(call.mock.calls[1][1][0].content).toMatch(/例外/);
+  expect(JSON.parse(call.mock.calls[1][1][1].content!)).toMatchObject([{sources:[{content:verbose}],result:{content:edit.content}}]);
+  expect(await get('rule')).toMatchObject({content:edit.content+'\n',item:{title:edit.title,keywords:['昨日发布排查记录']}});
+  await act({action:'undo',run:result.id,index:0});
+  expect(await get('rule')).toMatchObject({content:verbose+'\n',item:{title:'昨日发布排查记录'}});
+});
+
+it('keeps exceptions, rejects expansion and isolates a malformed suggestion from a reviewed edit',async()=>{
+  await save('rule',verbose);
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  vi.spyOn(model,'callModel')
+    .mockResolvedValueOnce(answer({...edit,content:'发布前导出配置。'}))
+    .mockResolvedValueOnce(answer({...approved,verdict:'incomplete',reason:'漏掉预览环境例外。'}))
+    .mockResolvedValueOnce(answer({...edit,content:verbose+'重复'}))
+    .mockResolvedValueOnce(answer({action:'wrong'},edit)).mockResolvedValueOnce(answer(approved));
+  expect((await run()).proposals).toMatchObject([{status:'retained',reason:'漏掉预览环境例外。'}]);
+  expect((await run()).proposals.some(p=>p.status==='applied')).toBe(false);
+  expect((await get('rule'))?.content.trim()).toBe(verbose);
+  expect(await run()).toMatchObject({warning:expect.any(String),proposals:[{status:'applied'}]});
+  expect((await get('rule'))?.content.trim()).toBe(edit.content);
+});
+
+it('reads standalone bodies beyond the catalogue cutoff and can simplify an unpaired entry',async()=>{
+  const {refineDream}=await import('../src/services/dream-planner.js');
+  const docs=Array.from({length:40},(_,i)=>({kind:'memory' as const,id:'m'+i,revision:1,
+    title:'主题'+i,description:'用途',keywords:[],startup:false,content:'说明'.repeat(900)}));
+  docs.push({...docs[0],id:'rule',content:verbose});
+  const seen=new Set<string>();
+  vi.spyOn(model,'callModel').mockImplementation(async (_config,messages)=>{
+    const data=JSON.parse(messages[1].content!);
+    if(data.catalog) return answer(['m0','m1']);
+    if(data[0]?.sources) return answer(approved);
+    for(const entry of data) seen.add(entry.id);
+    return data.some((e:{id:string})=>e.id==='rule')?answer(edit):answer();
+  });
+  const result:import('../src/shared/knowledge-dreams.js').DreamRun={id:'run',at:new Date().toISOString(),
+    mode:'smart',trigger:'manual',count:docs.length,skipped:0,proposals:[]};
+  await refineDream(docs,result,scope.userId);
+  expect(seen.size).toBe(docs.length);
+  expect(result.proposals).toMatchObject([{action:'simplify',status:'applied'}]);
+});
+
+it('retries just the unfinished memory after an invalid response, with no model output in diagnostics',async()=>{
+  await save('rule',verbose);
+  await save('clear','关闭预览时回到原记忆。');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  const tick=(day:number)=>scheduledDream(scope,'daily',new Date(2026,11,day,3).getTime());
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer())
+    .mockResolvedValueOnce({role:'assistant',content:'untrusted-text'})
+    .mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved));
+  await tick(1);
+  await save('rule',verbose+'重复。','rule',1);
+  await tick(2);
+  const failed=await read();
+  expect(failed.inventory?.pending).toBe(1);
+  expect(failed.runs[0]).toMatchObject({reviewed:0,warning:expect.stringMatching(/正文整理.*JSON/)});
+  expect(failed.runs[0].warning).not.toContain('untrusted-text');
+  await tick(3);
+  expect((await read()).inventory?.pending).toBe(0);
+  expect((await get('rule'))?.content.trim()).toBe(edit.content);
+  await tick(4);
+  expect(call).toHaveBeenCalledTimes(4);
+});
+
+it('does not treat a missing second opinion as a completed review',async()=>{
+  await save('rule',verbose);
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer());
+  expect((await run()).proposals).toMatchObject([{status:'retained'}]);
+  expect((await read()).inventory?.pending).toBe(1);
+  expect((await get('rule'))?.content.trim()).toBe(verbose);
+});
+
+it('keeps progress from completed batches when the next request times out',async()=>{
+  const {refineDream}=await import('../src/services/dream-planner.js');
+  const docs=Array.from({length:40},(_,i)=>({kind:'memory' as const,id:'m'+i,revision:1,
+    title:'主题'+i,description:'用途',keywords:[],startup:false,content:'说明'.repeat(900)}));
+  const result:import('../src/shared/knowledge-dreams.js').DreamRun={id:'run',at:new Date().toISOString(),
+    mode:'smart',trigger:'manual',count:docs.length,skipped:0,proposals:[]};
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer()).mockResolvedValueOnce(answer())
+    .mockRejectedValueOnce(new model.ModelRequestError('模型请求超时或已取消',false));
+  const pending=await refineDream(docs,result,scope.userId);
+  expect(result.warning).toMatch(/正文整理.*超时/);
+  const completed=JSON.parse(call.mock.calls[1][1][1].content!) as {id:string}[];
+  expect(completed.length).toBeGreaterThan(0);
+  expect(pending.size).toBeGreaterThan(0);
+  expect(pending.size+completed.length).toBe(docs.length);
+  expect(completed.every(d=>!pending.has(d.id))).toBe(true);
+});

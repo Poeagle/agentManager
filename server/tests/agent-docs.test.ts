@@ -2446,6 +2446,7 @@ it.each([
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
   expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);
+  expect(identityBlock).toMatch(/结论.*条件.*例外.*reason/);
   expect(identityBlock).toContain('先在本任务内补齐并复核');
   expect(identityBlock).toContain('一次追问只算一次');
   expect(identityBlock).toContain('仅凭被追问或缺少预防措施不足以提交');

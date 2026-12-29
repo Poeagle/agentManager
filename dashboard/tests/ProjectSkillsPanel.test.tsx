@@ -295,3 +295,19 @@ it('stops speculative work after the first batch if the workspace is no longer c
     expect(client.getQueryState(['skills','s8','owner'])).toBeUndefined();
   } finally {client.clear();}
 });
+
+it('keeps the latest dream actions visible when new memories await checking',async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const at='2026-12-28T19:00:00.000Z';
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.includes('/knowledge/dreams')?
+    {inventory:{memories:74,pending:3},checked:at,lastApplied:at,settings:{enabled:true,ai:true},
+      latest:{at,applied:1,retained:1}}:{items:[],can_write:true});
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  await user.click(await screen.findByRole('button',{name:'共享知识'}));
+  await user.click(await screen.findByRole('button',{name:'梦境'}));
+  const table=await screen.findByRole('table',{name:'项目梦境'});
+  expect(await within(table).findByText(/已应用 1 项.*保留 1 组/)).toBeVisible();
+  expect(within(table).getByText('3')).toBeVisible();
+  client.clear();
+});

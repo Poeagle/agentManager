@@ -284,7 +284,7 @@ function Run({run,first,send,busy}:{run:DreamRun;first:boolean;send:Send;busy:bo
     </div>
     {open && <div className="pb-2 sm:pl-6">
       <p className={muted+' pb-3 text-xs'}>{triggers[run.trigger]}
-        {run.reviewed!==undefined && ' · '+(run.incremental?'增量检查 ':'全量检查 ')+run.reviewed+' 条'}
+        {run.reviewed!==undefined && ' · '+(run.incremental?'增量检查 ':run.warning && run.reviewed<run.count?'已检查 ':'全量检查 ')+run.reviewed+' 条'}
         {run.modelSource && ' · '+(run.modelSource==='account'?'账号模型':'平台辅助模型')+' '+(run.model ?? '')}
       </p>
       {run.warning && <p className="pb-3 text-[var(--error)]">{run.warning}</p>}
@@ -299,21 +299,20 @@ type Row = ProjectRef & {data?:DreamSummary;result:string;error?:string};
 function resultText(data:DreamSummary) {
   const {inventory,latest,checked,settings} = data;
   if (!inventory.memories && !latest?.applied) return '暂无可整理记忆';
-  if (latest?.warning) return '检查有提示';
-  if (checked && inventory.pending) return '待检查';
+  if (latest?.warning) return latest.applied ? '已应用 '+latest.applied+' 项 · 有提示' : '检查有提示';
   if (!checked) return settings.enabled ? '待首次检查' : '尚未检查';
-  if (!latest) return '已检查';
+  if (!latest) return inventory.pending ? '待检查' : '已检查';
   if (checked>latest.at) return '无新增或更新';
   if (latest.retained) return (latest.applied?'已应用 '+latest.applied+' 项 · ':'')+'保留 '+latest.retained+' 组';
   if (latest.applied) return '已应用 '+latest.applied+' 项';
   if (latest.preview) return '仅预览 '+latest.preview+' 项';
   if (latest.undone) return '已撤销';
-  return '未发现可安全变更项';
+  return inventory.pending ? '待检查' : '未发现可安全变更项';
 }
 
 const columns:TableColumn<Row>[] = [
   {key:'project',title:'所属项目',value:r=>r.name,filterMode:'text'},
-  {key:'result',title:'当前状态',value:r=>r.result,filterMode:'enum'},
+  {key:'result',title:'上次检查结果',value:r=>r.result,filterMode:'enum'},
   {key:'memories',title:'记忆总数',value:r=>r.data?.inventory.memories,kind:'number'},
   {key:'pending',title:'待检查记忆',value:r=>r.data?.inventory.pending,kind:'number'},
   {key:'checked',title:'上次检查',value:r=>r.data?.checked,kind:'date'},
@@ -341,7 +340,10 @@ export function KnowledgeDreams({scope,projects,userId}:{
       {model.rows.map(({id,name,data,result,error})=><tr key={id}>
         <td><button type="button" className="block max-w-full truncate font-medium text-[var(--accent)] hover:underline"
           disabled={!data} title={name} onClick={()=>setSelected(id)}>{name}</button></td>
-        <td className="whitespace-normal" title={error ?? data?.latest?.warning}>{error ?? result}</td>
+        <td className="whitespace-normal" title={error ?? data?.latest?.warning}>{error ?? result}
+          {data?.lastApplied && data.lastApplied!==data.checked &&
+            <div className={muted+' text-xs'}>上次应用 {time(data.lastApplied)}</div>}
+        </td>
         <td className="tabular-nums">{data?.inventory.memories ?? '—'}</td>
         <td className="tabular-nums">{data?.inventory.pending ?? '—'}</td>
         <td>{data?.checked ? time(data.checked) : '—'}</td>

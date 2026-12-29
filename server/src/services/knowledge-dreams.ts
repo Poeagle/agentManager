@@ -155,13 +155,13 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         const incremental = trigger !== 'manual' && !changed.some(d=>d.kind==='skill')
           ? new Set(changed.map(d => d.id)) : undefined;
         const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
-        run.reviewed = reviewed.length;
         run.incremental = !!incremental && reviewed.length < memories.length;
-        run.validated = reviewed.filter(d=>snapshot.validated.has(d.id)).length;
-        if (settings.ai && memories.length) {
-          authorize();
-          await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize);
-        }
+        const pending = settings.ai && memories.length
+          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize)
+          : new Set<string>();
+        for (const id of pending) delete seen['memory:'+id];
+        run.reviewed = reviewed.length-pending.size;
+        run.validated = reviewed.filter(d=>!pending.has(d.id) && snapshot.validated.has(d.id)).length;
         planDream(docs,run,incremental,snapshot.validated);
         run.skipped = memories.length - run.proposals.filter(p=>p.status!=='retained').reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
       }
@@ -188,7 +188,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           }
           log.runs.unshift(run);
         }
-        log.seen = run?.warning ? {} : seen;
+        log.seen = run?.warning && !run.modelSource ? {} : seen;
       } else if (cmd.action === 'undo') await undoRun(log,cmd,write);
       else throw new KnowledgeError(400,'不支持此梦境操作');
       log.version++;
