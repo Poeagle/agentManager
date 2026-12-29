@@ -62,7 +62,13 @@ export function usePhoneImage(stage: RefObject<HTMLDivElement | null>, enabled: 
     if (!el || !pending.current) return;
     const {anchor, center} = pending.current;
     pending.current = null;
-    el.scrollTo({left:anchor.x * scale - center.x, top:anchor.y * scale - center.y});
+    const image = el.querySelector('img')?.getBoundingClientRect();
+    if (!image) return;
+    const rect = el.getBoundingClientRect();
+    el.scrollBy({
+      left: image.left - rect.left + anchor.x * scale - center.x,
+      top: image.top - rect.top + anchor.y * scale - center.y,
+    });
   });
   function reset() {
     window.clearTimeout(dismiss.current);

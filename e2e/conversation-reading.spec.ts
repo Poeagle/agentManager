@@ -1,6 +1,6 @@
 import {seedConversation} from './session-fixture';
 import {touchScreen} from './phone-touch';
-import {expect,test} from '@playwright/test';
+import {expect,test,type Locator} from '@playwright/test';
 import {xlsxFixture} from '../server/tests/helpers/office-fixtures';
 import {appendFileSync,readFileSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -13,7 +13,7 @@ test('conversation controls share the project toolbar and rich content remains n
   expect((await page.request.post(authStatus.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'reading-project');mkdirSync(projectPath,{recursive:true});writeFileSync(join(projectPath,'README.md'),'# 本地文件已打开\n阅读工具测试。\n');
   mkdirSync(join(projectPath,'etc','security'),{recursive:true});
-  writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture\n'.repeat(100));
+  writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture\n'.repeat(33)+'anchor-line\n'+'fixture\n'.repeat(66));
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Reading controls',path:projectPath}})).json();
   const {session}=await(await seedConversation(page, project.id)).json();
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
@@ -163,6 +163,30 @@ test('conversation controls share the project toolbar and rich content remains n
     await finger.detach();
     await expect.poll(async()=>(await header.boundingBox())!.x).toBe(0);
     await expect(last).toBeInViewport();
+    // Track the same point on the actual text or image, including while the
+    // midpoint moves. Measuring just the outer pane misses nested scrolling.
+    const pinchAt = async (target: Locator, x: number, y: number) => {
+      const before = (await target.boundingBox())!;
+      const u = (x - before.x) / before.width;
+      const v = (y - before.y) / before.height;
+      const fingers = touchScreen(mobile);
+      try {
+        await fingers.start([x - 22, y], [x + 22, y]);
+        for (const d of [32, 52, 72]) {
+          const shift = (d - 22) / 2;
+          await fingers.move([x - d, y + shift], [x + d, y + shift]);
+          await mobile.evaluate(() => new Promise<void>(done =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const box = (await target.boundingBox({timeout:2000}))!;
+          expect(Math.abs(box.x + u * box.width - x)).toBeLessThan(2);
+          expect(Math.abs(box.y + v * box.height - y - shift)).toBeLessThan(2);
+        }
+      } finally {
+        await fingers.end();
+        await fingers.detach();
+      }
+      expect(await scale()).toBe(1);
+    };
     const beforeFile=await area.evaluate(el=>el.scrollTop);
     await fileLink.tap();
     const sheet=mobile.getByRole('dialog',{name:'文件预览 · OPS-example.xlsx'});
@@ -183,7 +207,7 @@ test('conversation controls share the project toolbar and rich content remains n
     const sheetWidth = async () => (await sheetStage.boundingBox())!.width;
     const originalWidth = await sheetWidth();
     expect(await sheet.evaluate(webkitGesture)).toBe(false);
-    await pinch('out');
+    await pinchAt(sheetStage,108,275);
     expect(await sheetWidth()).toBeGreaterThan(originalWidth * 1.5);
     expect(await scale()).toBe(1);
     const leftBeforeDrag = (await sheetStage.boundingBox())!.x;
@@ -218,9 +242,13 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(source).toBeVisible();
     const scroller=source.locator('.cm-scroller');
     await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
-    await scroller.evaluate(el=>el.scrollTop=0);
+    await scroller.evaluate(el=>el.scrollTop=264);
+    const selectedLine=source.getByText('anchor-line',{exact:true});
+    await expect(selectedLine).toBeInViewport();
+    const lineRect=(await selectedLine.boundingBox())!;
     expect((await source.boundingBox())!.width).toBe(390);
-    await pinch('out');
+    await pinchAt(selectedLine,178,Math.round(lineRect.y+lineRect.height/2));
+    await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBe(264);
     expect((await scroller.boundingBox())!.width).toBeGreaterThan(390);
     const closeFile = source.getByRole('button',{name:/关闭文件预览/});
     await expect(closeFile).toBeInViewport({ratio:1});
@@ -307,10 +335,10 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.screenshot({path:testInfo.outputPath('phone-time.png')});
     const canvas=await mobile.evaluate(()=>{
       const canvas=document.createElement('canvas');
-      canvas.width=900; canvas.height=1840;
+      canvas.width=900; canvas.height=500;
       const ctx=canvas.getContext('2d')!;
-      ctx.fillStyle='#1e60ac';ctx.fillRect(0,0,900,1840);
-      ctx.fillStyle='#e5f1fe';ctx.fillRect(40,120,820,1420);
+      ctx.fillStyle='#1e60ac';ctx.fillRect(0,0,900,500);
+      ctx.fillStyle='#e5f1fe';ctx.fillRect(40,40,820,420);
       return canvas.toDataURL();
     });
     await mobile.route('**/files/preview?*',route=>route.fulfill({contentType:'image/png',body:Buffer.from(canvas.split(',')[1],'base64')}));
@@ -325,10 +353,10 @@ test('conversation controls share the project toolbar and rich content remains n
     await thumbnail.tap();
     const opened=mobile.getByRole('dialog',{name:/图片预览.*demo.png/});
     await expect(opened).toBeVisible({timeout:2000});
-    await expect.poll(async()=>(await opened.getByRole('img').boundingBox())?.height??0).toBeGreaterThan(400);
+    await expect.poll(async()=>(await opened.getByRole('img').boundingBox())?.height??0).toBeGreaterThan(200);
     const fittedWidth = (await opened.getByRole('img').boundingBox())!.width;
     expect(await opened.evaluate(webkitGesture)).toBe(false);
-    await pinch('out');
+    await pinchAt(opened.getByRole('img'),110,390);
     expect((await opened.getByRole('img').boundingBox())!.width).toBeGreaterThan(390);
     expect(await scale()).toBe(1);
     await mobile.touchscreen.tap(186,460);

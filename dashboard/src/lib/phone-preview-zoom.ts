@@ -24,13 +24,32 @@ export function usePhonePreviewZoom(stage: PreviewRef, enabled: boolean, kind: '
     let scale = 1;
     let initial: {x: number; y: number; distance: number; rect: DOMRect} | undefined;
 
+    // Nested readers (e.g. CodeMirror) may re-anchor their own scroll position
+    // after measuring scaled text. Only the outer viewport should move.
+    const offsets = new Map<Element, { left: number; top: number }>();
+    let release = 0;
+    function keepReaderPosition(event: Event) {
+      const reader = event.target;
+      if (!(reader instanceof Element)) return;
+      const offset = offsets.get(reader);
+      if (offset) reader.scrollTo(offset.left, offset.top);
+    }
+
     function start(event: TouchEvent) {
+      cancelAnimationFrame(release);
+      offsets.clear();
       if (event.touches.length < 2) return;
       if (event.cancelable) event.preventDefault();
       initial = undefined;
       if (!viewport || event.touches.length !== 2) return;
       const rect = viewport.getBoundingClientRect();
       const point = pinch(event.touches, rect);
+      let node = document.elementFromPoint(rect.left + point.x, rect.top + point.y);
+      while (node && content?.contains(node)) {
+        if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth)
+          offsets.set(node, { left: node.scrollLeft, top: node.scrollTop });
+        node = node.parentElement;
+      }
       initial = {
         rect, distance: point.distance / scale,
         x: (viewport.scrollLeft + point.x) / scale,
@@ -48,19 +67,28 @@ export function usePhonePreviewZoom(stage: PreviewRef, enabled: boolean, kind: '
       viewport.scrollTop = initial.y * scale - point.y;
     }
 
-    function end() { initial = undefined; }
+    function end() {
+      if (!initial) return;
+      initial = undefined;
+      // Let the reader finish its last measurement before releasing the anchor.
+      release = requestAnimationFrame(() => {
+        release = requestAnimationFrame(() => offsets.clear());
+      });
+    }
     function preventPageZoom(event: Event) { event.preventDefault(); }
     const controller = new AbortController();
     const options = { capture: true, passive: false, signal: controller.signal };
     dialog.addEventListener('gesturestart', preventPageZoom, options);
     dialog.addEventListener('touchstart', start, options);
     if (content) {
+      dialog.addEventListener('scroll', keepReaderPosition, { capture: true, signal: controller.signal });
       dialog.addEventListener('touchmove', move, options);
       dialog.addEventListener('touchend', end, options);
       dialog.addEventListener('touchcancel', end, options);
     }
     return () => {
       controller.abort();
+      cancelAnimationFrame(release);
       if (content) content.style.transform = '';
     };
   }, [enabled, stage, kind]);

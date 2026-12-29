@@ -343,6 +343,12 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const stageHeight=displayedHeight?Math.min(displayedHeight,availableHeight):undefined;
   const stageScrolls=!!displayedWidth&&(displayedWidth>availableWidth+.5||displayedHeight>availableHeight+.5);
 
+  // Keep the fitted margins fixed while zooming. Otherwise a short image
+  // keeps centering itself vertically, moving the point under the fingers.
+  const canvasStyle = phone && screen && natural.width ? {
+    paddingInline: Math.max(0, screen.width - natural.width * fit) / 2,
+    paddingBlock: Math.max(0, screen.height - natural.height * fit) / 2,
+  } : undefined;
   const gestures = usePhoneImage(stage, phone && !!natural.width && !failed, scale, fit,
     value=>setZoom(value===fit ? null : {value,detail:true}),
     delta=>{if(!exporting)step?.(delta);}, ()=>{if(!exporting)onClose();});
@@ -424,7 +430,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={23}/></button>
     </header>}
     <div ref={stage} {...gestures} className="conversation-image-preview-stage" style={!phone && stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
-      {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
+      {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas" style={canvasStyle}>
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>{
             const img = event.currentTarget;
