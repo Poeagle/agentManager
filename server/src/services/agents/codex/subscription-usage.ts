@@ -15,7 +15,7 @@ export function initSubscriptionUsage(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS subscription_receipts(
     seq INTEGER PRIMARY KEY, account TEXT NOT NULL, identity TEXT NOT NULL, event TEXT NOT NULL,
     at INTEGER NOT NULL, cwd TEXT NOT NULL, actor TEXT, model TEXT, requests INTEGER NOT NULL,
-    tokens TEXT NOT NULL, estimate TEXT, UNIQUE(account,identity,event));
+    tokens TEXT NOT NULL, estimate TEXT, customer_key_id TEXT, UNIQUE(account,identity,event));
     CREATE INDEX IF NOT EXISTS subscription_time ON subscription_receipts(account,identity,at);
     CREATE INDEX IF NOT EXISTS subscription_sequence ON subscription_receipts(account,identity,seq);
     CREATE TABLE IF NOT EXISTS subscription_usage_import AS
@@ -25,21 +25,42 @@ export function initSubscriptionUsage(db: Database.Database) {
       FROM sessions s JOIN projects p ON p.id=s.project_id
       WHERE s.agent_id IN ('deepseek','opencode','pi') AND s.agent_environment_id GLOB 'provider:_sub_*'
         AND s.native_session_id IS NOT NULL;`);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_receipts') WHERE name='customer_key_id'").get()) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE subscription_receipts ADD COLUMN customer_key_id TEXT');
+      // Old forwarding did not record a key. Require a unique match in both
+      // directions across the retained calls, scoped to the subscription.
+      db.exec(`WITH matches AS (
+        SELECT r.seq,c.key_id,count(*) OVER (PARTITION BY r.seq) nr,count(*) OVER (PARTITION BY c.id) nc
+        FROM customer_model_calls c
+        JOIN customer_model_keys k ON k.id=c.key_id
+        JOIN subscription_receipts r ON r.at BETWEEN c.started_at AND c.started_at+100
+          AND r.model=c.model AND k.binding='provider:_sub_'||replace(r.account,':','_')
+        WHERE r.cwd='客户 API' AND r.actor IS NULL AND r.requests=1
+          AND c.input_tokens=json_extract(r.tokens,'$.input_tokens')
+          AND c.output_tokens=json_extract(r.tokens,'$.output_tokens')
+          AND c.cached_tokens IS json_extract(r.tokens,'$.cached_input_tokens')
+          AND c.reasoning_tokens IS json_extract(r.tokens,'$.reasoning_output_tokens')
+      )
+      UPDATE subscription_receipts SET customer_key_id=m.key_id
+      FROM matches m WHERE subscription_receipts.seq=m.seq AND m.nr=1 AND m.nc=1`);
+    })();
+  }
 }
 
-const insert = `INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate)
- VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`;
+const insert = `INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,customer_key_id)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`;
 const digest = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 export function observeSubscription(response:Response, account:string, model:string, at:number,
-                                    context:{cwd:string;actor?:string}) {
+                                    context:{cwd:string;actor?:string;customerKeyId?:string}) {
   if (!response.body) return response;
   const identity = getDb().prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account);
   if (typeof identity !== 'string') return response;
   const observer = responseUsage(true, (tokens,id) => {
     try {
       getDb().prepare(insert).run(account,identity,digest('response',id || randomUUID()),at,context.cwd,
-        context.actor ?? null,model,1,JSON.stringify(tokens),null);
+        context.actor ?? null,model,1,JSON.stringify(tokens),null,context.customerKeyId??null);
     } catch {
       console.warn('Unable to persist shared subscription receipt');
     }
@@ -91,7 +112,7 @@ export function importSubscriptionUsage(account:string) {
           if(!(at<job.cutoff)||!stats.tokens||!stats.requests)continue;
           const estimate=stats.cost?.unit==='USD'&&stats.cost.complete?JSON.stringify(stats.cost):null;
           save.run(account,identity,digest(job.agent,job.native,row.seq),at,job.cwd,job.shared?null:job.owner,
-            null,stats.requests,JSON.stringify(stats.tokens),estimate);
+            null,stats.requests,JSON.stringify(stats.tokens),estimate,null);
         }
         if(rows.length<128)done.run(job.rowid);
         else db.prepare('UPDATE subscription_usage_import SET cursor=? WHERE rowid=?').run(rows.at(-1)!.seq,job.rowid);

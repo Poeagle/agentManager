@@ -58,6 +58,8 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 同时查看趋势和项目占比时，传 `query={"view":"periods","granularity":"hour","include_rankings":true}`，在无日期筛选的首页读取 `usage.rankings`。超出内嵌预算或旧快照没有此字段时，继续请求 `view=rankings`。
 
+查客户 API 转发的订阅用量时，用 `codex_account.insights` 传 `query={"view":"cycle","dimension":"user","secondary":"project"}`，展开 `agents` 的 `children` 查看各手动 Key。项目名使用当前 Key 名称，无法定位的旧回执和已删除 Key 显示「客户 API」。`agents` 是报表分组，不能据此判断共用 Key 的个人身份。这里的 `cwd` 是分组标识，没有对应的本机 JSONL 文件。
+
 订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，按项目展开用户。
 
 核对共享订阅跨引擎用量时，先用 `codex_account.list` 找到订阅账号 ID。用下方同一日的项目或用户排名示例，将 `native` 换成该 ID。只加顶层行的 `requests` 和 `tokens.total_tokens`，其中已含 Codex 原生及 Claude Code、OpenCode、dsh、Pi 通过共享订阅网关的回执。历史补记仅涵盖仍有绑定和已保存统计的 OpenCode、dsh、Pi 轮次，按整轮计数，不能据此还原逐笔时间。缺少采样时，`observed` 为 null。

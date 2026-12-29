@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {subscriptionAlias} from './environments.js';
 import {getDb} from '../../../db/index.js';
 import {aggregateMetrics, type Metrics} from '../../../shared/account-metrics.js';
 import {estimateUsageCredits, estimateUsageBreakdown, receiptUsdEstimate} from './usage-credits.js';
@@ -6,7 +8,7 @@ import {usageDay,usageTimezone} from './usage-time.js';
 import type {UsageReport} from './usage-reports.js';
 import type {usageDirectoryPresenter} from './account-usage.js';
 
-type Receipt={at:number;cwd:string;sender:string|null;model:string|null;requests:number;tokens:string;estimate:string|null};
+type Receipt={customer_key_id:string|null;at:number;cwd:string;sender:string|null;model:string|null;requests:number;tokens:string;estimate:string|null};
 type Row=UsageReport['rows'][number];
 
 function measure(row:Receipt){
@@ -27,7 +29,10 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
   if(!checked||account.startsWith('provider:')||
     !db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return;
   const cutoff=Date.parse(checked);
-  const query=db.prepare(`SELECT r.at,r.cwd,u.username sender,r.model,r.requests,r.tokens,r.estimate
+  const keys=new Map(db.prepare('SELECT id,name FROM customer_model_keys WHERE binding=? ORDER BY id')
+    .raw().all('provider:'+subscriptionAlias(account)) as [string,string][]);
+  const namesVersion=createHash('sha256').update(JSON.stringify([...keys])).digest('hex');
+  const query=db.prepare(`SELECT r.customer_key_id,r.at,r.cwd,u.username sender,r.model,r.requests,r.tokens,r.estimate
     FROM subscription_receipts r LEFT JOIN users u ON u.id=r.actor
     WHERE r.account=? AND r.identity=? AND r.at>=? AND r.at<? ORDER BY r.at`);
   // The journal is append-only. A late receipt invalidates the exact local
@@ -53,18 +58,24 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
     const first=local?Date.parse(date+'T00:00:00'):midnight-86400000;
     const last=local?Date.parse(next+'T00:00:00'):midnight+172800000;
     for(const row of query.iterate(account,identity,first,Math.min(cutoff+1,last)) as Iterable<Receipt>){
-      if(usageDay(row.at,zone)===date)yield {...row,metrics:measure(row),hour:hour(row.at)};
+      if(usageDay(row.at,zone)!==date)continue;
+      // A synthetic report label never creates a platform user or a filesystem path.
+      const forwarded=row.customer_key_id!=null||row.cwd==='客户 API'&&row.sender==null;
+      const name=forwarded?(keys.get(row.customer_key_id??'')??'客户 API'):undefined;
+      yield {...row,sender:forwarded?'agents':row.sender,
+        cwd:name?'客户 API/'+encodeURIComponent(name):row.cwd,customerName:name,
+        metrics:measure(row),hour:hour(row.at)};
     }
   }
   function append(day:UsageReport,hourly:UsageReport,changed:Set<string>|undefined,
                   directory:ReturnType<typeof usageDirectoryPresenter>,limit:number){
     for(const date of revisions.keys()){
       if(changed&&!changed.has(date))continue;
-      const groups=new Map<string,{cwd:string;hour:string;models:Map<string|null,Metrics>}>();
+      const groups=new Map<string,{cwd:string;customerName?:string;hour:string;models:Map<string|null,Metrics>}>();
       for(const row of receipts(date)){
         for(const bucket of ['',row.hour]){
           const key=JSON.stringify([row.cwd,bucket]);
-          const group=groups.get(key)??{cwd:row.cwd,hour:bucket,models:new Map<string|null,Metrics>()};
+          const group=groups.get(key)??{cwd:row.cwd,customerName:row.customerName,hour:bucket,models:new Map<string|null,Metrics>()};
           const old=group.models.get(row.model);
           group.models.set(row.model,old?aggregateMetrics([old,row.metrics]):row.metrics);
           groups.set(key,group);
@@ -73,7 +84,7 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
       for(const group of groups.values()){
         const report=group.hour?hourly:day;
         const rows:Row[]=report.rows;
-        const label=directory(group.cwd);
+        const label=group.customerName?{cwd:group.cwd,project_name:group.customerName}:directory(group.cwd);
         const index=rows.findIndex(r=>r.date===date&&r.cwd===label.cwd&&(('hour' in r&&r.hour)||'')===group.hour);
         const old=rows[index];
         for(const model of old?.models??[]){
@@ -93,6 +104,7 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
       if(rows.length>limit){report.partial=true;rows.length=limit;}
     }
   }
-  return {receipts,append,revisions,checkpoint:JSON.stringify({zone,identity,cutoff,cursor,days:[...revisions]})};
+  const versionsByDay=new Map([...revisions].map(([date,seq])=>[date,seq+'-'+namesVersion]));
+  return {receipts,append,revisions:versionsByDay,checkpoint:JSON.stringify({zone,identity,cutoff,cursor,days:[...revisions]})};
 }
 export type SubscriptionReport=ReturnType<typeof subscriptionReport>;

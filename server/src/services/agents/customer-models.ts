@@ -528,9 +528,8 @@ export async function forwardCustomerModel(
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
   if (path === 'responses') payload.store = false;
   else if (payload.stream) payload.stream_options = { include_usage: true };
-  // A customer request has no local project or agent user. Aggregate under
-  // a stable label without disclosing the customer or charging the issuer.
-  if (route.send) return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API' });
+  // Attribute the receipt by key without charging the issuer as the sender.
+  if (route.send) return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id });
   return fetch(providerApiUrl(route.baseUrl, path), {
     method: 'POST',
     signal,

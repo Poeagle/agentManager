@@ -44,7 +44,7 @@ export interface ModelSource {
       conversation: string,
       payload: Record<string, unknown>,
       signal: AbortSignal,
-      usage?: { cwd: string; actor?: string },
+      usage?: { cwd: string; actor?: string; customerKeyId?: string },
     ) => Promise<Response>;
     baseUrl: string;
     chat: boolean;

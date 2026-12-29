@@ -180,7 +180,7 @@ export async function sendSubscription(
   conversation: string,
   payload: Json,
   signal: AbortSignal,
-  usage?: {cwd: string; actor?: string},
+  usage?: {cwd: string; actor?: string; customerKeyId?: string},
 ) {
   const { account, email } = check(alias, user, payload.model);
   if (

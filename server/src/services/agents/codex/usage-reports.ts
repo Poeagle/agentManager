@@ -232,8 +232,9 @@ function discard(key: string) {
 // the manifest and report files, never the receipt index or agent adapters.
 export function reportRules(){
   const db=getDb(),zone=usageTimezone();
-  return {zone,inputs:['shared-subscription-1',usageDay(Date.now(),zone),usageRateVersion(),
+  return {zone,inputs:['shared-subscription-2',usageDay(Date.now(),zone),usageRateVersion(),
     process.env.AGENTMANAGER_TAB_STORAGE_DIR,
+    db.prepare("SELECT id,name FROM customer_model_keys WHERE binding GLOB 'provider:_sub_*' ORDER BY id").all(),
     db.prepare('SELECT id,name,path FROM projects ORDER BY id').all(),
     db.prepare('SELECT id,username FROM users ORDER BY id').all(),
   ]};

@@ -396,9 +396,10 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   function sharedFacts(date:string):Fact[]{
     if(!shared)return [];
     const facts:Fact[]=[];
-    for(const {cwd,at,sender,requests,metrics} of shared.receipts(date)){
-      const label=directory(cwd);
-      facts.push({project:{...label,key:usageProjectKey(label),user:null},user:sender,
+    for(const {cwd,at,sender,requests,metrics,customerName,customer_key_id} of shared.receipts(date)){
+      const label=customerName?{cwd,project_name:customerName}:directory(cwd);
+      const key=customerName?JSON.stringify(['customer',customer_key_id]):usageProjectKey(label);
+      facts.push({project:{...label,key,user:null},user:sender,
         metrics:{name:'',requests,last_active_ms:at,tokens:metrics.tokens,actual_quota:null,
           estimated_usd:metrics.estimated_usd,usd_breakdown:metrics.usd_breakdown,usd_coverage:metrics.usd_coverage}});
     }

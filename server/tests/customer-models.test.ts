@@ -1252,3 +1252,81 @@ it('uses cached input pricing for daily USD budgets, preserves spent amounts and
   expect((await send(key, input)).json().error.code).toBe('usage_unknown');
   expect((await list()).keys[0]).toMatchObject({ today_usd: null, today_tokens: 14 });
 });
+
+it('groups forwarded subscription consumption under agents and the actual customer key name in both rankings', async () => {
+  const { initAccountUsage } = await import('../src/services/agents/codex/account-usage.js');
+  const { subscriptionReport } = await import('../src/services/agents/codex/subscription-report.js');
+  const { buildRankingIndex, rankingPage } = await import('../src/services/agents/codex/account-cycle.js');
+  initAccountUsage();
+  const key = await subscriptionKey();
+  upstream.mockResolvedValueOnce(
+    new Response(
+      'data: {"type":"response.completed","response":{"id":"demo-1","usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":7},"output_tokens":1}}}\n\n',
+    ),
+  );
+  expect((await send(key, input)).statusCode).toBe(200);
+  const identity = getDb()
+    .prepare("SELECT identity FROM codex_account_status WHERE account='native'")
+    .pluck()
+    .get() as string;
+  const checked_at = new Date(Date.now() + 10).toISOString();
+  const day = { date: checked_at.slice(0, 10), checked_at, timezone: 'UTC', partial: false, observed: null };
+  const report = subscriptionReport('native', identity, day.timezone, checked_at)!;
+  const index = buildRankingIndex('native', [day], undefined, undefined, undefined, report);
+  const rows = (dimension: 'project' | 'user') =>
+    rankingPage(index, { account: 'native', dimension, day }, false).rows;
+  expect(rows('user')).toMatchObject([
+    {
+      name: 'agents',
+      requests: 1,
+      tokens: { input_tokens: 12, cached_input_tokens: 7 },
+      children: [{ name: 'demo' }],
+    },
+  ]);
+  expect(rows('project')).toMatchObject([{ name: 'demo', requests: 1, children: [{ name: 'agents' }] }]);
+});
+
+it('backfills only uniquely matched subscription receipts and preserves totals on restart or rename', async () => {
+  const { initSubscriptionUsage } = await import('../src/services/agents/codex/subscription-usage.js');
+  const { subscriptionReport } = await import('../src/services/agents/codex/subscription-report.js');
+  const key = await subscriptionKey();
+  const conn = getDb();
+  const identity = conn
+    .prepare("SELECT identity FROM codex_account_status WHERE account='native'")
+    .pluck()
+    .get() as string;
+  conn.exec('ALTER TABLE subscription_receipts DROP COLUMN customer_key_id');
+  const start = Date.parse('2026-12-29T15:00:00Z');
+  const call = conn.prepare(
+    "INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream,status,input_tokens,cached_tokens,output_tokens) VALUES(?,?,'local','m1','responses',1,'success',12,7,3)",
+  );
+  const add = conn.prepare(
+    "INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens) VALUES('native',?,?,?,'客户 API',NULL,'m1',1,?)",
+  );
+  const tokens = JSON.stringify({
+    input_tokens: 12,
+    cached_input_tokens: 7,
+    output_tokens: 3,
+    total_tokens: 15,
+  });
+  for (const i of [0, 1, 2, 3]) call.run(key.id, start + 1000 * i);
+  call.run(key.id, start + 1001);
+  for (const i of [0, 1, 2, 3]) add.run(identity, String(i), start + 1000 * i + (i === 3 ? 301 : 4), tokens);
+  add.run(identity, 'duplicate', start + 2006, tokens);
+  initSubscriptionUsage(conn);
+  initSubscriptionUsage(conn);
+  expect(
+    conn.prepare('SELECT customer_key_id FROM subscription_receipts ORDER BY seq').pluck().all(),
+  ).toEqual([key.id, null, null, null, null]);
+  const read = (prior?: string) =>
+    subscriptionReport('native', identity, 'UTC', new Date(start + 5000).toISOString(), prior)!;
+  const first = read();
+  expect([...first.receipts('2026-12-29')].map((r) => r.customerName)).toEqual([
+    'demo',
+    ...Array(4).fill('客户 API'),
+  ]);
+  expect((await edit(key.id, { name: '新名称' })).statusCode).toBe(200);
+  const after = read(first.checkpoint);
+  expect(after.revisions.get('2026-12-29')).not.toBe(first.revisions.get('2026-12-29'));
+  expect([...after.receipts('2026-12-29')][0]).toMatchObject({ sender: 'agents', customerName: '新名称' });
+});
