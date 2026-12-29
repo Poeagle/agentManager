@@ -15,12 +15,13 @@ describe('compact conversation controls',()=>{
   data.agent={...data.agent!,id:'deepseek',label:'dsh',environmentSelector:undefined};
   data.provider='gpt';
   data.native_id='native-1';
-  data.account_target={current:'bound',name:'Gateway / gpt',environments:[{id:'other',name:'Other / gpt'}]};
+  data.account_target={current:'bound',name:'Gateway · gpt',environments:[{id:'official',name:'Codex · 示例'},{id:'other',name:'Other · gpt'}]};
   mount();
   const choice=await screen.findByRole('combobox',{name:'选择账号 / API Key'});
-  expect(choice).toHaveDisplayValue('Gateway / gpt');
+  expect(choice).toHaveDisplayValue('Gateway · gpt');
   expect(choice).toHaveValue('bound');
-  expect(screen.getByRole('option',{name:'Other / gpt'})).toHaveValue('other');
+  expect(screen.getByRole('option',{name:'Codex · 示例'})).toHaveValue('official');
+  expect(screen.getByRole('option',{name:'Other · gpt'})).toHaveValue('other');
  });
  it.each(['pi','deepseek','opencode'])('shows the bound %s account even when no alternative is authorized',async id=>{
   data.agent={...data.agent!,id,label:id,environmentSelector:undefined};

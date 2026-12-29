@@ -38,9 +38,9 @@ export function apiSecret(agent: string, id: string) {
 export function upstreamRows() {
   return readAgentManagement('api-upstreams').providers;
 }
-function keyLabel(upstream: string, key: StoredProvider) {
-  const { account, group } = key.fields;
-  return [upstream, account, key.name].filter(Boolean).join(' / ') + (group ? ' · ' + group : '');
+
+export function accountLabel(source: string, name: string, fields?: StoredProvider['fields']) {
+  return [source, fields?.account, name, fields?.group].filter(Boolean).join(' · ');
 }
 
 export function libraryKeys(): StoredProvider[] {
@@ -48,7 +48,7 @@ export function libraryKeys(): StoredProvider[] {
   return readAgentManagement(library).providers.flatMap((key) => {
     const upstream = urls.get(String(key.fields.upstreamId));
     if (!upstream) return [];
-    const name = keyLabel(upstream.name, key);
+    const name = accountLabel(upstream.name, key.name, key.fields);
     return [{ ...key, name, fields: { ...key.fields, baseUrl: upstream.fields.baseUrl } }];
   });
 }
@@ -152,7 +152,7 @@ export function keyInventory() {
         : agent === 'claude'
           ? 'claude-provider:' + p.id
           : undefined;
-      const label = keyLabel(names.get(url) || parsed.host, p);
+      const label = accountLabel(names.get(url) || parsed.host, p.name, p.fields);
       labels.set('provider:' + route, label);
       if (local) labels.set(local, label);
       const key = url + ' ' + token;

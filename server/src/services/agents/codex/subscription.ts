@@ -1,3 +1,4 @@
+import { accountLabel } from '../api-keys.js';
 import { modelAccount, type AccountSource } from '../model-source.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
@@ -24,7 +25,7 @@ function subscriptionSources(user?: string, only?: string) {
       return [];
     const status = cachedAccountStatus(e.id, e);
     if (!status.official_subscription || !status.account?.email) return [];
-    return [{ environment: e, alias: subscriptionAlias(e.id), name: 'Codex · ' + e.name, email: String(status.account.email) }];
+    return [{ environment: e, alias: subscriptionAlias(e.id), name: accountLabel('Codex', e.name), email: String(status.account.email) }];
   });
 }
 

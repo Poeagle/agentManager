@@ -2,7 +2,7 @@
 
 ## 跨引擎使用同一账号
 
-在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。API 选项的名称含上游和 Key，例如 `研发网关 / gpt`。旧配置没有自定义上游名时使用主机名及非默认端口。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
+在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。账号选项用 ` · ` 分隔，例如 `Codex · 研发` 和 `研发网关 · gpt`。API 选项还可包含账号和分组，例如 `研发网关 · 研发 · gpt · A`。旧配置没有自定义上游名时使用主机名及非默认端口。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
 
 ## 一个上游使用多个 Key
 

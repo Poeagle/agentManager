@@ -671,7 +671,7 @@ Codex 适配器根据源与目标模型、接入协议及已记录的明确拒�
 
 ### 同一 agent 切换账号或 Engine
 
-Pi、OpenCode、dsh 在 `launch.supportsAccountTransfer` 声明支持同引擎换号。工具栏按 `account_target.name` 展示现有绑定，旧版本回退到 `controls.provider`。API 选项沿用上游名、可选账号、Key 名和可选分组。未命名上游只使用主机及非默认端口，`account_target.current` 是当前环境 ID，`environments` 只列有权切入的其他账号。账号列表为空时显示当前项并禁用切换。网页优先保留目标账号支持的原模型和强度，模型不可用时预选目标默认模型。用户确认后使用既有迁移流程，默认完整迁移。保留平台 agent 和草稿，新原生会话按目标账号使用不同的缓存标识。Codex 和 Claude 继续使用各自原有的环境切换流程。
+Pi、OpenCode、dsh 在 `launch.supportsAccountTransfer` 声明支持同引擎换号。工具栏按 `account_target.name` 展示现有绑定，旧版本回退到 `controls.provider`。订阅和 API 账号名称统一用 ` · ` 分隔。API 选项按上游名、可选账号、Key 名和可选分组排列，跳过空项。未命名上游只使用主机及非默认端口，`account_target.current` 是当前环境 ID，`environments` 只列有权切入的其他账号。账号列表为空时显示当前项并禁用切换。网页优先保留目标账号支持的原模型和强度，模型不可用时预选目标默认模型。用户确认后使用既有迁移流程，默认完整迁移。保留平台 agent 和草稿，新原生会话按目标账号使用不同的缓存标识。Codex 和 Claude 继续使用各自原有的环境切换流程。
 
 Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号使用权限生成 `controls.engine_targets`。Claude Code 的目标账号包括已启用且当前用户获准使用的共享 Codex API Provider，并通过本机 Anthropic Messages 桥接到其 Codex 上游。共享绑定在启动、恢复和发送时按 Claude 环境 ID 解析，由适配器校验来源 Codex 账号的使用权限。失去授权时拒绝启动。工具栏显示当前绑定，只有使用权限的当前项只读。xAI Responses 请求复用 Codex 本机桥接处理 Grok 订阅认证、续期和流式事件。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。
 

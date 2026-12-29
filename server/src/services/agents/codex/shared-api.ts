@@ -1,4 +1,4 @@
-import { keyInventory, sealedApiSecret } from '../api-keys.js';
+import { accountLabel, keyInventory, sealedApiSecret } from '../api-keys.js';
 import { config } from '../../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { canUseEnvironment } from '../environment-access.js';
@@ -83,7 +83,7 @@ function providers(user: string, only?: string | null, agent?: string) {
     return [
       {
         id: binding,
-        name: brand && !name.toLowerCase().includes(brand.toLowerCase()) ? brand + ' · ' + name : name,
+        name: brand && !name.toLowerCase().includes(brand.toLowerCase()) ? accountLabel(brand, name) : name,
         models,
         defaultModel:
           models.find((m) => m === ((agent && fields['default:' + agent]) || fields.defaultModel)) ??

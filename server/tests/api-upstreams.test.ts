@@ -69,11 +69,11 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   expect((await write({ action: 'delete_upstream', id: upstreamId })).statusCode).toBe(409);
   const id = first.json().upstreams[0].keys[0].id;
   const binding = 'provider:' + id;
-  expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toContain('Gateway');
+  expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toBe('Gateway · dev · day · A');
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(2);
   for (const agent of ['pi', 'opencode', 'deepseek']) {
     expect(choices(agent).map((p) => p.id)).toContain(binding);
-    expect(choices(agent)[0].name).toContain('day');
+    expect(choices(agent).find((p) => p.id === binding)?.name).toBe('Gateway · dev · day · A');
     expect(managedProviders(agent, modelAccounts).source.route(binding).key === payload.apiKey).toBe(true);
   }
   expect((await write({ ...payload, id, apiKey: 'rotated-only' })).body).not.toContain('rotated-only');
@@ -285,7 +285,7 @@ it('deduplicates equivalent stored keys, keeps bindings and edits without starti
   expect(updated.json().upstreams[0].keys[0].name).toBe('team');
   expect(init).not.toHaveBeenCalled();
   expect(readAgentManagement('deepseek').providers[0].enabled).toBe(false);
-  expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'Gateway / dev / team · A')).toHaveLength(1);
+  expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'Gateway · dev · team · A')).toHaveLength(1);
   expect(modelAccounts.route('provider:old').key === 'same-fixture').toBe(true);
   expect((await write({ ...body, id: undefined, account: 'another', apiKey: 'different-fixture' })).statusCode).toBe(
     409,
