@@ -1,4 +1,5 @@
 import {phoneLayout,useTouchPhone} from '../lib/phone-workspace';
+import {usePhonePreviewZoom} from '../lib/phone-preview-zoom';
 import {needsLightPaper,usePhoneImage} from '../lib/phone-image';
 import {useNodeTrace} from './MermaidTrace';
 import type {FlowTrace} from '../lib/mermaid-trace';
@@ -201,6 +202,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const [manualSave,setManualSave]=useState(false);
   const lastTouchExport=useRef(-Infinity);
   const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null);
+  usePhonePreviewZoom(stage, phone, 'image');
   const [natural,setNatural]=useState({width:0,height:0,lightPaper:false});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(initiallyMaximized);

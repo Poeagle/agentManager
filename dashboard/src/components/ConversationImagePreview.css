@@ -94,6 +94,7 @@
     color: white;
     z-index: 1000;
     overscroll-behavior: none;
+    touch-action: pan-x pan-y;
   }
   .conversation-image-lightbox[data-paper="light"],
   :root[data-theme="light"] .conversation-image-lightbox[data-paper="diagram"] {

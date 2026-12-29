@@ -72,6 +72,7 @@
   background: var(--bg-primary);
 }
 .phone-document[role=dialog] {
+  touch-action: pan-x pan-y;
   height: 100% !important;
   max-height: 100% !important;
   border: none;
@@ -87,4 +88,5 @@
 .phone-document .file-preview-location,
 .phone-document .file-preview-download span,
 .phone-document .workspace-tab:only-child .workspace-tab-close { display: none; }
-.phone-document > div { padding: 0; }
+.phone-document > div { padding: 0; overscroll-behavior: contain; }
+.phone-document > div > div { transform-origin: top left; }

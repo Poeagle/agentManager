@@ -59,7 +59,7 @@ export function usePhoneWorkspace(
     function measure() {
       // Safari can pan the visual viewport without resizing it when moving the caret.
       if (!viewport || viewport.height <= 0 || viewport.width <= 0) return;
-      // Track Safari's focus zoom while typing, but ignore zoom in file previews.
+      // Track Safari's focus zoom while typing, but ignore page zoom outside the editor.
       const editing = document.activeElement?.matches('input,textarea,[contenteditable="true"]');
       if (viewport.scale !== 1 && !editing) return;
       // Keep home tabs at their pre-keyboard position through Safari's resize and pan,
@@ -248,8 +248,7 @@ function bindSwipeBack({ workspace, root, header, home, onBack, settings = false
   const cancel = () => {
     if (drag) settle(false);
   };
-  // Image and file previews live outside the workspace. If a document was
-  // closed while zoomed, let the user pinch back to normal size.
+  // If the browser is already zoomed, allow a pinch back to normal size.
   const preventChatZoom = (event: Event) => {
     if (!settings && home?.inert && (viewport?.scale ?? 1) <= 1) event.preventDefault();
   };
