@@ -135,6 +135,47 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  it('shows one account for four engine aliases and retains the current route', async () => {
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const {session} = (await create(binding)).json();
+    for (const id of ['codex', 'opencode', 'deepseek', 'pi']) {
+      if (id === agent) continue;
+      const kind = id === 'codex' ? 'responses' : 'api';
+      writeAgentManagement(id, {defaults:{},providers:[{
+        id:'fixture', name:'Fixture', kind, enabled:true, fields:data.fields,
+      }]});
+      getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+        .run('agent_management_'+id+'_provider_secret:fixture', sealAgentSecret(data.apiKey,id+'-provider:fixture'));
+    }
+    const controls = async () => (await app.inject({url:'/api/sessions/'+session.id+'/controls',headers:{cookie}})).json();
+    const current = await controls();
+    expect(current.account_target).toEqual({current:binding,environments:[]});
+    expect(current.engine_targets).toHaveLength(4);
+    for (const target of current.engine_targets)
+      expect(target.environments.filter((e:any)=>e.name==='Fixture'),target.id).toHaveLength(1);
+    const listing = (await app.inject({url:'/api/agent-management/customer-keys',headers:write})).json();
+    expect(listing.accounts.filter((a:any)=>a.name==='Fixture')).toHaveLength(1);
+    expect(listing.internal_keys).toHaveLength(1);
+    const tokens = new Set<string>();
+    for (const id of ['opencode', 'deepseek', 'pi']) {
+      const source = managedProviders(id,modelAccounts).source;
+      const local = 'api:'+id+':fixture';
+      const connection = await openGateway(source, {
+        ...agentContext({id,agent_id:id,created_by_user_id:user,agent_environment_id:local}),nativeId:id,
+      }, 'model1');
+      try {
+        tokens.add(connection.token);
+        expect(connection.url).toBe(listing.internal_keys[0].base_url);
+        expect(source.account(user,local).environment).toBe(local);
+      } finally { await connection.close(); }
+    }
+    expect(tokens.size).toBe(1);
+    const second = await app.inject({method:'POST',url:path,headers:write,payload:{
+      ...data,id:'second',name:'Second',apiKey:'fixture-second',
+    }});
+    expect(second.statusCode).toBe(200);
+    expect((await controls()).account_target.environments.map((e:any)=>e.name)).toEqual(['Second']);
+  });
   it('switches the account in the same engine and keeps public history and permissions',async()=>{
     const headers={cookie};
     const {session}= (await create(binding)).json();

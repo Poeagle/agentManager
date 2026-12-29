@@ -156,9 +156,10 @@ export function keyInventory() {
 }
 
 // Filter after authorization. Historical bindings keep their own route and ACL.
-export function uniqueKeyChoices<T extends { api_key_id?: string; enabled?: boolean }>(
+export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; enabled?: boolean }>(
   choices: T[],
   inventory = keyInventory(),
+  current?: string | null,
 ) {
   const allowed = new Map(choices.filter((c) => c.api_key_id).map((c) => [c.api_key_id, c]));
   const byRoute = new Map<string, KeyRef>();
@@ -175,14 +176,15 @@ export function uniqueKeyChoices<T extends { api_key_id?: string; enabled?: bool
     if (!canonical) continue;
     const name = JSON.stringify([canonical.url, canonical.record.name.trim()]);
     const prior = selected.get(name);
-    if (!prior || (prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);
+    if (!prior || (current && choice.id === current) ||
+        ((!current || prior.id !== current) && prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);
   }
   const visible = new Set(selected.values());
   return choices.flatMap((choice) => {
     const canonical = byRoute.get(choice.api_key_id ?? '');
     if (!canonical) return [choice];
     if (!visible.has(choice)) return [];
-    return canonical.route === choice.api_key_id
+    return (current && current === choice.id) || canonical.route === choice.api_key_id
       ? [choice]
       : [{ ...choice, api_key_id: canonical.route, name: canonical.record.name }];
   });

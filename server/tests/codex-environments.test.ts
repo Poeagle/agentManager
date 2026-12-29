@@ -33,6 +33,21 @@ describe('Codex account environments and platform ACLs',()=>{
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it.each(['codex','claude'])('keeps a non-primary current %s binding once in the account menu',async(cli)=>{
+  const ids=['first','current'];
+  updateAgentManagement('codex',state=>({...state,providers:ids.map(id=>({
+   id,name:'Shared',kind:'responses',enabled:true,fields:{baseUrl:'https://example.invalid/v1',models:['m']},
+  }))}));
+  for(const id of ids)getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:'+id,sealAgentSecret('fixture','codex-provider:'+id));
+  const current=cli==='codex'?'provider:current':'claude-provider:_codex_current';
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_environment_id,created_by_user_id)
+   VALUES('menu','p','task','running','session',?,?,?)`).run(cli,current,admin.id);
+  const result=await app.inject({url:'/api/sessions/menu/environments',headers:{cookie:cookies.admin}});
+  expect(result.statusCode).toBe(200);
+  expect(result.json().current).toBe(current);
+  expect(result.json().environments.filter((e:any)=>e.name==='Shared').map((e:any)=>e.id)).toEqual([current]);
+ });
  it('refreshes shared Key usage directly and rejects invalid or unauthorized refreshes before contacting the upstream',async()=>{
   updateAgentManagement('codex',state=>({...state,providers:[{id:'wallet',name:'Team',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m']}}]}));
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:wallet',sealAgentSecret('fixture','codex-provider:wallet'));

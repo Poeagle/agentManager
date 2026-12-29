@@ -80,7 +80,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (!p.enabled || environmentUserOverride(id, user) === false) return [];
       if (p.kind === 'shared_api') {
         const item = owner.choices(user).find((o) => o.id === owner.bindingFor(p.id));
-        return item ? [{ ...item, id, name: p.name }] : [];
+        return item ? [{ ...item, id, name: p.name, api_key_id:p.id }] : [];
       }
       const { allowedUsers, models, defaultModel } = forEngine(p,agent).fields;
       if (
@@ -92,7 +92,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       )
         return [];
       return [
-        { id, name: p.name, models, defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
+        { id, name: p.name, api_key_id:apiAlias(agent,p.id), models, defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
       ];
     });
     if(localOnly)return local;
@@ -103,7 +103,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       return [{...choice,api_key_id:choice.id.slice(owner.bindingFor('').length),
         defaultModel:p?String(forEngine(p,agent).fields.defaultModel||choice.defaultModel):choice.defaultModel}];
     });
-    return [...local.map(p=>({...p,api_key_id:apiAlias(agent,p.id.split(':').at(-1)!)})),...shared];
+    return [...local,...shared];
   }
   // Preserve the original binding when restoring a session from an older client.
   const source: ModelSource = {

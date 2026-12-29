@@ -27,6 +27,7 @@ type Binding = {
   agent: AgentLink;
   digest: string;
   account: string;
+  originalAccount: string;
   protocol: string;
   handle?: Handler;
   active: Set<AbortController>;
@@ -41,6 +42,7 @@ export function bindModelGateway(
   session: AgentContext['session'],
   model: string,
   handle?: Handler,
+  originalAccount = account,
 ) {
   if (bindings.size >= 8192) throw Error('运行中的模型连接已达上限');
   const token = issueModelSecret(account);
@@ -49,6 +51,7 @@ export function bindModelGateway(
   const active = new Set<AbortController>();
   bindings.set(id, {
     account,
+    originalAccount,
     protocol,
     handle,
     active,
@@ -142,7 +145,13 @@ export function recordModelUsage(
     );
 }
 
-export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[]) {
+export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {
+  const members = new Map<string,string[]>();
+  for (const [alias, id] of aliases) {
+    const group = members.get(id) ?? [id];
+    group.push(alias);
+    members.set(id,group);
+  }
   const labels = new Map(agentDescriptors().map((a) => [a.id, a.label]));
   const links = new Map<string, { agent_id: string; label?: string; model: string; name?: string }[]>();
   for (const { account, agent, owner, project } of bindings.values()) {
@@ -155,26 +164,19 @@ export function internalKeys(user: string, accounts: { id: string; models: { mod
     });
     links.set(account, list);
   }
-  const query = getDb().prepare(`SELECT last_used_at,
-    CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,requests,receipts,
-    CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
-    CASE WHEN receipts>0 THEN output_tokens END AS output_tokens,
-    CASE WHEN cache_receipts=receipts AND receipts>0 THEN cached_tokens END AS cached_tokens
-    FROM internal_model_usage WHERE id=?`);
+  const query = getDb().prepare(`SELECT max(last_used_at) AS last_used_at,
+    coalesce(sum(CASE WHEN day=date('now') THEN day_requests ELSE 0 END),0) AS today,
+    coalesce(sum(requests),0) AS requests,coalesce(sum(receipts),0) AS receipts,
+    CASE WHEN sum(receipts)>0 THEN sum(input_tokens) END AS input_tokens,
+    CASE WHEN sum(receipts)>0 THEN sum(output_tokens) END AS output_tokens,
+    CASE WHEN sum(cache_receipts)=sum(receipts) AND sum(receipts)>0 THEN sum(cached_tokens) END AS cached_tokens
+    FROM internal_model_usage WHERE id IN (SELECT value FROM json_each(?))`);
   return accounts.map(({ id, models }) => ({
     id: 'internal-' + id,
     account: id,
     base_url: modelBaseUrl(id),
-    agents: links.get(id) ?? [],
+    agents: (members.get(id) ?? [id]).flatMap(member => links.get(member) ?? []),
     models: models.map((m) => m.model),
-    ...((query.get(id) as object) ?? {
-      last_used_at: null,
-      today: 0,
-      requests: 0,
-      receipts: 0,
-      input_tokens: null,
-      output_tokens: null,
-      cached_tokens: null,
-    }),
+    ...(query.get(JSON.stringify(members.get(id) ?? [id])) as object),
   }));
 }

@@ -2,6 +2,7 @@ import {
   agentKeyPrefix,
   dispatchAgentRequest,
   internalKeys,
+  modelBaseUrl,
   recordModelUsage,
 } from '../services/agents/model-gateway.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -11,6 +12,7 @@ import { z } from 'zod';
 import { readSessionCookie } from '../auth.js';
 import { getDb } from '../db/index.js';
 import {
+  customerAliases,
   customerSources,
   forwardCustomerModel,
   issueCustomerKey,
@@ -155,11 +157,15 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(403).send({ error: '仅管理员可管理模型 API Key' });
   };
   app.get(management, { onRequest: admin }, async (req) => {
-    const accounts = customerSources(req.user!.id).map((source) => source.info);
+    const aliases = customerAliases();
+    const accounts = customerSources(req.user!.id, undefined, aliases).map((source) => source.info);
     return {
       accounts,
-      keys: keyList(),
-      internal_keys: internalKeys(req.user!.id, accounts),
+      keys: keyList().map(key => {
+        const account = aliases.get(key.account);
+        return account ? {...key, account, base_url:modelBaseUrl(key.account, customerOrigin())} : key;
+      }),
+      internal_keys: internalKeys(req.user!.id, accounts, aliases),
       local_only: !customerOrigin(),
     };
   });

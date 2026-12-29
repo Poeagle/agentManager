@@ -1,4 +1,4 @@
-import { configuredAccounts } from './codex/shared-api.js';
+import { configuredAccounts, gatewayAliases } from './codex/shared-api.js';
 import { codexAccounts } from './codex/subscription.js';
 import type { ModelSource } from './model-source.js';
 
@@ -12,6 +12,7 @@ function resolve(binding: string) {
 }
 
 export const modelAccounts: ModelSource = {
+  gatewayAliases: () => gatewayAliases(),
   bindingFor: (id) => 'provider:' + id,
   probe: (...args) => configuredAccounts.probe(...args),
   choices: (user, binding, engine) =>

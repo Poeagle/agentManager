@@ -29,6 +29,7 @@ export type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']
 };
 
 export interface ModelSource {
+  gatewayAliases(): Map<string, string>;
   account(user: string, binding: string): ModelAccount;
   bindingFor(id: string): string;
   probe(endpoint: string, key: string): Promise<import('./types.js').AgentProviderDetection>;

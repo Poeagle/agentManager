@@ -920,7 +920,7 @@ export interface AgentLaunchPort {
     claim(scope: IdleLaunchScope): IdleLaunch | undefined;
   };
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
-  transferEnvironments?(userId: string): Array<{id: string; name: string; defaultModel?: string}>;
+  transferEnvironments?(userId: string): Array<{id: string; name: string; defaultModel?: string; api_key_id?: string}>;
   /** The adapter can start a separate native conversation under another account of the same engine. */
   supportsAccountTransfer?: boolean;
   supportsPlatformTools?: boolean;

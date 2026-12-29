@@ -830,6 +830,10 @@ export function claudeSessionAccountLabel(session: { agent_environment_id?: stri
   return id ? configuredProviders().find(provider => provider.id === id)?.name : undefined;
 }
 
+export function claudeKeyRoute(provider: string) {
+  return provider.startsWith('_codex_') ? provider.slice(7) : '_claude_' + provider;
+}
+
 export function visibleClaudeEnvironments(userId: string) {
   const shared = configuredProviders().filter(p => p.id.startsWith('_codex_')).map(p => ({
     ...p, models:modelField(p), status: 'ready', authentication: { status: 'authenticated' },
@@ -995,7 +999,8 @@ export function claudeRuntimeProvider(
   const account = shared && session.created_by_user_id && session.id
     ? modelAccounts.account(session.created_by_user_id,'provider:'+providerId.slice(7))
     : undefined;
-  const authToken = account ? issueModelSecret(account.id) : (shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
+  const accountId = account?.kind === 'API' ? modelAccounts.gatewayAliases().get(account.id) ?? account.id : account?.id;
+  const authToken = accountId ? issueModelSecret(accountId) : (shared ? deriveAgentSecret(`claude-messages-bridge:${providerId}`) : providerId==='anthropic'
     ? nativeClaudeProviderApiKey()
     : claudeProviderApiKey(providerId));
   const baseUrl = shared ? `http://127.0.0.1:${config.port}/api/claude-providers/${encodeURIComponent(providerId)}` : stringField(provider, 'baseUrl');
@@ -1011,7 +1016,7 @@ export function claudeRuntimeProvider(
     name: provider.name,
     baseUrl,
     authToken,
-    ...(account ? {bindMessages:(model:string)=>bindModelGateway(account.id,'messages',{...session,agent_id:'claude'},model)} : {}),
+    ...(accountId && account ? {bindMessages:(model:string)=>bindModelGateway(accountId,'messages',{...session,agent_id:'claude'},model,undefined,account.id)} : {}),
     ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),
     billingFields: {
       modelRateVersions: provider.fields.modelRateVersions ?? null,

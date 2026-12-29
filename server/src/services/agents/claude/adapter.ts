@@ -46,6 +46,7 @@ import {
   claudeProviderIdForSession,
   enabledClaudeProviders,
   claudeEnvironmentName,
+  claudeKeyRoute,
 } from "./providers.js";
 
 const isUserUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
@@ -318,7 +319,7 @@ export const claudeAdapter: AgentDefinition = {
   launch: {
     transferEnvironments: () => enabledClaudeProviders({includeSharedCodex:true})
       .filter(provider => (provider.status === 'ready' || provider.id.startsWith('_codex_')) && provider.models.length)
-      .map(provider => ({id:claudeEnvironmentName(provider.id), name:provider.name})),
+      .map(provider => ({id:claudeEnvironmentName(provider.id), name:provider.name, api_key_id:claudeKeyRoute(provider.id)})),
     supportsPlatformTools: true,
     platformSkillDiscovery: 'directories',
     notifyPlatformKnowledge: async (context, update) => {

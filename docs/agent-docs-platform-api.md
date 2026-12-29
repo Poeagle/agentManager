@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.28.1 在 `session.controls`、`session.environments` 和 `customer_key.list` 归并同一 API Key 的历史引擎绑定。已签发的手动 Key 保留原访问地址，优先用该行的 `base_url`。
+
 7.28.0 让 Pi、OpenCode 和 dsh 在同引擎内切换账号或 API Key。`session.controls` 的可选 `account_target` 提供当前绑定 ID 和其他可用账号。用 `session.models` 检查目标模型，在 `session.switch_engine` 中保持来源和目标引擎相同并指定另一账号。空目录或不可用的目标不能提交。详见[切换流程](../server/src/data/agent-skills/agent-docs/references/engine.md)。
 
 7.27.0 在 `customer_key.list` 新增 `internal_keys`，按账号汇总内部 Key 的本机地址、可用模型、当前连接的 agent 和用量。该列表只提供元数据。原有 `keys` 仅含独立签发的手动 Key，新增 `concurrency_limit`。创建时可传 1–8 的整数，省略时和已有 Key 一样默认为 4。参数无效返回 400，超出并发返回 429。撤销接口只接受手动 Key，内部记录 ID 返回 404。

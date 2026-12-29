@@ -23,8 +23,12 @@ function licensed(id: string) {
   return !!getDb().prepare('SELECT 1 FROM customer_model_grants WHERE account=?').get(id);
 }
 
-export function customerSources(user: string, binding?: string) {
-  return modelAccounts.choices(user, binding).flatMap((choice) => {
+export function customerAliases() {
+  return modelAccounts.gatewayAliases();
+}
+
+export function customerSources(user: string, binding?: string, aliases = binding ? undefined : customerAliases()) {
+  const sources = modelAccounts.choices(user, binding).flatMap((choice) => {
     try {
       const { id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
       if (!customerEligible || !canControlEnvironment(environment, user)) return [];
@@ -46,6 +50,14 @@ export function customerSources(user: string, binding?: string) {
       return [];
     }
   });
+  // Scoped lookups must still resolve the exact address issued with a manual key.
+  if (!aliases?.size) return sources;
+  const visible = new Map<string,typeof sources[number]>();
+  for (const source of sources) {
+    const id = aliases.get(source.info.id) ?? source.info.id;
+    if (!visible.has(id) || source.info.id === id) visible.set(id,source);
+  }
+  return [...visible.values()];
 }
 
 type Source = ReturnType<typeof customerSources>[number];
@@ -61,7 +73,7 @@ export function keyList() {
     )
     .all(Date.now())
     .map((row) => {
-      const { models, ...info } = row as Record<string, unknown> & { models: string };
+      const { models, ...info } = row as Record<string, unknown> & { models: string; account: string };
       return { ...info, models: JSON.parse(models) as string[] };
     });
 }

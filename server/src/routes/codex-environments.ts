@@ -17,7 +17,7 @@ import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
-import {claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
+import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
 import {stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
@@ -168,7 +168,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   return {
    current:'anthropic',
-   environments:uniqueKeyChoices(visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic',api_key_id:'_claude_anthropic'}:{...item,api_key_id:item.provider.startsWith('_codex_')?item.provider.slice(7):'_claude_'+item.provider})),
+   environments:uniqueKeyChoices(visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic',api_key_id:'_claude_anthropic'}:{...item,api_key_id:claudeKeyRoute(item.provider)})),
   };
  });
  const claudeProvider = (id:string,userId:string) => visibleClaudeEnvironments(userId).find(item=>item.id===claudeEnvironmentId(id));
@@ -440,10 +440,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string}}>('/sessions/:id/environments',async(req,reply)=>{
   const s=own(req.params.id,req.user!.id);if(!s)return reply.code(404).send({error:'Session not found'});
   if(s.cli_type==='claude'){
-   const {claudeEnvironmentId,visibleClaudeEnvironments}=await import('../services/agents/claude/providers.js');
-   return {current:claudeEnvironmentId(s.agent_environment_id || 'anthropic'),environments:visibleClaudeEnvironments(req.user!.id)};
+   const current=claudeEnvironmentId(s.agent_environment_id || 'anthropic');
+   const options=visibleClaudeEnvironments(req.user!.id).map(env=>({...env,api_key_id:claudeKeyRoute(env.provider)}));
+   return {current,environments:uniqueKeyChoices(options,undefined,current).map(({api_key_id:_,...env})=>env)};
   }
-  return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id,true).map(describe)};
+  const current=sessionEnvironmentId(s);
+  const options=visibleCodexEnvironments(req.user!.id,true).map(env=>({...env,api_key_id:env.provider}));
+  return {current,environments:uniqueKeyChoices(options,undefined,current).map(({api_key_id:_,...env})=>describe(env))};
  });
  app.get<{Params:{id:string;environment:string}}>('/sessions/:id/environments/:environment/models',async(req,reply)=>{
   if(!own(req.params.id,req.user!.id))return reply.code(404).send({error:'Session not found'});

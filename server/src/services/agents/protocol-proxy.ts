@@ -45,7 +45,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       try {
         const row=getDb().prepare("SELECT native_session_id,(SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd, EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;cwd:string|null;shared:number}|undefined;
         if (!row || !modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
-            modelAccounts.account(user,binding).id!==runtime.account) return failure(reply,403,'账号不可用');
+            modelAccounts.account(user,binding).id!==runtime.originalAccount) return failure(reply,403,'账号不可用');
         if(alias.startsWith('_codex__sub_'))ticket={user,cwd:row.cwd??'',actor:row.shared?undefined:user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
       } catch { return failure(reply,401,'会话凭证无效'); }
     } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });

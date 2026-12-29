@@ -64,9 +64,10 @@ export async function openGateway(
   ])).digest('hex') : undefined;
   const owner = context.session.created_by_user_id!;
   const account = source.account(owner, binding);
+  const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
   const protocol = chat ? 'chat/completions' : 'responses';
   const suffix = '/' + protocol;
-  const grant = bindModelGateway(account.id, protocol, context.session,model, async (req, res, cancelled) => {
+  const grant = bindModelGateway(accountId, protocol, context.session,model, async (req, res, cancelled) => {
     const accounting = usage?.();
     const sender = actor?.();
     let events: ProviderEvents | undefined;
@@ -150,7 +151,7 @@ export async function openGateway(
       }
       const requestedAt = new Date().toISOString();
       const signal = AbortSignal.any([cancelled, AbortSignal.timeout(600000)]);
-      internalRequest(account.id);
+      internalRequest(accountId);
       const result = route.send ? await route.send(context.session.created_by_user_id!,
         JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender}) : await fetch(url, {
         method: 'POST',
@@ -183,7 +184,7 @@ export async function openGateway(
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
       // A successful SSE connection can precede the first model event by seconds.
       if (stream) res.flushHeaders();
-      const record=(tokens:Record<string,number|null>)=>recordModelUsage('internal',account.id,tokens);
+      const record=(tokens:Record<string,number|null>)=>recordModelUsage('internal',accountId,tokens);
       const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record)
         ?? monitorModelUsage(stream,record);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);

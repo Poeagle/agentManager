@@ -266,7 +266,8 @@ export const codexAdapter: AgentAdapter = {
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
     launch: { idlePool, knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
-        transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control),
+        transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control)
+          .map(env=>({id:env.id,name:env.name,api_key_id:env.provider})),
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
             session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&
             !!(session.native_session_id ?? session.codex_session_id),

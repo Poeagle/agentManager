@@ -6,7 +6,7 @@ import { getDb } from '../src/db/index.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { customerModelRoutes } from '../src/routes/customer-models.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
-import { writeAgentManagement } from '../src/services/agents/management-store.js';
+import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
 import { saveGrokCredential, grokCliBaseUrl } from '../src/services/agents/codex/grok-subscription.js';
 import { collectAccountStatus, initAccountStatus } from '../src/services/agents/codex/account-status.js';
 import * as balance from '../src/services/agents/codex/engine-balance.js';
@@ -479,3 +479,30 @@ it.each(['Grok', 'Gemini'])(
     }
   },
 );
+
+it('keeps manual addresses and sums internal receipts across old engine bindings', async () => {
+  const add = (agent: string) => {
+    writeAgentManagement(agent, {defaults:{},providers:[{
+      id:'legacy', name:'Same', kind:agent==='codex'?'responses':'api', enabled:true,
+      fields:{baseUrl:'https://example.invalid/v1',models:['m1'],protocol:'responses'},
+    }]});
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+      .run('agent_management_'+agent+'_provider_secret:legacy',sealAgentSecret('fixture-only',agent+'-provider:legacy'));
+  };
+  add('pi');
+  const [old] = (await list()).accounts;
+  const key = (await issue(old.id)).json();
+  add('codex');
+  const [current] = (await list()).accounts;
+  expect(current.id).not.toBe(old.id);
+  const record = getDb().prepare(`INSERT INTO internal_model_usage(id,day,day_requests,requests,receipts,
+    input_tokens,output_tokens,cache_receipts,cached_tokens) VALUES(?,date('now'),1,2,1,4,3,?,1)`);
+  record.run(old.id,0);
+  record.run(current.id,1);
+  const data = await list();
+  expect(data.internal_keys).toMatchObject([{account:current.id,requests:4,today:2,receipts:2,input_tokens:8,
+    output_tokens:6,cached_tokens:null}]);
+  expect(data.keys).toMatchObject([{account:current.id,base_url:key.base_url}]);
+  expect((await send(key)).statusCode).toBe(200);
+  expect((await send({...key,base_url:current.base_url})).statusCode).toBe(401);
+});

@@ -546,19 +546,24 @@ test('switches managed engines in place and sends after reload', async ({page}, 
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const select=chat.getByLabel('选择 Engine',{exact:true});
   const editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  const matchingAccounts = chat.getByLabel('选择账号 / API Key',{exact:true})
+    .getByRole('option',{name:id,exact:true});
   await expect(select).toBeEnabled();
+  await expect(matchingAccounts).toHaveCount(1);
   await editor.fill('source-question');
   await editor.press('Enter');
   await expect(chat.getByText('done',{exact:true})).toBeVisible();
   for (const target of ['pi','deepseek']) {
     await select.selectOption(target);
     const transfer=page.getByRole('dialog').last();
+    await expect(transfer.getByLabel('目标账号').getByRole('option',{name:id,exact:true})).toHaveCount(1);
     await transfer.getByLabel('目标账号').selectOption({label:id});
     await transfer.getByLabel('目标模型').selectOption('other');
     await transfer.getByRole('radio',{name:'完整迁移'}).check();
     await transfer.getByRole('button',{name:'切换 Engine',exact:true}).click();
     await expect(select).toHaveValue(target);
     await page.reload();
+    await expect(matchingAccounts).toHaveCount(1);
     await expect(select).toHaveValue(target);
     await expect(chat.getByLabel('选择模型',{exact:true})).toHaveValue('other');
     await editor.fill('check-import');

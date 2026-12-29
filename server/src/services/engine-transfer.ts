@@ -1,3 +1,4 @@
+import { keyInventory, uniqueKeyChoices } from './agents/api-keys.js';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { userCanUseToolForProject, userCanAccessSession } from '../auth.js';
@@ -30,12 +31,16 @@ export function engineTargets(session: Session, userId: string, scope: 'other' |
   if ((current && !source.launch.supportsAccountTransfer) || !source.launch.transferEnvironments || session.mode !== 'session' || session.parent_session_id ||
       session.private_knowledge_state === 'isolated' || !canHandoffSessionAccount(session, userId) ||
       !userCanAccessSession(userId,session.id,'write')) return [];
+  const inventory = keyInventory();
   return agentDescriptors().flatMap(({id, label}) => {
     const launch = getAgent(id).launch;
     if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
         !launch.collaborationOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
-    const environments = launch.transferEnvironments(userId)
-      .filter(env => (!current || env.id !== session.agent_environment_id) && canUseEnvironment(id, env.id, userId))
+    // Include the current route during grouping so none of its aliases become switch targets.
+    const allowed = launch.transferEnvironments(userId).filter(env => canUseEnvironment(id, env.id, userId));
+    const active = current ? session.agent_environment_id : undefined;
+    const environments = uniqueKeyChoices(allowed, inventory, active)
+      .filter(env => env.id !== active)
       .map(({id, name, defaultModel}) => ({id, name, ...(current && defaultModel && {default_model:defaultModel})}));
     return environments.length ? [{id, label, environments}] : [];
   });

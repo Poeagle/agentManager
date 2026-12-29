@@ -85,7 +85,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 独立保留，访问地址优先用该行 `keys[].base_url`，缺省时用对应账号地址。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
 
 按需为外部调用签发独立的手动 Key。仅对上游允许向外部客户提供 API 服务的来源操作。普通个人订阅不具备这项授权。已另签授权的 Codex、Grok 或 Gemini 订阅须由管理员在浏览器核验协议并登记编号。关闭订阅授权会撤销该账号的全部客户 Key。
 

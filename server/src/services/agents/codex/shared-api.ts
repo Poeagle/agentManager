@@ -1,4 +1,4 @@
-import { sealedApiSecret } from '../api-keys.js';
+import { keyInventory, sealedApiSecret } from '../api-keys.js';
 import { config } from '../../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { canUseEnvironment } from '../environment-access.js';
@@ -91,6 +91,29 @@ function providers(user: string, only?: string | null, agent?: string) {
       },
     ];
   });
+}
+
+// The identity map is for internal addresses and metering only. Resolve it on
+// connection setup, never in the request path or to select credentials or grants.
+export function gatewayAliases() {
+  const aliases = new Map<string, string>();
+  const groups = keyInventory().all.filter((group) => group.length > 1);
+  if (!groups.length) return aliases;
+  const providers = new Map(runtimeProviders('codex').map((p) => [p.id, p]));
+  for (const group of groups) {
+    let primary: string | undefined;
+    for (const { route } of group) {
+      const provider = providers.get(route);
+      if (!provider?.enabled) continue;
+      const { fields } = provider;
+      if ((fields.authMode && fields.authMode !== 'api') || loginFor(route, fields)) continue;
+      const binding = 'provider:' + route;
+      const account = modelAccount(binding, binding, 'API', undefined, fields.baseUrl, fields.protocol);
+      if (primary) aliases.set(account.id, primary);
+      else primary = account.id;
+    }
+  }
+  return aliases;
 }
 
 // The settings namespace and bridge URL remain compatible with existing logins.
