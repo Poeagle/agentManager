@@ -779,11 +779,22 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       }
       if(width>=880)await expect(ranking.getByTitle('852,000,000 Token')).toContainText('852M');
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      await page.mouse.move(0,0);
+      const parent=ranking.locator('tbody tr').first();
+      const surface=await ranking.evaluate(el=>getComputedStyle(el).backgroundColor);
+      await expect(parent).toHaveCSS('background-color',surface,{timeout:1500});
       await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
       await expect(ranking.getByRole('rowheader',{name:'成员甲'})).toHaveText('成员甲');
       await expect(ranking.locator('td.ranking-activity time')).toHaveCount(2);
       const offsets=await ranking.locator('.ci-group-title').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().left));
       expect(offsets[0]).toBeLessThan(offsets[1]);
+      if(width===1600){
+        await parent.hover();
+        await expect(parent).toHaveCSS('background-color','rgb(245, 246, 247)');
+        await ranking.getByRole('columnheader',{name:'调用次数'}).hover();
+        await expect(parent).toHaveCSS('background-color','rgb(255, 255, 255)');
+        await expect(ranking.locator('tbody tr').last()).toHaveCSS('background-color','rgb(248, 249, 250)');
+      }
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'今日'}).click();
       const periods=ranking.getByRole('group',{name:'今日时段'});

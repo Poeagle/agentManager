@@ -325,7 +325,7 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
   const last=row.details?.last_active_ms;
   const stamp=last!=null&&Number.isFinite(last)&&Math.abs(last)<=8.64e15?formatDisplayTimestamp(last):null;
   return <>
-    <tr data-depth={depth} className={open?'ranking-open':undefined}>
+    <tr data-depth={depth}>
       <th scope="row" aria-label={row.name}>
         <UsageTreeLabel label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
           kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}

@@ -393,11 +393,19 @@
 .ranking-toolbar .ranking-summary > div:not(.ranking-notes) { white-space: nowrap; }
 .account-ranking .ci-group-label { width: 100%; box-sizing: border-box; }
 .account-ranking .ci-group-title { white-space: normal; overflow-wrap: anywhere; }
-.account-ranking tr[data-depth="0"] { background: color-mix(in srgb, var(--accent-ink) 4%, transparent); }
+[data-theme="light"] .account-ranking {
+  --ranking-subtle: #f8f9fa;
+  --ranking-hover: #f5f6f7;
+  --ranking-divider: #eaecef;
+}
+.account-ranking tr[data-depth="0"] { background: var(--bg-primary); }
+.account-ranking tr[data-depth]:not([data-depth="0"]) { background: var(--ranking-subtle, var(--bg-secondary)); }
+@media (hover: hover) {
+  .account-ranking tbody tr[data-depth]:hover { background: var(--ranking-hover, var(--bg-tertiary)); }
+}
 .account-ranking tr[data-depth="1"] th { font-weight: 500; }
 .account-ranking tr[data-depth="2"] th { font-weight: 400; color: var(--text-secondary); }
 .account-ranking tr[data-depth="2"] .ci-group-label > svg { color: var(--text-secondary); }
-.account-ranking tr.ranking-open { background: color-mix(in srgb, var(--accent-ink) 7%, transparent); }
 @media (max-width: 879px) {
   .account-ranking > header { gap: 4px 8px; padding-block: 12px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
   .ranking-account { display: contents; }
@@ -425,7 +433,7 @@
 .account-ranking .ranking-requests { color: var(--usage-count); }
 .ranking-summary .ranking-amount { color: var(--error); font-weight: 700; }
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
-.account-ranking .table-wrap { max-height: 57dvh; }
+.account-ranking .table-wrap { max-height: 57dvh; border-color: var(--ranking-divider, var(--border)); }
 .ranking-info {
   display: inline-flex;
   align-items: center;
@@ -502,8 +510,12 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
+.account-ranking thead th {
+  background: var(--ranking-subtle, var(--bg-secondary));
+  color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
+}
 .phone-ranking tbody tr {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--ranking-divider, var(--border));
 }
 .phone-ranking p {
   color: var(--text-secondary);
