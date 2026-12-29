@@ -2,6 +2,8 @@
 
 ## 梦境检查
 
+7.31.0 支持 `dream_command: {"action":"run","pendingOnly":true}` 续查未完成或变化的版本，Skill 变化时仍全面检查。
+
 7.30.3 的 `memory.dream` 按逐条判断统计 AI 检查数。模型漏答的条目会补查，仍然缺少结果的版本计入 `inventory.pending`。可按“逐条精简记忆”发现操作。详见[梦境](tab-memory-and-knowledge.md#梦境)。
 
 ## 用户与会话监控

@@ -63,5 +63,5 @@ export type DreamState = {
 
 export type DreamCommand =
   | { action: 'settings'; settings: DreamSettings }
-  | { action: 'run' }
+  | { action: 'run'; pendingOnly?: boolean }
   | { action: 'undo'; run: string; index?: number };

@@ -579,7 +579,7 @@ it('budgets client requests separately from the context limit, preserves topics 
     const data=JSON.parse(messages[1].content!);
     if(data.catalog) return answer(['m0','m73']);
     sizes.push(messages[1].content!.length);
-    if(sizes.length===2) throw new AiClientUnavailableError('本机 AI 请求超时');
+    if(sizes.length===2 || data.some((d:{feedback?:string})=>d.feedback)) throw new AiClientUnavailableError('本机 AI 请求超时');
     for(const d of data) seen.add(d.id);
     return answer(...data.map((d:{id:string})=>keep(d.id)));
   });
@@ -703,4 +703,54 @@ it('requires original evidence for an obsolete rule even if a reviewer approves 
     .mockResolvedValueOnce(answer({...approved,reason:'过时。'}));
   expect((await run()).proposals).toMatchObject([{status:'retained'}]);
   expect((await get('rule'))?.item.revision).toBe(1);
+});
+
+it('resumes only pending versions after a slow client batch without rewriting completed entries',async()=>{
+  const {dreamCommand}=await import('../src/routes/dream-inputs.js');
+  const {AiClientUnavailableError}=await import('../src/services/ai-source.js');
+  vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:true,model:'fixture',endpoint:'',api_key:'',
+    timeout_ms:45000,source:{kind:'codex'}});
+  for (let i=0;i<8;i++) await save('r'+i,verbose.repeat(7));
+  await enableAi();
+  const completed=new Set<string>();
+  let slow=true;
+  vi.spyOn(model,'callModel').mockImplementation(async (_config,messages)=>{
+    const data=JSON.parse(messages[1].content!);
+    if(data.catalog) return answer();
+    const ids=data.filter((d:{changed?:boolean})=>!data.some((x:{changed?:boolean})=>x.changed) || d.changed)
+      .map((d:{id:string})=>d.id);
+    if(slow && (ids.length>4 || ids.includes('r1'))) throw new AiClientUnavailableError('本机 AI 请求超时');
+    for(const id of ids) {
+      if(completed.has(id)) throw new Error('repeated completed entry');
+      completed.add(id);
+    }
+    return answer(...ids.map(keep));
+  });
+  const first=await run();
+  expect(first.warning).toContain('超时');
+  expect(first.reviewed).toBeGreaterThan(0);
+  expect(first.reviewed).toBeLessThan(8);
+  slow=false;
+  const resume=dreamCommand.parse({action:'run',pendingOnly:true});
+  const second=(await act(resume)).runs[0];
+  expect(second.incremental).toBe(true);
+  expect(second.reviewed!+first.reviewed!).toBe(8);
+  expect((await read()).inventory?.pending).toBe(0);
+  expect((await act(resume)).runs[0].id).toBe(second.id);
+});
+
+it('keeps the original when an edit only saves punctuation or flattens a structured checklist',async()=>{
+  const original=['发布前导出配置，预览环境除外。','- 核实账号和授权。','- 对照清单核实环境。','- 保存回滚入口。',verbose.repeat(3)].join('\n');
+  await save('rule',original);
+  await enableAi();
+  const tiny={...edit,content:original.slice(0,-1)};
+  const flat={...edit,content:'发布前导出配置，预览环境除外。核实账号、授权和环境清单，保存回滚入口。'};
+  const call=vi.spyOn(model,'callModel').mockImplementation(async (_,messages)=>{
+    const data=JSON.parse(messages[1].content!);
+    return data[0].sources?answer(approved):answer(data[0].feedback?flat:tiny);
+  });
+  const first=await run();
+  expect(first.proposals.some(p=>p.status==='applied')).toBe(false);
+  expect((await get('rule'))?.item.revision).toBe(1);
+  expect(call.mock.calls.some(c=>c[1][1].content?.includes('feedback'))).toBe(true);
 });

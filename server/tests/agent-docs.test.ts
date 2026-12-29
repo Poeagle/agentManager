@@ -4460,6 +4460,7 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
     const tools=await client.listTools();
     const schema=JSON.stringify(tools.tools.find(t=>t.name==='memory')!.inputSchema.properties!.dream_command);
     expect(schema).toContain('undo');
+    expect(schema).toContain('pendingOnly');
     expect(schema).not.toMatch(/verification|apply|dismiss/);
     expect((await call({base_revision:0})).isError).toBe(true);
     expect((await call({dream_command:{action:'run'}})).isError).toBe(true);
@@ -4468,6 +4469,9 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
     const command={action:'settings',settings:{enabled:false,time:'07:12',mode:'suggest',ai:false,onChanges:false}};
     expect((await call({base_revision:0,dream_command:command})).structuredContent).toMatchObject({version:1,next:null});
     expect((await call({})).structuredContent).toMatchObject({settings:{time:'07:12'}});
+    const resume={action:'run',pendingOnly:true};
+    expect((await call({base_revision:1,dream_command:resume})).structuredContent).toMatchObject({version:2,runs:[]});
+    expect((await call({base_revision:1,dream_command:resume})).isError).toBe(true);
   } finally {await clients.close();}
 });
 

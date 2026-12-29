@@ -151,9 +151,10 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(scope,log);
       if (!memories.length && trigger !== 'manual' && !log) return view(scope);
       seen = Object.fromEntries(docs.map(d => [key(d),d.revision]));
-      if (trigger === 'manual' || changed.length) {
+      const full = trigger === 'manual' && !cmd.pendingOnly;
+      if (full || changed.length) {
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
-        const incremental = trigger !== 'manual' && !changed.some(d=>d.kind==='skill')
+        const incremental = !full && !changed.some(d=>d.kind==='skill')
           ? new Set(changed.map(d => d.id)) : undefined;
         const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
         run.incremental = !!incremental && reviewed.length < memories.length;

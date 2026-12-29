@@ -190,9 +190,9 @@ function batches<T>(groups:T[][], limit=64000, maxItems=2000) {
 
 const editInstructions = [
   '逐条编辑给下次执行任务的 agent 用的记忆。每个待查 ID 必须且只能出现一次，不能只挑几条。先独立问：读者需要做什么决定？首句能否直接作答？',
-  'simplify 精简一条。首句直接给结论或动作，必要条件、操作、例外分点。把多处重复归成一句，删掉讨论过程、套话、一次性结果和无用背景。长段落逐句审查，不要仅换词。保留独有规则、权限和必要依据，数值、次数、限制词、命令与行内代码原样保留，不新增事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
+  'simplify 精简一条。首句直接给结论或动作，必要条件、操作、例外分点。把多处重复归成一句，删掉讨论过程、套话、一次性结果和无用背景。按决定重组，不逐句转述。保留分点，合并重复主语和条件。以 targetChars 为参考，不能损失条件来凑字数。超过百字的原文至少缩短一成才算精简。保留独有规则、权限和必要依据，数值、次数、限制词、命令与行内代码原样保留，不新增事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
   'consolidate 合并 2 至 8 条，保留首个 ID。仅当同一具体任务要一起查，能更精炼地回答同一个问题时合并。分别可用的规则即使主题相同也分开编辑。conflict 标出无法消解的分歧。archive 仅限原文明示已经失效的单条。split 仅按独立的原文章节拆分。',
-  '能删掉过程、重复、冗长铺垫就直接写精简稿，已有清晰结论且无冗余才 keep。每项只含 action、ids（原 ID 数组）、reason（用一句话说明具体依据）。仅 simplify 和 consolidate 加 title（点明规则）、description（何时查）、content（精简后的完整正文，上限 2400 字）。',
+  '能消除冗余就重写。信息密集、只能微调或不能无损缩短时用 keep。每项只含 action、ids（原 ID 数组）、reason（用一句话说明具体依据）。仅 simplify 和 consolidate 加 title（点明规则）、description（何时查）、content（精简后的完整正文，上限 2400 字）。',
 ].join('\n');
 const focusInstructions = '逐条独立处理漏答或复核未通过的原文。参考 feedback 指出的缺项，重新写完整结果。只允许 simplify 和 keep，无法无损精简就 keep。';
 const reviewInstructions = [
@@ -200,6 +200,10 @@ const reviewInstructions = [
   '每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
   '判断合并时先分别问各来源在解决什么具体问题。只有读者需要一起查才是同一用途。报表交互、读数来源、费用分摊、对账各自独立。无法用一个具体问题涵盖时，samePurpose 必须是 false。',
 ].join('\n');
+
+function listEntries(text:string) {
+  return text.match(/^\s*(?:[-*+]|\d+[.)、])\s+/gm)?.length ?? 0;
+}
 
 // The reviewer can miss a literal even while reporting complete coverage.
 // Ignore list numbering, but keep operational numbers and inline code intact.
@@ -241,7 +245,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const list = z.array(z.unknown()).max(24);
   const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,expired:z.string().trim().min(3).max(300).optional(),coverage:z.array(z.string().trim().min(2).max(300)).max(8).optional(),samePurpose:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
   const sourceDoc = ({id,title,description,content}:Doc)=>({id,title,description,content});
-  const input = candidates.map(d=>({...sourceDoc(d),...(changed?.has(d.id) && {changed:true})}));
+  const input = candidates.map(d=>({...sourceDoc(d),targetChars:Math.ceil(d.content.length*0.7),...(changed?.has(d.id) && {changed:true})}));
   let stage='准备';
   const deadline = AbortSignal.timeout(900000);
   const timedOut=(error:unknown)=>error instanceof Error && (error.name==='TimeoutError' ||
@@ -277,8 +281,10 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     // one request timeout. Keep the full catalogue for cross-topic matches.
     const client=!config.enabled || isClientSource(config.source);
     // Leave room for an explicit decision and a complete rewrite for each ID.
-    const bodyLimit=client ? 4300 : 7600;
-    const instruction=editInstructions+(changed ? '\n增量检查，每项至少含一条 changed 记忆。未标记的是对照资料，不单独改写。' : '\n全量检查。');
+    const bodyLimit=client ? 2100 : 7600;
+    const itemLimit=client ? 4 : 10;
+    const prompt=editInstructions+(client ? '\n直接输出紧凑 JSON，reason 不超过 40 字。' : '');
+    const instruction=prompt+(changed ? '\n增量检查，每项至少含一条 changed 记忆。未标记的是对照资料，不单独改写。' : '\n全量检查。');
     const askBatch=async (phase:string,prompt:string,data:unknown)=>{
       try { return list.parse(await ask(phase,prompt,data)); }
       catch (error) {
@@ -289,7 +295,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       }
     };
     let work=[input];
-    if (input.length>10 || JSON.stringify(input).length>bodyLimit) {
+    if (input.length>itemLimit || JSON.stringify(input).length>bodyLimit) {
       const catalogue=input.map(({id,title,description,changed})=>({id,title,description:description.slice(0,90),changed}));
       const available=new Map(input.map(d=>[d.id,d]));
       const topics:typeof input[]=[];
@@ -307,7 +313,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
         }
       }
       for (const d of available.values()) if (pending.has(d.id)) topics.push([d]);
-      work=batches(topics,bodyLimit,10);
+      work=batches(topics,bodyLimit,itemLimit);
     }
     const retry=new Map<string,string>();
     const rejected=new Set<string>();
@@ -315,11 +321,17 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     // One bounded second pass. Only the original bodies and review issues
     // go back to the editor. No draft can approve itself.
     for (const focus of [false,true]) {
-      const round=focus ? batches(input.filter(d=>retry.has(d.id) && pending.has(d.id)).map(d=>[d]),bodyLimit,10) : work;
+      const round=focus ? batches(input.filter(d=>retry.has(d.id) && pending.has(d.id)).map(d=>[d]),client?1300:bodyLimit,client?2:itemLimit) : work;
       for (const selected of round) {
-        const raw=await askBatch(focus?'单条复查':'正文整理',focus?editInstructions+'\n'+focusInstructions:instruction,
+        const raw=await askBatch(focus?'单条复查':'正文整理',focus?prompt+'\n'+focusInstructions:instruction,
           focus ? selected.map(d=>({...d,feedback:retry.get(d.id)})) : selected);
-        if (!raw) continue;
+        if (!raw) {
+          // A timeout is not a rejection. Retry smaller independent notes once.
+          if (client && !focus && selected.length>1) {
+            for (const d of selected) if (pending.has(d.id)) retry.set(d.id,'批次未完成，按原文独立判断。');
+          }
+          continue;
+        }
         let invalid=false;
         const selectedIds=new Set(selected.map(d=>d.id));
         const checked=new Set<string>();
@@ -341,10 +353,19 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
             pending.delete(s.ids[0]);
             return [];
           }
-          if (s.action==='simplify' && s.content.length>=before[0].content.length) {
-            if (focus) invalid=true;
-            else retry.set(s.ids[0],'简化后的正文没有缩短，不能无损精简则明确保留。');
-            return [];
+          if (s.action==='simplify') {
+            const original=before[0].content;
+            const minimum=original.length>100 ? Math.ceil(original.length*0.1) : 1;
+            const issue=original.length-s.content.length<minimum
+              ? '仅微调措辞。按决定重组，无法无损缩短则保留。'
+              : listEntries(original)>=3 && listEntries(s.content)<2 ? '保留原文分点，避免把操作清单压成长段。' : '';
+            if (issue) {
+              if (!focus) {
+                retry.set(s.ids[0],issue);
+                rejected.add(s.ids[0]);
+              } else if (add(run,'review',issue,before,[])) pending.delete(s.ids[0]);
+              return [];
+            }
           }
           return [{suggestion:s,before}];
         });

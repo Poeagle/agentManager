@@ -7,6 +7,6 @@ export const dreamCommand = z.discriminatedUnion('action', [
     time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),enabled:z.boolean(),
     mode:z.enum(['suggest','smart','auto']),ai:z.boolean(),onChanges:z.boolean(),
   })}),
-  z.strictObject({action:z.literal('run')}),
+  z.strictObject({action:z.literal('run'),pendingOnly:z.boolean().optional()}),
   z.strictObject({action:z.literal('undo'),run,index:index.optional()}),
 ]);
