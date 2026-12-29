@@ -1,3 +1,6 @@
+import {seedConversation} from './session-fixture';
+import {touchScreen} from './phone-touch';
+import {createRequire} from 'node:module';
 import {expect,test} from '@playwright/test';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -53,4 +56,84 @@ test('PDF automatically fits single/double pages to viewport, orientation and zo
   expect(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await expect(preview.getByLabel('PDF 第 5 页',{exact:true})).toHaveAttribute('data-rendered','false');expect(errors).toEqual([]);
   await page.screenshot({path:testInfo.outputPath('pdf-mobile-single-page.png')});
+});
+
+test.describe('phone PDF', () => {
+  test.use({hasTouch:true, isMobile:true, viewport:{width:390,height:844}});
+  test('buttons resize the rendered pages in a conversation and remain usable after pinching',async({page})=>{
+    const {needsSetup}=await (await page.request.get('/api/auth/status')).json();
+    expect((await page.request.post(needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+    const root=join(process.cwd(),'.test-data/e2e'), directory=join(root,'phone-pdf'), logs=join(root,'home/.codex/sessions');
+    mkdirSync(directory,{recursive:true});
+    mkdirSync(logs,{recursive:true});
+    writeFileSync(join(directory,'reader.pdf'),pdfFixture(5,595,842));
+    const native='019ff001-4141-7414-8414-414141414199';
+    const entry=(payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type:'event_msg',payload})+'\n';
+    writeFileSync(join(logs,'rollout-'+native+'.jsonl'),entry({type:'user_message',message:'看文档'})+
+      entry({type:'task_complete',last_agent_message:'[打开 PDF](reader.pdf)'}));
+    const {project}=await(await page.request.post('/api/projects',{data:{name:'Phone PDF',path:directory}})).json();
+    const {session}=await(await seedConversation(page,project.id)).json();
+    const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db=new Database(join(root,'agentmanager.db'));
+    try {db.prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run(native,session.id);} finally {db.close();}
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+    await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{terminalInstances:[{id:session.id,label:'PDF'}],activeTerminalId:session.id,explorerInstances:[]}}});
+    await page.goto('/');
+    await page.getByRole('list',{name:'我的项目'}).getByRole('button',{name:project.name,exact:true}).tap();
+    await page.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
+    const link=page.getByRole('link',{name:'打开 PDF'});
+    await link.tap();
+    const reader=page.getByRole('dialog',{name:'文件预览 · reader.pdf'});
+    const plus=reader.getByRole('button',{name:'放大 PDF'}),minus=reader.getByRole('button',{name:'缩小 PDF'});
+    const canvas=reader.getByLabel('PDF 第 1 页',{exact:true});
+    await expect(canvas).toHaveAttribute('data-rendered','true');
+    const width=async()=>(await canvas.boundingBox())!.width;
+    const original=await width();
+    for (const button of [plus,minus]) {
+      const box=(await button.boundingBox())!;
+      expect(Math.min(box.width,box.height)).toBeGreaterThanOrEqual(44);
+    }
+    // A touch can finish without the browser dispatching the compatibility click.
+    await plus.evaluate(el=>el.addEventListener('touchstart',event=>event.preventDefault(),{once:true,passive:false}));
+    await plus.tap();
+    await expect(reader.getByText('125%',{exact:true})).toBeVisible({timeout:2000});
+    await expect.poll(width,{timeout:2000}).toBeGreaterThan(original*1.2);
+    await expect(canvas).toHaveAttribute('data-rendered','true');
+    await plus.tap();
+    await expect(reader.getByText('150%',{exact:true})).toBeVisible();
+    await minus.evaluate(el=>el.addEventListener('touchstart',event=>event.preventDefault(),{once:true,passive:false}));
+    await minus.tap();
+    await expect(reader.getByText('125%',{exact:true})).toBeVisible();
+    await minus.tap();
+    await expect.poll(width,{timeout:2000}).toBe(original);
+    await minus.tap();
+    await expect.poll(width,{timeout:2000}).toBeLessThan(original*0.8);
+    await plus.tap();
+    await expect.poll(width,{timeout:2000}).toBe(original);
+    const before=(await canvas.boundingBox())!;
+    const fingers=touchScreen(page);
+    try {
+      await fingers.start([150,300],[240,300]);
+      await fingers.move([120,300],[270,300]);
+      await fingers.move([105,300],[285,300]);
+      await fingers.end();
+    } finally {await fingers.detach();}
+    await expect.poll(width,{timeout:2000}).toBeGreaterThan(original*1.5);
+    await expect(reader.getByText('200%',{exact:true})).toBeVisible({timeout:1500});
+    await expect(plus).toBeInViewport({ratio:1,timeout:1500});
+    await expect(minus).toBeInViewport({ratio:1,timeout:1500});
+    const after=(await canvas.boundingBox())!;
+    expect(Math.abs(after.x + (195-before.x)*after.width/before.width - 195)).toBeLessThan(2);
+    expect(Math.abs(after.y + (300-before.y)*after.height/before.height - 300)).toBeLessThan(2);
+    const pinched=await width();
+    await minus.tap();
+    await expect(reader.getByText('175%',{exact:true})).toBeVisible();
+    await expect.poll(width).toBeLessThan(pinched);
+    await plus.tap();
+    await expect.poll(width).toBeCloseTo(pinched,0);
+    await reader.getByRole('button',{name:/关闭文件预览/}).tap();
+    await expect(link).toBeInViewport();
+    expect(await page.evaluate(()=>visualViewport!.scale)).toBe(1);
+  });
 });

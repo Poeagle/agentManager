@@ -77,7 +77,7 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
     actions={<button type="button" className="conversation-preview-dock" onClick={()=>void download()} disabled={downloading}>
       <Download size={15}/>{downloading?'正在下载…':'下载文件'}
     </button>}>
-    <div ref={stage} className="min-h-0 flex-1 overflow-auto p-4 text-sm" style={phone||maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
+    <div ref={stage} className={`min-h-0 flex-1 overflow-auto p-4 text-sm${pdf ? ' flex flex-col' : ''}`} style={phone||maximized?undefined:{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
       {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?(markdown
         ? <MarkdownFileView content={preview}/>
         : <PlainCodeBlock source={preview} language={name.split('.').at(-1) || 'text'}/>):preview?

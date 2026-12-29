@@ -2,8 +2,8 @@ import { useLayoutEffect, type RefObject } from 'react';
 
 type PreviewRef = RefObject<HTMLDivElement | null>;
 
-function pinch(touches: TouchList, rect: DOMRect) {
-  const [a, b] = touches;
+export function pinch(touches: ArrayLike<{clientX: number; clientY: number}>, rect: DOMRect) {
+  const a = touches[0], b = touches[1];
   return {
     x: (a.clientX + b.clientX) / 2 - rect.left,
     y: (a.clientY + b.clientY) / 2 - rect.top,
@@ -41,7 +41,8 @@ export function usePhonePreviewZoom(stage: PreviewRef, enabled: boolean, kind: '
       if (event.touches.length < 2) return;
       if (event.cancelable) event.preventDefault();
       initial = undefined;
-      if (!viewport || event.touches.length !== 2) return;
+      // Readers with their own zoom keep their controls outside the scaled pages.
+      if (!viewport || event.touches.length !== 2 || content?.querySelector('[data-preview-zoom]')) return;
       const rect = viewport.getBoundingClientRect();
       const point = pinch(event.touches, rect);
       let node = document.elementFromPoint(rect.left + point.x, rect.top + point.y);
