@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.25.1 修正共享订阅账号的会话显示名和推理强度。会话的 `agent_account_label` 使用账号原名。openCode、dsh 和 Pi 未指定强度且模型支持调整时，`session.controls` 返回 `effort=default`。通过 [agent 设置](../server/src/data/agent-skills/agent-docs/references/allocation.md#修改已有-agent-的模型)核对生效值和待应用值。
+
 7.25.0 起，授权对话 WebSocket 的快照和增量状态可带 `write_preview`。按「实时预览文件写入」查找，读取、替换和清除规则见 [WebSocket](../server/src/data/agent-skills/agent-docs/references/socket.md#实时预览文件写入)。不增加写权限。
 
 7.24.0 起，创建 agent 时一次选择账号或 API Key。先通过 `project.list` 找到目标引擎。Pi、OpenCode、DeepSeek Harness 的 `agents[].launch_providers` 按当前用户授权提供可选来源、模型和可选的 `reasoning_efforts` 映射。Codex、Claude 分别从 `codex_account.list`、`claude_account.list` 获取环境。Codex 的 `can_control` 表示可控制环境，Claude 的 `launch_models` 表示已知的创建模型。

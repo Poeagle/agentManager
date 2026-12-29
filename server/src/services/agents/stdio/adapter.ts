@@ -13,6 +13,14 @@ import {registerApiSource} from '../api-keys.js';
 import { managedProviders } from './providers.js';
 import { Runtime } from './runtime.js';
 
+// A subscription lists explicit overrides only. Leaving the native setting
+// untouched is always a separate choice, regardless of the catalog order.
+function controlEfforts(levels: string[]) {
+  return levels.length && levels[0] !== 'default'
+    ? ['default', ...levels.filter(level => level !== 'default')]
+    : levels;
+}
+
 export function stdioAdapter(
   id: string,
   label: string,
@@ -183,12 +191,12 @@ export function stdioAdapter(
       read: (s) => s.native_session_id ?? null,
       purgeHistory: discard,
       providerRemoved: (s) => source.removed(s.agent_environment_id ?? ''),
-      accountLabel: (s) =>
-        s.created_by_user_id
-          ? source
-              .choices(s.created_by_user_id, s.agent_environment_id)
-              .find((p) => p.id === s.agent_environment_id)?.name
-          : undefined,
+      accountLabel: (s) => {
+        if (!s.created_by_user_id) return;
+        const choice = source.choices(s.created_by_user_id, s.agent_environment_id)
+          .find((p) => p.id === s.agent_environment_id);
+        return choice?.accountName ?? choice?.name;
+      },
     },
     environment: {
       choices: providers,
@@ -294,7 +302,9 @@ export function stdioAdapter(
       validate: async (c, raw) => {
         const value = raw as Partial<ModelPreference> | null;
         const selected = provider(source, c);
-        const efforts = value?.model ? selected.reasoning_efforts?.[value.model] ?? reasoningEfforts(value.model, source.route(selected.id).chat) : [];
+        const efforts = value?.model
+          ? controlEfforts(selected.reasoning_efforts?.[value.model] ?? reasoningEfforts(value.model, source.route(selected.id).chat))
+          : [];
         if (
           !value ||
           typeof value.model !== 'string' ||
@@ -336,7 +346,7 @@ export function stdioAdapter(
         const chat = source.route(selected.id).chat;
         const metadata = metadataFor(selected.id);
         const choices = selected.models.map((model) => {
-          const levels = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
+          const levels = controlEfforts(selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat));
           return {
             model,
             name: model,

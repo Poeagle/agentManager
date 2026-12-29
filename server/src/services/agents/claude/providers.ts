@@ -823,6 +823,7 @@ export function claudeProviderIdForSession(
 
 export function claudeSessionAccountLabel(session: { agent_environment_id?: string | null }): string | undefined {
   const id = claudeProviderIdForSession({ agent_environment_id: claudeEnvironmentId(session.agent_environment_id ?? '') });
+  if (id?.startsWith('_codex__sub_')) return subscriptionAccounts(undefined, id.slice('_codex_'.length))[0]?.accountName;
   return id ? configuredProviders().find(provider => provider.id === id)?.name : undefined;
 }
 

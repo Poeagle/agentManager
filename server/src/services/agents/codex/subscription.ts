@@ -36,6 +36,7 @@ export function subscriptionAccounts(user?: string, only?: string) {
       {
         alias: subscriptionAlias(e.id),
         account: e.id,
+        accountName: e.name,
         name: 'Codex · ' + e.name,
         email: String(status.account.email),
         catalog,

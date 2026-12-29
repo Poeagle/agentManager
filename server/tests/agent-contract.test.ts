@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.25.0');
+    expect(contract.version).toBe('7.25.1');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.response?.effort)
+      .toContain('default preserves native reasoning');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='GET')?.description)
+      .toContain('without the source prefix');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.description)
       .toContain('fields.providerRateMultiplier');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.startup_context)

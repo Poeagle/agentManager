@@ -57,9 +57,10 @@ export const sharedApi: ModelSource = {
   choices: (user, only, agent) => [
     ...(only?.startsWith('provider:_sub_') ? [] : providers(user, only, agent)),
     ...(!only || only.startsWith('provider:_sub_') ? subscriptionAccounts(user, only?.slice(9)) : []).map(
-      ({ alias, name, catalog }) => ({
+      ({ alias, name, accountName, catalog }) => ({
         id: 'provider:' + alias,
         name,
+        ...(only ? { accountName } : {}),
         models: catalog.models,
         defaultModel: catalog.defaultModel,
         reasoning_efforts: catalog.efforts,

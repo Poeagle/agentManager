@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
-import { createUser } from '../src/auth.js';
+import { agentRoutes } from '../src/routes/agent.js';
+import { sessionRoutes } from '../src/routes/sessions.js';
+import { homeFor, Journal } from '../src/services/agents/stdio/history.js';
+import { saveModelPreference } from '../src/services/agents/model-preferences.js';
+import { writeAgentManagement } from '../src/services/agents/management-store.js';
+import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { createTestDatabase } from './helpers/database.js';
 import { getAgent, agentContext } from '../src/services/agents/index.js';
@@ -100,6 +105,68 @@ afterEach(() => {
   vi.restoreAllMocks();
   db.cleanup();
 });
+it.each(['opencode', 'deepseek', 'pi'])(
+  'restores %s with native defaults without leaving a pending subscription preference',
+  async (agent) => {
+    const engine = getAgent(agent);
+    // Edits can trigger a prewarm. Never start an installed CLI in this fixture.
+    for (const bin of ['OPENCODE', 'DSH', 'PI']) vi.stubEnv(`AGENTMANAGER_${bin}_BIN`, db.dir + '/no-cli');
+    const nativeId = crypto.randomUUID();
+    const choice = { agent_id: agent, environment_id: binding, model_id: model };
+    const { preference } = await engine.launch.validateCollaborationLaunch!(user, 'p', choice);
+    expect(preference).toBeDefined();
+    getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p', 'test', db.dir, user);
+    getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+      VALUES('tab','p','test','released','session',?,?,?,?,?)`).run(agent, agent, nativeId, user, binding);
+    const journal = new Journal(homeFor(agent, nativeId), true);
+    try {
+      journal.bind({ owner: user, remote: 'test', environment: binding, ...preference! });
+    } finally {
+      journal.close();
+    }
+    saveModelPreference(user, 'tab', preference!);
+    const app = Fastify();
+    try {
+      app.addHook('onRequest', authHook);
+      await app.register(sessionRoutes, { prefix: '/api' });
+      await app.register(agentRoutes, { prefix: '/api' });
+      const headers = { cookie: 'agentmanager_session=' + createSession(user) };
+      const url = '/api/sessions/tab/controls';
+      const read = async () => (await app.inject({ url, headers })).json();
+      const detail = await app.inject({ url: '/api/sessions/tab', headers });
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().session.agent_account_label).toBe('本机默认 Codex');
+      const controls = await read();
+      expect(controls).toMatchObject({ model, loaded: true, pending: null, pending_status: null, effort: 'default' });
+      expect(controls.models[0].efforts.map((e: { value: string }) => e.value)).toEqual(['default', 'high']);
+      saveModelPreference(user, 'tab', { model, effort: 'high' });
+      expect(await read()).toMatchObject({ pending: { model, effort: 'high' }, pending_status: 'saved' });
+      for (const effort of ['high', 'default', 'high', '']) {
+        const result = await app.inject({ method: 'PUT', url, headers, payload: { model, effort } });
+        expect(result.statusCode, result.body).toBe(200);
+        expect(await read()).toMatchObject({ model, effort: effort || 'default', pending: null });
+      }
+      deny();
+      expect((await app.inject({ url, headers })).statusCode).toBe(403);
+    } finally {
+      await engine.stream.shutdown?.();
+      await app.close();
+    }
+  },
+  15_000,
+);
+
+it.each([
+  ['codex', 'native'],
+  ['claude', 'claude-provider:_codex__sub_native'],
+  ...['opencode', 'deepseek', 'pi'].map(agent => [agent, binding]),
+])('uses just the configured account name for %s session labels', (agent, environment) => {
+  writeAgentManagement('codex', { defaults: { nativeDisplayName: 'ym' }, providers: [] });
+  const session = { agent_environment_id: environment, created_by_user_id: user, agent_id: agent };
+  expect(getAgent(agent).identity.accountLabel!(session)).toBe('ym');
+  expect(sharedApi.choices(user).find(p => p.id === binding)?.name).toBe('Codex · ym');
+});
+
 it.each(['pi', 'deepseek', 'opencode'])(
   'binds %s to an authorized subscription and preserves the cache across reconnects',
   async (agent) => {

@@ -5,7 +5,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { AgentContext } from '../types.js';
+import type { AgentContext, AgentEnvironmentPort } from '../types.js';
+
+type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']>>[number] & {
+  accountName?: string;
+};
 
 export interface ModelSource {
   bindingFor(id: string): string;
@@ -14,7 +18,7 @@ export interface ModelSource {
     user: string,
     binding?: string | null,
     engine?: string,
-  ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
+  ): ModelChoice[];
   metadata?(binding:string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;
   route(binding: string): {
