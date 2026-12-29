@@ -52,6 +52,8 @@ export interface Driver {
   ): boolean;
   // ACP settles a long-running prompt, SDK returns a durable enqueue receipt.
   submit(rpc: Rpc, remote: string, text: string): { accepted?: Promise<unknown>; finished: Promise<unknown> };
+  /** Append to the active turn. Confirm synchronously before processing any subsequent output. */
+  steer?(rpc: Rpc, text: string, accept: () => void): Promise<void>;
   cancel?(rpc: Rpc, remote: string): void;
 }
 export function decision(value: Json) {

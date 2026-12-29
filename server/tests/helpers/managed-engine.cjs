@@ -42,10 +42,20 @@ require('node:readline')
       if (type === 'get_commands') return reply({ commands: [{ name: 'octo-approval' }] });
       if (type === 'abort') return piEvent({ type: 'agent_settled', aborted: true });
       if (type === 'extension_ui_response') return finish(record.value || (record.confirmed ? 'approved' : 'denied'));
+      if (type === 'clear_queue') return reply({});
+      if (type === 'steer') {
+        if (record.message === 'refuse') return piEvent({ type: 'response', id, command: type, success: false });
+        if (record.message === 'lost-steer') process.exit(5);
+        if (record.message === 'late') finish('original');
+        reply({ disposition: 'queued' });
+        if (record.message === 'hold' || record.message === 'late') return;
+        return finish('received ' + record.message);
+      }
       if (type !== 'prompt') process.exit(7);
       mode = inputMode(record.message);
       if (mode === 'lost') process.exit(5);
       reply({ disposition: 'started' });
+      if (mode === 'partial') return output('working');
       if (mode === 'ask' || mode === 'approve')
         return piEvent({ type: 'extension_ui_request', id: 'one', method: mode === 'ask' ? 'input' : 'confirm', title: 'Which?' });
       record.method = 'session/wait';

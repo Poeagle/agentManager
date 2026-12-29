@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.37.3');
+    expect(contract.version).toBe('7.37.4');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('freshInterestIntervalMs');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.keywords).toContain('dsh');
@@ -163,6 +163,8 @@ describe('Agent API contract', () => {
     expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent agent');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child agents is rejected with 403');
+    expect(contract.endpoints.find(e=>e.keywords?.includes('Pi 运行中插话')))
+      .toMatchObject({path:'/api/sessions/:id/input',method:'POST',description:expect.stringContaining('same-writer steering')});
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
     expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
     expect(sendDescription).toContain('including at zero displayed quota');

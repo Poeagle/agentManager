@@ -4,6 +4,7 @@ import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { activityLabelPreview, activityResultPreview } from '../../conversation-activity.js';
 import { conversationQuestions } from '../../conversation-interactions.js';
 import { decision, toolText, type Driver } from '../stdio/protocol.js';
+import { AgentSubmissionError } from '../submission.js';
 import type { RpcCodec } from '../stdio/rpc.js';
 
 // Pi acknowledges a prompt before generation. agent_end can precede more work.
@@ -19,6 +20,12 @@ function piCodec(): RpcCodec {
     decode(frame) {
       if (frame.type === 'response') {
         const id = Number(frame.id);
+        if (frame.command === 'steer') {
+          // A steer has its own receipt, never ownership of agent_settled.
+          const accepted = prompt !== undefined && frame.success === true &&
+            ['queued', 'handled'].includes(frame.data?.disposition);
+          return { id, accepted, result: { rejected: frame.success === false } };
+        }
         if (!frame.success) {
           if (id === prompt) prompt = undefined;
           return { id, error: { code: -1 } };
@@ -137,7 +144,13 @@ export const pi: Driver = {
     });
     return { accepted: Promise.race([receipt, finished]), finished };
   },
+  async steer(rpc, message, accept) {
+    const result = await rpc.call('steer', { message }, 10000, accept);
+    if (result.rejected) throw new AgentSubmissionError('Pi 未接受本轮追问，消息尚未提交', 'rejected');
+  },
   cancel(rpc) {
+    // An aborted run must not carry unconsumed instructions into the next one.
+    rpc.send({ method: 'clear_queue' });
     rpc.send({ method: 'abort' });
   },
 };

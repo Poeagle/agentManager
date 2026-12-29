@@ -28,6 +28,16 @@
 
 选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的附件和额度能力保持不可用。
 
+## Pi 运行中插话
+
+同一发送者可用 `session.input` 补充当前任务。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。如需立即停止，使用下表中的停止操作。
+
+```json
+{"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"pi-steer-example-01","body":{"source":"conversation","client_id":"pi-steer-message-01","expected_native_id":"<原生会话 ID>","input":"先汇报已查到的资料"}}
+```
+
+`submitted` 表示已接收。按 `client_id` 核对历史中的用户消息及其 `turn_id`。等待审批、提问或停止中会拒绝插话。结果未知时核对原请求和历史，避免重复发送。
+
 ## 常用平台接口
 
 通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。

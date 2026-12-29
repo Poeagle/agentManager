@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 会话输入
+
+7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-运行中插话)。
+
 ## 客户 Key 的流式响应与调用状态
 
 7.37.3 `customer_key.calls` 返回脱敏的 `failure_stage`，用于区分订阅授权、建连和结果未知。

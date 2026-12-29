@@ -31,6 +31,7 @@ export class Runtime implements Events {
   private stopping?: Promise<void>;
   private turn?: string;
   private actor?: string;
+  private steering = false;
   private usage?: TurnUsage;
   private started: string | null = null;
   private ended: string | null = null;
@@ -401,12 +402,8 @@ export class Runtime implements Events {
     this.previewing = false;
     const old = this.activities.find((a) => a.id === id);
     if (!old) {
-      this.endSummary();
       this.usage?.tool(id);
-      if (this.output) {
-        this.append({ ...this.output, streaming: false, phase: 'commentary' });
-        this.output = undefined;
-      }
+      this.commitCommentary();
       this.reportProgress();
     }
     // ACP may replace a tool title with a path and send metadata-only patches after completion.
@@ -500,6 +497,42 @@ export class Runtime implements Events {
     message = { ...message, sequence };
     this.messages = [...this.messages.slice(-31), message];
   }
+  private commitCommentary() {
+    this.endSummary();
+    if (this.output) {
+      this.append({ ...this.output, streaming: false, phase: 'commentary' });
+      this.output = undefined;
+    }
+  }
+  private async steer(text: string, id: string, clientId: string, actor?: string) {
+    const turn = this.turn, rpc = this.rpc;
+    // A second writer must not inherit the first writer's automatic tool approvals.
+    if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
+        this.actor !== actor || this.steering || this.retired) return false;
+    const message: AgentMessage = { id, text, client_id: clientId, role: 'user', turn_id: turn, timestamp: now() };
+    this.journal.reserveInput(message);
+    this.steering = true;
+    let confirmed = false;
+    try {
+      await this.driver.steer(rpc, text, () => {
+        if (this.turn !== turn || this.rpc !== rpc || confirmed) return;
+        this.commitCommentary();
+        const sequence = this.journal.confirmInput(message);
+        this.messages = [...this.messages.slice(-31), { ...message, sequence }];
+        confirmed = true;
+        this.steering = false;
+        this.publish(false);
+      });
+      if (!confirmed) throw new AgentSubmissionError('未确认本轮追问是否已提交', 'unknown');
+      return true;
+    } catch (error) {
+      if (error instanceof AgentSubmissionError && error.submission === 'rejected')
+        this.journal.discardReservation(id);
+      throw submissionFailure(error, true);
+    } finally {
+      this.steering = false;
+    }
+  }
   async submit(text: string, id: string, clientId: string, actor?: string) {
     const prior = this.journal.prior(id);
     if (prior) {
@@ -508,7 +541,7 @@ export class Runtime implements Events {
       if (!prior.accepted) throw new AgentSubmissionError('上次提交结果未知，请先核对历史', 'unknown');
       return true;
     }
-    if (this.turn) return false;
+    if (this.turn) return this.steer(text, id, clientId, actor);
     try {
       if (!provider(this.source, this.context).models.includes(this.model))
         throw Error('模型已停用，请切换到可用模型');
@@ -562,6 +595,9 @@ export class Runtime implements Events {
   }
   private finish(turn: string, reason = '') {
     if (this.turn !== turn) return;
+    // A late queue acknowledgement belongs to this process only. Retire it
+    // before a subsequent prompt can accidentally consume the pending input.
+    if (this.steering) void this.disconnect();
     clearTimeout(this.interruptTimer);
     this.progress = undefined;
     this.endSummary();

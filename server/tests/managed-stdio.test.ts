@@ -726,6 +726,70 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       expect((await app.inject({ url: url + '?include_context=true' })).statusCode).toBe(401);
     } finally { upstream.mockRestore(); }
   });
+  if (agent === 'pi') {
+    it('steers a running prompt over HTTP once, retaining the original turn and streamed text', async () => {
+      const { session } = (await create(binding)).json();
+      const c = agentContext({ ...session, project_path: db.dir });
+      const send = (input: string, client_id = input) => app.inject({
+        method: 'POST', url: '/api/sessions/' + session.id + '/input', headers: { cookie },
+        payload: { source: 'conversation', input, client_id },
+      });
+      let frame: AgentStreamSnapshot | undefined;
+      const detach = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+      try {
+        expect((await send('partial')).statusCode).toBe(202);
+        await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('working'));
+        const turn = frame!.turn_id;
+        expect(turn).toBeTruthy();
+        const denied = await app.inject({
+          method: 'POST', url: '/api/sessions/' + session.id + '/input',
+          payload: { source: 'conversation', input: 'blocked', client_id: 'forbidden' },
+        });
+        expect(denied.statusCode).toBe(401);
+        const reply = await send('不能上网？', 'follow');
+        expect(reply.statusCode, reply.body).toBe(202);
+        expect(reply.json().status).toBe('submitted');
+        await vi.waitFor(() => expect(frame?.busy).toBe(false));
+        expect((await send('不能上网？', 'follow')).statusCode).toBe(202);
+        const history = (await engine.history.read(c, {}))!.messages;
+        expect(history.map(m => m.text)).toEqual(['partial', 'working', '不能上网？', 'received 不能上网？']);
+        expect(history.map(m => m.id)).toEqual(frame!.messages.map(m => m.id));
+        expect(history.every(m => m.turn_id === turn)).toBe(true);
+        expect(history[1].phase).toBe('commentary');
+        expect(history[2].client_id).toBe('follow');
+        expect(history[3].phase).toBe('final');
+      } finally { detach(); }
+    });
+    it('keeps the original stop target after steering and isolates rejected inputs', async () => {
+      const { session } = (await create(binding)).json();
+      const c = { ...agentContext({ ...session, project_path: db.dir }), actorUserId: user };
+      await engine.input.submit(c, 'wait');
+      let frame: AgentStreamSnapshot | undefined;
+      const detach = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+      try {
+        const turn = frame!.turn_id!;
+        expect(await engine.input.submit({ ...c, actorUserId: 'other' }, 'other')).toBe(false);
+        expect(await engine.input.submit(c, 'later', 'later', [], { afterCurrentTurn: true })).toBe(false);
+        await expect(engine.input.submit(c, 'refuse', 'mid')).rejects.toMatchObject({ submission: 'rejected' });
+        expect(await engine.input.submit(c, 'hold', 'mid')).toBe(true);
+        expect(await engine.input.submit(c, 'hold', 'mid')).toBe(true);
+        expect(frame!.turn_id).toBe(turn);
+        expect(await engine.lifecycle.stopTurn(c, turn)).toBe(true);
+        await vi.waitFor(() => expect(frame?.busy).toBe(false));
+        expect((await engine.history.read(c, {}))!.messages.map(m => m.text)).toEqual(['wait', 'hold', '任务已停止']);
+      } finally { detach(); }
+    });
+    it.each(['lost-steer', 'late'])('does not replay or falsely confirm a steering input on %s', async text => {
+      const { session } = (await create(binding)).json();
+      const c = agentContext({ ...session, project_path: db.dir });
+      await engine.input.submit(c, 'wait');
+      for (let i = 0; i < 2; i++)
+        await expect(engine.input.submit(c, text, 'follow')).rejects.toMatchObject({ submission: 'unknown' });
+      expect((await engine.history.read(c, {}))!.messages.some(m => m.text === text)).toBe(false);
+      await engine.input.submit(c, 'resume-check');
+      await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    });
+  }
   it('drains an active turn before server shutdown and respects the deadline', async () => {
     const {session} = (await create(binding)).json();
     const c = agentContext({...session, project_path:db.dir});
@@ -1541,6 +1605,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     try {
       await engine.input.submit(c, 'approve');
       await vi.waitFor(() => expect(frame?.interactions).toHaveLength(1));
+      if (agent === 'pi') expect(await engine.input.submit(c, 'pending approval')).toBe(false);
       const id = frame!.interactions[0].id;
       expect(() => watch.respond(id, { decision: 'always' })).toThrow();
       await watch.respond(id, { decision: 'accept' });
@@ -1559,7 +1624,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
         await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('custom'));
       }
       await engine.input.submit(c, 'wait');
-      expect(await engine.input.submit(c, 'duplicate')).toBe(false);
+      if (agent !== 'pi') expect(await engine.input.submit(c, 'duplicate')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, 'wrong')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, frame!.turn_id!)).toBe(true);
       await vi.waitFor(() => expect(frame?.busy).toBe(false));

@@ -106,7 +106,23 @@ export class Journal {
   prior(id: string) {
     const row = this.db.prepare('SELECT body,accepted FROM messages WHERE id=?').get(id) as
       { body: string; accepted: number } | undefined;
-    return row ? { message: JSON.parse(row.body) as AgentMessage, accepted: !!row.accepted } : undefined;
+    return row ? { message: JSON.parse(row.body) as AgentMessage, accepted: row.accepted === 1 } : undefined;
+  }
+  // Reserve the identity across reconnects, but never expose an unconfirmed
+  // steering request as a user echo. Its public sequence is assigned on receipt.
+  reserveInput(message: AgentMessage) {
+    this.db.prepare('INSERT INTO messages(id,body,accepted) VALUES(?,?,-1)').run(message.id, JSON.stringify(message));
+  }
+  discardReservation(id: string) {
+    this.db.prepare('DELETE FROM messages WHERE id=? AND accepted=-1').run(id);
+  }
+  confirmInput(message: AgentMessage) {
+    return this.db.transaction(() => {
+      this.discardReservation(message.id);
+      const sequence = this.save(message);
+      this.accept(message.id);
+      return sequence;
+    })();
   }
   accept(id: string) {
     this.db.prepare('UPDATE messages SET accepted=1 WHERE id=?').run(id);
@@ -152,12 +168,12 @@ export class Journal {
     const limit = Math.max(1, Math.min(q.limit || 60, 500));
     const cursor = q.after || q.before;
     const row = cursor
-      ? (this.db.prepare('SELECT seq FROM messages WHERE id=?').get(cursor) as { seq: number } | undefined)
+      ? (this.db.prepare('SELECT seq FROM messages WHERE accepted>=0 AND id=?').get(cursor) as { seq: number } | undefined)
       : undefined;
     const forward = !!q.after && !!row;
     const sql = forward ? 'seq>? ORDER BY seq ASC' : 'seq<? ORDER BY seq DESC';
     const records = this.db
-      .prepare('SELECT seq,id,body FROM messages WHERE ' + sql + ' LIMIT ?')
+      .prepare('SELECT seq,id,body FROM messages WHERE accepted>=0 AND ' + sql + ' LIMIT ?')
       .iterate(row?.seq ?? Number.MAX_SAFE_INTEGER, limit + 1);
     const messages: AgentMessage[] = [];
     let size = 0,

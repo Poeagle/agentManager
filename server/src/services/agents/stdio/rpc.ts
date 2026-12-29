@@ -74,7 +74,8 @@ export class Rpc {
           if (!call) continue;
           if (this.codec && frame.accepted) {
             call.accept?.();
-            continue;
+            // A receipt may complete a short request or leave a long prompt open.
+            if (frame.result === undefined) continue;
           }
           this.pending.delete(frame.id);
           clearTimeout(call.timer);

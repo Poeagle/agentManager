@@ -389,6 +389,16 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await page.getByRole('textbox',{name:'Which?',exact:true}).fill('chosen');
     await page.getByRole('button',{name:'提交回答',exact:true}).click();
     await expect(chat.getByText('chosen',{exact:true}).last()).toBeVisible();
+    if(cli==='pi'){
+      await send('wait');
+      await expect(signal('运行中 · 原生执行记录')).toBeVisible();
+      await send('不能上网？');
+      await expect(chat.getByText('received 不能上网？',{exact:true})).toBeVisible();
+      await page.reload();
+      await expect(chat.getByText('不能上网？',{exact:true})).toHaveCount(1);
+      await expect(chat.getByText('received 不能上网？',{exact:true})).toHaveCount(1);
+      await assertSettled();
+    }
     await send('wait');
     await expect(signal('运行中 · 原生执行记录')).toBeVisible();
     await chat.getByRole('button',{name:'停止当前执行'}).click();
