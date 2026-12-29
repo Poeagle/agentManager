@@ -6,7 +6,11 @@ import { getDb } from '../src/db/index.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { customerModelRoutes } from '../src/routes/customer-models.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
-import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
+import {
+  deriveAgentSecret,
+  sealAgentSecret,
+  writeAgentManagement,
+} from '../src/services/agents/management-store.js';
 import { saveGrokCredential, grokCliBaseUrl } from '../src/services/agents/codex/grok-subscription.js';
 import { collectAccountStatus, initAccountStatus } from '../src/services/agents/codex/account-status.js';
 import * as balance from '../src/services/agents/codex/engine-balance.js';
@@ -82,7 +86,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   db.cleanup();
 });
-async function setup(protocol = 'responses') {
+async function setup(protocol = 'responses', daily_limit = 2) {
   const write = (payload: object) =>
     app.inject({
       url: '/api/agent-management/upstreams',
@@ -106,7 +110,7 @@ async function setup(protocol = 'responses') {
   const data = await list();
   expect(data.accounts).toHaveLength(2);
   const [one, two] = data.accounts;
-  const created = await issue(one.id);
+  const created = await issue(one.id, { daily_limit });
   expect(created.statusCode).toBe(200);
   return { one, two, key: created.json() };
 }
@@ -168,6 +172,64 @@ it('separates customer and admin credentials, accounts, models and network bound
   expect((await send(key)).statusCode).toBe(401);
 });
 
+const localTools = [
+  { type: 'namespace', name: 'local', tools: [{ type: 'function', name: 'read' }] },
+  { type: 'custom', name: 'apply_patch' },
+  { type: 'tool_search', execution: 'client' },
+];
+const question = {
+  model: 'm1',
+  stream: true,
+  store: false,
+  instructions: 'Help with HTML',
+  input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Draw a bird' }] }],
+  tools: [...localTools, { type: 'web_search' }, { type: 'image_generation' }],
+  tool_choice: 'auto',
+  parallel_tool_calls: true,
+  include: ['reasoning.encrypted_content'],
+  client_metadata: { session: 'private-client' },
+  prompt_cache_options: { retention: 'in-memory' },
+  stream_options: { include_obfuscation: false },
+};
+
+it('keeps inline Responses tool history stateless and rejects hosted or referenced inputs before charging', async () => {
+  const { key } = await setup();
+  for (const extra of [
+    { tools: [{ type: 'namespace', tools: [{ type: 'file_search' }] }] },
+    { tools: [{ type: 'tool_search', execution: 'server' }] },
+    { tool_choice: { type: 'web_search' } },
+    { tools: [{ type: 'web_search' }] },
+    { input: [{ type: 'tool_search_output', execution: 'client', tools: [{ type: 'mcp' }] }] },
+    { input: [{ type: 'additional_tools', tools: [{ type: 'code_interpreter' }] }] },
+    { input: [{ type: 'custom_tool_call_output', output: [{ type: 'input_file', file_id: 'remote' }] }] },
+    { input: [{ type: 'reasoning', id: 'remote' }] },
+    { input: [{ type: 'item_reference', id: 'remote' }] },
+    { previous_response_id: 'remote' },
+    { store: true },
+  ]) {
+    expect((await send(key, { ...question, ...extra })).statusCode).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await list()).keys[0].requests).toBe(0);
+  const history = [
+    ...question.input,
+    { type: 'reasoning', encrypted_content: 'opaque-fixture', summary: [] },
+    { type: 'tool_search_call', execution: 'client', call_id: 'a', arguments: {} },
+    { type: 'tool_search_output', execution: 'client', call_id: 'a', tools: [localTools[0]] },
+    { type: 'additional_tools', id: 'inline-1', tools: [localTools[0]] },
+    { type: 'function_call', call_id: 'b', name: 'read', arguments: '{}' },
+    { type: 'function_call_output', call_id: 'b', output: [{ type: 'input_text', text: 'result' }] },
+    { type: 'custom_tool_call', call_id: 'c', name: 'apply_patch', input: 'edit' },
+    { type: 'custom_tool_call_output', call_id: 'c', output: 'done' },
+  ];
+  expect((await send(key, { ...question, input: history, stream: false })).statusCode).toBe(200);
+  expect(upstream).toHaveBeenCalledOnce();
+  const forwarded = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(forwarded).toMatchObject({ input: history, store: false, tools: localTools });
+  for (const field of ['client_metadata', 'prompt_cache_options', 'stream_options'])
+    expect(forwarded).not.toHaveProperty(field);
+});
+
 it('reserves concurrent requests atomically, records receipts, isolates and reuses cache keys', async () => {
   const { one, key } = await setup();
   const statuses = await Promise.all([1, 2, 3].map(async () => (await send(key, input)).statusCode));
@@ -196,6 +258,40 @@ it('reserves concurrent requests atomically, records receipts, isolates and reus
   expect((await send(other)).statusCode).toBe(401);
   getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(issuer);
   expect((await send(key)).statusCode).toBe(401);
+});
+
+it('uses explicit session headers first and a stable initial prefix when no conversation ID is sent', async () => {
+  const { key } = await setup('responses', 15);
+  const first = [
+    { role: 'developer', content: 'fixed' },
+    { role: 'user', content: 'initial' },
+  ];
+  const next = [...first, { role: 'assistant', content: 'answer' }, { role: 'user', content: 'next' }];
+  const cacheKey = async (input: unknown, headers = {}, extra = {}) => {
+    const r = await send(key, { model: 'm1', input, ...extra }, headers);
+    expect(r.statusCode).toBe(200);
+    const options = upstream.mock.calls.at(-1)![1];
+    const value = JSON.parse(options.body).prompt_cache_key;
+    expect(value).toBe(options.headers.session_id);
+    return value;
+  };
+  const initial = await cacheKey(first);
+  expect(await cacheKey(next, { 'x-request-id': 'rotating' })).toBe(initial);
+  expect(await cacheKey([first[0], { role: 'user', content: 'other' }])).not.toBe(initial);
+  const withTools = await cacheKey(first, {}, { tools: localTools });
+  expect(withTools).not.toBe(initial);
+  const reordered = localTools.map((tool) => Object.fromEntries(Object.entries(tool).reverse()));
+  expect(await cacheKey(next, {}, { tools: reordered })).toBe(withTools);
+  expect(await cacheKey('initial')).toBe(
+    await cacheKey([{ role: 'user', content: [{ type: 'input_text', text: 'initial' }] }, ...next.slice(2)]),
+  );
+  const session = await cacheKey(first, { 'session-id': 'thread' });
+  expect(
+    await cacheKey(next, { 'session-id': ' ', 'x-session-id': 'thread' }, { prompt_cache_key: 'other' }),
+  ).toBe(session);
+  expect(await cacheKey('different', { 'x-conversation-id': 'thread' })).toBe(session);
+  expect(await cacheKey('different', {}, { prompt_cache_key: 'thread' })).toBe(session);
+  expect(await cacheKey('different', { 'x-opencode-session': 'thread-b' })).not.toBe(session);
 });
 
 it('streams Chat Completions with bounded usage accounting and hides provider failures', async () => {
@@ -314,6 +410,38 @@ it('lets admins issue directly for a Codex subscription with default limits and 
   expect(getDb().prepare('SELECT cwd,actor,model,requests FROM subscription_receipts').all()).toEqual([
     { cwd: '客户 API', actor: null, model: 'm1', requests: 1 },
   ]);
+  expect((await send(key)).json().data).toContainEqual(
+    expect.objectContaining({ id: 'm1', protocol: 'responses' }),
+  );
+  const sse =
+    'data: {"type":"response.output_text.delta","delta":"hello"}\n\n' +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":4,"output_tokens":1}}}\n\n';
+  upstream.mockResolvedValueOnce(new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
+  const turn = { ...question, reasoning: { effort: 'high' }, include: [] };
+  const answer = await send(key, turn, { session_id: 'one' });
+  expect(answer.statusCode).toBe(200);
+  expect(answer.body).toBe(sse);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(upstream.mock.calls[1][1].body)).toMatchObject({
+    input: question.input,
+    tools: localTools,
+    stream: true,
+    store: false,
+  });
+  const prefix = JSON.parse(upstream.mock.calls[1][1].body);
+  expect(prefix.include).toContain('reasoning.encrypted_content');
+  const replay = [
+    ...turn.input,
+    { type: 'reasoning', encrypted_content: 'fixture-reasoning', summary: [] },
+    { type: 'custom_tool_call', name: 'apply_patch', call_id: 'a', input: 'edit' },
+    { type: 'custom_tool_call_output', call_id: 'a', output: 'done' },
+  ];
+  upstream.mockResolvedValueOnce(new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
+  expect((await send(key, { ...turn, input: replay }, { conversation_id: 'one' })).body).toBe(sse);
+  const resumed = JSON.parse(upstream.mock.calls[2][1].body);
+  expect(resumed).toEqual({ ...prefix, input: replay });
+  expect(upstream.mock.calls[2][1].headers.session_id).toBe(prefix.prompt_cache_key);
+  expect((await list()).keys[0]).toMatchObject({ requests: 3, receipts: 3 });
   expect(
     (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } })).statusCode,
   ).toBe(200);
@@ -797,10 +925,10 @@ it('deletes only a revoked manual key after forwarding finishes and removes just
   }
 });
 
-it('auto-detects a saved LAN upstream from its manual key alone without generating a response', async () => {
+it('detects a LAN key for free then streams a question through the saved Responses bridge', async () => {
   const origin = 'http://192.168.12.10:8080';
   vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN', origin);
-  const { key } = await setup();
+  const { key } = await setup('responses', 4);
   const path = '/api/agent-management/upstreams';
   const saved = await app.inject({
     method: 'PUT',
@@ -816,13 +944,29 @@ it('auto-detects a saved LAN upstream from its manual key alone without generati
       headers: { cookie: admin },
       payload: { upstreamId, apiKey },
     });
+  const sse =
+    'data: {"type":"response.output_text.delta","delta":"bird"}\n\n' +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2,"input_tokens_details":{"cached_tokens":3}}}}\n\n';
   const requests: string[] = [];
+  const cacheKeys: string[] = [];
   upstream.mockImplementation(async (url: string, options: RequestInit) => {
     const target = new URL(url);
     requests.push(target.href);
+    if (target.origin === 'https://example.invalid') {
+      const body = JSON.parse(String(options.body));
+      expect(body.tools).toEqual(localTools);
+      expect(body.input.slice(0, question.input.length)).toEqual(question.input);
+      expect(new Headers(options.headers).get('session_id')).toBe(body.prompt_cache_key);
+      cacheKeys.push(body.prompt_cache_key);
+      return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
+    }
+    expect(target.origin).toBe(origin);
     const response = await app.inject({
+      method: options.body ? 'POST' : 'GET',
+      payload: options.body ? JSON.parse(String(options.body)) : undefined,
       url: target.pathname,
       headers: {
+        ...Object.fromEntries(new Headers(options.headers)),
         host: target.host,
         'x-agentmanager-client-ip': '::ffff:192.168.12.42',
         authorization: new Headers(options.headers).get('authorization') ?? '',
@@ -830,7 +974,7 @@ it('auto-detects a saved LAN upstream from its manual key alone without generati
     });
     return new Response(response.body, {
       status: response.statusCode,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': String(response.headers['content-type']) },
     });
   });
   const result = await detect(key.secret);
@@ -843,4 +987,52 @@ it('auto-detects a saved LAN upstream from its manual key alone without generati
   expect((await detect('Bearer ' + key.secret)).json().error).toContain('Bearer');
   expect((await detect(key.secret.slice(0, -5))).json().error).toContain('完整');
   expect(requests).toHaveLength(2);
+
+  const save = await app.inject({
+    method: 'PUT',
+    url: path,
+    headers: { cookie: admin },
+    payload: {
+      action: 'save_key',
+      upstreamId,
+      apiKey: key.secret,
+      name: 'client',
+      fields: { protocol: result.json().protocol, models: ['m1'] },
+    },
+  });
+  expect(save.statusCode).toBe(200);
+  const alias = save.json().keyId;
+  const ask = (payload: object, session = 'private-thread-a') =>
+    app.inject({
+      method: 'POST',
+      url: '/api/codex-providers/' + alias + '/v1/responses',
+      headers: {
+        session_id: session,
+        authorization: 'Bearer ' + deriveAgentSecret('codex-responses-bridge:' + alias),
+      },
+      payload,
+    });
+  const answer = await ask(question);
+  expect(answer.statusCode).toBe(200);
+  expect(answer.body).toBe(sse);
+  expect(requests.slice(2)).toEqual([origin + '/api/v1/responses', 'https://example.invalid/v1/responses']);
+  const followUp = { ...question, input: [...question.input, { role: 'user', content: 'more' }] };
+  expect((await ask(followUp)).body).toBe(sse);
+  expect((await ask(question, 'private-thread-b')).body).toBe(sse);
+  // After reconnect the SDK can send the same conversation only in the body.
+  expect((await ask({ ...followUp, prompt_cache_key: 'private-thread-a' }, '')).body).toBe(sse);
+  expect(cacheKeys).toHaveLength(4);
+  expect(cacheKeys[0]).toBe(cacheKeys[3]);
+  expect(cacheKeys[0]).toBeTruthy();
+  expect(cacheKeys[0]).toBe(cacheKeys[1]);
+  expect(cacheKeys[0]).not.toBe(cacheKeys[2]);
+  expect(
+    upstream.mock.calls.map(([, options]) => new Headers(options.headers).get('session_id')),
+  ).not.toContain('private-thread-a');
+  const rejected = await ask({ ...question, previous_response_id: 'private-ref' });
+  expect(rejected.statusCode).toBe(400);
+  expect(rejected.json().error.message).toContain('400');
+  expect(rejected.body).not.toContain('private-ref');
+  expect(requests).toHaveLength(11);
+  expect((await list()).keys[0]).toMatchObject({ today: 4, receipts: 4, cached_tokens: 12 });
 });

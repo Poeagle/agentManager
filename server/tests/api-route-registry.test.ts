@@ -146,7 +146,11 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .not.toContain('authorized');
     expect(catalog.describe('PUT /api/agent-management/customer-keys/subscriptions/:account',{settings:'write'}))
       .toBeUndefined();
-    expect(catalog.describe('POST /api/v1/responses',grants)?.invoke).toBeUndefined();
+    const responses = catalog.describe('POST /api/v1/responses',grants);
+    expect(responses).toMatchObject({transport:'user',parameters:expect.stringContaining('client tool_search')});
+    expect(responses?.invoke).toBeUndefined();
+    expect(catalog.search('客户调用 Responses 模型',grants,1,'POST')).toMatchObject([
+      {endpoint_id:'POST /api/v1/responses',transport:'user'}]);
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
     const resetGrants = {agent_api:'write',settings:'write'} as const;
     expect(catalog.search('使用 Codex 重置卡', resetGrants, 1, 'POST'))

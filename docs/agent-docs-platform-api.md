@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 客户 Key 探测成功后提问
+
+7.35.2 的 `customer_model.responses` 支持客户端自定义工具、命名空间、工具查找和内联调用历史。探测只读模型列表。生成请求在受理前校验参数、工具和输入，失败时返回分类错误码。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 ## 上游模型探测
 
 7.35.1 在 `upstream.detect` 探测前提示用户纠正遮挡的密钥、残缺的模型 Key 或重复的 Bearer 前缀。HTTP 400 区分列表不存在、格式错误、认证失败和已取得模型列表后的生成验证失败。响应不包含密钥或上游报错正文。

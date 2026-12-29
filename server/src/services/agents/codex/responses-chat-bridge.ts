@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { keyDigest, modelSessionHeader } from '../model-gateway.js';
 import { deriveAgentSecret, readAgentManagement, runtimeProviders } from '../management-store.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
@@ -347,6 +348,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const endpoint = isXaiResponsesHost(nativeEndpoint) ? nativeEndpoint : storedEndpoint;
     const gemini = provider?.fields.protocol === 'gemini';
     const xaiResponses = !gemini && provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
+    const responses = xaiResponses || (sharedKey && provider?.fields.protocol === 'responses');
     if (!sharedKey && !xaiResponses && !gemini && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
     const envField = provider?.fields.envKey;
     const envKey = typeof envField === 'string' && envField
@@ -366,10 +368,19 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const controller = new AbortController();
     request.raw.socket.on('close', () => controller.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
+    // Keep the same scoped identity if a reconnect moves the session ID
+    // between a header and the body. Never pass native thread IDs through.
+    const cacheKey = request.body?.prompt_cache_key;
+    const session = responses && !xaiResponses
+      ? modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '')
+      : '';
+    const affinity = session ? keyDigest(JSON.stringify([providerId, request.body.model, session])) : undefined;
+    if (affinity && typeof cacheKey === 'string') request.body.prompt_cache_key = affinity;
     const upstreamHeaders = (accept: string, token = apiKey) => ({
       authorization: `Bearer ${token}`,
       'content-type': 'application/json',
       accept,
+      ...(affinity ? { session_id: affinity, conversation_id: affinity } : {}),
       ...(grokAuth?.headers ?? {}),
     });
     const fetchUpstream = async (url: string, body: string, accept: string) => {
@@ -439,26 +450,27 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
           return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
         }
       }
-      if(sharedKey&&!xaiResponses&&provider?.fields.protocol==='responses'){
-        const upstream=await fetchUpstream(providerApiUrl(endpoint,'responses'),JSON.stringify(request.body),
-          request.body.stream?'text/event-stream':'application/json');
-        if(!upstream.ok||!upstream.body)return reply.code(upstream.status||502).send({error:{message:'上游 Responses 请求失败'}});
-        const {Readable}=await import('node:stream');
-        return reply.type(request.body.stream?'text/event-stream':'application/json').send(Readable.fromWeb(upstream.body as any));
-      }
-      if (xaiResponses) {
-        const state = createXaiRewriteState();
+      if (responses) {
+        const state = xaiResponses ? createXaiRewriteState() : null;
         const upstream = await fetchUpstream(
           providerApiUrl(endpoint, 'responses'),
-          JSON.stringify(adaptXaiResponsesBody(request.body, state)),
+          JSON.stringify(state ? adaptXaiResponsesBody(request.body, state) : request.body),
           request.body.stream ? 'text/event-stream' : 'application/json',
         );
-        if (!upstream.ok) {
-          const detail = upstream.status >= 400 && upstream.status < 500 ? await providerErrorDetail(upstream) : null;
-          return reply.code(upstream.status).send({ error: {
-            message: `上游 Responses 请求失败 (${upstream.status}${detail ? `: ${detail}` : ''})`,
+        if (!upstream.ok || !upstream.body) {
+          const status = upstream.ok ? 502 : upstream.status;
+          const detail = status === 400 || (xaiResponses && status >= 400 && status < 500)
+            ? await providerErrorDetail(upstream) : null;
+          await upstream.body?.cancel().catch(() => {});
+          return reply.code(status).send({ error: {
+            message: `上游 Responses 请求失败 (${status}${detail ? `: ${detail}` : ''})`,
             type: 'upstream_error',
           } });
+        }
+        if (!state) {
+          const { Readable } = await import('node:stream');
+          return reply.type(request.body.stream ? 'text/event-stream' : 'application/json')
+            .send(Readable.fromWeb(upstream.body as any));
         }
         if (request.body.stream) {
           reply.hijack();
@@ -505,7 +517,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         return reply;
       }
       request.log.warn({ err: error, providerId }, 'Codex Provider protocol bridge failed');
-      return reply.code(502).send({ error: { message: gemini ? '上游 Gemini 请求失败' : xaiResponses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
+      return reply.code(502).send({ error: { message: gemini ? '上游 Gemini 请求失败' : responses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
     } finally {
       clearTimeout(timeout);
     }

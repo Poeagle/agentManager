@@ -163,6 +163,8 @@ export async function sendSubscription(
           system.every((part: Json) => part?.type === 'input_text' && typeof part.text === 'string')
         ? system.map((part: Json) => part.text).join('\n')
         : undefined;
+  const include = payload.include ?? ['reasoning.encrypted_content'];
+  const needsReplay = payload.reasoning && Array.isArray(include) && !include.includes('reasoning.encrypted_content');
   const body = JSON.stringify({
     model: payload.model,
     instructions: instructions ?? payload.instructions ?? '',
@@ -176,7 +178,7 @@ export async function sendSubscription(
     parallel_tool_calls: payload.parallel_tool_calls,
     reasoning: payload.reasoning,
     text: payload.text,
-    include: payload.include ?? ['reasoning.encrypted_content'],
+    include: needsReplay ? [...include, 'reasoning.encrypted_content'] : include,
     prompt_cache_key: key,
   });
   const send = async (refresh: boolean) => {

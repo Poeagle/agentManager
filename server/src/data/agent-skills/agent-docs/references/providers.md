@@ -97,10 +97,18 @@ python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSO
 JSON
 ```
 
-客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。仅支持无状态文本和函数工具，`stream:true` 返回 SSE。400 检查模型协议和参数，401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
+客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。探测成功仅代表模型列表可读。提问时传无状态文本，`stream:true` 返回 SSE。Chat Completions 使用函数工具。Responses 也支持 `custom`、`namespace` 和 `execution: "client"` 的 `tool_search`。传完整的内联历史并保留 `call_id`。同一把 Key 供多人使用时，每段对话传独立且稳定的 `session-id`。会话头优先于请求体的 `prompt_cache_key`。两者都省略时按初始提示、工具和首条用户消息分组，相同开场可能同组。实际缓存命中看逐次调用的 `cached_tokens`。自动模式混入本地工具的网页搜索和图片生成声明会移除。禁止指定托管工具、文件和已存会话引用。
+
+400 先核对协议，再按 `error.code` 排查。受理前的 `unsupported_input`、`unsupported_tools` 和 `unsupported_parameter` 分别检查历史内容、工具类型和请求参数，不扣次数。401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
 
 ```sh
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
+```
+
+用户发起生成时，Responses 请求体示例如下。将模型名换成列表中支持该协议的 ID。生成受理后计一次，单纯查模型时无需发送。
+
+```json
+{"model":"<模型 ID>","input":"你好","stream":true,"store":false,"prompt_cache_key":"<稳定的会话 ID>"}
 ```
 
 查手动 Key 的逐次调用，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"limit":15}}`。按受理顺序倒序，`limit` 为 1–50，下一页将 `next_cursor` 放入 `query.before`，为空即结束。查 `calls[]` 的 IP、模型、状态、输入/缓存/输出/推理 Token、首字和总耗时（毫秒）、流式生成速度（Token/s）。缺失指标为 null。400 检查分页，403 核对管理员身份，404 核对手动 Key ID。

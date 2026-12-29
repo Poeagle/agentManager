@@ -19,6 +19,17 @@ export function modelBaseUrl(origin = 'http://127.0.0.1:' + config.port) {
   return origin + '/api/v1';
 }
 
+export function modelSessionHeader(headers: IncomingMessage['headers']) {
+  // Only session-scoped headers are stable across turns. Ignore request IDs.
+  for (const name of [
+    'session-id', 'session_id', 'conversation_id', 'x-session-affinity',
+    'x-session-id', 'x-opencode-session', 'x-conversation-id',
+  ]) {
+    const value = headers[name];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+}
+
 type Handler = (req: IncomingMessage, res: ServerResponse, signal: AbortSignal) => Promise<void>;
 type AgentLink = { agent_id: string; session_id: string; model: string; name?: string };
 type Binding = {

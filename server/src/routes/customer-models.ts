@@ -3,6 +3,7 @@ import {
   dispatchAgentRequest,
   internalKeys,
   modelBaseUrl,
+  modelSessionHeader,
   recordModelUsage,
 } from '../services/agents/model-gateway.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -43,10 +44,10 @@ const create = z.strictObject({
   authorized: z.literal(true).optional(),
 });
 
-function fail(reply: FastifyReply, status: number, message: string) {
+function fail(reply: FastifyReply, status: number, message: string, code?: string) {
   return reply
     .code(status)
-    .send({ error: { message, type: status >= 500 ? 'upstream_error' : 'invalid_request_error' } });
+    .send({ error: { message, code, type: status >= 500 ? 'upstream_error' : 'invalid_request_error' } });
 }
 function authenticate(req: FastifyRequest) {
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
@@ -93,9 +94,103 @@ async function gate(req: FastifyRequest, reply: FastifyReply, protocol: string) 
   if (!authenticate(req)) return fail(reply, 401, 'Invalid or expired customer key');
 }
 
-// Only stateless, inline inputs. Never resolve files, prompts, hosted tools
-// or response IDs from another customer on the same provider account.
-function inline(body: Record<string, unknown>, chat: boolean) {
+// A customer can supply inline tools but must never run a hosted tool or
+// resolve a file, prompt or stored response from the shared account.
+function clientTool(tool: unknown, chat = false): boolean {
+  if (!tool || typeof tool !== 'object' || !('type' in tool)) return false;
+  return tool.type === 'function' || (!chat && tool.type === 'custom');
+}
+
+function clientTools(tools: unknown): boolean {
+  return (
+    Array.isArray(tools) &&
+    tools.every(
+      (tool) =>
+        clientTool(tool) ||
+        (tool?.type === 'tool_search' && tool.execution === 'client') ||
+        (tool?.type === 'namespace' &&
+          Array.isArray(tool.tools) &&
+          tool.tools.every((child: unknown) => clientTool(child))),
+    )
+  );
+}
+
+function textOnly(value: unknown) {
+  return (
+    typeof value === 'string' ||
+    (Array.isArray(value) &&
+      value.every(
+        (part) => ['text', 'input_text', 'output_text'].includes(part?.type) && typeof part.text === 'string',
+      ))
+  );
+}
+
+function inlineItem(item: any, chat: boolean): boolean {
+  if (!item || typeof item !== 'object' || item.file_id || item.audio) return false;
+  if (!chat) {
+    // Only call_id pairs locally supplied calls and outputs. A provider item
+    // id is never needed to replay inline content with store=false.
+    // additional_tools identifies a declaration in this very request.
+    if (item.type !== 'additional_tools') delete item.id;
+    switch (item.type) {
+      case 'function_call':
+      case 'custom_tool_call':
+        return typeof item.name === 'string' && typeof item.call_id === 'string';
+      case 'function_call_output':
+      case 'custom_tool_call_output':
+        return typeof item.call_id === 'string' && textOnly(item.output);
+      case 'reasoning':
+        return typeof item.encrypted_content === 'string' && !!item.encrypted_content;
+      case 'additional_tools':
+        return clientTools(item.tools);
+      case 'tool_search_call':
+        return item.execution === 'client' && typeof item.call_id === 'string';
+      case 'tool_search_output':
+        return item.execution === 'client' && typeof item.call_id === 'string' && clientTools(item.tools);
+    }
+  }
+  if (item.id || (item.type && item.type !== 'message')) return false;
+  const calls = item.tool_calls;
+  if (
+    calls !== undefined &&
+    (!chat ||
+      item.role !== 'assistant' ||
+      !Array.isArray(calls) ||
+      !calls.length ||
+      calls.some((call: any) => call?.type !== 'function'))
+  )
+    return false;
+  return (
+    ['system', 'developer', 'user', 'assistant', 'tool'].includes(item.role) &&
+    (textOnly(item.content) || (calls !== undefined && item.content == null))
+  );
+}
+
+function validateInline(body: Record<string, unknown>, chat: boolean) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'unsupported_input';
+  if (!chat) {
+    // The gateway owns account selection, cache isolation and transport.
+    for (const field of [
+      'client_metadata',
+      'prompt_cache_options',
+      'stream_options',
+      'service_tier',
+      'access_programs',
+      'request_country',
+    ])
+      delete body[field];
+    // Native clients advertise optional search/image tools alongside local
+    // tools on every turn. Never forward these or satisfy an explicit choice.
+    if (
+      Array.isArray(body.tools) &&
+      (!body.tool_choice || body.tool_choice === 'auto' || body.tool_choice === 'none')
+    ) {
+      const local = body.tools.filter(
+        (tool) => !['web_search', 'web_search_preview', 'image_generation'].includes(tool?.type),
+      );
+      if (local.length) body.tools = local;
+    }
+  }
   const common = [
     'model',
     'stream',
@@ -121,46 +216,26 @@ function inline(body: Record<string, unknown>, chat: boolean) {
   if (
     Object.keys(body).some((k) => !common.includes(k) && !allowed.includes(k)) ||
     (body.instructions !== undefined && typeof body.instructions !== 'string') ||
-    (body.tool_choice &&
-      typeof body.tool_choice === 'object' &&
-      (body.tool_choice as { type?: string }).type !== 'function') ||
     (body.stream !== undefined && typeof body.stream !== 'boolean') ||
-    (body.store !== undefined && body.store !== false) ||
-    (body.tools !== undefined &&
-      (!Array.isArray(body.tools) || body.tools.some((tool) => tool?.type !== 'function')))
+    (body.store !== undefined && body.store !== false)
   )
-    return false;
+    return 'unsupported_parameter';
+  const choice = body.tool_choice;
+  if (
+    choice != null &&
+    !(typeof choice === 'string' ? ['auto', 'none', 'required'].includes(choice) : clientTool(choice, chat))
+  )
+    return 'unsupported_tools';
+  if (body.tools !== undefined) {
+    const valid = chat
+      ? Array.isArray(body.tools) && body.tools.every((tool) => clientTool(tool, true))
+      : clientTools(body.tools);
+    if (!valid) return 'unsupported_tools';
+  }
   const input = chat ? body.messages : body.input;
-  if (!chat && typeof input === 'string') return !!input;
-  if (!Array.isArray(input) || !input.length) return false;
-  return input.every((item) => {
-    if (!item || typeof item !== 'object' || item.id || item.file_id || item.audio) return false;
-    if (!chat && ['function_call', 'function_call_output'].includes(item.type))
-      return item.type === 'function_call_output'
-        ? typeof item.output === 'string'
-        : item.type === 'function_call';
-    if (item.type && item.type !== 'message') return false;
-    const calls = item.tool_calls;
-    if (
-      calls !== undefined &&
-      (!chat ||
-        item.role !== 'assistant' ||
-        !Array.isArray(calls) ||
-        !calls.length ||
-        calls.some((call) => call?.type !== 'function'))
-    )
-      return false;
-    return (
-      ['system', 'developer', 'user', 'assistant', 'tool'].includes(item.role) &&
-      (typeof item.content === 'string' ||
-        (calls !== undefined && item.content == null) ||
-        (Array.isArray(item.content) &&
-          item.content.every(
-            (part: any) =>
-              ['text', 'input_text', 'output_text'].includes(part?.type) && typeof part.text === 'string',
-          )))
-    );
-  });
+  if (!chat && typeof input === 'string' && input) return;
+  if (!Array.isArray(input) || !input.length || !input.every((item) => inlineItem(item, chat)))
+    return 'unsupported_input';
 }
 
 export const customerModelRoutes: FastifyPluginAsync = async (app) => {
@@ -316,18 +391,16 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           };
         }
         const body = req.body as Record<string, unknown>;
-        if (!body || typeof body !== 'object' || !inline(body, path === 'chat/completions'))
-          return fail(reply, 400, 'Use stateless text input and function tools only');
+        const invalid = validateInline(body, path === 'chat/completions');
+        if (invalid) {
+          req.log.info({ protocol: path, code: invalid }, 'Rejected customer model request');
+          return fail(reply, 400, 'Use stateless text input and client-side tools only', invalid);
+        }
         const selected = models.find((m) => m.model === body.model);
         if (!selected) return fail(reply, 403, 'Model unavailable');
         if (selected.protocol !== path)
           return fail(reply, 400, 'Use /' + selected.protocol + ' for this model');
-        const session =
-          req.headers['session-id'] ??
-          req.headers.session_id ??
-          req.headers.conversation_id ??
-          body.prompt_cache_key ??
-          '';
+        const session = modelSessionHeader(req.headers) ?? body.prompt_cache_key ?? '';
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;

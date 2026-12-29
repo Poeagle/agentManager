@@ -24,6 +24,9 @@ function badRequestDetail(code: unknown, message: unknown): string | null {
   if (typeof message === 'string' && /tool_calls?.*must be followed by|tool_call_id.*(?:missing|did not have|not found)|must be a response to.*tool_calls/i.test(message)) {
     return '工具调用与结果未配对';
   }
+  if (code === 'unsupported_input') return '请检查输入内容和工具调用历史';
+  if (code === 'unsupported_tools') return '请检查工具类型和执行方式';
+  if (code === 'unsupported_parameter') return '请检查请求参数，使用无状态请求';
   if (code === 'context_length_exceeded' || code === 'invalid_tool_calls' || code === 'invalid_request_error') return code;
   return null;
 }

@@ -273,6 +273,43 @@ export function reserveCustomerRequest(
     return Number(call.lastInsertRowid);
   });
 }
+
+// Only normalize the routing hint. Preserve tool schema and history order on the wire.
+function prefixContent(content: unknown) {
+  if (!Array.isArray(content)) return content;
+  const parts = content.map((part) => part.text);
+  return parts.length === 1 ? parts[0] : parts;
+}
+
+// Without a client conversation ID, only the initial prefix is stable on
+// follow-ups. This hint never selects stored history or authorizes a caller.
+function initialPrefix(payload: Record<string, unknown>) {
+  const input = payload.input ?? payload.messages;
+  const system = [];
+  let firstUser = typeof input === 'string' ? input : undefined;
+  if (Array.isArray(input)) {
+    let leading = true;
+    for (const item of input) {
+      if (item.role === 'user') {
+        firstUser = prefixContent(item.content);
+        break;
+      }
+      if (leading && (item.role === 'system' || item.role === 'developer'))
+        system.push([item.role, prefixContent(item.content)]);
+      else leading = false;
+    }
+  }
+  const tools = Array.isArray(payload.tools) && payload.tools.length ? payload.tools : undefined;
+  const prefix = [payload.instructions || '', system, tools, firstUser];
+  // Object field order may change when a client reconnects. Arrays retain their order.
+  const canonical = JSON.stringify(prefix, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value,
+  );
+  return { prefix: digest(canonical) };
+}
+
 export async function forwardCustomerModel(
   source: Source,
   key: { id: string; issuer: string },
@@ -282,7 +319,8 @@ export async function forwardCustomerModel(
   signal: AbortSignal,
 ) {
   const { route } = source;
-  const affinity = digest(JSON.stringify(['customer', source.info.id, key.id, payload.model, session]));
+  const group = session.trim() || initialPrefix(payload);
+  const affinity = digest(JSON.stringify(['customer', source.info.id, key.id, payload.model, group]));
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
   if (path === 'responses') payload.store = false;
   else if (payload.stream) payload.stream_options = { include_usage: true };
@@ -300,6 +338,7 @@ export async function forwardCustomerModel(
       accept: payload.stream ? 'text/event-stream' : 'application/json',
       'session-id': affinity,
       session_id: affinity,
+      conversation_id: affinity,
     },
   });
 }
