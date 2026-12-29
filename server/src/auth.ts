@@ -456,8 +456,8 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
     tabTransportUsers.set(req, () => resolve() ?? undefined);
   }
   // Only these model endpoints have their own account-bound Bearer authentication.
-  if (['/api/model-gateway/:account/v1/models','/api/model-gateway/:account/v1/responses',
-    '/api/model-gateway/:account/v1/chat/completions'].includes(req.routeOptions.url ?? '')) return;
+  if (['/api/v1/models','/api/v1/responses',
+    '/api/v1/chat/completions'].includes(req.routeOptions.url ?? '')) return;
   // The dedicated Agent Docs router authenticates a launch-issued tab capability.
   if (req.routeOptions.url?.startsWith('/api/agent-docs/') ||
       req.routeOptions.url === '/api/skills/tab' || req.routeOptions.url === '/api/skills/tab/:source/:id') return;

@@ -67,6 +67,7 @@ beforeEach(async () => {
   reader =
     'agentmanager_session=' + createSession(createUser({ username: 'member', password: 'fixture-only' }).id);
   vi.stubEnv('AGENTMANAGER_CUSTOMER_ORIGIN', '');
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN', '');
   vi.stubGlobal('fetch', upstream);
   upstream
     .mockReset()
@@ -121,7 +122,14 @@ it('separates customer and admin credentials, accounts, models and network bound
   expect((await app.inject({ url, headers: { authorization: 'Bearer ' + key.secret } })).statusCode).toBe(
     401,
   );
-  expect((await send({ ...key, base_url: two.base_url })).statusCode).toBe(401);
+  expect(new URL(key.base_url).pathname).toBe('/api/v1');
+  expect(two.base_url).toBe(key.base_url);
+  const otherKey=(await issue(two.id,{models:['m2']})).json();
+  expect((await send(otherKey)).json().data.map((m:any)=>m.id)).toEqual(['m2']);
+  expect((await send(otherKey,input)).statusCode).toBe(403);
+  const removed=await app.inject({url:'/api/model-gateway/'+one.id+'/v1/models',
+    headers:{cookie:admin,authorization:'Bearer '+key.secret}});
+  expect(removed.statusCode).not.toBe(200);
   expect((await send({ ...key, secret: 'unknown' }, undefined, { cookie: admin })).statusCode).toBe(401);
   expect((await send(key, undefined, { 'x-forwarded-for': '203.0.113.1' })).statusCode).toBe(403);
   expect(
@@ -482,7 +490,7 @@ it.each(['Grok', 'Gemini'])(
   },
 );
 
-it('keeps manual addresses and sums internal receipts across old engine bindings', async () => {
+it('routes by Key on one address and sums internal receipts across old engine bindings', async () => {
   const add = (agent: string) => {
     writeAgentManagement(agent, {defaults:{},providers:[{
       id:'legacy', name:'Same', kind:agent==='codex'?'responses':'api', enabled:true,
@@ -506,5 +514,65 @@ it('keeps manual addresses and sums internal receipts across old engine bindings
     output_tokens:6,cached_tokens:null}]);
   expect(data.keys).toMatchObject([{account:current.id,base_url:key.base_url}]);
   expect((await send(key)).statusCode).toBe(200);
-  expect((await send({...key,base_url:current.base_url})).statusCode).toBe(401);
+  expect(current.base_url).toBe(key.base_url);
+});
+
+it('reveals only an active manual key to its issuing admin and leaves legacy hashes usable',async()=>{
+  const {key}=await setup();
+  const reveal=(cookie=admin)=>app.inject({method:'POST',url:url+'/'+key.id+'/reveal',headers:{cookie}});
+  expect((await reveal(reader)).statusCode).toBe(403);
+  const other='agentmanager_session='+createSession(createUser({username:'second-admin',password:'fixture-only',role:'admin'}).id);
+  expect((await reveal(other)).statusCode).toBe(403);
+  const response=await reveal();
+  expect(response.headers['cache-control']).toContain('no-store');
+  expect(response.json().secret===key.secret).toBe(true);
+  expect((await list()).keys[0].can_reveal).toBe(true);
+  expect(JSON.stringify(await list()).includes(key.secret)).toBe(false);
+  getDb().prepare('UPDATE customer_model_keys SET sealed_secret=NULL WHERE id=?').run(key.id);
+  expect((await reveal()).statusCode).toBe(409);
+  expect((await send(key)).statusCode).toBe(200);
+  expect((await list()).keys[0].can_reveal).toBe(false);
+});
+
+it('separates model checks and billable requests per IP without trusting direct forwarding headers',async()=>{
+  const {key}=await setup();
+  const clients=(cookie=admin)=>app.inject({url:url+'/'+key.id+'/clients',headers:{cookie}});
+  expect((await clients(reader)).statusCode).toBe(403);
+  expect((await send(key,input,{'x-real-ip':'192.0.2.1'})).statusCode).toBe(403);
+  expect((await send(key)).statusCode).toBe(200);
+  expect((await send(key,input)).statusCode).toBe(200);
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_ORIGIN','https://gateway.example.org');
+  const headers={host:'gateway.example.org','x-forwarded-proto':'https','x-real-ip':'2001:db8::1'};
+  expect((await send(key,undefined,headers)).statusCode).toBe(200);
+  expect((await send(key,input,headers)).statusCode).toBe(200);
+  expect((await send(key,input,headers)).statusCode).toBe(429);
+  const data=(await clients()).json();
+  expect(data.clients).toHaveLength(2);
+  for(const ip of ['127.0.0.1','2001:db8::1']){
+    expect(data.clients.find((row:any)=>row.ip===ip)).toMatchObject({requests:1,today:1,probes:1,last_model:'m1',last_seen:expect.any(Number)});
+  }
+  expect(data.unattributed).toBe(0);
+  expect(JSON.stringify(data).includes(key.secret)).toBe(false);
+  await app.inject({method:'DELETE',url:url+'/'+key.id,headers:{cookie:admin}});
+  expect((await app.inject({method:'POST',url:url+'/'+key.id+'/reveal',headers:{cookie:admin}})).statusCode).toBe(409);
+});
+
+it('opts in to one private dashboard address only for LAN manual keys and preserves local clients',async()=>{
+  const {key}=await setup();
+  const headers={host:'192.168.12.10:8080','x-agentmanager-client-ip':'::ffff:192.168.12.12'};
+  expect((await send(key,undefined,headers)).statusCode).toBe(403);
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN','http://192.168.12.10:8080');
+  expect((await list()).accounts[0].base_url).toBe('http://'+headers.host+new URL(key.base_url).pathname);
+  expect((await send(key,undefined,headers)).statusCode).toBe(200);
+  expect((await send(key,input,headers)).statusCode).toBe(200);
+  expect((await send(key)).statusCode).toBe(200);
+  for(const extra of [{host:'evil.example'},{'x-real-ip':'192.168.0.1'},{'x-forwarded-for':'192.168.0.1'},
+    {'x-agentmanager-client-ip':'203.0.113.1'},{origin:'http://client.invalid'}]){
+    expect((await send(key,undefined,{...headers,...extra})).statusCode).toBe(403);
+  }
+  expect((await send({...key,secret:'sk-octo-agent-'+'x'.repeat(43)},undefined,headers)).statusCode).toBe(403);
+  const summary=(await app.inject({url:url+'/'+key.id+'/clients',headers:{cookie:admin}})).json();
+  expect(summary.clients).toContainEqual(expect.objectContaining({ip:'192.168.12.12',requests:1,probes:1}));
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN','http://203.0.113.1:8080');
+  expect((await list()).local_only).toBe(true);
 });

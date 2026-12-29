@@ -597,7 +597,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       expect(redactText(a.token)).toBe('[隐藏]');
       expect((await post({...a,headers:{}})).status).toBe(401);
       expect((await post(a,a.url,{'x-forwarded-for':'203.0.113.1'})).status).toBe(403);
-      expect((await post(a,a.url.replace(/gateway\/[^/]+/,'gateway/other'))).status).toBe(403);
+      expect(new URL(a.url).pathname).toBe('/api/v1');
+      expect((await post({...a,token:a.token.slice(0,-1)+(a.token.endsWith('x')?'y':'x')})).status).toBe(401);
       await Promise.all([a,b].map(async g=>expect((await post(g)).status).toBe(200)));
       const ids=upstream.mock.calls.map(([,opts])=>new Headers(opts?.headers).get('session-id'));
       expect(ids[0]).toBeTruthy();
@@ -617,7 +618,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       expect(upstream).toHaveBeenCalledTimes(4);
       expect(JSON.stringify(upstream.mock.calls)).not.toContain('x-octo-runtime');
       const listing=await app.inject({url:'/api/agent-management/customer-keys',headers:write});
-      const record=listing.json().internal_keys.find((k:any)=>k.base_url===b.url);
+      const record=listing.json().internal_keys.find((k:any)=>k.agents.some((link:{agent_id:string})=>link.agent_id===agent));
+      expect(record.base_url).toBe(b.url);
       expect(record).toMatchObject({requests:4,agents:[{agent_id:agent,model:'model1'}]});
       expect(listing.body.includes(a.token)).toBe(false);
       await b.close();

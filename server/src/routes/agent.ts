@@ -107,7 +107,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.32.0',
+    version:'7.33.0',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1241,7 +1241,19 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.post('/agent-management/upstreams/detect',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
     try{return await detectUpstream(req.body);}
-    catch{return reply.code(400).send({error:'探测失败，请检查上游地址和 API Key'});}
+    catch(error){
+      const cause=error instanceof Error?error.cause:undefined;
+      const code=cause&&typeof cause==='object'&&'code' in cause?cause.code:undefined;
+      const message=error instanceof Error?error.message:'';
+      const hint=code==='ECONNREFUSED'?'无法连接上游，端口拒绝连接。请核对服务监听地址和端口，跨机器请使用局域网或 HTTPS 地址。'
+        :code==='ENOTFOUND'?'无法解析上游域名，请核对地址。'
+        :code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT'||(error instanceof Error&&error.name==='TimeoutError')?'连接上游超时，请检查网络和端口。'
+        :message.startsWith('模型探测失败 (401')?'模型列表认证失败（401），请核对 API Key、所属地址和有效期。'
+        :message.startsWith('模型探测失败 (403')?'模型列表访问被拒绝（403），请检查来源限制和账号权限。'
+        :message.startsWith('Provider 未返回可用模型')?'上游未返回可用模型，请检查模型授权。'
+        :'探测失败，请检查上游地址和 API Key';
+      return reply.code(400).send({error:hint});
+    }
   });
   app.get('/agent-management/model-catalog',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;

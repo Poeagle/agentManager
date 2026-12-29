@@ -5,6 +5,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   LockKeyhole,
   Plus,
@@ -33,6 +35,8 @@ type Key = {
   agents?: { agent_id: string; name?: string; model: string; label?: string }[];
   base_url?: string;
   concurrency_limit: number | null;
+  created_at?: number;
+  can_reveal?: boolean;
   daily_limit: number | null;
   today: number;
   requests: number;
@@ -49,49 +53,339 @@ type Catalog = {
   keys: Key[];
   internal_keys?: Omit<Key, 'name' | 'expires_at' | 'revoked_at' | 'daily_limit' | 'concurrency_limit'>[];
   local_only: boolean;
+  network?: 'local' | 'lan' | 'https';
 };
 const button = 'agent-management-button';
 const primary = button + ' agent-management-button--primary';
-const field = 'w-full min-w-0';
 const count = (n: number | null) => n?.toLocaleString() ?? '—';
 
-function CopyField({ label, value }: { label: string; value: string }) {
-  const [feedback, setFeedback] = useState('');
+type Client = {
+  ip: string;
+  requests: number;
+  today: number;
+  probes: number;
+  last_model: string | null;
+  last_seen: number;
+};
+
+function KeyAccess({ item, base, network }: { item: Key; base?: string; network: Catalog['network'] }) {
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const available =
+    item.can_reveal && !item.revoked_at && (!item.expires_at || item.expires_at > estimatedServerNow());
+  async function access(copy: boolean) {
+    if (busy || !available) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const value =
+        secret ||
+        (await fetchJSON<{ secret: string }>(path + '/' + item.id + '/reveal', { method: 'POST' })).secret;
+      if (copy) {
+        await copyConversationText(value);
+        setNotice('密钥已复制');
+      } else setSecret(value);
+    } catch {
+      setNotice(copy ? '复制失败，请显示后手动复制' : '无法读取，请刷新后核对 Key 状态');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const local = item.agents || network === 'local';
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <input
-        className={field + ' flex-1 font-mono'}
-        aria-label={label}
-        readOnly
-        value={value}
-        onFocus={(e) => e.currentTarget.select()}
-      />
-      <button
-        type="button"
-        className={button}
-        onClick={async () => {
-          try {
-            await copyConversationText(value);
-            setFeedback('已复制');
-          } catch {
-            setFeedback('请手动复制');
-          }
-        }}
-      >
-        {feedback || '复制' + label}
-      </button>
+    <div className="ck-access">
+      <div>
+        <span>Base URL</span>
+        <code>{base || '地址不可用'}</code>
+        {base && <CopyAddress url={base} name="Base URL" />}
+      </div>
+      {!item.agents && (
+        <div>
+          <span>API Key</span>
+          {available ? (
+            <code>{secret || '••••••••••••••••••••••••'}</code>
+          ) : (
+            <span className="ck-muted">
+              {item.revoked_at
+                ? '已撤销'
+                : item.expires_at && item.expires_at <= estimatedServerNow()
+                  ? '已过期'
+                  : '仅签发人可查看新版 Key。旧版未保存原文，原 Key 仍可使用。'}
+            </span>
+          )}
+          {available && (
+            <div className="ck-row-actions">
+              <button
+                className="ck-copy"
+                type="button"
+                aria-label={secret ? '隐藏 API Key' : '显示 API Key'}
+                title={secret ? '隐藏 API Key' : '显示 API Key'}
+                aria-disabled={busy}
+                onClick={() => {
+                  if (secret) {
+                    setSecret('');
+                    setNotice('');
+                  } else void access(false);
+                }}
+              >
+                {secret ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+              <button
+                className="ck-copy"
+                type="button"
+                aria-label="复制 API Key"
+                title="复制 API Key"
+                aria-disabled={busy}
+                onClick={() => void access(true)}
+              >
+                <Copy size={15} />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      <p className="ck-muted">
+        {item.agents
+          ? '内部共享 Key 由平台管理，仅限本机已授权的 agent 使用。'
+          : local
+            ? '仅本机可用。其他机器需使用已配置的局域网或 HTTPS 入口。'
+            : network === 'lan'
+              ? '局域网 · 仅在可信内网使用 HTTP，请复制完整地址。'
+              : 'HTTPS 代理 · 使用完整地址和 API Key 连接。'}
+      </p>
     </div>
   );
 }
 
-function CopyAddress({ url, name }: { url: string; name: string }) {
+function Clients({ id, onRefresh }: { id: string; onRefresh: () => void }) {
+  const [page, setPage] = useState(0);
+  const query = useQuery({
+    queryKey: ['customer-model-clients', id],
+    queryFn: ({ signal }) =>
+      fetchJSON<{ clients: Client[]; unattributed: number }>(path + '/' + id + '/clients', { signal }),
+    gcTime: 0,
+    retry: false,
+  });
+  const clients = query.data?.clients ?? [];
+  const pages = Math.ceil(clients.length / 6);
+  const current = Math.min(page, Math.max(0, pages - 1));
+  return (
+    <section className="ck-clients" aria-label="调用来源">
+      <header>
+        <strong>调用来源</strong>
+        {query.data && <span className="ck-muted">{clients.length} 项</span>}
+        <div className="ck-row-actions">
+          {pages > 1 && (
+            <>
+              <button
+                className="ck-copy"
+                aria-label="上一页来源"
+                aria-disabled={!current}
+                onClick={() => current > 0 && setPage(current - 1)}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span>
+                {current + 1} / {pages}
+              </span>
+              <button
+                className="ck-copy"
+                aria-label="下一页来源"
+                aria-disabled={current + 1 >= pages}
+                onClick={() => current + 1 < pages && setPage(current + 1)}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </>
+          )}
+          <button
+            className="ck-copy"
+            aria-label="刷新调用来源"
+            title="刷新调用来源"
+            aria-disabled={query.isFetching}
+            onClick={() => {
+              if (!query.isFetching) {
+                void query.refetch();
+                onRefresh();
+              }
+            }}
+          >
+            <RefreshCw size={14} />
+          </button>
+        </div>
+      </header>
+      <div className="ck-client-frame">
+        <table aria-label="按 IP 统计调用">
+          <thead>
+            <tr>
+              <th>来源 IP</th>
+              <th>今日</th>
+              <th>累计</th>
+              <th>探测</th>
+              <th>最近模型</th>
+              <th>最近访问</th>
+            </tr>
+          </thead>
+          <tbody>
+            {clients.slice(current * 6, current * 6 + 6).map((row) => (
+              <tr key={row.ip}>
+                <td>{row.ip === 'unknown' ? '未知来源' : row.ip === 'other' ? '其他来源' : row.ip}</td>
+                <td>{count(row.today)}</td>
+                <td>{count(row.requests)}</td>
+                <td>{count(row.probes)}</td>
+                <td>{row.last_model ?? '—'}</td>
+                <td>{formatDisplayTimestamp(row.last_seen)}</td>
+              </tr>
+            ))}
+            {!clients.length && (
+              <tr>
+                <td colSpan={6} className="ck-no-ips">
+                  {query.isPending ? '正在读取…' : query.isError ? '读取失败，请刷新重试' : '暂无调用记录'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {!!query.data?.unattributed && (
+        <p className="ck-muted">{count(query.data.unattributed)} 次历史调用未记录 IP。</p>
+      )}
+      <p className="ck-muted">今日按 UTC 零点重置。转发失败计入调用，查询模型列表只计探测。</p>
+    </section>
+  );
+}
+
+function KeyDetails({
+  item,
+  account,
+  state,
+  network,
+  close,
+  refresh,
+}: {
+  item: Key;
+  account?: Account;
+  state: string;
+  network: Catalog['network'];
+  close: () => void;
+  refresh: () => void;
+}) {
+  const time = (value?: number | null) => (value ? formatDisplayTimestamp(value) : '—');
+  return (
+    <Dialog
+      appearance="manager"
+      size="lg"
+      width={804}
+      title="Key 详情"
+      onClose={close}
+      className="ck-dialog"
+      actions={
+        <span className="ck-state" data-state={state}>
+          {state}
+        </span>
+      }
+    >
+      <div className="ck-detail">
+        <header>
+          <strong>{item.name}</strong>
+          <span>{account?.name ?? item.account}</span>
+          <code>Key ID {item.id}</code>
+        </header>
+        <KeyAccess item={item} base={item.base_url ?? account?.base_url} network={network} />
+        <dl>
+          <div className="ck-model-row">
+            <dt>可用模型</dt>
+            <dd>
+              {item.models.map((model) => (
+                <span key={model}>{model}</span>
+              ))}
+            </dd>
+          </div>
+          <div>
+            <dt>今日调用 / 日限</dt>
+            <dd>
+              {count(item.today)} / {count(item.daily_limit)}
+            </dd>
+          </div>
+          <div>
+            <dt>并发上限</dt>
+            <dd>{count(item.concurrency_limit)}</dd>
+          </div>
+          <div>
+            <dt>回执 / 请求</dt>
+            <dd>
+              {count(item.receipts)} / {count(item.requests)}
+            </dd>
+          </div>
+          <div>
+            <dt>输入 / 缓存 / 输出 Token</dt>
+            <dd>{[item.input_tokens, item.cached_tokens, item.output_tokens].map(count).join(' / ')}</dd>
+          </div>
+          {!item.agents && (
+            <>
+              <div>
+                <dt>创建时间</dt>
+                <dd>{time(item.created_at)}</dd>
+              </div>
+              <div>
+                <dt>到期时间</dt>
+                <dd>{time(item.expires_at)}</dd>
+              </div>
+            </>
+          )}
+          <div>
+            <dt>最近调用</dt>
+            <dd>{time(item.last_used_at)}</dd>
+          </div>
+        </dl>
+        {item.agents ? (
+          <section>
+            <strong>连接的 agent</strong>
+            {item.agents.length ? (
+              item.agents.map((a, i) => (
+                <p key={i}>
+                  {a.name ? a.name + ' · ' : ''}
+                  {a.label || a.agent_id} · {a.model}
+                </p>
+              ))
+            ) : (
+              <p>暂无连接</p>
+            )}
+          </section>
+        ) : (
+          <Clients id={item.id} onRefresh={refresh} />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="ck-new-field">
+      <span>{label}</span>
+      <textarea
+        aria-label={label}
+        readOnly
+        rows={2}
+        value={value}
+        onFocus={(event) => event.currentTarget.select()}
+      />
+      <CopyAddress url={value} name={label} sensitive={label === '密钥'} />
+    </div>
+  );
+}
+
+function CopyAddress({ url, name, sensitive = false }: { url: string; name: string; sensitive?: boolean }) {
   const [feedback, setFeedback] = useState('');
   return (
     <button
       type="button"
       className="ck-copy"
-      title={feedback || '复制地址 · ' + url}
-      aria-label={'复制地址 · ' + name}
+      title={feedback || (sensitive ? '复制密钥' : '复制地址 · ' + url)}
+      aria-label={sensitive ? '复制密钥' : '复制地址 · ' + name}
       onBlur={() => setFeedback('')}
       onClick={async () => {
         try {
@@ -339,7 +633,7 @@ export function CustomerKeys() {
           {query.data && (
             <span className="ck-network">
               <LockKeyhole size={12} />
-              {query.data.local_only ? '仅本机' : 'HTTPS 代理'}
+              {query.data.local_only ? '仅本机' : query.data.network === 'lan' ? '局域网' : 'HTTPS 代理'}
             </span>
           )}
           <button
@@ -569,72 +863,21 @@ export function CustomerKeys() {
         </div>
       )}
       {selected && (
-        <Dialog appearance="manager" title="Key 详情" onClose={close}>
-          <dl className="ck-detail">
-            <dt>名称</dt>
-            <dd>{selected.name}</dd>
-            <dt>Key ID</dt>
-            <dd>{selected.id}</dd>
-            <dt>上游账号</dt>
-            <dd>{byId.get(selected.account)?.name ?? selected.account}</dd>
-            <dt>可用模型</dt>
-            <dd>{selected.models.join('、')}</dd>
-            {selected.agents ? (
-              <>
-                <dt>连接的 agent</dt>
-                <dd>
-                  {selected.agents.length
-                    ? selected.agents.map((a, i) => (
-                        <div key={i}>
-                          {a.name ? a.name + ' · ' : ''}
-                          {a.label || a.agent_id} · {a.model}
-                        </div>
-                      ))
-                    : '暂无连接'}
-                </dd>
-              </>
-            ) : (
-              <>
-                <dt>每日请求上限</dt>
-                <dd>{count(selected.daily_limit)}</dd>
-                <dt>并发上限</dt>
-                <dd>{count(selected.concurrency_limit)}</dd>
-              </>
-            )}
-            <dt>输入 / 缓存 / 输出</dt>
-            <dd>
-              {[selected.input_tokens, selected.cached_tokens, selected.output_tokens].map(count).join(' / ')}
-            </dd>
-            <dt>回执 / 请求</dt>
-            <dd>
-              {count(selected.receipts)} / {count(selected.requests)}
-            </dd>
-            <dt>最近调用</dt>
-            <dd>{selected.last_used_at ? formatDisplayTimestamp(selected.last_used_at) : '暂无'}</dd>
-          </dl>
-          {selectedAccount && (
-            <CopyField label="地址" value={selected.base_url ?? selectedAccount.base_url} />
-          )}
-          {selected.agents ? (
-            <p className="ck-muted mt-3">
-              同一账号的 agent 共用内部 Key，由平台自动管理，仅限本机已授权会话使用。
-            </p>
-          ) : (
-            <p className="ck-muted mt-3">
-              将地址设为 Base URL，使用 Authorization: Bearer &lt;API Key&gt;。GET /models
-              查看模型，按协议调用 POST /responses 或 POST /chat/completions。
-            </p>
-          )}
-          <p className="ck-muted mt-3">
-            日限按 UTC 零点重置，转发失败也计入请求数。Token 仅累计已收到的回执，缺失项显示为 —。
-          </p>
-        </Dialog>
+        <KeyDetails
+          key={selected.id}
+          item={selected}
+          account={selectedAccount}
+          state={status(selected)}
+          network={query.data?.network ?? (query.data?.local_only ? 'local' : 'https')}
+          close={close}
+          refresh={() => void query.refetch()}
+        />
       )}
       {create && (
         <Dialog
           appearance="manager"
           size="lg"
-          width={540}
+          width={secret ? 740 : 540}
           initialFocus={nameInput}
           title={secret ? 'API Key 已创建' : '创建 API Key'}
           busy={busy}
@@ -642,7 +885,7 @@ export function CustomerKeys() {
         >
           {secret ? (
             <div className="flex flex-col gap-3 text-sm">
-              <p>{create.name} · 密钥只显示一次，请妥善保存。</p>
+              <p>{create.name} · 请妥善保管密钥，签发人可在详情中再次查看。</p>
               <CopyField label="地址" value={create.base_url} />
               <CopyField label="密钥" value={secret} />
               <button className={primary + ' self-end'} onClick={close}>

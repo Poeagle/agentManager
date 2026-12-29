@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 模型 Key 详情和调用 IP
+
+7.33.0 将模型网关统一为 `/api/v1`，由 Key 决定账号。旧的带账号路径已移除，替换完整 Base URL 即可，无须重新签发。在 `customer_key.list` 增加 `network` 和手动 Key 的 `can_reveal`。管理员用 `customer_key.clients` 按手动 Key ID 查询 IP、今日和累计调用、模型探测和最近活动。仅签发管理员可用 `customer_key.reveal` 通过私密传输读取仍有效且有密文的 Key。上游探测失败时返回不含凭据的连接或权限提示。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 ## 简要压缩前后 Token
 
 7.32.0 为 openCode、dsh 和 Pi 的回答统计和实时进度补充 `first_input_tokens`、`last_total_tokens`。网页归档沿用所有者权限和分隔线字段。可选的 `freshInterestIntervalMs` 指定用户交互后前台页面的续期间隔。见[会话分隔线](agent-abstraction.md#会话分隔线)。

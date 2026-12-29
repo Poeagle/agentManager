@@ -336,3 +336,19 @@ it('counts one name per URL without replacing conflicting credentials or leaking
   expect(apiSecret('codex', 'old') === 'only-codex' && apiSecret('pi', 'old') === 'only-pi').toBe(true);
   expect(uniqueKeyChoices(choices)).toHaveLength(2);
 });
+
+it('reports refused ports and failed authentication separately without exposing upstream text',async()=>{
+  const probe=vi.spyOn(getAgent('codex').management.apiKeyProbe!,'detect');
+  for(const [failure,hint] of [
+    [new Error('fixture-only',{cause:{code:'ECONNREFUSED'}}),'端口拒绝连接'],
+    [new Error('模型探测失败 (401: fixture-only)'),'认证失败'],
+    [new Error('模型探测失败 (403: fixture-only)'),'访问被拒绝'],
+  ] as const){
+    probe.mockRejectedValueOnce(failure);
+    const response=await app.inject({url:'/api/agent-management/upstreams/detect',method:'POST',
+      headers:{cookie:'agentmanager_session='+createSession(admin)},payload:{baseUrl:'http://192.168.12.10:8080/v1',apiKey:'fixture-only'}});
+    expect(response.statusCode).toBe(400);
+    expect(response.body).toContain(hint);
+    expect(response.body).not.toContain('fixture-only');
+  }
+});

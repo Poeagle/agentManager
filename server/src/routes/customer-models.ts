@@ -6,12 +6,18 @@ import {
   recordModelUsage,
 } from '../services/agents/model-gateway.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { isIP } from 'node:net';
+import { requestLoginMetadata } from '../services/login-metadata.js';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import {
   customerAliases,
+  customerClients,
+  privateIPv4,
+  recordCustomerClient,
+  revealCustomerKey,
   customerSources,
   forwardCustomerModel,
   issueCustomerKey,
@@ -23,7 +29,7 @@ import {
 import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
-const base = '/model-gateway/:account/v1';
+const base = '/v1';
 const create = z.strictObject({
   account: z.string().length(24),
   name: z.string().trim().min(1).max(80),
@@ -42,39 +48,44 @@ function fail(reply: FastifyReply, status: number, message: string) {
 }
 function authenticate(req: FastifyRequest) {
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
-  return lookupCustomerKey(token, (req.params as { account: string }).account);
+  return lookupCustomerKey(token);
 }
 
 async function gate(req: FastifyRequest, reply: FastifyReply, protocol: string) {
   reply.header('Cache-Control', 'no-store');
   const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
-  // Require an explicit HTTPS reverse-proxy origin for off-host requests.
-  // Never trust a client IP supplied via the dashboard dev proxy.
   const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
   const internal = token.startsWith(agentKeyPrefix) && token.length === agentKeyPrefix.length + 43;
   const origin = internal ? undefined : customerOrigin();
-  if (
-    !local ||
-    req.headers['x-agentmanager-client-ip'] !== undefined ||
-    (!origin &&
-      (!['127.0.0.1', 'localhost', '[::1]'].includes(req.hostname) ||
-        ['forwarded', 'x-forwarded-for', 'x-real-ip', 'x-forwarded-host', 'x-forwarded-proto', 'origin'].some(
-          (h) => h in req.headers,
-        ))) ||
-    (origin && (req.headers.host !== new URL(origin).host || req.headers['x-forwarded-proto'] !== 'https'))
-  )
-    return fail(reply, 403, 'Model gateway access denied');
+  const proxy = req.headers['x-agentmanager-client-ip'];
+  const forwarded = [
+    'forwarded',
+    'x-forwarded-for',
+    'x-real-ip',
+    'x-forwarded-host',
+    'x-forwarded-proto',
+    'origin',
+  ].some((name) => name in req.headers);
+  // Vite overwrites the peer header from its socket. Only accept that route
+  // for an explicitly configured private address, never for runtime grants.
+  const https = origin?.startsWith('https:');
+  const direct =
+    !https && !forwarded && proxy === undefined && ['127.0.0.1', 'localhost', '[::1]'].includes(req.hostname);
+  const configured = origin && req.headers.host === new URL(origin).host;
+  const lan =
+    configured &&
+    !https &&
+    !forwarded &&
+    typeof proxy === 'string' &&
+    isIP(proxy) &&
+    privateIPv4(requestLoginMetadata(req).ip ?? '');
+  const reverse = configured && https && proxy === undefined && req.headers['x-forwarded-proto'] === 'https';
+  if (!local || !(direct || lan || reverse)) return fail(reply, 403, 'Model gateway access denied');
   if (internal) {
     // Keep the native stream intact (including SDKs sending text/plain).
     // Runtime grants are loopback-only even when the customer proxy is enabled.
     reply.hijack();
-    await dispatchAgentRequest(
-      token,
-      (req.params as { account: string }).account,
-      protocol,
-      req.raw,
-      reply.raw,
-    );
+    await dispatchAgentRequest(token, protocol, req.raw, reply.raw);
     return reply;
   }
   if (!authenticate(req)) return fail(reply, 401, 'Invalid or expired customer key');
@@ -161,12 +172,13 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     const accounts = customerSources(req.user!.id, undefined, aliases).map((source) => source.info);
     return {
       accounts,
-      keys: keyList().map(key => {
+      keys: keyList(req.user!.id).map((key) => {
         const account = aliases.get(key.account);
-        return account ? {...key, account, base_url:modelBaseUrl(key.account, customerOrigin())} : key;
+        return { ...key, account: account ?? key.account, base_url: modelBaseUrl(customerOrigin()) };
       }),
       internal_keys: internalKeys(req.user!.id, accounts, aliases),
       local_only: !customerOrigin(),
+      network: customerOrigin()?.startsWith('http:') ? 'lan' : customerOrigin() ? 'https' : 'local',
     };
   });
   app.post(management, { onRequest: admin }, async (req, reply) => {
@@ -182,9 +194,27 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     if (!issued) return reply.code(409).send({ error: '已达到有效手动 Key 上限' });
     return issued;
   });
+  app.get<{ Params: { id: string } }>(
+    management + '/:id/clients',
+    { onRequest: admin },
+    async (req, reply) => {
+      return customerClients(req.params.id) ?? reply.code(404).send({ error: '手动 Key 不存在' });
+    },
+  );
+  app.post<{ Params: { id: string } }>(
+    management + '/:id/reveal',
+    { onRequest: admin },
+    async (req, reply) => {
+      const result = revealCustomerKey(req.params.id, req.user!.id);
+      if (result.status !== undefined) return reply.code(result.status).send({ error: result.error });
+      return result;
+    },
+  );
   app.delete<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
     const result = getDb()
-      .prepare('UPDATE customer_model_keys SET revoked_at=COALESCE(revoked_at,?) WHERE id=?')
+      .prepare(
+        'UPDATE customer_model_keys SET sealed_secret=NULL, revoked_at=COALESCE(revoked_at,?) WHERE id=?',
+      )
       .run(Date.now(), req.params.id);
     if (!result.changes) return reply.code(404).send({ error: '手动 Key 不存在' });
     return { ok: true };
@@ -201,14 +231,21 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       async handler(req, reply) {
         const key = authenticate(req);
         if (!key) return fail(reply, 401, 'Invalid or expired customer key');
-        const account = (req.params as { account: string }).account;
+        const account = key.account;
         const source = customerSources(key.issuer, key.binding).find(
           (s) => s.info.id === account && s.info.enabled,
         );
         if (!source) return fail(reply, 403, 'Account unavailable');
         const allowed: string[] = JSON.parse(key.models);
         const models = source.info.models.filter((m) => allowed.includes(m.model));
-        if (path === 'models')
+        const real = req.headers['x-real-ip'];
+        const ip = customerOrigin()?.startsWith('https:')
+          ? typeof real === 'string' && isIP(real)
+            ? real
+            : 'unknown'
+          : (requestLoginMetadata(req).ip ?? 'unknown');
+        if (path === 'models') {
+          recordCustomerClient(key.id, ip);
           return {
             object: 'list',
             data: models.map(({ model, protocol }) => ({
@@ -218,6 +255,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
               protocol,
             })),
           };
+        }
         const body = req.body as Record<string, unknown>;
         if (!body || typeof body !== 'object' || !inline(body, path === 'chat/completions'))
           return fail(reply, 400, 'Use stateless text input and function tools only');
@@ -234,7 +272,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
-        if (count >= key.concurrency_limit || total >= 64 || !reserveCustomerRequest(key.id))
+        if (
+          count >= key.concurrency_limit ||
+          total >= 64 ||
+          !reserveCustomerRequest(key.id, ip, selected.model)
+        )
           return fail(reply, 429, 'Request limit reached');
         active.set(key.id, count + 1);
         total++;

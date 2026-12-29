@@ -281,3 +281,13 @@ it('emits tool item creation before argument deltas and completes once', async (
   expect(body.match(/event: response.completed/g)).toHaveLength(1);
   expect(body).toContain('"arguments":"{\\"q\\":\\"x\\"}"');
 });
+
+it('discovers declared gateway protocols without consuming inference quota',async()=>{
+  const request=vi.fn().mockImplementation(async()=>Response.json({data:[
+    {id:'gateway-model',owned_by:'gateway',protocol:'chat/completions'},
+  ]}));
+  vi.stubGlobal('fetch',request);
+  const result=await detectProviderProtocol('http://192.168.12.10:8080/api/v1','fixture-only');
+  expect(result.protocol).toBe('chat_completions');
+  expect(request).toHaveBeenCalledTimes(1);
+});

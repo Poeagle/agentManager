@@ -129,7 +129,12 @@ export async function probeProviderModels(
   endpoint: string,
   apiKey: string,
 ): Promise<DetectedModel[]> {
-  const response = await fetch(providerApiUrl(endpoint, 'models'), {
+  return (await probeDirectory(endpoint,apiKey)).models;
+}
+
+async function probeDirectory(endpoint:string,apiKey:string) {
+  const modelsUrl=providerApiUrl(endpoint,'models');
+  const response = await fetch(modelsUrl, {
     headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
     redirect: 'error',
     signal: AbortSignal.timeout(20_000),
@@ -142,13 +147,21 @@ export async function probeProviderModels(
   }
   const body = await response.json() as { data?: Array<Record<string, unknown>> };
   if (!Array.isArray(body.data)) throw Error('模型列表格式无效');
-  return body.data.flatMap(item => typeof item?.id === 'string' && item.id.trim()
+  const models = body.data.flatMap(item => typeof item?.id === 'string' && item.id.trim()
     ? [{
         model: item.id.trim(),
         name: typeof item.name === 'string' ? item.name : item.id.trim(),
         ...detectedModelMetadata(item.id.trim(), endpoint, item),
       }]
     : []);
+  // The model gateway declares its protocol. A synthetic generation here
+  // would count against the user's daily limit even on a failed probe.
+  const protocol=body.data[0]?.protocol;
+  const declared = new URL(modelsUrl).pathname==='/api/v1/models' &&
+    body.data.every(item=>item?.owned_by==='gateway'&&item.protocol===protocol)
+    ? protocol==='responses'?'responses':protocol==='chat/completions'?'chat_completions':undefined
+    :undefined;
+  return {models,declared} as const;
 }
 
 const PROBE_OUTPUT_TOKENS = 8;
@@ -361,7 +374,9 @@ export async function detectProviderProtocol(
   if (isGeminiHost(endpoint)) return detectGeminiProtocol(endpoint, apiKey);
   let models: DetectedModel[];
   try {
-    models = await probeProviderModels(endpoint, apiKey);
+    const directory=await probeDirectory(endpoint,apiKey);
+    models=directory.models;
+    if(models.length&&directory.declared)return {protocol:directory.declared,models};
   } catch (error) {
     if (canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
     throw error;

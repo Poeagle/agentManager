@@ -15,8 +15,8 @@ export function issueModelSecret(account?: string) {
     : 'sk-octo-' + randomBytes(32).toString('base64url');
 }
 
-export function modelBaseUrl(account: string, origin = 'http://127.0.0.1:' + config.port) {
-  return origin + '/api/model-gateway/' + account + '/v1';
+export function modelBaseUrl(origin = 'http://127.0.0.1:' + config.port) {
+  return origin + '/api/v1';
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse, signal: AbortSignal) => Promise<void>;
@@ -62,7 +62,7 @@ export function bindModelGateway(
   });
   return {
     token,
-    url: modelBaseUrl(account),
+    url: modelBaseUrl(),
     headers: { 'x-octo-runtime': id },
     async close() {
       bindings.delete(id);
@@ -78,14 +78,13 @@ export function runtimeBinding(token: string, runtime: string | string[] | undef
 
 export async function dispatchAgentRequest(
   token: string,
-  account: string,
   protocol: string,
   req: IncomingMessage,
   res: ServerResponse,
 ) {
   const binding = runtimeBinding(token, req.headers['x-octo-runtime']);
   if (!binding?.handle) return res.writeHead(401).end();
-  if (binding.account !== account || binding.protocol !== protocol) return res.writeHead(403).end();
+  if (binding.protocol !== protocol) return res.writeHead(403).end();
   if (binding.active.size >= 8) return res.writeHead(429).end();
   const controller = new AbortController();
   binding.active.add(controller);
@@ -174,7 +173,7 @@ export function internalKeys(user: string, accounts: { id: string; models: { mod
   return accounts.map(({ id, models }) => ({
     id: 'internal-' + id,
     account: id,
-    base_url: modelBaseUrl(id),
+    base_url: modelBaseUrl(),
     agents: (members.get(id) ?? [id]).flatMap(member => links.get(member) ?? []),
     models: models.map((m) => m.model),
     ...(query.get(JSON.stringify(members.get(id) ?? [id])) as object),

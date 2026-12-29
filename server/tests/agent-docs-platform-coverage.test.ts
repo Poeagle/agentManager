@@ -1741,6 +1741,14 @@ it('issues a customer key only over private transport and revokes it as the curr
   expect((await stat(output)).mode & 0o777).toBe(0o600);
   const {id,secret} = JSON.parse(await readFile(output,'utf8'));
   expect(secret.startsWith('sk-octo-')).toBe(true);
+  const clients={endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',path_params:{id}};
+  expect((await invoke(clients)).json().data).toEqual({clients:[],unattributed:0});
+  expect((await invocation(clients)).statusCode).toBe(403);
+  const reveal={endpoint_id:'POST /api/agent-management/customer-keys/:id/reveal',path_params:{id}};
+  expect((await invoke({...reveal,request_id:'no-secret'})).statusCode).toBe(422);
+  const privateFile=join(fixture.dir,'revealed.json');
+  expect((await python(['call-transport','--output',privateFile],reveal,token)).includes(secret)).toBe(false);
+  expect(JSON.parse(await readFile(privateFile,'utf8')).secret===secret).toBe(true);
   const revoke = {endpoint_id:'DELETE /api/agent-management/customer-keys/:id',path_params:{id}};
   expect((await invocation({...revoke,request_id:'denied'})).json().result.status_code).toBe(403);
   expect((await invoke({...revoke,request_id:'revoke-key'})).json().result.data.ok).toBe(true);

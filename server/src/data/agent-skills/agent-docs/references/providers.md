@@ -85,11 +85,11 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 独立保留，访问地址优先用该行 `keys[].base_url`，缺省时用对应账号地址。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
 
-管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。
+管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。`network` 为 `local` 时仅限本机，`lan` 为可信局域网 HTTP 入口，`https` 为 HTTPS 代理。直接使用返回的完整 Base URL，不能把回环地址直接改为服务器 IP。模型探测报端口拒绝连接时，先核对监听地址和端口。
 
-用户明确要求签发并指定接收方式时，通过网页或[私密传输](files.md)使用 `customer_key.create`。必填账号、名称和至少一个可用模型。可选 `daily_limit` 为 1–1000000 次，默认每天 100 次，`concurrency_limit` 为 1–8，默认 4，`days` 为 1–365，默认 30 天。不要将一次性 `secret` 放入对话、日志或项目文件。
+用户明确要求签发并指定接收方式时，通过网页或[私密传输](files.md)使用 `customer_key.create`。必填账号、名称和至少一个可用模型。可选 `daily_limit` 为 1–1000000 次，默认每天 100 次，`concurrency_limit` 为 1–8，默认 4，`days` 为 1–365，默认 30 天。不要将 `secret` 放入对话、日志或项目文件。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
@@ -101,6 +101,16 @@ JSON
 
 ```sh
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
+```
+
+查某个手动 Key 的来源 IP 和次数，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"clients","path_params":{"id":"<手动 Key ID>"}}`。`clients` 按最近活动时间 `last_seen` 倒序，`requests` 计已受理推理，`probes` 单列成功的模型列表查询。`other` 汇总 256 个地址以外的请求，`unknown` 表示代理来源不明，`unattributed` 是没有 IP 记录的历史请求。
+
+仅在用户明确要求并指定私密接收方式时，签发管理员可对 `can_reveal=true` 的 Key 使用私密传输取回原文。旧版、过期、撤销的 Key 返回 409，内部 Key 不支持。禁止把密钥写入普通响应。
+
+```sh
+python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
+{"endpoint_id":"POST /api/agent-management/customer-keys/:id/reveal","path_params":{"id":"<手动 Key ID>"}}
+JSON
 ```
 
 按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要撤销时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。

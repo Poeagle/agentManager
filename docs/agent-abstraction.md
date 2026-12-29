@@ -797,8 +797,12 @@ Pi、OpenCode 和 DeepSeek Harness 直接使用平台回环端口和账号固定
 
 ## 客户模型网关
 
-管理员通过「Agent 配置 → 模型 API」为自己能管理的 API 上游或已登录的订阅账号直接签发独立密钥，见[操作说明](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。每个来源使用固定路径 `/api/model-gateway/{account}/v1`。服务端按来源绑定、订阅登录身份或 API 目的地址和协议生成账号标识。客户调用复用平台的模型目录和上游转发，跳过 agent 创建、会话和工具执行。每次重新校验签发者、控制权限、来源、登录身份和可用模型。手动 Key 可单独撤销，内部调用不受影响。
+管理员通过「Agent 配置 → 模型 API」为自己能管理的 API 上游或已登录的订阅账号直接签发独立密钥，见[操作说明](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。所有模型 Key 使用统一路径 `/api/v1`，服务端按 Key 识别来源和授权模型。旧的账号路径已移除。服务端按来源绑定、订阅登录身份或 API 目的地址和协议生成账号标识。客户调用复用平台的模型目录和上游转发，跳过 agent 创建、会话和工具执行。每次重新校验签发者、控制权限、来源、登录身份和可用模型。手动 Key 可单独撤销，内部调用不受影响。
 
 客户通过 Bearer Key 访问 `GET /models` 和模型标注的推理协议。只传无状态文本和函数调用，工具由客户执行。禁用上游会话引用和托管工具。Responses 请求的缓存键按账号、客户 Key、模型和客户提供的会话标识隔离。同一客户有多个会话时应分别提供稳定的 `session-id` 或 `prompt_cache_key`。上游决定实际命中。单次请求体最多 4 MiB，转发最长 10 分钟，每个手动 Key 的并发上限为 1–8，默认 4，全进程最多 64 个。UTC 日限在转发前扣一次，失败也占次数，不重发。查模型不扣次数。Codex 订阅回执也会按「客户 API」汇总至账号报表，不归入签发人的项目。Token 只累计收到的用量回执，缺失缓存数据时显示未知。撤销阻止后续请求，已发出的请求可继续完成。
 
-默认只能从服务端回环地址直接调用，拒绝前端代理和转发头。对外部署须另行配置同机 HTTPS 反向代理和服务端 `AGENTMANAGER_CUSTOMER_ORIGIN`（如 `https://api.example.org`，不带路径或尾斜线）。仅代理 `/api/model-gateway/` 至回环后端，覆盖 Host 为指定域名并设置 `X-Forwarded-Proto: https`，关闭流式缓冲。保护后端监听端口，禁止对外转发管理接口。该变量本身不会创建监听器或修改防火墙。
+手动 Key 的校验仍用摘要。新签发的密钥用平台凭据密钥加密存储，只有签发管理员可按需查看有效密钥，撤销时清空密文。旧版只保留摘要的 Key 继续有效，无法恢复原文。按 Key 聚合来源 IP，模型列表探测单独计数。超过 256 个地址后新增地址汇总到其他来源。
+
+默认只能从服务端回环地址直接调用，拒绝前端代理和转发头。开发实例在可信内网可显式配置 `AGENTMANAGER_CUSTOMER_LAN_ORIGIN=http://<服务器私网 IPv4>:<Vite 端口>`，仅手动 Key 可通过指定 Host 和本机 Vite 代理使用，要求代理覆盖真实来源为私网 IPv4，拒绝其他转发头及浏览器 Origin。HTTP 无传输加密，不能向公网暴露。内部 Key 始终限本机。HTTPS 配置优先。
+
+对外部署须另行配置同机 HTTPS 反向代理和服务端 `AGENTMANAGER_CUSTOMER_ORIGIN`（如 `https://api.example.org`，不带路径或尾斜线）。仅代理 `/api/v1/` 至回环后端，覆盖 Host 为指定域名并设置 `X-Forwarded-Proto: https`，覆盖 `X-Real-IP` 为客户端地址（缺失或无效则记为未知），关闭流式缓冲。保护后端监听端口，禁止对外转发管理接口。该变量本身不会创建监听器或修改防火墙。

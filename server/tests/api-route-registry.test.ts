@@ -126,6 +126,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/archive',transport:'user'}]);
     expect(catalog.describe('GET /api/sessions/:id/conversation/archive', {agent_api:'read'})?.parameters)
       .toContain('statistics.conclusion');
+    expect(catalog.search('客户 Key 调用 IP 次数',{settings:'write'},1,'GET')).toMatchObject([
+      {endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',invoke:true}]);
+    expect(catalog.describe('POST /api/agent-management/customer-keys/:id/reveal',{settings:'write'}))
+      .toMatchObject({transport:'secret'});
     expect(catalog.search('创建客户 API Key', {settings:'write'}, 1, 'POST')).toMatchObject([
       {endpoint_id:'POST /api/agent-management/customer-keys',transport:'secret'}]);
     expect(catalog.describe('GET /api/agent-management/customer-keys',{settings:'write'})).toMatchObject({invoke:true,parameters:expect.stringContaining('internal_keys')});
@@ -137,7 +141,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .not.toContain('authorized');
     expect(catalog.describe('PUT /api/agent-management/customer-keys/subscriptions/:account',{settings:'write'}))
       .toBeUndefined();
-    expect(catalog.describe('POST /api/model-gateway/:account/v1/responses',grants)?.invoke).toBeUndefined();
+    expect(catalog.describe('POST /api/v1/responses',grants)?.invoke).toBeUndefined();
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
     const resetGrants = {agent_api:'write',settings:'write'} as const;
     expect(catalog.search('使用 Codex 重置卡', resetGrants, 1, 'POST'))
