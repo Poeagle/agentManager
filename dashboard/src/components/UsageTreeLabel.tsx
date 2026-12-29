@@ -12,7 +12,7 @@ export function UsageTreeLabel({label,title,kind,childKind,size,depth,open,toggl
 }){
   const Icon=icons[kind];
   const count=hideCount||!size?null:<span className="ci-count">
-    {countColor?<span style={{color:countColor}}>{size}</span>:size} {names[childKind??'date']}
+    {countColor?<span style={{color:countColor}}>{size}</span>:size}<span className="ci-count-unit"> {names[childKind??'date']}</span>
   </span>;
   const content=<>{Icon&&<Icon size={14} aria-hidden="true"/>}
     <span className="ci-group-title" title={title||label}>{label}</span>

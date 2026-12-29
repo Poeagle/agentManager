@@ -383,7 +383,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<>{!subscription&&<th>排名</th>}<th>{label}{subscription && <span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span>}</th>
-        {subscription && <><th className="ranking-activity">活跃时间</th><th>调用次数</th><th className="ranking-detail">输入</th>
+        {subscription && <><th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th><th className="ranking-detail">输入</th>
           <th className="ranking-detail" title="已包含在输入中">缓存输入</th>
           <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th></>}
         <th>Token{subscription && <span className="ranking-detail"> (USD)</span>}</th>

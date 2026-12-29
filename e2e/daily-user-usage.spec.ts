@@ -721,7 +721,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       usd_breakdown:{input:201.1,cache:120.1,output:231.45,reasoning:null},
       tokens:{input_tokens:881100000,cached_input_tokens:852000000,output_tokens:11500000,total_tokens:892600000},
       usd_coverage:{covered:1623,total:1623}};
-    return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[{name:'研发工作台',...details,last_active_ms:Date.parse(at(-1)),children:[
+    return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[{name:'dolphindb_manager',...details,last_active_ms:Date.parse(at(-1)),children:[
       {name:'成员甲',...details,last_active_ms:Date.parse(at(-1))}]}]}}});
   });
   let balance = '58599.943133';
@@ -731,7 +731,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   const check = async (scope:Locator, view:string) => {
     const bar = scope.locator('.conversation-reading-toolbar');
     const account = bar.locator('.conversation-active-account');
-    for (const width of [1600,1004,390,320]) {
+    for (const width of [1600,1004,390,375,320]) {
       await page.setViewportSize({width,height:900});
       if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('(92% | 69.08)')).toBeInViewport({ratio:1});
@@ -743,7 +743,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await bar.screenshot({path:info.outputPath(`${view}-${width}.png`)});
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
-      await expect(ranking.getByRole('rowheader')).toHaveText('研发工作台1 用户');
+      await expect(ranking.getByRole('rowheader')).toHaveText('dolphindb_manager1 用户');
       await expect(ranking.getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'调用次数'})).toBeInViewport({ratio:1});
       await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});
@@ -781,14 +781,25 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
       await page.mouse.move(0,0);
       const parent=ranking.locator('tbody tr').first();
+      if(width<880){
+        const layout=await parent.evaluate(row=>{
+          const title=row.querySelector('.ci-group-title')!;
+          const fields=row.querySelectorAll('.ci-group-title, .ci-count, time');
+          const bounds=Array.from(fields).filter(el=>el.getClientRects().length).map(el=>el.getBoundingClientRect());
+          return {clipped:title.scrollWidth-title.clientWidth,
+            height:Math.max(...bounds.map(rect=>rect.bottom))-Math.min(...bounds.map(rect=>rect.top))};
+        });
+        expect(layout.height).toBeLessThan(20);
+        if(width>=375)expect(layout.clipped).toBe(0);
+      }
       const surface=await ranking.evaluate(el=>getComputedStyle(el).backgroundColor);
       const neutral=await parent.locator('time').evaluate(el=>getComputedStyle(el).color);
-      const values=parent.locator('td:not(.ranking-activity):not(:has(span)):visible, td.ranking-detail:visible > span, .ci-count:visible > span');
+      const values=parent.locator('td:not(.ranking-activity):not(:has(span)):visible, td.ranking-detail:visible > span, .ci-count:visible > span:first-child');
       const shades=await values.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color));
       expect(shades).toHaveLength(width>=880?12:width===320?4:5);
       expect(shades).not.toContain(neutral);
       await expect(parent).toHaveCSS('background-color',surface,{timeout:1500});
-      await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
+      await ranking.getByRole('button',{name:'展开 dolphindb_manager'}).click();
       await expect(ranking.getByRole('rowheader',{name:'成员甲'})).toHaveText('成员甲');
       await expect(ranking.locator('td.ranking-activity time')).toHaveCount(2);
       const offsets=await ranking.locator('.ci-group-title').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().left));
