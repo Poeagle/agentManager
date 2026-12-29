@@ -6,7 +6,7 @@ import { providerRemoved, runtimeProviders, deriveAgentSecret } from '../managem
 import { providerApiKey, providerApiKeyConfigured } from './management.js';
 import type { ModelSource } from '../stdio/provider.js';
 
-function providers(user: string) {
+function providers(user: string,agent?: string|null) {
   return runtimeProviders('codex').flatMap(({ id, name, fields, enabled }) => {
     const binding = 'provider:' + id;
     if (
@@ -24,7 +24,7 @@ function providers(user: string) {
     const models = fields.models.filter((model) => /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(model));
     if (!models.length) return [];
     return [
-      { id: binding, name, models, defaultModel: models.find((m) => m === fields.defaultModel) ?? models[0] },
+      { id: binding, name, models, defaultModel: models.find((m) => m === (agent&&fields['default:'+agent]||fields.defaultModel)) ?? models[0] },
     ];
   });
 }

@@ -197,10 +197,10 @@ export function stdioAdapter(
     management: {
       async initializeApiKey(keyId,user){
         const binding=owner.bindingFor(keyId);
-        const choice=providers(user).find(p=>p.id===binding);
+        const choice=providers(user).find(p=>p.id===binding||p.api_key_id===keyId);
         if(!choice||!driver.command||!await findExecutable(driver.command()))throw Error('启动命令或 Key 不可用');
-        metadataFor(binding)(choice.defaultModel);
-        source.route(binding);
+        metadataFor(choice.id)(choice.defaultModel);
+        source.route(choice.id);
         return 'prepared';
       },
       ...management({

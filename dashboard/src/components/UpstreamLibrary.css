@@ -30,7 +30,10 @@
   max-width: 340px;
   margin-right: auto;
 }
-.library-search input {
+.library-nav .library-search input[type='search'] {
+  border: none;
+  padding: 0;
+  box-shadow: none;
   color: var(--text-primary);
   background: none;
   outline: 0;
@@ -353,4 +356,96 @@
   .library-row > strong button {
     margin: -4px -10px;
   }
+}
+
+.shared-key-row > strong button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  text-align: left;
+}
+.shared-key-row > strong button span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.shared-key-row [aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.key-usage,
+.key-conflict,
+.key-details {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.key-usage {
+  padding: 0 16px 10px 35px;
+}
+.key-usage b {
+  color: var(--text-primary);
+  font-weight: 500;
+  margin-left: 4px;
+}
+.key-details {
+  margin: 0;
+  padding: 12px 18px;
+  background: var(--tint);
+  border-top: 1px solid var(--border);
+  gap: 12px 24px;
+}
+.key-details div {
+  min-width: 112px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.key-details dd {
+  color: var(--text-primary);
+  margin: 2px 0 0;
+}
+.key-conflict {
+  padding: 4px 16px 10px;
+  color: var(--text-primary);
+}
+.key-conflict select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  padding: 5px;
+}
+@container (max-width:740px) {
+  .key-usage {
+    padding: 4px 10px 10px;
+    gap: 6px 14px;
+  }
+  .shared-key-row > strong button {
+    margin: 0;
+  }
+}
+
+.key-balance button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.key-balance button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.key-balance svg {
+  color: var(--text-secondary);
+}
+.key-balance button:hover svg {
+  color: var(--accent);
 }

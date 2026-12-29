@@ -504,3 +504,21 @@ it('keeps the enabled models and default when replacing an API key and filtering
    apiKey:'fixture-key',fields:expect.objectContaining({models:models.filter(m=>m!=='model-1'),defaultModel:'model-4'}),
  })));
 });
+
+it('edits an old shared Key once without showing or restarting the backing engine',async()=>{
+ const upstream={id:'',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
+  {...provider,sources:['codex:fixture','pi:extra'],aliases:['Fixture API','Other name']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams:[upstream],initialization:[]});
+ mount();
+ const edit=await screen.findByRole('button',{name:'编辑 Key Fixture API'});
+ expect(screen.getByText('1 / 1 启用')).toBeVisible();
+ fireEvent.click(edit);
+ const dialog=within(screen.getByRole('dialog',{name:/编辑 Key/}));
+ expect(dialog.queryByText(/Engine|保存并重启|Codex 设置/)).toBeNull();
+ fireEvent.change(dialog.getByLabelText('Key 名称'),{target:{value:'日常'}});
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({id:'fixture',name:'日常',initialize:[]})));
+ expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
+ expect(api.agentManagement.providerActionStream).not.toHaveBeenCalled();
+});

@@ -139,7 +139,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['current', 'environments'],
   },
   'GET /api/claude/environments/:id/balance': {
-    fields: ['status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'origin', 'checkedAt', 'lastSuccessAt', 'stale', 'error'],
+    fields: ['status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayInputTokens', 'todayOutputTokens', 'todayCacheReadTokens', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens', 'rpm', 'tpm', 'upstreamStatus', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'origin', 'checkedAt', 'lastSuccessAt', 'stale', 'error'],
   },
   'GET /api/claude/environments/:id/insights': {
     fields: ['usage'],
@@ -164,8 +164,8 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['environment'],
   },
   'GET /api/codex/environments/:id/balance': {
-    input: {},
-    fields: ['auth_mode', 'providerId', 'groupKey', 'origin', 'status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'checkedAt', 'error'],
+    input: {refresh:query('string')},
+    fields: ['auth_mode', 'providerId', 'groupKey', 'origin', 'status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'checkedAt', 'error'],
   },
   'POST /api/codex/environments/:id/close-tabs': {
     input: {session_ids: body('string[]',true)},

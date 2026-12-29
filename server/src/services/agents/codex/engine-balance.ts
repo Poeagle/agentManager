@@ -6,22 +6,23 @@ import {homedir} from 'os';
 import {join} from 'path';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
+import {readProviderBilling,sub2ApiOrigin} from '../provider-billing.js';
 import {runtimeProviders} from '../management-store.js';
 import {allCodexEnvironments,environmentConnection,engineForEnvironment,getCodexEnvironment} from './environments.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
-import {nativeCodexConnectionConfig,providerApiKey} from './management.js';
-import {readWallet,type BalanceFailure} from '../balance-protocol.js';
+import {nativeCodexConnectionConfig,providerApiKey,providerApiKeyConfigured} from './management.js';
+import {readWallet,type WalletDetails,type BalanceFailure} from '../balance-protocol.js';
 
 type AuthMode='account'|'api';
-type Cached={auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};
+type Cached=WalletDetails & {auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};
 const pending=new Map<string,Promise<void>>();
 let timer:ReturnType<typeof setTimeout>|undefined,stopped=true;
 function sourceIdentity(id:string):string {
  const e=getCodexEnvironment(id);
  const p=e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
- const sealed=e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
+ const sealed=e.provider?.startsWith('_claude_')?(getDb().prepare('SELECT value FROM settings WHERE key=?').get('agent_management_claude_provider_secret:'+e.provider.slice(8)) as {value:string}|undefined)?.value:e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
  const env=typeof p?.fields.envKey==='string'?process.env[p.fields.envKey]||'':'';
  const home=process.env.CODEX_HOME||join(homedir(),'.codex');
  const files=e.kind==='native'?['config.toml','auth.json'].map(file=>{try{const stat=statSync(join(home,file));return [stat.mtimeMs,stat.size];}catch{return null;}}):null;
@@ -85,7 +86,7 @@ async function apiConfig(id:string,runtime?:{providerId:string;base:string;envke
  if(e.kind==='provider'){
   const p=runtimeProviders('codex').find(p=>p.id===e.provider);
   const env=typeof p?.fields.envKey==='string'?p.fields.envKey:'';
-  return {base:typeof p?.fields.baseUrl==='string'?p.fields.baseUrl:'',providerId:e.provider||'',key:providerApiKey(e.provider!)||(env?process.env[env]||'':'')};
+  return {base:typeof p?.fields.baseUrl==='string'?p.fields.baseUrl:'',providerId:e.provider||'',key:e.provider?.startsWith('_claude_')?(await import('../claude/providers.js')).claudeProviderApiKey(e.provider.slice(8)):providerApiKey(e.provider!)||(env?process.env[env]||'':'')};
  }
  const home=e.connection?.codexHome||'';
  const input=JSON.stringify({home,runtime_provider:runtime?.providerId||'',envkey:runtime?.envkey||''});
@@ -109,7 +110,7 @@ export async function collectEngineBalance(id:string):Promise<void>{
   const e=getCodexEnvironment(id);if(!e.enabled)return;const sourceKey=sourceIdentity(id);
  const storedConfig=e.kind==='native'?nativeCodexConnectionConfig():null;
   let auth:AuthMode|null=null,runtimeProviderId:string|null=null,runtimeConfig:{providerId:string;base:string;envkey:string}|undefined;
-  if(e.provider?.startsWith('_key_'))auth='api';
+  if(e.provider&&(e.provider.startsWith('_key_')||e.provider.startsWith('_claude_')||providerApiKeyConfigured(e.provider)))auth='api';
   else try{
    const {result,config}=await runInCodexEngine(await engineForEnvironment(id),()=>withCodexConnection(async request=>({result:await request('account/read',{}),config:await request('config/read',{}).catch(()=>null)})));
    const settings=config?.config as Record<string,any>|undefined,provider=settings?.model_providers?.[settings?.model_provider];
@@ -142,7 +143,13 @@ export async function collectEngineBalance(id:string):Promise<void>{
   let groupKey:string|undefined,origin:string|undefined;
   try{const url=new URL(cfg.base);origin=url.origin;const path=url.pathname.replace(/\/+$/,'').replace(/\/v1$/,'');groupKey=createHash('sha256').update(origin+path).digest('hex');}catch{/* No valid upstream URL. */}
   let next:Cached;
-  if(result.status==='available')next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};
+  if(result.status==='available'){
+   next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};
+   if(e.provider&&providerApiKeyConfigured(e.provider)&&sub2ApiOrigin(cfg.base)){
+     const billing=await readProviderBilling(cfg.base,cfg.key);
+     if(billing.status==='available')Object.assign(next,billing.details,{upstreamRate:billing.snapshot.effectiveRate});
+   }
+  }
   else if(previous?.amount!==undefined)next={...previous,status:'stale',error:result.error};
   else next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result};
   if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)saveEngineBalance(id,identity,next);
@@ -163,5 +170,5 @@ export function cachedEngineBalance(id:string):Cached{
  if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>600000)return {...data,status:'stale'};
  return data;
 }
-export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),!e.provider?.startsWith('_key_')&&refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
+export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),!e.provider?.startsWith('_')&&!runtimeProviders('codex').some(p=>p.id===e.provider&&p.fields.upstreamId)&&refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
 export async function stopEngineBalance(){stopped=true;clearTimeout(timer);await Promise.allSettled([...pending.values(),...loadingModels.values()]);modelCatalogs.clear();}

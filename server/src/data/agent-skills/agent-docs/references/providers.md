@@ -2,7 +2,7 @@
 
 ## 一个上游使用多个 Key
 
-在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。已有引擎配置同址归组，仍在原条目编辑，原授权和会话绑定保持有效。
+在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。同址同凭据只显示一个 Key，原授权和会话绑定保持有效。用 `agent_config.list` 的 `upstreams[].keys` 查看旧绑定 `sources` 和历史名称 `aliases`。同名但凭据不同的记录归入同一行的 `variants`，先确认目标 ID 并分别改名。改名、轮换、停用或删除会影响同一地址同一凭据的全部绑定。编辑已启用的 Key 只提前初始化新勾选的引擎，改名、修改分组和计费不会重启引擎。
 
 用当前用户调用 `platform_api`，读取需要设置读权限，探测和保存需要写权限。先查 `agent_config.list`，确认地址尚不存在再创建。
 
@@ -18,13 +18,23 @@
 
 `save_upstream` 修改时传上游 `id`，`initialize` 是新 Key 默认提前准备的引擎。已有 Key 的地址锁定。用 `upstream.detect` 传 `upstreamId` 和已保存的 Key ID（`providerId`），返回协议和模型。需要 Messages 时另传 `protocol=anthropic_messages`。
 
-`upstream.update` 的 `save_key` 传 `upstreamId`、`name`、可选 `account`、`group`、`enabled`、`initialize`、`defaults`（引擎 ID 到模型 ID）和 `fields`。其中 `protocol` 为 responses、chat_completions、gemini 或 anthropic_messages，`models` 为已启用列表，`availableModels` 保存完整列表，`defaultModel` 必须已启用，`providerRateMultiplier` 为正数字符串。新增需通过安全客户端传 `apiKey`。首次在旧地址下添加时，探测与新建可用 `baseUrl` 代替 `upstreamId`，保存时自动归组。已有 Key 不允许指定其他地址。编辑时传 Key 的 `id`，保留原配置，省略密钥可沿用。结果里的 `keyId` 可关联 `upstreams`。逐项核对 `initialization`。started 表示已启动，prepared 表示已准备好按需启动，failed 表示配置已保存但该引擎初始化失败。只重试失败项。
+`upstream.update` 的 `save_key` 传 `upstreamId`、`name`、可选 `account`、`group`、`enabled`、`initialize`、`defaults`（引擎 ID 到模型 ID）和 `fields`。其中 `protocol` 为 responses、chat_completions、gemini 或 anthropic_messages，`models` 为已启用列表，`availableModels` 保存完整列表，`defaultModel` 必须已启用，`providerRateMultiplier` 为正数字符串。新增需通过安全客户端传 `apiKey`。旧上游的 `id` 为空字符串时，探测、新建和编辑均用返回的 `baseUrl` 代替 `upstreamId`，保存时自动归组。已有 Key 不允许指定其他地址。编辑时传 Key 的 `id`，保留原配置，省略密钥可沿用。结果里的 `keyId` 可关联 `upstreams`。逐项核对 `initialization`。started 表示已启动，prepared 表示已准备好按需启动，failed 表示配置已保存但该引擎初始化失败。只重试失败项。
 
 ```json
 {"action":"call","resource":"upstream","operation":"update","request_id":"retry-key-1","body":{"action":"initialize","id":"<Key ID>","initialize":["pi"]}}
 ```
 
 用户要求删除时，`delete_key` 传 Key 的 `id`，`delete_upstream` 传空上游的 `id`。参数无效或探测失败返回 400，权限不足返回 403，保存目标缺失返回 404，名称重复、地址冲突或仍被使用返回 409。创建 agent 时按[授权选项](sessions.md)选取，不要求提前初始化。
+
+## 查看星度等 Sub2API 用量
+
+管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照。
+
+```json
+{"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"}}
+```
+
+按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。上游数据只作参考，不覆盖用户配置。
 
 ## 调整旧版 Provider 计费倍率
 

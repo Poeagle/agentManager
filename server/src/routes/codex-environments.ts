@@ -1,10 +1,11 @@
+import {uniqueKeyChoices,keyInventory} from '../services/agents/api-keys.js';
 import {rankingDimensions} from '../shared/account-metrics.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
-import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
+import {collectEngineBalance,cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
 import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
@@ -166,7 +167,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   return {
    current:'anthropic',
-   environments:visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic',api_key_id:'_claude_anthropic'}:{...item,api_key_id:item.provider.startsWith('_codex_')?item.provider.slice(7):'_claude_'+item.provider}),
+   environments:uniqueKeyChoices(visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic',api_key_id:'_claude_anthropic'}:{...item,api_key_id:item.provider.startsWith('_codex_')?item.provider.slice(7):'_claude_'+item.provider})),
   };
  });
  const claudeProvider = (id:string,userId:string) => visibleClaudeEnvironments(userId).find(item=>item.id===claudeEnvironmentId(id));
@@ -277,19 +278,25 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    return {environments:allCodexEnvironments().map(describe),users:getDb().prepare('SELECT id,username,display_name,role FROM users WHERE disabled=0 ORDER BY username').all()};
   }
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  return {environments:visibleCodexEnvironments(req.user!.id).map(environment => {
+  return {environments:uniqueKeyChoices(visibleCodexEnvironments(req.user!.id).map(environment => {
    const summary=describe(environment);
    const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
      (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
    const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
    return {...summary,...(environment.provider||summary.auth_mode==='api'?{api_key_id:environment.provider??'native'}:{}),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
-  })};
+  }))};
  });
- app.get<{Params:{id:string}}>('/codex/environments/:id/balance',async(req,reply)=>{
+ app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/codex/environments/:id/balance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const e=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled);
   if(!e||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id))return reply.code(404).send({error:'环境不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额'});
+  if(req.query.refresh!==undefined&&req.query.refresh!=='1')return reply.code(400).send({error:'refresh 须为 1'});
+  if(req.query.refresh==='1'&&e.provider&&keyInventory().all.some(members=>members.some(m=>m.route===e.provider))){
+    await collectEngineBalance(e.id);
+    if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!canUseEnvironment('codex',e.id,req.user!.id))
+      return reply.code(403).send({error:'环境访问权限已变更'});
+  }
   reply.header('Cache-Control','private, no-store');return cachedEngineBalance(e.id);
  });
  app.get<{Params:{group:string};Querystring:{granularity?:string}}>('/codex/balance-groups/:group/insights',{onSend:compressUsageReport},async(req,reply)=>{

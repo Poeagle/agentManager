@@ -831,10 +831,10 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
 }
 
 export async function ensureSharedEngine(id: string) {
-  if(id.startsWith('_key_')&&!config.manageCodexEngines)throw Object.assign(Error('当前实例未启用托管引擎'),{statusCode:409});
-  const provider = runtimeProviders('codex').find(p => p.id === id && p.kind === 'shared' && p.enabled);
+  if(!id.startsWith('_claude_')&&!config.manageCodexEngines)throw Object.assign(Error('当前实例未启用托管引擎'),{statusCode:409});
+  const provider = runtimeProviders('codex').find(p => p.id === id && (p.kind === 'shared'||p.fields.upstreamId) && p.enabled);
   if (!provider) throw Object.assign(Error('共享 Provider 已停用'), {statusCode: 409});
-  await startProvider(provider, undefined, true);
+  await startProvider({...provider,kind:'shared'}, undefined, true);
 }
 
 function startProvider(provider: StoredProvider, report?: AgentOperationReporter, preserveRunning = false): Promise<void> {
@@ -1061,8 +1061,9 @@ async function sharedCatalogConfigured(provider: StoredProvider): Promise<boolea
   const file = join(home, 'config.toml');
   if (!existsSync(catalog) || !existsSync(file) || catalogPathFromConfig(await readFile(file, 'utf8')) !== catalog) return false;
   const rows = await readFile(catalog, 'utf8').then(value => modelConfigsFromCatalog(value, catalog)).catch(() => []);
-  if (provider.id.startsWith('_key_')) {
+  if (provider.id.startsWith('_key_')||provider.fields.upstreamId) {
     const config = await readFile(file, 'utf8');
+    if(provider.fields.upstreamId && !config.includes('/api/codex-providers/'+encodeURIComponent(provider.id)+'/v1'))return false;
     if (!config.split('\n').includes('model = ' + JSON.stringify(provider.fields.defaultModel)) ||
         rows.length !== listField(provider,'models').length) return false;
   }
@@ -1238,7 +1239,7 @@ export async function restoreManagedCodexProviders(onFailure?: (providerId: stri
   // The native Provider's Engine is owned by ensureNativeCodexEngine(); starting
   // a second stored-Provider Engine for the same id used to create a duplicate
   // Provider row and a second socket under a different CODEX_HOME.
-  for (const provider of readAgentManagement('codex').providers.filter(item => item.enabled && item.id !== 'native')) {
+  for (const provider of readAgentManagement('codex').providers.filter(item => item.enabled && item.id !== 'native'&&!item.fields.upstreamId)) {
     await ensureManagedProviderCatalog(provider).catch(() => false);
     await startProvider(provider).catch(() => {
       onFailure?.(provider.id, startupErrors.get(provider.id) || 'Provider Engine 启动失败');

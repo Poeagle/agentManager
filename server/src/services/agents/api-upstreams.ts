@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
-import { apiSecret, apiSecretName, assertKeyUnused, library, upstreamRows } from './api-keys.js';
+import {
+  keyInventory,
+  type KeyRef,
+  apiSecret,
+  apiSecretName,
+  assertKeyUnused,
+  library,
+  upstreamRows,
+} from './api-keys.js';
 import { getAgent, agentDescriptors } from './registry.js';
 import { canUseEnvironment, environmentAccessChanged } from './environment-access.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
@@ -21,7 +29,7 @@ const label = z
   .max(80)
   .regex(/^[^\x00-\x1f]*$/);
 const name = label.min(1);
-const id = z.string().min(1).max(64);
+const id = z.string().min(1).max(160);
 const engines = z
   .array(id)
   .max(32)
@@ -97,18 +105,49 @@ function describe(p: StoredProvider, baseUrl: string): AgentProviderState {
     ],
   };
 }
+
+function describeKey(members: KeyRef[]) {
+  const first = members.find((m) => m.record.enabled) ?? members[0];
+  const { route, record, url } = first;
+  const fields = { ...record.fields };
+  const models = new Set<string>(),
+    available = new Set<string>();
+  for (const { record: p } of members) {
+    if (Array.isArray(p.fields.models)) for (const model of p.fields.models) models.add(model);
+    if (Array.isArray(p.fields.availableModels)) for (const model of p.fields.availableModels) available.add(model);
+  }
+  fields.models = [...models];
+  fields.availableModels = [...new Set([...models, ...available])];
+  fields.defaultModel = fields.defaultModel || fields.models[0];
+  fields.protocol = first.agent === 'claude' ? 'anthropic_messages' : fields.protocol || 'responses';
+  return {
+    ...describe({ ...record, id: route, fields }, url),
+    sources: members.filter((m) => m.agent !== library).map((m) => m.agent + ':' + m.record.id),
+    aliases: [...new Set(members.map((m) => m.record.name))],
+  };
+}
+
 export function listUpstreams() {
-  const keys = readAgentManagement(library).providers;
-  return upstreamRows().map(({ id, name, fields }) => {
-    const baseUrl = String(fields.baseUrl);
-    return {
-      id,
-      name,
-      baseUrl,
-      initialize: fields.initialize ?? [],
-      keys: keys.filter((p) => p.fields.upstreamId === id).map((p) => describe(p, baseUrl)),
-    };
-  });
+  const rows = upstreamRows().map(({ id, name, fields }) => ({
+    id,
+    name,
+    baseUrl: String(fields.baseUrl),
+    initialize: Array.isArray(fields.initialize) ? fields.initialize : [],
+    keys: [] as Array<ReturnType<typeof describeKey> & { variants?: ReturnType<typeof describeKey>[] }>,
+  }));
+  for (const members of keyInventory().all) {
+    const url = members[0].url;
+    let row = rows.find((x) => x.baseUrl === url);
+    if (!row) {
+      row = { id: '', name: new URL(url).host, baseUrl: url, initialize: [], keys: [] };
+      rows.push(row);
+    }
+    const key = describeKey(members);
+    const existing = row.keys.find((k) => k.name.trim() === key.name.trim());
+    if (!existing) row.keys.push(key);
+    else (existing.variants ??= []).push(key);
+  }
+  return rows;
 }
 function probeCredentials(body: unknown) {
   const parsed = z
@@ -124,17 +163,19 @@ function probeCredentials(body: unknown) {
   const { upstreamId, providerId, apiKey } = parsed.data;
   if (!upstreamId && !providerId)
     return { protocol: parsed.data.protocol, url: endpoint(parsed.data.baseUrl), key: credential(apiKey) };
-  if (parsed.data.baseUrl !== undefined) fail('已有上游请使用上游 ID');
   const upstream = upstreamRows().find((p) => p.id === upstreamId);
-  if (!upstream) fail('上游不存在', 404);
-  const saved =
-    providerId &&
-    readAgentManagement(library).providers.find((p) => p.id === providerId && p.fields.upstreamId === upstreamId);
-  if (providerId && !saved) fail('Key 不属于该上游', 400);
+  const url = endpoint(upstream?.fields.baseUrl ?? (!upstreamId && parsed.data.baseUrl));
+  if (upstreamId && parsed.data.baseUrl !== undefined) fail('已有上游请使用上游 ID');
+  const saved = providerId
+    ? keyInventory()
+        .all.flat()
+        .find((m) => m.route === providerId && m.url === url)
+    : undefined;
+  if (providerId && !saved) fail('Key 不属于该上游');
   return {
     protocol: parsed.data.protocol,
-    url: endpoint(upstream.fields.baseUrl),
-    key: credential(apiKey || (saved && apiSecret(library, saved.id))),
+    url,
+    key: credential(apiKey || (saved && apiSecret(saved.agent, saved.record.id))),
   };
 }
 export async function detectUpstream(body: unknown) {
@@ -155,7 +196,7 @@ function parentFor(data: { upstreamId?: string; baseUrl?: string; id?: string })
     if (data.baseUrl !== undefined) fail('已有上游请使用上游 ID');
     return rows.find((p) => p.id === data.upstreamId);
   }
-  if (data.id) fail('修改 Key 需要上游 ID');
+
   const baseUrl = endpoint(data.baseUrl);
   const found = rows.find((p) => p.fields.baseUrl === baseUrl);
   if (found) return found;
@@ -174,12 +215,14 @@ export async function changeUpstreams(body: unknown, user: string) {
   const data = parsed.data;
   let keyId = '',
     initialize: string[] = [];
+  const release: string[] = [];
   getDb().transaction(() => {
+    const inventory = keyInventory();
     if (data.action === 'save_upstream' || data.action === 'delete_upstream') {
       updateAgentManagement('api-upstreams', (current) => {
         const prior = current.providers.find((p) => p.id === data.id);
         if (data.id && !prior) fail('上游不存在', 404);
-        const used = prior && readAgentManagement(library).providers.some((p) => p.fields.upstreamId === prior.id);
+        const used = prior && inventory.all.some((group) => group[0].url === prior.fields.baseUrl);
         if (data.action === 'delete_upstream') {
           if (used) fail('请先移除该上游的 Key', 409);
           current.providers = current.providers.filter((p) => p.id !== data.id);
@@ -203,94 +246,138 @@ export async function changeUpstreams(body: unknown, user: string) {
       });
       return;
     }
-    updateAgentManagement(library, (current) => {
-      const prior = current.providers.find((p) => p.id === data.id);
-      if (data.id && !prior) fail('Key 不存在', 404);
-      if (data.action === 'initialize') {
-        if (!prior?.enabled) fail('Key 已停用', 409);
-        keyId = prior.id;
-        initialize = data.initialize;
-        return current;
-      }
-      if (data.action === 'delete_key') {
-        assertKeyUnused(data.id);
-        getDb().prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(library, data.id));
-        current.providers = current.providers.filter((p) => p.id !== data.id);
-        return current;
-      }
-      const upstream = parentFor(data);
-      if (!upstream) fail('上游不存在', 404);
-      if (prior?.enabled && data.enabled === false) assertKeyUnused(prior.id);
-      if (prior && prior.fields.upstreamId !== upstream.id) fail('Key 不能转移到其他上游');
-      const account = data.account ?? prior?.fields.account ?? '',
-        group = data.group ?? prior?.fields.group ?? '';
-      if (
-        current.providers.some(
-          (p) =>
-            p !== prior && p.fields.upstreamId === upstream.id && p.fields.account === account && p.name === data.name,
+    const members = data.id ? inventory.all.find((group) => group.some((m) => m.route === data.id)) : undefined;
+    if (data.id && !members) fail('Key 不存在', 404);
+    if (data.action === 'initialize') {
+      if (!members?.some((m) => m.record.enabled)) fail('Key 已停用', 409);
+      keyId = data.id;
+      initialize = data.initialize;
+      return;
+    }
+    if (data.action === 'delete_key' || data.enabled === false) {
+      for (const m of members ?? []) {
+        assertKeyUnused(m.route);
+        if (
+          m.local &&
+          getDb()
+            .prepare(
+              "SELECT 1 FROM sessions WHERE agent_environment_id=? AND status IN ('pending','launching','running','detached','released') LIMIT 1",
+            )
+            .get(m.local)
         )
+          fail('仍有 agent 使用此 Key，请先关闭', 409);
+        release.push(m.route);
+      }
+    }
+    if (data.action === 'delete_key') {
+      for (const m of members ?? []) {
+        updateAgentManagement(m.agent, (current) => ({
+          ...current,
+          providers: current.providers.filter((p) => p.id !== m.record.id),
+        }));
+        getDb().prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(m.agent, m.record.id));
+      }
+      return;
+    }
+    const upstream = parentFor(data);
+    if (!upstream) fail('上游不存在', 404);
+    const url = String(upstream.fields.baseUrl);
+    if (members && members[0].url !== url) fail('Key 不能转移到其他上游');
+    if (
+      inventory.all.some(
+        (group) => group !== members && group.some((m) => m.url === url && m.record.name.trim() === data.name),
       )
-        fail('该账号下的 Key 名称已存在', 409);
-      const id = data.id ?? '_key_' + randomUUID().replaceAll('-', '').slice(0, 24);
-      const f = data.fields,
-        models = modelList(f.models),
-        available = modelList(f.availableModels ?? models);
-      const defaultModel = f.defaultModel ?? models[0];
-      if (!models.includes(defaultModel) || models.some((m) => !available.includes(m)))
-        fail('请检查已启用的模型与默认模型');
-      const baseUrl = upstream.fields.baseUrl;
-      const fields: StoredProvider['fields'] = {
-        upstreamId: upstream.id,
-        account,
-        group,
-        baseUrl,
-        protocol: f.protocol,
-        models,
-        availableModels: available,
-        defaultModel,
-        ...(f.providerRateMultiplier !== undefined
-          ? { providerRateMultiplier: f.providerRateMultiplier }
-          : prior?.fields.providerRateMultiplier !== undefined
-            ? { providerRateMultiplier: prior.fields.providerRateMultiplier }
-            : {}),
-      };
-      keyId = id;
-      const targets = data.initialize ?? prior?.fields.initialize ?? upstream.fields.initialize;
-      fields.initialize = Array.isArray(targets) ? targets : [];
-      if (data.enabled ?? prior?.enabled ?? true) initialize = fields.initialize;
-      const defaults = data.defaults ?? {};
-      if (!data.defaults && prior) {
-        for (const agent of fields.initialize) {
-          const model = prior.fields['default:' + agent];
-          if (typeof model === 'string' && models.includes(model)) defaults[agent] = model;
+    )
+      fail('该上游已存在同名 Key，请编辑原 Key 或使用其他名称', 409);
+    const duplicate = data.apiKey && inventory.bySecret(url, data.apiKey);
+    if (duplicate && duplicate !== members) fail('该上游已经保存此 Key，请直接使用原条目', 409);
+    keyId = data.id ?? '_key_' + randomUUID().replaceAll('-', '').slice(0, 24);
+    const selected = members?.find((m) => m.route === keyId);
+    const previous = selected?.record.fields.initialize;
+    const existing = Array.isArray(previous) ? previous : [];
+    const targets = data.initialize ?? (selected ? existing : upstream.fields.initialize);
+    if (data.enabled ?? selected?.record.enabled ?? true)
+      initialize = Array.isArray(targets)
+        ? targets.filter((agent) => !selected?.record.enabled || !existing.includes(agent))
+        : [];
+    for (const member of members ?? [undefined]) {
+      const agent = member?.agent ?? library;
+      const id = member?.record.id ?? keyId;
+      updateAgentManagement(agent, (current) => {
+        const prior = current.providers.find((p) => p.id === id);
+        const account = data.account ?? prior?.fields.account ?? '',
+          group = data.group ?? prior?.fields.group ?? '';
+        const f = data.fields,
+          models = modelList(f.models),
+          available = modelList(f.availableModels ?? models);
+        const defaultModel = f.defaultModel ?? models[0];
+        if (!models.includes(defaultModel) || models.some((m) => !available.includes(m)))
+          fail('请检查已启用的模型与默认模型');
+        const baseUrl = upstream.fields.baseUrl;
+        const fields: StoredProvider['fields'] = {
+          ...prior?.fields,
+          upstreamId: upstream.id,
+          account,
+          group,
+          baseUrl,
+          protocol:
+            agent === 'claude'
+              ? 'anthropic_messages'
+              : member && member !== selected
+                ? (prior?.fields.protocol ?? f.protocol)
+                : f.protocol,
+          models,
+          availableModels: available,
+          defaultModel,
+          ...(f.providerRateMultiplier !== undefined
+            ? { providerRateMultiplier: f.providerRateMultiplier }
+            : prior?.fields.providerRateMultiplier !== undefined
+              ? { providerRateMultiplier: prior.fields.providerRateMultiplier }
+              : {}),
+        };
+        for (const k of Object.keys(fields)) if (k.startsWith('default:')) delete fields[k];
+        fields.initialize = Array.isArray(targets) ? targets : [];
+
+        const defaults = data.defaults ?? {};
+        if (!data.defaults && prior) {
+          for (const agent of fields.initialize) {
+            const model = prior.fields['default:' + agent];
+            if (typeof model === 'string' && models.includes(model)) defaults[agent] = model;
+          }
         }
-      }
-      for (const [agent, model] of Object.entries(defaults)) {
-        if (!fields.initialize.includes(agent) || !models.includes(model)) fail('请检查引擎默认模型');
-        fields['default:' + agent] = model;
-      }
-      saveModelRates(fields, prior && { ...prior.fields, baseUrl });
-      saveModelCapabilities(fields, prior?.fields, f.modelCapabilities, available);
-      saveModelImageOverrides(fields, prior?.fields, f.modelImageOverrides, available);
-      delete fields.baseUrl;
-      if (!prior || data.apiKey) {
-        const key = credential(data.apiKey);
-        getDb()
-          .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
-          .run(apiSecretName(library, id), sealAgentSecret(key, library + '-provider:' + id));
-      }
-      const item = { id, name: data.name, kind: 'api', enabled: data.enabled ?? prior?.enabled ?? true, fields };
-      if (prior) Object.assign(prior, item);
-      else current.providers.push(item);
-      return current;
-    });
+        for (const [agent, model] of Object.entries(defaults)) {
+          if (!fields.initialize.includes(agent) || !models.includes(model)) fail('请检查引擎默认模型');
+          fields['default:' + agent] = model;
+        }
+        saveModelRates(fields, prior && { ...prior.fields, baseUrl });
+        saveModelCapabilities(fields, prior?.fields, f.modelCapabilities, available);
+        saveModelImageOverrides(fields, prior?.fields, f.modelImageOverrides, available);
+        if (agent === library) delete fields.baseUrl;
+        if (!prior || data.apiKey) {
+          const key = credential(data.apiKey);
+          getDb()
+            .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+            .run(apiSecretName(agent, id), sealAgentSecret(key, agent + '-provider:' + id));
+        }
+        const item = {
+          id,
+          name: data.name,
+          kind: prior?.kind ?? 'api',
+          enabled:
+            prior && data.enabled === selected?.record.enabled
+              ? prior.enabled
+              : (data.enabled ?? prior?.enabled ?? true),
+          fields,
+        };
+        if (prior) Object.assign(prior, item);
+        else current.providers.push(item);
+        return current;
+      });
+    }
   })();
   environmentAccessChanged();
   const ports = agentDescriptors().map((a) => getAgent(a.id).management);
-  if (data.action === 'delete_key' || (data.action === 'save_key' && data.enabled === false)) {
-    const removed = data.id ?? keyId;
-    await Promise.all(ports.map((p) => p.releaseApiKey?.(removed)));
-  }
+  for (const removed of release) await Promise.all(ports.map((p) => p.releaseApiKey?.(removed)));
   const initialization = await Promise.all(
     initialize.map(async (agent) => {
       try {

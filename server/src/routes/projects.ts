@@ -1,3 +1,4 @@
+import {keyInventory,uniqueKeyChoices} from '../services/agents/api-keys.js';
 import {agentDescriptors,getAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
 import {getDb} from '../db/index.js';
@@ -264,9 +265,10 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         owner_key:string|null; owner_name:string|null; owner_display:string|null;
       })[];
     const accessFor = projectListAccess(userId);
+    const inventory=keyInventory();
     return {agents:agentDescriptors().map(agent=>{
       const choices=getAgent(agent.id).environment?.choices;
-      return {...agent, ...(choices && {launch_providers:choices(userId)}),
+      return {...agent, ...(choices && {launch_providers:uniqueKeyChoices(choices(userId),inventory)}),
         ...(getAgent(agent.id).launch.idlePool && {idle_prepare:true})};
     }),
       projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {

@@ -178,7 +178,7 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
       }
     },
     async initializeApiKey(id){
-      const runtime=claudeRuntimeProvider({agent_environment_id:'claude-provider:_codex_'+id},undefined,{materializeNative:false});
+      const runtime=claudeRuntimeProvider({agent_environment_id:id.startsWith('_claude_')?'claude-provider:'+id.slice(8):'claude-provider:_codex_'+id},undefined,{materializeNative:false});
       if(!runtime?.defaultModel)throw Error('无法初始化模型');
       await import('./sdk-runtime.js');
       return 'prepared';

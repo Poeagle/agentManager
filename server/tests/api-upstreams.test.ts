@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { deriveAgentSecret, readAgentManagement } from '../src/services/agents/management-store.js';
+import {
+  deriveAgentSecret,
+  readAgentManagement,
+  writeAgentManagement,
+  sealAgentSecret,
+} from '../src/services/agents/management-store.js';
 import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
 import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
 import { refreshStoredProviderBilling } from '../src/services/agents/provider-billing.js';
-import { library, apiSecret } from '../src/services/agents/api-keys.js';
+import { library, apiSecret, uniqueKeyChoices } from '../src/services/agents/api-keys.js';
 import Fastify from 'fastify';
 import { createTestDatabase } from './helpers/database.js';
 import { authHook, createSession, createUser } from '../src/auth.js';
@@ -109,6 +114,15 @@ it('initializes independent defaults, retries only failures and keeps unselected
   expect((await write({ action: 'initialize', id: keyId, initialize: ['codex'] })).json().initialization).toEqual([
     { agent: 'codex', status: 'started' },
   ]);
+  const rename = await write({
+    action: 'save_key',
+    upstreamId: parent.json().upstreams[0].id,
+    id: keyId,
+    name: 'renamed',
+    initialize: ['pi', 'codex'],
+    fields: { protocol: 'responses', models: ['a', 'b'] },
+  });
+  expect(rename.json().initialization).toEqual([]);
   expect(pi).toHaveBeenCalledOnce();
   expect(codex).toHaveBeenCalledTimes(2);
   expect((await write({ action: 'initialize', id: keyId, initialize: ['unknown'] })).statusCode).toBe(400);
@@ -221,4 +235,104 @@ it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforc
   expect(detect).toHaveBeenCalledOnce();
   expect(detect.mock.calls[0][0]).toBe(upstream.baseUrl.slice(0, -1));
   expect(detect.mock.calls[0][1] === 'fixture-only').toBe(true);
+});
+
+it('deduplicates equivalent stored keys, keeps bindings and edits without starting an engine', async () => {
+  const baseUrl = upstream.baseUrl.slice(0, -1);
+  for (const [agent, name] of [
+    ['codex', 'gpt'],
+    ['pi', 'ds-gpt'],
+    ['deepseek', 'gpt'],
+  ]) {
+    writeAgentManagement(agent, {
+      defaults: {},
+      providers: [
+        {
+          id: 'old',
+          kind: agent === 'codex' ? 'responses' : 'api',
+          enabled: agent !== 'deepseek',
+          name,
+          fields: { baseUrl, models: ['m'], defaultModel: 'm', protocol: 'responses' },
+        },
+      ],
+    });
+    getDb()
+      .prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+      .run(
+        'agent_management_' + agent + '_provider_secret:old',
+        sealAgentSecret('same-fixture', agent + '-provider:old'),
+      );
+  }
+  const init = vi.spyOn(getAgent('codex').management, 'initializeApiKey');
+  const result = await write(upstream);
+  const [group] = result.json().upstreams;
+  expect(group.keys).toHaveLength(1);
+  const id = group.keys[0].id;
+  const body = {
+    action: 'save_key',
+    id,
+    upstreamId: group.id,
+    enabled: true,
+    name: 'team',
+    account: 'dev',
+    group: 'A',
+    fields: { models: ['m'], protocol: 'responses' },
+  };
+  const updated = await write(body);
+  expect(updated.statusCode).toBe(200);
+  expect(updated.body).not.toContain('same-fixture');
+  expect(updated.json().upstreams[0].keys).toHaveLength(1);
+  expect(updated.json().upstreams[0].keys[0].name).toBe('team');
+  expect(init).not.toHaveBeenCalled();
+  expect(readAgentManagement('deepseek').providers[0].enabled).toBe(false);
+  expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'team')).toHaveLength(1);
+  expect(sharedApi.route('provider:old').key === 'same-fixture').toBe(true);
+  expect((await write({ ...body, id: undefined, account: 'another', apiKey: 'different-fixture' })).statusCode).toBe(
+    409,
+  );
+  expect((await write({ ...body, id: undefined, name: 'other', apiKey: 'same-fixture' })).statusCode).toBe(409);
+});
+
+it('counts one name per URL without replacing conflicting credentials or leaking other grants', async () => {
+  const baseUrl = upstream.baseUrl.slice(0, -1);
+  for (const agent of ['codex', 'pi']) {
+    writeAgentManagement(agent, {
+      defaults: {},
+      providers: [
+        {
+          id: 'old',
+          kind: agent === 'codex' ? 'responses' : 'api',
+          enabled: true,
+          name: 'Team',
+          fields: { baseUrl, models: ['m'], defaultModel: 'm', protocol: 'responses' },
+        },
+      ],
+    });
+    getDb()
+      .prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+      .run(
+        'agent_management_' + agent + '_provider_secret:old',
+        sealAgentSecret('only-' + agent, agent + '-provider:old'),
+      );
+  }
+  const [group] = (await write(upstream)).json().upstreams;
+  expect(group.keys).toHaveLength(1);
+  const [other] = group.keys[0].variants;
+  const choices = [
+    { id: 'local', api_key_id: other.id },
+    { id: 'second', api_key_id: group.keys[0].id },
+  ];
+  expect(uniqueKeyChoices(choices)).toEqual([choices[0]]);
+  expect(uniqueKeyChoices([choices[1]])).toEqual([choices[1]]);
+  const changed = await write({
+    action: 'save_key',
+    id: other.id,
+    upstreamId: group.id,
+    name: 'Separate',
+    fields: { models: ['m'], protocol: 'responses' },
+  });
+  expect(changed.statusCode).toBe(200);
+  expect(changed.json().upstreams[0].keys).toHaveLength(2);
+  expect(apiSecret('codex', 'old') === 'only-codex' && apiSecret('pi', 'old') === 'only-pi').toBe(true);
+  expect(uniqueKeyChoices(choices)).toHaveLength(2);
 });

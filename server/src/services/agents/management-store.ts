@@ -66,7 +66,7 @@ export function deriveAgentSecret(scope: string): string {
 export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
   const source = target === 'claude' ? 'codex' : 'claude';
   const shared = readAgentManagement(source).providers.flatMap(provider => {
-    const { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides } = provider.fields;
+    const { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides } = forEngine(provider,target).fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
     if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
     return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
@@ -77,7 +77,7 @@ export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
   });
   const keys=apiSources().map(key=>forEngine(key,target));
   if(target==='claude') for(const key of keys) key.id='_codex_'+key.id;
-  return [...readAgentManagement(target).providers, ...shared, ...keys];
+  return [...readAgentManagement(target).providers.map(p=>forEngine(p,target)), ...shared, ...keys];
 }
 
 export function providerRemoved(agentId: string, providerId: string): boolean {
