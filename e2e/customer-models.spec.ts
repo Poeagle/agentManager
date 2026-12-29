@@ -162,6 +162,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await expect(records).toContainText('700');
     await expect(records).toContainText('42.86%');
     await expect(records).not.toContainText('hello');
+    await expect(records.getByRole('button', { name: /^筛选会话 P-/ })).toBeVisible();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expectCentered(logs);
@@ -381,15 +382,16 @@ test('internal and manual keys share one table and keep usage readable on deskto
     }),
   );
   await page.route('**/customer-keys/key-0/calls*', (route) => {
-    const older = !!new URL(route.request().url()).searchParams.get('before');
+    expect(new URL(route.request().url()).searchParams.get('view')).toBe('table');
     return route.fulfill({
       json: {
         can_view_content: true,
-        next_cursor: older ? null : 50,
-        calls: Array.from({ length: older ? 1 : 5 }, (_, i) => ({
-          id: (older ? 49 : 54) - i,
+        next_cursor: null,
+        calls: Array.from({ length: 16 }, (_, i) => ({
+          id: 54 - i,
+          cache_session: i === 0 || i === 15 ? 'S-123456abcdef' : 'P-567890abcdef',
           started_at: Date.now() - i * 95000,
-          ip: older ? '192.168.0.90' : '192.168.0.' + (12 + i),
+          ip: i === 15 ? '192.168.0.90' : '192.168.0.' + (12 + i),
           model: i % 2 ? 'gpt-6.3-astra' : 'deepseek-flash',
           protocol: i % 2 ? 'responses' : 'chat/completions',
           stream: true,
@@ -431,6 +433,21 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(logs.getByText('192.168.0.90')).toBeVisible();
   await logs.getByRole('button', { name: '上一页记录' }).click();
   await expect(logs.getByText('192.168.0.12')).toBeVisible();
+  await logs.getByRole('button', { name: '筛选会话 S-123456abcdef' }).click();
+  await expect(logs.locator('tbody tr')).toHaveCount(2);
+  await expect(logs.getByText('192.168.0.90')).toBeVisible();
+  await logs.getByRole('button', { name: '清空筛选' }).click();
+  await logs.getByRole('button', { name: '按输入排序' }).click();
+  await expect(logs.locator('tbody tr').first()).toContainText('192.168.0.90');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await logs.getByLabel('筛选列').selectOption({ label: '状态' });
+  await logs.getByLabel('筛选状态').selectOption({ label: '失败' });
+  await expect(logs.locator('tbody tr')).toHaveCount(1);
+  await expect(logs.getByText('上游 HTTP 429')).toBeVisible();
+  await logs.getByLabel('排序列').selectOption({ label: '缓存率' });
+  await logs.getByRole('button', { name: '切换排序方向' }).click();
+  await expect(logs.getByRole('button', { name: '切换排序方向' })).toHaveText('升序 ↑');
+  await page.setViewportSize({ width: 1360, height: 790 });
   await logs.getByRole('button', { name: '按 IP 汇总' }).click();
   await expect(logs.getByText('192.168.0.10')).toBeVisible();
   await logs.screenshot({ path: info.outputPath('sources-light.png') });

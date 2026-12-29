@@ -667,6 +667,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
     addColumn('customer_model_keys','daily_usd_limit','REAL');
     addColumn('customer_model_keys','day_tokens','INTEGER');
     addColumn('customer_model_keys','day_nanos','INTEGER');
+    addColumn('customer_model_calls','cache_session','TEXT');
     addColumn('customer_model_keys','day_pending','INTEGER NOT NULL DEFAULT 0');
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
     addColumn('session_user_access','shared_history','TEXT');

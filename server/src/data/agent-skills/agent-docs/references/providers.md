@@ -123,6 +123,8 @@ curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 
 `http_status` 记录上游 HTTP 状态，是否完成以 `status` 和流的终止事件为准。比如上游返回 200，订阅响应无法识别为事件流时，客户端会收到 `response.failed`，记录标为失败。没有用量回执时不能推断用量为零。排查 429 时先查同一时段有无连续失败和剩余日限，避免继续重试。
 
+按缓存会话对照同一把 Key 的调用，用 `{"action":"call","resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"view":"table"}}` 一次取回保留的摘要（最多 1,000 条），再按 `cache_session` 筛选或排序。`view=table` 与分页参数互斥。短标识按上游账号、Key、模型和分组生成。`S-` 表示客户端会话头或缓存 Key，`P-` 表示按对话前缀推断，旧记录为 null。分组无法确认真实用户身份，缓存率按命中的输入 Token 占比计算。
+
 列表不含正文。仅签发管理员可在网页「模型 API → 调用记录 → 详情」查看保存的请求和输出（`customer_key.call_content`）。`customer_key.list` 的 `masked_key` 仅展示前缀和末四位。`can_restore` 为真时，签发管理员可在网页「Key 详情」补录匹配的原密钥（`customer_key.restore`），不变更凭据。不要在对话中索取。
 
 查某个手动 Key 的来源 IP 和次数，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"clients","path_params":{"id":"<手动 Key ID>"}}`。`clients` 按最近活动时间 `last_seen` 倒序，`requests` 计已受理推理，`probes` 单列成功的模型列表查询。`other` 汇总 256 个地址以外的请求，`unknown` 表示代理来源不明，`unattributed` 是没有 IP 记录的历史请求。

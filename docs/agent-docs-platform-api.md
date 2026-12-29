@@ -2,6 +2,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.37.0 `customer_key.calls` 增加脱敏的缓存会话标识和 `view=table` 摘要查询，支持在保留范围内跨页筛选、排序。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 7.36.1 订阅账号用量排名按 `agents` 和手动 Key 名称展示客户 API 转发，见[用量归属](../server/src/data/agent-skills/agent-docs/references/usage.md)。
 
 7.36.0 新增 `customer_key.update`，签发管理员按手动 Key ID 编辑名称、模型、并发、到期时间和三类日限，创建也可限制每日 Token 与预估美元金额。见[参数、用量与超额语义](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。作废仍通过 `customer_key.revoke` 保留历史。

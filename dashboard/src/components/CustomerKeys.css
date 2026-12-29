@@ -68,6 +68,10 @@
   border-radius: 10px;
   overflow: hidden;
 }
+.customer-keys :is(.ck-list, .ck-client-frame) > .table-wrap {
+  border: 0;
+  border-radius: 0;
+}
 .ck-list th {
   background: var(--ops-table-header);
   font-weight: 500;

@@ -1,7 +1,8 @@
 .ck-restore,
 .ck-call-link,
 .ck-calls > nav,
-.ck-call-frame footer,
+.ck-call-pages,
+.ck-call-toolbar,
 .ck-transcript header {
   display: flex;
   align-items: center;
@@ -68,13 +69,13 @@
 .ck-call-frame :is(th, td):last-child {
   padding-right: 14px;
 }
-.ck-call-frame :is(th, td):nth-child(-n + 4) {
+.ck-call-frame :is(th, td):nth-child(-n + 5) {
   text-align: left;
 }
 .ck-call-frame td {
   border-top: 1px solid var(--border);
 }
-.ck-call-frame td:is(:nth-child(2), :nth-child(3)) {
+.ck-call-frame td:is(:nth-child(2), :nth-child(4)) {
   white-space: normal;
   overflow-wrap: anywhere;
   max-width: 180px;
@@ -88,14 +89,20 @@
   color: var(--text-secondary);
   font-size: 11px;
 }
-.ck-call-frame footer {
-  border-top: 1px solid var(--border);
-  justify-content: flex-end;
-  padding: 7px 10px;
+.ck-call-toolbar {
+  gap: 6px 14px;
+}
+.ck-call-pages {
+  margin-left: auto;
+  gap: 6px;
   font-size: 12px;
   color: var(--text-secondary);
 }
-.ck-call-frame button:disabled {
+.ck-call-frame .table-wrap {
+  border: 0;
+  border-radius: 0;
+}
+.ck-call-pages button:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -146,7 +153,7 @@
   min-width: 0;
   overflow: auto;
 }
-@container model-keys (max-width:970px) {
+@container model-keys (max-width:1060px) {
   .ck-call-frame thead {
     display: none;
   }
@@ -177,11 +184,11 @@
     font-size: 11px;
     color: var(--text-secondary);
   }
-  .ck-call-frame tr td:nth-child(3) {
+  .ck-call-frame tr td:nth-child(4) {
     grid-area: 1/1/2/3;
     font-weight: 550;
   }
-  .ck-call-frame tr td:nth-child(4) {
+  .ck-call-frame tr td:nth-child(5) {
     grid-area: 1/3;
     text-align: right;
   }
@@ -191,6 +198,12 @@
   .ck-call-frame tr td:nth-child(2) {
     grid-area: 2/2;
   }
+  .ck-call-frame tr td.ck-call-session {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .ck-call-frame tr td:last-child {
     grid-area: 2/3;
     text-align: right;
@@ -198,5 +211,103 @@
   .ck-list .ck-row-actions {
     flex-wrap: wrap;
     gap: 4px 8px;
+  }
+}
+
+.ck-call-controls label,
+.ck-call-range,
+.ck-call-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.ck-call-controls {
+  display: contents;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ck-call-controls :is(input, select) {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 8px;
+}
+.ck-call-controls input[type='search'] {
+  width: 188px;
+}
+.ck-call-range input {
+  width: 94px;
+}
+.ck-call-controls select {
+  max-width: min(200px, 100%);
+}
+.ck-call-tags {
+  width: 100%;
+}
+.ck-call-tags button:not(.ck-link) {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: var(--bg-secondary);
+  cursor: pointer;
+}
+.ck-call-frame th button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  min-height: 20px;
+}
+.ck-call-frame th button:hover,
+.ck-call-frame th button[aria-pressed='true'],
+.ck-call-tags button:hover {
+  color: var(--accent);
+}
+.ck-call-session .ck-link {
+  font:
+    12px ui-monospace,
+    monospace;
+  min-height: 20px;
+}
+.ck-call-tags {
+  order: 1;
+}
+@container model-keys (min-width: 1020px) {
+  .ck-calls > nav:has(+ .ck-call-toolbar) {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+    justify-self: start;
+    padding-top: 5px;
+  }
+  .ck-call-toolbar {
+    grid-column: 1;
+    grid-row: 1;
+    margin-left: 194px;
+  }
+}
+@container model-keys (max-width:550px) {
+  .ck-call-toolbar {
+    gap: 6px;
+  }
+  .ck-call-controls input[type='search'] {
+    flex: 1;
+    min-width: 118px;
+  }
+  .ck-call-range {
+    flex: 1 1 100%;
+  }
+  .ck-call-range input {
+    flex: 1;
   }
 }

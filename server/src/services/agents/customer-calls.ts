@@ -9,7 +9,7 @@ export function customerCalls(key: string, user: string, before: number, limit: 
   if (!owner) return;
   const rows = db
     .prepare(
-      `SELECT c.id,c.started_at,c.ip,c.model,c.protocol,c.stream,c.http_status,
+      `SELECT c.id,c.started_at,c.ip,c.cache_session,c.model,c.protocol,c.stream,c.http_status,
    CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
    c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
    EXISTS(SELECT 1 FROM customer_call_content WHERE call_id=c.id) AS has_content

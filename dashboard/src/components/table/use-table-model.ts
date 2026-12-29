@@ -26,11 +26,10 @@ export function tableTime(value: TableValue): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function useTableModel<T>(data: readonly T[], columns: readonly TableColumn<T>[],
-  defaultSort?: { key: string; direction: 'asc' | 'desc' }, parentOf?: (row: T) => T | null) {
-  const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(defaultSort ?? null);
-  const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
-  const rows = useMemo(() => {
+export function useTableRows<T>(data: readonly T[], columns: readonly TableColumn<T>[],
+  sort: { key: string; direction: 'asc' | 'desc' } | null, filters: Record<string, ColumnFilter>,
+  parentOf?: (row: T) => T | null) {
+  return useMemo(() => {
     const activeColumns = columns.filter(column => filters[column.key]);
     const filtered = data.filter((row) => activeColumns.every((column) => {
       const filter = filters[column.key];
@@ -67,6 +66,13 @@ export function useTableModel<T>(data: readonly T[], columns: readonly TableColu
       return (sort.direction === 'asc' ? comparison : -comparison) || a.index - b.index;
     }).map((item) => item.row);
   }, [data, columns, sort, filters, parentOf]);
+}
+
+export function useTableModel<T>(data: readonly T[], columns: readonly TableColumn<T>[],
+  defaultSort?: { key: string; direction: 'asc' | 'desc' }, parentOf?: (row: T) => T | null) {
+  const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(defaultSort ?? null);
+  const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
+  const rows = useTableRows(data, columns, sort, filters, parentOf);
   return {
     rows, columns, sort, filters,
     active: !!sort || Object.keys(filters).length > 0,

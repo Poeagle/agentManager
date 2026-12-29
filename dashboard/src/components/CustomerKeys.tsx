@@ -23,6 +23,7 @@ import {
 } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import './CustomerKeys.css';
+import { TableFrame, TableSpanningCell } from './table/DataTable';
 import { CustomerCalls, cacheRate } from './CustomerCalls';
 const path = '/agent-management/customer-keys';
 type Account = {
@@ -302,37 +303,39 @@ function Clients({ id, onRefresh }: { id: string; onRefresh: () => void }) {
         </div>
       </header>
       <div className="ck-client-frame">
-        <table aria-label="按 IP 统计调用">
-          <thead>
-            <tr>
+        <TableFrame
+          label="按 IP 统计调用"
+          tableClassName="ck-key-table"
+          pagination={false}
+          header={
+            <>
               <th>来源 IP</th>
               <th>今日</th>
               <th>累计</th>
               <th>探测</th>
               <th>最近模型</th>
               <th>最近访问</th>
+            </>
+          }
+        >
+          {clients.slice(current * 6, current * 6 + 6).map((row) => (
+            <tr key={row.ip}>
+              <td>{row.ip === 'unknown' ? '未知来源' : row.ip === 'other' ? '其他来源' : row.ip}</td>
+              <td>{count(row.today)}</td>
+              <td>{count(row.requests)}</td>
+              <td>{count(row.probes)}</td>
+              <td>{row.last_model ?? '—'}</td>
+              <td>{formatDisplayTimestamp(row.last_seen)}</td>
             </tr>
-          </thead>
-          <tbody>
-            {clients.slice(current * 6, current * 6 + 6).map((row) => (
-              <tr key={row.ip}>
-                <td>{row.ip === 'unknown' ? '未知来源' : row.ip === 'other' ? '其他来源' : row.ip}</td>
-                <td>{count(row.today)}</td>
-                <td>{count(row.requests)}</td>
-                <td>{count(row.probes)}</td>
-                <td>{row.last_model ?? '—'}</td>
-                <td>{formatDisplayTimestamp(row.last_seen)}</td>
-              </tr>
-            ))}
-            {!clients.length && (
-              <tr>
-                <td colSpan={6} className="ck-no-ips">
-                  {query.isPending ? '正在读取…' : query.isError ? '读取失败，请刷新重试' : '暂无调用记录'}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+          ))}
+          {!clients.length && (
+            <tr>
+              <TableSpanningCell columnCount={6} className="ck-no-ips">
+                {query.isPending ? '正在读取…' : query.isError ? '读取失败，请刷新重试' : '暂无调用记录'}
+              </TableSpanningCell>
+            </tr>
+          )}
+        </TableFrame>
       </div>
       {!!query.data?.unattributed && (
         <p className="ck-muted">{count(query.data.unattributed)} 次历史调用未记录 IP。</p>
@@ -971,9 +974,12 @@ export function CustomerKeys() {
       )}
       {!!visible.length && (
         <div className="ck-list">
-          <table aria-label="API Key 列表">
-            <thead>
-              <tr>
+          <TableFrame
+            label="API Key 列表"
+            tableClassName="ck-key-table"
+            pagination={false}
+            header={
+              <>
                 <th>Key 名称 / agent</th>
                 <th>上游账号 / 模型</th>
                 <th>状态</th>
@@ -981,120 +987,119 @@ export function CustomerKeys() {
                 <th>Token 用量</th>
                 <th>到期时间</th>
                 <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.slice(current * pageSize, (current + 1) * pageSize).map((k) => {
-                const a = byId.get(k.account);
-                const url = k.base_url ?? a?.base_url;
-                const agents = [...new Set(k.agents?.map((a) => a.name || a.label || a.agent_id))].join('、');
-                return (
-                  <tr key={k.id}>
-                    <td>
-                      <div className="ck-title">
-                        <span className="ck-kind" data-auto={!!k.agents}>
-                          {k.agents ? '自动' : '手动'}
-                        </span>
-                        <button className="ck-name" title={k.name} onClick={() => setDetail(k.id)}>
-                          {k.name}
-                        </button>
-                      </div>
-                      <small title={agents}>
-                        {k.agents ? agents || '暂无连接' : '共 ' + count(k.requests) + ' 次请求'}
-                      </small>
-                    </td>
-                    <td>
-                      <div className="ck-clip" title={a?.name ?? k.account}>
-                        {a?.name ?? k.account}
-                      </div>
-                      <small title={k.models.join('、')}>
-                        {k.models[0]}
-                        {k.models.length > 1 ? ' 等 ' + k.models.length + ' 个模型' : ''}
-                      </small>
-                    </td>
-                    <td>
-                      <span className="ck-state" data-state={status(k)}>
-                        {status(k)}
+              </>
+            }
+          >
+            {visible.slice(current * pageSize, (current + 1) * pageSize).map((k) => {
+              const a = byId.get(k.account);
+              const url = k.base_url ?? a?.base_url;
+              const agents = [...new Set(k.agents?.map((a) => a.name || a.label || a.agent_id))].join('、');
+              return (
+                <tr key={k.id}>
+                  <td>
+                    <div className="ck-title">
+                      <span className="ck-kind" data-auto={!!k.agents}>
+                        {k.agents ? '自动' : '手动'}
                       </span>
-                    </td>
-                    <td>
-                      <span className="ck-caption">今日请求 </span>
-                      {count(k.today)}{' '}
-                      {k.daily_limit ? (
-                        <>
-                          <span className="ck-muted">/ {count(k.daily_limit)}</span>
-                          <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
-                        </>
-                      ) : k.agents ? (
-                        <small>共 {count(k.requests)} 次</small>
-                      ) : (
-                        <span className="ck-muted">/ 不限</span>
-                      )}
-                      {k.daily_token_limit != null && (
-                        <small>
-                          Token {count(k.today_tokens ?? null)} / {count(k.daily_token_limit)}
-                        </small>
-                      )}
-                      {k.daily_usd_limit != null && (
-                        <small>
-                          USD {usd(k.today_usd)} / {usd(k.daily_usd_limit)}
-                        </small>
-                      )}
-                    </td>
-                    <td>
-                      输入 {count(k.input_tokens)}{' '}
-                      <span className="ck-muted" title="累计缓存命中 Token ÷ 累计输入 Token">
-                        缓存率 {cacheRate(k)}
-                      </span>
-                      <small title={'缓存 ' + count(k.cached_tokens) + ' · 输出 ' + count(k.output_tokens)}>
-                        缓存 {count(k.cached_tokens)} · 输出 {count(k.output_tokens)}
+                      <button className="ck-name" title={k.name} onClick={() => setDetail(k.id)}>
+                        {k.name}
+                      </button>
+                    </div>
+                    <small title={agents}>
+                      {k.agents ? agents || '暂无连接' : '共 ' + count(k.requests) + ' 次请求'}
+                    </small>
+                  </td>
+                  <td>
+                    <div className="ck-clip" title={a?.name ?? k.account}>
+                      {a?.name ?? k.account}
+                    </div>
+                    <small title={k.models.join('、')}>
+                      {k.models[0]}
+                      {k.models.length > 1 ? ' 等 ' + k.models.length + ' 个模型' : ''}
+                    </small>
+                  </td>
+                  <td>
+                    <span className="ck-state" data-state={status(k)}>
+                      {status(k)}
+                    </span>
+                  </td>
+                  <td>
+                    <span className="ck-caption">今日请求 </span>
+                    {count(k.today)}{' '}
+                    {k.daily_limit ? (
+                      <>
+                        <span className="ck-muted">/ {count(k.daily_limit)}</span>
+                        <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
+                      </>
+                    ) : k.agents ? (
+                      <small>共 {count(k.requests)} 次</small>
+                    ) : (
+                      <span className="ck-muted">/ 不限</span>
+                    )}
+                    {k.daily_token_limit != null && (
+                      <small>
+                        Token {count(k.today_tokens ?? null)} / {count(k.daily_token_limit)}
                       </small>
-                    </td>
-                    <td>
-                      <span className="ck-caption">到期 </span>
-                      {k.expires_at ? (
-                        <>
-                          {formatDisplayTimestamp(k.expires_at).split(' ')[0]}
-                          <small>{formatDisplayTimestamp(k.expires_at).split(' ')[1]}</small>
-                        </>
-                      ) : (
-                        <span className="ck-muted">随账号</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="ck-row-actions">
-                        {url && <CopyAddress url={url} name={a?.name ?? k.name} />}
-                        <button className="ck-link" onClick={() => setDetail(k.id)}>
-                          详情
+                    )}
+                    {k.daily_usd_limit != null && (
+                      <small>
+                        USD {usd(k.today_usd)} / {usd(k.daily_usd_limit)}
+                      </small>
+                    )}
+                  </td>
+                  <td>
+                    输入 {count(k.input_tokens)}{' '}
+                    <span className="ck-muted" title="累计缓存命中 Token ÷ 累计输入 Token">
+                      缓存率 {cacheRate(k)}
+                    </span>
+                    <small title={'缓存 ' + count(k.cached_tokens) + ' · 输出 ' + count(k.output_tokens)}>
+                      缓存 {count(k.cached_tokens)} · 输出 {count(k.output_tokens)}
+                    </small>
+                  </td>
+                  <td>
+                    <span className="ck-caption">到期 </span>
+                    {k.expires_at ? (
+                      <>
+                        {formatDisplayTimestamp(k.expires_at).split(' ')[0]}
+                        <small>{formatDisplayTimestamp(k.expires_at).split(' ')[1]}</small>
+                      </>
+                    ) : (
+                      <span className="ck-muted">随账号</span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="ck-row-actions">
+                      {url && <CopyAddress url={url} name={a?.name ?? k.name} />}
+                      <button className="ck-link" onClick={() => setDetail(k.id)}>
+                        详情
+                      </button>
+                      {k.can_edit && a?.enabled && !k.agents && !k.revoked_at && (
+                        <button
+                          className="ck-link"
+                          onClick={() => {
+                            setEditing(k);
+                            setCreate(a);
+                          }}
+                        >
+                          编辑
                         </button>
-                        {k.can_edit && a?.enabled && !k.agents && !k.revoked_at && (
-                          <button
-                            className="ck-link"
-                            onClick={() => {
-                              setEditing(k);
-                              setCreate(a);
-                            }}
-                          >
-                            编辑
-                          </button>
-                        )}
-                        {!k.agents && (
-                          <button className="ck-link" onClick={() => setLog(k)}>
-                            调用记录
-                          </button>
-                        )}
-                        {!k.agents && (
-                          <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
-                            {k.revoked_at ? '删除' : '作废'}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      )}
+                      {!k.agents && (
+                        <button className="ck-link" onClick={() => setLog(k)}>
+                          调用记录
+                        </button>
+                      )}
+                      {!k.agents && (
+                        <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
+                          {k.revoked_at ? '删除' : '作废'}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </TableFrame>
           <footer>
             共 {visible.length} 个 API Key{' '}
             {pages > 1 && (

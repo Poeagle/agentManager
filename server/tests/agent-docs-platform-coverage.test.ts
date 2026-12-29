@@ -1748,6 +1748,9 @@ it('issues a customer key only over private transport and revokes it as the curr
   const calls={endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',path_params:{id},query:{limit:5}};
   expect((await invoke(calls)).json().data).toEqual({calls:[],next_cursor:null,can_view_content:true});
   expect((await invocation(calls)).statusCode).toBe(403);
+  const table={...calls,query:{view:'table'}};
+  expect((await invoke(table)).json().data).toEqual({calls:[],next_cursor:null,can_view_content:true});
+  expect((await invocation(table)).statusCode).toBe(403);
   const clients={endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',path_params:{id}};
   expect((await invoke(clients)).json().data).toEqual({clients:[],unattributed:0});
   expect((await invocation(clients)).statusCode).toBe(403);

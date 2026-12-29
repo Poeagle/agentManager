@@ -20,6 +20,8 @@ import {
   recordCustomerClient,
   revealCustomerKey,
   customerSources,
+  customerCacheGroup,
+  customerCallLimit,
   forwardCustomerModel,
   issueCustomerKey,
   editCustomerKey,
@@ -319,18 +321,21 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
   );
   app.get<{ Params: { id: string } }>(management + '/:id/calls', { onRequest: admin }, async (req, reply) => {
     const parsed = z
-      .strictObject({
-        before: z.coerce.number().int().positive().optional(),
-        limit: z.coerce.number().int().min(1).max(50).default(15),
-      })
+      .union([
+        z.strictObject({ view: z.literal('table') }),
+        z.strictObject({
+          before: z.coerce.number().int().positive().optional(),
+          limit: z.coerce.number().int().min(1).max(50).default(15),
+        }),
+      ])
       .safeParse(req.query);
     if (!parsed.success) return reply.code(400).send({ error: '分页参数无效' });
     return (
       customerCalls(
         req.params.id,
         req.user!.id,
-        parsed.data.before ?? Number.MAX_SAFE_INTEGER,
-        parsed.data.limit,
+        ('before' in parsed.data && parsed.data.before) || Number.MAX_SAFE_INTEGER,
+        'view' in parsed.data ? customerCallLimit : parsed.data.limit,
       ) ?? reply.code(404).send({ error: '手动 Key 不存在' })
     );
   });
@@ -434,10 +439,16 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
-        const admission =
-          count >= key.concurrency_limit || total >= 64
-            ? undefined
-            : reserveCustomerRequest(key.id, ip, selected.model, path, !!body.stream);
+        if (count >= key.concurrency_limit || total >= 64) return fail(reply, 429, 'Request limit reached');
+        const group = customerCacheGroup(source, key.id, body, session);
+        const admission = reserveCustomerRequest(
+          key.id,
+          ip,
+          selected.model,
+          path,
+          !!body.stream,
+          group.label,
+        );
         if (!admission) return fail(reply, 429, 'Request limit reached');
         if (typeof admission === 'string') {
           const reasons = {
@@ -464,7 +475,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             key,
             body,
             path,
-            session,
+            group.affinity,
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
           );
           http = upstream.status;

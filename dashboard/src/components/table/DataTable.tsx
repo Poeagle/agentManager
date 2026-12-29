@@ -1,5 +1,5 @@
 import { TableActionButton } from './TableActions';
-import { Children, isValidElement, type CSSProperties, type ReactNode } from 'react';
+import { Children, isValidElement, type CSSProperties, type ReactNode, type TdHTMLAttributes } from 'react';
 import { Loader2 } from 'lucide-react';
 import { TableColumnHeader } from './TableColumnHeader';
 import type { TableModel } from './use-table-model';
@@ -71,8 +71,8 @@ export function DataTable<T>({ label, model, children, minWidth = 640, fitWidth 
   </TableFrame>;
 }
 
-export function TableSpanningCell({columnCount, children}: {columnCount: number; children: ReactNode}) {
-  return <td colSpan={columnCount}>{children}</td>;
+export function TableSpanningCell({columnCount, ...props}: {columnCount: number} & Omit<TdHTMLAttributes<HTMLTableCellElement>, 'colSpan'>) {
+  return <td {...props} colSpan={columnCount} />;
 }
 
 export function TableDetailRow({ columnCount, children }: { columnCount: number; children: ReactNode }) {

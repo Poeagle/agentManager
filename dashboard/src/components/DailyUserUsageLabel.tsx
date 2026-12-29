@@ -9,7 +9,7 @@ import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
 import { compactUsageCosts, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
-import { TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
+import { TableFrame, TableHeaders, TableStateRow, TableSpanningCell } from './table/DataTable';
 import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
@@ -266,11 +266,11 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           <td title={row.fee.title || undefined}>{row.fee.text || '—'}</td>
         </tr>
         {row.external && <tr className="daily-usage-external">
-          <td colSpan={columns.length}>
+          <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
               平台外用量（按目录） · <b>{count.format(row.external.requests)} 次</b> · <strong>{row.external.estimated_usd.toFixed(2)} USD</strong>
             </span>
-          </td>
+          </TableSpanningCell>
         </tr>}
         {open && children && renderRows(children)}
       </Fragment>;

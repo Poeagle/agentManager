@@ -5,43 +5,23 @@ import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import { MarkdownContent } from './MarkdownContent';
+import { TableFrame } from './table/DataTable';
+import {
+  type Call,
+  labels,
+  useCallTable,
+  cacheRate,
+  streamLabel,
+  protocolLabel,
+  sessionSource,
+  actionLabel,
+} from './CustomerCallTable';
 import './CustomerCalls.css';
 
-type Call = {
-  id: number;
-  started_at: number;
-  ip: string;
-  model: string;
-  protocol: string;
-  stream: boolean;
-  status: string;
-  http_status: number | null;
-  duration_ms: number | null;
-  first_token_ms: number | null;
-  tokens_per_second: number | null;
-  input_tokens: number | null;
-  cached_tokens: number | null;
-  output_tokens: number | null;
-  reasoning_tokens: number | null;
-  has_content: boolean;
-};
-type Page = { calls: Call[]; next_cursor: number | null; can_view_content: boolean };
+export { cacheRate };
+type Page = { calls: Call[]; can_view_content: boolean };
 type Content = { request: string; response: string; truncated: boolean };
-const labels: Record<string, string> = {
-  success: '成功',
-  failed: '失败',
-  running: '进行中',
-  interrupted: '已中断',
-  incomplete: '未完成',
-  unknown: '未知',
-};
 const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
-export function cacheRate(row: { input_tokens: number | null; cached_tokens: number | null }) {
-  const { input_tokens: input, cached_tokens: cached } = row;
-  return input != null && input > 0 && cached != null && cached >= 0 && cached <= input
-    ? ((100 * cached) / input).toFixed(2) + '%'
-    : '—';
-}
 const duration = (ms: number | null) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s';
 const role: Record<string, string> = {
@@ -150,7 +130,7 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
     <Dialog
       appearance="manager"
       size="image"
-      width={1110}
+      width={1240}
       maxHeight="80dvh"
       title="调用详情"
       className="ck-dialog"
@@ -166,6 +146,9 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
           <strong>{row.model}</strong>
           <span>{formatDisplayTimestamp(row.started_at)}</span>
           <span>{row.ip}</span>
+          <span>
+            缓存会话 {row.cache_session ?? '未记录'} {row.cache_session && '· ' + sessionSource(row)}
+          </span>
           <span>{row.protocol}</span>
           <span>
             {labels[row.status]} {row.http_status && `· 上游 HTTP ${row.http_status}`}
@@ -201,127 +184,154 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
 }
 
 function Records({ url }: { url: string }) {
-  const [history, setHistory] = useState<number[]>([]);
-  const before = history.at(-1);
   const [selected, setSelected] = useState<Call>();
   const query = useQuery({
-    queryKey: ['customer-calls', url, before],
-    queryFn: ({ signal }) => fetchJSON<Page>(url + (before ? '?before=' + before : ''), { signal }),
+    queryKey: ['customer-calls', url, 'table'],
+    queryFn: ({ signal }) => fetchJSON<Page>(url + '?view=table', { signal }),
     retry: false,
     gcTime: 0,
   });
-  const rows = query.data?.calls ?? [];
-  const next = query.data?.next_cursor;
+  const { controls, header, rows, focusSession, page, setIndex, hasNext, filtered, total } = useCallTable(
+    query.data?.calls,
+    query.data?.can_view_content,
+  );
   return (
     <>
-      <div className="ck-call-frame">
-        <table aria-label="逐次调用记录">
-          <thead>
-            <tr>
-              <th aria-sort="descending">请求时间 ↓</th>
-              <th>来源 IP</th>
-              <th>模型 / 协议</th>
-              <th>状态</th>
-              <th title="输入 Token，含缓存命中">输入</th>
-              <th title="缓存命中 Token ÷ 输入 Token">
-                缓存<small>缓存率</small>
-              </th>
-              <th>输出</th>
-              <th>首字</th>
-              <th>耗时</th>
-              <th>
-                生成速度<small>Token/s</small>
-              </th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  {formatDisplayTimestamp(r.started_at).split(' ')[1]}
-                  <small>{formatDisplayTimestamp(r.started_at).split(' ')[0]}</small>
-                </td>
-                <td>{r.ip === 'unknown' ? '未知' : r.ip}</td>
-                <td>
-                  {r.model}
-                  <small>
-                    {r.protocol === 'responses' ? 'Responses' : 'Chat'}
-                    {r.stream
-                      ? ' · 流式'
-                      : r.status === 'failed' && r.input_tokens == null
-                        ? ''
-                        : ' · 非流式'}
-                  </small>
-                </td>
-                <td>
-                  <span
-                    className="ck-state"
-                    data-state={r.status === 'success' ? '有效' : r.status === 'failed' ? '已撤销' : ''}
-                  >
-                    {labels[r.status]}
-                  </span>
-                  {r.status === 'failed' && r.http_status && <small>上游 HTTP {r.http_status}</small>}
-                </td>
-                <td data-label="输入">{number(r.input_tokens)}</td>
-                <td data-label="缓存 / 缓存率">
-                  {number(r.cached_tokens)}
-                  <small>{cacheRate(r)}</small>
-                </td>
-                <td data-label="输出">{number(r.output_tokens)}</td>
-                <td data-label="首字">{duration(r.first_token_ms)}</td>
-                <td data-label="耗时">{duration(r.duration_ms)}</td>
-                <td data-label="Token/s">{number(r.tokens_per_second)}</td>
-                <td>
-                  {!r.has_content || !query.data?.can_view_content ? (
-                    <span className="ck-muted">{!r.has_content ? '—' : '仅签发人'}</span>
-                  ) : (
-                    <button className="ck-link" onClick={() => setSelected(r)}>
-                      详情
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!rows.length && (
-          <div className="ck-empty">
-            {query.isPending ? '正在读取…' : query.isError ? '读取失败，请刷新重试' : '暂无调用记录'}
-          </div>
-        )}
-        <footer>
-          <span>第 {history.length + 1} 页</span>
+      <div className="ck-call-toolbar">
+        {controls}
+        <div className="ck-call-pages">
+          <span>
+            {total} / {query.data?.calls.length ?? 0} 条 · 第 {page + 1} 页
+          </span>
           <button
             aria-label="上一页记录"
             className="ck-copy"
-            disabled={!history.length || query.isFetching}
-            onClick={() => setHistory(history.slice(0, -1))}
+            disabled={!page || query.isFetching}
+            onClick={() => setIndex(page - 1)}
           >
             <ChevronLeft size={16} />
           </button>
           <button
             aria-label="下一页记录"
             className="ck-copy"
-            disabled={!next || query.isFetching}
-            onClick={() => next && setHistory([...history, next])}
+            disabled={!hasNext || query.isFetching}
+            onClick={() => setIndex(page + 1)}
           >
             <ChevronRight size={16} />
           </button>
           <button
             aria-label="刷新调用记录"
-            title="回到最新记录"
+            title="保留筛选和排序，刷新并回到第一页"
             className="ck-copy"
             disabled={query.isFetching}
-            onClick={() => (before ? setHistory([]) : void query.refetch())}
+            onClick={() => {
+              setIndex(0);
+              void query.refetch();
+            }}
           >
             <RefreshCw size={14} />
           </button>
-        </footer>
+        </div>
+      </div>
+      {query.isError && query.data && <span role="alert">刷新失败，当前显示上次读取的记录。</span>}
+      <div className="ck-call-frame">
+        <TableFrame
+          label="逐次调用记录"
+          tableClassName="ck-call-table"
+          pagination={false}
+          loading={query.isPending}
+          header={
+            <>
+              {header('time')}
+              {header('ip')}
+              {header('session', 'source', '客户端提供会话标识，或由网关根据对话前缀推断。点击标识筛选')}
+              {header('model', 'protocol')}
+              {header('status', 'http')}
+              {header('input', undefined, '输入 Token，含缓存命中')}
+              {header('cached', 'rate', '缓存命中 Token ÷ 输入 Token')}
+              {header('output')}
+              {header('first')}
+              {header('duration')}
+              {header('speed')}
+              {header('action')}
+            </>
+          }
+        >
+          {rows.map((r) => (
+            <tr key={r.id}>
+              <td>
+                {formatDisplayTimestamp(r.started_at).split(' ')[1]}
+                <small>{formatDisplayTimestamp(r.started_at).split(' ')[0]}</small>
+              </td>
+              <td>{r.ip === 'unknown' ? '未知' : r.ip}</td>
+              <td className="ck-call-session">
+                {r.cache_session ? (
+                  <>
+                    <button
+                      className="ck-link"
+                      aria-label={'筛选会话 ' + r.cache_session}
+                      onClick={() => focusSession(r.cache_session!)}
+                    >
+                      {r.cache_session}
+                    </button>
+                    <small>{sessionSource(r)}</small>
+                  </>
+                ) : (
+                  <span className="ck-muted">未记录</span>
+                )}
+              </td>
+              <td>
+                {r.model}
+                <small>
+                  {protocolLabel(r)}
+                  {streamLabel(r) !== '未知' ? ' · ' + streamLabel(r) : ''}
+                </small>
+              </td>
+              <td>
+                <span
+                  className="ck-state"
+                  data-state={r.status === 'success' ? '有效' : r.status === 'failed' ? '已撤销' : ''}
+                >
+                  {labels[r.status]}
+                </span>
+                {r.http_status != null && <small>上游 HTTP {r.http_status}</small>}
+              </td>
+              <td data-label="输入">{number(r.input_tokens)}</td>
+              <td data-label="缓存 / 缓存率">
+                {number(r.cached_tokens)}
+                <small>{cacheRate(r)}</small>
+              </td>
+              <td data-label="输出">{number(r.output_tokens)}</td>
+              <td data-label="首字">{duration(r.first_token_ms)}</td>
+              <td data-label="耗时">{duration(r.duration_ms)}</td>
+              <td data-label="Token/s">{number(r.tokens_per_second)}</td>
+              <td>
+                {!r.has_content || !query.data?.can_view_content ? (
+                  <span className="ck-muted">{actionLabel(r, !!query.data?.can_view_content)}</span>
+                ) : (
+                  <button className="ck-link" onClick={() => setSelected(r)}>
+                    详情
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </TableFrame>
+        {!rows.length && (
+          <div className="ck-empty">
+            {query.isPending
+              ? '正在读取…'
+              : query.isError
+                ? '读取失败，请刷新重试'
+                : filtered
+                  ? '没有匹配的调用记录'
+                  : '暂无调用记录'}
+          </div>
+        )}
       </div>
       <p className="ck-muted">
-        按受理时间倒序 · 仅统计推理请求。生成速度根据流式输出估算，无法测量时显示 —。每把 Key 最多保留 1,000
-        条记录及 100 条正文。
+        点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
+        —。每把 Key 最多保留 1,000 条记录及 100 条正文。
       </p>
       {selected && <CallDetail row={selected} url={url} close={() => setSelected(undefined)} />}
     </>
@@ -345,7 +355,7 @@ export function CustomerCalls({
       title={'调用记录 · ' + name}
       onClose={onClose}
       size="image"
-      width={1110}
+      width={1240}
       className="ck-dialog"
     >
       <section className="customer-keys ck-calls">

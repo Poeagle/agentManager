@@ -254,6 +254,10 @@ it('reserves concurrent requests atomically, records receipts, isolates and reus
   });
   expect(keys[0]).toBe(keys[1]);
   expect(keys[1]).not.toBe(keys[2]);
+  const groups = getDb().prepare('SELECT cache_session FROM customer_model_calls ORDER BY id').pluck().all();
+  expect(groups).toHaveLength(3);
+  expect(groups[0]).toBe(groups[1]);
+  expect(groups[1]).not.toBe(groups[2]);
   getDb().prepare('UPDATE customer_model_keys SET expires_at=0 WHERE id=?').run(other.id);
   expect((await send(other)).statusCode).toBe(401);
   getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(issuer);
@@ -292,6 +296,20 @@ it('uses explicit session headers first and a stable initial prefix when no conv
   expect(await cacheKey('different', { 'x-conversation-id': 'thread' })).toBe(session);
   expect(await cacheKey('different', {}, { prompt_cache_key: 'thread' })).toBe(session);
   expect(await cacheKey('different', { 'x-opencode-session': 'thread-b' })).not.toBe(session);
+  const log = await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } });
+  expect(log.body).not.toContain('thread');
+  expect(log.body).not.toContain(session);
+  const groups = log
+    .json()
+    .calls.reverse()
+    .map((c: { cache_session: string }) => c.cache_session);
+  expect(groups[0]).toMatch(/^P-[0-9a-f]{12}$/);
+  expect(groups[1]).toBe(groups[0]);
+  expect(groups[2]).not.toBe(groups[0]);
+  expect(groups[3]).toBe(groups[4]);
+  expect(groups[7]).toMatch(/^S-[0-9a-f]{12}$/);
+  expect(groups.slice(7, 11)).toEqual(Array(4).fill(groups[7]));
+  expect(groups[11]).not.toBe(groups[7]);
 });
 
 it('streams Chat Completions with bounded usage accounting and hides provider failures', async () => {
@@ -975,6 +993,13 @@ it('retains only the latest 100 encrypted bodies per key and marks clipped reque
     .join('');
   upstream.mockResolvedValueOnce(new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
   expect((await send(key, { ...input, stream: true, input: 'a'.repeat(70000) })).body).toBe(sse);
+  const table = (await read(calls + '?view=table')).json();
+  expect(table.calls).toHaveLength(101);
+  expect(table.next_cursor).toBeNull();
+  expect(table.calls.at(-1).cache_session).toBeNull();
+  expect(JSON.stringify(table)).not.toContain('placeholder');
+  for (const suffix of ['?view=unknown', '?view=table&limit=15', '?view=table&before=42'])
+    expect((await read(calls + suffix)).statusCode).toBe(400);
   const log = (await read(calls)).json().calls[0];
   expect(log).toMatchObject({ status: 'success', reasoning_tokens: 1, tokens_per_second: null });
   const detail = (await read(calls + '/' + log.id)).json();

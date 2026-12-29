@@ -9,7 +9,7 @@ import { api, type AgentWeeklyQuota, type ConversationControlsData, type Convers
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { dailyBreakdown, useBeijingDay, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
-import {TableFrame} from './table/DataTable';
+import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { groupUsage,usageUserTitle,type Metrics } from './codex-usage-groups';
@@ -136,7 +136,7 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
       <td title={exact(row.tokens)} style={{color:rankingColor('tokens',row.tokens)}}>{formatUsageTokens(row.tokens)}</td>
       <td style={{color:rankingColor('usd',row.amount)}}>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
     </tr>
-    {open && <tr data-depth="1"><td colSpan={6} data-preview-interactive="">
+    {open && <tr data-depth="1"><TableSpanningCell columnCount={6} data-preview-interactive="">
       <dl role="group" aria-label={row.name+'用量明细'} className="personal-breakdown">
         {metric('未缓存输入',usage.reasons?.includes('counter_mismatch')?null:uncachedInputTokens(tokens),parts?.input)}
         {metric('缓存输入',tokens?.cached_input_tokens,parts?.cache)}
@@ -144,7 +144,7 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
         {metric('其中推理',tokens?.reasoning_output_tokens,parts?.reasoning,'output')}
         {metric('工具调用',tool_calls,null,'requests')}
       </dl>
-    </td></tr>}
+    </TableSpanningCell></tr>}
   </>;
 }
 

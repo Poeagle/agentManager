@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import { config } from '../../config.js';
-import { openAgentSecret, sealAgentSecret } from './management-store.js';
+import { deriveAgentSecret, openAgentSecret, sealAgentSecret } from './management-store.js';
 import { getDb, mainWrite } from '../../db/index.js';
 import { issueModelSecret, keyDigest as digest, modelBaseUrl } from './model-gateway.js';
 import { modelAccounts } from './index.js';
@@ -427,12 +427,15 @@ export function recordCustomerClient(id: string, ip: string, model?: string) {
   ).run(id, id, ip, id, ip, count, count, 1 - count, model ?? null, Date.now());
 }
 
+export const customerCallLimit = 1000;
+
 export function reserveCustomerRequest(
   id: string,
   ip: string,
   model: string,
   protocol: string,
   stream: boolean,
+  cacheSession: string,
 ) {
   const db = getDb();
   return mainWrite(db, () => {
@@ -462,14 +465,14 @@ export function reserveCustomerRequest(
     recordCustomerClient(id, ip, model);
     const call = db
       .prepare(
-        'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream) VALUES(?,?,?,?,?,?)',
+        'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream,cache_session) VALUES(?,?,?,?,?,?,?)',
       )
-      .run(id, started, ip, model, protocol, Number(stream));
+      .run(id, started, ip, model, protocol, Number(stream), cacheSession);
     db.prepare('DELETE FROM customer_model_calls WHERE id<=?').run(Number(call.lastInsertRowid) - 20000);
     db.prepare(
       `DELETE FROM customer_model_calls WHERE key_id=? AND id<=(
-      SELECT id FROM customer_model_calls WHERE key_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000)`,
-    ).run(id, id);
+      SELECT id FROM customer_model_calls WHERE key_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+    ).run(id, id, customerCallLimit);
     return { id: Number(call.lastInsertRowid), started };
   });
 }
@@ -514,17 +517,28 @@ function initialPrefix(payload: Record<string, unknown>) {
   return { prefix: digest(canonical) };
 }
 
+// Use the same group for routing and diagnostics. Only the scoped, keyed label goes into the log.
+export function customerCacheGroup(
+  source: Source,
+  keyId: string,
+  payload: Record<string, unknown>,
+  session: string,
+) {
+  const group = session.trim() || initialPrefix(payload);
+  const affinity = digest(JSON.stringify(['customer', source.info.id, keyId, payload.model, group]));
+  const tag = digest(deriveAgentSecret('customer-cache-session:' + affinity)).slice(0, 12);
+  return { affinity, label: (typeof group === 'string' ? 'S-' : 'P-') + tag };
+}
+
 export async function forwardCustomerModel(
   source: Source,
   key: { id: string; issuer: string },
   payload: Record<string, unknown>,
   path: 'responses' | 'chat/completions',
-  session: string,
+  affinity: string,
   signal: AbortSignal,
 ) {
   const { route } = source;
-  const group = session.trim() || initialPrefix(payload);
-  const affinity = digest(JSON.stringify(['customer', source.info.id, key.id, payload.model, group]));
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
   if (path === 'responses') payload.store = false;
   else if (payload.stream) payload.stream_options = { include_usage: true };
