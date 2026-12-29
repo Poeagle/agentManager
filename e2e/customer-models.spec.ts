@@ -113,13 +113,16 @@ test('customer model key works outside an agent and is revoked from the narrow v
         data: { model: 'fixture-model', input: 'hello **world**' + '\n\n这是一段用于验证长请求滚动和换行的文字。'.repeat(40) },
       });
     expect((await send()).status()).toBe(200);
+    await page.route('**/api/agent-management/customer-keys', route => route.fulfill({status:500,body:''}), {times:1});
     await panel.getByRole('button', { name: '刷新' }).click();
     const row = panel.getByRole('row').filter({ hasText: 'integration customer' });
     await expect(row).toContainText('700');
     await expect(row).toContainText('300');
+    await expect(row).toContainText('缓存率 42.86%');
     await row.getByRole('button', { name: '详情' }).click();
     const details = page.getByRole('dialog', { name: 'Key 详情' });
     await expect(details.getByText('2', { exact: true })).toBeVisible();
+    await expect(details).toContainText('42.86%');
     await expect(details.getByRole('table')).toHaveCount(0);
     await expect(details.getByText(base, { exact: true })).toBeVisible();
     expect(
@@ -157,6 +160,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const records = logs.getByRole('table', { name: '逐次调用记录' });
     await expect(records).toContainText('fixture-model');
     await expect(records).toContainText('700');
+    await expect(records).toContainText('42.86%');
     await expect(records).not.toContainText('hello');
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -169,6 +173,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog.locator('strong').filter({ hasText: '成功' })).toBeVisible();
       await expect(dialog.locator('img')).toHaveCount(0);
       await expectCentered(dialog);
+      await expect(dialog).toContainText('缓存率 42.86%');
       const box = (await dialog.boundingBox())!;
       expect(box.width).toBeCloseTo((await logs.boundingBox())!.width, 0);
       expect(box.height).toBeCloseTo(844 * 0.8, 0);

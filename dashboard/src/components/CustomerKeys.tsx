@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { fetchJSON } from '../lib/api';
+import { ApiError, fetchJSON } from '../lib/api';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import {
   beijingDateTimeInput,
@@ -23,7 +23,7 @@ import {
 } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import './CustomerKeys.css';
-import { CustomerCalls } from './CustomerCalls';
+import { CustomerCalls, cacheRate } from './CustomerCalls';
 const path = '/agent-management/customer-keys';
 type Account = {
   id: string;
@@ -415,6 +415,10 @@ function KeyDetails({
             <dt>输入 / 缓存 / 输出 Token</dt>
             <dd>{[item.input_tokens, item.cached_tokens, item.output_tokens].map(count).join(' / ')}</dd>
           </div>
+          <div>
+            <dt>缓存率</dt>
+            <dd>{cacheRate(item)}</dd>
+          </div>
           {!item.agents && (
             <>
               <div>
@@ -692,8 +696,9 @@ function KeyLimits({ item }: { item?: Key }) {
 export function CustomerKeys() {
   const query = useQuery({
     queryKey: ['customer-model-keys'],
-    queryFn: () => fetchJSON<Catalog>(path),
-    retry: false,
+    queryFn: ({ signal }) => fetchJSON<Catalog>(path, { signal }),
+    retry: (attempt, error) =>
+      attempt < 4 && (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)),
     gcTime: 0,
   });
   const [account, setAccount] = useState('');
@@ -1037,7 +1042,10 @@ export function CustomerKeys() {
                       )}
                     </td>
                     <td>
-                      输入 {count(k.input_tokens)}
+                      输入 {count(k.input_tokens)}{' '}
+                      <span className="ck-muted" title="累计缓存命中 Token ÷ 累计输入 Token">
+                        缓存率 {cacheRate(k)}
+                      </span>
                       <small title={'缓存 ' + count(k.cached_tokens) + ' · 输出 ' + count(k.output_tokens)}>
                         缓存 {count(k.cached_tokens)} · 输出 {count(k.output_tokens)}
                       </small>

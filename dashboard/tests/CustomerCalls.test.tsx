@@ -45,3 +45,42 @@ it('labels upstream HTTP 200 separately from failed delivery and avoids guessing
     client.clear();
   }
 });
+
+it('distinguishes uncached responses from missing usage and shows the percentage of total input', async () => {
+  const client = new QueryClient();
+  vi.mocked(fetchJSON).mockResolvedValueOnce({
+    calls: [
+      [14404, 14232],
+      [14235, 0],
+      [0, 0],
+      [14000, null],
+    ].map(([input_tokens, cached_tokens], id) => ({
+      id,
+      started_at: 1234,
+      protocol: 'responses',
+      model: 'm',
+      status: 'success',
+      input_tokens,
+      cached_tokens,
+    })),
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <CustomerCalls name="fixture" url="/rates" onClose={() => {}}>
+        {null}
+      </CustomerCalls>
+    </QueryClientProvider>,
+  );
+  try {
+    expect(await screen.findByText('98.81%')).toBeVisible();
+    expect(screen.getByText('0.00%')).toBeVisible();
+    expect(
+      [...view.baseElement.querySelectorAll('td[data-label="缓存 / 缓存率"] small')].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(['98.81%', '0.00%', '—', '—']);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

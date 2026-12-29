@@ -36,6 +36,12 @@ const labels: Record<string, string> = {
   unknown: '未知',
 };
 const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
+export function cacheRate(row: { input_tokens: number | null; cached_tokens: number | null }) {
+  const { input_tokens: input, cached_tokens: cached } = row;
+  return input != null && input > 0 && cached != null && cached >= 0 && cached <= input
+    ? ((100 * cached) / input).toFixed(2) + '%'
+    : '—';
+}
 const duration = (ms: number | null) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s';
 const role: Record<string, string> = {
@@ -164,6 +170,7 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
           <span>
             {labels[row.status]} {row.http_status && `· 上游 HTTP ${row.http_status}`}
           </span>
+          <span>缓存率 {cacheRate(row)}</span>
           <span>推理 Token {number(row.reasoning_tokens)}</span>
         </header>
         {result.isPending ? (
@@ -216,7 +223,9 @@ function Records({ url }: { url: string }) {
               <th>模型 / 协议</th>
               <th>状态</th>
               <th title="输入 Token，含缓存命中">输入</th>
-              <th>缓存</th>
+              <th title="缓存命中 Token ÷ 输入 Token">
+                缓存<small>缓存率</small>
+              </th>
               <th>输出</th>
               <th>首字</th>
               <th>耗时</th>
@@ -238,7 +247,11 @@ function Records({ url }: { url: string }) {
                   {r.model}
                   <small>
                     {r.protocol === 'responses' ? 'Responses' : 'Chat'}
-                    {r.stream ? ' · 流式' : r.status === 'failed' && r.input_tokens == null ? '' : ' · 非流式'}
+                    {r.stream
+                      ? ' · 流式'
+                      : r.status === 'failed' && r.input_tokens == null
+                        ? ''
+                        : ' · 非流式'}
                   </small>
                 </td>
                 <td>
@@ -251,7 +264,10 @@ function Records({ url }: { url: string }) {
                   {r.status === 'failed' && r.http_status && <small>上游 HTTP {r.http_status}</small>}
                 </td>
                 <td data-label="输入">{number(r.input_tokens)}</td>
-                <td data-label="缓存">{number(r.cached_tokens)}</td>
+                <td data-label="缓存 / 缓存率">
+                  {number(r.cached_tokens)}
+                  <small>{cacheRate(r)}</small>
+                </td>
                 <td data-label="输出">{number(r.output_tokens)}</td>
                 <td data-label="首字">{duration(r.first_token_ms)}</td>
                 <td data-label="耗时">{duration(r.duration_ms)}</td>
