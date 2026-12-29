@@ -2,7 +2,7 @@
  * Arrays retain order and row count. A field missing on one heterogeneous row
  * is omitted there; a path matching no rows is reported instead of guessing. */
 type Branch = Map<string, Branch>;
-const continuation = new Set(['next_before','next_cursor','next_offset','has_more','hasMore','oldestSeq','truncated','running_count','unknown_count','checked_count']);
+const continuation = new Set(['next_before','next_cursor','next_offset','has_more','hasMore','oldestSeq','truncated','running_count','unknown_count','checked_count','body_search_limited']);
 
 export function selectResult(data: unknown, paths: string[]) {
   const tree: Branch = new Map();

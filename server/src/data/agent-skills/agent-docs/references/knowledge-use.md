@@ -33,7 +33,7 @@
 
 盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途、当前 `revision` 和 `agent_read_count`。平台上的 Agent 正文读取会增加次数。清理时将读取次数作为重要依据，并核对条目是否仍然适用或已被其他知识覆盖。
 
-新会话的启动目录按作用域列出最多 20 个记忆标题，实际数量受字符预算限制。按标题直读用 `memory.search`，例如 `{"action":"search","scope":"project","query":"表格窄屏约定","read_match":true}`。只用于首页。唯一完整匹配时直接使用 items[0].content，计一次读取，无需再读。重名或部分匹配时仅返回列表，核对 owner_id 后再读。偏好摘要只作默认参考，遇到冲突或变更通知时查最新版。目录之外的记忆也可用 `memory.search` 按主题检索，单次默认返回 5 条，最多 50 条。结果较多时指定作用域并细化关键词。
+新会话的启动目录按作用域列出最多 20 个记忆标题，实际数量受字符预算限制。按标题直读用 `memory.search`，例如 `{"action":"search","scope":"project","query":"表格窄屏约定","read_match":true}`。只用于首页。唯一完整匹配时直接使用 items[0].content，计一次读取，无需再读。重名或部分匹配时仅返回列表，核对 owner_id 后再读。偏好摘要只作默认参考，遇到冲突或变更通知时查最新版。目录之外的记忆也可用 `memory.search` 按主题检索，默认先看 3 条精简结果，保留范围、类型、ID、标题、版本、读取次数及适用的所有者和偏好信息。需要描述或关键词时传 `limit`（1–50）取完整摘要，或传 `select` 指定字段。结果较多时指定作用域并细化关键词。
 
 ```sh
 python3 scripts/platform_api.py find-knowledge --scope private-platform --kind memory
@@ -75,4 +75,4 @@ UTF-8 文本预览直接返回 `content`。二进制文件或超过 256 KiB 的�
 
 旧版 `skill.read` 若只返回 `content:null`，仍可使用已加载的 `platform_skills.py copy`。脚本路径见当前会话的 Skill 目录。传入 `copy private-platform document-guide ./skill-copy`，获授权时补上 `--owner-id=VALUE`，读取指定项目时补上 `--project-id=VALUE`。
 
-若启动目录已节选，用 `memory.search` 或 `skill.search` 按主题补查。提示范围暂不可用时稍后重试。记忆搜索先排标题和关键词等匹配，再补查每个范围最多 48 条当前记忆正文，优先本人较新的条目。`body_search_limited` 表示正文检查不完整，可换用标题或条目标识。查询不会计作任务验证。
+若启动目录已节选，用 `memory.search` 或 `skill.search` 按主题补查。提示范围暂不可用时稍后重试。记忆搜索优先匹配标题、摘要和关键词，也查当前正文索引。旧条目尚未建索引时，每个范围最多补读 48 条正文。`body_search_limited` 表示正文检查不完整，可换用标题或条目标识。查询不会计作任务验证。

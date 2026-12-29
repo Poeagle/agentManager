@@ -187,7 +187,7 @@ const metadata = {
   project_id: tabId.optional().describe('Accessible project ID for search or read.'),
   owner_id: tabId.optional().describe('For granted items, read with owner_id from search or list.'),
   recipient_id: tabId.optional().describe('For grant or revoke, use a user ID returned by access.'),
-  limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
+  limit: knowledgePageSize.optional().describe('Defaults to 3 compact hits (scope, id, title, revision, owner_id if granted). Set limit for full summaries or select fields.'),
   offset: z.number().int().nonnegative().optional().describe('Continue search with next_offset and unchanged filters.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('ID from search or a new ID for creation.'),
   revision: positiveRevision.optional().describe('Restore the current archive or a retained edit. Use history=true to read past revisions.'),
@@ -204,7 +204,7 @@ const metadata = {
 const memory = z.strictObject({
   select: readSelection,
   dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. Runs complete automatically. AI consolidates related memories with a separate coverage check, using an authorized account if the platform model is disabled. suggest is preview only.'),
-  action: actionSchema('memory', 'search uses query and checks up to 48 memory bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
+  action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive or retained edit or pre-merge revision. Read retained revision with history=true.'),
   history: z.boolean().optional().describe('Return current metadata and retained edits and pre-merge revision when available. Requires write permission in this scope.'),
@@ -239,7 +239,7 @@ const history = z.strictObject({
   from_entry: archiveFields.from_entry.describe('First archive entry number to include, starting at 1.'),
   to_entry: archiveFields.to_entry.describe('Last archive entry number to include.'),
   before: archiveFields.before.describe('Pass next_before from the previous page.'),
-  limit: archiveFields.limit.describe(`Search only. Previews per page, 1–${tabMemoryLimits.page_size}. Defaults to 12.`),
+  limit: archiveFields.limit.describe(`Search only. Previews per page, 1–${tabMemoryLimits.page_size}. Defaults to 3 compact hits. Set limit for full metadata.`),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
   offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
 });
@@ -384,7 +384,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   }
   if (action === 'purge' && !input.scope) return invalid('永久删除需要显式 scope', ['scope']);
   if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
-  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit, offset: input.offset,
+  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit ?? 3, offset: input.offset,
     read_match: 'read_match' in input && input.read_match ? 1 : undefined });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
@@ -456,7 +456,7 @@ function historyAction(call: TabApi, input: z.infer<typeof history>) {
   if (action === 'search') {
     const search = {mode:input.mode,q: query, regex, before, limit, from, to, from_entry, to_entry};
     const conflict = archiveSearchConflict(search);
-    return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, search);
+    return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, {...search,limit:limit ?? 3});
   }
   if (!message_id) return invalid('需要 message_id', ['message_id']);
   return call('GET', `${path}/${message_id}`, { offset });
@@ -591,6 +591,19 @@ function agentCapabilityRegistry(call: TabApi) {
       if (invalidAction) return invalidAction;
       // Generic calls project inside the authorized route, before the size cap.
       const {select,...args} = input as Fields;
+      if (!select && args.limit===undefined && args.action==='search' && !args.read_match
+        && (name==='memory' || name==='skill' || name==='history')) {
+        const response=await invoke(input as z.output<Schema>);
+        if (response.isError || !response.structuredContent) return response;
+        const data=response.structuredContent;
+        const field=name==='history'?'messages':'items';
+        const rows=data[field];
+        if (!Array.isArray(rows))return response;
+        const fields=name==='history'?['id','role','text','text_offset','next_offset']
+          :['scope','kind','id','title','revision','agent_read_count','owner_id','owner_name','preference'];
+        return toolResult({...data,[field]:rows.map(row=>Object.fromEntries(
+          fields.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])))});
+      }
       if (!select || (name==='platform_api' && args.action==='call')) return invoke(input as z.output<Schema>);
       const read = () => invoke(args as z.output<Schema>);
       const identities = name==='agents' && args.action==='list' &&

@@ -1,4 +1,4 @@
-import { searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
+import { historySignature, searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
 import { parseSearch, type SearchQuery, type SearchRow } from '../shared/history-search.js';
 import { archiveCipherOverhead, archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
@@ -30,7 +30,7 @@ type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;pos
   before_tokens:number|null;after_tokens:number|null;before_window?:number;after_window?:number;duration_ms:number|null};
 type Source = { inlineStatistics?: true; compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
-type Entry = { statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
+type Entry = { signature?: string; statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
 type MemoryQuery = { mode?: 'fulltext'; before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
@@ -362,7 +362,7 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
     if (index.encrypted) {
       for (const entry of pending.reverse()) {
         const data = await readEncryptedEntry(spool, path, 'spool', entry);
-        const archived = { ...entry, start: position };
+        const archived = { ...entry, start: position, signature:data.length<=32768 ? historySignature(data.toString('utf8')) : undefined };
         position = await writeEncryptedEntry(file, path, 'body', archived, data);
         index.entries.push(archived);
         if(data.length<=32768){
@@ -852,7 +852,7 @@ async function regexMatches(
 // read and authenticated again when the index returns a possible match.
 function archivedDocs(path:string,entries:Entry[],read:ReturnType<typeof pageReader>){
   return entries.map(entry=>({id:entry.id, timestamp:entry.timestamp,kind:entry.kind,
-    key:archiveSearchKey(path,entry),read:async()=>(await read(entry)).toString('utf8')}));
+    key:archiveSearchKey(path,entry),signature:entry.signature,read:async()=>(await read(entry)).toString('utf8')}));
 }
 
 export async function searchPrevious(context:AgentContext,query:SearchQuery,before?:string,files=false){
@@ -941,7 +941,7 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
     } else if (term) {
       const queryText=query.mode==='fulltext'?parseSearch(term):{terms:[term],quoted:[term]};
       const docs=archivedDocs(path,ranges.map(r=>r.entry),read);
-      const hits=await searchDocuments(tabId,docs,queryText,false,query.mode ?? 'literal');
+      const hits=await searchDocuments(tabId,docs,queryText,false,query.mode ?? 'literal',query.limit);
       scanned=ranges.length;
       for(const hit of hits.rows){
         const index=docs.findIndex(d=>d.id===hit.id);

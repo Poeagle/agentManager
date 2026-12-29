@@ -4,6 +4,8 @@
 
 写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
 
+写入回执的 `item.revision` 表示生效版本。若返回 `item.persistence`，`queued` 表示已可读、文件待写回，`retrying` 表示文件写回失败后自动重试，`synced` 表示该范围已同步。需要核对磁盘状态时用 `memory.read` 或 `skill.read` 传 `scope` 和 `item_id` 读最新版本。收到排队回执后无需重复写入。遇到 503 时沿用原请求 ID 和参数重试。
+
 客户端简化参数展示时，可在 `memory` 工具总说明中查看关键词规则。更新记忆或 Skill 时省略 `keywords` 保留原词。新建时省略默认为空，合并时省略沿用主条目的关键词。传数组会整体替换，传 `"keywords": []` 清空。最多 12 个关键词，每个去除首尾空白后为 1 至 80 个字符。收到 400 时按 `fields` 指明的位置修正后再提交。只更新正文时，沿用下例的完整写入格式，改用当前版本号和新的请求 ID，省略 `keywords` 一行。
 
 共享 Skill 的写入范围和变更编号规则与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。

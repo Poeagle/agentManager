@@ -103,3 +103,23 @@ it('runs cold indexing and warm queries away from the request loop, retaining pe
    expect(reads).toBe(100);
  }finally{exec.mockRestore();await stop();}
 },20000);
+
+it('stops cold archive searches at the last requested match without indexing the unread tail', async () => {
+  let reads = 0;
+  const docs = Array.from({ length: 120 }, (_, i) => ({
+    id: String(i),
+    key: String(i),
+    kind: 'final' as const,
+    timestamp: null,
+    read: async () => {
+      reads++;
+      return i === 1 ? '无关' : '额度';
+    },
+  }));
+  for (const mode of ['literal', 'fulltext'] as const) {
+    reads = 0;
+    const result = await searchDocuments('bounded-' + mode, docs, parseSearch('额度'), false, mode, 3);
+    expect(reads).toBe(4);
+    expect(result.rows.map((r) => r.id)).toEqual(['0', '2', '3']);
+  }
+});

@@ -320,3 +320,210 @@ it('refreshes precomputed startup order when usage changes without editing the i
   recordKnowledgeRead(scope, 'memory', before[1] === title ? 'fixture' : 'second');
   expect((await knowledgeStartupCatalog('project')).titlesByScope.project).toEqual([before[1], before[0]]);
 });
+
+it('resolves a unique title without opening unrelated memory bodies and still searches older bodies', async () => {
+  await enableEncryption();
+  for (let i = 0; i < 52; i++)
+    await writeKnowledge(
+      scope,
+      {
+        ...change,
+        item_id: 'entry-' + i,
+        request_id: 'r-' + i,
+        title: '条目 ' + i,
+        content: i === 0 ? 'older-needle' : 'other text',
+      },
+      { user_id: owner },
+    );
+  vi.mocked(fs.open).mockClear();
+  const result = await searchTabKnowledge('project', {
+    scope: 'project',
+    kind: 'memory',
+    q: '条目 51',
+    limit: 5,
+    read_match: true,
+  });
+  expect(result.items[0].id).toBe('entry-51');
+  expect(vi.mocked(fs.open).mock.calls.filter(([path]) => String(path).endsWith('.md'))).toHaveLength(0);
+  expect(
+    (await searchTabKnowledge('project', { scope: 'project', kind: 'memory', q: 'older-needle', limit: 3 })).items.map(
+      (x) => x.id,
+    ),
+  ).toEqual(['entry-0']);
+});
+
+it('serves committed revisions, rejects concurrent stale writers, then drains before purge', async () => {
+  await enableEncryption();
+  const { startKnowledgeJournal, stopKnowledgeJournal } = await import('../src/services/shared-knowledge.js');
+  const actor = { user_id: owner };
+  const edit = { ...change, base_revision: 1, request_id: 'next', content: 'Updated value' };
+  await startKnowledgeJournal();
+  try {
+    const first = await writeKnowledge(scope, change, actor);
+    expect(first).toMatchObject({ revision: 1, persistence: 'queued' });
+    expect(await writeKnowledge(scope, change, actor)).toEqual(first);
+    expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(1);
+    const outcomes = await Promise.allSettled([
+      writeKnowledge(scope, edit, actor),
+      writeKnowledge(scope, { ...edit, request_id: 'stale' }, actor),
+    ]);
+    expect(outcomes).toMatchObject([
+      { status: 'fulfilled', value: { revision: 2 } },
+      { status: 'rejected', reason: { statusCode: 409 } },
+    ]);
+    expect((await getKnowledge(scope, 'memory', change.item_id))?.content).toBe('Updated value\n');
+    const find = (q: string) => searchTabKnowledge('project', { kind: 'memory', q, limit: 5 });
+    expect((await find(secret)).items).toHaveLength(0);
+    expect((await find('Updated value')).items).toHaveLength(1);
+    await writeKnowledge(scope, { ...change, kind: 'skill', request_id: 'skill' }, actor);
+    await permanentlyDeleteMemory(
+      scope,
+      { item_id: change.item_id, base_revision: 2, reason: 'test', request_id: 'remove-test' },
+      owner,
+    );
+  } finally {
+    await stopKnowledgeJournal();
+  }
+  await startKnowledgeJournal();
+  try {
+    expect(await getKnowledge(scope, 'memory', change.item_id)).toBeNull();
+    expect((await getKnowledge(scope, 'skill', change.item_id))?.content).toContain(secret);
+  } finally {
+    await stopKnowledgeJournal();
+  }
+}, 20000);
+
+it('replays encrypted WAL deltas after abrupt termination, including missing body files', async () => {
+  await enableEncryption();
+  const { spawnSync } = await import('node:child_process');
+  const { pathToFileURL } = await import('node:url');
+  const entry = pathToFileURL(join(process.cwd(), 'src/services/shared-knowledge.ts')).href;
+  const actor = { user_id: owner };
+  const src = `
+    import {startKnowledgeJournal,writeKnowledge} from ${JSON.stringify(entry)};
+    const {openWorkerDatabase}=await import(${JSON.stringify(pathToFileURL(join(process.cwd(), 'src/db/index.ts')).href)});
+    openWorkerDatabase(process.env.AGENTMANAGER_DB_PATH,false);
+    await startKnowledgeJournal();
+    await writeKnowledge(${JSON.stringify(scope)},${JSON.stringify(change)},${JSON.stringify(actor)});
+    process.kill(process.pid,'SIGKILL');
+  `;
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', src], {
+    env: { ...process.env, AGENTMANAGER_DB_PATH: database.path, AGENTMANAGER_ARCHIVE_KEY_FILE: keyPath },
+    timeout: 15000,
+    encoding: 'utf8',
+  });
+  expect(result.signal, result.stderr).toBe('SIGKILL');
+  const pending = getDb().prepare('SELECT payload FROM knowledge_writeback').pluck().all() as Buffer[];
+  expect(pending).toHaveLength(1);
+  expect(archiveCiphertext(pending[0])).toBe(true);
+  expect(pending[0].includes(Buffer.from(secret))).toBe(false);
+  const folder = join(database.dir, 'knowledge', 'projects', 'project');
+  rmSync(folder, { recursive: true, force: true });
+  const { startKnowledgeJournal, stopKnowledgeJournal } = await import('../src/services/shared-knowledge.js');
+  await startKnowledgeJournal();
+  try {
+    expect((await getKnowledge(scope, 'memory', 'fixture'))?.content).toBe(secret + '\n');
+    expect((await writeKnowledge(scope, change, actor)).revision).toBe(1);
+  } finally {
+    await stopKnowledgeJournal();
+  }
+  expect(archiveCiphertext(readFileSync(join(folder, 'index.json')))).toBe(true);
+  expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(0);
+  getDb().prepare('INSERT INTO knowledge_writeback(id,payload) VALUES(?,?)').run('bad', pending[0]);
+  await expect(startKnowledgeJournal()).rejects.toThrow();
+}, 25000);
+
+it('keeps queued skill files readable and retries failed publication without dropping accepted edits', async () => {
+  await enableEncryption();
+  const { startKnowledgeJournal, stopKnowledgeJournal } = await import('../src/services/shared-knowledge.js');
+  const { readSharedSkillPackage } = await import('../src/services/platform-skills.js');
+  const { mkdirSync } = await import('node:fs');
+  const dir = join(database.dir, 'knowledge', 'projects', 'project');
+  const blocked = join(dir, 'skills');
+  mkdirSync(dir, { recursive: true });
+  const actor = { user_id: owner };
+  const skill = { ...change, kind: 'skill' as const };
+  await startKnowledgeJournal();
+  try {
+    const saved = await writeKnowledge(scope, skill, actor);
+    const file = (await getKnowledge(scope, 'skill', 'fixture', { includeBodyPath: true }))!.body_path!;
+    expect(await readSharedSkillPackage(file, title, {})).toMatchObject({ files: ['SKILL.md'] });
+    expect(await readSharedSkillPackage(file, title, { file: 'SKILL.md' })).toMatchObject({
+      content: expect.stringContaining(secret),
+    });
+    expect(await readSharedSkillPackage(file, title, { file: 'SKILL.md', download: true })).toEqual(expect.any(Buffer));
+    expect(saved.persistence).toBe('queued');
+    rmSync(blocked, { recursive: true, force: true });
+    writeFileSync(blocked, 'obstruction');
+    await vi.waitFor(
+      async () => {
+        expect((await getKnowledge(scope, 'skill', 'fixture'))?.item).toMatchObject({ persistence: 'retrying' });
+      },
+      { timeout: 4000 },
+    );
+    expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(1);
+    rmSync(blocked);
+    await writeKnowledge(scope, { ...skill, request_id: 'edit', base_revision: 1, content: 'newer' }, actor);
+  } finally {
+    await stopKnowledgeJournal();
+  }
+  expect(readFileSync(join(dir, 'skills', 'fixture', 'SKILL.md'), 'utf8')).toContain('newer');
+  expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(0);
+});
+
+it('keeps cursors stable and finds partial, quoted, case-folded and Unicode hits using archived filters', async () => {
+  await enableEncryption();
+  const { context, id } = tab();
+  vi.spyOn(dialogue, 'readConversation').mockResolvedValue(
+    source(['a🐬', 'ＡＰＩ 闲来聊', 'unrelated', 'a🐬', 'ＡＰＩ 闲聊']),
+  );
+  await captureTabConversationMemory(context);
+  const first = await listTabConversationMemory(id, { q: 'A🐬', limit: 1 });
+  const second = await listTabConversationMemory(id, { q: 'A🐬', limit: 1, before: first!.next_before! });
+  expect(first?.messages.map((m) => m.entry_number)).toEqual([4]);
+  expect(second?.messages.map((m) => m.entry_number)).toEqual([1]);
+  expect(
+    (await listTabConversationMemory(id, { q: 'api 闲聊', mode: 'fulltext', limit: 5 }))?.messages.map(
+      (m) => m.entry_number,
+    ),
+  ).toEqual([2, 5]);
+  expect(
+    (await listTabConversationMemory(id, { q: '"闲聊"', mode: 'fulltext', limit: 5 }))?.messages.map(
+      (m) => m.entry_number,
+    ),
+  ).toEqual([5]);
+});
+
+it('never lets an older in-flight write erase a newer visible revision or its receipt', async () => {
+  await enableEncryption();
+  const { startKnowledgeJournal, stopKnowledgeJournal } = await import('../src/services/shared-knowledge.js');
+  const actor = { user_id: owner };
+  const original = fs.rename;
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const realRename = (await vi.importActual<typeof fs>('node:fs/promises')).rename;
+  vi.mocked(original).mockImplementationOnce(async (a, b) => {
+    entered.resolve();
+    await gate.promise;
+    return realRename(a, b);
+  });
+  await startKnowledgeJournal();
+  try {
+    await writeKnowledge(scope, change, actor);
+    await entered.promise;
+    await writeKnowledge(
+      scope,
+      { ...change, base_revision: 1, request_id: 'concurrent', content: 'newer visible' },
+      actor,
+    );
+    const now = await getKnowledge(scope, 'memory', 'fixture');
+    expect(now?.content).toBe('newer visible\n');
+    expect(now?.item).toMatchObject({ revision: 2, persistence: 'queued' });
+    expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(2);
+  } finally {
+    gate.resolve();
+    await stopKnowledgeJournal();
+  }
+  expect((await getKnowledge(scope, 'memory', 'fixture'))?.content).toBe('newer visible\n');
+  expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(0);
+});

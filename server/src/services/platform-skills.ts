@@ -7,7 +7,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { shellSingleQuote } from './agents/shell.js';
-import { claimPrivateKnowledgeTab, getKnowledge, isPrivateKnowledge, knowledgeScopes, knowledgeSkillSummaries, readableKnowledgeScope, type KnowledgeScopeName } from './shared-knowledge.js';
+import { pendingKnowledgeText, claimPrivateKnowledgeTab, getKnowledge, isPrivateKnowledge, knowledgeScopes, knowledgeSkillSummaries, readableKnowledgeScope, type KnowledgeScopeName } from './shared-knowledge.js';
 import { hasPersonalKnowledgeAccess, receivedPersonalKnowledge } from './personal-knowledge-access.js';
 
 export const bundledSkillsRoot = new URL('../data/agent-skills/', import.meta.url);
@@ -423,13 +423,31 @@ export async function readPlatformSkill(userId: string, source: string, id: stri
   return readSkillPackage(root, id, { file, download, includeFilePath: includeFilePath && !ownerId, hideDotfiles: source === 'builtin' });
 }
 
-export async function readSharedSkillPackage(bodyPath: string, title: string, options: {
-  file?: string; download?: boolean; includeFilePath?: boolean;
-}) {
+export async function readSharedSkillPackage(
+  bodyPath: string,
+  title: string,
+  options: {
+    file?: string;
+    download?: boolean;
+    includeFilePath?: boolean;
+  },
+) {
+  const pending = pendingKnowledgeText(bodyPath);
+  if (pending !== undefined && options.file === 'SKILL.md') {
+    if (options.download) return Buffer.from(pending);
+    return { file: 'SKILL.md', content: pending, ...(options.includeFilePath ? { file_path: bodyPath } : {}) };
+  }
   const base = dirname(resolve(config.dbPath));
   const directory = join(await realpath(base), relative(base, dirname(bodyPath)));
-  if (await realpath(directory) !== directory) return;
-  return readSkillPackage(directory, title, { ...options, hideDotfiles: true });
+  const actual = await realpath(directory).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!actual && pending !== undefined && !options.file) return { root: title, files: ['SKILL.md'] };
+  if (actual !== directory) return;
+  const result = await readSkillPackage(directory, title, { ...options, hideDotfiles: true });
+  if (pending !== undefined && result && 'files' in result && result.files && !result.files.includes('SKILL.md'))
+    result.files.push('SKILL.md');
+  return result;
 }
 
 export async function readSkillPackage(root: string, title: string, { file, download = false, includeFilePath = false, hideDotfiles = false }: {

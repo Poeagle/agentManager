@@ -77,7 +77,7 @@ type Revision = Summary & Body & {
   source: KnowledgeSource; published_by: string; published_at: string;
 };
 type BodySnapshot = { revision:number; sealed:string; recipients?:string[] };
-type Item = { edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
+type Item = { searchText?:string; edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
   beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
   ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords?: string[]; startup?: boolean; content: string }
@@ -96,7 +96,7 @@ type LegacyDraft = Summary & Partial<Body> & {
 type Receipt = { id: string; fingerprint: string; revision: number; memory_maintenance?: MemoryMaintenance };
 type PurgedMemory = { itemId: string; key: string; fingerprint: string };
 type MemoryRemoval = { itemId: string; references: string[] };
-type Catalog = { dreams?: DreamLog; layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange;
+type Catalog = { generation?:number; dreams?: DreamLog; layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange;
   purged_memories?: PurgedMemory[] };
 type KnowledgeFileChange = { bodies: CurrentBody[] } | { body: CurrentBody } | { removeMemory: MemoryRemoval };
 type PendingWrite = { data: Catalog } & KnowledgeFileChange;
@@ -129,11 +129,11 @@ function location(scope: KnowledgeScope) {
   return join(...parts);
 }
 
-async function directory(path: string, create = false): Promise<boolean> {
+async function directory(path: string, create = false, deferSync = false): Promise<boolean> {
   if (create) {
     try {
       await mkdir(path, { mode: 0o700 });
-      await syncDirectory(dirname(path));
+      if (!deferSync) await syncDirectory(dirname(path));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
@@ -152,12 +152,12 @@ async function syncDirectory(path: string) {
   try { await directory.sync(); } finally { await directory.close(); }
 }
 
-async function scopeDirectory(scope: KnowledgeScope, create = false) {
+async function scopeDirectory(scope: KnowledgeScope, create = false, deferSync = false) {
   const base = root();
   const parents = [location(scope)];
   while (parents[0] !== base) parents.unshift(dirname(parents[0]));
   for (const path of parents) {
-    if (!await directory(path, create)) return false;
+    if (!await directory(path, create, deferSync)) return false;
   }
   return true;
 }
@@ -187,6 +187,8 @@ function decodeKnowledge(path: string, bytes: Buffer) {
 }
 
 async function readText(path: string) {
+  const latest = pendingKnowledgeText(path);
+  if (latest !== undefined) return latest;
   const file = await openKnowledgeFile(path);
   try {
     if (!(await file.stat()).isFile()) throw Error('共享知识文件无效');
@@ -297,14 +299,15 @@ export async function migrateKnowledgeEncryption() {
 
 function bodyDirectory(kind: KnowledgeKind) { return kind === 'skill' ? 'skills' : 'memory'; }
 
-async function bodyPath(scope: KnowledgeScope, kind: KnowledgeKind, id: string, create = false) {
-  if (!itemName.test(id)) throw Error('共享知识条目标识无效');
+async function bodyPath(scope: KnowledgeScope, kind: KnowledgeKind, id: string, create = false, deferSync = false) {
+  const file = bodyFile(scope, kind, id);
+  if (!create && pendingKnowledgeText(file) !== undefined) return file;
   const bodies = join(location(scope), bodyDirectory(kind));
-  if (!await directory(bodies, create)) throw Error('共享知识正文目录丢失');
-  if (kind === 'memory') return join(bodies, `${id}.md`);
+  if (!await directory(bodies, create, deferSync)) throw Error('共享知识正文目录丢失');
+  if (kind === 'memory') return file;
   const skill = join(bodies, id);
-  if (!await directory(skill, create)) throw Error('共享 Skill 目录丢失');
-  return join(skill, 'SKILL.md');
+  if (!await directory(skill, create, deferSync)) throw Error('共享 Skill 目录丢失');
+  return file;
 }
 
 function legacyDirectory(scope: KnowledgeScope, kind: KnowledgeKind, reference: string) {
@@ -425,8 +428,18 @@ async function removeMemoryFiles(scope: KnowledgeScope, data: Catalog, { itemId,
 
 async function finishWrite(scope: KnowledgeScope, pendingPath: string, pending: PendingWrite) {
   if ('body' in pending || 'bodies' in pending) {
-    for (const body of 'body' in pending ? [pending.body] : pending.bodies) {
-      await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+    const bodies = [
+      ...new Map(('body' in pending ? [pending.body] : pending.bodies).map((b) => [b.kind + ':' + b.id, b])).values(),
+    ];
+    // Coalesced bursts have one body per file. Wait for all writes in
+    // a slice even on error, so a retry never races an outstanding rename.
+    for (let i = 0; i < bodies.length; i += 3) {
+      const results = await Promise.allSettled(
+        bodies.slice(i, i + 3).map(async (body) => {
+          await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+        }),
+      );
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     }
   } else await removeMemoryFiles(scope, pending.data, pending.removeMemory);
   await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(pending.data) + '\n');
@@ -434,10 +447,194 @@ async function finishWrite(scope: KnowledgeScope, pendingPath: string, pending: 
   await syncDirectory(location(scope));
 }
 
+// SQLite's existing WAL records only changed items and a receipt. The
+// in-memory catalog and body overlay are published together, under withCatalog.
+type KnowledgeDelta = {
+  scope: KnowledgeScope;
+  generation: number;
+  items: Item[];
+  receipt: Receipt;
+  bodies: CurrentBody[];
+};
+type Queued = {
+  scope: KnowledgeScope;
+  data: Catalog;
+  bodies: Map<string, CurrentBody>;
+  ids: string[];
+  failed?: boolean;
+};
+const queued = new Map<string, Queued>();
+let accepting = false;
+let stopping = false;
+let scheduled: NodeJS.Timeout | undefined;
+let writing: Promise<void> | undefined;
+let queuedBytes = 0;
+const sizes = new Map<string, number>();
+const maxQueueBytes = 32 * 1024 * 1024;
+const journalKey = (id: string) => 'knowledge-delta/v1/' + id;
+
+function bodyFile(scope: KnowledgeScope, kind: KnowledgeKind, id: string) {
+  if (!itemName.test(id)) throw Error('共享知识条目标识无效');
+  return join(location(scope), bodyDirectory(kind), ...(kind === 'memory' ? [id + '.md'] : [id, 'SKILL.md']));
+}
+
+export function pendingKnowledgeText(path: string) {
+  const directory = dirname(path);
+  const parent = basename(path) !== 'SKILL.md' ? dirname(directory) : dirname(dirname(directory));
+  return queued.get(parent)?.bodies.get(path)?.content;
+}
+
+function publishDelta(id: string, bytes: number, delta: KnowledgeDelta, data: Catalog) {
+  const path = location(delta.scope);
+  const batch = queued.get(path) ?? { scope: delta.scope, data, bodies: new Map<string, CurrentBody>(), ids: [] };
+  batch.data = data;
+  batch.ids.push(id);
+  for (const body of delta.bodies) batch.bodies.set(bodyFile(delta.scope, body.kind, body.id), body);
+  queued.set(path, batch);
+  sizes.set(id, bytes);
+  queuedBytes += bytes;
+}
+
+function enqueue(scope: KnowledgeScope, current: Catalog, data: Catalog, bodies: CurrentBody[]) {
+  if (data.changes?.length === (current.changes?.length ?? 0)) return; // Idempotent receipt.
+  if (stopping || sizes.size >= 512 || (!queued.has(location(scope)) && queued.size >= 32))
+    throw new KnowledgeError(503, '知识写回繁忙，请稍后使用原请求 ID 重试');
+  const generation = (data.generation = (current.generation ?? 0) + 1);
+  const items = data.items.filter((item, i) => {
+    const prior = current.items[i];
+    // A merge revises multiple entries. The global edit budget can also
+    // prune old snapshots on an otherwise unchanged item.
+    return !prior || prior.versions.length !== item.versions.length || prior.edits?.length !== item.edits?.length;
+  });
+  const delta: KnowledgeDelta = { scope, generation, items, receipt: data.changes!.at(-1)!, bodies };
+  const id = randomUUID();
+  const payload = sealArchive(Buffer.from(JSON.stringify(delta)), journalKey(id));
+  if (queuedBytes + payload.length > maxQueueBytes) throw new KnowledgeError(503, '知识写回队列已满');
+  getDb().prepare('INSERT INTO knowledge_writeback(id,payload) VALUES(?,?)').run(id, payload);
+  publishDelta(id, payload.length, delta, data);
+  scheduleWriteback();
+}
+
+function scheduleWriteback(delay = 30) {
+  if (stopping || scheduled || writing || !queued.size) return;
+  scheduled = setTimeout(() => {
+    scheduled = undefined;
+    void flushKnowledge().catch(() => console.warn('知识文件写回未完成，已保留加密变更并安排重试'));
+  }, delay);
+  scheduled.unref();
+}
+
+async function writeBatch(path: string, batch: Queued) {
+  const data = batch.data;
+  const ids = batch.ids.slice();
+  const bodies = [...batch.bodies.values()];
+  const pending = { data, bodies };
+  await scopeDirectory(batch.scope, true);
+  const file = join(path, '.pending-write.json');
+  await atomicWrite(file, JSON.stringify(pending) + '\n');
+  await finishWrite(batch.scope, file, pending);
+  if (bodies.some((body) => body.kind === 'skill')) {
+    await syncDirectory(join(path, 'skills'));
+    for (let dir = path; dir !== root(); dir = dirname(dir)) await syncDirectory(dirname(dir));
+    await syncDirectory(dirname(root()));
+  }
+  getDb()
+    .prepare('DELETE FROM knowledge_writeback WHERE id IN (SELECT value FROM json_each(?))')
+    .run(JSON.stringify(ids));
+  for (const id of ids) {
+    queuedBytes -= sizes.get(id)!;
+    sizes.delete(id);
+  }
+  batch.ids.splice(0, ids.length);
+  for (const body of bodies) {
+    const key = bodyFile(batch.scope, body.kind, body.id);
+    if (batch.bodies.get(key) === body) batch.bodies.delete(key);
+  }
+  batch.failed = false;
+  if (!batch.ids.length) queued.delete(path);
+}
+
+async function flushKnowledge() {
+  if (writing) return writing;
+  clearTimeout(scheduled);
+  scheduled = undefined;
+  let failed = false;
+  writing = (async () => {
+    for (const [path, batch] of [...queued]) {
+      try {
+        await writeBatch(path, batch);
+      } catch {
+        failed = batch.failed = true;
+      }
+    }
+    if (failed) throw new KnowledgeError(503, '知识文件写回失败，变更已保留');
+  })();
+  try {
+    await writing;
+  } finally {
+    writing = undefined;
+    scheduleWriteback(failed ? 3000 : 30);
+  }
+}
+
+export async function startKnowledgeJournal() {
+  if (!archiveEncryptionEnabled() || accepting) return;
+  const db = getDb();
+  db.exec('CREATE TABLE IF NOT EXISTS knowledge_writeback(id TEXT UNIQUE NOT NULL,payload BLOB NOT NULL)');
+  // Recover a partially materialized snapshot first. An old WAL frame must
+  // never resurrect a purged item or overwrite a newer completed generation.
+  const read = db.prepare('SELECT rowid,id,payload FROM knowledge_writeback WHERE rowid>? ORDER BY rowid LIMIT 1');
+  let cursor = 0;
+  for (;;) {
+    const row = read.get(cursor) as { rowid: number; id: string; payload: Buffer } | undefined;
+    if (!row) break;
+    cursor = row.rowid;
+    const delta: KnowledgeDelta = JSON.parse(openArchive(row.payload, journalKey(row.id)).toString('utf8'));
+    await withCatalog(delta.scope, async (current) => {
+      if ((current.generation ?? 0) >= delta.generation) {
+        db.prepare('DELETE FROM knowledge_writeback WHERE id=?').run(row.id);
+        return;
+      }
+      if ((current.generation ?? 0) + 1 !== delta.generation) throw Error('知识写回版本不连续');
+      const data = structuredClone(current);
+      for (const item of delta.items) {
+        const i = data.items.findIndex((x) => x.id === item.id && x.kind === item.kind);
+        if (i < 0) data.items.push(item);
+        else data.items[i] = item;
+      }
+      data.generation = delta.generation;
+      (data.changes ??= []).push(delta.receipt);
+      publishDelta(row.id, row.payload.length, delta, data);
+    });
+  }
+  stopping = false;
+  accepting = true;
+  scheduleWriteback();
+}
+
+export async function stopKnowledgeJournal() {
+  if (!accepting) return;
+  stopping = true;
+  clearTimeout(scheduled);
+  scheduled = undefined;
+  try {
+    await Promise.allSettled([...mutations.values(), ...warmingBodies]);
+    if (writing) await writing;
+    if (queued.size) await flushKnowledge();
+  } finally {
+    accepting = false;
+    queued.clear();
+    sizes.clear();
+    queuedBytes = 0;
+  }
+}
+
 async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => Promise<T>) {
   const path = location(scope);
   const previous = mutations.get(path);
   const running = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const latest = queued.get(path)?.data;
+    if (latest) return action(latest);
     if (!await scopeDirectory(scope)) return action({ layout: 2, items: [] });
     const pendingPath = join(path, '.pending-write.json');
     const pending = await readJson<PendingWrite>(pendingPath);
@@ -459,7 +656,10 @@ function startupCatalog(scope: KnowledgeScope) {
   const tail = mutations.get(path);
   const pending = tail && startupReads.get(tail);
   if (pending) return pending;
-  const read = withCatalog(scope, async data => data);
+  const read = withCatalog(scope, async data => {
+    warmLegacyBodies(scope,data);
+    return data;
+  });
   startupReads.set(mutations.get(path)!, read);
   return read;
 }
@@ -502,11 +702,49 @@ export async function warmSharedIndex(scope: SharedScope) {
   finally { warming--; }
 }
 
-async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (change: KnowledgeFileChange) => void) => Promise<T>) {
-  return withCatalog(scope, async current => {
+async function mutate<T>(
+  scope: KnowledgeScope,
+  action: (data: Catalog, stage: (change: KnowledgeFileChange) => void) => Promise<T>,
+  incremental = false,
+) {
+  return withCatalog(scope, async (current) => {
+    if (!incremental && queued.has(location(scope))) {
+      // Another scope's retry must not block a successful local purge.
+      if (writing) await writing.catch(() => {});
+      if (queued.has(location(scope)))
+        await flushKnowledge().catch((error) => {
+          if (queued.has(location(scope))) throw error;
+        });
+    }
     const data = structuredClone(current);
+    const warm = memoryTexts.get(current.items);
+    if (warm && archiveEncryptionEnabled()) {
+      for (const item of data.items) if (item.kind === 'memory') item.searchText ??= warm.get(item.id);
+    }
     let change: KnowledgeFileChange | undefined;
-    const result = await action(data, value => { change = value; });
+    const result = await action(data, (value) => {
+      change = value;
+    });
+    if (change && archiveEncryptionEnabled()) {
+      const bodies = 'body' in change ? [change.body] : 'bodies' in change ? change.bodies : [];
+      for (const body of bodies) {
+        if (body.kind !== 'memory') continue;
+        const item = itemFor(data, 'memory', body.id);
+        if (item) item.searchText = body.content.toLowerCase();
+      }
+    }
+    if (accepting && incremental && !(change && 'removeMemory' in change)) {
+      const bodies = change ? ('body' in change ? [change.body] : change.bodies) : [];
+      // A Skill may immediately receive references next to SKILL.md.
+      // Make the directory available now, synchronizing parents in writeBatch.
+      for (const body of bodies)
+        if (body.kind === 'skill') {
+          await scopeDirectory(scope, true, true);
+          await bodyPath(scope, body.kind, body.id, true, true);
+        }
+      enqueue(scope, current, data, bodies);
+      return result;
+    }
     await scopeDirectory(scope, true);
     if (change) {
       // Commit the journal before touching the body so the file operation and index can be replayed.
@@ -752,10 +990,15 @@ function updatePreference(scope: KnowledgeScope, input: Extract<Change, {operati
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource,
   conversationStartedAt?: string, includeMaintenance = false) {
   const notices: KnowledgeNoticeInput[] = [];
-  const result = await mutate(scope, (data, stage) => stageKnowledge(scope, data, stage, notices, input, source, conversationStartedAt, includeMaintenance));
+  const result = await mutate(scope, (data, stage) => stageKnowledge(scope, data, stage, notices, input, source, conversationStartedAt, includeMaintenance),true);
   for (const notice of notices) publishKnowledgeChange(scope, notice);
   if (notices.length && input.kind === 'memory') onMemoryWritten?.(scope);
-  return result;
+  return {...result,...persistence(scope)};
+}
+
+function persistence(scope:KnowledgeScope) {
+  const batch = queued.get(location(scope));
+  return accepting ? { persistence: batch ? (batch.failed ? 'retrying' : 'queued') : 'synced' } : {};
 }
 
 function editIdentity(scope:KnowledgeScope,item:Item,revision:number) {
@@ -1102,17 +1345,36 @@ function knowledgeScore(query?: string) {
   };
 }
 
-// Only current versions from a live catalog can hit this bounded index.
-// A catalog replacement (write, purge or recovery) changes the array key.
-const memoryTexts=new WeakMap<Catalog['items'],Map<string,string>>();
-async function memorySearchText(scope:KnowledgeScope,items:Catalog['items'],id:string) {
-  let cached=memoryTexts.get(items);
-  if(!cached)memoryTexts.set(items,cached=new Map());
-  const text=cached.get(id);
-  if(text!==undefined)return text;
-  const body=(await readText(await bodyPath(scope,'memory',id))).toLowerCase();
-  if(cached.size>=48)cached.delete(cached.keys().next().value!);
-  if(body.length<=2401)cached.set(id,body);
+// Only pre-existing entries need a file walk. Warm on catalog use, never
+// walk unrelated projects. The catalog key changes after edits or revocation.
+const warmingBodies = new Set<Promise<void>>();
+const warmed = new WeakSet<Catalog>();
+function warmLegacyBodies(scope: KnowledgeScope, data: Catalog) {
+  if (!accepting || stopping || warmed.has(data) || warmingBodies.size >= 4) return;
+  const old = data.items
+    .filter((item) => item.kind === 'memory' && !item.versions.at(-1)?.archived && item.searchText === undefined)
+    .slice(0, 256);
+  warmed.add(data);
+  if (!old.length) return;
+  const work = (async () => {
+    for (let i = 0; i < old.length && !stopping; i += 4) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (stopping || queued.has(location(scope))) return;
+      await Promise.allSettled(old.slice(i, i + 4).map((item) => memorySearchText(scope, data.items, item.id)));
+    }
+  })();
+  warmingBodies.add(work);
+  void work.finally(() => warmingBodies.delete(work));
+}
+const memoryTexts = new WeakMap<Catalog['items'], Map<string, string>>();
+async function memorySearchText(scope: KnowledgeScope, items: Catalog['items'], id: string) {
+  let cached = memoryTexts.get(items);
+  if (!cached) memoryTexts.set(items, (cached = new Map()));
+  const text = cached.get(id);
+  if (text !== undefined) return text;
+  const body = (await readText(await bodyPath(scope, 'memory', id))).toLowerCase();
+  if (cached.size >= 256) cached.delete(cached.keys().next().value!);
+  if (body.length <= 2401) cached.set(id, body);
   return body;
 }
 
@@ -1121,6 +1383,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
   const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
   const misses: {id:string; version:Revision}[]=[];
+  const words=filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const candidates = items.flatMap(item => {
     if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
     const version = item.versions.at(-1);
@@ -1128,7 +1391,12 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
     if (options.startupOnly && version.preference && !confirmedPreference(effectivePreference(version.preference))) return [];
     const score = scoreOf(item.id, version);
     if (score < 0) {
-      if(options.bodyBudget && item.kind==='memory' && !version.archived)misses.push({id:item.id,version});
+      if (options.bodyBudget && item.kind==='memory' && !version.archived) {
+        const text=item.searchText ?? memoryTexts.get(items)?.get(item.id);
+        if (text === undefined) misses.push({id:item.id,version});
+        else if (words.every(word => text.includes(word)))
+          return [{score:0,item:{scope:scope.scope,kind:item.kind,id:item.id,...publicRevision(version)}}];
+      }
       return [];
     }
     return [{ score, item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
@@ -1137,15 +1405,18 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
   // or increment usage counters when merely checking for a match.
   const budget=options.bodyBudget;
   if(budget && misses.length){
-    const words=filter.q!.toLowerCase().split(/\s+/).filter(Boolean);
     misses.sort((a,b)=>b.version.published_at.localeCompare(a.version.published_at) || a.id.localeCompare(b.id));
-    for(const {id,version} of misses){
-      if(!budget.remaining){budget.limited=true;break;}
-      budget.remaining--;
-      try {
-        const body=await memorySearchText(scope,items,id);
-        if(words.every(w=>body.includes(w)))candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
-      } catch { budget.limited=true; }
+    // Bound outstanding file operations on catalogs predating the encrypted body index.
+    const count=Math.min(budget.remaining,misses.length);
+    if(count<misses.length)budget.limited=true;
+    budget.remaining-=count;
+    for(let i=0;i<count;i+=4){
+      await Promise.all(misses.slice(i,Math.min(i+4,count)).map(async ({id,version})=>{
+        try {
+          const body=await memorySearchText(scope,items,id);
+          if(words.every(w=>body.includes(w)))candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
+        } catch { budget.limited=true; }
+      }));
     }
   }
   const count = ranking ?? (options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0);
@@ -1198,7 +1469,7 @@ export async function listGrantedKnowledge(scope: KnowledgeScope, filter: Knowle
 }
 
 export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & {
-  scope?: KnowledgeScopeName; projectOnly?: boolean; offset?: number;
+  scope?: KnowledgeScopeName; projectOnly?: boolean; offset?: number; read_match?: boolean;
 }, privateUserId?: string, tabId?: string) {
   const scopes = knowledgeScopesFor(projectId, privateUserId).filter(({ scope }) =>
     (!filter.scope || scope === filter.scope) && (!filter.projectOnly || isProjectKnowledge(scope)));
@@ -1208,8 +1479,15 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
   const candidates = { ...filter, limit: end + 1 };
   const groups = await Promise.all(scopes.map(async scope => {
     const bodyBudget=filter.kind==='memory' && filter.q?.trim() ? {remaining:48,limited:false} : undefined;
-    const items = await listKnowledge(scope, candidates, {bodyBudget});
-    const granted = await listGrantedKnowledge(scope, candidates, {bodyBudget});
+    // Exact titles outrank every body hit. Check both owned and granted
+    // metadata before reading any legacy body, including at limit=1.
+    const direct = filter.read_match && bodyBudget && !offset && filter.scope;
+    let items = await listKnowledge(scope, candidates, {bodyBudget:direct ? undefined : bodyBudget});
+    let granted = await listGrantedKnowledge(scope, candidates, {bodyBudget:direct ? undefined : bodyBudget});
+    if (direct && [...items,...granted].filter(i=>knowledgeTitleKey(i.title)===knowledgeTitleKey(filter.q!)).length!==1) {
+      items = await listKnowledge(scope, candidates, {bodyBudget});
+      granted = await listGrantedKnowledge(scope, candidates, {bodyBudget});
+    }
     if(bodyBudget?.limited)limited=true;
     if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
     return [...withKnowledgeReadCounts(scope, items), ...granted];
@@ -1242,7 +1520,7 @@ export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, i
     const path = !current.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
     const content = !current.archived && path ? await readText(path) : null;
     const details = history || revision !== undefined ? revisionDetails(current) : publicRevision(current);
-    return { item: { scope: scope.scope, kind, id, ...details }, content, ...versions,
+    return { item: { scope: scope.scope, kind, id, ...details, ...persistence(scope) }, content, ...versions,
       ...(options.includeBodyPath ? { body_path: path } : {}) };
   });
 }

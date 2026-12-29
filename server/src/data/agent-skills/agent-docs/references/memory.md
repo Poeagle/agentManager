@@ -9,7 +9,7 @@ agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` �
 用 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 回查本 agent 的对话归档。以下两组参数分别浏览最近消息和读取选中的正文，将搜索返回的 `id` 填入 `message_id`。带 `query` 时按关键词搜索。
 
 ```json
-{"action":"invoke_tool","tool":"history","arguments":{"action":"search","limit":5}}
+{"action":"invoke_tool","tool":"history","arguments":{"action":"search"}}
 ```
 
 ```json
@@ -26,7 +26,7 @@ agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` �
 
 连接失败时用当前 agent 凭据运行下方 `read-tab-memory`。服务重载期间客户端最多等待 45 秒，连接错误和无匹配结果由回执区分。
 
-`history.search` 每页 1–20 条，默认 12 条。读取更早的记录时把 `next_before` 传回 `before`。
+`history.search` 默认返回 3 条精简预览，保留 ID、角色、文本和正文偏移。要时间、序号和阶段时显式传 `limit`（1–20）或用 `select` 取字段。HTTP 直调和 Python 客户端默认 12 条。读取更早的记录时把 `next_before` 传回 `before`。
 
 ```sh
 python3 scripts/platform_api.py read-tab-memory --fulltext --query "闲聊 活跃"

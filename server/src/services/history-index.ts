@@ -12,7 +12,7 @@ import {
 
 // An in-memory, contentless candidate index. Only the caller's current, authorized
 // page supplies document IDs. Always verify candidates against the source text.
-type Document = Omit<SearchRow, 'text'> & { key: string; read: () => Promise<string> };
+type Document = Omit<SearchRow, 'text'> & { key: string; signature?: string; read: () => Promise<string> };
 type IndexEntry = { row: number; cost: number };
 const pageLimit = 16 * 1024 * 1024;
 type NativePage = { rows: SearchRow[]; generation: string | null; before?: string; hasMore: boolean };
@@ -216,46 +216,81 @@ export function runIndexTask(task:IndexTask):Uint8Array {
     exact?.has(id)?preciseCandidate:candidate);
 }
 
+// Encrypted archive metadata holds a compact character presence filter.
+// False positives are fine: every candidate is checked against its original.
+export function historySignature(text: string) {
+  if (text.length > 8192) return;
+  const bytes = Buffer.alloc(64);
+  for (const value of [text.toLowerCase(), fold(text)]) {
+    for (let i = 0; i < value.length; i++) {
+      const bit = value.charCodeAt(i) & 511;
+      bytes[bit >>> 3] |= 1 << (bit & 7);
+    }
+  }
+  return bytes.toString('base64');
+}
+
+function archiveCandidates(terms: string[]) {
+  const bits = new Set<number>();
+  for (const term of terms) for (let i = 0; i < term.length; i++) bits.add(term.charCodeAt(i) & 511);
+  return (signature?: string) => {
+    if (!signature || !bits.size) return true;
+    const bytes = Buffer.from(signature, 'base64');
+    if (bytes.length !== 64) return true;
+    for (const bit of bits) if (!(bytes[bit >>> 3] & (1 << (bit & 7)))) return false;
+    return true;
+  };
+}
+
 export async function searchDocuments(
   tab: string,
   docs: Document[],
   query: SearchQuery,
   files = false,
   mode: 'preview' | 'literal' | 'fulltext' = 'preview',
+  maxRows?: number,
 ) {
   const rows: SearchPage['rows'] = [],
     links: string[] = [];
   const literal = mode === 'literal' ? query.terms[0].toLowerCase() : undefined;
   query = { ...query, terms: query.terms.map(fold), quoted: query.quoted.map(fold) };
   const candidates = docs.filter((d) => matchesFilter(query, d.kind === 'user' ? 'user' : 'assistant', d.timestamp));
-  const key = (d: Document) => tab + '\0' + d.key;
+  // Agent pages have a strict row budget. Avoid building FTS for a cold
+  // page (including unread entries past the continuation cursor).
   const fresh = new Map<Document, string>();
-  const keys=candidates.map(key);
-  const lookup={keys,strict:predicate(query,true),loose:predicate(query,false)};
-  let flags=await dispatchIndex(lookup);
-  let batch:[string,string][]=[];
-  let size=0;
-  for(const [i,doc] of candidates.entries()){
-    if(flags[i])continue;
-    const raw=await doc.read();
-    fresh.set(doc,raw);
-    if(raw.length>32768)continue;
-    batch.push([keys[i],raw]);
-    size+=(keys[i].length+raw.length)*2;
-    if(size>=64*1024){
-      await dispatchIndex({add:batch});
-      batch=[];
-      size=0;
+  let flags: Uint8Array;
+  if (maxRows !== undefined && mode !== 'preview' && !files) {
+    const possible = archiveCandidates(literal === undefined ? query.terms : [literal]);
+    flags = Uint8Array.from(candidates, (doc) => (possible(doc.signature) ? candidate : excluded));
+  } else {
+    const key = (d: Document) => tab + '\0' + d.key;
+    const keys = candidates.map(key);
+    const lookup = { keys, strict: predicate(query, true), loose: predicate(query, false) };
+    flags = await dispatchIndex(lookup);
+    let batch: [string, string][] = [];
+    let size = 0;
+    for (const [i, doc] of candidates.entries()) {
+      if (flags[i]) continue;
+      const raw = await doc.read();
+      fresh.set(doc, raw);
+      if (raw.length > 32768) continue;
+      batch.push([keys[i], raw]);
+      size += (keys[i].length + raw.length) * 2;
+      if (size >= 64 * 1024) {
+        await dispatchIndex({ add: batch });
+        batch = [];
+        size = 0;
+      }
     }
+    if (fresh.size) flags = await dispatchIndex({ ...lookup, add: batch });
   }
-  if(fresh.size)flags=await dispatchIndex({...lookup,add:batch});
-  let slice=Date.now();
+  let slice = Date.now();
   const required = query.terms;
   for (const [i, doc] of candidates.entries()) {
-    if(flags[i]===excluded)continue;
-    if(Date.now()-slice>=5){
-      await new Promise(resolve=>setImmediate(resolve));
-      slice=Date.now();
+    if (flags[i] === excluded) continue;
+    if (Date.now() - slice >= 5) {
+      await new Promise((resolve) => setImmediate(resolve));
+      slice = Date.now();
     }
     const raw = fresh.get(doc) ?? (await doc.read());
     if (files && doc.kind !== 'user') {
@@ -272,7 +307,7 @@ export async function searchDocuments(
       if (at < 0) continue;
       match = { rank: 0, start: at, hits: [[at, at + literal.length] as [number, number]] };
     } else {
-      const precise = flags[i]===preciseCandidate ? readingMatch(text, required, required) : null;
+      const precise = flags[i] === preciseCandidate ? readingMatch(text, required, required) : null;
       match = precise ?? readingMatch(text, required, query.quoted);
     }
     if (!match || !text) continue;
@@ -287,6 +322,7 @@ export async function searchDocuments(
           ? match
           : { ...match, start: match.start - start, hits: match.hits.map(([a, b]) => [a - start, b - start]) },
     });
+    if (maxRows !== undefined && rows.length >= maxRows) break;
   }
   return { rows, links };
 }

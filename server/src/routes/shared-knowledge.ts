@@ -353,7 +353,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       throw new KnowledgeError(400, '按标题直读需要记忆作用域、完整标题和首页');
     // Examine at least two matches even for limit=1. Never guess the owner
     // of a title shared by a personal and a granted memory.
-    const page = await searchTabKnowledge(projectId, { ...query, projectOnly: !!query.project_id,
+    const page = await searchTabKnowledge(projectId, { ...query, read_match: !!query.read_match, projectOnly: !!query.project_id,
       limit: query.read_match ? Math.max(2, query.limit) : query.limit }, userId, actor.source?.id);
     if (!query.read_match) return page;
     const [hit, next] = page.items;
@@ -367,7 +367,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     if (!target || !entry || entry.item.revision !== hit.revision ||
       ('userId' in target && actor.source && !claimPrivateKnowledgeTab(actor.source.id, actor.userId)))
       throw new KnowledgeError(409, '记忆或访问权已变化，请重新查找');
-    return { items:[{...hit, content:entry.content, agent_read_count:req.method === 'GET'
+    return { items:[{...hit, persistence:'persistence' in entry.item ? entry.item.persistence : undefined, content:entry.content, agent_read_count:req.method === 'GET'
       ? recordKnowledgeRead(target,'memory',hit.id) : hit.agent_read_count}] };
   }));
 

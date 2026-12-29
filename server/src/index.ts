@@ -1,3 +1,4 @@
+import { startKnowledgeJournal, stopKnowledgeJournal } from './services/shared-knowledge.js';
 import { registerStartupRoutes } from './startup-routes.js';
 import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
@@ -105,6 +106,7 @@ async function start() {
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);
   const archiveStart = Date.now();
   await initializeArchiveEncryption();
+  await startKnowledgeJournal();
   tlog(`[STARTUP] archive encryption: ${Date.now() - archiveStart}ms`);
 
   // Compile on the read-only connections while projects and skills initialize.
@@ -294,6 +296,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   await backgroundIdentityRecovery;
   try { await stopHistoryReads?.(); } catch (error) { recordFailure('history reader stop', error); }
   try { await stopUsageQueries?.(); } catch (error) { recordFailure('usage reader stop', error); }
+  try { await stopKnowledgeJournal(); } catch (error) { recordFailure('knowledge journal stop', error); }
   try { await stopWalCheckpoint?.(); } catch (error) { recordFailure('WAL checkpoint worker stop', error); }
   phase = 'database checkpoint';
   try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch (error) { recordFailure('database checkpoint', error); }

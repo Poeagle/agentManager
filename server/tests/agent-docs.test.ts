@@ -1367,7 +1367,8 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect((await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project', query: 'important' } })).structuredContent)
       .toEqual({ items: [] });
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
-      query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
+      query: { kind: 'memory', scope: 'project', q: '' } })).json()).toMatchObject(overview.structuredContent!);
+    expect(overview.structuredContent?.items).toEqual([{scope:'project',kind:'memory',id:'fixture-rule',title:expect.any(String),revision:1,agent_read_count:0}]);
     // Check the executable schema rather than duplicating its rules in prose.
     for(const [name,action,required] of [
       ['agents','switch_environment',['tab_id','request_id','environment_id','expected_native_id']],
@@ -1382,7 +1383,10 @@ it('uses the same search results and live project permissions through MCP', asyn
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
     expect(expected.json().items).toEqual([expect.objectContaining({ id: 'fixture-rule' })]);
-    expect((await first.callTool(search)).structuredContent).toEqual(expected.json());
+    expect((await first.callTool(search)).structuredContent).toEqual(overview.structuredContent);
+    expect((await first.callTool({...search,arguments:{...search.arguments,limit:5}})).structuredContent).toEqual(expected.json());
+    expect((await first.callTool({...search,arguments:{...search.arguments,select:['items.description']}})).structuredContent)
+      .toEqual({items:[{description:expected.json().items[0].description}]});
     expect((await second.callTool(search)).structuredContent).toEqual({ items: [expect.objectContaining({ id: 'other-project-rule' })] });
     expect((await first.callTool({ ...search, arguments: { ...search.arguments, project_id: 'q' } })).isError).toBe(true);
     const denied = await first.callTool({ name: 'memory', arguments: { action: 'add', item_id: 'new-fact', request_id: 'try-add',
@@ -1617,7 +1621,7 @@ it.each(['memory', 'skill'])('ranks exact %s matches across scopes and pages all
     };
     const first = await search();
     expect(first.items[0]).toMatchObject({ scope: 'platform', id: 'exact' });
-    expect(first.next_offset).toBe(5);
+    expect(first.next_offset).toBe(3);
     const all = [...first.items];
     let page = first;
     while (page.next_offset !== undefined) {
