@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { Dialog } from './Dialog';
@@ -312,33 +312,35 @@ function Records({ url }: { url: string }) {
 export function CustomerCalls({
   name,
   url,
-  back,
+  onClose,
   children,
 }: {
   name: string;
   url: string;
-  back: () => void;
+  onClose: () => void;
   children: ReactNode;
 }) {
   const [sources, setSources] = useState(false);
   return (
-    <section className="customer-keys ck-calls" aria-label="调用记录">
-      <header>
-        <button className="ck-link" onClick={back}>
-          <ArrowLeft size={14} />
-          返回 Key 列表
-        </button>
-        <strong>{name}</strong>
-      </header>
-      <nav aria-label="用量视图">
-        <button aria-pressed={!sources} onClick={() => setSources(false)}>
-          调用记录
-        </button>
-        <button aria-pressed={sources} onClick={() => setSources(true)}>
-          按 IP 汇总
-        </button>
-      </nav>
-      {sources ? children : <Records url={url} />}
-    </section>
+    <Dialog
+      appearance="manager"
+      title={'调用记录 · ' + name}
+      onClose={onClose}
+      size="image"
+      width={1110}
+      className="ck-dialog"
+    >
+      <section className="customer-keys ck-calls">
+        <nav aria-label="用量视图">
+          <button aria-pressed={!sources} onClick={() => setSources(false)}>
+            调用记录
+          </button>
+          <button aria-pressed={sources} onClick={() => setSources(true)}>
+            按 IP 汇总
+          </button>
+        </nav>
+        {sources ? children : <Records url={url} />}
+      </section>
+    </Dialog>
   );
 }

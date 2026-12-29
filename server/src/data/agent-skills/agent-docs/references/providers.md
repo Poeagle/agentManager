@@ -118,3 +118,5 @@ JSON
 ```
 
 按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要撤销时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。
+
+撤销保留用量和记录。用户明确授权永久删除该手动 Key 及历史后，管理员先确认已撤销，再通过 `platform_api.call` 传 `{"resource":"customer_key","operation":"delete","path_params":{"id":"<已撤销的手动 Key ID>"},"request_id":"<独立请求 ID>"}`。成功返回 `ok`，用列表核对已移除。删除同时清除该 Key 的 IP 统计、调用记录和加密正文，保留上游账号。403 核对管理员权限，404 核对 ID，409 检查撤销状态及在途请求。

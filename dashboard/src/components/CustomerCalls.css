@@ -1,9 +1,7 @@
 .ck-restore,
 .ck-call-link,
-.ck-calls > header,
 .ck-calls > nav,
 .ck-call-frame footer,
-.ck-calls > header button,
 .ck-transcript header {
   display: flex;
   align-items: center;
@@ -21,15 +19,8 @@
 .ck-call-link {
   justify-content: flex-end;
 }
-.ck-calls > header strong {
-  font-size: 16px;
-  overflow-wrap: anywhere;
-  border-left: 1px solid var(--border);
-  padding-left: 12px;
-}
-.ck-calls > header button {
-  gap: 4px;
-  font-size: 13px;
+.customer-keys.ck-calls {
+  padding-top: 0;
 }
 .ck-calls > nav {
   border-bottom: 1px solid var(--border);

@@ -1,4 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
+
+async function expectCentered(dialog: Locator) {
+  await expect(dialog).toBeVisible();
+  expect(
+    await dialog.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        Math.abs(rect.left + rect.width / 2 - window.innerWidth / 2) < 2 &&
+        Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) < 2
+      );
+    }),
+  ).toBe(true);
+}
 
 test('customer model key works outside an agent and is revoked from the narrow view', async ({
   page,
@@ -123,6 +136,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
         ),
       ).toBe(true);
 
+      await expectCentered(details);
       await details.screenshot({ path: info.outputPath('key-details-' + width + '.png') });
     }
     await details.getByRole('button', { name: '显示 API Key' }).click();
@@ -136,14 +150,17 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await details.getByRole('button', { name: '隐藏 API Key' }).click();
     expect((await details.textContent())?.includes(headers.authorization.slice(7))).toBe(false);
     await details.getByRole('button', { name: '调用记录' }).click();
+    const logs = page.getByRole('dialog', { name: /调用记录/ });
+    await expectCentered(logs);
+    await expect(panel).toBeVisible();
     await expect(details).toHaveCount(0);
-    const logs = page.getByRole('region', { name: '调用记录' });
     const records = logs.getByRole('table', { name: '逐次调用记录' });
     await expect(records).toContainText('fixture-model');
     await expect(records).toContainText('700');
     await expect(records).not.toContainText('hello');
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
+      await expectCentered(logs);
       expect(await records.evaluate((el) => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
       await logs.screenshot({ path: info.outputPath('logs-' + width + '.png') });
       await records.getByRole('button', { name: '详情' }).click();
@@ -151,6 +168,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog.locator('strong').filter({ hasText: 'world' })).toBeVisible();
       await expect(dialog.locator('strong').filter({ hasText: '成功' })).toBeVisible();
       await expect(dialog.locator('img')).toHaveCount(0);
+      await expectCentered(dialog);
       await dialog.screenshot({ path: info.outputPath('dialog-' + width + '.png') });
       await dialog.getByText('查看原文').click();
       await expect(dialog).toContainText('hello **world**');
@@ -169,7 +187,12 @@ test('customer model key works outside an agent and is revoked from the narrow v
     expect(await table.evaluate((node) => node.scrollWidth <= node.parentElement!.clientWidth + 1)).toBe(
       true,
     );
-    await logs.getByRole('button', { name: '返回 Key 列表' }).click();
+    await page.keyboard.press('Escape');
+    await expect(logs).toHaveCount(0);
+    await expectCentered(details);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(row.getByRole('button', { name: '删除' })).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(panel.getByRole('button', { name: '创建 API Key' })).toBeVisible();
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -178,6 +201,16 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await expect(row).toContainText('已撤销');
     expect((await send()).status()).toBe(401);
     expect(calls).toBe(1);
+    const remove = row.getByRole('button', { name: '删除' });
+    await remove.click();
+    const confirm = page.getByRole('dialog', { name: '删除 API Key' });
+    await expectCentered(confirm);
+    await expect(confirm).toContainText('integration customer');
+    await expect(confirm).toContainText('调用记录');
+    await confirm.getByRole('button', { name: '取消' }).click();
+    await remove.click();
+    await confirm.getByRole('button', { name: '确认删除' }).click();
+    await expect(row).toHaveCount(0);
     await page.request.put(setup, { data: { action: 'delete_key', id: (await apiKey.json()).keyId } });
     await page.request.put(setup, { data: { action: 'delete_upstream', id: upstreamId } });
   } finally {
@@ -354,7 +387,9 @@ test('internal and manual keys share one table and keep usage readable on deskto
     .filter({ hasText: '北区研发团队' })
     .getByRole('button', { name: '调用记录' })
     .click();
-  const logs = page.getByRole('region', { name: '调用记录' });
+  const logs = page.getByRole('dialog', { name: /调用记录/ });
+  await expectCentered(logs);
+  await expect(panel).toBeVisible();
   await expect(logs.getByText('62.4')).toBeVisible();
   await logs.screenshot({ path: info.outputPath('records.png') });
   await logs.getByRole('button', { name: '下一页记录' }).click();
@@ -366,7 +401,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await logs.screenshot({ path: info.outputPath('sources-light.png') });
   await logs.getByRole('button', { name: '下一页来源' }).click();
   await expect(logs.getByText('192.168.0.16')).toBeVisible();
-  await logs.getByRole('button', { name: '返回 Key 列表' }).click();
+  await logs.getByRole('button', { name: /关闭调用记录/ }).click();
   const search = panel.getByRole('searchbox');
   await panel.getByLabel('筛选类型').selectOption({ label: '自动' });
   await expect(panel.locator('tbody tr')).toHaveCount(4);

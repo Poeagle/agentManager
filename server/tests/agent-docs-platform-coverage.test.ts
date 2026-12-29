@@ -1752,6 +1752,8 @@ it('issues a customer key only over private transport and revokes it as the curr
   const privateFile=join(fixture.dir,'revealed.json');
   expect((await python(['call-transport','--output',privateFile],reveal,token)).includes(secret)).toBe(false);
   expect(JSON.parse(await readFile(privateFile,'utf8')).secret===secret).toBe(true);
+  const remove={endpoint_id:'DELETE /api/agent-management/customer-keys/:id/record',path_params:{id}};
+  expect((await invoke({...remove,request_id:'active-key'})).json().result.status_code).toBe(409);
   const revoke = {endpoint_id:'DELETE /api/agent-management/customer-keys/:id',path_params:{id}};
   expect((await invocation({...revoke,request_id:'denied'})).json().result.status_code).toBe(403);
   expect((await invoke({...revoke,request_id:'revoke-key'})).json().result.data.ok).toBe(true);
@@ -1759,4 +1761,7 @@ it('issues a customer key only over private transport and revokes it as the curr
   expect(after.keys[0].revoked_at).toBeGreaterThan(0);
   expect(after.keys[0].concurrency_limit).toBe(2);
   expect(after.internal_keys).toEqual(inventory.internal_keys);
+  expect((await invocation({...remove,request_id:'delete-denied'})).json().result.status_code).toBe(403);
+  expect((await invoke({...remove,request_id:'delete-revoked'})).json().result.data.ok).toBe(true);
+  expect((await invoke(list)).json().data).toMatchObject({keys:[],internal_keys:inventory.internal_keys});
 });

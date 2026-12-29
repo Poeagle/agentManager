@@ -756,3 +756,43 @@ it('retains only the latest 100 encrypted bodies per key and marks clipped reque
   expect((await read(calls + '/1')).statusCode).toBe(404);
   expect(db.prepare('SELECT count(*) AS n FROM customer_call_content').get()).toEqual({ n: 100 });
 });
+
+it('deletes only a revoked manual key after forwarding finishes and removes just its history', async () => {
+  const { one, key } = await setup();
+  const other = (await issue(one.id)).json();
+  const remove = (suffix: string, cookie = admin) =>
+    app.inject({ url: url + '/' + key.id + suffix, method: 'DELETE', headers: { cookie } });
+  expect((await remove('/record')).statusCode).toBe(409);
+  expect((await send(other, input)).statusCode).toBe(200);
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  upstream.mockImplementationOnce(async () => {
+    await blocked;
+    return Response.json({ output: [] });
+  });
+  const pending = Promise.resolve(send(key, input));
+  try {
+    await vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(2));
+    expect((await remove('')).statusCode).toBe(200);
+    expect((await remove('/record')).statusCode).toBe(409);
+  } finally {
+    release();
+    await pending;
+  }
+  expect((await remove('/record', reader)).statusCode).toBe(403);
+  expect((await list()).keys).toHaveLength(2);
+  expect((await remove('/record')).json()).toEqual({ ok: true });
+  expect((await remove('/record')).statusCode).toBe(404);
+  expect((await send(key)).statusCode).toBe(401);
+  expect((await send(other)).statusCode).toBe(200);
+  expect((await list()).keys.map((k: any) => k.id)).toEqual([other.id]);
+  for (const table of ['customer_model_clients', 'customer_model_calls', 'customer_call_content']) {
+    expect(
+      getDb()
+        .prepare('SELECT key_id FROM ' + table)
+        .all(),
+    ).toEqual([{ key_id: other.id }]);
+  }
+});

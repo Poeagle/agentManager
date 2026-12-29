@@ -593,7 +593,9 @@ export function CustomerKeys() {
   });
   const [account, setAccount] = useState('');
   const [create, setCreate] = useState<Account>();
-  const [revoking, setRevoking] = useState<Key>();
+  const [pendingKey, setPendingKey] = useState<Key>();
+  const deleting = !!pendingKey?.revoked_at;
+  const action = deleting ? '删除' : '撤销';
   const nameInput = useRef<HTMLInputElement>(null);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -663,7 +665,7 @@ export function CustomerKeys() {
   function close() {
     setDetail('');
     setCreate(undefined);
-    setRevoking(undefined);
+    setPendingKey(undefined);
     setSecret('');
     setError('');
   }
@@ -699,26 +701,20 @@ export function CustomerKeys() {
       setBusy(false);
     }
   }
-  async function revoke() {
-    if (!revoking || busy) return;
+  async function confirmKeyAction() {
+    if (!pendingKey || busy) return;
     setBusy(true);
     setError('');
     try {
-      await fetchJSON(path + '/' + revoking.id, { method: 'DELETE' });
+      await fetchJSON(path + '/' + pendingKey.id + (deleting ? '/record' : ''), { method: 'DELETE' });
       close();
       void query.refetch();
     } catch (ex) {
-      setError(ex instanceof Error ? ex.message : '撤销失败，请刷新列表核对');
+      setError(ex instanceof Error ? ex.message : action + '结果未知，请刷新列表核对');
     } finally {
       setBusy(false);
     }
   }
-  if (log)
-    return (
-      <CustomerCalls name={log.name} url={path + '/' + log.id + '/calls'} back={() => setLog(undefined)}>
-        <Clients id={log.id} onRefresh={() => void query.refetch()} />
-      </CustomerCalls>
-    );
   return (
     <section className="customer-keys" aria-label="模型 API 服务">
       <div className="ck-toolbar">
@@ -922,9 +918,9 @@ export function CustomerKeys() {
                             调用记录
                           </button>
                         )}
-                        {!k.agents && !k.revoked_at && (
-                          <button className="ck-link ck-danger" onClick={() => setRevoking(k)}>
-                            撤销
+                        {!k.agents && (
+                          <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
+                            {k.revoked_at ? '删除' : '撤销'}
                           </button>
                         )}
                       </div>
@@ -960,20 +956,26 @@ export function CustomerKeys() {
           </footer>
         </div>
       )}
-      {selected && (
+      {selected && !log && (
         <KeyDetails
           key={selected.id}
           item={selected}
-          openCalls={() => {
-            close();
-            setLog(selected);
-          }}
+          openCalls={() => setLog(selected)}
           account={selectedAccount}
           state={status(selected)}
           network={query.data?.network ?? (query.data?.local_only ? 'local' : 'https')}
           close={close}
           refresh={() => void query.refetch()}
         />
+      )}
+      {log && (
+        <CustomerCalls
+          name={log.name}
+          url={path + '/' + log.id + '/calls'}
+          onClose={() => setLog(undefined)}
+        >
+          <Clients id={log.id} onRefresh={() => void query.refetch()} />
+        </CustomerCalls>
       )}
       {create && (
         <Dialog
@@ -1036,10 +1038,17 @@ export function CustomerKeys() {
           )}
         </Dialog>
       )}
-      {revoking && (
-        <Dialog appearance="manager" busy={busy} onClose={close} title="撤销 API Key">
+      {pendingKey && (
+        <Dialog appearance="manager" busy={busy} onClose={close} title={action + ' API Key'}>
           <p className="break-all text-sm">
-            撤销「{revoking.name}」后，该 Key 将无法发起新请求。已记录的用量会保留。
+            {deleting ? (
+              <>
+                将永久删除「{pendingKey.name}」及其调用记录、请求和回复正文、IP
+                统计。此操作无法撤销，上游账号不受影响。
+              </>
+            ) : (
+              <>撤销「{pendingKey.name}」后，该 Key 将无法发起新请求。已记录的用量会保留。</>
+            )}
           </p>
           {error && <p role="alert">{error}</p>}
           <footer className="mt-4 flex justify-end gap-2">
@@ -1048,10 +1057,10 @@ export function CustomerKeys() {
             </button>
             <button
               className={button + ' agent-management-button-danger'}
-              onClick={() => void revoke()}
+              onClick={() => void confirmKeyAction()}
               disabled={busy}
             >
-              确认撤销
+              {busy ? action + '中…' : '确认' + action}
             </button>
           </footer>
         </Dialog>

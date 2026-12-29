@@ -263,6 +263,23 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
   });
 
   const active = new Map<string, number>();
+  app.delete<{ Params: { id: string } }>(
+    management + '/:id/record',
+    { onRequest: admin },
+    async (req, reply) => {
+      const { id } = req.params;
+      if (active.has(id)) return reply.code(409).send({ error: '仍有调用进行中，请在调用结束后删除' });
+      const db = getDb();
+      // The key owns its IP totals, calls and encrypted call bodies via ON DELETE CASCADE.
+      const result = db
+        .prepare('DELETE FROM customer_model_keys WHERE id=? AND revoked_at IS NOT NULL')
+        .run(id);
+      if (result.changes) return { ok: true };
+      if (db.prepare('SELECT 1 FROM customer_model_keys WHERE id=?').get(id))
+        return reply.code(409).send({ error: '请先撤销该 Key' });
+      return reply.code(404).send({ error: '手动 Key 不存在' });
+    },
+  );
   let total = 0;
   for (const path of ['models', 'responses', 'chat/completions'] as const) {
     app.route({

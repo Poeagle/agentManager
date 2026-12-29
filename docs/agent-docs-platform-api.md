@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 删除已撤销的手动 Key
+
+7.35.0 新增 `customer_key.delete`。管理员可在手动 Key 撤销且调用结束后，永久删除该 Key 及其 IP 统计、调用记录和正文。撤销操作仍保留历史。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 ## 逐次调用记录
 
 7.34.0 新增管理员查询 `customer_key.calls`，按手动 Key 倒序分页。调用正文 `customer_key.call_content` 和补录原密钥 `customer_key.restore` 仅限签发管理员通过网页使用。`customer_key.list` 增加 `masked_key` 和 `can_restore`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
