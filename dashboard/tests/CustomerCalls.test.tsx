@@ -115,44 +115,71 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     expect(fetchJSON).toHaveBeenCalledWith('/groups?view=table', expect.anything());
     const table = within(screen.getByRole('table'));
     const first = () => table.getAllByRole('row')[1];
-    const choose = (label: string, value: string) =>
-      fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    fireEvent.click(table.getByRole('button', { name: '按缓存率排序' }));
-    expect(first()).toHaveTextContent('model-16');
-    fireEvent.click(table.getByRole('button', { name: '按缓存率排序' }));
+    const fields = [
+      '请求时间',
+      '来源 IP',
+      '缓存会话',
+      '会话来源',
+      '模型',
+      '协议',
+      '传输方式',
+      '状态',
+      '上游 HTTP',
+      '输入',
+      '缓存',
+      '缓存率',
+      '输出',
+      '首字',
+      '耗时',
+      '生成速度',
+      '操作',
+    ];
+    expect(screen.queryByLabelText('筛选列')).toBeNull();
+    expect(screen.queryByLabelText('排序列')).toBeNull();
+    const head = within(table.getAllByRole('row')[0]);
+    for (const title of fields) {
+      expect(head.getByRole('button', { name: title + '排序' }).querySelector('svg')).toBeTruthy();
+      expect(head.getByRole('button', { name: '筛选' + title }).querySelector('svg')).toBeTruthy();
+    }
+    const filter = (title: string, apply: (popup: ReturnType<typeof within>) => void) => {
+      fireEvent.click(head.getByRole('button', { name: '筛选' + title }));
+      const popup = within(screen.getByRole('dialog', { name: title + '筛选' }));
+      apply(popup);
+      fireEvent.click(popup.getByRole('button', { name: '筛选' }));
+    };
+    const choose = (title: string, value: string) =>
+      filter(title, (popup) => fireEvent.click(popup.getByRole('checkbox', { name: value })));
+    const fill = (title: string, label: string, value: string) =>
+      filter(title, (popup) => fireEvent.change(popup.getByLabelText(label), { target: { value } }));
+    const clear = () => fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
+    fireEvent.click(head.getByRole('button', { name: '缓存率排序' }));
     expect(first()).toHaveTextContent('model-1');
+    fireEvent.click(head.getByRole('button', { name: '缓存率排序' }));
+    expect(first()).toHaveTextContent('model-16');
     fireEvent.click(screen.getByRole('button', { name: '下一页记录' }));
-    fireEvent.click(table.getAllByRole('button', { name: '筛选会话 S-123456abcdef' })[0]);
+    fireEvent.click(table.getByRole('button', { name: '筛选会话 S-123456abcdef' }));
     expect(table.getAllByRole('row')).toHaveLength(4);
-    choose('筛选列', 'status');
-    choose('筛选状态', '成功');
+    choose('状态', '成功');
     expect(table.getAllByRole('row')).toHaveLength(3);
-    choose('筛选列', 'rate');
-    choose('缓存率最小值', '90');
+    fill('缓存率', '缓存率最小值', '90');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-16');
-    fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
+    clear();
     expect(table.getAllByRole('row')).toHaveLength(16);
-    choose('筛选列', 'ip');
-    choose('搜索来源 IP', '192.168');
+    fill('来源 IP', '来源 IP关键词', '192.168');
     expect(screen.getByText('没有匹配的调用记录')).toBeVisible();
-    choose('搜索来源 IP', '');
-    choose('筛选列', 'duration');
-    choose('耗时最大值', '0.54');
-    choose('筛选列', 'http');
-    choose('筛选上游 HTTP', '429');
+    clear();
+    fill('耗时', '耗时最大值', '0.54');
+    choose('上游 HTTP', '429');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-0');
-    fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
-    choose('筛选列', 'source');
-    choose('筛选会话来源', '未记录');
+    clear();
+    choose('会话来源', '未记录');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-1');
-    fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
-    choose('筛选列', 'session');
-    choose('搜索缓存会话', 'abcdef');
-    choose('筛选列', 'model');
-    choose('筛选模型', 'model-16');
+    clear();
+    fill('缓存会话', '缓存会话关键词', 'abcdef');
+    choose('模型', 'model-16');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-16');
   } finally {

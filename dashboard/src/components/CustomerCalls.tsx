@@ -5,9 +5,10 @@ import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import { MarkdownContent } from './MarkdownContent';
-import { TableFrame } from './table/DataTable';
+import { TableFrame, TableHeaders } from './table/DataTable';
 import {
   type Call,
+  callHeaders,
   labels,
   useCallTable,
   cacheRate,
@@ -191,7 +192,7 @@ function Records({ url }: { url: string }) {
     retry: false,
     gcTime: 0,
   });
-  const { controls, header, rows, focusSession, page, setIndex, hasNext, filtered, total } = useCallTable(
+  const { controls, model, rows, focusSession, page, setIndex, hasNext, filtered, total } = useCallTable(
     query.data?.calls,
     query.data?.can_view_content,
   );
@@ -240,22 +241,7 @@ function Records({ url }: { url: string }) {
           tableClassName="ck-call-table"
           pagination={false}
           loading={query.isPending}
-          header={
-            <>
-              {header('time')}
-              {header('ip')}
-              {header('session', 'source', '客户端提供会话标识，或由网关根据对话前缀推断。点击标识筛选')}
-              {header('model', 'protocol')}
-              {header('status', 'http')}
-              {header('input', undefined, '输入 Token，含缓存命中')}
-              {header('cached', 'rate', '缓存命中 Token ÷ 输入 Token')}
-              {header('output')}
-              {header('first')}
-              {header('duration')}
-              {header('speed')}
-              {header('action')}
-            </>
-          }
+          header={<TableHeaders model={model} groups={callHeaders} />}
         >
           {rows.map((r) => (
             <tr key={r.id}>
@@ -280,12 +266,10 @@ function Records({ url }: { url: string }) {
                   <span className="ck-muted">未记录</span>
                 )}
               </td>
+              <td>{r.model}</td>
               <td>
-                {r.model}
-                <small>
-                  {protocolLabel(r)}
-                  {streamLabel(r) !== '未知' ? ' · ' + streamLabel(r) : ''}
-                </small>
+                {protocolLabel(r)}
+                <small>{streamLabel(r)}</small>
               </td>
               <td>
                 <span

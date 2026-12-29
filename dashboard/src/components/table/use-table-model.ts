@@ -5,6 +5,7 @@ export interface TableColumn<T> {
   key: string;
   title: string;
   description?: string;
+  unit?: string;
   interactive?: boolean;
   value: (row: T) => TableValue;
   kind?: 'text' | 'number' | 'date';
@@ -26,7 +27,7 @@ export function tableTime(value: TableValue): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function useTableRows<T>(data: readonly T[], columns: readonly TableColumn<T>[],
+function useTableRows<T>(data: readonly T[], columns: readonly TableColumn<T>[],
   sort: { key: string; direction: 'asc' | 'desc' } | null, filters: Record<string, ColumnFilter>,
   parentOf?: (row: T) => T | null) {
   return useMemo(() => {

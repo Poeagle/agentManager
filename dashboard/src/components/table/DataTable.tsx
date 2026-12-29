@@ -26,7 +26,8 @@ interface DataTableProps<T> {
   resetPageKey?: string;
 }
 
-export function TableHeaders<T>({model}:{model:TableModel<T>}){
+export function TableHeaders<T>({model, groups}:{model:TableModel<T>; groups?:readonly (readonly [string,string?])[]}){
+ if(groups)return <>{groups.map(([key,secondary])=><TableColumnHeader key={key} table={model} columnKey={key} secondary={secondary}/>)}</>;
  return <>{model.columns.map(column=><TableColumnHeader key={column.key} table={model} columnKey={column.key}/>)}</>;
 }
 

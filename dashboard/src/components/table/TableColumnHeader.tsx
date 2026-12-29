@@ -6,9 +6,21 @@ import type { TableModel } from './use-table-model';
 import './TableColumnHeader.css';
 
 /** The same searchable enum/text filters used by dolphindb_manager SmartTable. */
-export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
-  table: TableModel<T>; columnKey: string; className?: string;
+export function TableColumnHeader<T>({ table, columnKey, className = '', secondary }: {
+  table: TableModel<T>; columnKey: string; className?: string; secondary?:string;
 }) {
+  const column = table.columns.find((item) => item.key === columnKey)!;
+  if (column.interactive === false) return <th scope="col" className={className} title={column.description}>{column.title}</th>;
+  const extra = secondary && table.columns.find(item=>item.key===secondary);
+  const activeSort = table.sort?.key === columnKey || (extra && table.sort?.key === extra.key);
+  return <th scope="col" className={className} title={column.description} aria-label={extra ? column.title+' / '+extra.title : column.title}
+    aria-sort={activeSort ? table.sort?.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
+    <ColumnControls table={table} columnKey={columnKey}/>
+    {extra && <ColumnControls table={table} columnKey={extra.key}/>}
+  </th>;
+}
+
+function ColumnControls<T>({table,columnKey}:{table:TableModel<T>;columnKey:string}){
   const column = table.columns.find((item) => item.key === columnKey)!;
   const [position, setPosition] = useState<{ left: number; top: number; manager: boolean } | null>(null);
   const [text, setText] = useState('');
@@ -38,8 +50,7 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
     window.addEventListener('resize', close);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); window.removeEventListener('resize', close); };
   }, [position]);
-  if (column.interactive === false) return <th scope="col" className={className} title={column.description}>{column.title}</th>;
-  return <th className={className} title={column.description} aria-label={column.title} aria-sort={activeSort ? table.sort?.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
+  return <>
     <div className="smart-table-heading">
       <button type="button" className="smart-table-sort" aria-label={`${column.title}排序`} title={column.description||column.title} onClick={() => table.toggleSort(columnKey)}
         style={{ color: activeSort ? 'var(--accent)' : undefined }}>
@@ -57,6 +68,7 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
       style={{ left: position.left, top: position.top }} onSubmit={(event) => {
         event.preventDefault(); table.setFilter(columnKey, range?{min,max,values}:enums ? { values } : { text: text.trim() }); setPosition(null); trigger.current?.focus();
       }}>
+      {range && column.unit && <span>{column.title}（{column.unit}）</span>}
       {range?<><label>最小值<input autoFocus aria-label={`${column.title}最小值`} type={column.kind==='date'?'date':'number'} step={column.kind==='number'?'any':undefined} disabled={values.includes('empty:')} value={min} onChange={e=>setMin(e.target.value)}/></label><label>最大值<input aria-label={`${column.title}最大值`} type={column.kind==='date'?'date':'number'} step={column.kind==='number'?'any':undefined} disabled={values.includes('empty:')} value={max} onChange={e=>setMax(e.target.value)}/></label>{options.some(option=>option.key==='empty:')&&<label><input type="checkbox" checked={values.includes('empty:')} onChange={e=>{setValues(e.target.checked?['empty:']:[]);setMin('');setMax('');}}/>仅显示未提供</label>}</>:<input autoFocus aria-label={enums ? `搜索${column.title}选项` : `${column.title}关键词`} placeholder={enums ? '搜索选项' : '输入关键词'}
         value={enums ? search : text} onChange={(event) => enums ? setSearch(event.target.value) : setText(event.target.value)} />}
       {enums && <div className="smart-table-filter-options">{options.filter((option) => option.label.toLocaleLowerCase().includes(search.toLocaleLowerCase())).map((option) =>
@@ -67,5 +79,5 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
         <TableActionButton type="submit"  style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }}>筛选</TableActionButton>
       </div>
     </form>, document.body)}
-  </th>;
+  </>;
 }
