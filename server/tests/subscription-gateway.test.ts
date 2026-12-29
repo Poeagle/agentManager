@@ -105,6 +105,30 @@ afterEach(() => {
   vi.restoreAllMocks();
   db.cleanup();
 });
+it('only includes visible shared receipts once, even after late and out-of-order arrivals',async()=>{
+  const {observeSubscription}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {subscriptionReport}=await import('../src/services/agents/codex/subscription-report.js');
+  const at=Date.parse('2026-12-29T16:00:00Z');
+  const identity=getDb().prepare("SELECT identity FROM codex_account_status WHERE account='native'").pluck().get() as string;
+  async function receive(id:string,ms:number){
+    const event={...completion,response:{...completion.response,id}};
+    const line='data: '+JSON.stringify(event)+'\n\n';
+    const response=observeSubscription(new Response(line+line),'native','gpt-6-luna',ms,{cwd:db.dir,actor:user});
+    expect(await response.text()).toBe(line+line);
+  }
+  await receive('first',at-1);
+  await receive('later',at+5);
+  await receive('late',at-2);
+  const report=(id:string,time:number,prior?:string)=>subscriptionReport('native',id,'Asia/Taipei',new Date(time).toISOString(),prior);
+  expect(report('other',at)).toBeUndefined();
+  const first=report(identity,at)!;
+  expect([...first.receipts('2026-12-29')]).toHaveLength(2);
+  expect([...first.receipts('2026-12-30')]).toHaveLength(0);
+  const next=report(identity,at+5,first.checkpoint)!;
+  expect([...next.receipts('2026-12-29')]).toHaveLength(2);
+  expect([...next.receipts('2026-12-30')]).toMatchObject([{requests:1,sender:'reader',metrics:{tokens:{total_tokens:2003}}}]);
+});
+
 it.each(['opencode', 'deepseek', 'pi'])(
   'restores %s with native defaults without leaving a pending subscription preference',
   async (agent) => {
@@ -214,6 +238,8 @@ it.each(['pi', 'deepseek', 'opencode'])(
     await request('first');
     await request('first', false);
     await request('second');
+    expect(getDb().prepare('SELECT requests,tokens->>\'$.total_tokens\' total FROM subscription_receipts').all())
+      .toEqual([{requests:1,total:2003}]); // All three responses replay the same upstream ID.
     const calls = upstream.mock.calls.map(([url, init]) => {
       expect(String(url)).toBe('https://chatgpt.com/backend-api/codex/responses');
       const body = JSON.parse(init.body);
@@ -265,6 +291,8 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
       content: [{ type: 'text', text: 'hello' }],
       usage: { cache_read_input_tokens: 1728 },
     });
+    expect(getDb().prepare("SELECT requests,tokens->>'$.total_tokens' total FROM subscription_receipts").all())
+      .toEqual([{requests:1,total:2003}]);
     deny();
     expect((await send(provider.authToken)).statusCode).toBe(403);
     expect(upstream).toHaveBeenCalledTimes(1);

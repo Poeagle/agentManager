@@ -1,3 +1,4 @@
+import {initSubscriptionUsage} from './subscription-usage.js';
 import {stageQuotaSample} from './usage-archive-data.js';
 import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
@@ -46,6 +47,7 @@ function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unkn
 
 export function initAccountStatus(){
  const db=getDb();
+ initSubscriptionUsage(db);
  db.exec('CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT)');
  if(!accountIndex(db.name))initSampleTable(db);
 }
@@ -78,7 +80,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
    if(data.quota)data.quota.checkedAt=checkedAt;
    db.transaction(()=>{
     db.prepare('INSERT OR REPLACE INTO codex_account_status VALUES(?,?,?,?,NULL)').run(id,source,JSON.stringify({...data,collection_started_at:collectionStartedAt}),checkedAt);
-    const weekly=data.windows.find(w=>w.windowDurationMins===10080);
+    const weekly=data.windows.find(w=>w.windowDurationMins===data.quota?.windowDurationMins);
     if(data.account.email&&weekly&&weekly.resetsAt!=null&&weekly.resetsAt*1000>Date.parse(checkedAt)&&weekly.usedPercent>=0&&weekly.usedPercent<=100)
     {
      const sample=[id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent];

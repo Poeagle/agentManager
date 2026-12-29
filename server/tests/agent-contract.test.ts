@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.25.1');
+    expect(contract.version).toBe('7.25.2');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.response?.effort)
       .toContain('default preserves native reasoning');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='GET')?.description)
@@ -55,6 +55,7 @@ describe('Agent API contract', () => {
     expect(quota).toContain('directory_count');
     expect(quota).toContain('last_active_ms');
     expect(quota).toContain('view=cycle');
+    expect(quota).toContain('7 or 30 days');
     expect(quota).toContain('quota_basis=period');
     expect(quota).toContain('per request');
     expect(quota).toContain('unallocated_reasons');

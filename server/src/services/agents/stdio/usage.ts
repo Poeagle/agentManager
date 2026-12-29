@@ -1,31 +1,11 @@
 import { Transform } from 'node:stream';
-import { StringDecoder } from 'node:string_decoder';
+import { responseUsage } from '../response-usage.js';
 import type { StoredProvider } from '../management-store.js';
 import { applyProviderRate, estimateProviderApiCost, officialModelId, modelApiCatalog } from '../provider-pricing.js';
 import { bundledModelRecords, tokenPriceBreakdown } from '../model-pricing.js';
 import type { AgentCostEstimate, AgentStatistics } from '../types.js';
 
 type Tokens = Record<string, number | null>;
-const count = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null);
-
-function receipt(usage: any): Tokens | null {
-  const input = count(usage?.input_tokens ?? usage?.prompt_tokens);
-  const output = count(usage?.output_tokens ?? usage?.completion_tokens);
-  if (input === null || output === null) return null;
-  const cached = count(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens
-    ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens);
-  const missed = count(usage.prompt_cache_miss_tokens);
-  const reasoning = count(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens
-    ?? usage.completion_thinking_tokens);
-  return {
-    input_tokens: input,
-    output_tokens: output,
-    total_tokens: count(usage.total_tokens) ?? input + output,
-    cached_input_tokens: cached !== null && cached <= input && (missed === null || missed + cached === input) ? cached : null,
-    reasoning_output_tokens: reasoning !== null && reasoning <= output ? reasoning : null,
-  };
-}
-
 // Fresh installations can have a bundled rate before the first pricing sync.
 function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields']) {
   const id = officialModelId(model);
@@ -51,50 +31,15 @@ function referenceRate(model: string, at: string, tokens: Tokens, fields?: Store
     };
 }
 
-// Observe only bounded accounting records. Forward the original bytes even
-// for an unknown event, malformed JSON or an oversized line.
 function monitor(stream: boolean, record: (tokens: Tokens) => void) {
-  const decoder = new StringDecoder('utf8');
-  let pending = '',
-    skip = false,
-    done = false;
-  function parse(line: string) {
-    if (done || !line.trim()) return;
-    if (stream && !line.startsWith('data:')) return;
-    try {
-      const event = JSON.parse(stream ? line.slice(5) : line);
-      if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
-      const tokens = receipt(event.response?.usage ?? event.usage);
-      if (tokens) {
-        done = true;
-        record(tokens);
-      }
-    } catch {
-      /* Non-JSON frames have no usage receipt. */
-    }
-  }
-  function feed(value: string) {
-    const lines = stream ? value.split('\n') : [value];
-    for (const [index, line] of lines.entries()) {
-      if (!skip && pending.length + line.length <= 2 * 1024 * 1024) pending += line;
-      else skip = true;
-      if (index < lines.length - 1) {
-        if (!skip) parse(pending);
-        pending = '';
-        skip = false;
-      }
-    }
-  }
+  const usage = responseUsage(stream, record);
   return new Transform({
     transform(bytes, _encoding, next) {
-      if (!done) feed(decoder.write(bytes));
+      usage.write(bytes);
       next(null, bytes);
     },
     flush(next) {
-      if (!done) {
-        feed(decoder.end());
-        if (!skip) parse(pending);
-      }
+      usage.end();
       next();
     },
   });

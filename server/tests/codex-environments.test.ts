@@ -241,7 +241,7 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
- it('publishes reset trees and the day total together only to authorized account readers',async()=>{
+ it.each([7,30])('publishes %i-day reset trees and the day total together only to authorized account readers',async days=>{
   const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
   const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
   const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
@@ -259,9 +259,12 @@ describe('Codex account environments and platform ACLs',()=>{
   const tokens={input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120};
   db.prepare("INSERT INTO codex_usage_scan_boundary VALUES('native',?)").run(checkpoint);
   const reset=Date.parse(at(50))/1000;
+  const deadline=reset+days*86400;
+  db.prepare("INSERT INTO codex_account_status VALUES('native',?,?,?,NULL)").run(source,JSON.stringify({
+    quota:{windowDurationMins:days*1440,resetsAt:deadline}}),checkpoint);
   for(const [s,used] of [[-60,45],[0,64],[60,64],[90,0],[120,1]]){
     db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
-      .run(source,at(s),s<=60?reset:reset+604800,used);
+      .run(source,at(s),s<=60?reset:deadline,used);
   }
   publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[49,50].map(s=>
     [day,at(0),'/data/test/work','gpt-6-astra',null,tokens,1,null,null,at(-660),at(s),String(s)])});
@@ -280,7 +283,66 @@ describe('Codex account environments and platform ACLs',()=>{
    }
   }finally{await usageReports.stopUsageReports();}
  },30000);
- it('ranks only receipts in the current subscription cycle, including a partial first hour',async()=>{
+ it('includes shared subscription receipts once in daily, hourly and both ranking orders',async()=>{
+  const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const {homeFor,Journal}=await import('../src/services/agents/stdio/history.js');
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  initAccountUsage();
+  (await import("../src/services/agents/model-pricing.js")).initModelPricing();
+  const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
+  const now=Date.now()-60000,at=new Date(now).toISOString();
+  const time=await import('../src/services/agents/codex/usage-time.js');
+  const day=time.usageDay(now);
+  const tokens={input_tokens:100,cached_input_tokens:10,output_tokens:20,total_tokens:120,reasoning_output_tokens:5};
+  for(const agent of ['opencode','deepseek','pi']){
+   const id=randomUUID(),env='provider:_sub_native';
+   db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+      VALUES(?,'p','test','released','session',?,?,?,?,?)`).run(id,agent,agent,id,owner.id,env);
+   const log=new Journal(homeFor(agent,id),true);
+   try{
+    log.bind({owner:owner.id,remote:'test',environment:env,model:'gpt-6-luna'});
+    log.save({id:'final',role:'assistant',timestamp:at,statistics:{tokens,requests:3,complete:true,item_at:at,
+      cost:{unit:'USD',amount:0.02,complete:true,breakdown:{input:0.01,output:0.01,cache:0,reasoning:0}}}} as any);
+   }finally{log.close();}
+  }
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
+  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,time.usageTimezone());
+  db.exec('DROP TABLE IF EXISTS subscription_usage_import');
+  initAccountStatus();
+  const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  importSubscriptionUsage('native');
+  importSubscriptionUsage('native');
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(new Date().toISOString());
+  db.exec("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1); INSERT INTO codex_usage_snapshots VALUES('native',1)");
+  db.prepare("INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,tokens) VALUES('native','native',?,?,?,?,?,?)")
+   .run(day,(await import('../src/services/agents/codex/quota-ledger.js')).localHour(time.usageTimezone())(now),at,'/tmp/fixture-project','gpt-6-luna',JSON.stringify({...tokens,_timezone:time.usageTimezone()}));
+  db.prepare("INSERT INTO codex_usage_events VALUES('native','native',?,'/tmp/fixture-project','gpt-6-luna',NULL,?)").run(day,JSON.stringify({...tokens,requests:1}));
+  db.prepare("INSERT INTO codex_account_status VALUES('native',?,?,?,NULL)").run(identity,JSON.stringify({
+   account:{email:'test@example.invalid'},quota:{windowDurationMins:43200,resetsAt:Math.floor(now/1000)+864000,
+   usedPercent:20,remainingPercent:80}}),at);
+  const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
+  try{
+   for(let i=0;i<2;i++){
+    await usageReports.refreshUsageReports();
+    const read=async(suffix:string)=>(await app.inject({url:url+suffix,headers:{cookie:cookies.admin}})).json().usage;
+    const cycle=await app.inject({url:'/api/codex/environments/native/insights?view=cycle&dimension=project',headers:{cookie:cookies.admin}});
+    expect(cycle.json().usage.rows).toMatchObject([{requests:10,tokens:{total_tokens:480},actual_quota:20}]);
+    const projects=await read('&dimension=project');
+    expect(projects.rows).toMatchObject([{name:'Project',requests:10,tokens:{total_tokens:480}}]);
+    expect(projects.rows[0].estimated_usd).toBeGreaterThanOrEqual(0.06);
+    const users=await read('&dimension=user');
+    expect(users.rows.reduce((sum:number,r:any)=>sum+r.requests,0)).toBe(10);
+    expect(users.rows).toContainEqual(expect.objectContaining({name:'ymchen',requests:9}));
+    for(const unit of ['day','hour']){
+      const periods=await read('&view=periods&granularity='+unit);
+      expect(periods.rows.reduce((sum:number,r:any)=>sum+r.tokens.total_tokens,0),unit).toBe(480);
+    }
+   }
+   expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
+ it.each([7,30])('ranks only receipts in the current %i-day subscription cycle, including a partial first hour',async days=>{
   (await import('../src/services/agents/codex/account-usage.js')).initAccountUsage();
   (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
   (await import('../src/services/agents/model-pricing.js')).initModelPricing();
@@ -293,11 +355,11 @@ describe('Codex account environments and platform ACLs',()=>{
   const identity=usageIdentity(getCodexEnvironment('native'));
   const db=getDb(), start=Math.floor(Date.now()/3600000)*3600000-2*86400000+1830000;
   const at=(delta:number)=>new Date(start+delta).toISOString();
-  const reset=start/1000+604800;
+  const reset=start/1000+days*86400;
   const checked=at(86410000);
   const insertStatus=db.prepare("INSERT OR REPLACE INTO codex_account_status VALUES('native',?,?,?,NULL)");
   const status=(resetsAt:number)=>insertStatus.run(identity,JSON.stringify({account:{email:'fixture@example.invalid'},
-    quota:{windowDurationMins:10080,resetsAt,usedPercent:41,remainingPercent:59}}),checked);
+    quota:{windowDurationMins:days*1440,resetsAt,usedPercent:41,remainingPercent:59}}),checked);
   status(reset);
   db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
   db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked);
@@ -322,7 +384,7 @@ describe('Codex account environments and platform ACLs',()=>{
    const response=await read('&limit=1');
    expect(response.statusCode).toBe(200);
    const {usage}=response.json();
-   expect(usage).toMatchObject({cycle:{start_at:at(0),reset_at:at(604800000),used_percent:41},total_rows:2,next_offset:1,
+   expect(usage).toMatchObject({cycle:{start_at:at(0),reset_at:at(days*86400000),used_percent:41},total_rows:2,next_offset:1,
     rows:[{name:'Project',requests:2,tokens:{total_tokens:240,input_tokens:200,cached_input_tokens:100,output_tokens:40},actual_quota:41,estimated_usd:expect.any(Number)}]});
    expect(response.body).not.toContain('fixture@example.invalid');
    const next='&offset=1&version='+usage.version;

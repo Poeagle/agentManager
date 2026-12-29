@@ -32,13 +32,13 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
   app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: limit }, async (request, reply) => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
-    let ticket: {user:string;conversation:string} | undefined;
+    let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
     if (alias.startsWith('_codex__sub_')) {
       try {
         const [user,tab] = JSON.parse(openAgentSecret(String(request.headers['x-api-key'] ?? ''),'claude-session:'+alias));
-        const row=getDb().prepare("SELECT native_session_id FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null}|undefined;
+        const row=getDb().prepare("SELECT native_session_id,(SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd, EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;cwd:string|null;shared:number}|undefined;
         if (!row || !subscriptionAccounts(user).some(a=>a.alias===alias.slice(7)))return failure(reply,403,'账号不可用');
-        ticket={user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
+        ticket={user,cwd:row.cwd??'',actor:row.shared?undefined:user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
       } catch { return failure(reply,401,'会话凭证无效'); }
     } else if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
@@ -80,7 +80,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
-      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal) : await send();
+      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal,ticket) : await send();
       if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
         delete body.stream_options;
         response = await send();

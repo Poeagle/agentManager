@@ -21,7 +21,7 @@ export function initQuotaLedger(db:ReturnType<typeof getDb>=getDb()){
     CREATE INDEX IF NOT EXISTS codex_usage_at ON codex_usage_records(account,julianday(at)) WHERE at IS NOT NULL;`);
 }
 
-function localHour(timezone:string){
+export function localHour(timezone:string){
   const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23',timeZoneName:'longOffset'});
   return (time:number)=>{
     const p=Object.fromEntries(formatter.formatToParts(time).map(part=>[part.type,part.value]));
@@ -140,6 +140,11 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
   const sample=(at:string)=>original?.get(account,source,at) as Pick<QuotaSample,'used'|'reset_at'>|undefined;
   let identity_changes=0;
   let start:string|null=null,end:string|null=null,gaps=0,unallocated=0,seconds=0,observed=0;
+  // Archived samples without an active window predate non-weekly collection.
+  const active=clock&&db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status'").get()
+    ?db.prepare(`SELECT data->>'$.quota.resetsAt' reset, data->>'$.quota.windowDurationMins' minutes
+      FROM codex_account_status WHERE account=? AND identity=?`).get(account,source) as {reset:number;minutes:number}|undefined
+    :undefined;
   let lastDeadline:number|undefined;
   let priorDeadline:number|undefined;
   function add(item:Interval){
@@ -148,9 +153,10 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
     end=item.end;start??=item.start;
     if(item.change===null){
       gaps++;
-      // The new weekly deadline identifies the reset even mid-hour. A
+      // The new deadline identifies the reset even mid-hour. A
       // rollback alone, or a moving deadline at zero, is not evidence.
-      const reset=(item.reset-7*86400)*1000;
+      const minutes=active?.minutes&&Math.abs(active.reset-item.reset)<=1?active.minutes:10080;
+      const reset=(item.reset-minutes*60)*1000;
       // The provider can keep reporting the old week for several polls.
       // Only a new deadline can backdate a split beyond the latest pair.
       const previousDeadline=beforeDeadline??(clock?sample(item.start)?.reset_at:undefined);

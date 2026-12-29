@@ -1,3 +1,4 @@
+import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
 import { allCodexEnvironments, engineForEnvironment, subscriptionAlias } from './environments.js';
@@ -130,6 +131,7 @@ export async function sendSubscription(
   conversation: string,
   payload: Json,
   signal: AbortSignal,
+  usage?: {cwd: string; actor?: string},
 ) {
   const { account, email } = check(alias, user, payload.model);
   if (
@@ -200,6 +202,7 @@ export async function sendSubscription(
       },
     });
   };
+  const requestedAt = Date.now();
   let response = await send(false);
   // Retry only explicit authentication rejection. Never replay an accepted turn.
   if (response.status === 401) {
@@ -210,5 +213,6 @@ export async function sendSubscription(
     await response.body?.cancel();
     return new Response(null, { status: response.status });
   }
+  if (usage) response = observeSubscription(response, account, payload.model, requestedAt, usage);
   return payload.stream ? response : completed(response);
 }

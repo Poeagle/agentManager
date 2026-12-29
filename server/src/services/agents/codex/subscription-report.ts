@@ -1,0 +1,98 @@
+import {getDb} from '../../../db/index.js';
+import {aggregateMetrics, type Metrics} from '../../../shared/account-metrics.js';
+import {estimateUsageCredits, estimateUsageBreakdown, receiptUsdEstimate} from './usage-credits.js';
+import {localHour} from './quota-ledger.js';
+import {usageDay,usageTimezone} from './usage-time.js';
+import type {UsageReport} from './usage-reports.js';
+import type {usageDirectoryPresenter} from './account-usage.js';
+
+type Receipt={at:number;cwd:string;sender:string|null;model:string|null;requests:number;tokens:string;estimate:string|null};
+type Row=UsageReport['rows'][number];
+
+function measure(row:Receipt){
+  const tokens:Record<string,number|null>=JSON.parse(row.tokens);
+  const usd=row.estimate?JSON.parse(row.estimate):receiptUsdEstimate(row.model,null,tokens);
+  const credits=estimateUsageCredits(row.model,null,tokens,'subscription');
+  return {model:row.model,tokens,actual_quota:null,
+    estimated_usd:usd?.amount??null,usd_breakdown:usd?.breakdown,
+    usd_coverage:{total:row.requests,covered:usd?row.requests:0},
+    estimated_credits:credits,credit_coverage:{total:row.requests,covered:credits==null?0:row.requests},
+    cost_breakdown:estimateUsageBreakdown(row.model,null,tokens,'subscription')??undefined};
+}
+
+// Lives for one read transaction. Resolve only the dates being rebuilt and
+// share the exact same counters and costs with both ranking orders.
+export function subscriptionReport(account:string,identity:string,zone:string,checked:string|null,prior?:string){
+  const db=getDb();
+  if(!checked||account.startsWith('provider:')||
+    !db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return;
+  const cutoff=Date.parse(checked);
+  const query=db.prepare(`SELECT r.at,r.cwd,u.username sender,r.model,r.requests,r.tokens,r.estimate
+    FROM subscription_receipts r LEFT JOIN users u ON u.id=r.actor
+    WHERE r.account=? AND r.identity=? AND r.at>=? AND r.at<? ORDER BY r.at`);
+  // The journal is append-only. A late receipt invalidates the exact local
+  // day of the request. Keep the cursor before any not-yet-visible record.
+  const saved=prior?JSON.parse(prior):null;
+  const reuse=saved&&saved.zone===zone&&saved.identity===identity&&saved.cutoff<=cutoff;
+  const revisions=new Map<string,number>(reuse?saved.days:[]);
+  let cursor=reuse?saved.cursor:0;
+  let deferred=false;
+  const versions=db.prepare(`SELECT seq,at FROM subscription_receipts
+    WHERE account=? AND identity=? AND seq>? ORDER BY seq`);
+  for(const {seq,at} of versions.iterate(account,identity,cursor) as Iterable<{seq:number;at:number}>){
+    if(at>cutoff){deferred=true;continue;}
+    if(!deferred)cursor=seq;
+    revisions.set(usageDay(at,zone),seq);
+  }
+  if(!revisions.size)return;
+  const hour=localHour(zone),local=zone===usageTimezone();
+  function* receipts(date:string){
+    if(!revisions.has(date))return;
+    const midnight=Date.parse(date);
+    const next=new Date(midnight+86400000).toISOString().slice(0,10);
+    const first=local?Date.parse(date+'T00:00:00'):midnight-86400000;
+    const last=local?Date.parse(next+'T00:00:00'):midnight+172800000;
+    for(const row of query.iterate(account,identity,first,Math.min(cutoff+1,last)) as Iterable<Receipt>){
+      if(usageDay(row.at,zone)===date)yield {...row,metrics:measure(row),hour:hour(row.at)};
+    }
+  }
+  function append(day:UsageReport,hourly:UsageReport,changed:Set<string>|undefined,
+                  directory:ReturnType<typeof usageDirectoryPresenter>,limit:number){
+    for(const date of revisions.keys()){
+      if(changed&&!changed.has(date))continue;
+      const groups=new Map<string,{cwd:string;hour:string;models:Map<string|null,Metrics>}>();
+      for(const row of receipts(date)){
+        for(const bucket of ['',row.hour]){
+          const key=JSON.stringify([row.cwd,bucket]);
+          const group=groups.get(key)??{cwd:row.cwd,hour:bucket,models:new Map<string|null,Metrics>()};
+          const old=group.models.get(row.model);
+          group.models.set(row.model,old?aggregateMetrics([old,row.metrics]):row.metrics);
+          groups.set(key,group);
+        }
+      }
+      for(const group of groups.values()){
+        const report=group.hour?hourly:day;
+        const rows:Row[]=report.rows;
+        const label=directory(group.cwd);
+        const index=rows.findIndex(r=>r.date===date&&r.cwd===label.cwd&&(('hour' in r&&r.hour)||'')===group.hour);
+        const old=rows[index];
+        for(const model of old?.models??[]){
+          const extra=group.models.get(model.model);
+          group.models.set(model.model,extra?aggregateMetrics([model,extra]):model);
+        }
+        const models=[...group.models].map(([model,values])=>({...values,model,actual_quota:null}));
+        const totals=aggregateMetrics(models);
+        const next={...label,...totals,date,models,...group.hour?{hour:group.hour,requests:totals.usd_coverage!.total}:{}};
+        if(index>=0)rows[index]=next as Row;
+        else rows.push(next as Row);
+      }
+    }
+    for(const report of [day,hourly]){
+      const rows:Row[]=report.rows;
+      rows.sort((a,b)=>b.date.localeCompare(a.date)||String('hour' in b?b.hour:'').localeCompare(String('hour' in a?a.hour:''))||a.cwd.localeCompare(b.cwd));
+      if(rows.length>limit){report.partial=true;rows.length=limit;}
+    }
+  }
+  return {receipts,append,revisions,checkpoint:JSON.stringify({zone,identity,cutoff,cursor,days:[...revisions]})};
+}
+export type SubscriptionReport=ReturnType<typeof subscriptionReport>;

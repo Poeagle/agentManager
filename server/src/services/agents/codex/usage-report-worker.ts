@@ -3,7 +3,9 @@ import { usageCodec, withMinuteProjection } from './usage-csv.js';
 import { parentPort, workerData } from 'node:worker_threads';
 import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
-import { buildAccountUsageReports, cachedGroupUsage } from './account-usage.js';
+import { subscriptionReport } from './subscription-report.js';
+import { usageStoredTimezone } from './usage-time-migration.js';
+import { buildAccountUsageReports, cachedGroupUsage, usageIdentity } from './account-usage.js';
 import { buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
@@ -56,13 +58,16 @@ async function build(targets:ReportTarget[]) {
         const context=target.group||preview?undefined:restoreContext(target.ids[0],reportRules());
         if(previous?.packed)expandReport(previous);
         restored=performance.now();
+        const id=target.ids[0];
+        const shared=target.group?undefined:subscriptionReport(id,usageIdentity(getCodexEnvironment(id)),
+          usageStoredTimezone(id),getDb().prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(id) as string|null,previous?.revisions?.subscription);
         const next:Omit<ReportResult,'bytes'>={
           key: target.key,
           generatedAt: new Date().toISOString(),
           ...(target.group ? {
             day: cachedGroupUsage(target.ids, 'day', false, {}, reportSnapshotRowLimit),
             hour: cachedGroupUsage(target.ids, 'hour', false, {}, reportSnapshotRowLimit),
-          } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview)),
+          } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
         if(preview&&(next.day.checked_at!==preview.checkpoint||next.hour.checked_at!==preview.checkpoint))
           throw Error('Stale usage checkpoint');
@@ -73,10 +78,9 @@ async function build(targets:ReportTarget[]) {
         if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
         packReport(next,prior,budget);
         packed=performance.now();
-        const id=target.ids[0];
         if(!target.group&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
           const days=rankingDays(next);
-          next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings);
+          next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings,shared);
         }
         ranked=performance.now();
         return next;

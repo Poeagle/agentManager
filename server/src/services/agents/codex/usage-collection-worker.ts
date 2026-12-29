@@ -1,3 +1,4 @@
+import {importSubscriptionUsage} from './subscription-usage.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {stopResidentScans} from './usage-scan-process.js';
 import {usageCodec} from './usage-csv.js';
@@ -37,6 +38,7 @@ async function run(job: UsageJob) {
   }
   switch (job.kind) {
     case 'collect':
+      if(!job.account.startsWith('provider:'))importSubscriptionUsage(job.account);
       await collectAccountUsage(job.account, job.options ?? {deferExport:true,resident:true});
       break;
     case 'prepare':

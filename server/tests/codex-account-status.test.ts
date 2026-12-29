@@ -111,9 +111,9 @@ it.each(['expired','unavailable','missing'] as const)('tries an authorized backu
  await verifyCodexHandoffAccount(context,'account:backup');
  expect(read.mock.calls.map(([method])=>method).sort()).toEqual(['account/read','config/read']);
 });
-it('records bounded weekly samples without persisting unrelated account fields',async()=>{
+it.each([7,30])('records bounded %i-day samples without persisting unrelated account fields',async days=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
- read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid',secret:'never-cache'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:Date.parse('2026-01-08T00:00:00Z')/1000}}});
+ read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid',secret:'never-cache'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:days*1440,resetsAt:Date.now()/1000+days*86400}}});
  await collectAccountStatus('native');vi.advanceTimersByTime(300000);await collectAccountStatus('native');
  const samples=getDb().prepare('SELECT * FROM codex_quota_samples').all();expect(samples).toHaveLength(2);expect(JSON.stringify(samples)).not.toContain('never-cache');
 });

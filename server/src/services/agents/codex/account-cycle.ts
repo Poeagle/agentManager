@@ -36,7 +36,7 @@ function directoryUser(cwd:string){
 }
 
 // The hourly report can straddle a reset. Read indexed, deduplicated receipts
-// and the weekly account reading in the same read transaction.
+// and the subscription window in the same read transaction.
 function currentCycle(account:string) {
   const db=getDb(),environment=getCodexEnvironment(account);
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status'").get())return null;
@@ -45,7 +45,7 @@ function currentCycle(account:string) {
   const reset=quota?.resetsAt*1000,start=reset-quota?.windowDurationMins*60000;
   const now=Date.now();
   if(environment.kind==='provider'||!status.checked_at||!status.account?.email||
-     !(start<=now&&now<reset&&start<=Date.parse(status.checked_at))||quota.windowDurationMins!==10080)
+     !(start<=now&&now<reset&&start<=Date.parse(status.checked_at))||!Number.isSafeInteger(quota.windowDurationMins)||quota.windowDurationMins<6*1440)
     return null;
   const identity=usageIdentity(environment);
   const scan=db.prepare(`SELECT u.checked_at,u.partial,u.error FROM codex_usage_status u
@@ -250,10 +250,10 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
 // Split before aggregation so a project appearing on both sides has two
 // independent trees. The full day still uses its own account denominator.
 function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>,
-  fold?:Fold){
+  fold?:Fold,extra:Fact[]=[]){
   const segments=day.quota_segments;
   if(!segments?.length||segments.slice(1).some(s=>s.start_ms==null)){
-    const facts=summarize(receipts,directory,fold);
+    const facts=summarize(receipts,directory,fold).concat(extra);
     return {facts,orders:permutations(account,day,null,facts)};
   }
   const buckets=segments.map(()=>[] as Receipt[]),undated:Receipt[]=[];
@@ -265,6 +265,11 @@ function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,di
     buckets[index].push(receipt);
   }
   const parts=buckets.map(bucket=>summarize(bucket,directory,fold));
+  for(const fact of extra){
+    let index=segments.length-1;
+    while(index>0&&fact.metrics.last_active_ms!<segments[index].start_ms!)index--;
+    parts[index].push(fact);
+  }
   const facts=parts.flat();
   if(undated.length)facts.push(...summarize(undated,directory));
   const orders=permutations(account,day,null,facts);
@@ -381,12 +386,25 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
 // The worker owns all scans and pricing. Only compact, immutable trees and
 // partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
 export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,preview?:ReturnType<typeof dailyManifest>,
-  timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number;historyMs?:number;closedDays?:number;closedRows?:number}):RankingIndex{
+  timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number;historyMs?:number;closedDays?:number;closedRows?:number},
+  shared?:import('./subscription-report.js').SubscriptionReport):RankingIndex{
   const weekly=currentCycle(account),directory=usageDirectoryPresenter();
   const db=getDb(),dates:RankingIndex['dates']={};
   const cycleStart=weekly?.cycle.start_at;
   const start=Date.parse(cycleStart??''),end=Date.parse(weekly?.cycle.checked_at??'');
   const cycleFacts:Fact[]=[];
+  function sharedFacts(date:string):Fact[]{
+    if(!shared)return [];
+    const facts:Fact[]=[];
+    for(const {cwd,at,sender,requests,metrics} of shared.receipts(date)){
+      const label=directory(cwd);
+      facts.push({project:{...label,key:usageProjectKey(label),user:null},user:sender,
+        metrics:{name:'',requests,last_active_ms:at,tokens:metrics.tokens,actual_quota:null,
+          estimated_usd:metrics.estimated_usd,usd_breakdown:metrics.usd_breakdown,usd_coverage:metrics.usd_coverage}});
+    }
+    return facts;
+  }
+  const within=(f:Fact)=>f.metrics.last_active_ms!>=start&&f.metrics.last_active_ms!<=end;
   let csv:ReturnType<typeof dailyManifest>=null;
   try{csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
   if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
@@ -446,7 +464,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       const change=recent
         ?recentBindings?createHash('sha256').update(JSON.stringify(ids?recentBindings.filter(b=>ids.has(b.native_id)):recentBindings)).digest('hex'):null
         :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
-      return JSON.stringify([context,file,date>=openDate,day.observed,day.accountUsd,day.partial,change]);
+      return JSON.stringify([context,file,shared?.revisions.get(date),date>=openDate,day.observed,day.accountUsd,day.partial,change]);
     }
     let signature=signatureFor(prior&&closedSessions.get(prior.orders));
     // Older snapshots lack activity times. Only rebuild closed dates contributing
@@ -458,6 +476,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       continue;
     }
     signature=signatureFor();
+    const extra=sharedFacts(date);
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
     let orders!:Orders,part:Fact[]=[];
     if(rows?.length&&rows.every(row=>row.length===12)){
@@ -502,7 +521,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       if(timings)timings.senderMs+=foldStart-senderStart;
       const calculate=(skip:number,state?:Fold)=>{
         const receipts=minuteReceipts(rows,sender!,Date.parse(day.checked_at),skip,closed,state);
-        const daily=dailyOrders(account,day,receipts,directory,state);
+        const daily=dailyOrders(account,day,receipts,directory,state,extra);
         orders=daily.orders;
         if(!inCycle)return;
         if(daily.parts&&day.quota_segments?.at(-1)?.start_ms===start&&end===cutoff)
@@ -510,7 +529,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         else if(state&&start<=first)part=daily.facts;
         else{
           const included=receipts.filter(({at_ms})=>at_ms!=null&&at_ms>=start&&at_ms<=end);
-          part=!state&&included.length===receipts.length?daily.facts:summarize(included,directory,state);
+          part=!state&&included.length===receipts.length&&extra.every(within)?daily.facts:summarize(included,directory,state).concat(extra.filter(within));
         }
       };
       calculate(offset,fold);
@@ -535,12 +554,20 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       }
       if(inCycle)cycleFacts.push(...part);
     }else{
-      orders=dailyOrders(account,day,ledgerReceipts(account,day,null),directory).orders;
-      if(inCycle)useLedger=true;
+      const daily=dailyOrders(account,day,ledgerReceipts(account,day,null),directory,undefined,extra);
+      orders=daily.orders;
+      if(inCycle){
+        if(!file&&extra.length&&daily.facts.length===extra.length){
+          part=extra.filter(within);
+          cycleFacts.push(...part);
+        }else useLedger=true;
+      }
     }
     dates[date]={day,signature,orders,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
   }
   const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
+  if(weekly&&useLedger&&shared)for(const day of days)
+    if(day.date>=cycleFirst&&day.date<=cycleLast)facts.push(...sharedFacts(day.date).filter(within));
   const index={dates,cycle:permutations(account,undefined,weekly,facts)};
   if(cache)senderCaches.set(index,cache);
   return index;

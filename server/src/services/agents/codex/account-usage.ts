@@ -1056,10 +1056,13 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
 const quotaGaps=new WeakMap<object,Set<string>>();
 // Only reuse rows from the exact source, pricing rules, project map and
 // local day. A generation change invalidates all dates, including deletions.
-export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,preview?:Manifest){
+export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,preview?:Manifest,
+ shared?:import('./subscription-report.js').SubscriptionReport){
  const db=getDb(),timezone=usageStoredTimezone(id);
  const versions=db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?').all(id) as {day:string;revision:string}[];
  const revisions:Record<string,string>=Object.fromEntries(versions.map(row=>[row.day,row.revision]));
+ if(shared)for(const [date,revision] of shared.revisions)
+   revisions[date]=JSON.stringify([revisions[date],revision]);
  revisions.context=createHash('sha256').update(JSON.stringify([usageIdentity(getCodexEnvironment(id)),timezone,
    rowLimit,usageRateVersion(),usageDay(Date.now(),timezone),process.env.AGENTMANAGER_TAB_STORAGE_DIR,USAGE_RULE_VERSION,creditRateDate(),usdReferenceRateDate(),
    db.prepare('SELECT name,path FROM projects ORDER BY id').all()])).digest('hex');
@@ -1084,6 +1087,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    &&!previous.packed&&stable&&previous.day.initialized&&previous.hour.initialized
    &&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api';
  const changed=new Set(Object.keys(revisions).filter(key=>prior?.[key]!==revisions[key]));
+ if(shared)revisions.subscription=shared.checkpoint;
  // A request may move from the open minute to CSV without changing the
  // underlying ledger revision. Refresh the current date on each scan.
  if(state?.checked_at)changed.add(usageDay(Date.parse(state.checked_at),timezone));
@@ -1101,6 +1105,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const deferred={...input,deferQuota:true};
  const day=cachedAccountUsage(id,deferred,{},rowLimit);
  const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input:deferred,day});
+ if(day.initialized&&hour.initialized)shared?.append(day,hour,incremental?changed:undefined,usageDirectoryPresenter(),rowLimit);
  const recalculated=day.rows.length;
  type ReportRow=import('./usage-reports.js').UsageReport['rows'][number];
  const quotaDates=new Set(changed);

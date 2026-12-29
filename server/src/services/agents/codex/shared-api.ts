@@ -76,7 +76,7 @@ export const sharedApi: ModelSource = {
         baseUrl: 'https://chatgpt.com',
         chat: false,
         key: '',
-        send: (user, conversation, payload, signal) => sendSubscription(id, user, conversation, payload, signal),
+        send: (user, conversation, payload, signal, usage) => sendSubscription(id, user, conversation, payload, signal, usage),
       };
     const provider = runtimeProviders('codex').find((p) => p.id === id && p.enabled);
     if (!provider || typeof provider.fields.baseUrl !== 'string') throw Error('Provider 不可用');

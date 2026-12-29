@@ -24,7 +24,7 @@ export interface ModelSource {
   route(binding: string): {
     delegated?: boolean;
     promptCacheKey?: boolean;
-    send?: (user:string,conversation:string,payload:Record<string,unknown>,signal:AbortSignal)=>Promise<Response>;
+    send?: (user:string,conversation:string,payload:Record<string,unknown>,signal:AbortSignal,usage?:{cwd:string;actor?:string})=>Promise<Response>;
     baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
 }
 export function provider(source: ModelSource, context: AgentContext) {
@@ -85,6 +85,7 @@ export async function openGateway(
   usage?: () => TurnUsage | undefined,
   observe?: () => ProviderEvents | undefined,
   turnEffort?: () => string,
+  actor?: () => string | undefined,
 ) {
   const binding = provider(source, context).id;
   const chat = useChatCompletions(source.route(binding), model);
@@ -95,6 +96,7 @@ export async function openGateway(
   const token = randomBytes(32).toString('hex');
   const server = createServer({ requestTimeout: 30000, headersTimeout: 10000 }, async (req, res) => {
     const accounting = usage?.();
+    const sender = actor?.();
     let events: ProviderEvents | undefined;
     const controller = new AbortController();
     res.once('close', () => controller.abort());
@@ -185,7 +187,7 @@ export async function openGateway(
       const requestedAt = new Date().toISOString();
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]);
       const result = route.send ? await route.send(context.session.created_by_user_id!,
-        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal) : await fetch(url, {
+        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender}) : await fetch(url, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + key,

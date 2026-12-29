@@ -241,6 +241,7 @@ export class Runtime implements Events {
         };
       },
       () => this.turnEffort,
+      () => this.actor,
     ));
     try {
       const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
