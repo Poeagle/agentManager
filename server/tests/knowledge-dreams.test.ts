@@ -557,3 +557,31 @@ it('checks long individual notes explicitly when a project-wide pass yields no e
   expect(call.mock.calls[0][1][0].content).not.toContain('changed');
   expect((await get('rule'))?.content.trim()).toBe(edit.content);
 });
+
+it('budgets client requests separately from the context limit, preserves topics and reports client timeouts',async()=>{
+  const {refineDream}=await import('../src/services/dream-planner.js');
+  const {AiClientUnavailableError}=await import('../src/services/ai-source.js');
+  vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:true,model:'fixture',endpoint:'',api_key:'',
+    timeout_ms:45000,source:{kind:'codex'}});
+  const docs=Array.from({length:74},(_,i)=>({kind:'memory' as const,id:'m'+i,revision:1,
+    title:'主题'+i,description:'用途',keywords:[],startup:false,content:'说明'.repeat(240)}));
+  const result:import('../src/shared/knowledge-dreams.js').DreamRun={id:'run',at:new Date().toISOString(),
+    mode:'smart',trigger:'manual',count:docs.length,skipped:0,proposals:[]};
+  const seen=new Set<string>();
+  const sizes:number[]=[];
+  vi.spyOn(model,'callModel').mockImplementation(async (_config,messages)=>{
+    const data=JSON.parse(messages[1].content!);
+    if(data.catalog) return answer(['m0','m73']);
+    sizes.push(messages[1].content!.length);
+    if(sizes.length===2) throw new AiClientUnavailableError('本机 AI 请求超时');
+    for(const d of data) seen.add(d.id);
+    return answer();
+  });
+  const pending=await refineDream(docs,result,scope.userId);
+  expect(sizes.length).toBeGreaterThan(2);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(12000);
+  expect(result.warning).toContain('超时');
+  expect(pending.size).toBeGreaterThan(0);
+  expect(seen.size+pending.size).toBe(74);
+  expect(seen.has('m0') && seen.has('m73')).toBe(true);
+});

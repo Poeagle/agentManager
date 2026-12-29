@@ -192,7 +192,7 @@ const editInstructions = [
   '逐条读正文，判断下次遇到什么情况要做什么。主题相同、用途互补的内容合并，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。',
   'simplify 精简一条，consolidate 合并 2 至 8 条并保留首个 ID。标题点明规则，description 说明何时查，正文首句直接写结论或动作。删掉过程、重复、套话和一次性结果。保留改变判断的条件、权限、例外、数值、必要命令与依据。不能补写来源没有的事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
   'archive 仅归档一条有依据确认过时的记忆。conflict 指出 2 至 8 条间无法消解的分歧。split 按独立原文章节拆分一条。',
-  '返回最多 24 项，优先处理最影响后续决策的内容。每项只含 action、ids（原 ID 数组，不能重复使用）、reason（依据，最多 300 字）。仅 simplify 和 consolidate 加 title（120 字内）、description（300 字内）、content（2400 字内）。整份回复控制在 6000 字内。无改动返回 []。',
+  '每项只含 action、ids（原 ID 数组，不能重复使用）、reason（依据，最多 300 字）。仅 simplify 和 consolidate 加 title（120 字内）、description（300 字内）、content（2400 字内）。无改动返回 []。',
 ].join('\n');
 const focusInstructions = [
   '逐条编辑长记忆。读者只需要知道下一次该如何判断、操作。先提炼决定，再按用途分点。删除任务回放、重复解释和不影响执行的例子。保留独有规则、例外、具体数值、必要命令和可追溯入口。不可编造。',
@@ -205,6 +205,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const { readAiConfig } = await import('./platform-ai/config.js');
   const { callModel, ModelRequestError } = await import('./platform-ai/model.js');
   const { z } = await import('zod');
+  const {isClientSource,AiClientUnavailableError} = await import('./ai-source.js');
   const used = new Set(run.proposals.flatMap(p=>p.before));
   const candidates = docs.filter(d=>d.kind==='memory' && !used.has(d));
   const pending = new Set(candidates.filter(d=>!changed || changed.has(d.id)).map(d=>d.id));
@@ -227,7 +228,9 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const sourceDoc = ({id,title,description,content}:Doc)=>({id,title,description,content});
   const input = candidates.map(d=>({...sourceDoc(d),...(changed?.has(d.id) && {changed:true})}));
   let stage='准备';
-  const deadline = AbortSignal.timeout(180000);
+  const deadline = AbortSignal.timeout(300000);
+  const timedOut=(error:unknown)=>error instanceof Error && (error.name==='TimeoutError' ||
+    ((error instanceof ModelRequestError || error instanceof AiClientUnavailableError) && error.message.includes('超时')));
   try {
     const config = readAiConfig();
     run.modelSource = config.enabled ? 'platform' : 'account';
@@ -255,8 +258,12 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       }
       throw Error('no account');
     };
+    // Native clients have to start, read and emit a complete reply within
+    // one request timeout. Keep the full catalogue for cross-topic matches.
+    const client=!config.enabled || isClientSource(config.source);
+    const bodyLimit=client ? 11000 : 64000;
     let work=[input];
-    if (JSON.stringify(input).length>64000) {
+    if (JSON.stringify(input).length>bodyLimit) {
       const catalogue=input.map(({id,title,description,changed})=>({id,title,description:description.slice(0,90),changed}));
       const available=new Map(input.map(d=>[d.id,d]));
       const topics:typeof input[]=[];
@@ -271,13 +278,24 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
         }
       }
       for (const d of available.values()) if (pending.has(d.id)) topics.push([d]);
-      work=batches(topics);
+      work=batches(topics,bodyLimit);
     }
-    const instruction=editInstructions+(changed ? '增量检查，每项至少含一条 changed 记忆。' : '全量检查，所有条目均可整理。');
+    const limits=client ? '每批最多 3 项，优先处理最影响后续决策的内容，回复控制在 1600 字内。' :
+      '每批最多 24 项，优先处理最影响后续决策的内容，回复控制在 6000 字内。';
+    const instruction=editInstructions+limits+(changed ? '增量检查，每项至少含一条 changed 记忆。' : '全量检查，所有条目均可整理。');
+    const askBatch=async (phase:string,prompt:string,data:unknown)=>{
+      try { return list.parse(await ask(phase,prompt,data)); }
+      catch (error) {
+        if (!timedOut(error) || deadline.aborted) throw error;
+        run.warning=(run.modelSource==='account'?'账号模型':'辅助模型')+'在'+phase+'阶段超时，未完成的记忆留待下次检查。';
+        return undefined;
+      }
+    };
     const queue=work.map(selected=>({selected,focus:false}));
-    for (const {selected,focus} of queue) {
-      const raw=list.parse(focus ? await ask('长记忆精简',focusInstructions,selected)
-        : await ask('正文整理',instruction,selected));
+    batchLoop: for (const {selected,focus} of queue) {
+      const raw=focus ? await askBatch('长记忆精简',focusInstructions,selected)
+        : await askBatch('正文整理',instruction,selected);
+      if (!raw) continue;
       // A project-wide answer can overlook verbose standalone notes. Use the
       // existing long-note threshold, and never enqueue a second follow-up.
       if (!focus && !raw.length) {
@@ -326,7 +344,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       });
       const reviews:ReturnType<typeof decision.parse>[]=[];
       for (const group of batches(drafts.map(d=>[d]))) {
-        const replies=list.parse(await ask('独立复核',reviewInstructions,group));
+        const replies=await askBatch('独立复核',reviewInstructions,group);
+        if (!replies) continue batchLoop;
         for (const item of replies) {
           const review=decision.safeParse(item);
           if (review.success && group.some(d=>JSON.stringify(d.ids)===JSON.stringify(review.data.ids))) reviews.push(review.data);
@@ -384,11 +403,11 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     }
   } catch (error) {
     const source=run.modelSource==='account'?'账号模型':'辅助模型';
-    const cause=deadline.aborted || (error instanceof Error && error.name==='TimeoutError') ? '超时'
+    const cause=deadline.aborted || timedOut(error) ? '超时'
       : error instanceof SyntaxError ? '返回的 JSON 不完整或格式错误'
       : error instanceof z.ZodError ? '返回的结构不符合要求'
       : error instanceof ModelRequestError && error.httpStatus ? '请求失败（HTTP '+error.httpStatus+'）'
-      : error instanceof ModelRequestError && error.message.includes('超时') ? '请求超时或取消' : '调用失败';
+      : '调用失败';
     run.warning=source+'在'+stage+'阶段'+cause+'，未完成的记忆留待下次检查。';
   }
   return pending;
