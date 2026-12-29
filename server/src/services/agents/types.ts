@@ -874,6 +874,9 @@ export interface AgentLifecyclePort {
   /** Capture adapter-owned mutable state before preparing a replacement. */
   freshRollback?(context: AgentContext): () => void;
   release(context: AgentContext): Promise<void>;
+  /** Detach an idle source after a replacement is ready. Release, purge and
+   * rollback must await any outstanding shutdown for this native binding. */
+  detachIdleForReplacement?(context: AgentContext): Promise<void>;
   interrupt(context: AgentContext): Promise<void>;
   stopTurn(context: AgentContext, turnId: string): Promise<boolean>;
 }

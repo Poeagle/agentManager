@@ -1,5 +1,5 @@
 import {builtinAgentDescriptors} from '../lib/agents';
-import type { Project } from '../lib/api';
+import type { Project, Session } from '../lib/api';
 
 export type ProjectOpenMode = 'session' | 'deepseek-harness';
 
@@ -10,4 +10,25 @@ export function projectOpenModes(project: Project, harnessUrl?: string) {
     ...(access.can_session?(project.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&access.session_clients.includes(agent.id)).map(agent=>({id:agent.id,label:agent.label,mode:'session' as const,cli:agent.id})):[]),
     ...(harnessUrl && access.can_session ? [{id:'deepseek-harness',label:'DeepSeek Harness',mode:'deepseek-harness' as const,cli:undefined}] : []),
   ];
+}
+
+// Keep at most one provider CLI warm for a project, matching the default
+// that the dialog will select. Other engines start only on explicit selection.
+export function foregroundProvider(project: Project | undefined, owner: string, sessions: Session[]) {
+  if (!project?.agent_catalog) return;
+  let latest: Session | undefined;
+  for (const session of sessions) {
+    if (session.project_id !== project.id || session.created_by_user_id !== owner ||
+        session.mode !== 'session' || session.parent_session_id || session.tab_closed || session.record_deletion) continue;
+    if (!latest || session.created_at > latest.created_at) latest = session;
+  }
+  const engine = latest?.agent_id || latest?.cli_type;
+  if (!engine || !projectOpenModes(project).some(option => option.cli === engine)) return;
+  const descriptor = project.agent_catalog.find(agent => agent.id === engine);
+  const provider = descriptor?.idle_prepare && descriptor.launch_providers?.[0];
+  if (provider) return {engine, environment:provider.id, model:provider.defaultModel};
+}
+
+export function standbyKey(project?:string, engine?:string, environment?:string, model?:string) {
+  return ['agent-standby',project,environment,model ?? '',engine];
 }

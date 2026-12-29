@@ -1,3 +1,4 @@
+import {sessionAgent} from '../src/lib/agents';
 import {act,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {beforeEach,expect,it,vi} from 'vitest';
@@ -33,9 +34,9 @@ beforeEach(()=>{
   vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,matched:false,enabled:true,context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,native_id:'native',checked_at:new Date().toISOString(),can_compact:false,can_new:false,token:''});
 });
 
-it('refreshes one latest Claude activity slot instead of stacking duplicate tool ids',async()=>{
+it.each(['codex','claude','pi','deepseek','opencode'])('shows a single live tool slot without duplicate waiting status on %s', async id=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-  render(<QueryClientProvider client={client}><SessionConversation session={session} active onRaw={()=>{}}/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><SessionConversation session={{...session,agent_id:id,native_session_id:'native',agent:{...sessionAgent(session),id,label:id,presentation:{icon:id,color:'#123456'}}}} active onRaw={()=>{}}/></QueryClientProvider>);
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
   const stamp=new Date(Date.now()-1000).toISOString();
   const prompt={id:'user',role:'user',text:'Run tests',timestamp:stamp};
@@ -45,6 +46,9 @@ it('refreshes one latest Claude activity slot instead of stacking duplicate tool
   const slot=await screen.findByRole('status',{name:'正在执行的进展 1'});
   expect(slot.querySelectorAll('.session-chat-live-tool')).toHaveLength(1);
   expect(slot).toHaveTextContent('npm test');
+  expect(document.querySelector('.lucide-bot')).toBeNull();
+  act(()=>Socket.latest.emit({type:'snapshot',messages:[prompt,round],activities:[{...tool,status:'completed'}],busy:true,stage:'waiting',progress_label:'等待模型响应',turn_id:'turn',started_at:stamp}));
+  expect(screen.queryByText('等待模型响应')).toBeNull();
   const trigger=slot.querySelector('.session-chat-live-tool')!;
   expect(trigger).toHaveAttribute('aria-expanded','false');
   fireEvent.click(trigger);

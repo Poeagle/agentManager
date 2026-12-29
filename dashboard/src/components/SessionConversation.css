@@ -116,6 +116,7 @@
 .conversation-card-meta > svg {flex:none;}
 .conversation-card[open] > summary .conversation-card-chevron {transform:rotate(90deg);}
 .session-chat-tool {margin:8px 0;}
+:is(.session-chat-live-tool,.session-chat-tool) .conversation-card-meta {flex-shrink:0;}
 .session-chat-tool[data-status="running"] .conversation-card-meta svg {color:var(--accent);}
 .session-chat-tool[data-status="completed"] .conversation-card-meta svg {color:var(--success,var(--accent));}
 .session-chat-tool[data-status="failed"] .conversation-card-meta svg {color:var(--danger,#c84b4b);}

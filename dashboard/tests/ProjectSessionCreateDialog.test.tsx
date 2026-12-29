@@ -43,7 +43,7 @@ describe('shared project creation dialog', () => {
     vi.mocked(api.sessions.prepare).mockImplementationOnce(()=>new Promise(resolve=>{ready=()=>resolve({ready:true,count:1});}));
     const mounted=mount();
     try {
-      await waitFor(()=>expect(api.sessions.prepare).toHaveBeenCalledWith(project,'native',undefined));
+      await waitFor(()=>expect(api.sessions.prepare).toHaveBeenCalledWith(project,'native',undefined,undefined,'codex'));
       const button=screen.getByRole('button',{name:'新建 agent'});
       expect(button).toBeDisabled();
       expect(api.sessions.create).not.toHaveBeenCalled();
@@ -229,9 +229,9 @@ it.each(['codex','claude'])('creates a named phone %s agent after the keyboard c
 });
 
 describe('catalog-based managed launchers',()=>{
-  it.each(['opencode','deepseek'])('submits the authorized provider and model on %s',async id=>{
+  it.each(['opencode','deepseek','pi'])('submits the authorized provider and model on %s',async id=>{
     const client=new QueryClient();
-    const agent={...builtinAgentDescriptors()[0],id,label:id,launch_providers:[
+    const agent={...builtinAgentDescriptors()[0],id,label:id,idle_prepare:true,launch_providers:[
       {id:'provider:mock',name:'Mock',models:['one','two'],defaultModel:'one'},
       {id:'provider:second',name:'Second',models:['other'],defaultModel:'other'}]};
     const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:[id]}};
@@ -244,10 +244,28 @@ describe('catalog-based managed launchers',()=>{
       expect(screen.getByLabelText('模型')).toHaveValue('other');
       fireEvent.change(screen.getByLabelText(providerLabel),{target:{value:'provider:mock'}});
       fireEvent.change(screen.getByLabelText('模型'),{target:{value:'two'}});
+      await waitFor(()=>expect(api.sessions.prepare).toHaveBeenCalledWith(fixture,'provider:mock','two',undefined,id));
+      await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());
       await userEvent.click(screen.getByRole('button',{name:'新建 agent'}));
       await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
-        cli_type:id,environment_id:'provider:mock',launch_preference:{model_id:'two'}})));
+        cli_type:id,require_prepared:true,environment_id:'provider:mock',launch_preference:{model_id:'two'}})));
     } finally{view.unmount();client.clear();}
+  });
+  it('offers ordinary creation only on an explicit click after a failed preparation', async()=>{
+    const client=new QueryClient();
+    const agent={...builtinAgentDescriptors()[0],id:'pi',idle_prepare:true,launch_providers:[
+      {id:'env',name:'Local',models:['m'],defaultModel:'m'}]};
+    const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:['pi']}};
+    vi.mocked(api.sessions.prepare).mockRejectedValueOnce(new Error('No standby available'));
+    const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={fixture}
+      onClose={()=>{}} onSessionCreated={()=>{}}/></QueryClientProvider>);
+    try {
+      expect(await screen.findByRole('alert')).toHaveTextContent('可直接新建');
+      expect(api.sessions.create).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button',{name:'新建 agent'}));
+      await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(api.sessions.create).mock.calls[0][0]).not.toHaveProperty('require_prepared');
+    } finally {view.unmount();client.clear();}
   });
   it('blocks creation without an accessible provider',()=>{
     const client=new QueryClient();
@@ -259,5 +277,21 @@ describe('catalog-based managed launchers',()=>{
       expect(screen.getByRole('alert')).toHaveTextContent('暂无已授权');
       expect(screen.getByRole('button',{name:'新建 agent'})).toBeDisabled();
     }finally{view.unmount();client.clear();}
+  });
+});
+
+describe('foreground provider preparation', () => {
+  it.each(['pi','deepseek','opencode'])('only warms the current owner’s recent authorized %s default', async id => {
+    const { foregroundProvider } = await import('../src/components/project-open-modes');
+    const agent={...builtinAgentDescriptors()[0],id,idle_prepare:true,launch_providers:[
+      {id:'default',name:'Default',models:['one'],defaultModel:'one'}]};
+    const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:[id,'codex']}};
+    const recent={...created,agent_id:id,project_id:project.id,created_by_user_id:'owner',mode:'session' as const,created_at:'2026-12-10'};
+    const other={...recent,agent_id:'codex',created_at:'2026-12-12'};
+    expect(foregroundProvider(fixture, 'owner', [recent,{...other,created_by_user_id:'another'},{...other,project_id:'elsewhere'}]))
+      .toEqual({engine:id,environment:'default',model:'one'});
+    expect(foregroundProvider(fixture,'owner',[recent,other])).toBeUndefined();
+    expect(foregroundProvider({...fixture,tool_access:project.tool_access},'owner',[recent])).toBeUndefined();
+    expect(foregroundProvider(fixture,'owner',[])).toBeUndefined();
   });
 });

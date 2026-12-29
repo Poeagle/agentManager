@@ -5,13 +5,13 @@ import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
-import { redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
+import { ActivityCommands, redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
-import type { AgentContext, AgentMessage, AgentRuntime } from '../types.js';
+import type { AgentContext, AgentMessage, AgentRuntime, ModelPreference } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
 import { Journal } from './history.js';
-import { openGateway, provider, type Gateway, type ModelSource } from './provider.js';
+import { openGateway, provider, useChatCompletions, type Gateway, type ModelSource } from './provider.js';
 import type { Driver, Events, Interaction, ToolUpdate } from './protocol.js';
 import { Rpc } from './rpc.js';
 
@@ -37,6 +37,7 @@ export class Runtime implements Events {
   private interrupted = false;
   private retired = false;
   private interactions = new Map<string, Pending>();
+  private commands = new ActivityCommands();
   private activities: ConversationActivity[] = [];
   private messages: AgentMessage[];
   private output?: AgentMessage;
@@ -69,6 +70,31 @@ export class Runtime implements Events {
     this.prefix = this.messages.length
       ? ''
       : [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');
+  }
+  isBlank() {
+    return !!this.rpc && !!this.remote && !this.retired && !this.stopping && !this.starting &&
+      !this.turn && !this.messages.length && !this.interactions.size && !this.failure;
+  }
+  activateBlank(c: AgentContext, preference?: ModelPreference) {
+    const current = this.context;
+    if (!this.isBlank() || current.session.id !== c.session.id || current.projectPath !== c.projectPath ||
+        current.session.created_by_user_id !== c.session.created_by_user_id ||
+        current.session.project_id !== c.session.project_id || c.projectMoveBrief || c.engineTransfer ||
+        current.session.agent_environment_id !== c.session.agent_environment_id ||
+        current.platformToolEnvironment?.AGENT_MANAGER_MCP_URL !== c.platformToolEnvironment?.AGENT_MANAGER_MCP_URL ||
+        current.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION !== c.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION)
+      return false;
+    const item = provider(this.source, c);
+    if (!item.models.includes(this.model) || this.model !== (preference?.model ?? item.defaultModel) ||
+        this.gateway?.chat !== useChatCompletions(this.source.route(item.id), this.model)) return false;
+    if (preference && preference.effort !== this.effort) this.selectModel(this.model, preference.effort);
+    // The gateway and subscription closures retain this exact context object.
+    current.session = c.session;
+    current.environmentAccess = c.environmentAccess;
+    current.platformSkillInstructions = c.platformSkillInstructions;
+    this.prefix = c.platformSkillInstructions ?? '';
+    this.scheduleIdle();
+    return true;
   }
   state(): AgentRuntime {
     const state = this.interactions.size
@@ -137,19 +163,19 @@ export class Runtime implements Events {
     this.effort = effort;
     this.model = model;
   }
-  async start() {
+  async start(signal?: AbortSignal) {
     if (this.stopping) await this.stopping;
     if (this.retired) throw Error('会话已释放');
     if (this.starting) return this.starting;
     if (this.rpc) return;
-    this.starting = this.connect();
+    this.starting = this.connect(signal);
     try {
       await this.starting;
     } finally {
       this.starting = undefined;
     }
   }
-  private async connect() {
+  private async connect(signal?: AbortSignal) {
     const home = this.journal.home;
     const env = {
       HOME: home,
@@ -217,6 +243,7 @@ export class Runtime implements Events {
     ));
     try {
       const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
+      signal?.throwIfAborted();
       const program = this.driver.program(setup);
       if (this.retired) throw Error('会话已释放');
       const rpc = (this.rpc = new Rpc(
@@ -236,7 +263,9 @@ export class Runtime implements Events {
         },
       ));
       // No user input can have been submitted during initialization or resume.
-      const remote = await this.driver.start(rpc, setup).catch((error) => {
+      const stop = () => { void this.disconnect(); };
+      signal?.addEventListener('abort', stop, {once:true});
+      const remote = await this.driver.start(rpc, setup).finally(() => signal?.removeEventListener('abort', stop)).catch((error) => {
         if (error instanceof AgentSubmissionError)
           throw new AgentSubmissionError('Agent 启动失败，请检查运行程序和版本，消息未发送', 'rejected');
         throw error;
@@ -278,6 +307,7 @@ export class Runtime implements Events {
     await this.starting?.catch(() => {});
     this.watchers.clear();
     this.listeners.clear();
+    this.commands.clear();
     this.journal.close();
   }
   private flushSummary() {
@@ -379,13 +409,24 @@ export class Runtime implements Events {
     if (typeof input === 'string') {
       try { input = JSON.parse(input); } catch { /* plain text */ }
     }
+    const args = activityArgumentsPreview(input);
+    const fields = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+    const cmd = fields.command ?? fields.cmd ?? (typeof input === 'string' && /^(bash|shell|exec)$/i.test(name) ? input : undefined);
+    const command = typeof cmd === 'string' ? cmd : undefined;
+    const preview = command === undefined ? old?.command_preview :
+      args?.endsWith('…') ? this.commands.preview(command, fields.cwd ?? fields.workdir, old?.command_preview) : undefined;
+    const detail = command ?? fields.path ?? fields.filePath ?? fields.file_path ?? fields.pattern ?? fields.query;
+    const summary = preview ? preview.head + (preview.tail ? '…' : '') :
+      activityResultPreview(detail) || old?.input_preview;
     this.activities = [
       ...this.activities.filter((a) => a.id !== id).slice(-49),
       {
         id,
-        label: name || '工具',
+        label: command ? '运行命令 · ' + activityLabelPreview(command) : old?.tool_name ? old.label : name || '工具',
         tool_name: name || undefined,
-        arguments_preview: activityArgumentsPreview(input) ?? old?.arguments_preview,
+        arguments_preview: args ?? old?.arguments_preview,
+        input_preview: summary,
+        command_preview: preview,
         result_preview: activityResultPreview(update.result) ?? old?.result_preview,
         status,
         after_message_id: old?.after_message_id ?? this.messages.at(-1)?.id ?? null,
@@ -486,6 +527,7 @@ export class Runtime implements Events {
     this.failure = '';
     this.providerError = '';
     this.interrupted = false;
+    this.commands.clear();
     this.activities = [];
     const prompt = this.prefix ? this.prefix + '\n\n' + text : text;
     this.prefix = '';

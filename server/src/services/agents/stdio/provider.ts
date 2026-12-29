@@ -166,7 +166,6 @@ export async function openGateway(
         }
         events.startup(text);
       }
-      events?.progress('等待模型响应');
       const requestedAt = new Date().toISOString();
       const result = await fetch(url, {
         method: 'POST',

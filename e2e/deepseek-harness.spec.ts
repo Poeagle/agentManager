@@ -419,6 +419,7 @@ for (const phone of [false, true]) {
           {id:'provider:mock',name:'Mock',defaultModel:'default',models:['default','alternative']}];
         await route.fulfill({response,json:body});
       });
+      await page.route('**/api/sessions/prepare',route=>route.fulfill({json:{ready:true,count:1}}));
       await page.route('**/api/sessions',async route=>{
         if(route.request().method()!=='POST')return route.fallback();
         await route.fulfill({status:403,json:{error:'测试环境已停用'}});
@@ -437,7 +438,7 @@ for (const phone of [false, true]) {
         expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
         const pending=page.waitForRequest(req=>req.method()==='POST'&&req.url().endsWith('/api/sessions'));
         await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
-        expect((await pending).postDataJSON()).toMatchObject({cli_type,environment_id:'provider:mock',launch_preference:{model_id:'alternative'}});
+        expect((await pending).postDataJSON()).toMatchObject({cli_type,require_prepared:true,environment_id:'provider:mock',launch_preference:{model_id:'alternative'}});
         await expect(dialog.getByRole('alert')).toContainText('测试环境已停用');
       }
     });
@@ -519,7 +520,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     efforts.push(input.reasoning?.effort);
     if(input.test==='reject'){ res.writeHead(429).end('private upstream'); return; }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    if(input.test==='meter'&&++meterRequests<=2){
+    if((input.test==='meter'||input.test==='shell-meter')&&++meterRequests<=4){
       await new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
     }
     if(input.test==='stream'){
@@ -692,6 +693,8 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     for(const reload of [false,true]){
       if(reload)await page.reload();
       await expect(chat.locator('.session-chat-progress-pending .session-chat-message-statistics').first()).toHaveAttribute('title', /Total 120.*Cache 60/);
+      await expect(chat.locator('.session-chat-thinking')).toHaveCount(0);
+      await expect(chat.locator('.session-chat-agent-icon [data-agent-icon="'+cli+'"]').first()).toBeVisible();
       await tool.click();
       const details=page.getByRole('dialog',{name:'工具调用详情'});
       await expect(details.locator('header')).toContainText('agent_manager_agents');
@@ -774,6 +777,28 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     await expect(chat.getByText('fresh answer',{exact:true})).toBeInViewport();
+    await send('shell-meter');
+    await expect.poll(()=>meterRequests).toBe(3);
+    advance!();
+    await expect.poll(()=>meterRequests).toBe(4);
+    const shell = chat.locator('.session-chat-live-tool').filter({hasText:'printf start'});
+    await expect(shell).toBeVisible();
+    await expect(chat.getByText('等待模型响应',{exact:true})).toHaveCount(0);
+    await expect(shell).not.toContainText('hidden-input');
+    const status = shell.locator('.conversation-card-meta');
+    await expect(status).toHaveText('失败');
+    expect(await status.evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
+    await chat.locator('.session-chat-progress-pending').last().screenshot({path:info.outputPath(cli+'-tool.png')});
+    await shell.click();
+    const detail = page.getByRole('dialog',{name:'工具调用详情'});
+    await detail.getByRole('button',{name:'加载完整命令'}).click();
+    await expect(detail).toContainText('verify-full-command');
+    await expect(detail).not.toContainText('hidden-input');
+    await detail.getByRole('button',{name:'关闭工具调用详情'}).click();
+    await expect(detail).toHaveCount(0);
+    advance!();
+    await expect(chat.getByText('measured',{exact:true})).toHaveCount(2);
+    await assertSettled();
     await page.screenshot({path:info.outputPath(cli+'-narrow.png')});
     await page.setViewportSize({width:1280,height:720});
     await assertSettled();

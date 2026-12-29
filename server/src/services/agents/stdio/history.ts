@@ -47,10 +47,20 @@ export class Journal {
   ) {
     if (create) mkdirSync(home, { recursive: true, mode: 0o700 });
     this.db = new Database(join(home, 'public.sqlite'), { fileMustExist: !create, timeout: 200 });
-    if (create)
-      this.db.exec(
-        'CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT,effort TEXT); CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)',
-      );
+    // Keep the pre-dispatch write and the native acceptance receipt durable.
+    // WAL avoids creating and unlinking a rollback journal for every message.
+    try {
+      if (create) this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      if (create) this.db.transaction(() => {
+        this.db.exec('CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT,effort TEXT)');
+        this.db.exec('CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)');
+        this.db.exec('CREATE TABLE startup(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+      })();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
   bind(b: Binding) {
     this.db.prepare('INSERT INTO binding(owner,remote,model,environment,effort) VALUES(@owner,@remote,@model,@environment,@effort)')

@@ -178,14 +178,17 @@ export function spawnSession(sessionId: string, projectPath: string, task: strin
     () => undefined,
   );
 }
-export async function killSession(sessionId: string, options?:{preserveLifecycle?:boolean}): Promise<boolean> {
+export async function killSession(sessionId: string, options?:{preserveLifecycle?:boolean; replacingIdle?:boolean}): Promise<boolean> {
   const session = getSession(sessionId);
   if (!session) return false;
   if(nativeConversationId(session) && (sessionStatusMayHaveProcess(session.status) || isManagedAgentActive(sessionId))) {
     const context=sessionAgentContext(session);
     const interrupt=beginSessionAction(context,'interrupt');
     try {
-      await agentForSession(session).lifecycle.interrupt(context);
+      const lifecycle = agentForSession(session).lifecycle;
+      if (options?.replacingIdle && lifecycle.detachIdleForReplacement)
+        await lifecycle.detachIdleForReplacement(context);
+      else await lifecycle.interrupt(context);
       interrupt('accepted');
     } catch(error) {
       interrupt('unknown');
@@ -717,7 +720,7 @@ export function newSessionConversation(
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
 
-      await killSession(sessionId,{preserveLifecycle:true});
+      await killSession(sessionId,{preserveLifecycle:true,replacingIdle:!!archiveInBackground && !!expectedNativeId});
       stopped=true;
       const sourceStopped=performance.now();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');

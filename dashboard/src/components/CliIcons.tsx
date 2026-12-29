@@ -17,3 +17,23 @@ export function CodexIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+// Compact monochrome marks for the 12–14px conversation and tab icons.
+export function PiIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+    <path d="M2 8V4h20v4h-3v9h3v4h-5a2 2 0 0 1-2-2V8H9v7c0 4-2 6-7 6v-4c2 0 3-.5 3-3V8z"/>
+  </svg>;
+}
+
+export function OpenCodeIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+    <path fillRule="evenodd" d="M2 2h20v20H2zM7 7v10h10V7z"/>
+    <path d="M7 12h10v5H7z" opacity=".45"/>
+  </svg>;
+}
+
+export function DeepSeekIcon(props: SVGProps<SVGSVGElement>) {
+  return <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
+    <path fillRule="evenodd" d="M1 11c1-5 7-7 11-3l4 4c1 .8 2 .6 2.7-.6-2.1-.3-3.8-2-4-4.8 2.2-.1 3.6.6 4.7 2C20 6.5 21 5.3 23 5c.4 3.2-.4 5-2.1 6.2C20 18 15.3 21 9.7 19.6 5.7 18.6 2.8 15.7 1 11zm4.5-.5a1.25 1.25 0 1 0 2.5 0 1.25 1.25 0 1 0-2.5 0z"/>
+  </svg>;
+}

@@ -35,7 +35,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 手机切换用户 | [本机登录](references/usage.md#本机登录) | 仅用户在网页操作 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与项目、平台用户、工作目录归属和项目占比（分钟快照）](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |
-| 项目待办、平台配置或其他操作 | 查待办用 `platform_api.call` 传 `resource=project_task` 和 `operation=list`。用 `discover` 查契约。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket 与网页专用预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
+| 项目待办、平台配置或其他操作 | 查待办用 `platform_api.call` 传 `resource=project_task` 和 `operation=list`。用 `discover` 查契约。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket、命令详情与网页预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
 
 ## 备用入口
 
