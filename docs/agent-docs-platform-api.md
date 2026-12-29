@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.29.0 管理员可直接为自己能管理的 API 上游和已登录的订阅账号签发模型 Key。用 `customer_key.list` 选择 `enabled` 的账号，调用 `customer_key.create` 只需传 `account`、`name` 和 `models`。可选的 `daily_limit`、`concurrency_limit`、`days` 分别默认 100、4、30。移除订阅登记接口，旧版网页在刷新前提交的 `authorized:true` 仍可接受。已撤销的 Key 保持失效，按 Key 停用请用 `customer_key.revoke`。网络访问范围不变。
+
 7.28.1 在 `session.controls`、`session.environments` 和 `customer_key.list` 归并同一 API Key 的历史引擎绑定。已签发的手动 Key 保留原访问地址，优先用该行的 `base_url`。
 
 7.28.0 让 Pi、OpenCode 和 dsh 在同引擎内切换账号或 API Key。`session.controls` 的可选 `account_target` 提供当前绑定 ID 和其他可用账号。用 `session.models` 检查目标模型，在 `session.switch_engine` 中保持来源和目标引擎相同并指定另一账号。空目录或不可用的目标不能提交。详见[切换流程](../server/src/data/agent-skills/agent-docs/references/engine.md)。
@@ -10,7 +12,7 @@
 
 7.26.1 起，dsh 通过 DeepSeek Harness SDK 创建托管会话。用 `project.list` 读取可用来源，创建时传 `cli_type=deepseek`。平台设置仅返回当前支持的键，写入时忽略已停用的键。
 
-7.26.0 增加[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。管理员用 `customer_key.list` 查看账号地址和 Key 的模型、日限、到期时间、累计用量及撤销时间。最多返回 1000 行，优先返回未撤销且未到期的 Key，再按创建时间倒序排列。时间戳使用 Unix 毫秒。`customer_key.create` 仅用私密传输，返回 `{id,secret,base_url}`，达到 1000 个有效 Key 返回 409。结果未知时先核对列表，不能恢复密钥时撤销后重新签发。`customer_key.revoke` 按 ID 幂等撤销，成功返回 `{ok:true}`，未知 ID 返回 404。订阅授权登记和关闭限管理员登录网页执行。客户推理接口单独使用客户 Key，不开放给平台工具调用。
+7.26.0 增加[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。管理员用 `customer_key.list` 查看账号地址和 Key 的模型、日限、到期时间、累计用量及撤销时间。最多返回 1000 行，优先返回未撤销且未到期的 Key，再按创建时间倒序排列。时间戳使用 Unix 毫秒。`customer_key.create` 仅用私密传输，返回 `{id,secret,base_url}`，达到 1000 个有效 Key 返回 409。结果未知时先核对列表，不能恢复密钥时撤销后重新签发。`customer_key.revoke` 按 ID 幂等撤销，成功返回 `{ok:true}`，未知 ID 返回 404。客户推理接口单独使用客户 Key，不开放给平台工具调用。
 
 7.25.3 修复 openCode、dsh 和 Pi 的实时额度耗用展示。按「实时额度耗用」查找 `conversation.read`，用 [逐步用量](../server/src/data/agent-skills/agent-docs/references/sessions.md) 核对每步回执和整轮统计。沿用现有会话读取权限。
 

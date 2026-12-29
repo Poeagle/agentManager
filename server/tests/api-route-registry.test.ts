@@ -133,6 +133,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       {endpoint_id:'GET /api/agent-management/customer-keys'}]);
     expect(catalog.describe('POST /api/agent-management/customer-keys',{settings:'write'})?.parameters)
       .toContain('concurrency_limit');
+    expect(catalog.describe('POST /api/agent-management/customer-keys',{settings:'write'})?.parameters)
+      .not.toContain('authorized');
+    expect(catalog.describe('PUT /api/agent-management/customer-keys/subscriptions/:account',{settings:'write'}))
+      .toBeUndefined();
     expect(catalog.describe('POST /api/model-gateway/:account/v1/responses',grants)?.invoke).toBeUndefined();
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
     const resetGrants = {agent_api:'write',settings:'write'} as const;

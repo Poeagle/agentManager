@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Check,
@@ -110,6 +110,100 @@ function CopyAddress({ url, name }: { url: string; name: string }) {
   );
 }
 
+function ModelPicker({ models }: { models: Account['models'] }) {
+  const [selected, setSelected] = useState(() => models.slice(0, 1).map((m) => m.model));
+  const all = selected.length === models.length;
+  return (
+    <div role="group" aria-label="可用模型" className="ck-models">
+      <div className="flex items-center gap-2">
+        可用模型
+        <span className="ck-muted">
+          {selected.length} / {models.length}
+        </span>
+        {models.length > 1 && (
+          <button
+            type="button"
+            className="ck-link ml-auto"
+            onClick={() => setSelected(all ? [] : models.map((m) => m.model))}
+          >
+            {all ? '清空' : '全选'}
+          </button>
+        )}
+      </div>
+      <div className="ck-options">
+        {models.map(({ model, protocol }) => (
+          <label key={model} title={protocol}>
+            <input
+              type="checkbox"
+              name="model"
+              value={model}
+              checked={selected.includes(model)}
+              onChange={(e) =>
+                setSelected(e.target.checked ? [...selected, model] : selected.filter((m) => m !== model))
+              }
+            />
+            {model}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function KeyLimits() {
+  const [daily, setDaily] = useState('100');
+  const [concurrency, setConcurrency] = useState('4');
+  const [days, setDays] = useState('30');
+  return (
+    <details className="ck-limits">
+      <summary>
+        <ChevronRight size={14} /> <span>使用限制</span>
+        <span className="ck-muted ml-auto">
+          每天 {daily || '—'} 次 · 并发 {concurrency || '—'} · {days || '—'} 天
+        </span>
+      </summary>
+      <div className="grid grid-cols-3 gap-2 pt-2">
+        <label>
+          每日请求上限
+          <input
+            type="number"
+            min="1"
+            max="1000000"
+            name="limit"
+            value={daily}
+            onChange={(e) => setDaily(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          并发上限
+          <input
+            type="number"
+            min="1"
+            max="8"
+            name="concurrency"
+            value={concurrency}
+            onChange={(e) => setConcurrency(e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          有效天数
+          <input
+            type="number"
+            min="1"
+            max="365"
+            name="days"
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+            required
+          />
+        </label>
+      </div>
+    </details>
+  );
+}
+
 export function CustomerKeys() {
   const query = useQuery({
     queryKey: ['customer-model-keys'],
@@ -120,7 +214,7 @@ export function CustomerKeys() {
   const [account, setAccount] = useState('');
   const [create, setCreate] = useState<Account>();
   const [revoking, setRevoking] = useState<Key>();
-  const [grant, setGrant] = useState<Account>();
+  const nameInput = useRef<HTMLInputElement>(null);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -187,7 +281,6 @@ export function CustomerKeys() {
   }
   function close() {
     setDetail('');
-    setGrant(undefined);
     setCreate(undefined);
     setRevoking(undefined);
     setSecret('');
@@ -210,7 +303,6 @@ export function CustomerKeys() {
           account: create.id,
           name: form.get('name'),
           models: form.getAll('model'),
-          authorized: form.has('authorized'),
           daily_limit: Number(form.get('limit')),
           concurrency_limit: Number(form.get('concurrency')),
           days: Number(form.get('days')),
@@ -222,29 +314,6 @@ export function CustomerKeys() {
       void query.refetch();
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : '创建结果未知，请刷新列表核对');
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function approve(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!grant || busy) return;
-    setBusy(true);
-    setError('');
-    const form = new FormData(e.currentTarget);
-    try {
-      await fetchJSON(path + '/subscriptions/' + grant.id, {
-        method: 'PUT',
-        body: JSON.stringify(
-          grant.enabled
-            ? { enabled: false }
-            : { enabled: true, reference: form.get('reference'), authorized: form.has('authorized') },
-        ),
-      });
-      close();
-      void query.refetch();
-    } catch (ex) {
-      setError(ex instanceof Error ? ex.message : '保存失败，请刷新核对');
     } finally {
       setBusy(false);
     }
@@ -293,10 +362,6 @@ export function CustomerKeys() {
             >
               <Plus size={15} />
               创建 API Key
-            </button>
-          ) : source ? (
-            <button type="button" className={primary} onClick={() => setGrant(source)}>
-              登记授权
             </button>
           ) : null}
         </div>
@@ -377,7 +442,7 @@ export function CustomerKeys() {
                 ? '请在「API 上游」或「官方账号」添加账号。'
                 : available.length
                   ? '创建 API Key 后，可在这里查看各个 API Key 的请求和用量。'
-                  : '先为已获上游授权的账号登记授权，再创建 API Key。'}
+                  : '请先为上游账号启用模型。'}
             </span>
           )}
         </div>
@@ -512,7 +577,7 @@ export function CustomerKeys() {
             <dd>{selected.id}</dd>
             <dt>上游账号</dt>
             <dd>{byId.get(selected.account)?.name ?? selected.account}</dd>
-            <dt>授权模型</dt>
+            <dt>可用模型</dt>
             <dd>{selected.models.join('、')}</dd>
             {selected.agents ? (
               <>
@@ -560,20 +625,6 @@ export function CustomerKeys() {
               查看模型，按协议调用 POST /responses 或 POST /chat/completions。
             </p>
           )}
-          {selected.agents && selectedAccount && selectedAccount.kind !== 'API' && (
-            <div className="mt-3 flex items-center justify-between">
-              对外服务 · {selectedAccount.enabled ? '已授权' : '未授权'}
-              <button
-                className={button}
-                onClick={() => {
-                  setDetail('');
-                  setGrant(selectedAccount);
-                }}
-              >
-                {selectedAccount.enabled ? '关闭授权' : '登记授权'}
-              </button>
-            </div>
-          )}
           <p className="ck-muted mt-3">
             日限按 UTC 零点重置，转发失败也计入请求数。Token 仅累计已收到的回执，缺失项显示为 —。
           </p>
@@ -582,6 +633,9 @@ export function CustomerKeys() {
       {create && (
         <Dialog
           appearance="manager"
+          size="lg"
+          width={540}
+          initialFocus={nameInput}
           title={secret ? 'API Key 已创建' : '创建 API Key'}
           busy={busy}
           onClose={close}
@@ -596,78 +650,32 @@ export function CustomerKeys() {
               </button>
             </div>
           ) : (
-            <form className="flex flex-col gap-3 text-sm" onSubmit={submit}>
-              <label className="flex flex-col gap-1">
-                上游账号
-                <select
-                  className={field}
-                  value={create.id}
-                  onChange={(e) => setCreate(byId.get(e.target.value))}
-                >
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id} disabled={!a.enabled}>
-                      {a.name}
-                      {!a.enabled ? ' · 待授权' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
-                Key 名称
-                <input required name="name" maxLength={80} className={field} />
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <label className="flex min-w-0 flex-col gap-1">
-                  每日请求上限
-                  <input
-                    className={field}
-                    type="number"
-                    min="1"
-                    max="1000000"
-                    name="limit"
-                    defaultValue="100"
-                    required
-                  />
-                </label>
-                <label className="flex min-w-0 flex-col gap-1">
-                  并发上限
-                  <input
-                    className={field}
-                    type="number"
-                    min="1"
-                    max="8"
-                    name="concurrency"
-                    defaultValue="4"
-                    required
-                  />
-                </label>
-                <label className="flex min-w-0 flex-col gap-1">
-                  有效天数
-                  <input
-                    className={field}
-                    type="number"
-                    min="1"
-                    max="365"
-                    name="days"
-                    defaultValue="30"
-                    required
-                  />
-                </label>
-              </div>
-              <fieldset key={create.id} className="ck-models">
-                <legend>授权模型</legend>
-                {create.models.map((m, i) => (
-                  <label className="flex items-center gap-2 break-all py-1" key={m.model}>
-                    <input type="checkbox" name="model" value={m.model} defaultChecked={i === 0} />
-                    {m.model} <small className="ml-auto">{m.protocol}</small>
+            <form className="ck-create text-sm" onSubmit={submit} onChange={() => setError('')}>
+              <fieldset disabled={busy} className="grid min-w-0 gap-3">
+                <div className="ck-fields">
+                  <label>
+                    上游账号
+                    <select value={create.id} onChange={(e) => setCreate(byId.get(e.target.value))}>
+                      {available.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
                   </label>
-                ))}
+                  <label>
+                    Key 名称
+                    <input ref={nameInput} required name="name" maxLength={80} placeholder="例如项目联调" />
+                  </label>
+                </div>
+                <ModelPicker key={create.id} models={create.models} />
+                <KeyLimits />
               </fieldset>
-              <label className="flex items-start gap-2">
-                <input type="checkbox" name="authorized" required />
-                我已确认该上游允许向外部客户提供模型 API 服务。
-              </label>
-              {error && <p role="alert">{error}</p>}
+              {error && (
+                <p role="alert" className="ck-danger">
+                  {error}
+                </p>
+              )}
               <footer className="flex justify-end gap-2">
                 <button className={button} type="button" onClick={close} disabled={busy}>
                   取消
@@ -678,48 +686,6 @@ export function CustomerKeys() {
               </footer>
             </form>
           )}
-        </Dialog>
-      )}
-      {grant && (
-        <Dialog
-          appearance="manager"
-          title={grant.enabled ? '关闭客户调用' : '登记上游授权'}
-          busy={busy}
-          onClose={close}
-        >
-          <form onSubmit={approve} className="flex flex-col gap-3 text-sm">
-            <p className="break-all">{grant.name}</p>
-            {grant.enabled ? (
-              <p>此账号的手动 Key 将全部撤销，内部共享 Key 不受影响，重新开通后也不会恢复。</p>
-            ) : (
-              <>
-                <p>请先核对上游协议。普通个人订阅不具备向外部客户提供 API 服务的授权。</p>
-                <label className="flex flex-col gap-1">
-                  合同或审批编号
-                  <input
-                    className={field}
-                    name="reference"
-                    required
-                    maxLength={120}
-                    placeholder="仅填编号，请勿填写凭据或合同正文"
-                  />
-                </label>
-                <label className="flex items-start gap-2">
-                  <input type="checkbox" name="authorized" required />
-                  我已核实上游单独授权此账号向客户提供 API 服务。
-                </label>
-              </>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <footer className="flex justify-end gap-2">
-              <button type="button" className={button} disabled={busy} onClick={close}>
-                取消
-              </button>
-              <button className={primary} disabled={busy}>
-                {grant.enabled ? '关闭并撤销' : '保存授权'}
-              </button>
-            </footer>
-          </form>
         </Dialog>
       )}
       {revoking && (

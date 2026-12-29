@@ -17,12 +17,6 @@ export function customerOrigin() {
   }
 }
 
-// Only a separately approved subscription may be delegated to customers.
-// Allowlisting the opaque account handle binds the approval to this login.
-function licensed(id: string) {
-  return !!getDb().prepare('SELECT 1 FROM customer_model_grants WHERE account=?').get(id);
-}
-
 export function customerAliases() {
   return modelAccounts.gatewayAliases();
 }
@@ -42,7 +36,7 @@ export function customerSources(user: string, binding?: string, aliases = bindin
         name: choice.name,
         kind,
         models,
-        enabled: kind === 'API' || licensed(id),
+        enabled: models.length > 0,
         base_url: modelBaseUrl(id, customerOrigin()),
       };
       return [{ info, binding: choice.id, route }];

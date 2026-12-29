@@ -43,16 +43,8 @@ const issue = (account: string, options = {}, cookie = admin) =>
       models: ['m1'],
       daily_limit: 2,
       days: 1,
-      authorized: true,
       ...options,
     },
-  });
-const permit = (account: string, enabled: boolean, cookie = admin) =>
-  app.inject({
-    url: url + '/subscriptions/' + account,
-    method: 'PUT',
-    headers: { cookie },
-    payload: enabled ? { enabled, reference: 'test agreement', authorized: true } : { enabled },
   });
 const send = (key: any, body?: object, headers = {}, path = body ? 'responses' : 'models') =>
   app.inject({
@@ -122,7 +114,9 @@ it('separates customer and admin credentials, accounts, models and network bound
   const { one, two, key } = await setup();
   expect((await app.inject({ url, headers: { cookie: reader } })).statusCode).toBe(403);
   expect((await issue(one.id, {}, reader)).statusCode).toBe(403);
+  expect((await issue(one.id, { authorized: true })).statusCode).toBe(200);
   expect((await issue(one.id, { authorized: false })).statusCode).toBe(400);
+  expect((await issue('x'.repeat(24))).statusCode).toBe(403);
   expect((await issue(one.id, { models: ['removed'] })).statusCode).toBe(400);
   expect((await app.inject({ url, headers: { authorization: 'Bearer ' + key.secret } })).statusCode).toBe(
     401,
@@ -224,7 +218,7 @@ it('streams Chat Completions with bounded usage accounting and hides provider fa
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 
-it('gates subscriptions separately, uses the approved Grok bridge and rejects replacement logins', async () => {
+it('issues directly on the Grok bridge and rejects replacement logins', async () => {
   writeAgentManagement('codex', {
     defaults: {},
     providers: [
@@ -250,10 +244,8 @@ it('gates subscriptions separately, uses the approved Grok bridge and rejects re
   };
   saveGrokCredential('sample', credential);
   const account = (await list()).accounts[0];
-  expect(account.enabled).toBe(false);
-  expect((await issue(account.id)).statusCode).toBe(403);
-  expect((await permit(account.id, true, reader)).statusCode).toBe(403);
-  expect((await permit(account.id, true)).statusCode).toBe(200);
+  expect(account.enabled).toBe(true);
+  expect((await issue(account.id, {}, reader)).statusCode).toBe(403);
   const key = (await issue(account.id)).json();
   expect((await send(key, input)).statusCode).toBe(200);
   expect(upstream.mock.calls[0][0]).toContain('/api/codex-providers/sample/v1/responses');
@@ -261,7 +253,7 @@ it('gates subscriptions separately, uses the approved Grok bridge and rejects re
   expect((await send(key, input)).statusCode).toBe(403);
 });
 
-it('uses the selected Codex subscription and fails closed after authorization is removed', async () => {
+it('lets admins issue directly for a Codex subscription with default limits and revoke it', async () => {
   initAccountStatus();
   const rpc = vi.fn(
     async (method: string) =>
@@ -288,10 +280,19 @@ it('uses the selected Codex subscription and fails closed after authorization is
     ],
   });
   const account = (await list()).accounts[0];
-  expect(account.enabled).toBe(false);
-  expect((await permit(account.id, true, reader)).statusCode).toBe(403);
-  expect((await permit(account.id, true)).statusCode).toBe(200);
-  const key = (await issue(account.id)).json();
+  expect(account.enabled).toBe(true);
+  expect((await issue(account.id, {}, reader)).statusCode).toBe(403);
+  const response = await app.inject({
+    url,
+    method: 'POST',
+    headers: { cookie: admin },
+    payload: { account: account.id, name: 'demo', models: ['m1'] },
+  });
+  expect(response.statusCode).toBe(200);
+  const key = response.json();
+  const [record] = (await list()).keys;
+  expect(record).toMatchObject({ daily_limit: 100, concurrency_limit: 4 });
+  expect(record.expires_at - record.created_at).toBe(30 * 86400000);
   upstream.mockResolvedValueOnce(
     new Response(
       'data: {"type":"response.completed","response":{"id":"resp","usage":{"input_tokens":6,"output_tokens":1}}}\n\n',
@@ -303,8 +304,9 @@ it('uses the selected Codex subscription and fails closed after authorization is
   expect(getDb().prepare('SELECT cwd,actor,model,requests FROM subscription_receipts').all()).toEqual([
     { cwd: '客户 API', actor: null, model: 'm1', requests: 1 },
   ]);
-  expect((await permit(account.id, false)).statusCode).toBe(200);
-  expect((await permit(account.id, true)).statusCode).toBe(200);
+  expect(
+    (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } })).statusCode,
+  ).toBe(200);
   expect((await send(key, input)).statusCode).toBe(401);
 });
 
@@ -424,7 +426,7 @@ it.each(['Grok', 'Gemini'])(
         );
       });
       const account = (await list()).accounts[0];
-      expect(account).toMatchObject({ kind, enabled: false });
+      expect(account).toMatchObject({ kind, enabled: true });
       const open = async (agent_id: string) => {
         const context = {
           ...agentContext({

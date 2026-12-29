@@ -1714,7 +1714,7 @@ it('issues a customer key only over private transport and revokes it as the curr
   expect(inventory.keys).toEqual([]);
   expect((await invocation(list)).statusCode).toBe(403);
   const payload = {endpoint_id:'POST /api/agent-management/customer-keys',
-    body:{account,name:'customer',models:['fixture'],days:7,daily_limit:10,concurrency_limit:2,authorized:true}};
+    body:{account,name:'customer',models:['fixture'],days:7,daily_limit:10,concurrency_limit:2}};
   expect((await invoke({...payload,request_id:'not-public'})).statusCode).toBe(422);
   const output = join(fixture.dir,'customer.json');
   const receipt = await python(['call-transport','--output',output],payload,token);

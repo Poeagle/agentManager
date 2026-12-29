@@ -87,17 +87,17 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 独立保留，访问地址优先用该行 `keys[].base_url`，缺省时用对应账号地址。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
 
-按需为外部调用签发独立的手动 Key。仅对上游允许向外部客户提供 API 服务的来源操作。普通个人订阅不具备这项授权。已另签授权的 Codex、Grok 或 Gemini 订阅须由管理员在浏览器核验协议并登记编号。关闭订阅授权会撤销该账号的全部客户 Key。
+管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。
 
-通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。只有上游已授权、用户明确要求签发并指定接收方式时，才通过网页或 [私密传输](files.md) 使用 `customer_key.create`。名称用于区分客户，有效期 1–365 天，每日上限 1–1000000 次。可选 `concurrency_limit` 为 1–8 的整数，默认 4。不要将一次性 `secret` 放入对话、日志或项目文件。
+用户明确要求签发并指定接收方式时，通过网页或[私密传输](files.md)使用 `customer_key.create`。必填账号、名称和至少一个可用模型。可选 `daily_limit` 为 1–1000000 次，默认每天 100 次，`concurrency_limit` 为 1–8，默认 4，`days` 为 1–365，默认 30 天。不要将一次性 `secret` 放入对话、日志或项目文件。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
-{"endpoint_id":"POST /api/agent-management/customer-keys","body":{"account":"<账号 ID>","name":"<客户名称>","models":["<已启用模型>"],"daily_limit":100,"concurrency_limit":2,"days":30,"authorized":true}}
+{"endpoint_id":"POST /api/agent-management/customer-keys","body":{"account":"<账号 ID>","name":"<Key 名称>","models":["<已启用模型>"]}}
 JSON
 ```
 
-客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。仅支持无状态文本和函数工具，`stream:true` 返回 SSE。400 检查模型协议和参数，401 检查地址、Key 和到期时间，403 核对来源、模型、授权和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
+客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。仅支持无状态文本和函数工具，`stream:true` 返回 SSE。400 检查模型协议和参数，401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
 
 ```sh
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"

@@ -367,10 +367,6 @@ function createCurrentSchema(): void {
       cached_tokens INTEGER NOT NULL DEFAULT 0, cache_receipts INTEGER NOT NULL DEFAULT 0
     );
 
-    CREATE TABLE IF NOT EXISTS customer_model_grants (
-      account TEXT PRIMARY KEY, approved_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      approved_at INTEGER NOT NULL, reference TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS customer_model_keys (
       id TEXT PRIMARY KEY, issuer TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       account TEXT NOT NULL, binding TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,

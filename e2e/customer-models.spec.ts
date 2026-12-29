@@ -65,9 +65,10 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const form = page.getByRole('dialog', { name: '创建 API Key' });
     const label = await form.getByRole('option', { name: /Routing fixture/ }).textContent();
     await form.getByLabel('上游账号').selectOption({ label: label! });
+    await form.getByText('使用限制').click();
     await form.getByLabel('并发上限').fill('2');
     await form.getByLabel('Key 名称').fill('integration customer');
-    await form.getByRole('checkbox', { name: /我已确认/ }).check();
+    await expect(form.getByRole('checkbox', { name: /我已确认/ })).toHaveCount(0);
     await form.getByRole('button', { name: '创建', exact: true }).click();
     const created = page.getByRole('dialog', { name: 'API Key 已创建' });
     const base = await created.getByLabel('地址', { exact: true }).inputValue();
@@ -122,9 +123,11 @@ test('internal and manual keys share one table and keep usage readable on deskto
     (name, i) => ({
       id: 'source-' + i,
       name,
-      enabled: i > 1,
+      enabled: true,
       kind: ['Codex', 'Grok', 'API', 'API'][i],
-      models: [{ model: 'demo-model', protocol: 'responses' }],
+      models: (i ? ['demo-model'] : ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-mini']).map(
+        (model) => ({ model, protocol: 'responses' }),
+      ),
       base_url: 'http://127.0.0.1:42020/api/model-gateway/demo-account-' + i + '-123456789/v1',
     }),
   );
@@ -176,15 +179,40 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(shared).toHaveCount(1);
   await expect(shared.getByRole('button', { name: '撤销' })).toHaveCount(0);
   await shared.getByRole('button', { name: '详情' }).click();
-  await page.getByRole('button', { name: '登记授权' }).click();
-  await expect(page.getByRole('dialog', { name: '登记上游授权' })).toBeVisible();
-  await page.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByText(/登记授权|合同或审批/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: '创建 API Key' }).click();
-  await expect(page.getByRole('dialog', { name: '创建 API Key' }).getByLabel('上游账号')).toHaveValue(
-    'source-2',
-  );
-  await capture('create');
-  await page.getByRole('button', { name: '取消' }).click();
+  const form = page.getByRole('dialog', { name: '创建 API Key' });
+  const account = form.getByLabel('上游账号');
+  await expect(account).toHaveValue('source-0');
+  await expect(form.getByRole('checkbox', { name: 'gpt-6.3-astra' })).toBeChecked();
+  await expect(form.getByLabel('每日请求上限')).toBeHidden();
+  await form.getByLabel('Key 名称').fill('项目联调');
+  await form.getByLabel('gpt-6.2-sol').check();
+  await form.screenshot({ path: info.outputPath('create-light.png') });
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await form.screenshot({ path: info.outputPath('create-dark.png') });
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  await form.getByRole('button', { name: '全选' }).click();
+  await expect(form.getByRole('checkbox', { checked: true })).toHaveCount(4);
+  await account.selectOption('source-1');
+  await expect(form.getByLabel('demo-model')).toBeChecked();
+  await expect(form.getByLabel('Key 名称')).toHaveValue('项目联调');
+  await account.selectOption('source-0');
+  await expect(form.getByRole('checkbox', { checked: true })).toHaveCount(1);
+  await form.getByText('使用限制').click();
+  await expect(form.getByLabel('每日请求上限')).toHaveValue('100');
+  await expect(form.getByLabel('并发上限')).toHaveValue('4');
+  await expect(form.getByLabel('有效天数')).toHaveValue('30');
+  await form.getByLabel('并发上限').fill('2');
+  await form.getByText('使用限制').click();
+  await expect(form).toContainText('并发 2');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await form.getByText('使用限制').click();
+  await form.screenshot({ path: info.outputPath('create-phone.png') });
+  expect(await form.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await form.getByRole('button', { name: '取消' }).click();
+  await page.setViewportSize({ width: 1360, height: 790 });
   populated = true;
   await panel.getByRole('button', { name: '刷新' }).click();
   await expect(panel.getByText('北区研发团队')).toBeVisible();

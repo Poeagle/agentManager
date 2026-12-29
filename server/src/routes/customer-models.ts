@@ -9,7 +9,6 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { readSessionCookie } from '../auth.js';
 import { getDb } from '../db/index.js';
 import {
   customerAliases,
@@ -29,10 +28,11 @@ const create = z.strictObject({
   account: z.string().length(24),
   name: z.string().trim().min(1).max(80),
   models: z.array(z.string().min(1).max(160)).min(1).max(256),
-  days: z.number().int().min(1).max(365),
-  daily_limit: z.number().int().min(1).max(1000000),
+  days: z.number().int().min(1).max(365).default(30),
+  daily_limit: z.number().int().min(1).max(1000000).default(100),
   concurrency_limit: z.number().int().min(1).max(8).default(4),
-  authorized: z.literal(true),
+  // Accept older dashboard tabs until they reload.
+  authorized: z.literal(true).optional(),
 });
 
 function fail(reply: FastifyReply, status: number, message: string) {
@@ -169,56 +169,13 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       local_only: !customerOrigin(),
     };
   });
-  app.put<{ Params: { account: string } }>(
-    management + '/subscriptions/:account',
-    { onRequest: admin },
-    async (req, reply) => {
-      if (
-        !getDb()
-          .prepare(
-            "SELECT 1 FROM auth_sessions WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')",
-          )
-          .get(readSessionCookie(req), req.user!.id)
-      )
-        return reply.code(403).send({ error: '授权登记需要浏览器登录' });
-      const { account } = req.params;
-      const source = customerSources(req.user!.id).find((s) => s.info.id === account);
-      if (!source || source.info.kind === 'API')
-        return reply.code(404).send({ error: '未找到可管理的订阅账号' });
-      const parsed = z
-        .discriminatedUnion('enabled', [
-          z.strictObject({
-            enabled: z.literal(true),
-            reference: z.string().trim().min(1).max(120),
-            authorized: z.literal(true),
-          }),
-          z.strictObject({ enabled: z.literal(false) }),
-        ])
-        .safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '请填写上游单独授权的合同或审批编号' });
-      const db = getDb();
-      if (parsed.data.enabled) {
-        db.prepare(
-          'INSERT OR IGNORE INTO customer_model_grants(account,approved_by,approved_at,reference) VALUES(?,?,?,?)',
-        ).run(account, req.user!.id, Date.now(), parsed.data.reference);
-      } else {
-        db.transaction(() => {
-          db.prepare('DELETE FROM customer_model_grants WHERE account=?').run(account);
-          db.prepare(
-            'UPDATE customer_model_keys SET revoked_at=? WHERE account=? AND revoked_at IS NULL',
-          ).run(Date.now(), account);
-        })();
-      }
-      return { ok: true, enabled: parsed.data.enabled };
-    },
-  );
   app.post(management, { onRequest: admin }, async (req, reply) => {
     const parsed = create.safeParse(req.body);
     if (!parsed.success)
-      return reply.code(400).send({ error: '请确认对外服务授权、模型、每日请求上限、并发上限和有效期' });
+      return reply.code(400).send({ error: '请检查账号、Key 名称、模型、使用限制和有效期' });
     const input = parsed.data;
     const source = customerSources(req.user!.id).find((s) => s.info.id === input.account);
-    if (!source?.info.enabled) return reply.code(403).send({ error: '账号不可用或未获对外服务授权' });
+    if (!source?.info.enabled) return reply.code(403).send({ error: '上游账号不可用' });
     if (input.models.some((m) => !source.info.models.some((o) => o.model === m)))
       return reply.code(400).send({ error: '包含未启用的模型' });
     const issued = issueCustomerKey(req.user!.id, source, input);
