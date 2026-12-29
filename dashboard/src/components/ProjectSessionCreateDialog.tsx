@@ -67,11 +67,13 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const [model,setModel]=useState('');
   const [engine,setEngine]=useState(()=>projectOpenModes(project)[0]?.id);
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
+  const [preferred,setPreferred]=useState<string>();
   const providers=project.agent_catalog?.find(agent=>agent.id===engine)?.launch_providers;
-  const selected=providers?.find(item=>item.id===environmentId)??providers?.[0];
+  const selected=providers?.find(item=>item.id===environmentId)??providers?.find(item=>preferred&&item.api_key_id===preferred)??providers?.[0];
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
-  const chooseEnvironment=useCallback((id:string|undefined)=>{
+  const chooseEnvironment=useCallback((id:string|undefined,key?:string)=>{
+    if(id)setPreferred(key);
     setModel('');
     setEnvironmentId(id);
   },[]);
@@ -121,6 +123,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   });
   return <ProjectOpenDialog sessionOnly={!!phone} project={project} harnessUrl={onHarnessOpen ? harnessUrl : undefined} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
     onModeChange={id => {
+      if(selected)setPreferred(selected.api_key_id);
       setEngine(id);
       setModel('');
       setEnvironmentId(undefined);
@@ -144,7 +147,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         <div className="project-open-mode">
           <label htmlFor="launch-provider">{phone?'账号':'Provider'}</label>
           <div className="project-open-select-wrap">
-            <select id="launch-provider" value={selected.id} onChange={e=>chooseEnvironment(e.target.value)}>
+            <select id="launch-provider" value={selected.id} onChange={e=>chooseEnvironment(e.target.value,providers.find(p=>p.id===e.target.value)?.api_key_id)}>
               {providers.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
             </select><ChevronDown size={15} aria-hidden/>
           </div>
@@ -158,8 +161,8 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
           </div>
         </div>
       </> : <p role="alert" className="project-open-error">暂无已授权的 API Provider，请先在 Agent 配置中添加或启用。</p>)}
-      {cli === 'codex' ? <CodexCreateEnvironment phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
-        : cli === 'claude' ? <ClaudeCreateEnvironment phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      {cli === 'codex' ? <CodexCreateEnvironment preferred={preferred} phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
+        : cli === 'claude' ? <ClaudeCreateEnvironment preferred={preferred} phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
       {cli==='codex' && environmentReady && (standby.isError
         ? <p className="project-open-message" role="alert">{standby.error.message} <button type="button" onClick={()=>void standby.refetch()}>重新准备</button></p>
         : !standby.data?.ready && <p className="project-open-message" role="status">正在准备备用线程…</p>)}

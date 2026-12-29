@@ -166,7 +166,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   return {
    current:'anthropic',
-   environments:visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic'}:item),
+   environments:visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic',api_key_id:'_claude_anthropic'}:{...item,api_key_id:item.provider.startsWith('_codex_')?item.provider.slice(7):'_claude_'+item.provider}),
   };
  });
  const claudeProvider = (id:string,userId:string) => visibleClaudeEnvironments(userId).find(item=>item.id===claudeEnvironmentId(id));
@@ -282,7 +282,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
      (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
    const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
-   return {...summary,subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
+   return {...summary,...(environment.provider||summary.auth_mode==='api'?{api_key_id:environment.provider??'native'}:{}),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
   })};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/balance',async(req,reply)=>{

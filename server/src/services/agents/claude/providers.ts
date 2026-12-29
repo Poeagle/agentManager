@@ -1,3 +1,4 @@
+import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
 import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
 import { canUseEnvironment, environmentRecord } from '../environment-access.js';
@@ -780,6 +781,7 @@ export function updateClaudeProvider(
 }
 
 export function deleteClaudeProvider(providerId: string): void {
+  assertKeyUnused('_claude_'+providerId);
   providerOrThrow(providerId);
   const active = getDb()
     .prepare(

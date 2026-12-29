@@ -280,6 +280,19 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers the upstream settings and restricts writes to settings managers',async()=>{
+  const admin=createUser({username:'upstream-admin',password:'fixture-test',role:'admin'});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('up-tab','fixture','Settings','running','session','claude',?)").run(admin.id);
+  const headers={authorization:'Bearer '+agentDocsLaunch(getSession('up-tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+  const endpoint_id='PUT /api/agent-management/upstreams';
+  const search=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'上游 Provider',method:'PUT',limit:'1'}),headers});
+  expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const payload={endpoint_id,request_id:'up-add',body:{action:'save_upstream',name:'Test',baseUrl:'https://test.invalid/v1'}};
+  const result=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
+  expect(result.json().result.data.upstreams[0].name).toBe('Test');
+  expect((await invocation({...payload,request_id:'up-denied'})).json().result.status_code).toBe(403);
+});
+
 it('discovers and updates a Provider multiplier with settings write only', async () => {
   const admin = createUser({ username: 'billing-admin', password: 'fixture-password', role: 'admin' });
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('rate-tab','fixture','Rate','running','session','claude',?)").run(admin.id);

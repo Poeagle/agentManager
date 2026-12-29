@@ -49,29 +49,22 @@ test('keeps Provider actions aligned and models and config files on one line', a
  await page.goto('/');
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
+ const apiRow=page.getByRole('row',{name:/Fixture Gateway/});
+ await expect(apiRow.getByRole('cell',{name:'12.00'})).toBeVisible();
+ const apiEdit=apiRow.getByRole('button',{name:'编辑 Fixture Gateway · Codex'});
+ await expect(apiRow.getByRole('button',{name:/探测/})).toHaveCount(0);
+ for(const width of [1500,390]){
+  await page.setViewportSize({width,height:1000});
+  await expect(apiEdit).toBeInViewport({ratio:1});
+ }
+ await page.getByRole('tab',{name:'官方账号'}).click();
  const providers=page.getByRole('table',{name:'Agent Provider'});
  const accountRow=providers.getByRole('row',{name:/Fixture Account/});
- await expect(providers.getByRole('columnheader',{name:'账号',exact:true})).toHaveCount(0);
  const connectionColumn=await providers.getByRole('columnheader',{name:'连接',exact:true}).evaluate((cell:HTMLTableCellElement)=>cell.cellIndex);
  await expect(accountRow.getByRole('cell').nth(connectionColumn)).toHaveText('fixture@example.invalid');
  await expect(accountRow.getByRole('cell',{name:'72%'})).toBeVisible();
- const apiRow=providers.getByRole('row',{name:/Fixture Gateway/});
- await expect(apiRow.getByRole('cell',{name:'12.00'})).toBeVisible();
-
  const accountEdit=accountRow.getByRole('button',{name:'编辑 Fixture Account · Codex'});
- const apiEdit=apiRow.getByRole('button',{name:'编辑 Fixture Gateway · Codex'});
- await expect(apiRow.getByRole('button',{name:/探测/})).toHaveCount(0);
- const providerRegion=page.getByRole('region',{name:/Agent Provider，/});
- for(const width of [1500,390]){
-  await page.setViewportSize({width,height:1000});
-  await expect.poll(async()=>{
-   const [accountBox,apiBox]=await Promise.all([accountEdit.boundingBox(),apiEdit.boundingBox()]);
-   return accountBox&&apiBox&&Math.abs(accountBox.x-apiBox.x)<1;
-  }).toBe(true);
- }
- await expect.poll(()=>providerRegion.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
- await expect(apiEdit).toBeInViewport({ratio:1});
-
+ await expect.poll(()=>page.getByRole('region',{name:/Agent Provider，/}).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  await accountRow.getByRole('button',{name:'展开Provider Fixture Account 的模型'}).click();
  const models=page.getByRole('table',{name:'Provider 模型'});
  const fullModel=models.getByRole('row',{name:/fixture-model/});
@@ -141,7 +134,7 @@ test('edits API Provider multipliers from the list and the common connection fie
  await page.getByRole('button',{name:'工作区工具'}).click();
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
- const region=page.getByRole('region',{name:/Agent Provider，/});
+ const region=page.locator('.library-group');
  for(const {agent} of agents){
   const name=`${agent.label} Gateway`;
   const row=region.getByRole('row').filter({hasText:name});
@@ -182,7 +175,7 @@ test('configures a private same-machine account and enforces visibility in brows
  await page.route('**/api/codex/environments/check-connection',route=>route.fulfill({json:{ok:false,checks:[{stage:'codex_authentication',ok:false,message:'该系统用户尚未登录 Codex，请先以该用户运行 codex login'}]}}));
  await page.route('**/api/codex/environments/*/details',route=>route.fulfill({json:{details:accountDetails(decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!))}}));
  await page.setViewportSize({width:1500,height:1100});await page.goto('/');await page.getByTitle('My account').click();await page.getByRole('button',{name:'Agent 配置'}).click();
- await page.getByRole('button',{name:'新增 Provider',exact:true}).click();await page.getByRole('combobox',{name:'Provider 接入类型'}).selectOption('account');const dialog=page.getByRole('dialog',{name:'新增 Provider'});
+ await page.getByRole('tab',{name:'官方账号'}).click();await page.getByRole('button',{name:'添加官方账号',exact:true}).click();await page.getByRole('combobox',{name:'Provider 接入类型'}).selectOption('account');const dialog=page.getByRole('dialog',{name:'添加官方账号'});
  await dialog.getByRole('textbox',{name:'账号 Provider 名称',exact:true}).fill('ymchen private fixture');await dialog.getByRole('textbox',{name:'系统用户名',exact:true}).fill('fixture_user');
  await expect(dialog.getByRole('button',{name:'保存账号 Provider'})).toBeDisabled();await dialog.getByRole('combobox',{name:'SSH 认证方式'}).selectOption('key');
  await dialog.getByRole('textbox',{name:'Codex 命令',exact:true}).fill('codex --dangerously-bypass-approvals-and-sandbox');await expect(dialog.getByRole('alert')).toContainText('例如填写 codex');await expect(dialog.getByRole('button',{name:'预检连接、已有登录、模型与项目'})).toBeDisabled();await dialog.getByRole('textbox',{name:'Codex 命令',exact:true}).fill('codex');
@@ -247,7 +240,7 @@ test('idle agents appear in the Provider deletion dialog until removed',async({p
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
   await page.route('**/api/codex/environments/*/details',route=>route.fulfill({json:{details:accountDetails(decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!))}}));
  await page.goto('/');await page.getByTitle('My account').click();await page.getByRole('button',{name:'Agent 配置'}).click();
-  await page.getByRole('button',{name:/编辑 Occupancy account/}).click();const form=page.getByRole('region',{name:'Codex 账号 Provider'});
+  await page.getByRole('tab',{name:'官方账号'}).click();await page.getByRole('button',{name:/编辑 Occupancy account/}).click();const form=page.getByRole('region',{name:'Codex 账号 Provider'});
   await expect(form.getByRole('table',{name:'Provider 占用 agent 列表'})).toHaveCount(0);
   await expect(form.getByRole('button',{name:'删除账号 Provider'})).toBeEnabled();
   await form.getByRole('button',{name:'编辑配置'}).click();
@@ -283,7 +276,7 @@ test('switches from account Providers to native and API Providers without becomi
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});let unexpectedDialogs=0;page.on('dialog',async dialog=>{unexpectedDialogs++;await dialog.dismiss()});
  await page.setViewportSize({width:1500,height:1100});await page.goto('/');await page.getByTitle('My account').click();await page.getByRole('button',{name:'Agent 配置'}).click();
  const open = async (name:string) => {
-  await page.getByRole('table',{name:'Agent Provider'}).getByRole('button',{name:`编辑 ${name} · Codex`}).click();
+  await page.getByRole('tab',{name:name==='API 测试 Provider'?'API 上游':'官方账号'}).click();await page.getByRole('button',{name:`编辑 ${name} · Codex`}).click();
   const dialog=page.getByRole('dialog',{name:`编辑 Provider · ${name}`});
   await expect(dialog).toBeVisible();
   return dialog;

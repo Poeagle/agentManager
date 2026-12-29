@@ -2,7 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acp } from '../stdio/acp.js';
 import type { Driver } from '../stdio/protocol.js';
+const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
 export const openCode: Driver = {
+  command,
   ...acp((id) => 'octo/' + id),
   program({ env, gateway: { chat, model, url, token } }) {
     // OpenCode also runs a background plugin install when default plugins
@@ -34,7 +36,7 @@ export const openCode: Driver = {
       share: 'disabled',
     };
     return {
-      command: process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode',
+      command: command(),
       args: ['acp'],
       env: {
         ...env,

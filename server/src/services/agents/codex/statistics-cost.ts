@@ -9,7 +9,7 @@ export function codexApiPricing(environment:string|null|undefined,authMode:Codex
  if(environment==='native'&&authMode!=='api')return null;
  if(!environment?.startsWith('provider:')&&environment!=='native')return null;
  const id=environment==='native'?'native':environment.slice('provider:'.length);
- const providers=id.startsWith('_claude_')?runtimeProviders('codex'):readAgentManagement('codex').providers;
+ const providers=id.startsWith('_')?runtimeProviders('codex'):readAgentManagement('codex').providers;
  const provider=providers.find(entry=>entry.id===id);
  if(!provider)return null;
  const base=provider.fields.baseUrl;

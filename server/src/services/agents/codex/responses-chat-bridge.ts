@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
-import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
+import { deriveAgentSecret, readAgentManagement, runtimeProviders } from '../management-store.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
@@ -287,11 +287,14 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const expected = deriveAgentSecret(`codex-responses-bridge:${providerId}`);
     const authorization = request.headers.authorization ?? '';
     if (authorization !== `Bearer ${expected}`) return reply.code(401).send({ error: { message: 'Provider 代理凭证无效', type: 'authentication_error' } });
-    const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
-    if (providerId.startsWith('_claude_')) {
+    const provider = runtimeProviders('codex').find(item => item.id === providerId);
+    const sharedKey=providerId.startsWith('_key_');
+    if(sharedKey&&(!provider?.enabled||!Array.isArray(provider.fields.models)||!provider.fields.models.includes(request.body?.model)))
+      return reply.code(403).send({error:{message:'Key 或模型不可用',type:'invalid_request_error'}});
+    if (providerId.startsWith('_claude_') || (sharedKey && provider?.fields.protocol==='anthropic_messages')) {
       const sourceId = providerId.slice(8);
-      const source = readAgentManagement('claude').providers.find(item => item.id === sourceId && item.enabled);
-      const apiKey = claudeProviderApiKey(sourceId);
+      const source = sharedKey ? provider : readAgentManagement('claude').providers.find(item => item.id === sourceId && item.enabled);
+      const apiKey = sharedKey ? providerApiKey(providerId) : claudeProviderApiKey(sourceId);
       if (!source || typeof source.fields.baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { message: 'Claude Provider 不可用', type: 'invalid_request_error' } });
       let body: JsonObject;
       try {
@@ -340,7 +343,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const endpoint = isXaiResponsesHost(nativeEndpoint) ? nativeEndpoint : storedEndpoint;
     const gemini = provider?.fields.protocol === 'gemini';
     const xaiResponses = !gemini && provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
-    if (!xaiResponses && !gemini && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
+    if (!sharedKey && !xaiResponses && !gemini && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
     const envField = provider?.fields.envKey;
     const envKey = typeof envField === 'string' && envField
       ? envField
@@ -431,6 +434,13 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         } catch (error) {
           return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
         }
+      }
+      if(sharedKey&&!xaiResponses&&provider?.fields.protocol==='responses'){
+        const upstream=await fetchUpstream(providerApiUrl(endpoint,'responses'),JSON.stringify(request.body),
+          request.body.stream?'text/event-stream':'application/json');
+        if(!upstream.ok||!upstream.body)return reply.code(upstream.status||502).send({error:{message:'上游 Responses 请求失败'}});
+        const {Readable}=await import('node:stream');
+        return reply.type(request.body.stream?'text/event-stream':'application/json').send(Readable.fromWeb(upstream.body as any));
       }
       if (xaiResponses) {
         const state = createXaiRewriteState();

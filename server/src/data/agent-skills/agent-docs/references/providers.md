@@ -1,6 +1,32 @@
 # Provider 协议、共享与授权
 
-## 调整 Provider 计费倍率
+## 一个上游使用多个 Key
+
+在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。已有引擎配置同址归组，仍在原条目编辑，原授权和会话绑定保持有效。
+
+用当前用户调用 `platform_api`，读取需要设置读权限，探测和保存需要写权限。先查 `agent_config.list`，确认地址尚不存在再创建。
+
+```json
+{"action":"call","resource":"agent_config","operation":"list","select":["upstreams.id","upstreams.name","upstreams.baseUrl","apiEngines"]}
+```
+
+确认需要新增后再调用写入操作。
+
+```json
+{"action":"call","resource":"upstream","operation":"update","request_id":"new-gateway-1","body":{"action":"save_upstream","name":"研发网关","baseUrl":"https://example.invalid/v1","initialize":["codex","pi"]}}
+```
+
+`save_upstream` 修改时传上游 `id`，`initialize` 是新 Key 默认提前准备的引擎。已有 Key 的地址锁定。用 `upstream.detect` 传 `upstreamId` 和已保存的 Key ID（`providerId`），返回协议和模型。需要 Messages 时另传 `protocol=anthropic_messages`。
+
+`upstream.update` 的 `save_key` 传 `upstreamId`、`name`、可选 `account`、`group`、`enabled`、`initialize`、`defaults`（引擎 ID 到模型 ID）和 `fields`。其中 `protocol` 为 responses、chat_completions、gemini 或 anthropic_messages，`models` 为已启用列表，`availableModels` 保存完整列表，`defaultModel` 必须已启用，`providerRateMultiplier` 为正数字符串。新增需通过安全客户端传 `apiKey`。首次在旧地址下添加时，探测与新建可用 `baseUrl` 代替 `upstreamId`，保存时自动归组。已有 Key 不允许指定其他地址。编辑时传 Key 的 `id`，保留原配置，省略密钥可沿用。结果里的 `keyId` 可关联 `upstreams`。逐项核对 `initialization`。started 表示已启动，prepared 表示已准备好按需启动，failed 表示配置已保存但该引擎初始化失败。只重试失败项。
+
+```json
+{"action":"call","resource":"upstream","operation":"update","request_id":"retry-key-1","body":{"action":"initialize","id":"<Key ID>","initialize":["pi"]}}
+```
+
+用户要求删除时，`delete_key` 传 Key 的 `id`，`delete_upstream` 传空上游的 `id`。参数无效或探测失败返回 400，权限不足返回 403，保存目标缺失返回 404，名称重复、地址冲突或仍被使用返回 409。创建 agent 时按[授权选项](sessions.md)选取，不要求提前初始化。
+
+## 调整旧版 Provider 计费倍率
 
 Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。支持自动同步的网关允许手动覆盖。
 
@@ -14,7 +40,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## openCode、dsh 或 Pi
 
-在「Agent 配置 → 新增 Provider」选择 openCode、dsh 或 Pi，填写独立的 ID、显示名称、OpenAI 兼容 API 地址和 API Key。探测并启用模型后保存。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
+新建共享 Key 使用上方的 API 上游流程。以下接口兼容已有引擎独立配置。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
 
 用当前用户调用 `platform_api`。读取配置需要设置读权限，探测和写入需要设置写权限，权限不足返回 403。
 

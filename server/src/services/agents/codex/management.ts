@@ -42,6 +42,7 @@ import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } fro
 import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
+import {libraryKeys,apiSources,sealedApiSecret,sharedSecret,assertKeyUnused} from '../api-keys.js';
 import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
@@ -105,10 +106,15 @@ async function catalogInstructions(): Promise<Record<string, unknown>> {
 }
 
 export function providerApiKey(providerId: string): string {
+  if(providerId.startsWith('_key_'))return sharedSecret(providerId);
   const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(secretKeyName(providerId)) as {value:string}|undefined;
   return row?.value ? openAgentSecret(row.value, secretPurpose(providerId)) : '';
 }
 export function providerApiKeyConfigured(providerId:string):boolean {
+  if(providerId.startsWith('_key_')){
+    const key=apiSources().find(p=>p.id===providerId&&p.enabled);
+    return !!key&&!!sealedApiSecret(key);
+  }
   return !!getDb().prepare('SELECT 1 FROM settings WHERE key=?').get(secretKeyName(providerId));
 }
 
@@ -825,6 +831,7 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
 }
 
 export async function ensureSharedEngine(id: string) {
+  if(id.startsWith('_key_')&&!config.manageCodexEngines)throw Object.assign(Error('当前实例未启用托管引擎'),{statusCode:409});
   const provider = runtimeProviders('codex').find(p => p.id === id && p.kind === 'shared' && p.enabled);
   if (!provider) throw Object.assign(Error('共享 Provider 已停用'), {statusCode: 409});
   await startProvider(provider, undefined, true);
@@ -1054,6 +1061,11 @@ async function sharedCatalogConfigured(provider: StoredProvider): Promise<boolea
   const file = join(home, 'config.toml');
   if (!existsSync(catalog) || !existsSync(file) || catalogPathFromConfig(await readFile(file, 'utf8')) !== catalog) return false;
   const rows = await readFile(catalog, 'utf8').then(value => modelConfigsFromCatalog(value, catalog)).catch(() => []);
+  if (provider.id.startsWith('_key_')) {
+    const config = await readFile(file, 'utf8');
+    if (!config.split('\n').includes('model = ' + JSON.stringify(provider.fields.defaultModel)) ||
+        rows.length !== listField(provider,'models').length) return false;
+  }
   return listField(provider, 'models').every(model => {
     const row = rows.find(item => item.model === model);
     const window = sharedWindow(provider, model);
@@ -1211,7 +1223,7 @@ export async function probeProviderModels(endpoint: string, apiKey: string) {
     : []);
 }
 
-async function stopProvider(providerId: string): Promise<void> {
+export async function stopProvider(providerId: string): Promise<void> {
   if (!processes.has(providerId)) await recoverRuntimeProviderState(providerId);
   const processInfo = processes.get(providerId);
   const pid = processInfo?.pid
@@ -1374,6 +1386,15 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
   };
 
   return {
+    apiKeyProbe:{mode:'auto',detect:(url,key)=>detectProviderProtocol(url,key)},
+    async initializeApiKey(id) {
+      await ensureSharedEngine(id);
+      return 'started';
+    },
+    async releaseApiKey(id) {
+      await providerStarts.get(id)?.catch(()=>{});
+      await stopProvider(id);
+    },
     providerForSession(session) {
       const id=session.agent_environment_id;
       if(!id||id==='native')return 'native';
@@ -1495,6 +1516,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
     deleteProvider: async providerId => {
       const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
       if (!provider) throw Object.assign(Error('Provider 不存在或属于原生配置'), { statusCode: 409 });
+      assertKeyUnused(providerId);
       assertEnvironmentUnused('provider:'+providerId);
       await stopProvider(providerId);
       await removeManagedProviderStorage(providerId);
@@ -1536,7 +1558,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       if (input?.endpoint) {
         const endpoint = new URL(input.endpoint);
         if (!['http:', 'https:'].includes(endpoint.protocol)) throw Object.assign(Error('Responses API 地址无效'), { statusCode: 400 });
-        const apiKey = input.apiKey?.trim() || (input.providerId && input.providerId !== 'native' ? providerApiKey(input.providerId) : '');
+        const apiKey = input.apiKey?.trim() || (input.providerId && input.providerId !== 'native' && !input.providerId.startsWith('_key_') ? providerApiKey(input.providerId) : '');
         if (!apiKey) throw Object.assign(Error('请先输入 API Key'), { statusCode: 400 });
         return probeProviderModels(endpoint.toString(), apiKey);
       }
@@ -1600,13 +1622,13 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
     refreshProviderBilling:async providerId=>refreshStoredProviderBilling('codex',provider=>providerApiKey(provider.id),{providerId}),
     catalogProviders(){
       const native=nativeCodexConnectionConfig();
-      const stored=readAgentManagement('codex').providers;
+      const stored=[...readAgentManagement('codex').providers,...libraryKeys()];
       const providers=new Map(stored.map(provider=>[provider.id,provider]));
       const fields=(value:string)=>[{key:'baseUrl',label:'Provider API 地址',type:'text' as const,value}];
       const entries=[{id:'native',name:nativeProviderName(),models:native.models,fields:fields(native.baseUrl)}];
       for(const engine of configuredCodexEngines()){
         const id=engine.provider;
-        if(id&&id!=='native'&&!providers.has(id)&&!id.startsWith('_claude_'))
+        if(id&&id!=='native'&&!providers.has(id)&&!id.startsWith('_claude_')&&!id.startsWith('_key_'))
           entries.push({id,name:id,models:engine.models??[],fields:fields('')});
       }
       for(const provider of stored){

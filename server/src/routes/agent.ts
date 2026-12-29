@@ -23,6 +23,7 @@ import { providerModelMetadata as grokModelMetadata } from '../services/agents/p
 import { grokCliBaseUrl, connectGrokProvider, grokProviderName, nextGrokProviderId, beginGrokLogin, previewGrokModels } from '../services/agents/codex/grok-subscription.js';
 import { geminiCodeAssistBase, connectGeminiProvider, geminiProviderName, nextGeminiProviderId, beginGeminiLogin, previewGeminiModels } from '../services/agents/codex/gemini-subscription.js';
 import { readAgentManagement } from '../services/agents/management-store.js';
+import {listUpstreams,detectUpstream,changeUpstreams} from '../services/agents/api-upstreams.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
@@ -104,8 +105,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.20.0',
-    updatedAt:'2026-12-28',
+    version:'7.21.0',
+    updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -185,7 +186,7 @@ export function getAgentApiContract() {
         path: '/api/projects', resource: 'project', operations: ['list'],
         keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'Pi Coding Agent', 'launch_providers'],
         description: 'List projects visible to the authenticated user. Each project includes tool_access flags: can_session, can_terminal, and session_clients.',
-        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional launch_providers (authorized id, name, models and defaultModel). Intersect with project session_clients.' },
+        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional launch_providers (authorized id, name, models and defaultModel including shared upstream API keys). Intersect with project session_clients.' },
       },
       {
         category: 'Projects',
@@ -1227,7 +1228,17 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const state=await port.inspect(false,req.user!.id).catch(error=>({error:error instanceof Error?error.message:'无法读取 Agent 配置'}));
       return {agent,state};
     }));
-    return {agents:management};
+    return {agents:management,upstreams:listUpstreams(),apiEngines:agents.filter(a=>getAgent(a.id).management.initializeApiKey).map(a=>a.id)};
+  });
+  app.put('/agent-management/upstreams',async(req,reply)=>{
+    if(!requirePermission(req,reply,'settings','write'))return;
+    try{return await changeUpstreams(req.body,req.user!.id);}
+    catch(error:any){return reply.code(error.statusCode||400).send({error:error.statusCode?error.message:'上游配置保存失败'});}
+  });
+  app.post('/agent-management/upstreams/detect',async(req,reply)=>{
+    if(!requirePermission(req,reply,'settings','write'))return;
+    try{return await detectUpstream(req.body);}
+    catch{return reply.code(400).send({error:'探测失败，请检查上游地址和 API Key'});}
   });
   app.get('/agent-management/model-catalog',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;

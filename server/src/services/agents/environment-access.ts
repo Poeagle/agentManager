@@ -1,3 +1,4 @@
+import {apiSources} from './api-keys.js';
 import {getDb} from '../../db/index.js';
 import {readAgentManagement} from './management-store.js';
 import {getAgent} from './registry.js';
@@ -48,6 +49,13 @@ function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId
         : !!environment?.canControl(`claude-provider:${sourceProvider.id}`, userId);
     } catch { return false; }
   }
+  if(agentId==='codex' && id.startsWith('provider:_key_')) {
+    const provider=apiSources().find(p=>'provider:'+p.id===id);
+    if(!provider?.enabled)return false;
+    const {sourceBinding,allowedUsers}=provider.fields;
+    if(typeof sourceBinding==='string'&&(environmentUserOverride(sourceBinding,userId)===false||
+      Array.isArray(allowedUsers)&&!allowedUsers.includes(userId)))return false;
+  }
   let environment:ReturnType<typeof getAgent>['environment'];
   try { environment=getAgent(agentId).environment; } catch { return false; }
   if(environment)try {
@@ -63,7 +71,7 @@ function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId
   if(row && row.agent_id!==agentId)return false;
   const admin=(getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined)?.role==='admin';
   if(!row && id!=='native' && !id.startsWith('provider:'))return false;
-  if(id.startsWith('provider:')) {
+  if(id.startsWith('provider:')&&!id.startsWith('provider:_key_')) {
     const provider=readAgentManagement(agentId).providers.find(p=>p.id===id.slice(9));
     if(!provider||!provider.enabled&&!admin)return false;
   }

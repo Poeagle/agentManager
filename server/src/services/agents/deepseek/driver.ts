@@ -10,7 +10,9 @@ import type { Json } from '../stdio/rpc.js';
 // The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
 const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 
+const command=()=>process.env.AGENTMANAGER_DSH_BIN || 'dsh';
 export const deepSeek: Driver = {
+  command,
   modelLimits,
   completedMessagesOnly: true,
   program({ env, home, context, gateway: { model, chat, url, token } }) {
@@ -59,7 +61,7 @@ export const deepSeek: Driver = {
     ];
     writeFileSync(join(home, 'cordis.patch.yml'), JSON.stringify(profile), { mode: 0o600 });
     return {
-      command: process.env.AGENTMANAGER_DSH_BIN || 'dsh',
+      command: command(),
       args: ['--profile', 'sdk'],
       env: {
         ...env,

@@ -1,3 +1,4 @@
+import {apiSources, forEngine} from './api-keys.js';
 import { getDb } from '../../db/index.js';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
@@ -74,12 +75,15 @@ export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
         ...(source === 'claude' ? { contextWindow: provider.fields.contextWindow } : {}),
         protocol: source === 'claude' ? 'anthropic_messages' : provider.fields.protocol } }];
   });
-  return [...readAgentManagement(target).providers, ...shared];
+  const keys=apiSources().map(key=>forEngine(key,target));
+  if(target==='claude') for(const key of keys) key.id='_codex_'+key.id;
+  return [...readAgentManagement(target).providers, ...shared, ...keys];
 }
 
 export function providerRemoved(agentId: string, providerId: string): boolean {
   if (agentId === 'claude' && providerId.startsWith('_codex_')) return providerRemoved('codex', providerId.slice(7));
   if (agentId === 'codex' && providerId.startsWith('_claude_')) return providerRemoved('claude', providerId.slice(8));
+  if (agentId==='codex' && providerId.startsWith('_key_')) return !apiSources().some(key=>key.id===providerId);
   if (!providerId || providerId === 'native') return false;
   const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as {value:string} | undefined;
   if (!row) return true;

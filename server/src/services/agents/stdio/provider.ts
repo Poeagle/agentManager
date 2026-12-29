@@ -14,6 +14,7 @@ export interface ModelSource {
     user: string,
     binding?: string | null,
   ): ReturnType<NonNullable<import('../types.js').AgentEnvironmentPort['choices']>>;
+  metadata?(binding:string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;
   route(binding: string): { baseUrl: string; chat: boolean; key: string; billing?: StoredProvider['fields'] };
 }

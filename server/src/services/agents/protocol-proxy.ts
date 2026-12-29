@@ -1,6 +1,7 @@
+import {providerApiUrl} from './codex/provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
-import { deriveAgentSecret, readAgentManagement } from './management-store.js';
+import { deriveAgentSecret, runtimeProviders } from './management-store.js';
 import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
 import { providerApiKey } from './codex/management.js';
 import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
@@ -31,18 +32,21 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     if (request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
-    const source = readAgentManagement('codex').providers.find(item => item.id === id && item.enabled);
+    const source = runtimeProviders('codex').find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
+    if (id.startsWith('_key_') && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
+      return failure(reply,403,'Key 或模型不可用');
+    const messages = source.fields.protocol==='anthropic_messages';
     const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : source.fields.protocol === 'gemini' ? 'gemini' : 'responses';
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
-    const useCodexBridge = protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl));
+    const useCodexBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
     const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
     const apiKey = useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
     if (!apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     let body: Json;
     try {
       if (!request.body || typeof request.body.model !== 'string' || !Array.isArray(request.body.messages)) throw Error('Anthropic Messages 请求无效');
-      body = protocol === 'chat_completions' ? messagesToChat(request.body) : messagesToResponse(request.body);
+      body = messages ? request.body : protocol === 'chat_completions' ? messagesToChat(request.body) : messagesToResponse(request.body);
     } catch (error) {
       return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
     }
@@ -52,6 +56,15 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge ? 600_000 : 120_000);
     timeout.unref();
     try {
+      if (messages) {
+        const url=providerApiUrl(source.fields.baseUrl,'models').replace(/\/models$/, '/messages');
+        const response=await fetch(url,{
+          method:'POST',redirect:'error',signal:controller.signal,body:JSON.stringify(body),
+          headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
+        });
+        if(!response.ok||!response.body)return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
+        return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
+      }
       const send = () => fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,

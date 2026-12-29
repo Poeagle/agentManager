@@ -8,7 +8,7 @@ import {open,readFile,stat} from 'fs/promises';
 import {join} from 'path';
 import {homedir} from 'os';
 import {creditRate} from './usage-credits.js';
-import {readAgentManagement} from '../management-store.js';
+import {runtimeProviders} from '../management-store.js';
 import {providerModelMetadata} from '../provider-pricing.js';
 
 import {findCodexRollout} from '../../prompt-context.js';
@@ -134,7 +134,7 @@ async function readEngineModels(force=false,codexContextOnly=false,options:{cach
     if(engine.provider&&config.model_provider&&engine.provider!==config.model_provider)throw Error(`模型服务 ${engine.provider} 的引擎实际配置为 ${config.model_provider}，请修正独立引擎配置`);
     const upstream=typeof provider==='string'?config.model_providers?.[provider]?.base_url:undefined;
     const gateway=engine.provider&&typeof upstream==='string'
-      ?readAgentManagement('codex').providers.find(entry=>entry.id===engine.provider&&entry.fields.baseUrl===upstream):undefined;
+      ?runtimeProviders('codex').find(entry=>entry.id===engine.provider&&(entry.fields.baseUrl===upstream||entry.kind==='shared')):undefined;
     const metadata=await metadataPromise;
     const data:ModelChoice[]=[];let cursor:string|undefined;
     for(let i=0;i<4;i++) {
@@ -150,7 +150,7 @@ async function readEngineModels(force=false,codexContextOnly=false,options:{cach
         const CREDIT_RATE_DATE=credit?.as_of??'';
         if(efforts.length)data.push({context_window:typeof contextWindow==='number'&&Number.isSafeInteger(contextWindow)&&contextWindow>0?contextWindow:null,input_modalities:Array.isArray(modalities)?modalities.filter((v:unknown):v is string=>typeof v==='string'&&v.length<=50).slice(0,10):[],release_date:typeof (info?.release_date??item.releaseDate)==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(info?.release_date??item.releaseDate)?(info?.release_date??item.releaseDate):null,reference_credits:rate?{input:rate[0],cached:rate[1],output:rate[2],as_of:CREDIT_RATE_DATE}:null,...typeof provider==='string'?{provider}:{},model:item.model,name:item.displayName,default_service_tier:typeof item.defaultServiceTier==='string'?item.defaultServiceTier:null,service_tiers:(Array.isArray(item.serviceTiers)?item.serviceTiers:[]).filter((tier:any)=>typeof tier.id==='string'&&typeof tier.name==='string').map((tier:any)=>({id:tier.id,name:tier.name,description:typeof tier.description==='string'?tier.description:''})),description:typeof item.description==='string'?item.description:'',efforts,defaultEffort:item.defaultReasoningEffort});
         if(efforts.length){
-          const choice=data[data.length-1],details=providerModelMetadata(item.model,upstream,gateway?.fields);
+          const choice=data[data.length-1],details=providerModelMetadata(item.model,gateway?.fields.baseUrl??upstream,gateway?.fields);
           Object.assign(choice,details,{
             release_date:details.release_date??choice.release_date,
             context_window:choice.context_window??(codexContextOnly?null:details.context_window),

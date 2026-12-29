@@ -31,6 +31,10 @@ DeepSeek Harness 网页 agent 通过浏览器桥接连接独立的 Harness 实�
 
 xAI Responses 仅支持服务端原生工具搜索。桥接器把 Codex 的客户端 `tool_search` 转成普通函数，收到调用后恢复为 Codex 搜索事件。后续请求携带已发现的工具定义和配对的调用结果。
 
+API 上游按规范化 URL 唯一，Key 记录引用上游 ID，分别保存账号名、分组、模型、计费和加密凭据。官方账号授权和订阅不进入共享 Key 列表。旧引擎配置继续持有原凭据和授权，按 URL 同组展示。为兼容既有绑定，适配器按需解析已有环境 ID 和共享别名，跨引擎只用 `api_key_id` 匹配目标授权列表。只有原绑定和历史会话都不再引用旧标识后才可移除兼容解析。
+
+适配器通过可选的 `apiKeyProbe` 注册自动探测或指定协议的模型发现。可选管理能力 `initializeApiKey` 允许同时选多个引擎，`releaseApiKey` 释放已启动的资源。上游选项作为新 Key 的初始值。Key 保存后独立执行各项初始化，失败时可只重试失败项。Codex 启动托管 Engine，Claude 准备 SDK 和路由，托管标准输入输出引擎分别检查启动命令、模型和连接，实际会话按需启动。选择范围由可用性和用户授权决定。各适配器先取本引擎已启用的默认模型，再回退到 Key 的默认模型。停用或删除仍有会话绑定的 Key 返回冲突。
+
 Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。Claude Code 可在顶层 `system` 外追加 `role: system` 消息，首轮和恢复时分别可能为文本块数组和字符串。本机桥接将系统文本按出现顺序分段合并为一条 Responses `developer` 或 Chat Completions `system` 消息，保持对话和工具调用顺序。未知角色和非文本系统块在本机返回 400。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
 
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。

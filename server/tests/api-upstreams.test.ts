@@ -1,0 +1,224 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deriveAgentSecret, readAgentManagement } from '../src/services/agents/management-store.js';
+import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
+import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
+import { refreshStoredProviderBilling } from '../src/services/agents/provider-billing.js';
+import { library, apiSecret } from '../src/services/agents/api-keys.js';
+import Fastify from 'fastify';
+import { createTestDatabase } from './helpers/database.js';
+import { authHook, createSession, createUser } from '../src/auth.js';
+import { agentRoutes } from '../src/routes/agent.js';
+import { getDb } from '../src/db/index.js';
+import { getAgent } from '../src/services/agents/index.js';
+import { allCodexEnvironments } from '../src/services/agents/codex/environments.js';
+import { visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
+import { managedProviders } from '../src/services/agents/stdio/providers.js';
+import { sharedApi } from '../src/services/agents/codex/shared-api.js';
+
+let db: ReturnType<typeof createTestDatabase>, app: ReturnType<typeof Fastify>, user: string, admin: string;
+beforeEach(async () => {
+  db = createTestDatabase();
+  app = Fastify();
+  await app.register(protocolProxyPlugin);
+  await app.register(codexProviderProxyPlugin);
+  app.addHook('onRequest', authHook);
+  await app.register(agentRoutes, { prefix: '/api' });
+  user = createUser({ username: 'reader', password: 'password1' }).id;
+  admin = createUser({ username: 'writer', password: 'password1', role: 'admin' }).id;
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await app.close();
+  db.cleanup();
+});
+const write = (payload: object, actor = admin) =>
+  app.inject({
+    url: '/api/agent-management/upstreams',
+    method: 'PUT',
+    headers: { cookie: 'agentmanager_session=' + createSession(actor) },
+    payload,
+  });
+const upstream = { action: 'save_upstream', name: 'Gateway', baseUrl: 'https://example.invalid/v1/' };
+const choices = (agent: string) => getAgent(agent).environment!.choices!(user);
+it('stores one URL and multiple group keys, with a common grant and no engine setup', async () => {
+  expect((await write(upstream, user)).statusCode).toBe(403);
+  const result = await write(upstream);
+  expect(result.statusCode).toBe(200);
+  const { id: upstreamId } = result.json().upstreams[0];
+  expect((await write({ ...upstream, baseUrl: upstream.baseUrl.slice(0, -1) })).statusCode).toBe(409);
+  const payload = {
+    action: 'save_key',
+    upstreamId,
+    name: 'day',
+    group: 'A',
+    account: 'dev',
+    apiKey: 'fake-only',
+    fields: { protocol: 'responses', models: ['m1'], providerRateMultiplier: '0.07' },
+  };
+  const first = await write(payload);
+  expect(first.statusCode).toBe(200);
+  expect(first.body).not.toContain(payload.apiKey);
+  const second = await write({ ...payload, name: 'night', group: 'B', apiKey: 'second-only' });
+  expect(second.json().upstreams[0].keys).toHaveLength(2);
+  expect((await write({ ...upstream, id: upstreamId, baseUrl: 'https://other.invalid' })).statusCode).toBe(409);
+  expect((await write({ action: 'delete_upstream', id: upstreamId })).statusCode).toBe(409);
+  const id = first.json().upstreams[0].keys[0].id;
+  const binding = 'provider:' + id;
+  expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toContain('Gateway');
+  expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(2);
+  for (const agent of ['pi', 'opencode', 'deepseek']) {
+    expect(choices(agent).map((p) => p.id)).toContain(binding);
+    expect(choices(agent)[0].name).toContain('day');
+    expect(managedProviders(agent, sharedApi).source.route(binding).key === payload.apiKey).toBe(true);
+  }
+  expect((await write({ ...payload, id, apiKey: 'rotated-only' })).body).not.toContain('rotated-only');
+  expect(sharedApi.route(binding).key === 'rotated-only').toBe(true);
+  getDb()
+    .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
+    .run(binding, user);
+  expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(1);
+  for (const agent of ['pi', 'opencode', 'deepseek']) expect(choices(agent).map((p) => p.id)).not.toContain(binding);
+  expect((await write({ ...payload, id, enabled: false })).statusCode).toBe(200);
+  expect(sharedApi.choices(admin).some((p) => p.id === binding)).toBe(false);
+  expect((await write({ action: 'delete_key', id })).statusCode).toBe(200);
+  expect(sharedApi.removed(binding)).toBe(true);
+});
+
+it('initializes independent defaults, retries only failures and keeps unselected engines available', async () => {
+  const pi = vi.spyOn(getAgent('pi').management, 'initializeApiKey').mockResolvedValue('prepared');
+  const codex = vi
+    .spyOn(getAgent('codex').management, 'initializeApiKey')
+    .mockRejectedValueOnce(Error())
+    .mockResolvedValue('started');
+  const parent = await write({ ...upstream, initialize: ['pi', 'codex'] });
+  const result = await write({
+    action: 'save_key',
+    upstreamId: parent.json().upstreams[0].id,
+    name: 'work',
+    apiKey: 'mock-only',
+    defaults: { pi: 'b' },
+    fields: { protocol: 'responses', models: ['a', 'b'] },
+  });
+  const { keyId, initialization } = result.json();
+  expect(initialization).toEqual([
+    { agent: 'pi', status: 'prepared' },
+    { agent: 'codex', status: 'failed' },
+  ]);
+  expect(choices('pi')[0].defaultModel).toBe('b');
+  expect(choices('deepseek')[0].defaultModel).toBe('a');
+  expect((await write({ action: 'initialize', id: keyId, initialize: ['codex'] })).json().initialization).toEqual([
+    { agent: 'codex', status: 'started' },
+  ]);
+  expect(pi).toHaveBeenCalledOnce();
+  expect(codex).toHaveBeenCalledTimes(2);
+  expect((await write({ action: 'initialize', id: keyId, initialize: ['unknown'] })).statusCode).toBe(400);
+});
+
+it.each(['responses', 'anthropic_messages'])(
+  'routes %s through the loopback proxy and refuses disabled models',
+  async (protocol) => {
+    const parent = await write(upstream);
+    const result = await write({
+      action: 'save_key',
+      upstreamId: parent.json().upstreams[0].id,
+      name: 'work',
+      apiKey: 'fixture-only',
+      fields: { protocol, models: ['a'] },
+    });
+    const { keyId } = result.json(),
+      messages = protocol === 'anthropic_messages';
+    const alias = messages ? '_codex_' + keyId : keyId;
+    const headers = messages
+      ? { 'x-api-key': deriveAgentSecret('claude-messages-bridge:' + alias) }
+      : { authorization: 'Bearer ' + deriveAgentSecret('codex-responses-bridge:' + alias) };
+    const url = messages
+      ? '/claude-providers/' + alias + '/v1/messages'
+      : '/codex-providers/' + alias + '/v1/responses';
+    const send = (model: string) =>
+      app.inject({ url, method: 'POST', headers, payload: { model, messages: [], input: 'test' } });
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+    expect((await send('disabled')).statusCode).toBe(403);
+    const response = await send('a');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ ok: true });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[0][0])).toBe(upstream.baseUrl + (messages ? 'messages' : 'responses'));
+    expect(JSON.stringify(fetcher.mock.calls[0][1]?.headers).includes('fixture-only')).toBe(true);
+  },
+);
+
+it('syncs group billing without duplicating the parent URL', async () => {
+  const parent = await write({ ...upstream, baseUrl: 'https://xindu.xyz/v1' });
+  await write({
+    action: 'save_key',
+    upstreamId: parent.json().upstreams[0].id,
+    name: 'work',
+    apiKey: 'fixture-only',
+    fields: { protocol: 'responses', models: ['a'] },
+  });
+  await refreshStoredProviderBilling(library, (p) => apiSecret(library, p.id), {
+    fetch: async () =>
+      Response.json({
+        billing_scope: 'token',
+        resolved_rate_multiplier: 0.25,
+        effective_rate_multiplier: 0.25,
+      }),
+  });
+  const { fields } = readAgentManagement(library).providers[0];
+  expect(fields.providerRateMultiplier).toBe('0.25');
+  expect(fields.baseUrl).toBeUndefined();
+});
+
+it('creates the first key at an existing URL atomically and never forwards saved credentials to a different URL', async () => {
+  const input = {
+    action: 'save_key',
+    name: 'early',
+    baseUrl: upstream.baseUrl,
+    fields: { models: ['m'], protocol: 'responses' },
+  };
+  expect((await write(input)).statusCode).toBe(400);
+  expect(readAgentManagement('api-upstreams').providers).toHaveLength(0);
+  const first = await write({ ...input, apiKey: 'fixture-only' });
+  const second = await write({ ...input, baseUrl: upstream.baseUrl.slice(0, -1), name: 'late', apiKey: 'fixture-two' });
+  expect(second.json().upstreams).toHaveLength(1);
+  expect(second.json().upstreams[0].keys).toHaveLength(2);
+  const proxy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+  const probe = await app.inject({
+    url: '/api/agent-management/upstreams/detect',
+    method: 'POST',
+    headers: { cookie: 'agentmanager_session=' + createSession(admin) },
+    payload: { providerId: first.json().keyId, baseUrl: 'https://elsewhere.invalid' },
+  });
+  expect(probe.statusCode).toBe(400);
+  expect(proxy).not.toHaveBeenCalled();
+});
+
+it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforces write permission', async (mode) => {
+  const parent = await write(upstream);
+  const upstreamId = parent.json().upstreams[0].id;
+  const result = await write({
+    action: 'save_key',
+    upstreamId,
+    name: 'probe',
+    apiKey: 'fixture-only',
+    fields: { models: ['m'], protocol: 'responses' },
+  });
+  const port = getAgent(mode === 'auto' ? 'codex' : 'claude').management.apiKeyProbe!;
+  const detect = vi
+    .spyOn(port, 'detect')
+    .mockResolvedValue({ protocol: 'responses', models: [{ model: 'm', name: 'M' }] });
+  const probe = (actor: string) =>
+    app.inject({
+      url: '/api/agent-management/upstreams/detect',
+      method: 'POST',
+      headers: { cookie: 'agentmanager_session=' + createSession(actor) },
+      payload: { providerId: result.json().keyId, upstreamId, protocol: mode === 'auto' ? undefined : mode },
+    });
+  expect((await probe(user)).statusCode).toBe(403);
+  const response = await probe(admin);
+  expect(response.statusCode).toBe(200);
+  expect(response.body).not.toContain('fixture-only');
+  expect(detect).toHaveBeenCalledOnce();
+  expect(detect.mock.calls[0][0]).toBe(upstream.baseUrl.slice(0, -1));
+  expect(detect.mock.calls[0][1] === 'fixture-only').toBe(true);
+});

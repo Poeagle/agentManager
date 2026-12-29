@@ -19,31 +19,8 @@ import type {
 import type { Driver } from './protocol.js';
 import { useChatCompletions, type ModelSource } from './provider.js';
 
-function fail(message: string, statusCode = 400): never {
-  throw Object.assign(Error(message), { statusCode });
-}
-function endpoint(raw: unknown) {
-  if (typeof raw !== 'string' || raw.length > 2048 || !URL.canParse(raw)) fail('请填写有效的 API 地址');
-  const url = new URL(raw);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
-    fail('API 地址须为不带凭据和查询参数的 HTTP(S) 地址');
-  return url.href.replace(/\/+$/, '');
-}
-function modelList(value: unknown): string[] {
-  if (
-    !Array.isArray(value) ||
-    !value.length ||
-    value.length > 4096 ||
-    value.some((m) => typeof m !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(m))
-  )
-    fail('请选择有效模型');
-  return [...new Set<string>(value)];
-}
-function credential(value: unknown) {
-  if (typeof value !== 'string' || !value.trim() || value.length > 8192 || /[\r\n]/.test(value))
-    fail('请填写 API Key');
-  return value.trim();
-}
+import {apiAlias,assertKeyUnused,apiSources,forEngine} from '../api-keys.js';
+import { fail, endpoint, modelList, credential } from '../api-validation.js';
 export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
   const binding = (p: StoredProvider) =>
@@ -97,8 +74,8 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       ],
     };
   }
-  function providers(user: string) {
-    return all().flatMap((p) => {
+  function providers(user: string,localOnly=false) {
+    const local = all().flatMap((p) => {
       const id = binding(p);
       if (!p.enabled || environmentUserOverride(id, user) === false) return [];
       if (p.kind === 'shared_api') {
@@ -118,11 +95,20 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         { id, name: p.name, models, defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
       ];
     });
+    if(localOnly)return local;
+    const sources=new Map(apiSources().map(p=>[owner.bindingFor(p.id),p]));
+    const shared=owner.choices(user).flatMap(choice=>{
+      const p=sources.get(choice.id);
+      if(p?.fields.sourceAgent===agent||local.some(item=>item.id===choice.id))return [];
+      return [{...choice,api_key_id:choice.id.slice(owner.bindingFor('').length),
+        defaultModel:p?String(forEngine(p,agent).fields.defaultModel||choice.defaultModel):choice.defaultModel}];
+    });
+    return [...local.map(p=>({...p,api_key_id:apiAlias(agent,p.id.split(':').at(-1)!)})),...shared];
   }
-  // Pre-catalog sessions stored the owner's raw binding. Only restoration can resolve it.
+  // Preserve the original binding when restoring a session from an older client.
   const source: ModelSource = {
     ...owner,
-    choices: (user, id) => (id?.startsWith(owner.bindingFor('')) ? owner.choices(user) : providers(user)),
+    choices: (user, id) => (id?.startsWith(owner.bindingFor('')) ? providers(user) : providers(user,!!id)),
     removed(id) {
       const p = all().find((item) => binding(item) === id);
       if (p) return p.kind === 'shared_api' && owner.removed(owner.bindingFor(p.id));
@@ -284,6 +270,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
               .get(binding(p))
           )
             fail('仍有 agent 使用此 Provider，请先关闭', 409);
+          assertKeyUnused(apiAlias(agent,id));
           getDb().prepare('DELETE FROM settings WHERE key=?').run(secretName(id));
           return { ...current, providers: current.providers.filter((item) => item.id !== id) };
         });
@@ -293,7 +280,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     };
   }
   function metadataFor(id: string) {
-    const fields = all().find((p) => binding(p) === id)?.fields;
+    const fields = all().find((p) => binding(p) === id)?.fields ?? owner.metadata?.(id);
     return (model: string) => {
       const data = providerModelMetadata(model, fields?.baseUrl, fields);
       const image = modelImageOverride(fields, model);

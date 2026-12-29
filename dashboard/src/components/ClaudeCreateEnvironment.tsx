@@ -3,9 +3,9 @@ import {ChevronDown} from 'lucide-react';
 import {useQuery} from '@tanstack/react-query';
 import {api} from '../lib/api';
 
-export function ClaudeCreateEnvironment({onChange,onReady,phone}:{
+export function ClaudeCreateEnvironment({onChange,onReady,preferred,phone}:{
   phone?:boolean;
-  onChange:(id:string|undefined)=>void;
+  preferred?:string;onChange:(id:string|undefined,key?:string)=>void;
   onReady:(ready:boolean)=>void;
 }) {
   const query=useQuery({
@@ -14,14 +14,16 @@ export function ClaudeCreateEnvironment({onChange,onReady,phone}:{
     retry:false,
   });
   const [chosen,setChosen]=useState('');
-  const selected=chosen||query.data?.environments.find(item=>item.enabled)?.id||'';
+  const available=query.data?.environments.filter(e=>e.enabled);
+ const choice=available?.find(e=>e.id===chosen)??available?.find(e=>preferred&&e.api_key_id===preferred)??available?.[0];
+ const selected=choice?.id||'';
   useEffect(()=>{
-    onChange(selected||undefined);
+    onChange(selected||undefined,choice?.api_key_id);
     if(query.isPending)return;
     onReady(!!selected&&!query.isError);
-  },[selected,query.isError,query.isPending,onChange,onReady]);
+  },[selected,choice?.api_key_id,query.isError,query.isPending,onChange,onReady]);
   return <div className="project-open-environment">
-    <label className="project-open-environment-label" htmlFor="claude-create-provider">{phone?'账号':'Claude Provider'}</label>
+    <label className="project-open-environment-label" htmlFor="claude-create-provider">{phone?'账号':'账号 / API Key'}</label>
     <div className="project-open-environment-controls">
       <div className="project-open-select-wrap">
         <select

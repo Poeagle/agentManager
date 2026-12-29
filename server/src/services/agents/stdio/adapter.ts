@@ -7,6 +7,8 @@ import { readModelPreference } from '../model-preferences.js';
 import { Journal, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
 import { provider, reasoningEfforts, type ModelSource } from './provider.js';
 import type { Driver } from './protocol.js';
+import {findExecutable} from '../management-cli.js';
+import {registerApiSource} from '../api-keys.js';
 import { managedProviders } from './providers.js';
 import { Runtime } from './runtime.js';
 
@@ -17,6 +19,7 @@ export function stdioAdapter(
   driver: Driver,
   owner: ModelSource,
 ): AgentDefinition {
+  registerApiSource(id);
   const { source, management, providers, metadataFor } = managedProviders(id, owner, driver.modelLimits);
   const descriptor: AgentDefinition['descriptor'] = {
     id,
@@ -183,7 +186,16 @@ export function stdioAdapter(
       canUse: (env, user) => source.choices(user, env).some((p) => p.id === env),
       canControl: () => false,
     },
-    management: management({
+    management: {
+      async initializeApiKey(keyId,user){
+        const binding=owner.bindingFor(keyId);
+        const choice=providers(user).find(p=>p.id===binding);
+        if(!choice||!driver.command||!await findExecutable(driver.command()))throw Error('启动命令或 Key 不可用');
+        metadataFor(binding)(choice.defaultModel);
+        source.route(binding);
+        return 'prepared';
+      },
+      ...management({
       agent: descriptor,
       installation: {
         status: 'unknown',
@@ -211,10 +223,10 @@ export function stdioAdapter(
       applySemantics: {
         settings: 'new_session',
         providers: 'new_session',
-        detail: '创建时选择独立的 API Provider 和模型',
+        detail: '创建时选择上游 Key 和模型',
       },
       checkedAt: new Date().toISOString(),
-    }),
+    })},
     launch: {
       supportsPlatformTools: true,
       platformSkillDiscovery: 'catalog',

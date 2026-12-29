@@ -55,7 +55,9 @@ const approval = `export default function (pi) {
 
 const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 
+const command=()=>process.env.AGENTMANAGER_PI_BIN || 'pi';
 export const pi: Driver = {
+  command,
   modelLimits,
   program({ context, env, home, remote, gateway: { model, url, chat, token } }) {
     const dir = join(home, '.pi', 'agent');
@@ -74,7 +76,7 @@ export const pi: Driver = {
     const hook = join(dir, 'approval.mjs');
     writeFileSync(hook, approval, { mode: 0o600 });
     return {
-      command: process.env.AGENTMANAGER_PI_BIN || 'pi',
+      command: command(),
       args: [
         '--mode', 'rpc', '--offline', '--no-approve', '--no-extensions', '-e', hook,
         ...(mcp ? ['-e', 'builtin:mcp'] : ['--no-mcp']),

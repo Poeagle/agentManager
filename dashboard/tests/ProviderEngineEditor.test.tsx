@@ -26,6 +26,7 @@ afterEach(()=>{client.clear();vi.restoreAllMocks();vi.unstubAllGlobals();});
 const mount=(readOnly=false)=>render(<QueryClientProvider client={client}><AgentManagementPanel readOnly={readOnly}/></QueryClientProvider>);
 const open=async (name='Fixture API',readOnly=false)=>{
  mount(readOnly);
+ if(provider.authentication.mode==='account')fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));
  fireEvent.click(await screen.findByRole('button',{name:`${readOnly?'查看':'编辑'} ${name} · Codex`}));
  return screen.findByRole('dialog',{name:`${readOnly?'查看':'编辑'} Provider · ${name}`});
 };
@@ -93,7 +94,7 @@ it.each(['native','account'] as const)('uses the Provider model table for the %s
   models:[{model:'model-a'},{model:'model-b',name:'Model B',context_window:500000,official_context_window:1050000,input_modalities:['text','image'],release_date:'2026-11-17'}],
  };
  vi.mocked(api.codexEnvironments.details).mockResolvedValue({details});
- mount();
+ mount();fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));
  const providerTable=within(await screen.findByRole('table',{name:'Agent Provider'}));
  const providerRow=within(await providerTable.findByRole('row',{name:/Official/}));
  const providerHeaders=providerTable.getAllByRole('columnheader');
@@ -286,39 +287,30 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it.each([['opencode','openCode'],['deepseek','dsh'],['pi','Pi']])('adds an independent API from %s and refreshes launch choices',async(id,label)=>{
- const source={agent:state.agent,state};
- const agent={...state.agent,id,label};
- const managed={agent,state:{...state,agent,providers:[],providerManagement:{...state.providerManagement,create:true,editor:'api' as const}}};
- vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[source,managed]});
- const create=vi.spyOn(api.agentManagement,'createProvider').mockResolvedValue({
-   state:{...managed.state,providers:[{...state.providers[0],id:'extra',name:'extra'}]},
- });
+it('groups engine-local keys by URL, keeps the selected defaults and saves one key without an engine id',async()=>{
+ const other={...state.agent,id:'pi',label:'Pi'};
+ const second={...provider,id:'extra',name:'Another',fields:provider.fields.map(f=>f.key==='baseUrl'?{...f,value:'https://fixture.invalid/v1/'}:f)};
+ const upstream={id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:['pi'],keys:[]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state},{agent:other,state:{...state,agent:other,providers:[second]}}],upstreams:[upstream]});
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams:[upstream],initialization:[]});
  const refresh=vi.spyOn(client,'invalidateQueries');
+ vi.spyOn(api.agentManagement,'detectKey').mockImplementation(()=>api.agentManagement.detectProvider('mock'));
  mount();
- fireEvent.click(await screen.findByRole('button',{name:'新增 Provider'}));
- const dialog=within(screen.getByRole('dialog',{name:'新增 Provider'}));
- expect(dialog.getByRole('option',{name:label})).toBeVisible();
- fireEvent.change(dialog.getByLabelText('Agent'),{target:{value:id}});
- expect(dialog.getByLabelText('Provider 接入类型')).toHaveValue('api');
- expect(dialog.queryByText(/共享|解除关联|关联已有/)).toBeNull();
- expect(dialog.queryByRole('option',{name:'Codex 登录账号'})).toBeNull();
- for(const [field,value] of [['Provider ID','extra'],['OpenAI 兼容 API 地址','https://fixture.invalid/v1'],['API Key','fixture']])
-   fireEvent.change(dialog.getByLabelText(field),{target:{value}});
- fireEvent.change(dialog.getByLabelText('Provider 计费倍率'),{target:{value:'0.09'}});
- vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'gemini',models:[]});
- fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));
- expect(await dialog.findByRole('alert')).toHaveTextContent('Responses');
- expect(dialog.getByRole('button',{name:'添加 Provider'})).toBeDisabled();
- fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));
- await waitFor(()=>expect(dialog.getByRole('button',{name:'添加 Provider'})).toBeEnabled());
- fireEvent.click(dialog.getByRole('button',{name:'添加 Provider'}));
- await waitFor(()=>expect(create).toHaveBeenCalledWith(id,expect.objectContaining({id:'extra',fields:expect.objectContaining({providerRateMultiplier:'0.09',protocol:'responses',models:['model-a','model-b']})})));
- expect(api.agentManagement.detectProvider).toHaveBeenCalledWith(id,expect.anything());
+ fireEvent.click(await screen.findByRole('button',{name:'添加 Key'}));
+ const dialog=within(screen.getByRole('dialog',{name:'添加 Key · Gateway'}));
+ expect(dialog.queryByLabelText('Agent')).toBeNull();
+ expect(dialog.getByRole('checkbox',{name:'Pi'})).toBeChecked();
+ fireEvent.click(dialog.getByRole('checkbox',{name:'Codex'}));
+ for(const [label,value] of [['Key 名称','day'],['API Key','fixture'],['账号','team'],['分组','A'],['Provider 计费倍率','0.09']])
+   fireEvent.change(dialog.getByLabelText(label),{target:{value}});
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ fireEvent.change(await dialog.findByLabelText('Pi 默认模型'),{target:{value:'model-b'}});
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'gateway',account:'team',group:'A',initialize:['pi','codex'],defaults:{pi:'model-b'},fields:expect.objectContaining({providerRateMultiplier:'0.09'})})));
  await waitFor(()=>expect(refresh).toHaveBeenCalledWith({queryKey:['projects']}));
- expect(screen.queryByRole('dialog',{name:'新增 Provider'})).toBeNull();
+ expect(await screen.findByText('Another')).toBeVisible();
+ expect(screen.getAllByText('https://fixture.invalid/v1')).toHaveLength(1);
 });
-
 it('opens Grok authorization once when that access type is selected', async () => {
   vi.spyOn(api.agentManagement, 'previewGrokModels').mockResolvedValue({cancelled:true});
   const openPage = vi.fn(() => null);
@@ -327,9 +319,11 @@ it('opens Grok authorization once when that access type is selected', async () =
     authUrl: 'https://auth.x.ai/oauth2/authorize?state=s', sessionId: 'session-1', state: 's',
   });
   mount();
-  fireEvent.click(await screen.findByRole('button', { name: '新增 Provider' }));
-  const dialog = within(screen.getByRole('dialog', { name: '新增 Provider' }));
-  expect(dialog.getByLabelText('API Key')).toBeVisible();
+  fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'添加官方账号'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'添加官方账号'}));
+  const dialog = within(screen.getByRole('dialog', { name: '添加官方账号' }));
+  expect(dialog.queryByLabelText('API Key')).toBeNull();
   fireEvent.change(dialog.getByLabelText('Provider 接入类型'), { target: { value: 'grok' } });
   expect(await dialog.findByLabelText('Grok 回调地址')).toBeVisible();
   expect(start).toHaveBeenCalledTimes(1);
@@ -339,14 +333,18 @@ it('opens Grok authorization once when that access type is selected', async () =
   expect(dialog.queryByLabelText('Provider ID')).toBeNull();
 });
 
-it('discards detected models whenever the endpoint or key changes, including late responses',async()=>{
- mount();fireEvent.click(await screen.findByRole('button',{name:'新增 Provider'}));
- const dialog=within(screen.getByRole('dialog',{name:'新增 Provider'}));
- fireEvent.change(screen.getByLabelText('Provider ID'),{target:{value:'new'}});fireEvent.change(screen.getByLabelText('OpenAI 兼容 API 地址'),{target:{value:'https://first.invalid/v1'}});fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'fixture'}});
- let finish!:(value:any)=>void;vi.mocked(api.agentManagement.detectProvider).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));await waitFor(()=>expect(api.agentManagement.detectProvider).toHaveBeenCalled());
- fireEvent.change(screen.getByLabelText('OpenAI 兼容 API 地址'),{target:{value:'https://second.invalid/v1'}});await act(async()=>finish({protocol:'responses',models:[{model:'stale',name:'Stale',description:'',efforts:[],defaultEffort:''}]}));expect(screen.queryByText('Stale')).toBeNull();expect(screen.getAllByRole('button',{name:'添加 Provider'}).at(-1)).toBeDisabled();
- vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'responses',models:[{model:'fresh',name:'Fresh',description:'',efforts:[],defaultEffort:''}]});await waitFor(()=>expect(dialog.getByRole('button',{name:/探测.*模型/})).toBeEnabled());fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));expect((await screen.findAllByText('Fresh')).length).toBeGreaterThan(0);expect(screen.getAllByRole('button',{name:'添加 Provider'}).at(-1)).toBeEnabled();
- fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'another-fixture'}});expect(screen.queryByText('Fresh')).toBeNull();expect(screen.getAllByRole('button',{name:'添加 Provider'}).at(-1)).toBeDisabled();
+it('discards a late response when the Key changes',async()=>{
+ const upstream={id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ let finish!:(value:any)=>void;
+ const detect=vi.spyOn(api.agentManagement,'detectKey').mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ mount();fireEvent.click(await screen.findByRole('button',{name:'添加 Key'}));
+ fireEvent.change(screen.getByLabelText('Key 名称'),{target:{value:'new'}});
+ fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'fixture'}});
+ fireEvent.click(screen.getByRole('button',{name:'探测模型'}));await waitFor(()=>expect(detect).toHaveBeenCalled());
+ fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'another'}});
+ await act(async()=>finish({protocol:'responses',models:[{model:'stale',name:'Stale',efforts:[]}]}));
+ expect(screen.queryByText('Stale')).toBeNull();expect(screen.getByRole('button',{name:'保存 Key'})).toBeDisabled();
 });
 
 it.each([true, false])('shows a saved Provider image setting (%s) after reloading despite conflicting catalog metadata', async supportsImages => {
@@ -446,7 +444,7 @@ it('shows the remaining weekly Grok allowance instead of an API wallet', async (
     fields:provider.fields.map(field => field.key==='baseUrl' ? {...field, value:'https://cli-chat-proxy.grok.com/v1'} : field)};
   state = {...state, providers:[provider]};
   vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[{id:'provider:grok-2', name:'Grok 2', kind:'provider', enabled:true, auth_mode:null, allowed_user_ids:null}], users:[]});
-  mount();
+  mount();fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));
   const table = await screen.findByRole('table', {name:'Agent Provider'});
   const row = await within(table).findByRole('row', {name:/Grok 2/});
   expect(await within(row).findByText((_, node) => node?.classList.contains('agent-provider-balance') === true && node.textContent === '63%')).toBeVisible();

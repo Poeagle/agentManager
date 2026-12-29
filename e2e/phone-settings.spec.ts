@@ -25,7 +25,7 @@ for (const shell of [false, true]) {
       const codex = catalog.agents.find((item:{agent:{id:string}})=>item.agent.id==='codex').state;
       const providers = ['Atlas','North','Test-API','Luna','Edge'].map((name,index)=>({
         ...codex.providers[0], id:'sample-'+index, name, enabled:true, status:'ready',
-        authentication:{mode:'api', method:'API Key'}, fields:[{key:'providerRateMultiplier',value:'0.2'}],
+        authentication:{mode:'api', method:'API Key'}, fields:[{key:'baseUrl',value:'https://gateway.invalid/v1'},{key:'providerRateMultiplier',value:'0.2'}],
       }));
       codex.providers = [...providers, ...codex.providers];
       await page.route('**/api/claude/environments', route=>route.fulfill({json:{environments:[
@@ -149,27 +149,25 @@ for (const shell of [false, true]) {
           const claude = page.getByRole('dialog',{name:'Claude',exact:true});
           await expect(claude.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
           await claude.getByRole('button',{name:'关闭Claude'}).tap();
-          await content.getByRole('button',{name:'新增 Provider'}).tap();
-          const editor = page.getByRole('dialog',{name:'新增 Provider'});
-          await expect(editor.getByRole('combobox',{name:'Agent',exact:true})).toBeVisible();
-          for(const id of ['opencode','deepseek','pi']){
-            await editor.getByRole('combobox',{name:'Agent',exact:true}).selectOption(id);
-            await expect(editor.getByLabel('Provider 接入类型')).toHaveValue('api');
-            await expect(editor.getByLabel('API Key',{exact:true})).toBeVisible();
+          await content.getByRole('button',{name:'新增上游'}).tap();
+          const editor=page.getByRole('dialog',{name:'新增上游'});
+          for(const id of ['openCode','dsh','Pi']){
+            await editor.getByRole('checkbox',{name:id,exact:true}).check();
             expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
           }
-          await editor.getByRole('button',{name:'关闭新增 Provider'}).tap();
-          const list = content.getByRole('list',{name:'Agent Provider'});
-          await expect(list).toBeVisible({timeout:4000});
-          await expect(list.getByText('余额 $91.10 · 已过期')).toBeVisible();
-          await expect(list.getByText('余额 $0.00')).toBeVisible();
-          await expect(list.getByText('不支持余额查询')).toBeVisible();
-          await content.getByRole('button',{name:'筛选和排序'}).tap();
+          page.once('dialog',dialog=>dialog.accept());
+          await editor.getByRole('button',{name:'关闭新增上游'}).tap();
+          const group=content.getByRole('region').filter({hasText:'https://gateway.invalid/v1'}).getByRole('table');
+          await expect(group.getByText('余额 $91.10 · 已过期')).toBeVisible();
+          await expect(group.getByText('余额 $0.00')).toBeVisible();
+          await expect(group.getByText('不支持余额查询')).toBeVisible();
           await content.getByRole('searchbox',{name:'搜索 Provider'}).fill('Luna');
-          await expect(list.getByRole('listitem')).toHaveCount(1);
-          await content.getByRole('button',{name:'重置',exact:true}).tap();
-          await content.getByRole('button',{name:'筛选和排序'}).tap();
-          const models = list.getByRole('button',{name:/模型/}).first();
+          await expect(group.getByRole('row').filter({hasText:'Luna'})).toHaveCount(1);
+          await expect(group.getByText('Atlas')).toHaveCount(0);
+          await content.getByRole('searchbox',{name:'搜索 Provider'}).clear();
+          await content.getByRole('tab',{name:'官方账号'}).tap();
+          const list=content.getByRole('list',{name:'Agent Provider'});
+          const models=list.getByRole('button',{name:/模型/}).first();
           await models.tap();
           await expect(models).toHaveAttribute('aria-expanded','true');
           await models.tap();
@@ -196,7 +194,7 @@ for (const shell of [false, true]) {
             const list = content.getByRole('list',{name:'Agent Provider'});
             await expect(content.getByRole('table',{name:'Agent Provider'})).toHaveCount(0);
             for (const target of [content.getByRole('button',{name:'Codex 用量'}), content.getByRole('button',{name:'Claude 用量'}),
-              content.getByRole('button',{name:'新增 Provider'}), content.getByRole('button',{name:'重新检测'}),
+              content.getByRole('button',{name:'添加官方账号'}), content.getByRole('button',{name:'重新检测'}),
               list.getByRole('button',{name:/编辑 .* · Claude/}).first(), list.getByRole('button',{name:/模型/}).first()]) {
               const box = await target.boundingBox();
               expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -318,8 +316,10 @@ test.describe('mobile account sessions',()=>{
       }
       if (username === other.username) {
         await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
+        await expect(dialog.getByRole('button',{name:/新增上游|添加 Key/})).toHaveCount(0);
+        await dialog.getByRole('tab',{name:'官方账号'}).tap();
         await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
-        await expect(dialog.getByRole('button',{name:/新增 Provider|编辑 .* ·/})).toHaveCount(0);
+        await expect(dialog.getByRole('button',{name:/添加官方账号|编辑 .* ·/})).toHaveCount(0);
         expect((await page.request.post('/api/agent-management/claude/providers',{data:{}})).status()).toBe(403);
         await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       }

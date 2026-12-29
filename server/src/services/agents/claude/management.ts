@@ -170,6 +170,19 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
   };
   return {
     ...base,
+    apiKeyProbe:{
+      mode:'anthropic_messages',
+      async detect(endpoint,apiKey){
+        const models=await detectClaudeProviderModels({endpoint,apiKey});
+        return {protocol:'anthropic_messages',models};
+      }
+    },
+    async initializeApiKey(id){
+      const runtime=claudeRuntimeProvider({agent_environment_id:'claude-provider:_codex_'+id},undefined,{materializeNative:false});
+      if(!runtime?.defaultModel)throw Error('无法初始化模型');
+      await import('./sdk-runtime.js');
+      return 'prepared';
+    },
     providerForSession(session) {
       if(session.agent_environment_id)return claudeProviderIdForSession(session);
       if(managedEnv('CLAUDE_CODE_USE_BEDROCK')==='1')return 'bedrock';

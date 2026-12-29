@@ -1,3 +1,4 @@
+import {sealedApiSecret} from '../api-keys.js';
 import {loadEnvironmentModelCatalog} from './controls.js';
 import {createHash} from 'crypto';
 import {statSync} from 'fs';
@@ -5,7 +6,7 @@ import {homedir} from 'os';
 import {join} from 'path';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
-import {readAgentManagement} from '../management-store.js';
+import {runtimeProviders} from '../management-store.js';
 import {allCodexEnvironments,environmentConnection,engineForEnvironment,getCodexEnvironment} from './environments.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {runInCodexEngine} from './engine-context.js';
@@ -19,12 +20,12 @@ const pending=new Map<string,Promise<void>>();
 let timer:ReturnType<typeof setTimeout>|undefined,stopped=true;
 function sourceIdentity(id:string):string {
  const e=getCodexEnvironment(id);
- const p=e.kind==='provider'?readAgentManagement('codex').providers.find(p=>p.id===e.provider):undefined;
+ const p=e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
  const sealed=e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
  const env=typeof p?.fields.envKey==='string'?process.env[p.fields.envKey]||'':'';
  const home=process.env.CODEX_HOME||join(homedir(),'.codex');
  const files=e.kind==='native'?['config.toml','auth.json'].map(file=>{try{const stat=statSync(join(home,file));return [stat.mtimeMs,stat.size];}catch{return null;}}):null;
- return createHash('sha256').update(JSON.stringify([e.kind,e.connection,p?.fields,sealed,env,home,files])).digest('hex');
+ return createHash('sha256').update(JSON.stringify([e.kind,e.connection,p?.fields,p?.id.startsWith('_key_')?sealedApiSecret(p):sealed,env,home,files])).digest('hex');
 }
 type ModelSnapshot = Awaited<ReturnType<typeof loadEnvironmentModelCatalog>>;
 const modelCatalogs = new Map<string, { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean }>();
@@ -82,7 +83,7 @@ except Exception: print('{}')`;
 async function apiConfig(id:string,runtime?:{providerId:string;base:string;envkey:string}):Promise<{base:string;key:string;providerId:string}>{
  const e=getCodexEnvironment(id);
  if(e.kind==='provider'){
-  const p=readAgentManagement('codex').providers.find(p=>p.id===e.provider);
+  const p=runtimeProviders('codex').find(p=>p.id===e.provider);
   const env=typeof p?.fields.envKey==='string'?p.fields.envKey:'';
   return {base:typeof p?.fields.baseUrl==='string'?p.fields.baseUrl:'',providerId:e.provider||'',key:providerApiKey(e.provider!)||(env?process.env[env]||'':'')};
  }
@@ -108,7 +109,8 @@ export async function collectEngineBalance(id:string):Promise<void>{
   const e=getCodexEnvironment(id);if(!e.enabled)return;const sourceKey=sourceIdentity(id);
  const storedConfig=e.kind==='native'?nativeCodexConnectionConfig():null;
   let auth:AuthMode|null=null,runtimeProviderId:string|null=null,runtimeConfig:{providerId:string;base:string;envkey:string}|undefined;
-  try{
+  if(e.provider?.startsWith('_key_'))auth='api';
+  else try{
    const {result,config}=await runInCodexEngine(await engineForEnvironment(id),()=>withCodexConnection(async request=>({result:await request('account/read',{}),config:await request('config/read',{}).catch(()=>null)})));
    const settings=config?.config as Record<string,any>|undefined,provider=settings?.model_providers?.[settings?.model_provider];
    if(typeof settings?.model_provider==='string'&&settings.model_provider)runtimeProviderId=settings.model_provider;
@@ -161,5 +163,5 @@ export function cachedEngineBalance(id:string):Cached{
  if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>600000)return {...data,status:'stale'};
  return data;
 }
-export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
+export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),!e.provider?.startsWith('_key_')&&refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
 export async function stopEngineBalance(){stopped=true;clearTimeout(timer);await Promise.allSettled([...pending.values(),...loadingModels.values()]);modelCatalogs.clear();}

@@ -2,6 +2,10 @@
 
 平台仅启动托管会话。使用 `POST /api/sessions` 时传 `mode=session`。通过 `GET /api/sessions/:id/agent-messages` 查看自己的对话，按消息投递规则发送后续输入。已停用独立 Shell、原始终端及屏幕回放。历史记录保留，关联原生对话的旧记录可按原权限查看。程序任务仍需执行项目的程序执行权限。
 
+## 选择共享 API Key
+
+按 `project.list` 的授权范围和目标引擎的环境列表选择。显示名称含上游、可选账号、Key 和分组。若切换引擎，按可选的 `api_key_id` 在目标列表中查找同一 Key，传目标条目的 `id` 作为 `environment_id`。不要拼接绑定或使用管理页的 Key ID 代替环境 ID。各引擎可有独立默认模型，提前初始化列表不限制可选范围。官方账号只按对应引擎的授权环境选择。
+
 ## 新建 openCode、dsh 或 Pi Coding Agent 会话
 
 授权范围内可用 `conversation.read` 读取当前 agent。用 `messages[].client_id` 匹配同一条输入，`sequence` 确定顺序。将已返回的消息 `id` 传给 `after` 或 `before`，两者互斥。代理凭据只能读取本 agent，越权返回 404。重复文本不能作为重发或去重的依据。

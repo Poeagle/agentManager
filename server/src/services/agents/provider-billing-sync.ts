@@ -1,3 +1,5 @@
+import {apiSecret,library} from './api-keys.js';
+import {refreshStoredProviderBilling} from './provider-billing.js';
 import {agentDescriptors,getAgent} from './index.js';
 
 const INTERVAL_MS=60*60*1000;
@@ -6,6 +8,7 @@ let stopped=false;
 let running:Promise<void>|undefined;
 
 async function refresh(){
+ try{await refreshStoredProviderBilling(library,p=>apiSecret(library,p.id));}catch{/* Retry on next sync. */}
  for(const descriptor of agentDescriptors()){
   if(stopped)return;
   try{await getAgent(descriptor.id).management.refreshProviderBilling?.();}catch{/* A failed provider keeps its last validated rate snapshot. */}

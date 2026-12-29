@@ -233,6 +233,14 @@ export interface AgentProviderDetection {
   }>;
 }
 export interface AgentManagementPort {
+  /** An adapter can register its protocol probe for the upstream editor. */
+  apiKeyProbe?: {
+    mode: 'auto' | 'anthropic_messages';
+    detect(url:string,key:string):Promise<{protocol:AgentProviderDetection['protocol']|'anthropic_messages';models:AgentProviderDetection['models']}>;
+  };
+  /** Validate a shared key and initialize only resources independent of a project/session. */
+  initializeApiKey?(id:string,user:string):Promise<'started'|'prepared'>;
+  releaseApiKey?(id:string):Promise<void>;
   /** A Provider ID from this adapter's management catalog, resolved from the persisted session binding. */
   providerForSession?(session: AgentSession): string | null;
   inspect(force?: boolean, actorUserId?:string): Promise<AgentManagementState>;
@@ -779,7 +787,7 @@ export interface AgentControlResult extends ModelPreference {
   pending?: boolean;
 }
 export interface AgentEnvironmentPort {
-  choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string}>;
+  choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string}>;
   /** Normalize an adapter-declared environment id before persisting it. */
   storageId?(id: string): string;
   /** Validate an adapter-owned environment or empty id for a new session. */

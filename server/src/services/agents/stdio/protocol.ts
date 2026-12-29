@@ -36,6 +36,7 @@ export type Setup = {
   remote?: string;
 };
 export interface Driver {
+  command?():string;
   /** Limits applied to every custom model by this CLI profile, when known. */
   readonly modelLimits?: { contextWindow: number; maxTokens: number };
   /** The driver sends complete public messages only, with no native deltas. */

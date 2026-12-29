@@ -113,13 +113,13 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     await page.setViewportSize({width, height: desktop.height});
     const tabBox = await tabs.boundingBox();
     for (const control of [
-      navigation.getByText('2 个 Provider'),
+      navigation.getByRole('searchbox',{name:'搜索 Provider'}),
       navigation.getByRole('button', {name: '重新检测'}),
-      navigation.getByRole('button', {name: '新增 Provider'}),
+      navigation.getByRole('button', {name: '新增上游'}),
     ]) {
       await expect(control).toBeVisible();
       const box = (await control.boundingBox())!;
-      if (width >= 768) {
+      if (width >= 1000) {
         expect(Math.abs(tabBox!.y + tabBox!.height / 2 - box.y - box.height / 2)).toBeLessThan(2);
       }
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -162,7 +162,7 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
   }
   await page.setViewportSize(desktop);
-  await page.getByRole('tab', { name: 'Provider' }).click();
+  await page.getByRole('tab', { name: '官方账号' }).click();
   await page.getByRole('button', { name: '编辑 Anthropic · Claude' }).click();
   await expect(page.getByRole('textbox',{name:'Claude Provider 名称'})).toHaveValue('Anthropic');
   await expect(page.getByRole('textbox',{name:'Claude API 地址'})).toBeVisible();
@@ -326,7 +326,7 @@ test('filters, updates and reloads a long API model list without losing the defa
     await page.getByRole('button',{name:'Agent 配置'}).click();
     const search=page.getByRole('searchbox',{name:'搜索 Provider'});
     await search.fill('fixture-model-37');
-    const row=page.getByRole('table',{name:'Agent Provider'}).getByRole('row').filter({hasText:'Pi Test'});
+    const row=page.getByRole('row').filter({hasText:'Pi Test'});
     await expect(row).toContainText('0.25×');
     await page.screenshot({path:testInfo.outputPath('provider-list.png')});
     const edit=row.getByRole('button',{name:/编辑 Pi Test/});

@@ -138,12 +138,12 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     const { session } = (await create(binding)).json();
     const root = '/api/sessions/' + session.id;
     const controls = async () => (await app.inject({ url: root + '/controls', headers })).json();
-    expect((await controls()).engine_targets.map((a: any) => a.id)).not.toContain(target);
+    expect((await controls()).engine_targets.map((a: any) => a.id)).toContain(target);
     const add = await app.inject({ url: '/api/agent-management/' + target + '/providers', method:'POST', headers: write, payload: data });
     expect(add.statusCode).toBe(200);
     try {
       const before = await controls();
-      expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: [{id: environment_id, name:'Fixture'}] }));
+      expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: expect.arrayContaining([{id: environment_id, name:'Fixture'}]) }));
       const url = root + '/engine-models?agent_id=' + target + '&environment_id=' + environment_id;
       expect((await app.inject({url, headers})).json().models.map((m:any) => m.model_id)).toContain('model2');
       const c = agentContext({ ...session, project_path: db.dir });
@@ -176,17 +176,37 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       (await app.inject({ url: '/api/projects', headers: { cookie } }))
         .json()
         .agents.find((a: any) => a.id === agent).launch_providers;
-    expect(await choices()).toEqual([
-      { id: binding, name: 'Fixture', models: ['model1', 'model2'], defaultModel: 'model1' },
-    ]);
-    expect(getAgent(other).environment!.choices!(user)).toEqual([]);
+    expect(await choices()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: binding, name: 'Fixture', models: ['model1', 'model2'], defaultModel: 'model1' }),
+    ]));
+    expect(getAgent(other).environment!.choices!(user).some(p=>p.id.startsWith('provider:_key_'))).toBe(true);
     expect((await create()).statusCode).toBe(400);
-    expect((await create('provider:fixture')).statusCode).toBe(403);
+    expect((await create('provider:missing')).statusCode).toBe(403);
     expect((await create('api:' + other + ':fixture')).statusCode).toBe(403);
     expect((await create(binding, 'unavailable')).statusCode).toBe(409);
     deny();
-    expect(await choices()).toEqual([]);
+    expect((await choices()).map((p:any)=>p.id)).toEqual(['provider:fixture']);
+    expect(getAgent(other).environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
     expect((await create(binding)).statusCode).toBe(403);
+  });
+  it('launches a project agent with a shared key and prevents deletion during use', async () => {
+    const update = (payload:object) => app.inject({
+      url:'/api/agent-management/upstreams', method:'PUT', headers:write, payload,
+    });
+    const saved = await update({
+      action:'save_key', name:'Shared', baseUrl:data.fields.baseUrl, apiKey:randomUUID(),
+      initialize:[agent], fields:{protocol:'responses', models:['model1','model2']},
+    });
+    expect(saved.statusCode).toBe(200);
+    const {keyId,initialization} = saved.json();
+    expect(initialization).toEqual([{agent,status:'prepared'}]);
+    const response = await create('provider:'+keyId);
+    expect(response.statusCode).toBeLessThan(300);
+    const session = response.json().session;
+    expect(session.agent_environment_id).toBe('provider:'+keyId);
+    const context=agentContext({...session,project_path:db.dir});
+    expect((await engine.controls.read(context)).model).toBe('model2');
+    expect((await update({action:'delete_key',id:keyId})).statusCode).toBe(409);
   });
   it('owns credentials and model edits independently without changing the source or other engines', async () => {
     const url = path + '/fixture';
@@ -226,10 +246,10 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect(own.route(binding).chat).toBe(true);
     expect(saved.statusCode).toBe(200);
     expect(saved.body).not.toContain(data.apiKey);
-    expect(engine.environment!.choices!(user)).toMatchObject([{ name: 'Edited', models: ['model2'] }]);
-    expect(sharedApi.choices(user)).toMatchObject([{ name: 'Fixture', models: ['model1', 'model2'] }]);
+    expect(engine.environment!.choices!(user)[0]).toMatchObject({ name: 'Edited', models: ['model2'] });
+    expect(sharedApi.choices(user)[0]).toMatchObject({ name: 'Fixture', models: ['model1', 'model2'] });
     expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
-    expect(engine.environment!.choices!(user)).toEqual([]);
+    expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });
   it('validates Provider rates and prices each gateway request at its own rate', async () => {
     const url = path + '/fixture';

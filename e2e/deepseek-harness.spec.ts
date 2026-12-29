@@ -40,8 +40,8 @@ async function configure(page: Page, url: string) {
   await page.goto('/');
   await page.getByTitle('My account').click();
   await page.getByRole('button', { name: 'Agent 配置', exact: true }).click();
-  await page.getByRole('button', { name: '新增 Provider' }).click();
-  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('deepseek-harness');
+  await page.getByRole('tab',{name:'其他接入'}).click();
+  await page.getByRole('button',{name:'添加接入'}).click();
   const dialog = page.getByRole('dialog', { name: 'DeepSeek Harness 接入' });
   await expect(dialog.getByText(/启用 Agents 工作区插件/)).toBeVisible();
   await dialog.getByLabel('Harness 网页地址').fill(url);
@@ -69,9 +69,9 @@ async function showProviderSettings(page: Page) {
 }
 
 async function addHarnessProvider(page: Page, id: string, address: string, models: string) {
-  await page.getByRole('button', { name: '新增 Provider' }).click();
-  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('deepseek-harness');
-  const editor = page.getByRole('dialog', { name: '新增 Provider' });
+  await page.getByRole('tab',{name:'其他接入'}).click();
+  await page.getByRole('button',{name:'添加接入'}).click();
+  const editor = page.getByRole('dialog', { name: '其他接入' });
   await editor.getByLabel('Provider ID').fill(id);
   await editor.getByLabel('API 基础地址').fill(address);
   await editor.getByLabel('API Key').fill('test-only-key');
@@ -82,6 +82,7 @@ async function addHarnessProvider(page: Page, id: string, address: string, model
 }
 
 async function chooseHarnessModel(page: Page, provider: string, model: string) {
+  await page.getByRole('tab',{name:'其他接入'}).click();
   const table = page.getByRole('table', { name: 'Agent Provider', exact: true });
   await table.getByRole('button', { name: `Provider ${provider} 的模型` }).click();
   await page.getByRole('table', { name: `Provider ${provider} 的模型`, exact: true })
@@ -443,53 +444,63 @@ for (const phone of [false, true]) {
   });
 }
 
-test('creates and edits independent API Providers and selects them in managed project dialogs', async ({page}, info) => {
+test('creates one upstream and selects its API key across managed project dialogs',async({page})=>{
   await prepareProjects(page);
   await page.goto('/');
   await showProviderSettings(page);
-  const id='oa'+info.retry;
-  for(const [cli,label] of [['opencode','openCode'],['deepseek','dsh'],['pi','Pi']]){
-    const path='/api/agent-management/'+cli;
-    await page.route('**'+path+'/detect-provider',route=>route.fulfill({json:{
-      protocol:'responses',models:[{model:'fixture-gpt',name:'Test GPT',description:'',efforts:[]}]
-    }}));
-    await page.getByRole('button',{name:'新增 Provider'}).click();
-    const dialog=page.getByRole('dialog',{name:'新增 Provider'});
-    const agent=dialog.getByRole('combobox',{name:'Agent',exact:true});
-    await expect(agent.locator('option')).toContainText(['Codex','Claude','openCode','dsh','Pi','DeepSeek Harness（网页）']);
-    await agent.selectOption(cli);
-    await expect(dialog.getByLabel('Provider 接入类型')).toHaveValue('api');
-    await expect(dialog.getByText(/共享|关联已有/)).toHaveCount(0);
-    await dialog.getByLabel('Provider ID',{exact:true}).fill(id);
-    await dialog.getByLabel('显示名称',{exact:true}).fill(cli+' initial');
-    await dialog.getByLabel('OpenAI 兼容 API 地址',{exact:true}).fill('http://127.0.0.1:1/v1');
-    await dialog.getByLabel('API Key',{exact:true}).fill('fixture-only');
-    await dialog.getByRole('button',{name:/探测.*模型/}).click();
-    const saved=page.waitForResponse(r=>r.url().endsWith(path+'/providers')&&r.request().method()==='POST');
-    await dialog.getByRole('button',{name:'添加 Provider'}).click();
-    expect((await saved).ok()).toBeTruthy();
-    await expect(dialog).toHaveCount(0);
-    await page.getByRole('button',{name:'编辑 '+cli+' initial · '+label}).click();
-    const edit=page.getByRole('dialog',{name:/编辑 Provider/});
-    await expect(edit.getByText(/解除关联|来源 Provider/)).toHaveCount(0);
-    await expect(edit.getByLabel('Provider ID',{exact:true})).toHaveValue(id);
-    await expect(edit.getByLabel('OpenAI 兼容 API 地址',{exact:true})).toHaveValue('http://127.0.0.1:1/v1');
-    await expect(edit.getByLabel('API Key',{exact:true})).toHaveValue('');
-    await expect(edit.getByText('fixture-gpt').first()).toBeVisible();
-    await edit.getByLabel('显示名称',{exact:true}).fill(cli+' independent');
-    await edit.getByRole('button',{name:'保存',exact:true}).click();
-    await expect(page.getByRole('cell',{name:cli+' independent',exact:true})).toBeVisible();
-  }
+  const path='/api/agent-management/upstreams';
+  await page.route('**'+path+'/detect',route=>route.fulfill({json:{protocol:'responses',models:[
+    {model:'fixture-gpt',name:'Test GPT'},{model:'fixture-mini',name:'Mini'}]}}));
+  await page.getByRole('button',{name:'新增上游'}).click();
+  const form=page.getByRole('dialog',{name:'新增上游'});
+  await form.getByLabel('上游名称').fill('Test gateway');
+  await form.getByLabel('API 地址').fill('https://gateway.invalid/v1');
+  await form.getByLabel('Pi',{exact:true}).check();
+  await form.getByLabel('openCode',{exact:true}).check();
+  await form.getByRole('button',{name:'保存并添加 Key'}).click();
+  const dialog=page.getByRole('dialog',{name:'添加 Key · Test gateway'});
+  await dialog.getByLabel('Key 名称').fill('daily');
+  await dialog.getByLabel('API Key',{exact:true}).fill('fixture-only');
+  await dialog.getByLabel('分组').fill('A');
+  await dialog.getByRole('button',{name:'探测模型'}).click();
+  await dialog.getByLabel('Pi 默认模型').selectOption('fixture-mini');
+  const pending=page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='PUT');
+  await dialog.getByRole('button',{name:'保存 Key'}).click();
+  const result=await (await pending).json();
+  expect(JSON.stringify(result)).not.toContain('fixture-only');
+  const id=result.keyId;
+  await page.getByRole('button',{name:'编辑 Key daily'}).click();
+  const edit=page.getByRole('dialog',{name:/编辑 Key/});
+  await expect(edit.getByLabel('API Key',{exact:true})).toHaveValue('');
+  await edit.getByLabel('Key 名称').fill('review');
+  await edit.getByRole('button',{name:'保存 Key'}).click();
+  const review=page.getByRole('button',{name:'编辑 Key review'});
+  await expect(review).toBeVisible();
+  await page.getByRole('region',{name:'Test gateway',exact:true}).getByRole('button',{name:'添加 Key'}).click();
+  await dialog.getByLabel('Key 名称').fill('nightly');
+  await dialog.getByLabel('API Key',{exact:true}).fill('second-fixture-only');
+  await dialog.getByLabel('分组',{exact:true}).fill('B');
+  await dialog.getByRole('button',{name:'探测模型'}).click();
+  await dialog.getByRole('button',{name:'保存 Key'}).click();
+  const group=page.getByLabel('Key 分组');
+  await group.selectOption('B');
+  await expect(review).toHaveCount(0);
+  await page.getByRole('button',{name:'编辑 Key nightly'}).click();
+  const nightly=page.getByRole('dialog',{name:/编辑 Key/});
+  await nightly.getByRole('button',{name:'删除',exact:true}).click();
+  await nightly.getByRole('button',{name:'确认删除'}).click();
+  await expect(review).toBeVisible();
+  await expect(page.getByRole('button',{name:'编辑 Key nightly'})).toHaveCount(0);
   await page.getByRole('button',{name:'关闭平台管理'}).click();
   await page.getByRole('button',{name:'项目列表',exact:true}).click();
   await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
   const project=page.getByRole('dialog').last();
-  for(const cli of ['opencode','deepseek','pi']){
+  for(const cli of ['opencode','deepseek','pi','claude','codex']){
     await project.getByLabel('选择打开方式').selectOption(cli);
-    const provider=project.getByLabel('Provider',{exact:true});
-    await provider.selectOption({label:cli+' independent'});
-    await expect(provider).toHaveValue('api:'+cli+':'+id);
-    await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-gpt');
+    const provider=project.getByLabel(/^(Provider|新会话 Claude Provider|新 agent Codex 环境)$/);
+    if(cli==='opencode')await provider.selectOption({label:'Test gateway / review · A'});
+    await expect(provider).toHaveValue((cli==='claude'?'claude-provider:_codex_':'provider:')+id);
+    if(cli==='pi')await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-mini');
   }
 });
 
