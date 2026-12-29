@@ -1647,3 +1647,54 @@ it('limits the sharded sender check to active account sessions and tracks late b
   expect(plan.filter(line=>/SCAN usage\d+\.(statistics_report_versions|session_statistics_sources|session_statistics_events)/.test(line))).toEqual([]);
  }
 });
+
+it('serves personal usage across workers when only the server has subscription models', async()=>{
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const balance=await import('../src/services/agents/codex/engine-balance.js');
+  const {subscriptionAccounts}=await import('../src/services/agents/codex/subscription.js');
+  const {startUsageQueries}=await import('../src/services/usage-queries.js');
+  initAccountUsage();
+  initAccountStatus();
+  const db=getDb(),at=new Date().toISOString();
+  db.prepare("INSERT INTO codex_account_status VALUES('native',?,?,?,NULL)").run(
+    usageIdentity(getCodexEnvironment('native')),
+    JSON.stringify({official_subscription:true,account:{email:'fixture@example.invalid'}}),at);
+  const env='claude-provider:_codex__sub_native';
+  tab('shared','shared-thread',other,'claude','one',env);
+  receipt(source('claude','shared-thread',env),at,'shared-receipt');
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(authRoutes,{prefix:'/api'});
+  const read=(user:string,group='')=>app.inject({
+    url:'/api/auth/me/daily-usage?timezone=Asia%2FShanghai'+(group?'&view=personal&group_by='+group:''),
+    headers:{cookie:'agentmanager_session='+createSession(user)},
+  });
+  const stop=startUsageQueries();
+  try {
+    const catalog=vi.spyOn(balance,'cachedEngineModelCatalog').mockReturnValue({
+      state:'ready',checked_at:at,default_model:'test',
+      models:[{model:'test',name:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}]}],
+    });
+    expect(subscriptionAccounts(other)).toHaveLength(1);
+    for(const group of ['engine','','model','project']){
+      const response=await read(other,group);
+      expect(response.statusCode).toBe(200);
+      expect(response.json().usage).toMatchObject({requests:1,tokens:{total_tokens:60}});
+      if(group==='engine')expect(response.json().breakdown.rows).toContainEqual(
+        expect.objectContaining({key:env,usage:expect.objectContaining({requests:1})}));
+    }
+    catalog.mockRestore();
+    expect(subscriptionAccounts(other)).toHaveLength(0);
+    expect((await read(owner,'engine')).body).toContain(env);
+    db.prepare("INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES('native',?,0)").run(owner);
+    const restricted=await read(owner,'engine');
+    expect(restricted.statusCode).toBe(200);
+    expect(restricted.body).not.toContain(env);
+    expect(restricted.json().usage.requests).toBe(0);
+  } finally {
+    await stop();
+    await app.close();
+  }
+},15000);

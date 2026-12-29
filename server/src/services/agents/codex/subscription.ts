@@ -12,7 +12,7 @@ import { canUseEnvironment } from '../environment-access.js';
 
 // Reuse the existing periodic quota and model snapshots. A project listing
 // must not open a transport, contact an upstream or start an agent.
-export function subscriptionAccounts(user?: string, only?: string) {
+function subscriptionSources(user?: string, only?: string) {
   const db = getDb();
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_account_status'").get())
     return [];
@@ -23,6 +23,18 @@ export function subscriptionAccounts(user?: string, only?: string) {
       return [];
     const status = cachedAccountStatus(e.id, e);
     if (!status.official_subscription || !status.account?.email) return [];
+    return [{ environment: e, alias: subscriptionAlias(e.id), name: 'Codex · ' + e.name, email: String(status.account.email) }];
+  });
+}
+
+// Usage readers have no launch model cache. Resolve historical bindings from
+// the same persisted account identity and grants on every connection.
+export function subscriptionUsageProviders(user: string) {
+  return subscriptionSources(user).map(({ alias, name }) => ({ id: '_codex_' + alias, name }));
+}
+
+export function subscriptionAccounts(user?: string, only?: string) {
+  return subscriptionSources(user, only).flatMap(({ environment: e, alias, name, email }) => {
     const snapshot = cachedEngineModelCatalog(e.id, e);
     const allowed = snapshot.models.filter((m) => /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(m.model));
     const models = allowed.map((m) => m.model);
@@ -33,16 +45,7 @@ export function subscriptionAccounts(user?: string, only?: string) {
       efforts,
       defaultModel: models.find((id) => id === snapshot.default_model) ?? models[0],
     };
-    return [
-      {
-        alias: subscriptionAlias(e.id),
-        account: e.id,
-        accountName: e.name,
-        name: 'Codex · ' + e.name,
-        email: String(status.account.email),
-        catalog,
-      },
-    ];
+    return [{ alias, account: e.id, accountName: e.name, name, email, catalog }];
   });
 }
 

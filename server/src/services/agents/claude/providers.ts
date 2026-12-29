@@ -1,4 +1,4 @@
-import {subscriptionAccounts,subscriptionProviders} from '../codex/subscription.js';
+import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} from '../codex/subscription.js';
 import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
 import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
@@ -906,16 +906,19 @@ export async function readClaudeBalance(providerId:string,owner:string,refresh=f
 }
 
 export function claudeUsageEngines(userId: string) {
-  const providers = configuredProviders();
+  const providers = runtimeProviders('claude');
   const native = providers.find(provider => provider.id === 'anthropic');
   const engines = [native ?? {id:'anthropic', name:'Anthropic 原生', enabled:true},
     ...providers.filter(provider => provider.id !== 'anthropic')];
-  return engines.flatMap(provider => {
+  const visible = engines.flatMap(provider => {
     const id = claudeEnvironmentName(provider.id);
     if (!provider.enabled || !hasClaudeAccess(id, userId)) return [];
     return [{id, name:provider.name, enabled:provider.id !== 'anthropic' || !!native,
       aliases:provider.id === 'anthropic' ? ['native','anthropic'] : []}];
   });
+  return visible.concat(subscriptionUsageProviders(userId).map(({id,name}) => ({
+    id:claudeEnvironmentName(id), name, enabled:true, aliases:[],
+  })));
 }
 
 function hasClaudeAccess(environmentId: string, userId: string) {
