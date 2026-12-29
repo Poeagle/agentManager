@@ -19,13 +19,22 @@ test('customer model key works outside an agent and is revoked from the narrow v
 }, info) => {
   const { createServer } = await import('node:http');
   let calls = 0;
-  const upstream = createServer((req, res) => {
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY9sAAAAASUVORK5CYII=';
+  let receivedImage = false;
+  const upstream = createServer(async (req, res) => {
     if (req.url !== '/v1/responses' || req.headers.authorization !== 'Bearer fixture-model-service') {
       res.writeHead(400).end();
       return;
     }
-    req.resume();
+    let body = '';
+    for await (const chunk of req) body += chunk;
     calls++;
+    const { input } = JSON.parse(body);
+    if (input === 'disconnect after receipt') {
+      res.destroy();
+      return;
+    }
+    if (Array.isArray(input)) receivedImage = input.at(-1)?.output?.[0]?.image_url === image;
     res.writeHead(200, { 'content-type': 'application/json' }).end(
       JSON.stringify({
         id: 'response-test',
@@ -230,12 +239,28 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await editor.getByLabel('每日 Token 上限').clear();
     await editor.getByRole('button',{name:'保存'}).click();
     await expect(row).toContainText('有效');
-    expect((await send()).status()).toBe(200);
+    const post = (input: unknown) => client.post(base + '/responses', {
+      headers, data: { model: 'fixture-model', input },
+    });
+    const withImage = (image_url: string) => [
+      { role: 'user', content: 'inspect' },
+      { type: 'function_call', name: 'view_image', call_id: 'call1', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call1', output: [{ type: 'input_image', image_url }] },
+    ];
+    expect((await post(withImage('https://example.invalid/image'))).status()).toBe(400);
+    expect(calls).toBe(1);
+    expect((await post(withImage(image))).status()).toBe(200);
+    expect(receivedImage).toBe(true);
+    expect((await post('disconnect after receipt')).status()).toBe(502);
+    await row.getByRole('button', { name: '调用记录' }).click();
+    await expect(logs.locator('tbody').getByText('未收到响应头')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(logs).toHaveCount(0);
     await row.getByRole('button', { name: '作废' }).click();
     await page.getByRole('button', { name: '确认作废' }).click();
     await expect(row).toContainText('已作废');
     expect((await send()).status()).toBe(401);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     const remove = row.getByRole('button', { name: '删除' });
     await remove.click();
     const confirm = page.getByRole('dialog', { name: '删除 API Key' });
@@ -395,14 +420,15 @@ test('internal and manual keys share one table and keep usage readable on deskto
           model: i % 2 ? 'gpt-6.3-astra' : 'deepseek-flash',
           protocol: i % 2 ? 'responses' : 'chat/completions',
           stream: true,
-          status: i === 2 ? 'failed' : 'success',
-          http_status: i === 2 ? 429 : 200,
+          status: i === 2 || i === 3 ? 'failed' : 'success',
+          failure_stage: i === 3 ? 'connect_reset' : null,
+          http_status: i === 2 ? 429 : i === 3 ? null : 200,
           duration_ms: i === 2 ? 83 : 4200 + i * 718,
-          first_token_ms: i === 2 ? null : 327 + i * 68,
-          tokens_per_second: i === 2 ? null : 62.4 + i * 4,
-          input_tokens: i === 2 ? null : 2406 + i * 173,
-          cached_tokens: i === 2 ? null : 1024,
-          output_tokens: i === 2 ? null : 241 + i * 64,
+          first_token_ms: i === 2 || i === 3 ? null : 327 + i * 68,
+          tokens_per_second: i === 2 || i === 3 ? null : 62.4 + i * 4,
+          input_tokens: i === 2 || i === 3 ? null : 2406 + i * 173,
+          cached_tokens: i === 2 || i === 3 ? null : 1024,
+          output_tokens: i === 2 || i === 3 ? null : 241 + i * 64,
           reasoning_tokens: null,
           has_content: true,
         })),
@@ -428,6 +454,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(panel).toBeVisible();
   await expect(logs.getByText('62.4')).toBeVisible();
   await expect(logs.getByText('上游 HTTP 429')).toBeVisible();
+  await expect(logs.locator('tbody').getByText('建连时断开', { exact: true })).toBeVisible();
   await logs.screenshot({ path: info.outputPath('records.png') });
   await logs.getByRole('button', { name: '下一页记录' }).click();
   await expect(logs.getByText('192.168.0.90')).toBeVisible();
@@ -447,8 +474,14 @@ test('internal and manual keys share one table and keep usage readable on deskto
   const statusFilter=page.getByRole('dialog',{name:'状态筛选'});
   await statusFilter.getByRole('checkbox',{name:'失败'}).check();
   await statusFilter.getByRole('button',{name:'筛选'}).click();
-  await expect(logs.locator('tbody tr')).toHaveCount(1);
+  await expect(logs.locator('tbody tr')).toHaveCount(2);
   await expect(logs.getByText('上游 HTTP 429')).toBeVisible();
+  await logs.getByRole('button', { name: '筛选上游结果' }).click();
+  const upstreamFilter = page.getByRole('dialog', { name: '上游结果筛选' });
+  await upstreamFilter.getByRole('checkbox', { name: '建连时断开' }).check();
+  await upstreamFilter.getByRole('button', { name: '筛选' }).click();
+  await expect(logs.locator('tbody tr')).toHaveCount(1);
+  await expect(logs.locator('tbody').getByText('建连时断开', { exact: true })).toBeVisible();
   await logs.getByRole('button', { name: '缓存率排序' }).click();
   await expect(logs.getByRole('columnheader',{name:/缓存率/})).toHaveAttribute('aria-sort','ascending');
   await logs.getByRole('button',{name:'筛选缓存率'}).click();

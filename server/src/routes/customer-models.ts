@@ -35,6 +35,7 @@ import {
 } from '../services/agents/customer-models.js';
 import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
+import { ModelSetupError } from '../services/agents/model-source.js';
 import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
@@ -484,6 +485,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         }
         const log = captureCustomerCall(key.id, admission.id, body);
         let usage: Record<string, number | null> | undefined;
+        let setupFailure: ModelSetupError | undefined;
         let status = 'failed',
           http: number | null = null;
         active.set(key.id, count + 1);
@@ -537,8 +539,21 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           );
           status = 'success';
           return reply;
-        } catch {
+        } catch (error) {
           if (controller.signal.aborted) status = 'interrupted';
+          else if (http === null) {
+            const cause = error instanceof Error ? error.cause : undefined;
+            if (error instanceof ModelSetupError) setupFailure = error;
+            else if (cause instanceof ModelSetupError) setupFailure = cause;
+            req.log.warn(
+              {
+                callId: admission.id,
+                stage: setupFailure?.stage ?? 'no_response',
+                attempts: setupFailure?.attempts,
+              },
+              'Model request failed before upstream headers',
+            );
+          }
           if (reply.raw.headersSent || reply.raw.destroyed) {
             reply.raw.destroy();
             return reply;
@@ -554,9 +569,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
               source.route,
               selected.model,
               usage,
-              http !== null && http >= 400,
+              !!setupFailure || (http !== null && http >= 400),
             );
-            log.finish(status, http);
+            const stage =
+              status === 'failed' && http === null ? (setupFailure?.stage ?? 'no_response') : null;
+            log.finish(status, http, stage);
           } catch {
             req.log.warn('Unable to save customer call details');
           }

@@ -9,6 +9,7 @@ import { TableFrame, TableHeaders } from './table/DataTable';
 import {
   type Call,
   callHeaders,
+  upstreamResult,
   labels,
   useCallTable,
   cacheRate,
@@ -19,7 +20,6 @@ import {
 } from './CustomerCallTable';
 import './CustomerCalls.css';
 
-export { cacheRate };
 type Page = { calls: Call[]; can_view_content: boolean };
 type Content = { request: string; response: string; truncated: boolean };
 const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
@@ -152,7 +152,7 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
           </span>
           <span>{row.protocol}</span>
           <span>
-            {labels[row.status]} {row.http_status && `· 上游 HTTP ${row.http_status}`}
+            {labels[row.status]} {upstreamResult(row) && '· ' + upstreamResult(row)}
           </span>
           <span>缓存率 {cacheRate(row)}</span>
           <span>推理 Token {number(row.reasoning_tokens)}</span>
@@ -278,7 +278,7 @@ function Records({ url }: { url: string }) {
                 >
                   {labels[r.status]}
                 </span>
-                {r.http_status != null && <small>上游 HTTP {r.http_status}</small>}
+                {upstreamResult(r) && <small>{upstreamResult(r)}</small>}
               </td>
               <td data-label="输入">{number(r.input_tokens)}</td>
               <td data-label="缓存 / 缓存率">

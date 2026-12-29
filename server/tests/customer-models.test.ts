@@ -498,6 +498,35 @@ it('recognizes subscription SSE without a reliable content type and never replay
   expect(calls[1]).toMatchObject({ status: 'success', stream: true, cached_tokens: 12 });
 });
 
+it('keeps setup failures distinct from an ambiguous submission in the log and daily budgets', async () => {
+  const key = await subscriptionKey();
+  expect((await edit(key.id, { daily_token_limit: 20 })).statusCode).toBe(200);
+  const { ModelSetupError } = await import('../src/services/agents/model-source.js');
+  upstream.mockRejectedValueOnce(
+    new TypeError('private', { cause: new ModelSetupError('connect_reset', 3) }),
+  );
+  const result = await send(key, question);
+  expect(result.statusCode).toBe(502);
+  expect(result.body).not.toContain('private');
+  expect((await list()).keys[0]).toMatchObject({ today: 1, today_tokens: 0 });
+  upstream.mockRejectedValueOnce(
+    new TypeError('private', { cause: Object.assign(new Error('private'), { code: 'ECONNRESET' }) }),
+  );
+  expect((await send(key, question)).statusCode).toBe(502);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect((await list()).keys[0]).toMatchObject({ today: 2, today_tokens: null });
+  expect((await send(key, question)).json().error.code).toBe('usage_unknown');
+  const resultLog = await app.inject({
+    url: url + '/' + key.id + '/calls?view=table',
+    headers: { cookie: admin },
+  });
+  expect(resultLog.body).not.toContain('private');
+  expect(resultLog.json().calls).toMatchObject([
+    { status: 'failed', http_status: null, failure_stage: 'no_response' },
+    { status: 'failed', http_status: null, failure_stage: 'connect_reset' },
+  ]);
+});
+
 it('preserves requested streaming on a pre-stream failure and rejects untrusted HTML', async () => {
   const { key } = await setup();
   upstream.mockResolvedValueOnce(

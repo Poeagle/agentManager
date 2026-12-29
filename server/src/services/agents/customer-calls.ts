@@ -9,7 +9,7 @@ export function customerCalls(key: string, user: string, before: number, limit: 
   if (!owner) return;
   const rows = db
     .prepare(
-      `SELECT c.id,c.started_at,c.ip,c.cache_session,c.model,c.protocol,c.stream,c.http_status,
+      `SELECT c.id,c.started_at,c.ip,c.cache_session,c.model,c.protocol,c.stream,c.http_status,c.failure_stage,
    CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
    c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
    EXISTS(SELECT 1 FROM customer_call_content WHERE call_id=c.id) AS has_content
@@ -116,7 +116,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     if (Array.isArray(final.output) && (!streamed || final.output.length)) output = snapshot(final.output);
     else if (typeof final.output_text === 'string') output = snapshot(final.output_text);
   }
-  function finish(status: string, http: number | null) {
+  function finish(status: string, http: number | null, failureStage: string | null = null) {
     const elapsed = Math.round(performance.now() - start);
     const n = tokens.output_tokens ?? 0;
     const speed =
@@ -127,13 +127,14 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     const db = getDb();
     const updated = db
       .prepare(
-        `UPDATE customer_model_calls SET status=?,http_status=?,duration_ms=?,stream=COALESCE(?,stream),
+        `UPDATE customer_model_calls SET status=?,http_status=?,failure_stage=?,duration_ms=?,stream=COALESCE(?,stream),
      first_token_ms=?,tokens_per_second=?,input_tokens=?,cached_tokens=?,output_tokens=?,reasoning_tokens=?
      WHERE key_id=? AND id=?`,
       )
       .run(
         status === 'success' ? (endState ?? status) : status,
         http,
+        failureStage,
         elapsed,
         streamed === undefined ? null : Number(streamed),
         first === undefined ? null : Math.round(first - start),

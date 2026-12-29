@@ -28,6 +28,18 @@ export type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']
   accountName?: string;
 };
 
+// Only adapters that know the upstream has not received a model request may
+// signal this. Ordinary fetch failures leave delivery and usage unknown.
+export class ModelSetupError extends Error {
+  constructor(
+    readonly stage: 'authorization' | 'dns' | 'connect' | 'connect_timeout' | 'connect_reset' | 'certificate' | 'tls',
+    readonly attempts: number,
+    message = 'Upstream setup failed',
+  ) {
+    super(message);
+  }
+}
+
 export interface ModelSource {
   gatewayAliases(): Map<string, string>;
   account(user: string, binding: string): ModelAccount;

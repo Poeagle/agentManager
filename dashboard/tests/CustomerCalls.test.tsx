@@ -124,7 +124,7 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
       '协议',
       '传输方式',
       '状态',
-      '上游 HTTP',
+      '上游结果',
       '输入',
       '缓存',
       '缓存率',
@@ -170,7 +170,7 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     expect(screen.getByText('没有匹配的调用记录')).toBeVisible();
     clear();
     fill('耗时', '耗时最大值', '0.54');
-    choose('上游 HTTP', '429');
+    choose('上游结果', '429');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-0');
     clear();
@@ -182,6 +182,42 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     choose('模型', 'model-16');
     expect(table.getAllByRole('row')).toHaveLength(2);
     expect(first()).toHaveTextContent('model-16');
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('shows setup failures separately from legacy rows and allows filtering them', async () => {
+  const client = new QueryClient();
+  vi.mocked(fetchJSON).mockResolvedValueOnce({
+    calls: ['connect_reset', 'no_response', null].map((failure_stage, id) => ({
+      id,
+      started_at: 1234,
+      model: 'fixture',
+      status: 'failed',
+      protocol: 'responses',
+      stream: true,
+      http_status: null,
+      failure_stage,
+    })),
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <CustomerCalls name="fixture" url="/setup" onClose={() => {}}>
+        {null}
+      </CustomerCalls>
+    </QueryClientProvider>,
+  );
+  try {
+    expect(await screen.findByText('建连时断开')).toBeVisible();
+    expect(screen.getByText('未收到响应头')).toBeVisible();
+    expect(screen.getByText('原因未留存')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '筛选上游结果' }));
+    const popup = within(screen.getByRole('dialog', { name: '上游结果筛选' }));
+    fireEvent.click(popup.getByRole('checkbox', { name: '建连时断开' }));
+    fireEvent.click(popup.getByRole('button', { name: '筛选' }));
+    expect(screen.getAllByText('失败')).toHaveLength(1);
   } finally {
     view.unmount();
     client.clear();

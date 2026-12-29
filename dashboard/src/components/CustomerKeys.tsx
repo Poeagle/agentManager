@@ -24,7 +24,8 @@ import {
 import { Dialog } from './Dialog';
 import './CustomerKeys.css';
 import { TableFrame, TableSpanningCell } from './table/DataTable';
-import { CustomerCalls, cacheRate } from './CustomerCalls';
+import { CustomerCalls } from './CustomerCalls';
+import { cacheRate } from './CustomerCallTable';
 const path = '/agent-management/customer-keys';
 type Account = {
   id: string;

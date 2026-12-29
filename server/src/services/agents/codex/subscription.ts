@@ -1,5 +1,6 @@
 import { accountLabel } from '../api-keys.js';
-import { modelAccount, type AccountSource } from '../model-source.js';
+import { subscriptionDispatcher } from './subscription-transport.js';
+import { modelAccount, ModelSetupError, type AccountSource } from '../model-source.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
@@ -233,7 +234,10 @@ export async function sendSubscription(
   });
   const send = async (refresh: boolean) => {
     signal.throwIfAborted();
-    const headers = await authorization(account, email, refresh);
+    const headers = await authorization(account, email, refresh).catch((err) => {
+      const message = ['订阅登录已变化', '订阅登录不可用'].includes(err?.message) ? err.message : '订阅授权失败';
+      throw new ModelSetupError('authorization', 0, message);
+    });
     // Token rotation can change auth.json and invalidate the model snapshot.
     // Recheck the live grant after the RPC without requiring another catalog fetch.
     const current = allCodexEnvironments(true).find((e) => e.id === account);
@@ -243,8 +247,9 @@ export async function sendSubscription(
       !getDb().prepare('SELECT 1 FROM users WHERE id=? AND disabled=0').get(user) ||
       cachedAccountStatus(account, current).account?.email !== email
     )
-      throw Error('账号已变化');
-    return fetch(endpoint, {
+      throw new ModelSetupError('authorization', 0, '账号已变化');
+    const init: RequestInit & { dispatcher: typeof subscriptionDispatcher } = {
+      dispatcher: subscriptionDispatcher,
       method: 'POST',
       redirect: 'error',
       signal,
@@ -257,7 +262,8 @@ export async function sendSubscription(
         session_id: key,
         conversation_id: key,
       },
-    });
+    };
+    return fetch(endpoint, init);
   };
   const requestedAt = Date.now();
   let response = await send(false);

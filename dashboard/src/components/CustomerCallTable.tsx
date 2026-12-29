@@ -12,6 +12,7 @@ export type Call = {
   stream: boolean;
   status: string;
   http_status: number | null;
+  failure_stage?: string | null;
   duration_ms: number | null;
   first_token_ms: number | null;
   tokens_per_second: number | null;
@@ -29,6 +30,22 @@ export const labels: Record<string, string> = {
   incomplete: '未完成',
   unknown: '未知',
 };
+
+const failureLabels: Record<string, string> = {
+  authorization: '订阅授权失败',
+  dns: '域名解析失败',
+  connect: '连接失败',
+  connect_timeout: '建连超时',
+  connect_reset: '建连时断开',
+  certificate: '证书验证失败',
+  tls: 'TLS 握手失败',
+  no_response: '未收到响应头',
+};
+export function upstreamResult(row: Call) {
+  if (row.http_status != null) return '上游 HTTP ' + row.http_status;
+  if (row.status !== 'failed') return null;
+  return failureLabels[row.failure_stage ?? ''] ?? '原因未留存';
+}
 
 type Usage = Pick<Call, 'input_tokens' | 'cached_tokens'>;
 function percentage({ input_tokens: input, cached_tokens: cached }: Usage) {
@@ -96,7 +113,7 @@ function columns(canView: boolean): TableColumn<Call>[] {
     { key: 'protocol', title: '协议', filterMode: 'enum', value: protocolLabel },
     { key: 'stream', title: '传输方式', filterMode: 'enum', value: streamLabel },
     { key: 'status', title: '状态', filterMode: 'enum', value: (r) => labels[r.status] ?? '未知' },
-    { key: 'http', title: '上游 HTTP', filterMode: 'enum', value: (r) => r.http_status },
+    { key: 'http', title: '上游结果', filterMode: 'enum', value: (r) => r.http_status ?? upstreamResult(r) },
     metric('input', '输入', (r) => r.input_tokens),
     metric('cached', '缓存', (r) => r.cached_tokens),
     metric('rate', '缓存率', percentage, '%'),
