@@ -163,7 +163,7 @@ require('node:readline')
             stream: true,
             instructions: 'native instructions ' + mode + ' token=hide-me',
             input: [{ role: 'user', content: 'not a system instruction' }],
-            tools: [{ type: 'function', name: 'read' }],
+            tools: [{ type: 'function', name: 'read' }, { type: 'function', name: 'write' }],
             test: mode,
           }),
         }).then(async (r) => {

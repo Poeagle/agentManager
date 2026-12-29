@@ -32,6 +32,8 @@ type AgentStreamEvent = {
     native_retry?: {message_id: string; started_at: string} | null;
     /** Transient public progress before the next text or native tool event. */
     progress_label?: string;
+    /** Redacted trailing text of a file being generated. Never a committed edit. */
+    write_preview?: string;
     stage: 'waiting' | 'tools' | 'answering' | 'finishing' | 'idle';
 } | {
     type: 'unavailable';

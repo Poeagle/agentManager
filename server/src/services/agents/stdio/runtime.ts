@@ -44,7 +44,7 @@ export class Runtime implements Events {
   private previewing = false;
   private summary = '';
   private summaryTimer?: NodeJS.Timeout;
-  private progress?: string;
+  private progress?: {label: string; writePreview?: string};
   private providerError = '';
   private idleTimer?: NodeJS.Timeout;
   private interruptTimer?: NodeJS.Timeout;
@@ -137,7 +137,8 @@ export class Runtime implements Events {
       turn_id: this.turn ?? null,
       started_at: this.started,
       completed_at: this.ended,
-      progress_label: this.progress,
+      progress_label: this.progress?.label,
+      write_preview: this.progress?.writePreview,
       stage: !this.turn
         ? 'idle'
         : this.output
@@ -214,9 +215,9 @@ export class Runtime implements Events {
             });
             try { this.journal.saveStartup(records); } catch { /* Optional history must not reject the prompt. */ }
           },
-          progress: (label) => {
-            if (this.turn !== turn || this.progress === label) return;
-            this.progress = label;
+          progress: (label, writePreview) => {
+            if (this.turn !== turn || (this.progress?.label === label && this.progress.writePreview === writePreview)) return;
+            this.progress = {label, writePreview};
             const state = this.streamState();
             for (const emit of this.listeners) emit({ type: 'patch', upserts: [], deltas: [], state });
           },

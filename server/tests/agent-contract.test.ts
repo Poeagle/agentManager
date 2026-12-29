@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.24.0');
+    expect(contract.version).toBe('7.25.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.description)
       .toContain('fields.providerRateMultiplier');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.startup_context)
@@ -208,6 +208,7 @@ describe('Agent API contract', () => {
     const stream=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream');
     expect(stream?.description).toContain('Browser-only optional fresh_interest');
     expect(stream?.description).toContain('tool_command_result');
+    expect(stream?.description).toContain('write_preview');
     expect(stream?.keywords).toContain('新开预热');
     expect(stream?.description).toContain('after_message_id');
     expect(stream?.description).toContain('tool_name, input_preview, arguments_preview and result_preview');

@@ -1175,6 +1175,18 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-model-tooltip dt,.conversation-model-tooltip small {color:var(--text-secondary);}
 .conversation-model-tooltip dd {margin:0;min-width:0;}
 
+.session-chat-write-preview {
+  margin:4px 0 10px;
+  padding:6px 10px;
+  max-height:10lh;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  font:12px/1.5 var(--font-mono,monospace);
+  border-inline-start:2px solid var(--accent);
+  color:var(--text-secondary);
+}
+.session-chat-thinking:has(+ .session-chat-write-preview) {padding-bottom:0;}
 .session-chat-stream-status {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px;color:var(--text-secondary);font-size:12px;margin-top:4px;}
 .session-chat-stream-status .session-chat-elapsed {margin-left:2px;}
 .session-chat-thinking-summary {display:flex;align-items:baseline;gap:6px;white-space:nowrap;overflow-x:auto;max-width:100%;}

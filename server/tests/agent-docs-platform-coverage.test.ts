@@ -85,6 +85,9 @@ it('finds live tool details through the authorized conversation socket', async (
   const commands=await app.inject({url:'/api/agent-docs/apis',query:{q:'加载完整命令',method:'WS'},headers});
   expect(commands.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
   expect(JSON.stringify(detail.json().endpoint)).toContain('tool_command_result');
+  const preview=await app.inject({url:'/api/agent-docs/apis',query:{q:'实时预览文件写入',method:'WS'},headers});
+  expect(preview.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('write_preview');
   const hint=await app.inject({url:'/api/agent-docs/apis',query:{q:'新开预热',method:'WS'},headers});
   expect(hint.json().endpoints[0]).toMatchObject({endpoint_id,transport:'socket'});
   expect(JSON.stringify(detail.json().endpoint)).toContain('fresh_interest');

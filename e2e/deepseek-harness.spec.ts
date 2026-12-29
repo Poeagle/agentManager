@@ -522,6 +522,13 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     if(input.test==='reject'){ res.writeHead(429).end('private upstream'); return; }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     if((input.test==='meter'||input.test==='shell-meter')&&++meterRequests<=4){
+      if(meterRequests===2||meterRequests===3){
+        res.write('data: {"type":"response.output_item.added","item":{"type":"function_call","name":"write"}}\n\n');
+        const args=(delta:string)=>res.write('data: '+JSON.stringify({type:'response.function_call_arguments.delta',delta})+'\n\n');
+        args('{"path":"demo.html","content":"<main>正在绘制\\n');
+        await new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
+        args('x'.repeat(5006)+'骑车</main> token=demo-private"}');
+      }
       await new Promise<void>(resolve=>{advance=resolve;res.once('close',resolve);});
     }
     if(input.test==='stream'){
@@ -566,6 +573,17 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const result=await page.request.post(path,{data:{id,name:id,kind:'api',apiKey:'test-only',fields:{
       baseUrl:'http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1',models:['model1','gpt-6.2-sol'],protocol:'responses'}}});
     expect(result.ok()).toBeTruthy();
+    const catalog=await (await page.request.get('/api/projects')).json();
+    const source=catalog.agents.find((agent:{id:string})=>agent.id===cli)
+      .launch_providers.find((choice:{name:string})=>choice.name===id);
+    expect(source.api_key_id).toBeTruthy();
+    await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+      {id:'account:fixture',api_key_id:source.api_key_id,kind:'account',name:'Shared',auth_mode:'account',enabled:true,subscription_plan:'pro'}
+    ]}}));
+    await page.route('**/api/codex/environments/*/quota',route=>route.fulfill({json:{
+      quota:{remainingPercent:92,usedPercent:8,checkedAt:'2026-12-29T01:37:01Z'}
+    }}));
+    await page.route('**/api/codex/environments/*/reset-credits',route=>route.fulfill({json:{usageCredits:{balance:'19724.88'}}}));
     await page.goto('/');
     await page.getByRole('button',{name:'项目列表',exact:true}).click();
     await page.getByRole('button',{name:'打开项目 '+projects[0]}).click();
@@ -590,6 +608,10 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByRole('button',{name:'新开',exact:true})).toBeEnabled();
     await send('1');
     await expect(chat.getByText('first reply',{exact:true})).toBeVisible();
+    const account=chat.locator('.conversation-active-account');
+    await expect(account).toContainText('19724.88 Credits');
+    await expect(account).toContainText('(92%)');
+    await expect(account.locator('time')).toHaveAttribute('datetime','2026-12-29T01:37:01Z');
     await send('在不在啊');
     await expect(chat.getByText('second reply',{exact:true})).toBeVisible();
     const assertStartup=async()=>{
@@ -690,9 +712,20 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(effort).toHaveValue('medium');
     advance!();
     await expect.poll(()=>meterRequests).toBe(2);
+    const draft=chat.getByLabel('正在生成的文件内容');
+    const inspectDraft=async()=>{
+      await expect(draft).toContainText('<main>正在绘制');
+      await expect(draft.locator('main')).toHaveCount(0);
+      advance!();
+      await expect(draft).toContainText('骑车</main> token=[隐藏]');
+      await expect(draft).not.toContainText('demo-private');
+      expect(await draft.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight-el.scrollTop<=el.clientHeight+2)).toBe(true);
+    };
+    await inspectDraft();
     const tool=chat.getByRole('button',{name:/agent_manager_agents.*失败/});
     for(const reload of [false,true]){
       if(reload)await page.reload();
+      await expect(draft).toContainText('骑车</main> token=[隐藏]');
       await expect(chat.locator('.session-chat-progress-pending .session-chat-message-statistics').first()).toHaveAttribute('title', /Total 120.*Cache 60/);
       await expect(chat.locator('.session-chat-thinking')).toHaveCount(0);
       await expect(chat.locator('.session-chat-agent-icon [data-agent-icon="'+cli+'"]').first()).toBeVisible();
@@ -708,6 +741,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     advance!();
     const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
     await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+    await expect(draft).toHaveCount(0);
     expect(efforts.slice(-2)).toEqual(['low','low']);
     await page.reload();
     await expect.poll(rows).toEqual([...first,'stream','首段追加完毕','reject','approve','approved','meter','measured']);
@@ -768,7 +802,9 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByRole('separator',{name:'新开会话'})).toBeVisible();
     await checkArchivedUsage();
     await send('post-reset');
-    await expect(chat.getByText('post-reset',{exact:true})).toBeVisible();
+    // The optimistic bubble can precede the POST. Reload only after the agent's receipt.
+    const resetInput=chat.getByRole('article').filter({has:page.getByText('post-reset',{exact:true})});
+    await expect(resetInput.getByRole('status',{name:'已发送'})).toBeVisible();
     await page.reload();
     await expect(chat.getByText('post-reset',{exact:true})).toHaveCount(1);
     await checkArchivedUsage();
@@ -780,6 +816,8 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByText('fresh answer',{exact:true})).toBeInViewport();
     await send('shell-meter');
     await expect.poll(()=>meterRequests).toBe(3);
+    await inspectDraft();
+    await expect(draft).toBeInViewport();
     advance!();
     await expect.poll(()=>meterRequests).toBe(4);
     const shell = chat.locator('.session-chat-live-tool').filter({hasText:'printf start'});

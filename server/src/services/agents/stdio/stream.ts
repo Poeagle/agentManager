@@ -1,12 +1,30 @@
+import { redactText } from '../../conversation-activity.js';
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 
 export interface ProviderEvents {
   startup?(instructions: string): void;
-  progress(label: string): void;
+  progress(label: string, writePreview?: string): void;
   thinking?(text: string): void;
   preview?(text: string): void;
   failed(reason: string): void;
+}
+
+// Accept only a top-level content string, optionally preceded by a path.
+// Stop at its closing quote. Never splice later fields into an incomplete value.
+function writePreview(args: string) {
+  const prefix = /^\s*\{\s*(?:"(?:path|filePath|file_path)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*)?"content"\s*:\s*"/.exec(args);
+  if (!prefix) return;
+  try {
+    if (prefix[1] && /(?:^|[\\/])(?:\.env(?:\.|$)|\.ssh[\\/]|credentials\b)|\.(?:pem|key)$/i.test(JSON.parse(prefix[1]))) return;
+    const value = args.slice(prefix[0].length);
+    // Incomplete escapes are retried with the next fragment.
+    const raw = /^(?:[^"\\]|\\(?:u[\da-fA-F]{4}|["\\/bfnrt]))*/.exec(value)![0];
+    const text = JSON.parse('"' + raw + '"') as string;
+    if (/-----BEGIN [^-\n]*PRIVATE KEY/.test(text)) return;
+    const safe = redactText(text.replace(/\b(?:sk-|ghp_|github_pat_)[\w-]*/g, '[隐藏]')).replace(/[\uD800-\uDBFF]$/, '');
+    return safe.length > 2000 ? '…' + safe.slice(-1999).replace(/^[\uDC00-\uDFFF]/, '') : safe || undefined;
+  } catch { return; }
 }
 
 // Some gateways interleave named keepalives without a data field. SDKs
@@ -17,8 +35,12 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
   let pending = '';
   let label = '';
   let completed = false;
+  let draft: string | undefined;
   const progress = (next: string) => {
-    if (next !== label) events?.progress(next);
+    if (next !== label) {
+      if (draft) events?.progress(next, draft);
+      else events?.progress(next);
+    }
     label = next;
   };
   let heartbeats = 0;
@@ -36,26 +58,40 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
     if (!completed && events)
       progress((phase || '等待模型继续输出') + ' · 上游心跳 ' + ++heartbeats + ' 次');
   }
-  // A tool argument can contain credentials or an entire document. Count
-  // incoming fragments only, never preview or retain them, even on reconnect.
+  // Bound the temporary JSON prefix and parse only at the progress cadence.
+  let writeArgs: string | undefined;
+  let trailing: NodeJS.Timeout | undefined;
   let argumentLabel = '正在生成工具参数';
   let multipleTools = false;
+  let startedTool = false;
+  let itemId: string | undefined;
   function beginArguments(name: unknown, parallel = false) {
     // Counts belong to the request. Never attribute parallel calls to just one tool.
     reportArguments();
-    multipleTools ||= parallel || characters > 0;
-    argumentLabel = !multipleTools && typeof name === 'string' && toolNames?.has(name)
-      ? '正在生成 ' + name + ' 的调用参数' : '正在生成工具参数';
-    if (!multipleTools || characters) change(argumentLabel);
+    multipleTools ||= parallel || startedTool || characters > 0;
+    startedTool = true;
+    const declared = !multipleTools && typeof name === 'string' && toolNames?.has(name) ? name : '';
+    writeArgs = /^(write|write_file)$/i.test(declared) ? '' : undefined;
+    draft = undefined;
+    argumentLabel = declared ? '正在生成 ' + declared + ' 的调用参数' : '正在生成工具参数';
+    if (!parallel || characters) change(argumentLabel);
   }
   function reportArguments() {
-    if (reported === characters) return;
+    clearTimeout(trailing);
+    trailing = undefined;
+    if (completed || reported === characters) return;
+    draft = writeArgs ? writePreview(writeArgs) : undefined;
     reported = characters;
     lastReport = performance.now();
     change(argumentLabel + ' · 已接收 ' + characters + ' 个字符');
   }
   function count(value: unknown) {
-    if (typeof value === 'string') for (const _ of value) characters++;
+    if (typeof value !== 'string') return;
+    for (const _ of value) characters++;
+    if (writeArgs !== undefined) {
+      writeArgs = writeArgs.length + value.length <= 128 * 1024 ? writeArgs + value : undefined;
+      trailing ??= setTimeout(reportArguments, 250).unref();
+    }
   }
   function observe(event: any) {
     const delta = event.choices?.[0]?.delta;
@@ -85,22 +121,30 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
       (delta?.reasoning_content && !delta.content)
     )
       change('模型正在推理');
-    // Expose only the provider's display stream. Never copy reasoning
-    // items, signatures, encrypted state, or tool argument deltas.
+    // Keep reasoning items, signatures, encrypted state and tool arguments
+    // out of assistant text and summaries.
     const summary = type === 'response.reasoning_summary_text.delta' ? event.delta : delta?.reasoning_content;
     if (typeof summary === 'string' && summary) events?.thinking?.(summary);
     const text = type === 'response.output_text.delta' ? event.delta : delta?.content;
     if (typeof text === 'string' && text) {
       reportArguments();
+      draft = writeArgs = undefined;
       phase = label = '';
       heartbeats = 0;
       events?.preview?.(text);
     }
     if (type === 'response.output_text.done') change('等待模型继续输出');
     const item = type === 'response.output_item.added' && event.item?.type;
-    if (item === 'function_call' || item === 'custom_tool_call') beginArguments(event.item.name);
-    if (type === 'response.function_call_arguments.delta' || type === 'response.custom_tool_call_input.delta')
+    if (item === 'function_call' || item === 'custom_tool_call') {
+      beginArguments(event.item.name);
+      itemId = event.item.id;
+      if (item === 'custom_tool_call') writeArgs = undefined;
+    }
+    if (type === 'response.function_call_arguments.delta' || type === 'response.custom_tool_call_input.delta') {
+      if (writeArgs !== undefined && ((event.item_id && event.item_id !== itemId) || type !== 'response.function_call_arguments.delta'))
+        beginArguments(undefined, true);
       count(event.delta);
+    }
     if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length) {
       for (const call of delta.tool_calls) {
         if (!multipleTools && (call?.function?.name || delta.tool_calls.length > 1 || call?.index > 0))
@@ -155,6 +199,10 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
     return records.filter(Boolean).map(frame).join('');
   }
   return new Transform({
+    destroy(error, next) {
+      clearTimeout(trailing);
+      next(error);
+    },
     transform(bytes, _encoding, next) {
       try {
         next(null, feed(decoder.write(bytes), false));

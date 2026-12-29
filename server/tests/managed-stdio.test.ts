@@ -1513,6 +1513,65 @@ describe('managed provider events', () => {
     expect(progress.mock.calls.at(-1)).toEqual(['正在生成工具参数 · 已接收 4 个字符']);
     expect(JSON.stringify(progress.mock.calls)).not.toMatch(/秘密|private/);
   });
+  it.each(['chat','responses'])('previews only declared write content while %s arguments are incomplete', async protocol => {
+    const progress = vi.fn(), preview = vi.fn();
+    const tap = providerStream({ progress, preview, failed:vi.fn() }, new Set(['write']));
+    const send = (frame:unknown) => tap.write('data: '+JSON.stringify(frame)+'\n\n');
+    const start = (name:string,index:number) => protocol==='chat'
+      ? send({choices:[{delta:{tool_calls:[{index,function:{name}}]}}]})
+      : send({type:'response.output_item.added',item:{type:'function_call',name}});
+    const args = (delta:string) => protocol==='chat'
+      ? send({choices:[{delta:{tool_calls:[{index:0,function:{arguments:delta}}]}}]})
+      : send({type:'response.function_call_arguments.delta',delta});
+    start('write',0);
+    args('{"path":"demo.html","content":"<html>首段\\n密钥 token=hide-me\\');
+    expect(progress.mock.calls.at(-1)?.[1]).toContain('<html>首段\n密钥 token=[隐藏]');
+    args('n追加😀","password":"private"}');
+    tap.end('data: [DONE]\n\n');
+    await tap.toArray();
+    expect(progress.mock.calls.at(-1)?.[1]).toContain('\n追加😀');
+    expect(JSON.stringify(progress.mock.calls)).not.toMatch(/private|hide-me/);
+    expect(preview).not.toHaveBeenCalled();
+  });
+  it.each(['read','write','undeclared'])('does not project unrelated or nested %s arguments',async name=>{
+    const progress=vi.fn();
+    const tap=providerStream({progress,failed:vi.fn()},new Set(['read','write']));
+    const args=name==='write'?{other:{content:'private'}}:{content:'private'};
+    tap.end('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,function:{name,arguments:JSON.stringify(args)}}]}}]})+'\n\n');
+    await tap.toArray();
+    expect(JSON.stringify(progress.mock.calls)).not.toContain('private');
+  });
+  it('never joins parallel argument streams even when both calls start before any text',async()=>{
+    const progress=vi.fn();
+    const tap=providerStream({progress,failed:vi.fn()},new Set(['write','read']));
+    const frames=[
+      {type:'response.output_item.added',item:{type:'function_call',name:'read',id:'a'}},
+      {type:'response.output_item.added',item:{type:'function_call',name:'write',id:'b'}},
+      {type:'response.function_call_arguments.delta',item_id:'a',delta:'{"content":"private'},
+    ];
+    tap.end(frames.map(frame=>'data: '+JSON.stringify(frame)+'\n\n').join(''));
+    await tap.toArray();
+    expect(JSON.stringify(progress.mock.calls)).not.toContain('private');
+  });
+  it('bounds the write preview after redaction and falls back to counts for sensitive or oversized files',async()=>{
+    for(const args of [
+      {content:'x'.repeat(5006)+'<footer>尾部',filePath:'index.html'},
+      {file_path:'/work/.env.local',content:'private'},
+      {path:'demo.txt',content:'x'.repeat(131072)+'private'},
+    ]){
+      const progress=vi.fn();
+      const tap=providerStream({progress,failed:vi.fn()},new Set(['write']));
+      const call={index:0,function:{name:'write',arguments:JSON.stringify(args)}};
+      tap.end('data: '+JSON.stringify({choices:[{delta:{tool_calls:[call]}}]})+'\n\n');
+      await tap.toArray();
+      const [label,draft]=progress.mock.calls.at(-1)!;
+      expect(label).toContain('个字符');
+      if(args.filePath){
+        expect(draft).toHaveLength(2000);
+        expect(draft).toMatch(/^…x+<footer>尾部$/);
+      }else expect(draft).toBeUndefined();
+    }
+  });
   it('coalesces chat tool chunks and flushes the real total without repeating private data', async () => {
     const progress = vi.fn(), preview = vi.fn();
     const tap = providerStream({ progress, preview, failed: vi.fn() });

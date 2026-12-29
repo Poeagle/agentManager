@@ -326,6 +326,39 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   expect(header.container.textContent).not.toContain('余额');
 });
 
+it.each(['pi','deepseek','opencode'])('follows the actual subscription across %s launches and permission changes',async agent_id=>{
+  client.setQueryData(['auth-status'], {user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  const id='opaque-launch';
+  const agents=[{id:agent_id,launch_providers:[{id,api_key_id:'shared'}]}];
+  client.setQueryData(['projects'],{agents});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    provider('unrelated',{name:'same',api_key_id:'different'}),
+    provider('account:actual',{name:'same',api_key_id:'shared',subscription_plan:'pro'}),
+  ]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(92));
+  vi.mocked(fetchJSON).mockResolvedValue({usageCredits:{balance:'19724.88'}});
+  const header=(binding:string,phone=false)=><QueryClientProvider client={client}>
+    <ActiveSessionAccountStatus phone={phone} session={{agent_id,agent_environment_id:binding,agent_account_label:'same'} as Session}/>
+  </QueryClientProvider>;
+  const view=render(header(id));
+  expect(await screen.findByText('(92%)')).toBeVisible();
+  expect(await screen.findByText('19724.88 Credits')).toBeVisible();
+  expect(screen.getByText('Pro')).toBeVisible();
+  expect(view.container.querySelector('time')).toHaveAttribute('datetime',quota(92).quota.checkedAt);
+  expect(api.codexEnvironments.quota).toHaveBeenCalledWith('account:actual');
+  expect(api.codexEnvironments.quota).toHaveBeenCalledTimes(1);
+  await act(async()=>{client.setQueryData(['agent-weekly-quota','codex','account:actual'],quota(90));});
+  expect(await screen.findByText('(90%)')).toBeVisible();
+  view.rerender(header(id,true));
+  expect(await screen.findByRole('button')).toHaveAccessibleName(/90%/);
+  view.rerender(header('other'));
+  expect(view.container.textContent).toBe('same');
+  view.rerender(header(id));
+  await act(async()=>{client.setQueryData(['rbac-me'],{permissions:{}});});
+  await waitFor(()=>expect(view.container.textContent).toBe('same'));
+});
+
 function codexHeader(id: string) {
   const session = {cli_type:'codex', agent_environment_id:id, agent_account_label:id} as Session;
   return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;

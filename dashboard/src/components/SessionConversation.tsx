@@ -143,6 +143,7 @@ import "./SessionConversation.css";
 
 interface LiveProgress {
   progress_label?: string;
+  write_preview?: string;
   turn_id: string | null;
   started_at: string | null;
   completed_at?: string | null;
@@ -155,6 +156,17 @@ const phoneHistoryPage = {limit:"12"};
 
 // A runtime question can precede its history row. Both representations
 // belong to the same draft even when their message IDs differ.
+function WritePreview({text}:{text:string}) {
+  const body=useRef<HTMLPreElement>(null);
+  const follow=useRef(true);
+  useLayoutEffect(()=>{
+    const node=body.current;
+    if(node && follow.current) node.scrollTop=node.scrollHeight;
+  },[text]);
+  return <pre ref={body} className="session-chat-write-preview" aria-label="正在生成的文件内容" tabIndex={0}
+    onScroll={({currentTarget:node})=>{follow.current=node.scrollHeight-node.scrollTop-node.clientHeight<4;}}>{text}</pre>;
+}
+
 function questionDraftId(message:ConversationMessage) {
   const ids=message.async_questions?.map(question=>question.id);
   return ids?.length && ids.every(Boolean) ? JSON.stringify(ids) : message.id;
@@ -1073,6 +1085,7 @@ export function SessionConversation({
           native_retry: frame.native_retry,
           stage: frame.stage,
           progress_label: frame.progress_label,
+          write_preview: frame.write_preview,
         });
       if (!frame.busy && frame.stage && !["waiting", "tools", "answering", "finishing"].includes(frame.stage))
         completedTurn.current = frame.turn_id || null;
@@ -2957,6 +2970,8 @@ export function SessionConversation({
         </div>
       </div>
     )}
+    {modelProgress && liveProgress.write_preview && canRead && !holding &&
+      <WritePreview key={liveTurn} text={liveProgress.write_preview}/>}
     {!loading && !holding && canRead && !programRows.length && !messages.length && (imported || !archive.items.length) && !channelMessages?.length && (
       <div className="session-chat-empty">
         {touchPhone ? <p>{page?.available ? "还没有消息" : "暂时没有可显示的消息"}</p> : imported ? <p>来源为 {imported.source_label}，{imported.history_bytes

@@ -1,10 +1,11 @@
 import {AccountRankingButton, type AccountReport} from './PhoneUsage';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { agentNativeId, sessionAgent } from '../lib/agents';
+import { agentNativeId, sessionAgent, type AgentDescriptor } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { codexAccountStatusOptions, useCyclePointAmount } from './codex-account-status';
 import { useClaudeSessionStatus } from './ClaudeProviderDialog';
+import { useCodexProviderList } from './provider-lists';
 import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './CodexProviderPages';
 
 type AccountStatus = {
@@ -25,10 +26,9 @@ function SubscriptionCredits({id}: {id:string}) {
   return <span className="whitespace-nowrap" title="剩余 Credits">{balance < 0.01 ? '<0.01' : balance.toFixed(2)} Credits</span>;
 }
 
-function CodexAccount({session, phone, user}: {session:Session; phone?:boolean; user:AuthStatus['user']}) {
+function CodexAccount({session, phone, user, id}: {id:string; session:Session; phone?:boolean; user:AuthStatus['user']}) {
   const isAdmin = user?.role === 'admin';
   const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
-  const id = session.agent_environment_id || 'native';
   const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
   const quota = quotas.get(id);
@@ -85,6 +85,21 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
     account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
 }
 
+// Launch bindings are opaque and can differ from the account used for billing.
+// Join the two authorized lists only by the shared source identifier.
+function SharedAccount({session,phone,user}: {session:Session;phone?:boolean;user:AuthStatus['user']}) {
+  const permissions=useQuery<MyPermissions>({queryKey:['rbac-me'],queryFn:skipToken});
+  const projects=useQuery<{agents?:AgentDescriptor[]}>({queryKey:['projects'],queryFn:skipToken});
+  const agent=sessionAgent(session);
+  const choice=projects.data?.agents?.find(item=>item.id===agent.id)?.launch_providers
+    ?.find(item=>item.id===session.agent_environment_id);
+  const key=!permissions.isError && hasPermission(permissions.data,'agent_api') && !projects.isError && choice?.api_key_id;
+  const {query,enabled}=useCodexProviderList(!!key);
+  const matches=key && !query.isError ? enabled.filter(item=>item.api_key_id===key) : [];
+  if (matches.length!==1) return <SessionAccountStatus session={session} phone={phone}/>;
+  return <CodexAccount id={matches[0].id} session={session} phone={phone} user={user}/>;
+}
+
 export function ActiveSessionAccountStatus({session,phone}: {session:Session;phone?:boolean}) {
   const auth = useQuery<AuthStatus>({queryKey:['auth-status'], queryFn:skipToken});
   const isAdmin = auth.data?.user?.role === 'admin';
@@ -92,7 +107,8 @@ export function ActiveSessionAccountStatus({session,phone}: {session:Session;pho
   const id = session.agent_environment_id;
   if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
   if (agent.id === 'codex' && (id || session.agent_account_label || agentNativeId(session))) {
-    return <CodexAccount session={session} phone={phone} user={auth.data?.user ?? null} />;
+    return <CodexAccount id={id || 'native'} session={session} phone={phone} user={auth.data?.user ?? null} />;
   }
+  if (id && auth.data?.user) return <SharedAccount session={session} phone={phone} user={auth.data.user}/>;
   return <SessionAccountStatus session={session} phone={phone} />;
 }

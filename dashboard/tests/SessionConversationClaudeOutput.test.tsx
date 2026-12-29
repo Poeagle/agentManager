@@ -463,7 +463,7 @@ it('groups Claude progress across native record turns and shows recorded usage w
   const header=progress.querySelector('.session-chat-progress-toggle')!;
   expect(header).toHaveTextContent('4 steps');
   const statistics=progress.querySelector('footer .session-chat-message-statistics');
-  expect(statistics).toHaveTextContent('4.2K (—)｜—｜—｜—｜400 · 3 rounds | 5 calls');
+  expect(statistics).toHaveTextContent('4.2K (—)｜总输入 3.8K｜—｜—｜400 · 3 rounds | 5 calls');
   expect(statistics).toHaveAttribute('title',expect.stringContaining('total input 3,800'));
   expect(header).not.toHaveTextContent('— rounds | — calls');
   expect(within(progress).getByText('Check the result')).toBeInTheDocument();

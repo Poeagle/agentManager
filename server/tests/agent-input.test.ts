@@ -55,6 +55,10 @@ describe('immediate session input',()=>{
     expect(response.statusCode).toBe(outcome==='rejected'?409:outcome==='unknown'?503:202);
     expect(listNotifications(owner).notifications.map(row=>row.source_id)).toEqual(outcome==='accepted'||outcome==='queued'?['newer']:['newer','previous']);
   });
+  it('rejects the handshake before another user can receive file previews', async()=>{
+    await expect(app.injectWS('/api/sessions/other/conversation/stream?protocol=2',{headers:{cookie}}))
+      .rejects.toThrow('Unexpected server response: 404');
+  });
   it('only accepts foreground preparation from the authorized owner of the live conversation',async()=>{
     const native='019ff001-8888-7888-8888-888888888888';
     getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',codex_session_id=? WHERE id='own'").run(native);
