@@ -50,6 +50,11 @@ test('renders each native delta before the item completes and keeps one progress
   page.on('websocket',socket=>{
     if(new URL(socket.url()).pathname.endsWith('/conversation/stream')) connections++;
   });
+  await page.route('**/conversation/archive?*',route=>route.fulfill({json:{state:'ready',before:null,rows:[
+    {id:'old-input',kind:'user',timestamp:null,text:'归档前的提问'},
+    {id:'old-reply',kind:'final',timestamp:null,text:'归档前的答复'},
+    {id:'old-end',kind:'brief',timestamp:null},
+  ]}}));
   const desktop = page.viewportSize()!;
   await page.setViewportSize({width:390, height:844});
   await page.addInitScript(()=>Object.defineProperty(navigator,'standalone',{configurable:true,value:true}));
@@ -139,6 +144,23 @@ test('renders each native delta before the item completes and keeps one progress
   await quote.getByRole('button',{name:'移除引用'}).tap();
   await expect(editor).toHaveText('保留这条草稿');
   await expect(quote).toHaveCount(0);
+  const archiveTouch=touchScreen(page);
+  try {
+    for (const text of ['归档前的提问','归档前的答复']) {
+      const target=chat.getByText(text,{exact:true});
+      await expect(target).toBeInViewport();
+      const box=(await target.boundingBox())!;
+      const x=box.x+box.width*0.8, y=box.y+box.height/2;
+      await archiveTouch.start([x,y]);
+      await archiveTouch.move([x-75,y]);
+      await expect(page.locator('.workspace-app-layout')).toHaveAttribute('data-quoting','ready',{timeout:1800});
+      await archiveTouch.end();
+      await expect(quote).toContainText(text);
+      await expect(editor).toBeFocused();
+      await quote.getByRole('button',{name:'移除引用'}).tap();
+      await expect(editor).toHaveText('保留这条草稿');
+    }
+  } finally { await archiveTouch.detach(); }
   // A manual Web app update must not send or discard an unsent draft.
   await editor.blur();
   await backFromChat(page);

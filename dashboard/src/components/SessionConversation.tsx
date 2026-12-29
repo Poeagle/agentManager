@@ -2570,8 +2570,9 @@ export function SessionConversation({
       setRefresh(value => value + 1);
       return;
     }
-    if(search&&archive.query.isFetching)return;
-    if((search?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadHistory.current();}
+    const includeArchive=search || (focusedQuote && focusTarget.messageId?.startsWith('archive-'));
+    if(includeArchive&&archive.query.isFetching)return;
+    if((includeArchive?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadHistory.current();}
     else if(!pending&&!requests.some(request=>request.id===focusTarget.messageId))setMissingFocus(focusTarget);
   },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,moreHistory,archive.query.isFetching,archive.messages,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
   async function ignoreQuestions(ids: string[], ignored = true) {
@@ -2847,7 +2848,7 @@ export function SessionConversation({
       if (!messages.length) return;
       const rows=recordedConversationRows(messages,{
         archived:true,agent:sessionAgent(session),agentName,projectPath:messageRoot,projectId:session.project_id,
-        onOpenFile,onNavigate:navigate,onQuoteJump:jumpToQuote,
+        onOpenFile,onNavigate:navigate,onQuote:canWrite?setDraftQuote:undefined,onQuoteJump:jumpToQuote,
       });
       for (const row of rows) history.push({...row,key:(transfer ?? retained).get(row.key) ?? row.key});
       messages=[];

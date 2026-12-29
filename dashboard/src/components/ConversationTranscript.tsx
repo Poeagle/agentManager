@@ -691,7 +691,7 @@ export const ConversationBubble = memo(function ConversationBubble({
 /** Shared links and archives have plain transcript rows, with no live tool slots. */
 export function recordedConversationRows(messages:ConversationMessage[], {archived=false, ...props}: {
   archived?: boolean;
-} & Pick<ComponentProps<typeof ConversationBubble>, 'agent'|'agentName'|'projectId'|'projectPath'|'onOpenFile'|'onNavigate'|'onQuoteJump'>) {
+} & Pick<ComponentProps<typeof ConversationBubble>, 'agent'|'agentName'|'projectId'|'projectPath'|'onOpenFile'|'onNavigate'|'onQuote'|'onQuoteJump'>) {
   const groups=groupConversationProgress(messages);
   const timings=conversationTimings(messages);
   const bubble=(message:ConversationMessage,compact=false,steps?:ReplySteps) =>

@@ -12,7 +12,7 @@ import { SessionConversation } from '../src/components/SessionConversation';
 import * as filePreview from '../src/lib/file-preview';
 import * as metadata from '../src/lib/conversation-timing';
 import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
-import {parseConversationQuote} from '../src/lib/conversation-quote';
+import {parseConversationQuote,quotePrefix} from '../src/lib/conversation-quote';
 import {notificationFocus} from '../src/lib/notifications';
 
 vi.mock('../src/lib/permissions', () => ({ usePermissions: () => ({ data: {}, isPending: false }), hasPermission: () => true }));
@@ -678,6 +678,25 @@ describe('conversation send transaction', () => {
     fireEvent.click(quote);
     await waitFor(()=>expect(document.querySelector('[data-chat-message-id="review-answer"]')).toHaveAttribute('data-notification-focus','true'));
   });
+  it('loads the referenced archive page on a phone after reopening a quoted conversation',async()=>{
+    const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+    const read=vi.spyOn(api.agent,'previousConversations')
+      .mockResolvedValueOnce({state:'ready',before:'next',rows:[{id:'end',kind:'brief',timestamp:null}]})
+      .mockResolvedValue({state:'ready',before:null,rows:[{id:'old',kind:'final',text:'归档答复',timestamp:null}]});
+    const page=await api.agent.conversation(session.id);
+    const text=quotePrefix({messageId:'archive-old',role:'assistant',excerpt:'归档答复'})+'请继续';
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page,messages:[{id:'new',role:'user',text}]});
+    const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+    const view=render(<QueryClientProvider client={client}><SessionConversation session={{...session,created_by_user_id:'local'}} active onRaw={()=>{}}/></QueryClientProvider>);
+    try{
+      const jump=await screen.findByRole('button',{name:/跳到引用原消息/});
+      expect(read).not.toHaveBeenCalled();
+      fireEvent.click(jump);
+      await waitFor(()=>expect(document.querySelector('[data-chat-message-id="archive-old"]')).toHaveAttribute('data-notification-focus','true'));
+      expect(read).toHaveBeenCalledTimes(2);
+    }finally{view.unmount();client.clear();phone.mockRestore();}
+  });
+
   it('keeps the original quote on rejection and preserves each batch part when staged or recalled',async()=>{
     const source={id:'source',role:'user',text:'请核对文件。',timestamp:'2026-11-23T04:02:00Z'} as const;
     const existing=await api.agent.conversation(session.id);
@@ -1699,10 +1718,11 @@ it.each(['claude','codex'] as const)('shows the current %s phone context separat
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });
 
-it.each(['claude','codex'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
+it.each(['claude','codex','opencode','deepseek','pi'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
   const phone = vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   const read = vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+    {id:'1-q',timestamp:null,kind:'user',text:'更早的问题'},
     {id:'1-a',timestamp:null,kind:'final',text:'更早的归档'},
   ]});
   vi.spyOn(api.agent,'conversationUsageReport').mockResolvedValue({report:{rows:[],next_offset:null}} as Awaited<ReturnType<typeof api.agent.conversationUsageReport>>);
@@ -1710,7 +1730,9 @@ it.each(['claude','codex'] as const)('opens the %s phone reader on recent messag
   vi.mocked(api.agent.conversation).mockClear().mockResolvedValue({...page,messages:[
     {id:'first',role:'assistant',phase:'final',text:'最新历史回复'},
   ]});
-  const target={...session,created_by_user_id:'local',cli_type,native_session_id:'native'};
+  const agent = {...sessionAgent({cli_type}),id:cli_type};
+  const target={...session,created_by_user_id:'local',cli_type,native_session_id:'native',
+    agent:{...agent,capabilities:{...agent.capabilities,history:true,input:true,stream:true}}};
   const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
   try {
     await screen.findByText('最新历史回复');
@@ -1724,6 +1746,15 @@ it.each(['claude','codex'] as const)('opens the %s phone reader on recent messag
     area.scrollTop=0;
     fireEvent.scroll(area);
     await screen.findByText('更早的归档');
+    const draft=input('我的草稿');
+    for (const text of ['更早的问题','更早的归档']) {
+      const message=screen.getByText(text).closest<HTMLElement>('article')!;
+      fireEvent.click(within(message).getByRole('button',{name:'引用这条消息',hidden:true}));
+      expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(text);
+      expect(draft).toHaveFocus();
+      fireEvent.click(screen.getByRole('button',{name:'移除引用'}));
+      expect(draft).toHaveTextContent('我的草稿');
+    }
     expect(read).toHaveBeenCalledTimes(1);
     const count=vi.mocked(api.agent.conversation).mock.calls.length;
     phone.mockReturnValue(false);
