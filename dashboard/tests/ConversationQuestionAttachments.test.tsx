@@ -128,3 +128,79 @@ describe('question reply attachments',()=>{
   if(canAnswer)expect(screen.getByRole('alert')).toHaveTextContent('不支持附件');
  });
 });
+
+function copySelection(editor:HTMLElement,range?:Range){
+ const selection=window.getSelection()!,selected=range??document.createRange();
+ if(!range)selected.selectNodeContents(editor);
+ selection.removeAllRanges();selection.addRange(selected);
+ const formats=new Map<string,string>();
+ const clipboardData={files:[],setData:(type:string,value:string)=>formats.set(type,value),getData:(type:string)=>formats.get(type)??''};
+ fireEvent.copy(editor,{clipboardData});
+ return {clipboardData,formats};
+}
+
+it('copies mixed content between answer fields and replaces a selection without uploading again',async()=>{
+ const view=mount(vi.fn(),{...question,async_questions:[{id:'one',title:'问题一',options:null},{id:'two',title:'问题二',options:null}]});
+ const [source,target]=screen.getAllByRole('textbox');
+ source.textContent='前文\n后文';fireEvent.input(source);
+ window.getSelection()!.collapse(source.firstChild!,2);fireEvent.mouseUp(source);
+ paste([new File(['png'],'截图.png',{type:'image/png'}),file()],'问题一');
+ await waitFor(()=>expect(source.querySelectorAll('[data-attachment-id][data-status="ready"]')).toHaveLength(2));
+ const {clipboardData,formats}=copySelection(source);
+ expect(clipboardData.getData('text/plain')).toBe('前文[截图.png][report.txt]\n后文');
+ expect([...formats.values()].join('')).not.toMatch(/\/project|blob:|data:image/);
+ target.textContent='甲替换乙';fireEvent.input(target);
+ target.focus();window.getSelection()!.setBaseAndExtent(target.firstChild!,1,target.firstChild!,3);
+ fireEvent.paste(target,{clipboardData});
+ expect(target.textContent?.replaceAll('\u200b','')).toBe('甲前文图片 1report.txt\n后文乙');
+ expect(target.querySelectorAll('[data-attachment-id]')).toHaveLength(2);
+ const range=document.createRange();range.selectNode(source.querySelectorAll('[data-attachment-id]')[1]);
+ const justFile=copySelection(source,range);
+ expect(justFile.clipboardData.getData('text/plain')).toBe('[report.txt]');
+ target.focus();window.getSelection()!.selectAllChildren(target);
+ fireEvent.paste(target,{clipboardData:justFile.clipboardData});
+ expect(target.textContent?.replaceAll('\u200b','')).toBe('report.txt');
+ expect(target.querySelectorAll('[data-attachment-id]')).toHaveLength(1);
+ expect(source.querySelectorAll('[data-attachment-id]')).toHaveLength(2);
+ expect(api.sessions.pasteImage).toHaveBeenCalledOnce();expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
+ view.unmount();
+});
+
+it('keeps the target intact when copying would exceed the shared answer budget',async()=>{
+ mount(vi.fn(),{...question,async_questions:[{id:'a',title:'甲',options:null},{id:'b',title:'乙',options:null}]});
+ const [a,b]=screen.getAllByRole('textbox');
+ paste(Array.from({length:5},(_,i)=>file(i+'.txt')),'甲');
+ await waitFor(()=>expect(a.querySelectorAll('[data-attachment-id][data-status="ready"]')).toHaveLength(5));
+ const {clipboardData}=copySelection(a);
+ b.textContent='保留原文';fireEvent.input(b);
+ b.focus();window.getSelection()!.selectAllChildren(b);
+ fireEvent.paste(b,{clipboardData});
+ expect(b.textContent).toBe('保留原文');
+ expect(await screen.findByText('本次回答合计最多支持 8 个附件')).toBeVisible();
+ // Replacing the originals counts only the final five.
+ a.focus();window.getSelection()!.selectAllChildren(a);
+ fireEvent.paste(a,{clipboardData});
+ expect(a.querySelectorAll('[data-attachment-id]')).toHaveLength(5);
+ expect(api.sessions.pasteFile).toHaveBeenCalledTimes(5);
+});
+
+it('restores from the HTML marker but never turns external markup or a filename alone into a file',async()=>{
+ mount();
+ const editor=screen.getByRole('textbox');
+ paste([file('示例.txt')]);
+ await waitFor(()=>expect(editor.querySelector('[data-attachment-id]')).toHaveAttribute('data-status','ready'));
+ editor.focus();window.getSelection()!.collapse(editor,0);
+ fireEvent.keyDown(editor,{key:'a',metaKey:true});
+ expect(window.getSelection()!.getRangeAt(0).cloneContents().querySelectorAll('[data-attachment-id]')).toHaveLength(1);
+ const {formats,clipboardData}=copySelection(editor);
+ for(const key of formats.keys())if(!key.startsWith('text/'))formats.delete(key);
+ fireEvent.click(screen.getByRole('button',{name:'移除附件 示例.txt'}));
+ fireEvent.paste(editor,{clipboardData});
+ expect(editor.querySelectorAll('[data-attachment-id]')).toHaveLength(1);
+ fireEvent.click(screen.getByRole('button',{name:'移除附件 示例.txt'}));
+ formats.set('text/html','<span data-octoally-copy="'+'0'.repeat(32)+'"><img src="bad"></span>');
+ fireEvent.paste(editor,{clipboardData});
+ expect(editor.textContent?.replaceAll('\u200b','')).toBe('[示例.txt]');
+ expect(editor.querySelector('img,[data-attachment-id]')).toBeNull();
+ expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
+});

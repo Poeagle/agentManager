@@ -125,6 +125,18 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await expect(input).toContainText('图片 1');
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(send).toBeEnabled();
+  // Use the operating system clipboard, then send the restored draft.
+  await input.focus();
+  await page.keyboard.press('Control+a');
+  await expect(input.locator('[data-attachment-id][data-selected]')).toHaveCount(2);
+  await page.keyboard.press('Control+c');
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('前文[截图.png][说明.txt]后文');
+  await page.keyboard.press('Backspace');
+  await expect(input).toBeEmpty();
+  await expect(input.locator('[data-attachment-id]')).toHaveCount(0);
+  await page.keyboard.press('Control+v');
+  await expect(input.locator('[data-attachment-id][data-status="ready"]')).toHaveCount(2);
+  expect(await input.evaluate(node=>node.textContent?.replaceAll('\u200b',''))).toBe('前文图片 1说明.txt后文');
   let posted:any;
   await page.route(`**/api/sessions/${session.id}/input`,async route=>{posted=route.request().postDataJSON();await route.fulfill({response:await route.fetch()});});
   await send.click();await expect(input.locator('[data-attachment-id]')).toHaveCount(0);
@@ -387,4 +399,85 @@ test('captures dropped desktop file bytes through retries and recovers a stale b
     releaseUpload();
     await page.request.delete(`/api/sessions/${session.id}`).catch(() => {});
   }
+});
+
+test('copies an image and a binary file to another agent after leaving the source page', async ({page}) => {
+  const auth=await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  })).ok()).toBe(true);
+  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'clipboard-project');
+  mkdirSync(path,{recursive:true});
+  const {project}=await (await page.request.post('/api/projects',{data:{name:'复制附件',path}})).json();
+  const logs=join(root,'home/.codex/sessions');
+  mkdirSync(logs,{recursive:true});
+  const ids:string[]=[];
+  const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db=new Database(join(root,'agentmanager.db'));
+  try{
+    for(const suffix of ['81','82']){
+      const {session}=await (await seedConversation(page,project.id)).json();
+      ids.push(session.id);
+      const native='019ff001-7777-7777-8777-7777777777'+suffix;
+      writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({
+        timestamp:new Date().toISOString(),type:'event_msg',payload:{type:'task_complete',last_agent_message:'复制测试'+suffix},
+      })+'\n');
+      db.prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run(native,session.id);
+    }
+  }finally{db.close();}
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{
+    projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id,
+  }}});
+  const editor=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).filter({visible:true});
+  async function openAgent(index:number){
+    await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{
+      terminalInstances:ids.map((id,i)=>({id,label:'输入框'+i})),activeTerminalId:ids[index],explorerInstances:[],hiddenSessionIds:[],
+    }}});
+    await page.goto('/');
+    await expect(page.getByText('复制测试'+(81+index),{exact:true}).filter({visible:true}).first()).toBeVisible();
+    await editor.focus();
+  }
+  const uploads=(id:string)=>Promise.all(['paste-image','paste-file'].map(async endpoint=>{
+    const response=await page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/sessions/'+id+'/'+endpoint));
+    expect(response.ok()).toBe(true);
+    return (await response.json()).path as string;
+  }));
+  try{
+    await openAgent(0);
+    const originals=uploads(ids[0]);
+    await editor.evaluate(node=>{
+      const canvas=document.createElement('canvas');
+      const bytes=Uint8Array.from(atob(canvas.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+      const data=new DataTransfer();
+      data.items.add(new File([bytes],'样图.png',{type:'image/png'}));
+      data.items.add(new File([new Uint8Array([0,1,255,42])],'原件.bin'));
+      node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+    });
+    const source=await originals;
+    await expect(editor.locator('[data-status="ready"][data-attachment-id]')).toHaveCount(2);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+c');
+    await page.goto('about:blank');
+    await openAgent(1);
+    await page.setViewportSize({width:390,height:844});
+    await editor.focus();
+    const copies=uploads(ids[1]);
+    await page.keyboard.press('Control+v');
+    await expect(editor.locator('[data-status="ready"][data-attachment-id]')).toHaveCount(2);
+    const target=await copies;
+    for(const [i,file] of target.entries()){
+      expect(file).not.toBe(source[i]);
+      expect(readFileSync(file).equals(readFileSync(source[i]))).toBe(true);
+    }
+    await expect(editor.getByRole('button',{name:'预览待发送图片 样图.png'})).toBeVisible();
+    await expect(editor.getByRole('button',{name:'预览待发送文件 原件.bin'})).toBeVisible();
+    await page.keyboard.insertText('末尾');
+    expect(await editor.evaluate(node=>node.textContent?.replaceAll('\u200b',''))).toBe('图片 1原件.bin末尾');
+    expect(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    await page.setViewportSize({width:1280,height:800});
+    await page.reload();
+    await expect(editor.locator('[data-attachment-id]')).toHaveCount(2);
+    expect(await editor.evaluate(node=>node.textContent?.replaceAll('\u200b',''))).toBe('图片 1原件.bin末尾');
+  }finally{for(const id of ids)await page.request.delete('/api/sessions/'+id);}
 });

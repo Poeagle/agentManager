@@ -1077,6 +1077,11 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-editor:empty:before {content:attr(data-placeholder);color:var(--text-muted);opacity:.58;pointer-events:none;}
 .session-chat-editor[aria-disabled="true"] {opacity:.65;cursor:default;}
 .session-chat-inline-attachment {display:inline-flex;max-width:calc(100% - 8px);align-items:center;vertical-align:baseline;gap:2px;color:var(--accent);white-space:nowrap;margin:0 4px;font-size:inherit;}
+.session-chat-inline-attachment[data-selected] {
+  background:color-mix(in srgb,var(--accent) 22%,transparent);
+  outline:1px solid var(--accent);
+  border-radius:4px;
+}
 .session-chat-inline-attachment button{color:inherit;font:inherit;border:0;background:transparent;border-radius:4px;cursor:pointer;vertical-align:baseline}
 .session-chat-inline-attachment-preview{min-width:0;white-space:normal;overflow-wrap:anywhere;padding:0;cursor:zoom-in!important}
 .session-chat-inline-attachment-remove{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;padding:0}

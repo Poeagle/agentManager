@@ -1,5 +1,5 @@
 const SPACE='\u200b';
-function composerContents(root:Node):{text:string;positions:Array<[string,number]>} {
+export function composerContents(root:Node):{text:string;positions:Array<[string,number]>} {
   if(root.nodeType===Node.TEXT_NODE)return {text:(root.textContent||'').replaceAll(SPACE,''),positions:[]};
   if(root instanceof HTMLElement&&root.dataset.attachmentId)return {text:'',positions:[[root.dataset.attachmentId,0]]};
   if(root instanceof HTMLBRElement)return {text:'\n',positions:[]};

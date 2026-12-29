@@ -411,13 +411,16 @@ export function SessionConversation({
   const [ignoringQuestions, setIgnoringQuestions] = useState(false);
   const [ignoreError, setIgnoreError] = useState("");
   const attachments = useConversationAttachments(session.id,(composer.draftAttachments||[]).map(a=>({...a,id:conversationClientId(),size:0,status:'ready' as const})));
+  const attachmentPositions = useRef<(() => Map<string, number>) | null>(null);
   const attachmentStorageKey=useRef(storageKey);
   useEffect(()=>{
     if(attachmentStorageKey.current!==storageKey){attachmentStorageKey.current=storageKey;attachments.clear(attachments.items.map(i=>i.id));attachments.restore((composerRef.current.value.draftAttachments||[]).map(a=>({...a,id:conversationClientId(),size:0,status:'ready' as const})));return;}
-    const ready=attachments.values().map((a,index)=>({...a,offset:attachments.items.filter(i=>i.status==='ready'&&i.path)[index]?.offset}));
+    const positions=attachmentPositions.current?.();
+    const ready=attachments.items.flatMap(item=>item.status==='ready'&&item.path?[{
+      name:item.name,kind:item.kind,path:item.path,offset:positions?.get(item.id)??item.offset,
+    }]:[]);
     if(JSON.stringify(ready)!==JSON.stringify(composerRef.current.value.draftAttachments||[]))persistComposer({draftAttachments:ready});
   },[attachments.items,storageKey]);
-  const attachmentPositions = useRef<(() => Map<string, number>) | null>(null);
   const [sending, setSending] = useState(false);
   // A confirmed compact-and-send keeps its original subscription through dispatch,
   // even while another tab is visible.
@@ -3235,6 +3238,7 @@ export function SessionConversation({
                 connected={active && liveState === "connected"}
                 canAnswer={canSend && !ended}
                 attachmentContext={{
+                  userId,
                   sessionId: session.id,
                   projectId: session.project_id,
                   projectPath,
@@ -3443,6 +3447,7 @@ export function SessionConversation({
                   connected={active && !!page?.session_active && !ended}
                   canAnswer={canSend}
                   attachmentContext={{
+                    userId,
                     sessionId: session.id,
                     projectId: session.project_id,
                     projectPath,
@@ -3496,6 +3501,7 @@ export function SessionConversation({
           >
             {composer.draftQuote&&<ConversationQuote quote={composer.draftQuote} agentName={agentName} onRemove={()=>setDraftQuote()}/>}
             <ConversationComposerEditor
+              clipboard={{userId,sessionId:session.id,paste:canUploadDraft?attachments.paste:undefined}}
               snapshotRef={attachmentPositions}
               value={draft}
               items={attachments.items}

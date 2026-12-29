@@ -47,3 +47,16 @@ it.each([100*1024*1024,100*1024*1024+1])('checks the packed ZIP size at %s bytes
   await waitFor(()=>expect(result.current.items[0]?.status).toBe(size===100*1024*1024?'ready':'error'));
   expect(api.sessions.pasteFile).toHaveBeenCalledTimes(size===100*1024*1024?1:0);
 });
+
+it('blocks sending when the copied attachment is no longer readable in the source agent',async()=>{
+  const read=vi.spyOn(api.files,'export').mockRejectedValueOnce(Error('无权读取附件'));
+  const {result}=renderHook(()=>useConversationAttachments('target'));
+  act(()=>{result.current.paste({sessionId:'source',projectId:'original',attachments:[
+    {name:'报告.txt',size:4,kind:'file',path:'/source/attachments/paste-report.txt',offset:2},
+  ]},[],0);});
+  await waitFor(()=>expect(result.current.failed).toBe(true));
+  expect(read).toHaveBeenCalledWith('/source/attachments/paste-report.txt',expect.any(AbortSignal),'original');
+  expect(result.current.items[0]).toMatchObject({error:'无权读取附件',retryable:false});
+  expect(result.current.values()).toEqual([]);
+  expect(api.sessions.pasteFile).not.toHaveBeenCalled();
+});

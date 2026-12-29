@@ -1,3 +1,4 @@
+import type {ComposerCopy} from './composer-clipboard';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {readFileAsDataUrl,snapshotDroppedFile} from './file-data-url';
@@ -6,6 +7,14 @@ import {scheduleConversationUpload} from './conversation-upload-queue';
 import type {ConversationAttachment,DraftAttachment} from './conversation-attachments';
 import {packDirectory,readDroppedDirectory,type DirectoryFile,type DroppedEntry} from './directory-upload';
 import {MAX_FILE_UPLOAD_BYTES,MAX_FILE_UPLOAD_MB} from './file-upload';
+
+export function attachmentLimit(items:Pick<DraftAttachment,'kind'|'size'>[],answer=false) {
+  const scope=answer?'本次回答':'每条消息';
+  if(items.length>8)return answer?'本次回答合计最多支持 8 个附件':'每条消息最多支持 8 个附件';
+  if(items.reduce((n,item)=>n+item.size,0)>MAX_FILE_UPLOAD_BYTES)return scope+`的附件合计最多 ${MAX_FILE_UPLOAD_MB} MB`;
+  if(items.reduce((n,item)=>n+(item.kind==='image'?item.size:0),0)>10*1024*1024)return scope+'的图片合计最多 10 MB';
+  return '';
+}
 
 export function useConversationAttachments(sessionId:string,initial:DraftAttachment[]=[]) {
   const [items,setItems]=useState<DraftAttachment[]>(initial),[error,setError]=useState('');
@@ -42,11 +51,9 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
     for(const [name,files] of directories)enqueueDirectory(name,async()=>files.map(file=>({path:file.webkitRelativePath,file})));
     for(const {file,entry} of plain) {
       const image=/^image\/(png|jpeg|gif|webp)$/i.test(file.type),name=file.name || (image?'截图.png':'文件');
-      const total=current.current.reduce((sum,item)=>sum+item.size,0),images=current.current.filter(item=>item.kind==='image').reduce((sum,item)=>sum+item.size,0);
-      if(current.current.length>=8){setError('每条消息最多支持 8 个附件');break;}
       if(file.size>MAX_FILE_UPLOAD_BYTES){setError(`单个文件最多 ${MAX_FILE_UPLOAD_MB} MB`);continue;}
-      if(total+file.size>MAX_FILE_UPLOAD_BYTES){setError(`附件合计最多 ${MAX_FILE_UPLOAD_MB} MB`);continue;}
-      if(image&&images+file.size>10*1024*1024){setError('图片合计最多 10 MB');continue;}
+      const limit=attachmentLimit([...current.current,{kind:image?'image':'file',size:file.size}]);
+      if(limit){setError(limit);if(current.current.length>=8)break;continue;}
       const id=conversationClientId(),controller=new AbortController();controllers.current.set(id,controller);
       const thumbnail=image&&!dropEntries?imageThumbnail(file):undefined;
       publish([...current.current,{id,name,kind:image?'image':'file',size:file.size,thumbnail,status:'queued'}]);
@@ -60,21 +67,68 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
         }
         return null;
       }):undefined;
-      void scheduleConversationUpload(sessionId,async()=>{
-        try {
-          const uploadFile=snapshot?await snapshot:file;
-          if(!uploadFile||controller.signal.aborted)return;
-          retries.current.set(id,()=>enqueue([uploadFile]));
-          patch(id,{status:'uploading',thumbnail:image&&snapshot?imageThumbnail(uploadFile):thumbnail});
-          const uploaded=image
-            ? await api.sessions.pasteImage(sessionId,await readFileAsDataUrl(uploadFile,controller.signal),controller.signal)
-            : await api.sessions.pasteFile(sessionId,uploadFile,name,controller.signal,
-              fraction=>patch(id,{progress:Math.round(fraction*100)}));
-          if(!controller.signal.aborted && alive.current){patch(id,{status:'ready',path:uploaded.path});retries.current.delete(id);}
-        }catch(failure){if(!controller.signal.aborted && alive.current)patch(id,{status:'error',error:failure instanceof Error?failure.message:'上传失败'});}
-        finally {controllers.current.delete(id);}
-      });
+      upload(id,name,image,controller,async()=>snapshot??file,thumbnail);
     }
+  }
+
+  function upload(id:string,name:string,image:boolean,controller:AbortController,read:()=>Promise<File|null>,thumbnail?:string) {
+    void scheduleConversationUpload(sessionId,async()=>{
+      try {
+        const signal=controller.signal;
+        signal.throwIfAborted();
+        const file=await read();
+        if(!file||signal.aborted)return;
+        retries.current.set(id,()=>enqueue([file]));
+        patch(id,{status:'uploading',thumbnail:thumbnail??(image?imageThumbnail(file):undefined)});
+        const uploaded=image
+          ? await api.sessions.pasteImage(sessionId,await readFileAsDataUrl(file,signal),signal)
+          : await api.sessions.pasteFile(sessionId,file,name,signal,
+            fraction=>patch(id,{progress:Math.round(fraction*100)}));
+        if(!signal.aborted&&alive.current){patch(id,{status:'ready',path:uploaded.path});retries.current.delete(id);}
+      }catch(failure){
+        if(!controller.signal.aborted&&alive.current)patch(id,{
+          status:'error',retryable:retries.current.has(id)?undefined:false,
+          error:failure instanceof Error?failure.message:'上传失败',
+        });
+      }finally{controllers.current.delete(id);}
+    });
+  }
+
+  function paste(copy:ComposerCopy,replaced:string[],index:number,otherAnswers?:DraftAttachment[]) {
+    const retained=current.current.filter(item=>!replaced.includes(item.id));
+    const limit=attachmentLimit([...(otherAnswers??[]),...retained,...copy.attachments],!!otherAnswers);
+    setError(limit);
+    if(limit)return;
+    const added=copy.attachments.map(({kind,name,size,path,offset}):DraftAttachment=>{
+      const id=conversationClientId();
+      const base={id,kind,name,size,offset};
+      if(copy.sessionId===sessionId)return {...base,path,status:'ready'};
+
+      // References belong to their source agent. Read with current permissions
+      // and upload sequentially so the destination owns independent files.
+      const controller=new AbortController();
+      controllers.current.set(id,controller);
+      upload(id,name,kind==='image',controller,async()=>{
+        const response=await api.files.export(path,controller.signal,copy.projectId??undefined);
+        const length=Number(response.headers.get('Content-Length')??NaN);
+        const limit=attachmentLimit([...current.current.filter(item=>item.id!==id),{kind,size:length}]);
+        if(!Number.isSafeInteger(length)||length<0||limit||(size&&size!==length)){
+          await response.body?.cancel();
+          throw Error(limit||'源附件已变化，请重新复制。');
+        }
+        patch(id,{size:length});
+        const blob=await response.blob();
+        if(blob.size!==length)throw Error('附件读取不完整，请重新复制。');
+        const ext=path.split('.').pop()?.toLowerCase();
+        const type=kind==='image'?'image/'+(ext==='jpg'?'jpeg':ext):'application/octet-stream';
+        return new File([blob],name,{type});
+      });
+      return {...base,status:'queued'};
+    });
+    for(const id of replaced)remove(id);
+    retained.splice(index,0,...added);
+    publish(retained);
+    return added;
   }
   function enqueueDirectory(name:string,read:(signal:AbortSignal)=>Promise<DirectoryFile[]>){
     setError('');if(current.current.length>=8){setError('每条消息最多支持 8 个附件');return;}
@@ -133,5 +187,5 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
   function restore(saved:DraftAttachment[]) {publish([...saved.filter(item=>!current.current.some(value=>value.id===item.id)),...current.current]);}
   function release(saved:DraftAttachment[]) {for(const item of saved)if(item.thumbnail&&!current.current.some(value=>value.id===item.id)){URL.revokeObjectURL(item.thumbnail);urls.current.delete(item.thumbnail);}}
   function retry(id:string,offset?:number){const index=current.current.findIndex(item=>item.id===id&&item.status==='error'),task=retries.current.get(id);if(index<0||!task)return;const previous=current.current[index],known=new Set(current.current.map(item=>item.id));remove(id);task();const replacement=current.current.find(item=>!known.has(item.id));if(replacement){const next=current.current.filter(item=>item.id!==replacement.id);next.splice(index,0,{...replacement,offset:offset??previous.offset});publish(next);}}
-  return {items,error,enqueue,enqueueTransfer,remove,retry,take,restore,release,hasDraft:()=>current.current.length>0,clear:(ids:string[])=>{for(const id of ids)remove(id);},uploading:items.some(item=>['queued','uploading','packing'].includes(item.status)),failed:items.some(item=>item.status==='error'),values:()=>current.current.filter(item=>item.status==='ready' && item.path).map(item=>({kind:item.kind,name:item.name,path:item.path!})) as ConversationAttachment[]};
+  return {items,error,paste,enqueue,enqueueTransfer,remove,retry,take,restore,release,hasDraft:()=>current.current.length>0,clear:(ids:string[])=>{for(const id of ids)remove(id);},uploading:items.some(item=>['queued','uploading','packing'].includes(item.status)),failed:items.some(item=>item.status==='error'),values:()=>current.current.filter(item=>item.status==='ready' && item.path).map(item=>({kind:item.kind,name:item.name,path:item.path!})) as ConversationAttachment[]};
 }
