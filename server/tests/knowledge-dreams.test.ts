@@ -485,6 +485,7 @@ it('reads standalone bodies beyond the catalogue cutoff and can simplify an unpa
     const data=JSON.parse(messages[1].content!);
     if(data.catalog) return answer(['m0','m1']);
     if(data[0]?.sources) return answer(approved);
+    if(messages[0].content?.includes('"keep"')) return answer(...data.map((d:{id:string})=>({action:'keep',ids:[d.id],reason:'保留参数'})));
     for(const entry of data) seen.add(entry.id);
     return data.some((e:{id:string})=>e.id==='rule')?answer(edit):answer();
   });
@@ -492,6 +493,7 @@ it('reads standalone bodies beyond the catalogue cutoff and can simplify an unpa
     mode:'smart',trigger:'manual',count:docs.length,skipped:0,proposals:[]};
   await refineDream(docs,result,scope.userId);
   expect(seen.size).toBe(docs.length);
+  expect(result.warning).toBeUndefined();
   expect(result.proposals).toMatchObject([{action:'simplify',status:'applied'}]);
 });
 
@@ -532,7 +534,7 @@ it('keeps progress from completed batches when the next request times out',async
     title:'主题'+i,description:'用途',keywords:[],startup:false,content:'说明'.repeat(900)}));
   const result:import('../src/shared/knowledge-dreams.js').DreamRun={id:'run',at:new Date().toISOString(),
     mode:'smart',trigger:'manual',count:docs.length,skipped:0,proposals:[]};
-  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer()).mockResolvedValueOnce(answer())
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer()).mockResolvedValueOnce(answer({action:'conflict',ids:['m0','m1'],reason:'冲突'}))
     .mockRejectedValueOnce(new model.ModelRequestError('模型请求超时或已取消',false));
   const pending=await refineDream(docs,result,scope.userId);
   expect(result.warning).toMatch(/正文整理.*超时/);
@@ -541,4 +543,17 @@ it('keeps progress from completed batches when the next request times out',async
   expect(pending.size).toBeGreaterThan(0);
   expect(pending.size+completed.length).toBe(docs.length);
   expect(completed.every(d=>!pending.has(d.id))).toBe(true);
+});
+
+it('checks long individual notes explicitly when a project-wide pass yields no edits',async()=>{
+  await save('rule',verbose.repeat(24));
+  await save('short','仅限本人。');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true}});
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer())
+    .mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved));
+  const result=await run();
+  expect(result.proposals).toMatchObject([{action:'simplify',status:'applied'}]);
+  expect(JSON.parse(call.mock.calls[1][1][1].content!).map((d:{id:string})=>d.id)).toEqual(['rule']);
+  expect(call.mock.calls[0][1][0].content).not.toContain('changed');
+  expect((await get('rule'))?.content.trim()).toBe(edit.content);
 });

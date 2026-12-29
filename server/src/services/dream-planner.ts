@@ -189,10 +189,14 @@ function batches<T>(groups:T[][], limit=64000) {
 }
 
 const editInstructions = [
-  '逐条读正文，判断下次遇到什么情况要做什么。主题相同、用途互补的内容合并，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。增量时每项至少含一条 changed 记忆。',
+  '逐条读正文，判断下次遇到什么情况要做什么。主题相同、用途互补的内容合并，独立记忆也检查是否埋没重点。已有明确结论且简洁的跳过。',
   'simplify 精简一条，consolidate 合并 2 至 8 条并保留首个 ID。标题点明规则，description 说明何时查，正文首句直接写结论或动作。删掉过程、重复、套话和一次性结果。保留改变判断的条件、权限、例外、数值、必要命令与依据。不能补写来源没有的事实。例：昨天多次讨论，最终确认发布前导出配置，预览除外 → 发布前导出配置，预览环境除外。',
   'archive 仅归档一条有依据确认过时的记忆。conflict 指出 2 至 8 条间无法消解的分歧。split 按独立原文章节拆分一条。',
   '返回最多 24 项，优先处理最影响后续决策的内容。每项只含 action、ids（原 ID 数组，不能重复使用）、reason（依据，最多 300 字）。仅 simplify 和 consolidate 加 title（120 字内）、description（300 字内）、content（2400 字内）。整份回复控制在 6000 字内。无改动返回 []。',
+].join('\n');
+const focusInstructions = [
+  '逐条编辑长记忆。读者只需要知道下一次该如何判断、操作。先提炼决定，再按用途分点。删除任务回放、重复解释和不影响执行的例子。保留独有规则、例外、具体数值、必要命令和可追溯入口。不可编造。',
+  '每条返回一个对象，按输入顺序组成 JSON 数组。可以精简时返回 {"action":"simplify","ids":["原ID"],"reason":"删去了什么","title":"直接点题","description":"何时查阅","content":"精简后的完整正文"}。无法无损精简才返回 {"action":"keep","ids":["原ID"],"reason":"需保留的具体依据"}。reason 最多 300 字。',
 ].join('\n');
 const reviewInstructions = '独立核对每组原文和结果。首句能指导下次行动，条件、权限、例外、关键数值和必要命令完整，无臆测和冗余，或有充分依据归档时，才通过。逐组返回 {"ids":["原顺序的全部ID"],"verdict":"complete","reason":"复核依据，300 字内"}。有冲突用 conflict，遗漏、失真、空泛或依据不足用 incomplete。';
 
@@ -210,6 +214,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const rewrite = {reason,title:z.string().trim().min(1).max(120),
     description:z.string().trim().min(1).max(300),content:z.string().trim().min(1).max(2400)};
   const schema = z.discriminatedUnion('action',[
+    z.strictObject({action:z.literal('keep'),ids:z.tuple([z.string()]),reason}),
     z.strictObject({action:z.literal('simplify'),ids:z.tuple([z.string()]),...rewrite}),
     z.strictObject({action:z.literal('merge'),ids:z.tuple([z.string(),z.string()])}),
     z.strictObject({action:z.literal('split'),ids:z.tuple([z.string()]),reason:reason.optional()}),
@@ -268,8 +273,19 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       for (const d of available.values()) if (pending.has(d.id)) topics.push([d]);
       work=batches(topics);
     }
-    for (const selected of work) {
-      const raw=list.parse(await ask('正文整理',editInstructions,selected));
+    const instruction=editInstructions+(changed ? '增量检查，每项至少含一条 changed 记忆。' : '全量检查，所有条目均可整理。');
+    const queue=work.map(selected=>({selected,focus:false}));
+    for (const {selected,focus} of queue) {
+      const raw=list.parse(focus ? await ask('长记忆精简',focusInstructions,selected)
+        : await ask('正文整理',instruction,selected));
+      // A project-wide answer can overlook verbose standalone notes. Use the
+      // existing long-note threshold, and never enqueue a second follow-up.
+      if (!focus && !raw.length) {
+        const long=selected.filter(d=>pending.has(d.id) && d.content.length>1000);
+        for (const group of batches(long.map(d=>[d]),5500)) queue.push({selected:group,focus:true});
+        for (const d of selected) if (d.content.length<=1000) pending.delete(d.id);
+        continue;
+      }
       let invalid=false;
       const suggestions=raw.flatMap(item=>{
         const result=schema.safeParse(item);
@@ -286,6 +302,15 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
             before.some(d=>checked.has(d.id) || d.startup!==before[0].startup) ||
             (changed && !before.some(d=>changed.has(d.id)))) {
           invalid=true;
+          return [];
+        }
+        if (focus && s.action!=='simplify' && s.action!=='keep') {
+          invalid=true;
+          return [];
+        }
+        if (s.action==='keep') {
+          if (focus) checked.add(s.ids[0]);
+          else invalid=true;
           return [];
         }
         if (s.action==='merge' && !covers(before[0],before[1])) return [];
@@ -353,6 +378,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
           if (!add(run,action,'各章节独立说明适用场景，按原文拆分。',before,after)) return pending;
         }
       }
+      if (focus && checked.size!==selected.length) invalid=true;
       if (invalid) run.warning='部分整理建议或复核结果格式不完整，未确认的内容保留原文。';
       for (const d of selected) if (!invalid || checked.has(d.id)) pending.delete(d.id);
     }
