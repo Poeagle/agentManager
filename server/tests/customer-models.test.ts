@@ -1346,12 +1346,20 @@ it('backfills only uniquely matched subscription receipts and preserves totals o
   const read = (prior?: string) =>
     subscriptionReport('native', identity, 'UTC', new Date(start + 5000).toISOString(), prior)!;
   const first = read();
+  expect([...first.receipts('2026-12-29')].map((r) => r.cwd)).toEqual([
+    '模型 API/demo',
+    ...Array(4).fill('模型 API'),
+  ]);
   expect([...first.receipts('2026-12-29')].map((r) => r.customerName)).toEqual([
     'demo',
-    ...Array(4).fill('客户 API'),
+    ...Array(4).fill('未识别的 Key'),
   ]);
   expect((await edit(key.id, { name: '新名称' })).statusCode).toBe(200);
   const after = read(first.checkpoint);
   expect(after.revisions.get('2026-12-29')).not.toBe(first.revisions.get('2026-12-29'));
-  expect([...after.receipts('2026-12-29')][0]).toMatchObject({ sender: 'agents', customerName: '新名称' });
+  expect([...after.receipts('2026-12-29')][0]).toMatchObject({
+    sender: 'agents',
+    customerName: '新名称',
+    cwd: '模型 API/' + encodeURIComponent('新名称'),
+  });
 });

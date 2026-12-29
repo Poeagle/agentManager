@@ -8,6 +8,7 @@ import {usageDay,usageTimezone} from './usage-time.js';
 import type {UsageReport} from './usage-reports.js';
 import type {usageDirectoryPresenter} from './account-usage.js';
 
+const gatewayLabel='模型 API';
 type Receipt={customer_key_id:string|null;at:number;cwd:string;sender:string|null;model:string|null;requests:number;tokens:string;estimate:string|null};
 type Row=UsageReport['rows'][number];
 
@@ -31,7 +32,7 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
   const cutoff=Date.parse(checked);
   const keys=new Map(db.prepare('SELECT id,name FROM customer_model_keys WHERE binding=? ORDER BY id')
     .raw().all('provider:'+subscriptionAlias(account)) as [string,string][]);
-  const namesVersion=createHash('sha256').update(JSON.stringify([...keys])).digest('hex');
+  const namesVersion=createHash('sha256').update(JSON.stringify([gatewayLabel,...keys])).digest('hex');
   const query=db.prepare(`SELECT r.customer_key_id,r.at,r.cwd,u.username sender,r.model,r.requests,r.tokens,r.estimate
     FROM subscription_receipts r LEFT JOIN users u ON u.id=r.actor
     WHERE r.account=? AND r.identity=? AND r.at>=? AND r.at<? ORDER BY r.at`);
@@ -61,9 +62,10 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
       if(usageDay(row.at,zone)!==date)continue;
       // A synthetic report label never creates a platform user or a filesystem path.
       const forwarded=row.customer_key_id!=null||row.cwd==='客户 API'&&row.sender==null;
-      const name=forwarded?(keys.get(row.customer_key_id??'')??'客户 API'):undefined;
+      const name=forwarded?keys.get(row.customer_key_id??''):undefined;
       yield {...row,sender:forwarded?'agents':row.sender,
-        cwd:name?'客户 API/'+encodeURIComponent(name):row.cwd,customerName:name,
+        cwd:name?gatewayLabel+'/'+encodeURIComponent(name):forwarded?gatewayLabel:row.cwd,
+        customerName:forwarded?name??'未识别的 Key':undefined,
         metrics:measure(row),hour:hour(row.at)};
     }
   }
