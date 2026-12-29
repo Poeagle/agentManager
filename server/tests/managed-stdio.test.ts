@@ -891,6 +891,27 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     } finally { finish(); await change; spy.mockRestore(); }
   });
 
+  it('renews a visible blank past idle shutdown and releases it when interest stops', async () => {
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session,project_path:db.dir},{actorUserId:user});
+    const homes = () => readdirSync(join(homeFor(agent,c.nativeId!), '..')).sort();
+    const calls = vi.spyOn(Rpc.prototype,'call');
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    try {
+      await engine.lifecycle.warmFresh!(c,'active');
+      const initial = homes();
+      expect(initial).toHaveLength(2);
+      for (let i=0;i<4;i++) {
+        await vi.advanceTimersByTimeAsync(100_000);
+        await engine.lifecycle.warmFresh!(c,'active');
+      }
+      expect(homes()).toEqual(initial);
+      expect(calls.mock.calls.filter(([method])=>['initialize','get_state'].includes(method))).toHaveLength(1);
+      expect(engine.descriptor.freshInterestIntervalMs).toBe(100_000);
+      await vi.advanceTimersByTimeAsync(150_001);
+    } finally { vi.useRealTimers(); calls.mockRestore(); }
+    await vi.waitFor(()=>expect(homes()).toEqual([c.nativeId]));
+  });
   it('discards a disconnected standby without creating a hidden session', async () => {
     const payload = { project_id:'test', project_path:db.dir, cli_type:agent, environment_id:binding };
     const headers = {cookie};
@@ -1368,6 +1389,36 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect((await read()).rows).toEqual(newest.rows);
     expect((await app.inject({ url, headers: write })).statusCode).toBe(404);
   });
+  it('keeps adjacent request counts across brief, new and native cleanup', async () => {
+    const { session } = (await create(binding)).json();
+    const read = async () => {
+      const native = manager.getSession(session.id)!.native_session_id;
+      const url = '/api/sessions/' + session.id + '/conversation/archive?expected_native_id=' + native;
+      return (await app.inject({ url, headers:{cookie} })).json().rows.filter((r:{kind:string})=>['brief','new'].includes(r.kind));
+    };
+    for (const brief of [true,false]) {
+      const c = agentContext({...manager.getSession(session.id)!,project_path:db.dir});
+      const log = new Journal(homeFor(agent,c.nativeId!));
+      try {
+        for (const n of [100,200]) {
+          const id = randomUUID(), timestamp = new Date().toISOString();
+          log.save({id,role:'user',text:'question',turn_id:id,timestamp});
+          const stats = {
+            turn_id:id, sequence:0, requests:2, tool_calls:1, tool_rounds:1, complete:true,
+            tokens:{input_tokens:n*3,output_tokens:30,total_tokens:n*3+30},
+            first_input_tokens:n,last_total_tokens:n*2+20,
+          };
+          log.save({id:randomUUID(),role:'assistant',phase:'final',text:'reply',turn_id:id,timestamp,statistics:stats},
+            {input_tokens:n*2,total_tokens:n*2+20}, 'model2');
+        }
+      } finally { log.close(); }
+      const result = await manager.newSessionConversation(session.id,undefined,undefined,c.nativeId!,undefined,{brief});
+      expect(result.ok).toBe(true);
+      expect((await manager.purgeSessionRecord(result.history_id!, {background:true})).ok).toBe(true);
+      expect((await read()).at(-1)).toMatchObject({kind:brief?'brief':'new',before_tokens:420});
+    }
+    expect((await read())[0]).toMatchObject({kind:'brief',before_tokens:420,after_tokens:100});
+  });
   it('creates an independent replacement, archives the previous binding and cleans its storage', async () => {
     const created = await create(binding);
     expect(created.statusCode).toBeLessThan(300);
@@ -1531,6 +1582,7 @@ describe('managed model receipts', () => {
       },
     });
     expect(usage.last?.total_tokens).toBe(110);
+    expect(stats).toMatchObject({first_input_tokens: raw.input_tokens, last_total_tokens: 110});
     expect(stats.cost?.amount).toBeCloseTo(0.000524, 8);
   });
   it('keeps commentary receipts immutable and separates item usage from the whole answer', async () => {
@@ -1573,6 +1625,9 @@ describe('managed model receipts', () => {
     expect(usage.last?.total_tokens).toBe(3);
     await request(usage, true, 'data: [DONE]\n');
     expect(usage.last).toBeUndefined();
+    expect(usage.snapshot('turn','reply',null,new Date().toISOString())).toMatchObject({
+      first_input_tokens:null,last_total_tokens:null,
+    });
   });
 });
 

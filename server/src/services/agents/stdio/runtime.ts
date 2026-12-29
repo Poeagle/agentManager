@@ -76,6 +76,12 @@ export class Runtime implements Events {
     return !!this.rpc && !!this.remote && !this.retired && !this.stopping && !this.starting &&
       !this.turn && !this.messages.length && !this.interactions.size && !this.failure;
   }
+  renewBlank() {
+    if (!this.isBlank()) return false;
+    // The runtime also has its own idle deadline, independent of the pool.
+    this.idleTimer?.refresh();
+    return true;
+  }
   activateBlank(c: AgentContext, preference?: ModelPreference) {
     const current = this.context;
     if (!this.isBlank() || current.session.id !== c.session.id || current.projectPath !== c.projectPath ||

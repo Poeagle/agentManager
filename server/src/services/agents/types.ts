@@ -33,6 +33,8 @@ export const AGENT_FEATURES = [
 export type AgentFeature = (typeof AGENT_FEATURES)[number];
 export type AgentCapabilities = Record<AgentFeature, boolean>;
 export interface AgentDescriptor {
+  /** Minimum interval between visible heartbeat renewals after user interaction. */
+  freshInterestIntervalMs?: number;
   environmentSelector?: 'account' | 'provider';
   launchCommand?: string;
   sessionHost: "terminal" | "managed";
@@ -510,7 +512,12 @@ export interface AgentProgressSegment {
   id:string; start_at:string|null; end_at:string|null; elapsed_ms:number|null; end_reason:'input'|'compact'|'completed'|'interrupted'|'unknown'|null;
   tokens:Record<string,number|null>|null; requests:number; tool_calls:number; tool_rounds:number; complete:boolean;
 }
-export interface AgentStatistics {
+/** Per-turn request boundaries. A missing receipt must not be replaced by a turn sum. */
+export interface RequestTokenEdges {
+  first_input_tokens?: number | null;
+  last_total_tokens?: number | null;
+}
+export interface AgentStatistics extends RequestTokenEdges {
   cost?:AgentCostEstimate|null;
   sequence: number;
   item_at?: string | null;
@@ -742,7 +749,7 @@ export interface AgentStatisticsPort {
   readProgress?(context: AgentContext, path: string): Promise<AgentProgressStatistics | null>;
   facts?: AgentSessionFactsPort;
 }
-export interface AgentProgressStatistics {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:AgentCostEstimate|null;segment?:AgentProgressSegment;step?:AgentStatisticsInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
+export interface AgentProgressStatistics extends RequestTokenEdges {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:AgentCostEstimate|null;segment?:AgentProgressSegment;step?:AgentStatisticsInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
 export interface AgentQuotaPort {
   /** Classify a definitive account-specific rejection eligible for subscription handoff. */
   handoffReason?(context: AgentContext, error: unknown): AccountHandoffReason | undefined;

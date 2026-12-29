@@ -140,7 +140,7 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
       {pending?<Stopwatch start={startedAt}/>:duration_ms!=null&&<span>
         {duration_ms>0&&duration_ms<10?'<0.01':decimal(duration_ms/1000)} 秒
       </span>}
-      {(from!=null||to!=null||usage)&&<span title={details?undefined:'优先显示原生上下文读数，缺失时参考分界前最后请求总量和分界后首次请求输入量'}>
+      {(from!=null||to!=null||usage||kind==='brief'||kind==='new')&&<span title={details?undefined:'优先显示原生上下文读数，缺失时参考分界前最后请求总量和分界后首次请求输入量'}>
         上下文 <BoundaryTokens value={from} windowSize={before_window}/> → <BoundaryTokens value={to} windowSize={after_window}/> Token
       </span>}
       {details?<button type="button" className="session-segment-trigger" aria-label="查看本段用量明细"

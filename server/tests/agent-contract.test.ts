@@ -13,7 +13,9 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.31.0');
+    expect(contract.version).toBe('7.32.0');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('freshInterestIntervalMs');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.keywords).toContain('dsh');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.response?.effort)
       .toContain('default preserves native reasoning');

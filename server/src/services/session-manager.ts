@@ -711,6 +711,11 @@ export function newSessionConversation(
       }
       await options?.verifySource?.();
       checkTransfer();
+      // Inline histories lose the native journal after cleanup. Preserve the
+      // last context reading even if background archiving has not finished.
+      const reading = !adapter.statistics.facts && !replacement?.copiesHistory
+        ? await adapter.telemetry.read(context).catch(() => null) : null;
+      const before = reading?.usage;
       checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -790,7 +795,8 @@ export function newSessionConversation(
       const afterCommit:Array<()=>void>=[];
       const {finished,eventStored}=getDb().transaction(()=>{
         if (!replacement?.copiesHistory && transfer?.mode !== 'full')
-          finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0));
+          finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0),
+            before ? {before_tokens:before.last.total_tokens ?? undefined, before_window:before.window ?? undefined} : undefined);
         const finished=performance.now();
         insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}},undefined,afterCommit);
         recordNew('completed',{related_native_id:fresh},afterCommit);

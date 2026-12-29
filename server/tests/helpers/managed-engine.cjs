@@ -141,6 +141,7 @@ require('node:readline')
         ? 'first reply'
         : mode === '在不在啊'
           ? 'second reply'
+          : mode === 'brief check' ? 'brief answer'
           : mode === 'post-reset'
             ? 'fresh answer'
             : undefined;

@@ -1,5 +1,5 @@
 import { type ModelSource } from '../model-source.js';
-import { stdioStandby } from './standby.js';
+import { standbyLifetimeMs, stdioStandby } from './standby.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +36,7 @@ export function stdioAdapter(
     id,
     label,
     sessionHost: 'managed',
+    freshInterestIntervalMs: standbyLifetimeMs - 50_000, // Allow two 25s heartbeat intervals.
     presentation: { icon: id, color, order: 30 },
     capabilities: capabilities([
       'history',

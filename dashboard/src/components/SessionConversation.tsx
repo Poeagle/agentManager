@@ -437,6 +437,7 @@ export function SessionConversation({
   // Only explicit activity in the foreground can request an empty standby.
   // Neither opening the socket nor receiving a snapshot creates a session.
   const supportsSwitch=!!onNewConversation;
+  const renewalMs=sessionAgent(session).freshInterestIntervalMs ?? 15*60_000;
   const interest=useRef<{socket:WebSocket;native:string;sent:number}|null>(null);
   const readyStream=useRef<WebSocket|null>(null);
   const resumeInterest=useRef<(event:'ready'|'heartbeat')=>void>(()=>{});
@@ -459,7 +460,7 @@ export function SessionConversation({
       const last=interest.current;
       const same=last?.native===nativeId&&last.socket===socket;
       if(renew&&!same)return;
-      if(same&&Date.now()-last.sent<(renew?15*60_000:30_000))return;
+      if(same&&Date.now()-last.sent<(renew?renewalMs:30_000))return;
       try{
         socket.send(JSON.stringify({type:'fresh_interest',native_id:nativeId}));
         interest.current={socket,native:nativeId,sent:Date.now()};
@@ -479,7 +480,7 @@ export function SessionConversation({
       root.removeEventListener('pointerdown',interact);
       root.removeEventListener('keydown',interact);
     };
-  },[active,canSend,nativeId,supportsSwitch,notificationView,userId,session.id,session.created_by_user_id,session.mode,session.status]);
+  },[active,canSend,nativeId,supportsSwitch,renewalMs,notificationView,userId,session.id,session.created_by_user_id,session.mode,session.status]);
   const pushAvailable = useRef(false);
   const pendingAnswers = useRef(
     new Map<
@@ -1475,8 +1476,18 @@ export function SessionConversation({
     if(replacement&&!holding)setReplacement(null);
   },[replacement,holding]);
   const currentMetadata = metadata?.summary.native_id === (nativeId ?? page?.native_id) ? metadata : null;
+  // The archive is only attached at the beginning of native history. Never
+  // substitute a later turn or its cumulative input for the first request.
+  const firstTurn = boundary && (boundary.kind === 'new' || boundary.kind === 'brief')
+    ? messages[0]?.turn_id : undefined;
+  const firstReceipt = firstTurn && !boundary?.usage
+    ? messages.find(m => m.turn_id === firstTurn && m.statistics?.tokens)?.statistics : undefined;
   const afterTokens = boundary?.after_tokens ?? boundary?.usage?.after_tokens ??
-    (boundary?.usage && (boundary.kind === 'new' || boundary.kind === 'brief') ? currentMetadata?.firstInputTokens : null);
+    (boundary?.usage && (boundary.kind === 'new' || boundary.kind === 'brief') ? currentMetadata?.firstInputTokens : null) ??
+    firstReceipt?.first_input_tokens ??
+    (firstTurn && progressStatistics?.turn_id === firstTurn ? progressStatistics.first_input_tokens : null) ??
+    (firstReceipt?.first_input_tokens === undefined && firstReceipt?.requests === 1 && firstReceipt.complete
+      ? firstReceipt.tokens?.input_tokens : null);
   // After reconnect the first receipt may already be past. Retry a stale archive
   // only on newer statistics, without cancelling pagination or polling.
   const refreshedBoundary = useRef<{key:string; revision:number; attempts:number} | null>(null);

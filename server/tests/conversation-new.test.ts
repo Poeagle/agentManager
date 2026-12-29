@@ -187,7 +187,7 @@ describe('fresh conversation in the same agent',()=>{
   updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Codex Gateway',kind:'responses',enabled:true,
    fields:{baseUrl:'https://example.invalid/v1',models:['existing-model']}}]}));
 
-  expect(getAgent('claude').launch.transferEnvironments?.(owner.id)).toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway'});
+  expect(getAgent('claude').launch.transferEnvironments?.(owner.id)).toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway',api_key_id:'gateway'});
   expect(engineTargets(getSession('new-test')!,owner.id).find(target=>target.id==='claude')?.environments)
    .toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway'});
   const options=await getAgent('claude').launch.collaborationOptions!(owner.id,'new-project',false,'claude-provider:_codex_gateway');

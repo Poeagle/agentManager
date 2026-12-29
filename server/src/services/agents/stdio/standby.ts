@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { AgentContext, IdleLaunch, IdleLaunchScope, ModelPreference } from '../types.js';
 import type { Runtime } from './runtime.js';
 
+export const standbyLifetimeMs = 150_000;
+
 interface Slot {
   sessionId: string;
   creation: boolean;
@@ -53,7 +55,7 @@ export function stdioStandby(
   function reserve(key: string, sessionId: string, creation: boolean, launch: (signal: AbortSignal) => Promise<Runtime>) {
     const current = slots.get(key);
     if (current) {
-      if (!current.runtime || current.runtime.isBlank()) {
+      if (!current.runtime || current.runtime.renewBlank()) {
         current.timer.refresh();
         return current.ready;
       }
@@ -66,7 +68,7 @@ export function stdioStandby(
       controller,
       sessionId,
       creation,
-      timer: setTimeout(() => drop(key), 150_000).unref(),
+      timer: setTimeout(() => drop(key), standbyLifetimeMs).unref(),
       // Let the current input/switch response flush before initializing the journal.
       ready: setImmediate(undefined, {signal:controller.signal}).then(() => launch(controller.signal)).then(runtime => {
         slot.runtime = runtime;

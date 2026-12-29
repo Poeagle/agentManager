@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 简要压缩前后 Token
+
+7.32.0 为 openCode、dsh 和 Pi 的回答统计和实时进度补充 `first_input_tokens`、`last_total_tokens`。网页归档沿用所有者权限和分隔线字段。可选的 `freshInterestIntervalMs` 指定用户交互后前台页面的续期间隔。见[会话分隔线](agent-abstraction.md#会话分隔线)。
+
 ## 梦境检查
 
 7.31.0 支持 `dream_command: {"action":"run","pendingOnly":true}` 续查未完成或变化的版本，Skill 变化时仍全面检查。

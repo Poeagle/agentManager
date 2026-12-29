@@ -101,6 +101,11 @@ export class TurnUsage {
   private overflow = false;
   // A turn can issue multiple requests. Context occupancy uses only the latest.
   last?: Tokens;
+  private firstInput: number | null = null;
+
+  private edges() {
+    return { first_input_tokens: this.firstInput, last_total_tokens: this.last?.total_tokens ?? null };
+  }
 
   tool(id: string) {
     if (this.calls.has(id)) return;
@@ -125,6 +130,7 @@ export class TurnUsage {
     item.requests++;
     this.last = undefined;
     return monitorModelUsage(stream, (tokens) => {
+      if (request === 1) this.firstInput = tokens.input_tokens ?? null;
       if (request === this.turn.requests) this.last = tokens;
       const estimate =
         estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
@@ -142,7 +148,7 @@ export class TurnUsage {
   progress(turn_id: string, start_at: string | null) {
     const counts = this.turn.snapshot(this.overflow);
     return {
-      ...counts, turn_id,
+      ...counts, ...this.edges(), turn_id,
       segment: { ...counts, id: turn_id, start_at, end_at: null, elapsed_ms: null, end_reason: null },
     };
   }
@@ -164,6 +170,7 @@ export class TurnUsage {
     const value = this.turn.snapshot(this.overflow);
     return {
       ...value,
+      ...this.edges(),
       sequence: 0,
       turn_id,
       message_id,

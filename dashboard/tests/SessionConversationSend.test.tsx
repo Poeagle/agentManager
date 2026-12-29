@@ -87,6 +87,30 @@ it('hints at a fresh switch only on foreground interaction and renews on a visib
     expect(socket.send).toHaveBeenCalledTimes(2);
   }finally{time.mockRestore();view.unmount();}
 });
+it('renews a short standby before expiry only after visible foreground interaction',async()=>{
+  const agent={...sessionAgent(session),freshInterestIntervalMs:100_000};
+  const view=await mount({...session,agent,created_by_user_id:'local'},vi.fn());
+  const socket=Socket.latest;
+  const heartbeat=()=>act(()=>socket.emit({type:'heartbeat'}));
+  const visibility=vi.spyOn(document,'visibilityState','get');
+  const now=Date.now();
+  const time=vi.spyOn(Date,'now').mockReturnValue(now);
+  try{
+    heartbeat();
+    expect(socket.send).not.toHaveBeenCalled();
+    fireEvent.pointerMove(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'}));
+    time.mockReturnValue(now+75_000);
+    heartbeat();
+    expect(socket.send).toHaveBeenCalledTimes(1);
+    time.mockReturnValue(now+100_000);
+    heartbeat();
+    expect(socket.send).toHaveBeenCalledTimes(2);
+    visibility.mockReturnValue('hidden');
+    time.mockReturnValue(now+210_000);
+    heartbeat();
+    expect(socket.send).toHaveBeenCalledTimes(2);
+  }finally{time.mockRestore();visibility.mockRestore();view.unmount();}
+});
 async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false, channelMessages?:ConversationMessage[],projectPath?:string) {
   Socket.latest=undefined as unknown as Socket;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -136,6 +160,26 @@ describe('conversation send transaction', () => {
     });
     expect(marker).toHaveTextContent('195,107 → 4,200 Token');
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['deepseek','opencode','pi'])('fills the %s brief without a separate statistics ledger',async agent=>{
+    vi.spyOn(api.agent,'previousConversations').mockResolvedValue({
+      state:'ready',before:null,rows:[{id:'end-1',kind:'brief',timestamp:null,before_tokens:45658}],
+    });
+    await mount({...session,created_by_user_id:'local',cli_type:agent,agent:{...sessionAgent(session),id:agent},native_session_id:'native'} as Session);
+    const marker=await screen.findByRole('separator',{name:'简要压缩'});
+    expect(marker).toHaveTextContent('45,658 → —');
+    const user={id:'start',role:'user',text:'111',turn_id:'first',sequence:1};
+    const emit=(turn_id:string,first_input_tokens:number)=>Socket.latest.emit({type:'progress_statistics',native_id:'native',
+      progress:{turn_id,first_input_tokens,requests:2,tokens:{input_tokens:50000}}});
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[user],turn_id:'first',busy:true,stage:'running'}));
+    act(()=>emit('first',15300));
+    await waitFor(()=>expect(marker).toHaveTextContent('45,658 → 15,300 Token'));
+    const answer={id:'answer',role:'assistant',text:'ok',phase:'final',turn_id:'first',sequence:2,
+      statistics:{sequence:2,turn_id:'first',first_input_tokens:15300,requests:2,tokens:{input_tokens:50000}}};
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[user,answer],busy:false,stage:'idle'}));
+    act(()=>emit('later',33000));
+    expect(marker).toHaveTextContent('45,658 → 15,300 Token');
   });
 
   it('discards the first input on source replacement and ignores inherited receipts',async()=>{

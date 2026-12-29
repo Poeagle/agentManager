@@ -422,12 +422,15 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
     await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
     await expect(chat.getByText('brief check',{exact:true}).last()).toBeVisible();
-    await expect(chat.getByText('done',{exact:true}).last()).toBeVisible();
+    await expect(chat.getByText('brief answer',{exact:true})).toBeVisible();
     const checkArchivedUsage=async()=>{
+      await expect(chat.getByRole('separator',{name:'简要压缩'})).toContainText(/120.*→ 100 Token/);
       await expect(chat.getByText('measured',{exact:true})).toHaveCount(1);
       await expect(stats).toHaveCount(1);
       await expect(stats).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
     };
+    await checkArchivedUsage();
+    await page.reload();
     await checkArchivedUsage();
     await chat.getByRole('button',{name:'新开',exact:true}).click();
     await expect(chat.getByRole('separator',{name:'新开会话'})).toBeVisible();

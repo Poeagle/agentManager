@@ -23,7 +23,7 @@ import { archivedBoundaryUsage, retainedArchiveSource } from './conversation-bou
 import { conversationMessageId, readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
-type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:number };
+type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:number; before_tokens?:number; before_window?:number };
 // Keep only measurements and placement. A model summary is private context,
 // never a public message or a searchable entry in the agent archive.
 type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
@@ -595,10 +595,10 @@ export async function backfillTabConversationMemory(continueWork: () => boolean 
 
 // Persist only the boundary metadata on the request path. The per-tab writer
 // folds it into the archive on its next successful capture, including empty turns.
-export function finishTabConversation(context: AgentContext, action: Boundary['action'], durationMs?:number) {
+export function finishTabConversation(context: AgentContext, action: Boundary['action'], durationMs?:number, reading?: Pick<Boundary,'before_tokens'|'before_window'>) {
   const tab = context.session.id;
   if (!tab || !context.session.created_by_user_id || !context.nativeId) return;
-  const end: Boundary = {action, timestamp: new Date().toISOString(), duration_ms:durationMs};
+  const end: Boundary = {...reading,action, timestamp: new Date().toISOString(), duration_ms:durationMs};
   getDb().prepare(`INSERT INTO pending_conversation_boundaries(tab_id,source,boundary)
     VALUES(?,?,?) ON CONFLICT(tab_id,source) DO NOTHING`).run(tab,sourceKey(context),JSON.stringify(end));
 }
@@ -691,6 +691,19 @@ function archivePositions(index:Index):ArchivePositions {
   return result;
 }
 
+// Old inline archives only recorded turn and item sums. A complete
+// single-request interval is the only such sum that identifies the last request.
+function inlineTokens(entries: Array<Entry|CompactMark>, side: 'before'|'after') {
+  const item = side === 'before' ? entries.at(-1) : entries.find(e => e.kind === 'final');
+  if (item?.kind !== 'final' || !item.statistics) return null;
+  const stats = item.statistics;
+  const edge = side === 'before' ? stats.last_total_tokens : stats.first_input_tokens;
+  if (edge !== undefined) return edge;
+  const counts = side === 'before' && stats.interval?.requests ? stats.interval : stats;
+  return counts.complete && counts.requests === 1
+    ? counts.tokens?.[side === 'before' ? 'total_tokens' : 'input_tokens'] ?? null : null;
+}
+
 export async function previousTabConversations(context: AgentContext, before?: string) {
   const path = tabPath(context.session.id!);
   // Snapshot before reading: a concurrent writer can remove rows only after
@@ -730,11 +743,18 @@ export async function previousTabConversations(context: AgentContext, before?: s
           if(source.end&&!measurements)measurements=await archivedBoundaryUsage(context,source.key,next,current,
             entries.slice(Math.max(0,j-remaining+1),j+1).flatMap(item=>item.kind==='compact'?[item.position]:[]));
           const usage=measurements?.get(entry?.position??Number.MAX_SAFE_INTEGER);
+          const following = index.sources[i+1];
+          const inline = !entry && source.end && (source.inlineStatistics || source.end.before_tokens != null);
           rows.push({id,kind:entry?.kind??source.end?.action??'switch',
             timestamp:entry?entry.timestamp:source.end?.timestamp??null,
             duration_ms:entry?entry.duration_ms:source.end?.duration_ms,
             ...(entry?{before_tokens:entry.before_tokens,after_tokens:entry.after_tokens,
               before_window:entry.before_window,after_window:entry.after_window}:{}),
+            ...(inline ? {
+              before_tokens:source.end?.before_tokens ?? inlineTokens(entries,'before'),
+              before_window:source.end?.before_window,
+              after_tokens:following?.inlineStatistics ? inlineTokens(segments.get(following.number) ?? [],'after') : null,
+            } : {}),
             ...(usage?{usage}:{})});
           continue;
         }
