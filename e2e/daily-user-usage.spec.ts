@@ -769,7 +769,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         });
       });
       await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===1004||width===320?'midnight':'light');
-      expect(await colors()).toEqual(['green','green','red','blue','red']);
+      expect(await colors()).toEqual(['green','red','red','red','red']);
       await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
@@ -782,6 +782,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await page.mouse.move(0,0);
       const parent=ranking.locator('tbody tr').first();
       const surface=await ranking.evaluate(el=>getComputedStyle(el).backgroundColor);
+      const neutral=await parent.locator('time').evaluate(el=>getComputedStyle(el).color);
+      const values=parent.locator('td:not(.ranking-activity):not(:has(span)):visible, td.ranking-detail:visible > span, .ci-count:visible > span');
+      const shades=await values.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color));
+      expect(shades).toHaveLength(width>=880?12:width===320?4:5);
+      expect(shades).not.toContain(neutral);
       await expect(parent).toHaveCSS('background-color',surface,{timeout:1500});
       await ranking.getByRole('button',{name:'展开 研发工作台'}).click();
       await expect(ranking.getByRole('rowheader',{name:'成员甲'})).toHaveText('成员甲');
@@ -816,7 +821,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(ranking.locator('.ranking-range')).toContainText(time);
         await expect(ranking.locator('.ranking-range')).toContainText(share);
         await checkHeading();
-        expect(await colors()).toEqual(['green','green','green','green','blue','red']);
+        expect(await colors()).toEqual(['green','red','green','green','green',name==='重置后'?'green':'red']);
         expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await ranking.locator('.ranking-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       }

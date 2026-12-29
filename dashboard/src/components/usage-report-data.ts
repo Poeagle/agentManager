@@ -18,7 +18,7 @@ export function usdPerQuotaPoint(row:Metrics){
 export function tokenMetrics(row:Metrics,apiMode:boolean,currency?:string){
  const tokens=row.tokens,unit=apiMode?currency:'USD',breakdown=apiMode?row.api_cost?.breakdown:row.usd_breakdown;
  const coverage=apiMode?row.api_cost?.coverage:row.usd_coverage,totalCost=apiMode?row.api_cost?.amount:row.estimated_usd;
- const part=(key:string,count:number|null|undefined,amount:number|null|undefined)=>({key,count,cost:formatEstimatedTokenCost(amount,unit??'USD',!!coverage&&coverage.covered<coverage.total)});
+ const part=(key:string,count:number|null|undefined,amount:number|null|undefined)=>({key,count,amount,cost:formatEstimatedTokenCost(amount,unit??'USD',!!coverage&&coverage.covered<coverage.total)});
  const input=tokens.input_tokens,cache=tokens.cached_input_tokens;
  return [part('input',input,breakdown?breakdown.input+breakdown.cache:null),part('cached',cache,breakdown?.cache),
   part('uncached',input!=null&&cache!=null&&cache<=input?input-cache:null,breakdown?.input),

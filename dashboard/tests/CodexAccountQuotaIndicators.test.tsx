@@ -519,9 +519,9 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(row).toHaveTextContent('12.37K (0.99)');
   expect(screen.getByText('已用')).toHaveTextContent('已用 46%');
   expect(screen.getByText('46%').style.color).toContain('color-mix');
-  expect(screen.getByText('54%').style.color).toBe(screen.getByText('46%').style.color);
+  expect(screen.getByText('54%').style.color).toContain('--usage-high');
   expect(screen.getByText('Token',{selector:'span[title]'}).querySelector('b')?.style.color).toContain('--usage-low');
-  expect(screen.getByText('分摊差额 44.77%')).toBeVisible();
+  expect(screen.getByText('分摊差额')).toHaveTextContent('分摊差额 44.77%');
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
   expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
   expect(screen.queryByRole('group',{name:'今日时段'})).toBeNull();
@@ -568,7 +568,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(total.querySelector('b')?.style.color).toContain('--usage-high');
   expect(within(dialog).getByText('次请求').querySelector('b')).toHaveTextContent('23');
   expect(within(header).getByText('48%').style.color).toContain('color-mix');
-  expect(within(header).getByText('52%').style.color).toBe(within(header).getByText('48%').style.color);
+  expect(within(header).getByText('52%').style.color).toContain('--usage-high');
   const first=within(dialog).getByRole('rowheader',{name:'项目'}).closest('tr')!;
   expect(within(first).getByTitle('34,000,000,000 Token')).toHaveTextContent('34B (0.99)');
   expect(within(first).getByTitle('23,450,000 Token')).toHaveTextContent('23.45M');
@@ -637,6 +637,41 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(within(dialog).getByRole('rowheader')).toHaveTextContent('项目');
   expect(within(dialog).getAllByRole('button',{name:'统计说明'})).toHaveLength(1);
   expect(within(dialog).queryByRole('button',{name:'模型'})).toBeNull();
+  vi.mocked(fetchJSON).mockReset();
+});
+
+it('colors account ranking numbers by magnitude, including costs, zero and expanded rows',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(90));
+  const row=(name:string,n:number)=>({name,requests:n*100,actual_quota:n/2,estimated_usd:n*10,
+    usd_coverage:{covered:n*100,total:n*100},usd_breakdown:{input:n,cache:5*n,output:4*n,reasoning:null},
+    tokens:{input_tokens:n*10_000_000,cached_input_tokens:n*n*1_000_000,output_tokens:n*50_000,total_tokens:n*10_050_000}});
+  const small=row('小',1);
+  const cycle={start_at:new Date().toISOString(),reset_at:new Date(Date.now()+86400000).toISOString(),
+    checked_at:new Date().toISOString(),used_percent:10,remaining_percent:90};
+  vi.mocked(fetchJSON).mockImplementation(async path=>path.includes('view=cycle')?{usage:{cycle,dimension:'project',
+    rows:[{...row('大',10),children:[{...small,name:'子项'}]},row('中',3),small,
+      {...row('零',0),estimated_usd:null,actual_quota:null}]}}:{});
+  render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  const dialog=await screen.findByRole('dialog',{name:'账号项目排名（4）'});
+  const entry=(name:string)=>within(dialog).getByRole('rowheader',{name}).closest('tr')!;
+  const colors=(name:string)=>Array.from(entry(name).querySelectorAll<HTMLElement>(
+    'td:not(.ranking-activity):not(:has(span)), td.ranking-detail > span'),el=>el.style.color);
+  const low=colors('小'),middle=colors('中'),high=colors('大');
+  expect(low).toHaveLength(13);
+  for(const [i,color] of low.entries()){
+    expect(color).toContain('color-mix');
+    expect(high[i]).toContain('--usage-high');
+    expect(new Set([color,middle[i],high[i]]).size).toBe(3);
+  }
+  expect(entry('零').querySelector<HTMLElement>('td:nth-child(3)')?.style.color).toContain('--usage-low');
+  expect(entry('零').querySelector<HTMLElement>('td:last-child')?.style.color).toBe('');
+  expect(within(entry('零')).getByText('(—)').style.color).toBe('');
+  fireEvent.click(within(dialog).getByRole('button',{name:'展开 大'}));
+  expect(colors('子项')).toEqual(low);
   vi.mocked(fetchJSON).mockReset();
 });
 

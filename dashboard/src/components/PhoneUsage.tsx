@@ -1,6 +1,6 @@
-import {tokenColor, usageColor} from '../lib/usage-color';
+import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
-import { cacheHitColor, contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
+import { contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
 import { Info } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react';
@@ -29,6 +29,14 @@ function amountText(usage?: Usage | null) {
 
 function usedColor(value:number) {
   return usageColor(value/100);
+}
+
+// Fixed midpoints keep the scale stable across filters and expanded rows.
+// The curve reaches amber at the midpoint and approaches red without clipping large values.
+const rankingMidpoint={requests:300,tokens:20_000_000,output:100_000,usd:15,quota:1,children:4};
+function rankingColor(metric:keyof typeof rankingMidpoint,value:number|null|undefined) {
+  if(value==null||!Number.isFinite(value)||value<0)return undefined;
+  return usageColor(value/(value+rankingMidpoint[metric]));
 }
 
 function QuotaShare({value}:{value:number|null}) {
@@ -230,7 +238,7 @@ function AccountHeading({name,report,quota}:{name:string;report?:Report|null;quo
   return <div className="ranking-account">
     <h3>{name}</h3>{weekly && <div className="ranking-week">
       <span>已用 <b style={{color:usedColor(weekly.used_percent)}}>{weekly.used_percent}%</b></span>
-      <span>剩余 <b style={{color:usedColor(100-weekly.remaining_percent)}}>{weekly.remaining_percent}%</b></span>
+      <span>剩余 <b style={{color:usedColor(weekly.remaining_percent)}}>{weekly.remaining_percent}%</b></span>
       {weekly.reset_at && <span>重置 {shortTime(weekly.reset_at)}</span>}
     </div>}
     {(cycle||report?.today) && <div className="ranking-range">
@@ -262,21 +270,22 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
   return <div className="ranking-summary">
     {difference!=null && Math.abs(difference)>=0.005 &&
-      <span>{difference>0?'分摊差额':'分摊超出'} {dailyQuotaText(Math.abs(difference))}</span>}
+      <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>}
     <div>{rows.length>0 && <>
-      <span title={exact(sum)}><b style={{color:tokenColor(sum)}}>{formatUsageTokens(sum)}</b> Token</span>
-      {requests!=null && <span className="ranking-detail"><b className="ranking-requests">{exact(requests)}</b> 次请求</span>}
-      <span>预估 <b className={amount==null?undefined:"ranking-amount"}>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
+      <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
+      {requests!=null && <span className="ranking-detail"><b style={{color:rankingColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
+      <span>预估 <b className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
     </>}
       <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
         onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>
     </div>
     {expanded && <div className="ranking-notes" data-preview-interactive="">
+      <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
       <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
       <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
       <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
-      {cycle && allocated!=null && <p>本轮已分摊 {dailyQuotaText(allocated)}</p>}
+      {cycle && allocated!=null && <p>本轮已分摊 <QuotaShare value={allocated}/></p>}
     </div>}
   </div>;
 }
@@ -309,12 +318,13 @@ function useRankingSwipe(onPeriod?: (cycle:boolean)=>void):ComponentProps<typeof
 function RankingTokens({metrics}:{metrics:Metrics}){
   const hit=recordedCachePercent(metrics.tokens);
   const [input,cache,,,output,total]=tokenMetrics(metrics,false);
-  const cell=({count,cost}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
-    <span>{formatUsageTokens(count)}</span> <span className="ranking-cost">({cost})</span>
+  const cell=({key,count,cost,amount}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
+    <span style={{color:rankingColor(key==='output'?'output':'tokens',count)}}>{formatUsageTokens(count)}</span>{' '}
+    <span className="ranking-cost" style={{color:rankingColor('usd',amount)}}>({cost})</span>
   </td>;
   return <>
     {cell(input)}{cell(cache)}
-    <td className="ranking-detail" style={{color:cacheHitColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+    <td className="ranking-detail" style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
     {cell(output)}{cell(total)}
   </>;
 }
@@ -329,18 +339,18 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
       <th scope="row" aria-label={row.name}>
         <UsageTreeLabel label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
           kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
-          open={open} toggle={()=>setOpen(!open)}/>
+          countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>
       <td className="ranking-activity">
         {stamp?<time title={stamp} dateTime={new Date(last!).toISOString()}>
           {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
         </time>:'—'}
       </td>
-      <td className={row.details?.requests!=null?'ranking-requests':undefined}>{exact(row.details?.requests)}</td>
+      <td style={{color:rankingColor('requests',row.details?.requests)}}>{exact(row.details?.requests)}</td>
       <RankingTokens metrics={row.details!}/>
-      <td className="ranking-compact" title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
-      <td className="ranking-compact">{formatEstimatedTokenCost(row.amount,'USD',!!row.partial)}</td>
-      <td>{dailyQuotaText(row.quota)??'—'}</td>
+      <td className="ranking-compact" style={{color:rankingColor('tokens',row.tokens)}} title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
+      <td className="ranking-compact" style={{color:rankingColor('usd',row.amount)}}>{formatEstimatedTokenCost(row.amount,'USD',!!row.partial)}</td>
+      <td style={{color:rankingColor('quota',row.quota)}}>{dailyQuotaText(row.quota)??'—'}</td>
     </tr>
     {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels} cycle={cycle}/>)}
   </>;

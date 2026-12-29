@@ -6,15 +6,17 @@ const icons={user:UserRound,agent:Bot,project:Folder,date:null};
 const names={project:'项目',agent:'agent',user:'用户',date:'日期'};
 type Kind=UsageGroup['kind'];
 
-export function UsageTreeLabel({label,title,kind,childKind,size,depth,open,toggle,hideCount}:{
+export function UsageTreeLabel({label,title,kind,childKind,size,depth,open,toggle,hideCount,countColor}:{
   label:string;title?:string;kind:Kind;childKind?:Kind;size:number;depth:number;open:boolean;toggle:()=>void;
-  hideCount?:boolean;
+  hideCount?:boolean;countColor?:string;
 }){
   const Icon=icons[kind];
-  const count=hideCount?'':size?`${size} ${names[childKind??'date']}`:'';
+  const count=hideCount||!size?null:<span className="ci-count">
+    {countColor?<span style={{color:countColor}}>{size}</span>:size} {names[childKind??'date']}
+  </span>;
   const content=<>{Icon&&<Icon size={14} aria-hidden="true"/>}
     <span className="ci-group-title" title={title||label}>{label}</span>
-    {count&&<span className="ci-count">{count}</span>}</>;
+    {count}</>;
   const attrs={className:'ci-group-label','data-kind':kind,style:{paddingInlineStart:`calc(${depth} * var(--tree-indent, 14px))`}};
   if(!size)return <div {...attrs}><span className="ci-model-toggle-spacer" aria-hidden="true"/>{content}</div>;
   return <button {...attrs} type="button" aria-label={`${open?'收起':'展开'} ${label}`} aria-expanded={open} onClick={toggle}>
