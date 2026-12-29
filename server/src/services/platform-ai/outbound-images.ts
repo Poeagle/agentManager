@@ -10,7 +10,8 @@ import {getDb} from '../../db/index.js';
 import {userOwnsFilesystemPath,userProjectIds} from '../../auth.js';
 import {isProjectAttachment,isProjectUploadPath} from '../attachment-storage.js';
 import {privateResourcePath} from '../shared-resources/path-guard.js';
-import {imageMime,MAX_IMAGES,MAX_IMAGE_BYTES} from './attachments.js';
+import { imageMime } from '../image-mime.js';
+import {MAX_IMAGES,MAX_IMAGE_BYTES} from './attachments.js';
 import {ChannelError} from './channels.js';
 import {MAX_MERMAID_CHARS} from './outbound-mermaid.js';
 

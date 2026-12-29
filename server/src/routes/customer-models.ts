@@ -7,6 +7,7 @@ import {
   recordModelUsage,
 } from '../services/agents/model-gateway.js';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { imageMime } from '../services/image-mime.js';
 import { isIP } from 'node:net';
 import { requestLoginMetadata } from '../services/login-metadata.js';
 import { Readable } from 'node:stream';
@@ -137,12 +138,32 @@ function clientTools(tools: unknown): boolean {
   );
 }
 
-function textOnly(value: unknown) {
+// Inline bytes only. Never fetch a URL or dereference an upstream file.
+function inlineImage(part: any) {
+  if (
+    part?.type !== 'input_image' ||
+    typeof part.image_url !== 'string' ||
+    Object.keys(part).some((key) => !['type', 'image_url', 'detail'].includes(key)) ||
+    (part.detail != null && !['auto', 'low', 'high', 'original'].includes(part.detail))
+  )
+    return false;
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(part.image_url);
+  if (!match || match[2].length % 4 !== 0) return false;
+  const bytes = Buffer.from(match[2], 'base64');
+  return imageMime(bytes) === match[1] && bytes.toString('base64') === match[2];
+}
+
+function inlineContent(value: unknown, images: boolean) {
   return (
     typeof value === 'string' ||
     (Array.isArray(value) &&
       value.every(
-        (part) => ['text', 'input_text', 'output_text'].includes(part?.type) && typeof part.text === 'string',
+        (part) =>
+          (['text', 'input_text', 'output_text'].includes(part?.type) &&
+            typeof part.text === 'string' &&
+            !part.file_id &&
+            !part.image_url) ||
+          (images && inlineImage(part)),
       ))
   );
 }
@@ -160,7 +181,7 @@ function inlineItem(item: any, chat: boolean): boolean {
         return typeof item.name === 'string' && typeof item.call_id === 'string';
       case 'function_call_output':
       case 'custom_tool_call_output':
-        return typeof item.call_id === 'string' && textOnly(item.output);
+        return typeof item.call_id === 'string' && inlineContent(item.output, true);
       case 'reasoning':
         return typeof item.encrypted_content === 'string' && !!item.encrypted_content;
       case 'additional_tools':
@@ -184,7 +205,8 @@ function inlineItem(item: any, chat: boolean): boolean {
     return false;
   return (
     ['system', 'developer', 'user', 'assistant', 'tool'].includes(item.role) &&
-    (textOnly(item.content) || (calls !== undefined && item.content == null))
+    (inlineContent(item.content, !chat && item.role === 'user') ||
+      (calls !== undefined && item.content == null))
   );
 }
 
@@ -429,7 +451,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         const invalid = validateInline(body, path === 'chat/completions');
         if (invalid) {
           req.log.info({ protocol: path, code: invalid }, 'Rejected customer model request');
-          return fail(reply, 400, 'Use stateless text input and client-side tools only', invalid);
+          return fail(reply, 400, 'Use stateless inline input and client-side tools only', invalid);
         }
         const selected = models.find((m) => m.model === body.model);
         if (!selected) return fail(reply, 403, 'Model unavailable');

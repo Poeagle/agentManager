@@ -2,6 +2,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.37.2 `customer_model.responses` 支持用户和客户端工具结果中的内嵌位图，继续拒绝远程地址和文件引用。
+
 7.37.1 订阅用量排名的转发路径显示为「模型 API/Key 名称」，未能关联的用量归入「未识别的 Key」。
 
 7.37.0 `customer_key.calls` 增加脱敏的缓存会话标识和 `view=table` 摘要查询，支持在保留范围内跨页筛选、排序。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。

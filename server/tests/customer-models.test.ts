@@ -1363,3 +1363,51 @@ it('backfills only uniquely matched subscription receipts and preserves totals o
     cwd: '模型 API/' + encodeURIComponent('新名称'),
   });
 });
+
+it('keeps view_image tool outputs and inline user images through subscription follow-ups without logging image data', async () => {
+  const key = await subscriptionKey();
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY9sAAAAASUVORK5CYII=';
+  const image = { type: 'input_image', image_url: png, detail: 'original' };
+  const call = { type: 'function_call', call_id: 'image1', name: 'view_image', arguments: '{}' };
+  const result = {
+    type: 'function_call_output',
+    call_id: 'image1',
+    output: [{ type: 'input_text', text: 'preview' }, image],
+  };
+  const text = { role: 'user', content: 'check' };
+  const reply = () =>
+    new Response(
+      'data: {"type":"response.completed","response":{"id":"demo","usage":{"input_tokens":10,"output_tokens":1}}}\n\n',
+    );
+  upstream.mockImplementation(reply);
+  for (const history of [[text], [text, call, result], [{ role: 'user', content: [image] }]]) {
+    expect((await send(key, { ...question, input: history })).statusCode).toBe(200);
+    expect(JSON.parse(upstream.mock.calls.at(-1)![1].body).input).toEqual(history);
+  }
+  const groups = upstream.mock.calls.map(([, init]) => JSON.parse(init.body).prompt_cache_key);
+  expect(groups[0]).toBe(groups[1]);
+  expect(groups[2]).not.toBe(groups[0]);
+  const logs = (await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } })).json();
+  const record = await app.inject({
+    url: url + '/' + key.id + '/calls/' + logs.calls[1].id,
+    headers: { cookie: admin },
+  });
+  expect(record.statusCode).toBe(200);
+  expect(record.body).toContain('input_image');
+  expect(record.body).not.toContain('iVBORw0');
+  for (const bad of [
+    { ...image, image_url: 'https://example.invalid/x' },
+    { ...image, image_url: 'file:///x' },
+    { ...image, file_id: 'remote' },
+    { ...image, image_url: 'data:image/png;base64,aGVsbG8=' },
+    { ...image, image_url: png + '!' },
+    { type: 'input_file', file_id: 'remote' },
+  ]) {
+    expect(
+      (await send(key, { ...question, input: [text, call, { ...result, output: [bad] }] })).statusCode,
+    ).toBe(400);
+  }
+  expect(upstream).toHaveBeenCalledTimes(3);
+  expect((await list()).keys[0].today).toBe(3);
+});

@@ -480,7 +480,9 @@ export function reserveCustomerRequest(
 // Only normalize the routing hint. Preserve tool schema and history order on the wire.
 function prefixContent(content: unknown) {
   if (!Array.isArray(content)) return content;
-  const parts = content.map((part) => part.text);
+  const parts = content.map((part) =>
+    part.type === 'input_image' ? { image: digest(part.image_url), detail: part.detail } : part.text,
+  );
   return parts.length === 1 ? parts[0] : parts;
 }
 
