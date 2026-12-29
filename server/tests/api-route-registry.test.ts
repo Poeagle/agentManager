@@ -126,6 +126,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/archive',transport:'user'}]);
     expect(catalog.describe('GET /api/sessions/:id/conversation/archive', {agent_api:'read'})?.parameters)
       .toContain('statistics.conclusion');
+    expect(catalog.search('客户 Key 逐次调用记录',{settings:'write'},1,'GET')).toMatchObject([
+      {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
+    expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls/:call',{settings:'write'})).toMatchObject({transport:'user'});
     expect(catalog.search('客户 Key 调用 IP 次数',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',invoke:true}]);
     expect(catalog.describe('POST /api/agent-management/customer-keys/:id/reveal',{settings:'write'}))

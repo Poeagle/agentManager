@@ -31,8 +31,8 @@ function referenceRate(model: string, at: string, tokens: Tokens, fields?: Store
     };
 }
 
-export function monitorModelUsage(stream: boolean, record: (tokens: Tokens) => void) {
-  const usage = responseUsage(stream, record);
+export function monitorModelUsage(stream: boolean, record: (tokens: Tokens) => void, observe?: (event: any) => void) {
+  const usage = responseUsage(stream, record, observe);
   return new Transform({
     transform(bytes, _encoding, next) {
       usage.write(bytes);

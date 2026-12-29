@@ -77,17 +77,23 @@ type Source = ReturnType<typeof customerSources>[number];
 export function keyList(user: string) {
   return getDb()
     .prepare(
-      `SELECT id,account,name,issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AS can_reveal,created_at,expires_at,revoked_at,last_used_at,
+      `SELECT id,account,name,CASE WHEN issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AND key_suffix IS NOT NULL THEN 'sk-octo-••••••••'||key_suffix END AS masked_key,
+    issuer=? AND sealed_secret IS NULL AND revoked_at IS NULL AND expires_at>? AS can_restore,issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AS can_reveal,created_at,expires_at,revoked_at,last_used_at,
     daily_limit,concurrency_limit,CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,
     requests,receipts,CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
     CASE WHEN receipts>0 THEN output_tokens END AS output_tokens,
     CASE WHEN cache_receipts=receipts AND receipts>0 THEN cached_tokens END AS cached_tokens,
     models FROM customer_model_keys ORDER BY (revoked_at IS NULL AND expires_at>?) DESC,created_at DESC LIMIT 1000`,
     )
-    .all(user, Date.now(), Date.now())
+    .all(user, Date.now(), user, Date.now(), user, Date.now(), Date.now())
     .map((row) => {
       const { models, ...info } = row as Record<string, unknown> & { models: string; account: string };
-      return { ...info, can_reveal: !!info.can_reveal, models: JSON.parse(models) as string[] };
+      return {
+        ...info,
+        can_restore: !!info.can_restore,
+        can_reveal: !!info.can_reveal,
+        models: JSON.parse(models) as string[],
+      };
     });
 }
 export function issueCustomerKey(
@@ -115,8 +121,8 @@ export function issueCustomerKey(
   const now = Date.now();
   db.prepare(
     `INSERT INTO customer_model_keys
-    (id,issuer,account,binding,token_hash,sealed_secret,name,models,created_at,expires_at,daily_limit,concurrency_limit)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    (id,issuer,account,binding,token_hash,sealed_secret,key_suffix,name,models,created_at,expires_at,daily_limit,concurrency_limit)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     issuer,
@@ -124,6 +130,7 @@ export function issueCustomerKey(
     source.binding,
     digest(secret),
     sealAgentSecret(secret, 'customer-model:' + id),
+    secret.slice(-4),
     input.name,
     JSON.stringify(input.models),
     now,
@@ -152,6 +159,24 @@ export function lookupCustomerKey(token: string) {
         concurrency_limit: number;
       }
     | undefined;
+}
+
+export function restoreCustomerKey(id: string, user: string, secret: string) {
+  return (
+    getDb()
+      .prepare(
+        `UPDATE customer_model_keys SET sealed_secret=?,key_suffix=?
+    WHERE id=? AND issuer=? AND sealed_secret IS NULL AND revoked_at IS NULL AND expires_at>? AND token_hash=?`,
+      )
+      .run(
+        sealAgentSecret(secret, 'customer-model:' + id),
+        secret.slice(-4),
+        id,
+        user,
+        Date.now(),
+        digest(secret),
+      ).changes === 1
+  );
 }
 
 export function revealCustomerKey(id: string, user: string) {
@@ -214,7 +239,13 @@ export function recordCustomerClient(id: string, ip: string, model?: string) {
   ).run(id, id, ip, id, ip, count, count, 1 - count, model ?? null, Date.now());
 }
 
-export function reserveCustomerRequest(id: string, ip: string, model: string) {
+export function reserveCustomerRequest(
+  id: string,
+  ip: string,
+  model: string,
+  protocol: string,
+  stream: boolean,
+) {
   const db = getDb();
   return mainWrite(db, () => {
     const accepted =
@@ -227,8 +258,19 @@ export function reserveCustomerRequest(id: string, ip: string, model: string) {
       AND (day IS NOT date('now') OR day_requests<daily_limit)`,
         )
         .run(Date.now(), id, Date.now()).changes === 1;
-    if (accepted) recordCustomerClient(id, ip, model);
-    return accepted;
+    if (!accepted) return;
+    recordCustomerClient(id, ip, model);
+    const call = db
+      .prepare(
+        'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream) VALUES(?,?,?,?,?,?)',
+      )
+      .run(id, Date.now(), ip, model, protocol, Number(stream));
+    db.prepare('DELETE FROM customer_model_calls WHERE id<=?').run(Number(call.lastInsertRowid) - 20000);
+    db.prepare(
+      `DELETE FROM customer_model_calls WHERE key_id=? AND id<=(
+      SELECT id FROM customer_model_calls WHERE key_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000)`,
+    ).run(id, id);
+    return Number(call.lastInsertRowid);
   });
 }
 export async function forwardCustomerModel(

@@ -199,14 +199,14 @@
   width: 10%;
 }
 .ck-list th:nth-child(5) {
-  width: 21%;
+  width: 18%;
 }
 .ck-list th:nth-child(6) {
   width: 12%;
 }
 .ck-list th:last-child,
 .ck-list td:last-child {
-  width: 120px;
+  width: 183px;
   text-align: right;
 }
 .ck-list small {

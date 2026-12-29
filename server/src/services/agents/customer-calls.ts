@@ -1,0 +1,181 @@
+import { getDb, mainWrite } from '../../db/index.js';
+import { openAgentSecret, sealAgentSecret } from './management-store.js';
+import { redactOutput } from './management-cli.js';
+
+export function customerCalls(key: string, user: string, before: number, limit: number) {
+  const db = getDb();
+  const owner = db.prepare('SELECT issuer FROM customer_model_keys WHERE id=?').get(key) as
+    { issuer: string } | undefined;
+  if (!owner) return;
+  const rows = db
+    .prepare(
+      `SELECT c.id,c.started_at,c.ip,c.model,c.protocol,c.stream,c.http_status,
+   CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
+   c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
+   EXISTS(SELECT 1 FROM customer_call_content WHERE call_id=c.id) AS has_content
+   FROM customer_model_calls c WHERE c.key_id=? AND c.id<? ORDER BY c.id DESC LIMIT ?`,
+    )
+    .all(Date.now() - 610000, key, before, limit + 1) as {
+    id: number;
+    stream: number;
+    has_content: number;
+  }[];
+  const calls = rows.slice(0, limit).map((r) => ({ ...r, stream: !!r.stream, has_content: !!r.has_content }));
+  return {
+    calls,
+    can_view_content: owner.issuer === user,
+    next_cursor: rows.length > limit ? calls.at(-1)?.id : null,
+  };
+}
+
+export function callContent(key: string, id: number, user: string) {
+  const row = getDb()
+    .prepare(
+      `SELECT k.issuer,b.sealed FROM customer_call_content b
+   JOIN customer_model_keys k ON k.id=b.key_id WHERE b.key_id=? AND b.call_id=?`,
+    )
+    .get(key, id) as { issuer: string; sealed: string } | undefined;
+  if (!row) return { status: 404, error: '调用正文不存在或已清理' };
+  if (row.issuer !== user) return { status: 403, error: '仅签发管理员可查看正文' };
+  try {
+    return { data: JSON.parse(openAgentSecret(row.sealed, 'customer-call:' + key + ':' + id)) };
+  } catch {
+    return { status: 409, error: '无法读取调用正文' };
+  }
+}
+
+const maxChars = 65536;
+function snapshot(data: unknown) {
+  try {
+    const value = JSON.stringify(data, (name, item) => {
+      if (
+        /^(authorization|cookie|password|api[_-]?key|secret|token|access_token|refresh_token|encrypted_content|prompt_cache_key)$/i.test(
+          name,
+        )
+      )
+        return undefined;
+      return typeof item === 'string' ? redactOutput(item.replace(/sk-[\w-]{10,}/g, '[REDACTED]')) : item;
+    });
+    return value.length > maxChars
+      ? { text: value.slice(0, maxChars), truncated: true }
+      : { text: value, truncated: false };
+  } catch {
+    return { text: '', truncated: true };
+  }
+}
+
+// Observe only what was requested and returned, before gateway rewriting. Never persist headers or upstream errors.
+export function captureCustomerCall(key: string, id: number, body: Record<string, unknown>) {
+  const start = performance.now();
+  const request = snapshot(body);
+  let first: number | undefined, last: number | undefined;
+  let tokens: Record<string, number | null> = {};
+  let output: ReturnType<typeof snapshot> | undefined;
+  let text = '',
+    tools = '',
+    clipped = false;
+  let endState: string | undefined;
+  let streamed = false;
+  function append(delta: unknown, tool = false) {
+    if (typeof delta !== 'string' || !delta) return;
+    last = performance.now();
+    first ??= last;
+    const remaining = maxChars - text.length - tools.length;
+    if (delta.length > remaining) clipped = true;
+    if (tool) tools += delta.slice(0, remaining);
+    else text += delta.slice(0, remaining);
+  }
+  function observe(event: any) {
+    if (!event) return;
+    if (event.type === 'error' || event.type === 'response.failed' || event.error) {
+      endState = 'failed';
+      return;
+    }
+    if (event.type === 'response.incomplete' || event.status === 'incomplete') endState = 'incomplete';
+    if (event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta')
+      append(event.delta);
+    if (event.type === 'response.function_call_arguments.delta') append(event.delta, true);
+    if (Array.isArray(event.choices)) {
+      for (const choice of event.choices) {
+        if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')
+          endState = 'incomplete';
+        const delta = choice?.delta;
+        append(delta?.content);
+        append(delta?.refusal);
+        if (Array.isArray(delta?.tool_calls))
+          for (const call of delta.tool_calls) {
+            if (call?.function?.name) append('\n' + call.function.name + ' ', true);
+            append(call?.function?.arguments, true);
+          }
+      }
+      if (!streamed) output = snapshot(event.choices.map((c: any) => c?.message));
+    }
+    const final = event.response ?? event;
+    if (Array.isArray(final.output) && (!streamed || final.output.length)) output = snapshot(final.output);
+    else if (typeof final.output_text === 'string') output = snapshot(final.output_text);
+  }
+  function finish(status: string, http: number | null) {
+    const elapsed = Math.round(performance.now() - start);
+    const n = tokens.output_tokens ?? 0;
+    const speed =
+      streamed && first !== undefined && last !== undefined && last - first >= 1 && n > 1
+        ? Math.round(((n - 1) * 10000) / (last - first)) / 10
+        : null;
+    const result = output ?? snapshot({ role: 'assistant', content: text, tool_calls: tools || undefined });
+    const db = getDb();
+    const updated = db
+      .prepare(
+        `UPDATE customer_model_calls SET status=?,http_status=?,duration_ms=?,stream=?,
+     first_token_ms=?,tokens_per_second=?,input_tokens=?,cached_tokens=?,output_tokens=?,reasoning_tokens=?
+     WHERE key_id=? AND id=?`,
+      )
+      .run(
+        status === 'success' ? (endState ?? status) : status,
+        http,
+        elapsed,
+        Number(streamed),
+        first === undefined ? null : Math.round(first - start),
+        speed,
+        tokens.input_tokens ?? null,
+        tokens.cached_input_tokens ?? null,
+        tokens.output_tokens ?? null,
+        tokens.reasoning_output_tokens ?? null,
+        key,
+        id,
+      );
+    if (!updated.changes) return;
+    const sealed = sealAgentSecret(
+      JSON.stringify({
+        request: request.text,
+        response: result.text,
+        truncated: request.truncated || result.truncated || (!output && clipped),
+      }),
+      'customer-call:' + key + ':' + id,
+    );
+    mainWrite(db, () => {
+      db.prepare('INSERT INTO customer_call_content(call_id,key_id,sealed) VALUES(?,?,?)').run(
+        id,
+        key,
+        sealed,
+      );
+      db.prepare(
+        `DELETE FROM customer_call_content WHERE key_id=? AND call_id<=(
+       SELECT call_id FROM customer_call_content WHERE key_id=? ORDER BY call_id DESC LIMIT 1 OFFSET 100)`,
+      ).run(key, key);
+      db.prepare(
+        `DELETE FROM customer_call_content WHERE call_id<=(
+       SELECT call_id FROM customer_call_content ORDER BY call_id DESC LIMIT 1 OFFSET 1000)`,
+      ).run();
+    });
+  }
+  return {
+    observe,
+    finish,
+    stream: (value: boolean) => {
+      streamed = value;
+    },
+    receipt: (value: typeof tokens) => {
+      tokens = value;
+    },
+  };
+}

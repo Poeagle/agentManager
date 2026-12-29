@@ -103,6 +103,10 @@ JSON
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 ```
 
+查手动 Key 的逐次调用，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"limit":15}}`。按受理顺序倒序，`limit` 为 1–50，下一页将 `next_cursor` 放入 `query.before`，为空即结束。查 `calls[]` 的 IP、模型、状态、输入/缓存/输出/推理 Token、首字和总耗时（毫秒）、流式生成速度（Token/s）。缺失指标为 null。400 检查分页，403 核对管理员身份，404 核对手动 Key ID。
+
+列表不含正文。仅签发管理员可在网页「模型 API → 调用记录 → 详情」查看保存的请求和输出（`customer_key.call_content`）。`customer_key.list` 的 `masked_key` 仅展示前缀和末四位。`can_restore` 为真时，签发管理员可在网页「Key 详情」补录匹配的原密钥（`customer_key.restore`），不变更凭据。不要在对话中索取。
+
 查某个手动 Key 的来源 IP 和次数，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"clients","path_params":{"id":"<手动 Key ID>"}}`。`clients` 按最近活动时间 `last_seen` 倒序，`requests` 计已受理推理，`probes` 单列成功的模型列表查询。`other` 汇总 256 个地址以外的请求，`unknown` 表示代理来源不明，`unattributed` 是没有 IP 记录的历史请求。
 
 仅在用户明确要求并指定私密接收方式时，签发管理员可对 `can_reveal=true` 的 Key 使用私密传输取回原文。旧版、过期、撤销的 Key 返回 409，内部 Key 不支持。禁止把密钥写入普通响应。

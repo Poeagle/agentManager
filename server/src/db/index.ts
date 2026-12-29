@@ -377,6 +377,19 @@ function createCurrentSchema(): void {
       cached_tokens INTEGER NOT NULL DEFAULT 0, cache_receipts INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS customer_model_calls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, key_id TEXT NOT NULL REFERENCES customer_model_keys(id) ON DELETE CASCADE,
+      started_at INTEGER NOT NULL, ip TEXT NOT NULL, model TEXT NOT NULL, protocol TEXT NOT NULL, stream INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running', http_status INTEGER, duration_ms INTEGER, first_token_ms INTEGER,
+      tokens_per_second REAL, input_tokens INTEGER, cached_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS customer_calls_key ON customer_model_calls(key_id,id);
+    CREATE TABLE IF NOT EXISTS customer_call_content (
+      call_id INTEGER PRIMARY KEY REFERENCES customer_model_calls(id) ON DELETE CASCADE,
+      key_id TEXT NOT NULL, sealed TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS customer_content_key ON customer_call_content(key_id,call_id);
+
     CREATE TABLE IF NOT EXISTS customer_model_clients (
       key_id TEXT NOT NULL REFERENCES customer_model_keys(id) ON DELETE CASCADE,
       ip TEXT NOT NULL, day TEXT NOT NULL, day_requests INTEGER NOT NULL,
@@ -648,6 +661,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
       throw Error('Database changed during migration preparation');
     createCurrentSchema();
     addColumn('customer_model_keys','sealed_secret','TEXT');
+    addColumn('customer_model_keys','key_suffix','TEXT');
     addColumn('customer_model_keys','concurrency_limit','INTEGER NOT NULL DEFAULT 4');
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
     addColumn('session_user_access','shared_history','TEXT');

@@ -16,7 +16,15 @@ test('customer model key works outside an agent and is revoked from the narrow v
     res.writeHead(200, { 'content-type': 'application/json' }).end(
       JSON.stringify({
         id: 'response-test',
-        output: [],
+        output: [
+          {
+            type: 'message',
+            role: 'assistant',
+            content: [
+              { type: 'output_text', text: '**成功** 接收 ![external](https://example.invalid/image)' },
+            ],
+          },
+        ],
         usage: { input_tokens: 700, output_tokens: 8, input_tokens_details: { cached_tokens: 300 } },
       }),
     );
@@ -74,6 +82,8 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const base = await created.getByLabel('地址', { exact: true }).inputValue();
     expect(new URL(base).origin).toBe('http://127.0.0.1:' + (process.env.E2E_API_PORT || 43110));
     expect(new URL(base).pathname).toBe('/api/v1');
+    expect(await created.getByLabel('密钥', { exact: true }).inputValue()).toMatch(/^sk-octo-•{8}[\w-]{4}$/);
+    await created.getByRole('button', { name: '显示 API Key' }).click();
     const headers = {
       authorization: 'Bearer ' + (await created.getByLabel('密钥', { exact: true }).inputValue()),
     };
@@ -85,7 +95,10 @@ test('customer model key works outside an agent and is revoked from the narrow v
     expect((await detection.json()).protocol).toBe('responses');
     expect(calls).toBe(0);
     const send = () =>
-      client.post(base + '/responses', { headers, data: { model: 'fixture-model', input: 'hello' } });
+      client.post(base + '/responses', {
+        headers,
+        data: { model: 'fixture-model', input: 'hello **world**' },
+      });
     expect((await send()).status()).toBe(200);
     await panel.getByRole('button', { name: '刷新' }).click();
     const row = panel.getByRole('row').filter({ hasText: 'integration customer' });
@@ -94,16 +107,12 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await row.getByRole('button', { name: '详情' }).click();
     const details = page.getByRole('dialog', { name: 'Key 详情' });
     await expect(details.getByText('2', { exact: true })).toBeVisible();
-    const table = details.getByRole('table', { name: '按 IP 统计调用' });
-    await expect(table.getByRole('row').last()).toContainText('127.0.0.1');
-    expect((await table.getByRole('row').last().getByRole('cell').allTextContents()).slice(1, 5)).toEqual([
-      '1',
-      '1',
-      '1',
-      'fixture-model',
-    ]);
+    await expect(details.getByRole('table')).toHaveCount(0);
     await expect(details.getByText(base, { exact: true })).toBeVisible();
-    await expect(details).not.toContainText('sk-octo-');
+    expect(
+      (await details.locator('.ck-access code').last().textContent()) ===
+        'sk-octo-••••••••' + headers.authorization.slice(-4),
+    ).toBe(true);
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
       expect(
@@ -113,9 +122,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
           ),
         ),
       ).toBe(true);
-      expect(await table.evaluate((node) => node.scrollWidth <= node.parentElement!.clientWidth + 1)).toBe(
-        true,
-      );
+
       await details.screenshot({ path: info.outputPath('key-details-' + width + '.png') });
     }
     await details.getByRole('button', { name: '显示 API Key' }).click();
@@ -127,8 +134,42 @@ test('customer model key works outside an agent and is revoked from the narrow v
       )
       .toBe(true);
     await details.getByRole('button', { name: '隐藏 API Key' }).click();
-    await expect(details).not.toContainText('sk-octo-');
-    await page.keyboard.press('Escape');
+    expect((await details.textContent())?.includes(headers.authorization.slice(7))).toBe(false);
+    await details.getByRole('button', { name: '调用记录' }).click();
+    await expect(details).toHaveCount(0);
+    const logs = page.getByRole('region', { name: '调用记录' });
+    const records = logs.getByRole('table', { name: '逐次调用记录' });
+    await expect(records).toContainText('fixture-model');
+    await expect(records).toContainText('700');
+    await expect(records).not.toContainText('hello');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await records.evaluate((el) => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
+      await logs.screenshot({ path: info.outputPath('logs-' + width + '.png') });
+      await records.getByRole('button', { name: '详情' }).click();
+      const dialog = page.getByRole('dialog', { name: '调用详情' });
+      await expect(dialog.locator('strong').filter({ hasText: 'world' })).toBeVisible();
+      await expect(dialog.locator('strong').filter({ hasText: '成功' })).toBeVisible();
+      await expect(dialog.locator('img')).toHaveCount(0);
+      await dialog.screenshot({ path: info.outputPath('dialog-' + width + '.png') });
+      await dialog.getByText('查看原文').click();
+      await expect(dialog).toContainText('hello **world**');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+    await logs.getByRole('button', { name: '按 IP 汇总' }).click();
+    const table = logs.getByRole('table', { name: '按 IP 统计调用' });
+    await expect(table.getByRole('row').last()).toContainText('127.0.0.1');
+    expect((await table.getByRole('row').last().getByRole('cell').allTextContents()).slice(1, 5)).toEqual([
+      '1',
+      '1',
+      '1',
+      'fixture-model',
+    ]);
+    expect(await table.evaluate((node) => node.scrollWidth <= node.parentElement!.clientWidth + 1)).toBe(
+      true,
+    );
+    await logs.getByRole('button', { name: '返回 Key 列表' }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(panel.getByRole('button', { name: '创建 API Key' })).toBeVisible();
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -172,6 +213,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
   );
   const keys = ['北区研发团队', '移动端联调', '数据分析服务'].map((name, i) => ({
     id: 'key-' + i,
+    can_restore: true,
     account: 'source-' + (2 + (i % 2)),
     name,
     models: ['demo-model'],
@@ -271,15 +313,60 @@ test('internal and manual keys share one table and keep usage readable on deskto
       },
     }),
   );
+  await page.route('**/customer-keys/key-0/calls*', (route) => {
+    const older = !!new URL(route.request().url()).searchParams.get('before');
+    return route.fulfill({
+      json: {
+        can_view_content: true,
+        next_cursor: older ? null : 50,
+        calls: Array.from({ length: older ? 1 : 5 }, (_, i) => ({
+          id: (older ? 49 : 54) - i,
+          started_at: Date.now() - i * 95000,
+          ip: older ? '192.168.0.90' : '192.168.0.' + (12 + i),
+          model: i % 2 ? 'gpt-6.3-astra' : 'deepseek-flash',
+          protocol: i % 2 ? 'responses' : 'chat/completions',
+          stream: true,
+          status: i === 2 ? 'failed' : 'success',
+          http_status: i === 2 ? 429 : 200,
+          duration_ms: i === 2 ? 83 : 4200 + i * 718,
+          first_token_ms: i === 2 ? null : 327 + i * 68,
+          tokens_per_second: i === 2 ? null : 62.4 + i * 4,
+          input_tokens: i === 2 ? null : 2406 + i * 173,
+          cached_tokens: i === 2 ? null : 1024,
+          output_tokens: i === 2 ? null : 241 + i * 64,
+          reasoning_tokens: null,
+          has_content: true,
+        })),
+      },
+    });
+  });
   await panel.getByText('北区研发团队').click();
   const details = page.getByRole('dialog', { name: 'Key 详情' });
-  await expect(details.getByText('192.168.0.10')).toBeVisible();
+  await expect(details.getByRole('button', { name: '补录原 Key' })).toBeVisible();
   await expect(details.getByText(/旧版未保存原文/)).toBeVisible();
+  await details.getByRole('button', { name: '补录原 Key' }).click();
+  await expect(details.getByLabel('原 API Key')).toHaveAttribute('type', 'password');
+  await details.getByRole('button', { name: '取消' }).click();
   await expect(details.getByRole('button', { name: '显示 API Key' })).toHaveCount(0);
-  await details.screenshot({ path: info.outputPath('sources-light.png') });
-  await details.getByRole('button', { name: '下一页来源' }).click();
-  await expect(details.getByText('192.168.0.16')).toBeVisible();
   await page.keyboard.press('Escape');
+  await panel
+    .getByRole('row')
+    .filter({ hasText: '北区研发团队' })
+    .getByRole('button', { name: '调用记录' })
+    .click();
+  const logs = page.getByRole('region', { name: '调用记录' });
+  await expect(logs.getByText('62.4')).toBeVisible();
+  await logs.screenshot({ path: info.outputPath('records.png') });
+  await logs.getByRole('button', { name: '下一页记录' }).click();
+  await expect(logs.getByText('192.168.0.90')).toBeVisible();
+  await logs.getByRole('button', { name: '上一页记录' }).click();
+  await expect(logs.getByText('192.168.0.12')).toBeVisible();
+  await logs.getByRole('button', { name: '按 IP 汇总' }).click();
+  await expect(logs.getByText('192.168.0.10')).toBeVisible();
+  await logs.screenshot({ path: info.outputPath('sources-light.png') });
+  await logs.getByRole('button', { name: '下一页来源' }).click();
+  await expect(logs.getByText('192.168.0.16')).toBeVisible();
+  await logs.getByRole('button', { name: '返回 Key 列表' }).click();
   const search = panel.getByRole('searchbox');
   await panel.getByLabel('筛选类型').selectOption({ label: '自动' });
   await expect(panel.locator('tbody tr')).toHaveCount(4);

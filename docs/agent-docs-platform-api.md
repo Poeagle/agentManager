@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 逐次调用记录
+
+7.34.0 新增管理员查询 `customer_key.calls`，按手动 Key 倒序分页。调用正文 `customer_key.call_content` 和补录原密钥 `customer_key.restore` 仅限签发管理员通过网页使用。`customer_key.list` 增加 `masked_key` 和 `can_restore`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 ## 模型 Key 详情和调用 IP
 
 7.33.0 将模型网关统一为 `/api/v1`，由 Key 决定账号。旧的带账号路径已移除，替换完整 Base URL 即可，无须重新签发。在 `customer_key.list` 增加 `network` 和手动 Key 的 `can_reveal`。管理员用 `customer_key.clients` 按手动 Key ID 查询 IP、今日和累计调用、模型探测和最近活动。仅签发管理员可用 `customer_key.reveal` 通过私密传输读取仍有效且有密文的 Key。上游探测失败时返回不含凭据的连接或权限提示。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。

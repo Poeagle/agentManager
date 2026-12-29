@@ -23,7 +23,7 @@ function receipt(usage: any): Tokens | null {
 
 // Observe only bounded accounting records. Forward the original bytes even
 // for an unknown event, malformed JSON or an oversized line.
-export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void) {
+export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void, observe?: (event: any) => void) {
   const decoder = new StringDecoder('utf8');
   let pending = '',
     skip = false,
@@ -33,6 +33,7 @@ export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: str
     if (stream && !line.startsWith('data:')) return;
     try {
       const event = JSON.parse(stream ? line.slice(5) : line);
+      observe?.(event);
       if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
       const tokens = receipt(event.response?.usage ?? event.usage);
       if (tokens) {

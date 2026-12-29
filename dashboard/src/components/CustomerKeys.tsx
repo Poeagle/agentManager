@@ -18,6 +18,7 @@ import { copyConversationText } from '../lib/conversation-clipboard';
 import { estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import './CustomerKeys.css';
+import { CustomerCalls } from './CustomerCalls';
 const path = '/agent-management/customer-keys';
 type Account = {
   id: string;
@@ -37,6 +38,8 @@ type Key = {
   concurrency_limit: number | null;
   created_at?: number;
   can_reveal?: boolean;
+  masked_key?: string | null;
+  can_restore?: boolean;
   daily_limit: number | null;
   today: number;
   requests: number;
@@ -68,10 +71,40 @@ type Client = {
   last_seen: number;
 };
 
-function KeyAccess({ item, base, network }: { item: Key; base?: string; network: Catalog['network'] }) {
+function KeyAccess({
+  item,
+  base,
+  network,
+  refresh,
+}: {
+  refresh: () => void;
+  item: Key;
+  base?: string;
+  network: Catalog['network'];
+}) {
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  async function restore(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const secret = String(new FormData(e.currentTarget).get('secret') ?? '').trim();
+    setBusy(true);
+    try {
+      await fetchJSON(path + '/' + item.id + '/restore', {
+        method: 'POST',
+        body: JSON.stringify({ secret }),
+      });
+      setNotice('原 Key 已验证并加密保存');
+      setRestoring(false);
+      refresh();
+    } catch {
+      setNotice('补录失败，请检查原 Key 是否完整且匹配');
+    } finally {
+      setBusy(false);
+    }
+  }
   const available =
     item.can_reveal && !item.revoked_at && (!item.expires_at || item.expires_at > estimatedServerNow());
   async function access(copy: boolean) {
@@ -104,15 +137,28 @@ function KeyAccess({ item, base, network }: { item: Key; base?: string; network:
         <div>
           <span>API Key</span>
           {available ? (
-            <code>{secret || '••••••••••••••••••••••••'}</code>
+            <code>{secret || item.masked_key || 'sk-octo-••••••••'}</code>
           ) : (
             <span className="ck-muted">
               {item.revoked_at
                 ? '已撤销'
                 : item.expires_at && item.expires_at <= estimatedServerNow()
                   ? '已过期'
-                  : '仅签发人可查看新版 Key。旧版未保存原文，原 Key 仍可使用。'}
+                  : item.can_restore
+                    ? '旧版未保存原文，原 Key 仍可使用。'
+                    : '仅签发管理员可查看'}
             </span>
+          )}
+          {item.can_restore && (
+            <button
+              className="ck-link"
+              onClick={() => {
+                setRestoring(!restoring);
+                setNotice('');
+              }}
+            >
+              {restoring ? '取消' : '补录原 Key'}
+            </button>
           )}
           {available && (
             <div className="ck-row-actions">
@@ -144,6 +190,21 @@ function KeyAccess({ item, base, network }: { item: Key; base?: string; network:
             </div>
           )}
         </div>
+      )}
+      {restoring && item.can_restore && (
+        <form className="ck-restore" onSubmit={restore}>
+          <input
+            aria-label="原 API Key"
+            type="password"
+            required
+            autoComplete="off"
+            name="secret"
+            placeholder="粘贴原 API Key，仅校验并加密保存"
+          />
+          <button className={button} disabled={busy}>
+            验证并保存
+          </button>
+        </form>
       )}
       {notice && <p role="status">{notice}</p>}
       <p className="ck-muted">
@@ -263,6 +324,7 @@ function KeyDetails({
   state,
   network,
   close,
+  openCalls,
   refresh,
 }: {
   item: Key;
@@ -271,6 +333,7 @@ function KeyDetails({
   network: Catalog['network'];
   close: () => void;
   refresh: () => void;
+  openCalls: () => void;
 }) {
   const time = (value?: number | null) => (value ? formatDisplayTimestamp(value) : '—');
   return (
@@ -293,7 +356,12 @@ function KeyDetails({
           <span>{account?.name ?? item.account}</span>
           <code>Key ID {item.id}</code>
         </header>
-        <KeyAccess item={item} base={item.base_url ?? account?.base_url} network={network} />
+        <KeyAccess
+          refresh={refresh}
+          item={item}
+          base={item.base_url ?? account?.base_url}
+          network={network}
+        />
         <dl>
           <div className="ck-model-row">
             <dt>可用模型</dt>
@@ -355,7 +423,11 @@ function KeyDetails({
             )}
           </section>
         ) : (
-          <Clients id={item.id} onRefresh={refresh} />
+          <footer className="ck-call-link">
+            <button className={button} onClick={openCalls}>
+              调用记录 <ChevronRight size={14} />
+            </button>
+          </footer>
         )}
       </div>
     </Dialog>
@@ -363,6 +435,8 @@ function KeyDetails({
 }
 
 function CopyField({ label, value }: { label: string; value: string }) {
+  const [shown, setShown] = useState(false);
+  const sensitive = label === '密钥';
   return (
     <div className="ck-new-field">
       <span>{label}</span>
@@ -370,10 +444,22 @@ function CopyField({ label, value }: { label: string; value: string }) {
         aria-label={label}
         readOnly
         rows={2}
-        value={value}
+        value={sensitive && !shown ? 'sk-octo-••••••••' + value.slice(-4) : value}
         onFocus={(event) => event.currentTarget.select()}
       />
-      <CopyAddress url={value} name={label} sensitive={label === '密钥'} />
+      <div className="ck-row-actions">
+        {sensitive && (
+          <button
+            type="button"
+            className="ck-copy"
+            aria-label={shown ? '隐藏 API Key' : '显示 API Key'}
+            onClick={() => setShown(!shown)}
+          >
+            {shown ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        )}
+        <CopyAddress url={value} name={label} sensitive={sensitive} />
+      </div>
     </div>
   );
 }
@@ -519,6 +605,7 @@ export function CustomerKeys() {
   const [kind, setKind] = useState('');
 
   const [detail, setDetail] = useState('');
+  const [log, setLog] = useState<Key>();
   const [page, setPage] = useState(0);
   const available = accounts.filter((a) => a.enabled);
   const source = byId.get(account) ?? available[0] ?? accounts[0];
@@ -626,6 +713,12 @@ export function CustomerKeys() {
       setBusy(false);
     }
   }
+  if (log)
+    return (
+      <CustomerCalls name={log.name} url={path + '/' + log.id + '/calls'} back={() => setLog(undefined)}>
+        <Clients id={log.id} onRefresh={() => void query.refetch()} />
+      </CustomerCalls>
+    );
   return (
     <section className="customer-keys" aria-label="模型 API 服务">
       <div className="ck-toolbar">
@@ -824,6 +917,11 @@ export function CustomerKeys() {
                         <button className="ck-link" onClick={() => setDetail(k.id)}>
                           详情
                         </button>
+                        {!k.agents && (
+                          <button className="ck-link" onClick={() => setLog(k)}>
+                            调用记录
+                          </button>
+                        )}
                         {!k.agents && !k.revoked_at && (
                           <button className="ck-link ck-danger" onClick={() => setRevoking(k)}>
                             撤销
@@ -866,6 +964,10 @@ export function CustomerKeys() {
         <KeyDetails
           key={selected.id}
           item={selected}
+          openCalls={() => {
+            close();
+            setLog(selected);
+          }}
           account={selectedAccount}
           state={status(selected)}
           network={query.data?.network ?? (query.data?.local_only ? 'local' : 'https')}
@@ -913,6 +1015,9 @@ export function CustomerKeys() {
                 </div>
                 <ModelPicker key={create.id} models={create.models} />
                 <KeyLimits />
+                <p className="ck-muted">
+                  系统会记录来源 IP 和用量，并加密保存近期请求与回复，正文仅签发人可见。
+                </p>
               </fieldset>
               {error && (
                 <p role="alert" className="ck-danger">

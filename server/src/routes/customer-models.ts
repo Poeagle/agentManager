@@ -26,6 +26,8 @@ import {
   reserveCustomerRequest,
   customerOrigin,
 } from '../services/agents/customer-models.js';
+import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
+import { restoreCustomerKey } from '../services/agents/customer-models.js';
 import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
@@ -210,10 +212,50 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       return result;
     },
   );
+  app.get<{ Params: { id: string } }>(management + '/:id/calls', { onRequest: admin }, async (req, reply) => {
+    const parsed = z
+      .strictObject({
+        before: z.coerce.number().int().positive().optional(),
+        limit: z.coerce.number().int().min(1).max(50).default(15),
+      })
+      .safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: '分页参数无效' });
+    return (
+      customerCalls(
+        req.params.id,
+        req.user!.id,
+        parsed.data.before ?? Number.MAX_SAFE_INTEGER,
+        parsed.data.limit,
+      ) ?? reply.code(404).send({ error: '手动 Key 不存在' })
+    );
+  });
+  app.get<{ Params: { id: string; call: string } }>(
+    management + '/:id/calls/:call',
+    { onRequest: admin },
+    async (req, reply) => {
+      if (!/^\d{1,16}$/.test(req.params.call)) return reply.code(400).send({ error: '调用 ID 无效' });
+      const result = callContent(req.params.id, Number(req.params.call), req.user!.id);
+      if (result.status) return reply.code(result.status).send({ error: result.error });
+      return result.data;
+    },
+  );
+  app.post<{ Params: { id: string } }>(
+    management + '/:id/restore',
+    { onRequest: admin },
+    async (req, reply) => {
+      const parsed = z
+        .strictObject({ secret: z.string().regex(/^sk-octo-[A-Za-z0-9_-]{43}$/) })
+        .safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({ error: '请填写完整的原 API Key' });
+      if (!restoreCustomerKey(req.params.id, req.user!.id, parsed.data.secret))
+        return reply.code(409).send({ error: '原 Key 不匹配或不可补录' });
+      return { ok: true };
+    },
+  );
   app.delete<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
     const result = getDb()
       .prepare(
-        'UPDATE customer_model_keys SET sealed_secret=NULL, revoked_at=COALESCE(revoked_at,?) WHERE id=?',
+        'UPDATE customer_model_keys SET sealed_secret=NULL,key_suffix=NULL, revoked_at=COALESCE(revoked_at,?) WHERE id=?',
       )
       .run(Date.now(), req.params.id);
     if (!result.changes) return reply.code(404).send({ error: '手动 Key 不存在' });
@@ -272,12 +314,14 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
-        if (
-          count >= key.concurrency_limit ||
-          total >= 64 ||
-          !reserveCustomerRequest(key.id, ip, selected.model)
-        )
-          return fail(reply, 429, 'Request limit reached');
+        const callId =
+          count >= key.concurrency_limit || total >= 64
+            ? undefined
+            : reserveCustomerRequest(key.id, ip, selected.model, path, !!body.stream);
+        if (!callId) return fail(reply, 429, 'Request limit reached');
+        const log = captureCustomerCall(key.id, callId, body);
+        let status = 'failed',
+          http: number | null = null;
         active.set(key.id, count + 1);
         total++;
         const controller = new AbortController();
@@ -292,6 +336,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             session,
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
           );
+          http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
           if (
             !upstream.ok ||
@@ -305,6 +350,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
               'Upstream request failed',
             );
           }
+          log.stream(type === 'text/event-stream');
           reply.hijack();
           reply.raw.writeHead(200, {
             'content-type': type!,
@@ -314,13 +360,20 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           reply.raw.flushHeaders();
           await pipeline(
             Readable.fromWeb(upstream.body as any),
-            monitorModelUsage(type === 'text/event-stream', (tokens) =>
-              recordModelUsage('customer', key.id, tokens),
+            monitorModelUsage(
+              type === 'text/event-stream',
+              (tokens) => {
+                log.receipt(tokens);
+                recordModelUsage('customer', key.id, tokens);
+              },
+              log.observe,
             ),
             reply.raw,
           );
+          status = 'success';
           return reply;
         } catch {
+          if (controller.signal.aborted) status = 'interrupted';
           if (reply.raw.headersSent || reply.raw.destroyed) {
             reply.raw.destroy();
             return reply;
@@ -329,6 +382,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         } finally {
           reply.raw.off('close', abort);
           total--;
+          try {
+            log.finish(status, http);
+          } catch {
+            req.log.warn('Unable to save customer call details');
+          }
           const remaining = (active.get(key.id) ?? 1) - 1;
           if (remaining) active.set(key.id, remaining);
           else active.delete(key.id);
