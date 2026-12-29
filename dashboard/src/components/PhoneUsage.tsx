@@ -1,8 +1,8 @@
 import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
-import { contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
+import { contextUsedPercent, recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
-import { Info } from 'lucide-react';
+import { ChevronRight, Info } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -25,6 +25,10 @@ function costsOf(usage?: Usage | null) {
 }
 function amountText(usage?: Usage | null) {
   return costsOf(usage).map(cost=>formatEstimatedTokenCost(cost.amount,cost.unit,!cost.complete || !usage?.complete)).join(' / ');
+}
+
+function cachePercent(usage?:Usage) {
+  return usage?.reasons?.includes('counter_mismatch') ? null : recordedCachePercent(usage?.tokens);
 }
 
 function usedColor(value:number) {
@@ -54,8 +58,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   const {data,isError}=daily;
   const [open,setOpen]=useState(false);
   const amount = amountText(data?.usage);
-  const counters=data?.usage.tokens;
-  const cache=data?.usage.reasons?.includes('counter_mismatch') ? null : recordedCachePercent(counters);
+  const cache=cachePercent(data?.usage);
   const sum=tokens(total(data?.usage));
   const hit = cache == null ? null : Math.round(cache) + '%';
   const shares = (data?.quota_by_engine?.length
@@ -71,12 +74,12 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
         <Fragment key={i}>{i>0 && ' · '}<em style={{color:usedColor(n)}}>{dailyQuotaText(n)}</em></Fragment>) : '—'}</span>
     </button>
     {open && <Ranking title="我的今日项目排名" byQuota={false} query={daily} onClose={()=>setOpen(false)}
-      report={data?.breakdown && {rows:data.breakdown.rows.map(personalRow)}}/>}
+      report={data?.breakdown && {personal:data.usage,rows:data.breakdown.rows.map(personalRow)}}/>}
   </div>;
 }
 
-type Row = {name:string;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Row = {name:string;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
+type Report = {rows:Row[];personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -86,8 +89,63 @@ function personalRow(row:DailyUsageGroup):Row {
     ...(row.estimated_credits != null ? [{amount:row.estimated_credits,unit:'credits',complete:row.estimated_credits_complete}] : []),
   ]);
   const price=cost && estimatedTokenAmount(cost.amount,cost.unit);
-  return {name:row.name,tokens:total(row.usage),amount:price?.amount,unit:price?.unit,
+  return {project:row,name:row.name,tokens:total(row.usage),amount:price?.amount,unit:price?.unit,
     quota:row.estimated_quota_percent,partial:!row.usage.complete || cost?.complete===false};
+}
+
+function PersonalSummary({usage}:{usage:Usage}) {
+  const sum=total(usage);
+  const [cost]=costsOf(usage);
+  const price=cost && estimatedTokenAmount(cost.amount,cost.unit);
+  return <div className="ranking-summary" aria-label="本人今日合计" role="group">
+    <div>
+      <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
+      <span><b style={{color:rankingColor('requests',usage.requests)}}>{exact(usage.requests)}</b> 次请求</span>
+      <span>预估 <b style={{color:rankingColor('usd',price?.amount)}}>{amountText(usage)||'—'}</b></span>
+    </div>
+  </div>;
+}
+
+function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
+  const [open,setOpen]=useState(false);
+  const {tokens,requests,tool_calls}=usage;
+  const hit=cachePercent(usage);
+  const [cost]=costsOf(usage);
+  const parts=cost?.breakdown;
+  const metric=(label:string,count:number|null|undefined,amount?:number|null,kind:'tokens'|'output'|'requests'='tokens')=>{
+    const price=cost && estimatedTokenAmount(amount,cost.unit);
+    return <div title={exact(count)}>
+      <dt>{label}</dt>
+      <dd style={{color:rankingColor(kind,count)}}>{kind==='requests'?exact(count):formatUsageTokens(count)}
+        {price && <span style={{color:rankingColor('usd',price.amount)}}> ({formatEstimatedTokenCost(price.amount,price.unit,!!row.partial)})</span>}
+      </dd>
+    </div>;
+  };
+  return <>
+    <tr data-depth="0">
+      <td>{row.amount==null?'—':rank}</td>
+      <th scope="row">
+        <button type="button" className="ci-group-label" aria-expanded={open} aria-label={(open?'收起 ':'展开 ')+row.name}
+          onClick={()=>setOpen(value=>!value)}>
+          <span className="ci-model-toggle" aria-hidden="true"><ChevronRight size={13}/></span>
+          <span className="ci-group-title" title={row.name}>{row.name}</span>
+        </button>
+      </th>
+      <td style={{color:rankingColor('requests',requests)}}>{exact(requests)}</td>
+      <td style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+      <td title={exact(row.tokens)} style={{color:rankingColor('tokens',row.tokens)}}>{formatUsageTokens(row.tokens)}</td>
+      <td style={{color:rankingColor('usd',row.amount)}}>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
+    </tr>
+    {open && <tr data-depth="1"><td colSpan={6} data-preview-interactive="">
+      <dl role="group" aria-label={row.name+'用量明细'} className="personal-breakdown">
+        {metric('未缓存输入',usage.reasons?.includes('counter_mismatch')?null:uncachedInputTokens(tokens),parts?.input)}
+        {metric('缓存输入',tokens?.cached_input_tokens,parts?.cache)}
+        {metric('输出',tokens?.output_tokens,parts?.output,'output')}
+        {metric('其中推理',tokens?.reasoning_output_tokens,parts?.reasoning,'output')}
+        {metric('工具调用',tool_calls,null,'requests')}
+      </dl>
+    </td></tr>}
+  </>;
 }
 
 function PersonalRanking({userId,engine,onClose}:{userId:string;engine:string}&Toggle) {
@@ -363,6 +421,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
 }) {
   const touchHandlers=useRankingSwipe(onPeriod);
   const subscription=!!onPeriod;
+  const personal=report?.personal;
   const label=labels[dimension],levels=rankingOrder(dimension);
   const key=byQuota?'quota':'amount';
   const rows=report?.rows.slice().sort((a,b)=>
@@ -380,16 +439,19 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     body=<p role="status">本轮重置时间或用量尚未确认，可切换到今日。{retry}</p>;
   else body=<>
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
+    {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<>{!subscription&&<th>排名</th>}<th>{label}{subscription && <span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span>}</th>
+        {personal && <><th aria-label="调用次数">次数</th><th>缓存率</th></>}
         {subscription && <><th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th><th className="ranking-detail">输入</th>
           <th className="ranking-detail" title="已包含在输入中">缓存输入</th>
           <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th></>}
         <th>Token{subscription && <span className="ranking-detail"> (USD)</span>}</th>
         <th className={subscription?'ranking-compact':undefined} aria-sort={byQuota?undefined:'descending'}>预估金额</th>{byQuota&&<th aria-sort="descending">耗用额度</th>}
       </>}>
-      {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>:<tr key={index}>
+      {rows.map((row,index)=>subscription?<RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>:
+        personal && row.project ? <PersonalEntry key={JSON.stringify(row.project.key)} row={row} usage={row.project.usage} rank={index+1}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
         <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
@@ -399,9 +461,10 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     {!subscription && partial && <p>部分用量或金额尚未确认</p>}
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
+  const dialogClass=personal?'phone-ranking account-ranking personal-ranking':subscription?'phone-ranking account-ranking':'phone-ranking';
   const controls=subscription?<><AccountHeading name={name!} report={query.isError?null:report} quota={quota}/>{actions}</>:actions;
   return <Dialog dismissOnTap title={heading} hideTitle={subscription} actions={controls} onClose={onClose} size={subscription?'lg':'md'}
-    touchHandlers={touchHandlers} className={subscription?'phone-ranking account-ranking':'phone-ranking'} maxHeight="80dvh">
+    touchHandlers={touchHandlers} className={dialogClass} maxHeight="80dvh">
     {subscription && <div className="ranking-toolbar">{dimensions}
       {!query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}

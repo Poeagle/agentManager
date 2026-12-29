@@ -160,9 +160,14 @@ it('opens my projects from the same snapshot and ranks them by unrounded daily c
  const client=new QueryClient();
  vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone,_signal,dimension)=>({
    ...report,estimated_quota_percent:8,
-   usage:{...report.usage,costs:[{unit:'USD',amount:5.005,complete:true}]},
+   usage:{...report.usage,requests:32,tokens:{total_tokens:74000},costs:[{unit:'USD',amount:5.005,complete:true}]},
    ...(dimension==='project'&&{breakdown:{dimensions:['project','model','engine'],rows:[
-     group('a','研究',2.001), group('b','开发',2.004),group('c','文档',1),
+     group('a','研究',2.001),
+     {...group('b','开发',2.004),usage:{...report.usage,requests:30,tool_calls:14,
+       tokens:{input_tokens:20000,cached_input_tokens:18000,output_tokens:4000,reasoning_output_tokens:500,total_tokens:24000},
+       cost:{unit:'credits',amount:50.1,complete:true,breakdown:{input:10,cache:5,output:35.1,reasoning:null}}}},
+     {...group('c','文档',1),usage:{...report.usage,reasons:['counter_mismatch'],
+       tokens:{input_tokens:200,cached_input_tokens:0,output_tokens:100,total_tokens:300}}},
    ]}}),
  }));
  const view=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
@@ -173,6 +178,24 @@ it('opens my projects from the same snapshot and ranks them by unrounded daily c
    const dialog=await screen.findByRole('dialog',{name:'我的今日项目排名'});
    await within(dialog).findByText('开发');
    expect(within(dialog).getAllByRole('rowheader').map(el=>el.textContent)).toEqual(['开发','研究','文档']);
+   expect(dialog).toHaveTextContent('74K Token');
+   expect(dialog).toHaveTextContent('32 次请求');
+   expect(dialog).toHaveTextContent('预估 5.01');
+   const dev=within(dialog).getByRole('row',{name:/开发/});
+   expect(dev).toHaveTextContent('30');
+   expect(dev).toHaveTextContent('90.00%');
+   expect(dev).toHaveTextContent('24K');
+   expect(dev).toHaveTextContent('2.00');
+   expect(within(dialog).getByRole('row',{name:/文档/})).not.toHaveTextContent('0.00%');
+   await user.click(within(dev).getByRole('button',{name:'展开 开发'}));
+   const detail=within(dialog).getByRole('group',{name:'开发用量明细'});
+   expect(detail).toHaveTextContent('未缓存输入2K (0.40)');
+   expect(detail).toHaveTextContent('缓存输入18K (0.20)');
+   expect(detail).toHaveTextContent('输出4K (1.40)');
+   expect(detail).toHaveTextContent('推理500');
+   expect(detail).toHaveTextContent('工具调用14');
+   await user.click(within(dev).getByRole('button',{name:'收起 开发'}));
+   expect(detail).not.toBeInTheDocument();
    expect(api.auth.dailyUsage).toHaveBeenCalledExactlyOnceWith('Asia/Shanghai',expect.any(AbortSignal),'project','ranking');
    await user.keyboard('{Escape}');
    expect(dialog).not.toBeInTheDocument();

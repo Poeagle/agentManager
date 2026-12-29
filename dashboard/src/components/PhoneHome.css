@@ -504,12 +504,14 @@
   color: var(--text-secondary);
   font-weight: 500;
 }
-.phone-ranking:not(.account-ranking) tr > :first-child {
+.phone-ranking:not(.account-ranking) tr > :first-child,
+.personal-ranking tr > :first-child:not([colspan]) {
   text-align: center;
   color: var(--text-secondary);
 }
 .phone-ranking:not(.account-ranking) tr > :nth-child(2),
-.account-ranking tr > :first-child {
+.personal-ranking tr > :nth-child(2),
+.account-ranking:not(.personal-ranking) tr > :first-child {
   width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -519,6 +521,27 @@
   background: var(--ranking-subtle, var(--bg-secondary));
   color: color-mix(in srgb, var(--text-primary) 35%, var(--text-secondary));
 }
+.personal-ranking > header { grid-template-columns: 1fr auto; }
+.personal-ranking > header > button { grid-column: 2; }
+.personal-ranking .ranking-summary { margin: 0 4px 10px; }
+.personal-ranking .ranking-summary > div { justify-content: space-between; }
+.personal-ranking tbody th { font-weight: 400; }
+@media (min-width: 360px) and (max-width: 519px) {
+  .personal-ranking .phone-ranking-table :is(th, td) { font-size: 12px; }
+  .personal-ranking .phone-ranking-table thead th,
+  .personal-ranking .ci-group-label, .personal-breakdown { font-size: 11px; }
+  .personal-ranking .phone-ranking-table tr > :nth-child(n+3) { padding-left: clamp(5px, 2vw, 10px); }
+}
+.personal-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  gap: 6px 4px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.personal-breakdown dd { margin-top: 2px; color: var(--text-primary); }
+.personal-breakdown dd span { display: block; }
 .phone-ranking tbody tr {
   border-top: 1px solid var(--ranking-divider, var(--border));
 }

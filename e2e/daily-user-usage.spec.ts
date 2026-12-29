@@ -869,3 +869,53 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await expect(channel.locator('.conversation-active-account')).toContainText('(92% | 69.08)');
   await expect(channel.locator('.conversation-active-account')).not.toContainText('Credits');
 });
+
+test.describe('personal phone ranking',()=>{
+  test.use({hasTouch:true});
+  test('keeps projects on one line and expands costs inside the dialog',async({page},info)=>{
+    const tab='personal-ranking';
+    await reportProject(page,tab,true);
+    const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+    try {
+      db.prepare("UPDATE sessions SET status='running',agent_session_host='managed' WHERE id=?").run(tab);
+    } finally {db.close();}
+    const usage=(requests:number,millions:number,amount:number)=>({
+      requests,tool_calls:requests*3,complete:true,
+      tokens:{input_tokens:Math.round(millions*990000),cached_input_tokens:Math.round(millions*980000),
+        output_tokens:Math.round(millions*10000),reasoning_output_tokens:Math.round(millions*6000),total_tokens:Math.round(millions*1000000)},
+      cost:{amount,unit:'USD',complete:true,breakdown:{input:amount*.2,cache:amount*.45,output:amount*.35,reasoning:null}},
+    });
+    const rows=[
+      {name:'octoally-app',usage:usage(1623,522.66,295.32)},
+      {name:'dolphindb_manager',usage:usage(324,98.73,43.12)},
+      {name:'temp',usage:usage(148,49.42,29.72)},
+      {name:'eqtask',usage:usage(96,38.08,23.50)},
+      {name:'superAgent',usage:usage(22,5.58,2.91)},
+    ].map(row=>({...row,key:row.name,children:[]}));
+    await page.route('**/auth/me/daily-usage?*',route=>route.fulfill({json:{
+      usage:usage(2213,714.47,394.57),breakdown:{dimensions:['project'],rows},
+    }}));
+    await page.setViewportSize({width:393,height:852});
+    await page.goto('/');
+    const groups=page.getByRole('list',{name:'我的项目'});
+    await groups.getByRole('button',{name:tab,exact:true}).tap();
+    await groups.getByRole('list',{name:tab+'的 agent'}).getByRole('button').first().tap();
+    await page.getByRole('button',{name:'查看我的今日项目排名'}).tap();
+    const dialog=page.getByRole('dialog',{name:'我的今日项目排名'});
+    await expect(dialog.getByRole('group',{name:'本人今日合计'})).toContainText('2,213 次请求');
+    await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
+    const details=dialog.getByRole('group',{name:'octoally-app用量明细'});
+    await expect(details).toContainText('缓存输入');
+    for (const width of [393,375,320]) {
+      await page.setViewportSize({width,height:852});
+      await expect(details).toBeInViewport({ratio:1});
+      expect(await dialog.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      expect(await dialog.locator('.ci-group-title').evaluateAll(nodes=>nodes.every(el=>
+        el.clientHeight<18 && el.clientWidth>0 && (innerWidth<375 || el.scrollWidth<=el.clientWidth)))).toBe(true);
+      await dialog.screenshot({path:info.outputPath('projects-'+width+'.png')});
+    }
+    await dialog.getByRole('button',{name:'收起 octoally-app'}).tap();
+    await expect(details).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+  });
+});
