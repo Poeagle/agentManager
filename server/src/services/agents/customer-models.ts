@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { getDb } from '../../db/index.js';
 import { issueModelSecret, keyDigest as digest, modelBaseUrl } from './model-gateway.js';
-import { modelAccounts } from './model-accounts.js';
+import { modelAccounts } from './index.js';
+import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
 import { providerApiUrl } from './codex/provider-probe.js';
 import { useChatCompletions } from './model-source.js';
@@ -22,6 +23,7 @@ export function customerAliases() {
 }
 
 export function customerSources(user: string, binding?: string, aliases = binding ? undefined : customerAliases()) {
+  const labels = binding ? undefined : keyInventory().labels;
   const sources = modelAccounts.choices(user, binding).flatMap((choice) => {
     try {
       const { id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
@@ -33,7 +35,7 @@ export function customerSources(user: string, binding?: string, aliases = bindin
       }));
       const info = {
         id,
-        name: choice.name,
+        name: kind === 'API' ? labels?.get(choice.id) ?? choice.name : choice.name,
         kind,
         models,
         enabled: models.length > 0,

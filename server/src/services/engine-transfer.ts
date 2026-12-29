@@ -25,13 +25,12 @@ export const engineTransferRequest = z.object({
 }).strict();
 export type EngineTransfer = z.infer<typeof engineTransferRequest>;
 
-export function engineTargets(session: Session, userId: string, scope: 'other' | 'current' = 'other') {
+export function engineTargets(session: Session, userId: string, scope: 'other' | 'current' = 'other', inventory = keyInventory()) {
   const source = agentForSession(session);
   const current = scope === 'current';
   if ((current && !source.launch.supportsAccountTransfer) || !source.launch.transferEnvironments || session.mode !== 'session' || session.parent_session_id ||
       session.private_knowledge_state === 'isolated' || !canHandoffSessionAccount(session, userId) ||
       !userCanAccessSession(userId,session.id,'write')) return [];
-  const inventory = keyInventory();
   return agentDescriptors().flatMap(({id, label}) => {
     const launch = getAgent(id).launch;
     if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||

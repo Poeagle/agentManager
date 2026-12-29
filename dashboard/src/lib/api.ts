@@ -1615,7 +1615,7 @@ export interface EngineTransfer {
 }
 export interface ConversationControlsData {
   engine_targets?:EngineTarget[];
-  account_target?:{current:string;environments:EngineTarget['environments']};
+  account_target?:{current:string;name?:string;environments:EngineTarget['environments']};
   engine_transfer?:{source_label:string;mode:EngineTransfer['mode'];history_bytes:number};
   supports_model_recovery?:boolean;supports_fresh_model?:boolean;
   agent?:AgentDescriptor;can_edit_features?:Partial<Record<import('./agents').AgentFeature,boolean>>;

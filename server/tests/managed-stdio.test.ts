@@ -149,12 +149,12 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     }
     const controls = async () => (await app.inject({url:'/api/sessions/'+session.id+'/controls',headers:{cookie}})).json();
     const current = await controls();
-    expect(current.account_target).toEqual({current:binding,environments:[]});
+    expect(current.account_target).toEqual({current:binding,name:'127.0.0.1:1 / Fixture',environments:[]});
     expect(current.engine_targets).toHaveLength(4);
     for (const target of current.engine_targets)
-      expect(target.environments.filter((e:any)=>e.name==='Fixture'),target.id).toHaveLength(1);
+      expect(target.environments.filter((e:any)=>e.name==='127.0.0.1:1 / Fixture'),target.id).toHaveLength(1);
     const listing = (await app.inject({url:'/api/agent-management/customer-keys',headers:write})).json();
-    expect(listing.accounts.filter((a:any)=>a.name==='Fixture')).toHaveLength(1);
+    expect(listing.accounts.filter((a:any)=>a.name==='127.0.0.1:1 / Fixture')).toHaveLength(1);
     expect(listing.internal_keys).toHaveLength(1);
     const tokens = new Set<string>();
     for (const id of ['opencode', 'deepseek', 'pi']) {
@@ -174,7 +174,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       ...data,id:'second',name:'Second',apiKey:'fixture-second',
     }});
     expect(second.statusCode).toBe(200);
-    expect((await controls()).account_target.environments.map((e:any)=>e.name)).toEqual(['Second']);
+    expect((await controls()).account_target.environments.map((e:any)=>e.name)).toEqual(['127.0.0.1:1 / Second']);
   });
   it('switches the account in the same engine and keeps public history and permissions',async()=>{
     const headers={cookie};
@@ -188,7 +188,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect((await controls()).account_target).toMatchObject({current:binding,environments:[]});
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const before=await controls();
-    expect(before.account_target.environments).toContainEqual(expect.objectContaining({id:environment_id,name:'Second'}));
+    expect(before.account_target.environments).toContainEqual(expect.objectContaining({id:environment_id,name:'127.0.0.1:1 / Second'}));
     expect(before.engine_targets.some((item:any)=>item.id===agent)).toBe(false);
     const url=root+'/engine-models?agent_id='+agent+'&environment_id='+environment_id;
     expect((await app.inject({url,headers})).json().models.map((m:any)=>m.model_id)).toEqual(['model2']);
@@ -228,7 +228,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect(add.statusCode).toBe(200);
     try {
       const before = await controls();
-      expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: expect.arrayContaining([{id: environment_id, name:'Fixture'}]) }));
+      expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: expect.arrayContaining([{id: environment_id, name:'127.0.0.1:1 / Fixture'}]) }));
       const url = root + '/engine-models?agent_id=' + target + '&environment_id=' + environment_id;
       expect((await app.inject({url, headers})).json().models.map((m:any) => m.model_id)).toContain('model2');
       const c = agentContext({ ...session, project_path: db.dir });
@@ -262,7 +262,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
         .json()
         .agents.find((a: any) => a.id === agent).launch_providers;
     expect(await choices()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: binding, name: 'Fixture', models: ['model1', 'model2'], defaultModel: 'model1' }),
+      expect.objectContaining({ id: binding, name: '127.0.0.1:1 / Fixture', models: ['model1', 'model2'], defaultModel: 'model1' }),
     ]));
     expect(getAgent(other).environment!.choices!(user).some(p=>p.id.startsWith('provider:_key_'))).toBe(true);
     expect((await create()).statusCode).toBe(400);

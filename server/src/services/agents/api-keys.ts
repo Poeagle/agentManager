@@ -38,13 +38,17 @@ export function apiSecret(agent: string, id: string) {
 export function upstreamRows() {
   return readAgentManagement('api-upstreams').providers;
 }
+function keyLabel(upstream: string, key: StoredProvider) {
+  const { account, group } = key.fields;
+  return [upstream, account, key.name].filter(Boolean).join(' / ') + (group ? ' · ' + group : '');
+}
+
 export function libraryKeys(): StoredProvider[] {
   const urls = new Map(upstreamRows().map((p) => [p.id, p]));
   return readAgentManagement(library).providers.flatMap((key) => {
     const upstream = urls.get(String(key.fields.upstreamId));
     if (!upstream) return [];
-    const { account, group } = key.fields;
-    const name = [upstream.name, account, key.name].filter(Boolean).join(' / ') + (group ? ' · ' + group : '');
+    const name = keyLabel(upstream.name, key);
     return [{ ...key, name, fields: { ...key.fields, baseUrl: upstream.fields.baseUrl } }];
   });
 }
@@ -114,7 +118,10 @@ function identity(agent: string, id: string) {
 }
 
 export function keyInventory() {
-  const urls = new Map(upstreamRows().map((p) => [p.id, String(p.fields.baseUrl)]));
+  const upstreams = upstreamRows();
+  const urls = new Map(upstreams.map((p) => [p.id, String(p.fields.baseUrl)]));
+  const names = new Map(upstreams.map((p) => [String(p.fields.baseUrl), p.name]));
+  const labels = new Map<string, string>();
   const groups = new Map<string, KeyRef[]>();
   for (const agent of [library, 'codex', 'claude', ...localSources]) {
     for (const p of readAgentManagement(agent).providers) {
@@ -145,6 +152,9 @@ export function keyInventory() {
         : agent === 'claude'
           ? 'claude-provider:' + p.id
           : undefined;
+      const label = keyLabel(names.get(url) || parsed.host, p);
+      labels.set('provider:' + route, label);
+      if (local) labels.set(local, label);
       const key = url + ' ' + token;
       const entries = groups.get(key) ?? [];
       entries.push({ agent, record: p, route, url, local });
@@ -152,7 +162,7 @@ export function keyInventory() {
     }
   }
   const all = [...groups.values()];
-  return { all, bySecret: (url: string, value: string) => groups.get(url + ' ' + fingerprint(value.trim())) };
+  return { all, labels, bySecret: (url: string, value: string) => groups.get(url + ' ' + fingerprint(value.trim())) };
 }
 
 // Filter after authorization. Historical bindings keep their own route and ACL.
@@ -184,8 +194,9 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
     const canonical = byRoute.get(choice.api_key_id ?? '');
     if (!canonical) return [choice];
     if (!visible.has(choice)) return [];
-    return (current && current === choice.id) || canonical.route === choice.api_key_id
-      ? [choice]
-      : [{ ...choice, api_key_id: canonical.route, name: canonical.record.name }];
+    const route = current && current === choice.id ? choice.api_key_id : canonical.route;
+    if (!('name' in choice)) return [{ ...choice, api_key_id: route }];
+    const name = inventory.labels.get('provider:' + route) ?? choice.name;
+    return [{ ...choice, api_key_id: route, name }];
   });
 }

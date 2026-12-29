@@ -4,7 +4,7 @@
 
 在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。可在 Codex、Claude Code、OpenCode、dsh 和 Pi 之间切换。OpenCode、dsh、Pi 只列已启用且有权使用的 Provider，使用返回的环境 ID。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.discover` 查 `session.switch_engine` 核对接口。
 
-Pi、OpenCode 和 dsh 可保留引擎切换账号或 API Key。查询 `controls.provider` 和 `account_target.current` 确认当前名称和环境 ID，只能选择 `account_target.environments` 返回的其他账号。切换账号和引擎时，同一上游同一 Key 的旧绑定只显示一次。当前绑定的其他别名不列为换号目标。例如 dsh 已用某个 API Key，Pi 也配置过该 Key，不能用 Pi 的别名在 dsh 内重复换号。网页默认完整迁移。用户未确认目标时只查询。换号会向目标账号提交后续输入和选定的历史，原有模型缓存不保证延续。
+Pi、OpenCode 和 dsh 可保留引擎切换账号或 API Key。查询 `account_target.name` 和 `account_target.current` 确认当前显示名称和环境 ID。旧版没有名称时可读 `controls.provider`，只能选择 `account_target.environments` 返回的其他账号。切换账号和引擎时，同一上游同一 Key 的旧绑定只显示一次。当前绑定的其他别名不列为换号目标。例如 dsh 已用某个 API Key，Pi 也配置过该 Key，不能用 Pi 的别名在 dsh 内重复换号。网页默认完整迁移。用户未确认目标时只查询。换号会向目标账号提交后续输入和选定的历史，原有模型缓存不保证延续。
 
 1. 用 `GET /api/sessions/:id/controls` 读取 `agent.id`、`native_id` 和 `engine_targets`。跨引擎时从目标的 `environments` 选账号，同引擎时用 `account_target.environments`。空列表表示当前没有可切换目标。
 2. 用 `GET /api/sessions/:id/engine-models` 查询 `agent_id` 和 `environment_id` 对应的 `models`。按返回值选 `model_id`，仅在 `reasoning_efforts` 提供选项时传 `reasoning_effort`。

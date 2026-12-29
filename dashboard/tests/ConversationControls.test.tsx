@@ -11,6 +11,17 @@ beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}})
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it('shows the upstream alongside the selected API Key without changing the provider ID',async()=>{
+  data.agent={...data.agent!,id:'deepseek',label:'dsh',environmentSelector:undefined};
+  data.provider='gpt';
+  data.native_id='native-1';
+  data.account_target={current:'bound',name:'Gateway / gpt',environments:[{id:'other',name:'Other / gpt'}]};
+  mount();
+  const choice=await screen.findByRole('combobox',{name:'选择账号 / API Key'});
+  expect(choice).toHaveDisplayValue('Gateway / gpt');
+  expect(choice).toHaveValue('bound');
+  expect(screen.getByRole('option',{name:'Other / gpt'})).toHaveValue('other');
+ });
  it.each(['pi','deepseek','opencode'])('shows the bound %s account even when no alternative is authorized',async id=>{
   data.agent={...data.agent!,id,label:id,environmentSelector:undefined};
   data.provider='Codex · 示例';

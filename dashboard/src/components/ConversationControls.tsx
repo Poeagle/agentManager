@@ -142,7 +142,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const accountChoice=data?.account_target && data.agent && data.native_id && (!phone || accountTarget)
     ? <ConversationAccountSelector key={'account-'+data.native_id} sessionId={sessionId} nativeId={data.native_id}
         agent={data.agent} phoneTarget={phone ? accountTarget??undefined : undefined}
-        source={{...data.account_target,name:data.provider || '当前账号',model:data.model,effort:data.effort}}
+        source={{...data.account_target,name:data.account_target.name || data.provider || '当前账号',model:data.model,effort:data.effort}}
         disabled={busy||blocked||operating||compacting||briefDisabled||replacing||!!data.pending}
         onWorking={working=>{setTransferring(working);onSavingChange?.(working)}} onNotice={setNotice}/>
     : null;

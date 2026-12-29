@@ -285,7 +285,7 @@ it('deduplicates equivalent stored keys, keeps bindings and edits without starti
   expect(updated.json().upstreams[0].keys[0].name).toBe('team');
   expect(init).not.toHaveBeenCalled();
   expect(readAgentManagement('deepseek').providers[0].enabled).toBe(false);
-  expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'team')).toHaveLength(1);
+  expect(uniqueKeyChoices(choices('pi')).filter((c) => c.name === 'Gateway / dev / team · A')).toHaveLength(1);
   expect(modelAccounts.route('provider:old').key === 'same-fixture').toBe(true);
   expect((await write({ ...body, id: undefined, account: 'another', apiKey: 'different-fixture' })).statusCode).toBe(
     409,

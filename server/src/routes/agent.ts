@@ -1,3 +1,4 @@
+import { keyInventory } from '../services/agents/api-keys.js';
 import { knowledgeKeywordHelp } from './agent-docs-inputs.js';
 import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
 import {registerHistorySearch} from './history-search.js';
@@ -105,7 +106,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.30.0',
+    version:'7.30.1',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -292,7 +293,7 @@ export function getAgentApiContract() {
         response: {usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity. For openCode, dsh and Pi, total counts recorded usage in the current native session and last is the latest request, including in multi-request turns. Unknown counters remain null. Optional window_source=catalog identifies a provider or catalog capacity capped by the configured engine profile. Models retain official_context_window separately and can report max_output_tokens.',
           provider:'For Pi, OpenCode and dsh the bound account name, with its ID in account_target.current. Otherwise the current Provider ID when known. Claude shared Codex Providers use _codex_<source-id>.',model:'Current model ID when known.',
           effort:'For openCode, dsh and Pi with selectable efforts, default preserves native reasoning. A matching model with omitted launch effort has no pending change.',
-          account_target:'When supported, current environment ID and authorized alternative environments[{id,name,default_model?}] for this engine, excluding aliases of the current key',engine_targets:'Authorized alternative engines with id, label and environments[{id,name}], with duplicate API Key bindings collapsed',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
+          account_target:'When supported, current environment ID, display name (upstream / key for API sources) and authorized alternative environments[{id,name,default_model?}] for this engine, excluding aliases of the current key',engine_targets:'Authorized alternative engines with id, label and environments[{id,name}], with duplicate API Key bindings collapsed',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
         errors: { 400: 'Invalid refresh flag', 404: 'Session not found or not accessible', 409: 'Session has no native identity' },
       },
       {
@@ -1556,11 +1557,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       if(feature==='model'||feature==='effort')return canSelectModel;
       return data.loaded;
     };
+    const inventory = keyInventory();
     return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,
-      engine_targets:canEdit && canNew ? engineTargets(session,userId) : [],
+      engine_targets:canEdit && canNew ? engineTargets(session,userId,'other',inventory) : [],
       ...(adapter.launch.supportsAccountTransfer && session.agent_environment_id && {account_target:{
         current:session.agent_environment_id,
-        environments:canEdit && canNew ? engineTargets(session,userId,'current')[0]?.environments ?? [] : [],
+        name:inventory.labels.get(session.agent_environment_id) ?? data.provider,
+        environments:canEdit && canNew ? engineTargets(session,userId,'current',inventory)[0]?.environments ?? [] : [],
       }}),
       engine_transfer:engineTransferInfo(session.id,context.nativeId),
       can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities)

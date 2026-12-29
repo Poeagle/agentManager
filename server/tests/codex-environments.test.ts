@@ -46,7 +46,7 @@ describe('Codex account environments and platform ACLs',()=>{
   const result=await app.inject({url:'/api/sessions/menu/environments',headers:{cookie:cookies.admin}});
   expect(result.statusCode).toBe(200);
   expect(result.json().current).toBe(current);
-  expect(result.json().environments.filter((e:any)=>e.name==='Shared').map((e:any)=>e.id)).toEqual([current]);
+  expect(result.json().environments.filter((e:any)=>e.name==='example.invalid / Shared').map((e:any)=>e.id)).toEqual([current]);
  });
  it('refreshes shared Key usage directly and rejects invalid or unauthorized refreshes before contacting the upstream',async()=>{
   updateAgentManagement('codex',state=>({...state,providers:[{id:'wallet',name:'Team',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m']}}]}));

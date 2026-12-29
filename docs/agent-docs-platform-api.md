@@ -6,6 +6,8 @@
 
 ## 账号与引擎选择
 
+7.30.1 在创建、切换和模型 API 目录中显示上游名称及 Key 名。托管 agent 的 `session.controls` 新增 `account_target.name`，原有 `provider` 及路由 ID 保持不变。
+
 7.29.0 管理员可直接为自己能管理的 API 上游和已登录的订阅账号签发模型 Key。用 `customer_key.list` 选择 `enabled` 的账号，调用 `customer_key.create` 只需传 `account`、`name` 和 `models`。可选的 `daily_limit`、`concurrency_limit`、`days` 分别默认 100、4、30。移除订阅登记接口，旧版网页在刷新前提交的 `authorized:true` 仍可接受。已撤销的 Key 保持失效，按 Key 停用请用 `customer_key.revoke`。网络访问范围不变。
 
 7.28.1 在 `session.controls`、`session.environments` 和 `customer_key.list` 归并同一 API Key 的历史引擎绑定。已签发的手动 Key 保留原访问地址，优先用该行的 `base_url`。

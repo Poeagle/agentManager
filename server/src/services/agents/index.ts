@@ -5,6 +5,7 @@ import { claudeAdapter } from './claude/adapter.js';
 export * from './registry.js';
 export type * from './types.js';
 import { modelAccounts } from './model-accounts.js';
+export { modelAccounts };
 import { stdioAdapter } from './stdio/adapter.js';
 import { deepSeek } from './deepseek/driver.js';
 import { pi } from './pi/driver.js';
