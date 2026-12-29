@@ -251,6 +251,7 @@ export function stdioAdapter(
       platformSkillDiscovery: 'catalog',
       supportsInitialClientId: true,
       transferEnvironments: providers,
+      supportsAccountTransfer: true,
       collaborationEnvironmentId: (s) => s.agent_environment_id ?? '',
       collaborationOptions: async (user, _project, quota, env) =>
         providers(user)

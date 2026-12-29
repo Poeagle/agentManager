@@ -135,6 +135,44 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  it('switches the account in the same engine and keeps public history and permissions',async()=>{
+    const headers={cookie};
+    const {session}= (await create(binding)).json();
+    const root='/api/sessions/'+session.id;
+    const controls=async()=>(await app.inject({url:root+'/controls',headers})).json();
+    const environment_id='api:'+agent+':second';
+    expect((await app.inject({method:'POST',url:path,headers:write,payload:{
+      ...data,id:'second',name:'Second',apiKey:'fixture-second',fields:{...data.fields,models:['model2'],defaultModel:'model2'},
+    }})).statusCode).toBe(200);
+    expect((await controls()).account_target).toMatchObject({current:binding,environments:[]});
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const before=await controls();
+    expect(before.account_target.environments).toContainEqual(expect.objectContaining({id:environment_id,name:'Second'}));
+    expect(before.engine_targets.some((item:any)=>item.id===agent)).toBe(false);
+    const url=root+'/engine-models?agent_id='+agent+'&environment_id='+environment_id;
+    expect((await app.inject({url,headers})).json().models.map((m:any)=>m.model_id)).toEqual(['model2']);
+    const transfer=(overrides={})=>app.inject({url:root+'/engine',method:'POST',headers,payload:{
+      expected_agent_id:agent,expected_native_id:before.native_id,agent_id:agent,environment_id,model_id:'model2',mode:'full',...overrides,
+    }});
+    expect((await transfer({environment_id:binding})).statusCode).toBe(403);
+    expect((await transfer({model_id:'model1'})).statusCode).toBe(409);
+    getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run(environment_id,user);
+    expect((await app.inject({url,headers})).statusCode).toBe(403);
+    expect((await transfer()).statusCode).toBe(403);
+    getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(environment_id,user);
+    const c=agentContext({...session,project_path:db.dir});
+    await engine.input.submit(c,'source-question');
+    await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
+    const result=await transfer();
+    expect(result.statusCode,result.body).toBe(200);
+    expect(result.json().session).toMatchObject({id:session.id,agent_id:agent,agent_environment_id:environment_id});
+    expect((await transfer()).statusCode).toBe(409);
+    expect(await controls()).toMatchObject({model:'model2',provider:'Second',account_target:{current:environment_id}});
+    const fresh=agentContext({...result.json().session,project_path:db.dir});
+    await engine.input.submit(fresh,'check-import');
+    await vi.waitFor(async()=>expect((await engine.runtime.read(fresh)).state).toBe('idle'));
+    expect((await app.inject({url:root+'/conversation',headers})).json().messages.at(-1).text).toBe('imported');
+  });
   it('switches engines with a validated model and restores imported history exactly once', async () => {
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const target = agent === 'pi' ? 'opencode' : agent === 'deepseek' ? 'pi' : 'deepseek';

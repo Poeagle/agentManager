@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import {useRef, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {ArrowRightLeft, ChevronDown, Loader2} from 'lucide-react';
@@ -29,10 +30,33 @@ export function ConversationEngineSelector(props:Props) {
   </>;
 }
 
-function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, onNotice, close}:Props & {target:EngineTarget;close:()=>void}) {
+type AccountChoice = {current:string;name:string;environments:EngineTarget['environments'];model?:string|null;effort?:string|null};
+
+export function ConversationAccountSelector(props: Omit<Props,'targets'> & {source:AccountChoice;phoneTarget?:HTMLElement}) {
+  const {source,phoneTarget,disabled,agent}=props;
+  const [choice,setChoice]=useState('');
+  const canSwitch=source.environments.length>0;
+  const select=<label className={phoneTarget?'phone-account-choice':'conversation-control-select'}>
+    <span>{phoneTarget?source.name:'账号'}</span>
+    <select aria-label="选择账号 / API Key" title={source.name}
+      disabled={disabled||!canSwitch} value={source.current} onChange={e=>setChoice(e.target.value)}>
+      <option value={source.current}>{source.name}</option>
+      {source.environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}
+    </select>
+    {!phoneTarget&&<ChevronDown size={12}/>}
+  </label>;
+  return <>
+    {phoneTarget?createPortal(select,phoneTarget):select}
+    {source.environments.some(env=>env.id===choice)&&<EngineDialog {...props} initialAccount={choice}
+      target={{id:agent.id,label:agent.label,environments:source.environments}} close={()=>setChoice('')}/>}
+  </>;
+}
+
+function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, onNotice, close, initialAccount,source}:
+  Omit<Props,'targets'> & {target:EngineTarget;close:()=>void;initialAccount?:string;source?:AccountChoice}) {
   const client = useQueryClient();
-  const [account,setAccount] = useState(target.environments[0].id);
-  const [mode,setMode] = useState<EngineTransfer['mode']>('brief');
+  const [account,setAccount] = useState(initialAccount??target.environments[0].id);
+  const [mode,setMode] = useState<EngineTransfer['mode']>(source?'full':'brief');
   const [selected,setSelected] = useState('');
   const [effort,setEffort] = useState('');
   const [error,setError] = useState('');
@@ -41,11 +65,14 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
   const catalog = useQuery({queryKey:['engine-models',sessionId,target.id,account],
     queryFn:()=>api.sessions.engineModels(sessionId,target.id,account),retry:false});
   const models = catalog.data?.models ?? [];
-  const model = models.find(item=>item.model_id===selected) ?? models[0];
-  const strength = model?.reasoning_efforts.includes(effort) ? effort : model?.default_reasoning_effort ?? model?.reasoning_efforts[0];
+  const destination = target.environments.find(env=>env.id===account);
+  const model = models.find(item=>item.model_id===(selected||source?.model))
+    ?? models.find(item=>item.model_id===destination?.default_model) ?? models[0];
+  const preferred = effort || source?.effort || '';
+  const strength = model?.reasoning_efforts.includes(preferred) ? preferred : model?.default_reasoning_effort ?? model?.reasoning_efforts[0];
 
   async function transfer() {
-    if (pending.current || disabled || !model) return;
+    if (pending.current || disabled || !model || !destination || catalog.isError || catalog.isFetching) return;
     pending.current = true;
     setWorking(true);
     onWorking(true);
@@ -62,7 +89,7 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
       }
       client.setQueryData(['channel-session',sessionId],{session});
       client.setQueryData(['conversation-usage',sessionId],null);
-      onNotice(warning ?? `已切换到 ${target.label} · ${modes.find(item=>item[0]===mode)?.[1]}`);
+      onNotice(warning ?? `已切换到 ${source?destination.name:target.label} · ${modes.find(item=>item[0]===mode)?.[1]}`);
       close();
     } catch (failure) {
       setError(failure instanceof ApiError && failure.status < 500 ? failure.message : '切换结果待确认，请刷新查看当前 Engine。');
@@ -78,9 +105,10 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
     }
   }
 
-  return <Dialog title={`${agent.label} → ${target.label}`} busy={working} onClose={close} appearance="manager">
+  return <Dialog title={source?'切换账号 / API Key':`${agent.label} → ${target.label}`} busy={working} onClose={close} appearance="manager">
     <fieldset disabled={working} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm">
-      <label htmlFor={`engine-account-${sessionId}`}>目标账号 / Provider</label>
+      {source&&<p className="col-span-2 break-words text-xs text-[var(--text-secondary)]">当前为 {agent.label} · {source.name}。切换后在此 agent 内开启新会话，使用目标账号的额度。</p>}
+      <label htmlFor={`engine-account-${sessionId}`}>目标账号 / API Key</label>
       <select id={`engine-account-${sessionId}`} className="min-w-0" value={account} onChange={event=>{
         setAccount(event.target.value);setSelected('');setEffort('');setError('');
       }}>{target.environments.map(env=><option key={env.id} value={env.id}>{env.name}</option>)}</select>
@@ -106,8 +134,8 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
     <div className="mt-4 flex justify-end gap-2">
       {!model && !catalog.isFetching && <button className="settings-panel-button" onClick={()=>void catalog.refetch()}>重新加载模型</button>}
       <button className="settings-panel-button" disabled={working} onClick={close}>取消</button>
-      <button className="settings-panel-button settings-panel-button--primary" disabled={disabled || working || !model} onClick={()=>void transfer()}>
-        {working?<Loader2 size={14} className="animate-spin"/>:<ArrowRightLeft size={14}/>}{working?'切换中…':'切换 Engine'}
+      <button className="settings-panel-button settings-panel-button--primary" disabled={disabled || working || !model || !destination || catalog.isFetching || catalog.isError} onClick={()=>void transfer()}>
+        {working?<Loader2 size={14} className="animate-spin"/>:<ArrowRightLeft size={14}/>}{working?'切换中…':source?'切换账号':'切换 Engine'}
       </button>
     </div>
   </Dialog>;

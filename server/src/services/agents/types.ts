@@ -920,7 +920,9 @@ export interface AgentLaunchPort {
     claim(scope: IdleLaunchScope): IdleLaunch | undefined;
   };
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
-  transferEnvironments?(userId: string): Array<{id: string; name: string}>;
+  transferEnvironments?(userId: string): Array<{id: string; name: string; defaultModel?: string}>;
+  /** The adapter can start a separate native conversation under another account of the same engine. */
+  supportsAccountTransfer?: boolean;
   supportsPlatformTools?: boolean;
   /** Catalog agents persist supplied platformSkillInstructions in prepareFresh.
    * Activation of that same fresh thread need not inject them a second time. */

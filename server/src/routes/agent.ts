@@ -105,7 +105,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.27.0',
+    version:'7.28.0',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -265,7 +265,7 @@ export function getAgentApiContract() {
       {
         category: 'Session control', method:'GET', path:'/api/sessions/:id/engine-models', resource: 'session', operations: ['models'],
         keywords:['跨 Engine 目标模型','引擎账号可用模型'],
-        description:'List target models for an authorized engine_targets entry from session controls. Requires the administrator owner of a writable agent.',
+        description:'List target models for an authorized engine_targets or account_target entry from session controls. Requires the administrator owner of a writable agent.',
         request:{agent_id:{type:'string',required:true},environment_id:{type:'string',required:true}},
         response:{models:'Array of model_id, reasoning_efforts and optional default_reasoning_effort'},
       },
@@ -279,8 +279,8 @@ export function getAgentApiContract() {
       },
       {
         category:'Session control', method:'POST', path:'/api/sessions/:id/engine', resource: 'session', operations: ['switch_engine'],
-        keywords:['切换 Engine','跨引擎切换','Codex 切换 Claude Code','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 dsh','切换到 OpenCode','完整迁移','简要迁移','空白切换'],
-        description:'Switch an idle agent between Codex, Claude Code, OpenCode, dsh (deepseek) and Pi. Only enabled, authorized Providers appear. Administrator owner, write access and target account usage authorization required. Read controls.engine_targets then engine-models. Claude targets include authorized shared Codex Providers. Verify the selected environment against session.agent_environment_id and check controls.provider and controls.model after switching. Keeps the tab and sends no draft. Full retains the source. Brief and empty archive and delete the old conversation. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',
+        keywords:['切换 Engine','同引擎切换账号','dsh 切换账号','Pi 切换账号','OpenCode 切换账号','跨引擎切换','Codex 切换 Claude Code','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 dsh','切换到 OpenCode','完整迁移','简要迁移','空白切换'],
+        description:'Switch an idle agent between Codex, Claude Code, OpenCode, dsh (deepseek) and Pi. Only enabled, authorized Providers appear. Administrator owner, write access and target account usage authorization required. Read controls.engine_targets then engine-models. To change accounts within Pi, OpenCode or dsh, keep agent_id unchanged and select another environment from controls.account_target.environments. Claude targets include authorized shared Codex Providers. Verify the selected environment against session.agent_environment_id and check controls.provider and controls.model after switching. Keeps the tab and sends no draft. Full retains the source. Brief and empty archive and delete the old conversation. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',
         request:{expected_agent_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},agent_id:{type:'string',required:true},environment_id:{type:'string',required:true},model_id:{type:'string',required:true},reasoning_effort:{type:'string',required:false},mode:{type:'full | brief | empty',required:true}},
         response:{session:'Updated agent and native binding',history_id:'Source record ID',previous_conversation_deletion:'brief or empty: pending or failed. Retry failed cleanup by history_id.',warning:'Optional recovery warning'},
         errors:{400:'Invalid selection',403:'Access denied',404:'Session unavailable',409:'Busy, stale source or startup failed',503:'Unknown result. Read current controls before retrying.'},
@@ -290,9 +290,9 @@ export function getAgentApiContract() {
         keywords: ['上下文占用', '上下文窗口', 'Claude Code 上下文', 'Pi 上下文', 'dsh 底栏用量', 'openCode 上下文', '会话累计用量', 'context usage'],
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. For API Providers including openCode, dsh and Pi, provider.update accepts fields.providerRateMultiplier as a positive decimal string or an empty string to clear. It applies to the official tariff fallback for subsequent requests without restarting the engine.',
         response: {usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity. For openCode, dsh and Pi, total counts recorded usage in the current native session and last is the latest request, including in multi-request turns. Unknown counters remain null. Optional window_source=catalog identifies a provider or catalog capacity capped by the configured engine profile. Models retain official_context_window separately and can report max_output_tokens.',
-          provider:'Current Provider ID when known. Claude shared Codex Providers use _codex_<source-id>.',model:'Current model ID when known.',
+          provider:'For Pi, OpenCode and dsh the bound account name, with its ID in account_target.current. Otherwise the current Provider ID when known. Claude shared Codex Providers use _codex_<source-id>.',model:'Current model ID when known.',
           effort:'For openCode, dsh and Pi with selectable efforts, default preserves native reasoning. A matching model with omitted launch effort has no pending change.',
-          engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
+          account_target:'When supported, current environment ID and authorized alternative environments[{id,name,default_model?}] for this engine',engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
         errors: { 400: 'Invalid refresh flag', 404: 'Session not found or not accessible', 409: 'Session has no native identity' },
       },
       {
@@ -1558,6 +1558,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     };
     return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,
       engine_targets:canEdit && canNew ? engineTargets(session,userId) : [],
+      ...(adapter.launch.supportsAccountTransfer && session.agent_environment_id && {account_target:{
+        current:session.agent_environment_id,
+        environments:canEdit && canNew ? engineTargets(session,userId,'current')[0]?.environments ?? [] : [],
+      }}),
       engine_transfer:engineTransferInfo(session.id,context.nativeId),
       can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities)
         .map(([feature,supported])=>[feature,supported&&canEdit&&canEditFeature(feature)])),

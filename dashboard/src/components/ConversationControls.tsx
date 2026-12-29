@@ -2,7 +2,7 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Fragment} from 'react';
 import {createPortal} from 'react-dom';
 import {ConversationEnvironmentSelector} from './ConversationEnvironmentSelector';
-import {ConversationEngineSelector} from './ConversationEngineSelector';
+import {ConversationAccountSelector, ConversationEngineSelector} from './ConversationEngineSelector';
 import {environmentSelector,type AgentFeature} from '../lib/agents';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
@@ -139,6 +139,13 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
     if (fastTier) void save({ model:selected.model, effort:selected.effort,
       ...(model?.provider ? {provider:model.provider} : {}), service_tier:fastEnabled ? 'default' : fastTier.id });
   };
+  const accountChoice=data?.account_target && data.agent && data.native_id && (!phone || accountTarget)
+    ? <ConversationAccountSelector key={'account-'+data.native_id} sessionId={sessionId} nativeId={data.native_id}
+        agent={data.agent} phoneTarget={phone ? accountTarget??undefined : undefined}
+        source={{...data.account_target,name:data.provider || '当前账号',model:data.model,effort:data.effort}}
+        disabled={busy||blocked||operating||compacting||briefDisabled||replacing||!!data.pending}
+        onWorking={working=>{setTransferring(working);onSavingChange?.(working)}} onNotice={setNotice}/>
+    : null;
   if (phone) {
     const inToolbar = (element: React.ReactNode) => toolbarTarget ? createPortal(element, toolbarTarget) : element;
     if (!data) return query.isError
@@ -174,12 +181,14 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
     </div>;
     return <>
       {showTools && inToolbar(tools)}
+      {accountChoice}
       {accountTarget && selector && data.agent && <ConversationEnvironmentSelector
         phoneTarget={accountTarget} agent={data.agent} sessionId={sessionId} active={active}
         busy={busy || disabled || !!data.pending} nativeId={data.native_id}
         currentModel={data.model} currentEffort={data.effort}
         onWorkingChange={working => { setTransferring(working); onSavingChange?.(working); }}
       />}
+      {notice && <div className="phone-model-notice" role="status">{notice}<button type="button" onClick={()=>setNotice('')}>关闭</button></div>}
       {(error || data.pending) && <div className="phone-model-notice" role={error ? 'alert' : 'status'}>
         {error || (data.pending_status === 'submitted' ? '等待模型确认' : '恢复或重载时生效')}
         <button type="button" disabled={disabled} onClick={()=>error ? setError('') : void save(null)}>{error?'关闭':'取消'}</button>
@@ -190,6 +199,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
         {onNewConversation && data.agent && data.engine_targets?.length && data.native_id ? <ConversationEngineSelector
           key={data.native_id} agent={data.agent} targets={data.engine_targets} sessionId={sessionId} nativeId={data.native_id}
           disabled={busy||blocked||operating||compacting||briefDisabled||replacing} onWorking={setTransferring} onNotice={setNotice}/> : null}
+        {accountChoice}
         {selector&&data.agent&&<ConversationEnvironmentSelector agent={data.agent} sessionId={sessionId} active={active} busy={busyBlocked||compacting||saving||!!operation} beforeTransfer={busy?beforeBusyAction:undefined} onWorkingChange={setTransferring} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
         <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型':undefined)} onChange={event=>chooseModel(event.target.value)}>
           {!model&&<option value={model?choiceKey(model):selected.model}>{selected.model||'未提供'}</option>}{data.models.map(m=><option key={choiceKey(m)} value={choiceKey(m)}>{modelLabel(m)}</option>)}

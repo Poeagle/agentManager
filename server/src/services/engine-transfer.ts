@@ -24,25 +24,31 @@ export const engineTransferRequest = z.object({
 }).strict();
 export type EngineTransfer = z.infer<typeof engineTransferRequest>;
 
-export function engineTargets(session: Session, userId: string) {
+export function engineTargets(session: Session, userId: string, scope: 'other' | 'current' = 'other') {
   const source = agentForSession(session);
-  if (!source.launch.transferEnvironments || session.mode !== 'session' || session.parent_session_id ||
+  const current = scope === 'current';
+  if ((current && !source.launch.supportsAccountTransfer) || !source.launch.transferEnvironments || session.mode !== 'session' || session.parent_session_id ||
       session.private_knowledge_state === 'isolated' || !canHandoffSessionAccount(session, userId) ||
       !userCanAccessSession(userId,session.id,'write')) return [];
   return agentDescriptors().flatMap(({id, label}) => {
     const launch = getAgent(id).launch;
-    if (source.descriptor.id === id || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
+    if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
         !launch.collaborationOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
     const environments = launch.transferEnvironments(userId)
-      .filter(env => canUseEnvironment(id, env.id, userId))
-      .map(({id, name}) => ({id, name}));
+      .filter(env => (!current || env.id !== session.agent_environment_id) && canUseEnvironment(id, env.id, userId))
+      .map(({id, name, defaultModel}) => ({id, name, ...(current && defaultModel && {default_model:defaultModel})}));
     return environments.length ? [{id, label, environments}] : [];
   });
 }
 
 export function canTransferTo(session: Session, userId: string, target: EngineTransfer) {
-  return engineTargets(session, userId).some(engine => engine.id === target.agent_id &&
-    engine.environments.some(env => env.id === target.environment_id));
+  return canSelectTransferTarget(session, userId, target.agent_id, target.environment_id);
+}
+
+export function canSelectTransferTarget(session:Session,userId:string,agent:string,environment:string) {
+  const scope = agentForSession(session).descriptor.id === agent ? 'current' : 'other';
+  return engineTargets(session,userId,scope).some(engine=>engine.id===agent &&
+    engine.environments.some(env=>env.id===environment));
 }
 
 export function saveEngineHistory(sessionId: string, nativeId: string, history: string, source: string, mode: EngineTransfer['mode']) {

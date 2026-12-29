@@ -1604,7 +1604,7 @@ export interface EnvironmentPreflight {ok:boolean;checks:EnvironmentCheck[];mode
 export interface AgentModelPreference {service_tier?:string;model:string;effort:string;provider?:string}
 type ApiTokenRates={input:number;cached:number|null;output:number;cache_write_5m?:number;cache_write_1h?:number};
 export interface ConversationTabUsage {total_tokens:number|null;costs:ConversationCostEstimate[];complete:boolean}
-export interface EngineTarget {id:string; label:string; environments:Array<{id:string;name:string}>}
+export interface EngineTarget {id:string; label:string; environments:Array<{id:string;name:string;default_model?:string}>}
 interface EngineModel {model_id:string;reasoning_efforts:string[];default_reasoning_effort?:string}
 export interface EngineTransfer {
   expected_agent_id:string; expected_native_id:string; agent_id:string; environment_id:string;
@@ -1612,6 +1612,7 @@ export interface EngineTransfer {
 }
 export interface ConversationControlsData {
   engine_targets?:EngineTarget[];
+  account_target?:{current:string;environments:EngineTarget['environments']};
   engine_transfer?:{source_label:string;mode:EngineTransfer['mode'];history_bytes:number};
   supports_model_recovery?:boolean;supports_fresh_model?:boolean;
   agent?:AgentDescriptor;can_edit_features?:Partial<Record<import('./agents').AgentFeature,boolean>>;

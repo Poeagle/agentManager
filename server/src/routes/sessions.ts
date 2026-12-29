@@ -4,7 +4,7 @@ import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
 import {canMoveAgent,projectMovePlan,projectMoveRequest} from '../services/project-move.js';
-import {engineTransferRequest, engineTargets, canTransferTo} from '../services/engine-transfer.js';
+import {engineTransferRequest, canSelectTransferTarget, canTransferTo} from '../services/engine-transfer.js';
 import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
 import {agentForSession,getAgent} from '../services/agents/index.js';
@@ -604,7 +604,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const session = sessionManager.getSession(req.params.id), user = req.user!.id;
     if (!session || !canAccessSessionByRow(user,session)) return reply.code(404).send({error:'Session not found'});
     const {agent_id,environment_id} = req.query;
-    if (!engineTargets(session,user).some(target => target.id === agent_id && target.environments.some(env=>env.id===environment_id)))
+    if (!canSelectTransferTarget(session,user,agent_id,environment_id))
       return reply.code(403).send({error:'目标 Engine 或账号不可用'});
     const options = await getAgent(agent_id).launch.collaborationOptions!(user,session.project_id ?? '',false,environment_id);
     return {models: options.find(env=>env.environment_id===environment_id)?.models ?? []};

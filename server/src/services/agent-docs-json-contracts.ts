@@ -617,7 +617,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'GET /api/sessions/:id/controls': {
     input: {refresh: query('true')},
-    fields: ['agent', 'engine_targets', 'engine_transfer', 'can_edit_features', 'pending', 'pending_status', 'can_edit', 'supports_model_recovery', 'supports_fresh_model', 'model_observed_at', 'model', 'effort', 'provider', 'cwd', 'cli_version', 'engine_version', 'installed_cli_version', 'git', 'state', 'permission', 'approval', 'service_tier', 'usage', 'limits', 'usage_observed_at', 'models', 'loaded', 'warning', 'native_id', 'checked_at'],
+    fields: ['agent', 'engine_targets', 'account_target', 'engine_transfer', 'can_edit_features', 'pending', 'pending_status', 'can_edit', 'supports_model_recovery', 'supports_fresh_model', 'model_observed_at', 'model', 'effort', 'provider', 'cwd', 'cli_version', 'engine_version', 'installed_cli_version', 'git', 'state', 'permission', 'approval', 'service_tier', 'usage', 'limits', 'usage_observed_at', 'models', 'loaded', 'warning', 'native_id', 'checked_at'],
   },
   'PUT /api/sessions/:id/controls': {
     fields: ['ok', 'pending', 'pending_status', 'service_tier', 'provider', 'model', 'effort'],

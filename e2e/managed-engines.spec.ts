@@ -268,6 +268,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await page.screenshot({path:info.outputPath(cli+'-ordinary.png')});
     await assertSettled();
     const models=chat.getByLabel('选择模型',{exact:true});
+    await expect(chat.getByLabel('选择账号 / API Key',{exact:true}).locator('option:checked')).toHaveText(id);
     await expect(models).toBeEnabled();
     await models.hover();
     const tooltip=page.getByRole('tooltip');
@@ -509,6 +510,7 @@ test.describe('managed mobile conversation',()=>{
     await dialog.getByRole('button',{name:'新建 agent',exact:true}).tap();
     const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
     const models=chat.getByLabel('选择模型',{exact:true});
+    await expect(chat.getByLabel('选择账号 / API Key',{exact:true}).locator('option:checked')).toHaveText(id);
     await expect(models).toBeEnabled();
     await models.selectOption('fixture');
     await expect(models).toHaveValue('fixture');
@@ -563,4 +565,51 @@ test('switches managed engines in place and sends after reload', async ({page}, 
     await editor.press('Enter');
     await expect(chat.getByText('imported',{exact:true}).last()).toBeVisible();
   }
+});
+
+test('selects a different account inside dsh and persists that binding after reload',async({page},info)=>{
+  await prepareProjects(page);
+  for(const id of ['source','target']){
+    const response=await page.request.post('/api/agent-management/deepseek/providers',{data:{
+      id:'account-'+id,name:'Account '+id,kind:'api',apiKey:'fixture-only-account-'+id,
+      fields:{baseUrl:'http://127.0.0.1:1/v1',models:id==='source'?['original']:['first','preferred'],
+        defaultModel:id==='source'?'original':'preferred',protocol:'responses'},
+    }});
+    expect(response.ok()).toBeTruthy();
+  }
+  await page.goto('/');
+  await page.getByRole('button',{name:'项目列表',exact:true}).click();
+  await page.getByRole('button',{name:'打开项目 '+projectName}).click();
+  const create=page.getByRole('dialog').last();
+  await create.getByLabel('选择打开方式').selectOption('deepseek');
+  await create.getByLabel('账号 / API Key',{exact:true}).selectOption({label:'Account source'});
+  await create.getByRole('button',{name:'新建 agent',exact:true}).click();
+  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  const account=chat.getByLabel('选择账号 / API Key',{exact:true});
+  const editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await expect(account).toBeEnabled();
+  await expect(account.locator('option:checked')).toHaveText('Account source');
+  await editor.fill('source-question');
+  await editor.press('Enter');
+  await expect(chat.getByText('done',{exact:true})).toBeVisible();
+  await editor.fill('unsent draft');
+  const dialog=page.getByRole('dialog',{name:'切换账号 / API Key'});
+  for(const action of ['取消','切换账号']){
+    await expect(account).toBeEnabled();
+    await account.selectOption({label:'Account target'});
+    await expect(dialog.getByLabel('目标模型')).toHaveValue('preferred');
+    await expect(dialog.getByRole('radio',{name:'完整迁移'})).toBeChecked();
+    await dialog.getByRole('button',{name:action,exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(account.locator('option:checked')).toHaveText(action==='取消'?'Account source':'Account target');
+    await expect(editor).toHaveText('unsent draft');
+  }
+  await page.reload();
+  await expect(account.locator('option:checked')).toHaveText('Account target');
+  await expect(chat.getByLabel('选择模型',{exact:true})).toHaveValue('preferred');
+  await expect(chat.getByLabel('选择 Engine',{exact:true})).toHaveValue('deepseek');
+  await page.screenshot({path:info.outputPath('account.png')});
+  await editor.fill('check-import');
+  await editor.press('Enter');
+  await expect(chat.getByText('imported',{exact:true}).last()).toBeVisible();
 });
