@@ -359,12 +359,12 @@ it('issues directly on the Grok bridge and rejects replacement logins', async ()
   expect((await send(key, input)).statusCode).toBe(403);
 });
 
-async function subscriptionKey() {
+async function subscriptionKey(model = 'm1') {
   initAccountStatus();
   const rpc = vi.fn(
     async (method: string) =>
       ({
-        'config/read': { config: { model: 'm1' } },
+        'config/read': { config: { model } },
         'account/read': { account: { type: 'chatgpt', email: 'test@example.invalid', planType: 'pro' } },
         getAuthStatus: { authMethod: 'chatgpt', authToken: 'opaque-fixture' },
       })[method] ?? {},
@@ -374,10 +374,10 @@ async function subscriptionKey() {
   vi.spyOn(balance, 'cachedEngineModelCatalog').mockReturnValue({
     state: 'ready',
     checked_at: null,
-    default_model: 'm1',
+    default_model: model,
     models: [
       {
-        model: 'm1',
+        model,
         name: 'm1',
         description: '',
         defaultEffort: 'high',
@@ -392,12 +392,46 @@ async function subscriptionKey() {
     url,
     method: 'POST',
     headers: { cookie: admin },
-    payload: { account: account.id, name: 'demo', models: ['m1'] },
+    payload: { account: account.id, name: 'demo', models: [model] },
   });
   expect(response.statusCode).toBe(200);
   const key = response.json();
   return key;
 }
+
+it('keeps reusable Astra developer instructions in the cached prefix across tool rounds and reconnects', async () => {
+  const model = 'gpt-6.3-astra';
+  const key = await subscriptionKey(model);
+  const developer = {
+    role: 'developer',
+    content: [{ type: 'input_text', text: 'Stable guidance. '.repeat(1200) }],
+  };
+  const initial = [developer, ...question.input];
+  const follow = [
+    ...initial,
+    { type: 'function_call', name: 'read', call_id: 'a', arguments: '{}' },
+    { type: 'function_call_output', call_id: 'a', output: 'done' },
+  ];
+  const turns = [
+    { ...question, model, instructions: '', input: initial },
+    { ...question, model, instructions: '', input: follow, prompt_cache_key: 'one' },
+    { ...question, model, instructions: 'For this turn only', input: follow },
+  ];
+  for (const [index, turn] of turns.entries()) {
+    upstream.mockResolvedValueOnce(
+      new Response(
+        'data: {"type":"response.completed","response":{"usage":{"input_tokens":5000,"output_tokens":1}}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+    expect((await send(key, turn, index === 1 ? {} : { session_id: 'one' })).statusCode).toBe(200);
+    const forwarded = JSON.parse(upstream.mock.calls[index][1].body);
+    expect(forwarded.instructions).toBe(turn.instructions);
+    expect(forwarded.input).toEqual(turn.input);
+    expect(forwarded.tools).toEqual(localTools);
+    expect(forwarded.prompt_cache_key).toBe(upstream.mock.calls[0][1].headers.session_id);
+  }
+});
 
 it('recognizes subscription SSE without a reliable content type and never replays or exposes an invalid 200', async () => {
   const key = await subscriptionKey();

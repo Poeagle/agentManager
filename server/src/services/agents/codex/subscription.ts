@@ -198,8 +198,14 @@ export async function sendSubscription(
   // This endpoint requires SSE, store=false and full history. Preserve order,
   // tool call IDs and encrypted reasoning, including when the SDK reconnects.
   const first = input[0];
+  // Never promote an inline developer message to request-only instructions.
+  // Astra/Sol render instructions after the final cache breakpoint. Keep system
+  // messages in place there too (mapped to developer below). Older clients
+  // still rely on the legacy system-to-instructions conversion.
+  const version = /^gpt-(\d+)(?:\.(\d+))?(?:-|$)/i.exec(payload.model);
+  const trailingInstructions = version && (+version[1] > 6 || (+version[1] === 6 && +version[2] >= 2));
   const system =
-    !payload.instructions && ['system', 'developer'].includes(first?.role) ? first.content : undefined;
+    !trailingInstructions && !payload.instructions && first?.role === 'system' ? first.content : undefined;
   const instructions =
     typeof system === 'string'
       ? system
