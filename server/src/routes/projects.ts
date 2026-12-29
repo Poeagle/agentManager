@@ -266,7 +266,8 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const accessFor = projectListAccess(userId);
     return {agents:agentDescriptors().map(agent=>{
       const choices=getAgent(agent.id).environment?.choices;
-      return choices?{...agent,launch_providers:choices(userId)}:agent;
+      return {...agent, ...(choices && {launch_providers:choices(userId)}),
+        ...(getAgent(agent.id).launch.idlePool && {idle_prepare:true})};
     }),
       projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {
         const access = accessFor(project);

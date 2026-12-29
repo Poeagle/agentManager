@@ -1,3 +1,5 @@
+import { readActivityCommand } from '../src/services/conversation-activity.js';
+import { Rpc } from '../src/services/agents/stdio/rpc.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -388,7 +390,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     void request.then(() => { headers = true; }, () => {});
     try {
       await vi.waitFor(() => expect(headers).toBe(true), { timeout: 2000 });
-      expect(progress.mock.calls.flat()).toEqual(['等待模型响应', '已连接模型服务，等待正文']);
+      expect(progress.mock.calls.flat()).toEqual(['已连接模型服务，等待正文']);
       expect(preview).not.toHaveBeenCalled();
       body.enqueue(Buffer.from('data: {"type":"response.output_text.delta","delta":"首字"}\n\n'));
       await vi.waitFor(() => expect(preview).toHaveBeenCalledWith('首字'));
@@ -437,7 +439,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
             body: JSON.stringify({ model: 'model1', tools, input }),
           });
           expect(await result.text()).toBe('{}');
-          expect(progress).toHaveBeenCalledWith('等待模型响应');
+          expect(progress).not.toHaveBeenCalledWith('等待模型响应');
           const body = received.at(-1);
           expect(body.input).toEqual(input);
           expect(body.tools[1]).toEqual(tools[1]);
@@ -654,6 +656,133 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     ]);
     expect((await read('?after=not-a-cursor')).statusCode).toBe(400);
   });
+  it('journals a new binding and accepted input in WAL and recovers it on release', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path:db.dir });
+    await engine.input.submit(c,'model','same');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    await engine.lifecycle.release(c);
+    const file = new Database(join(homeFor(agent,c.nativeId!), 'public.sqlite'), {fileMustExist:true});
+    try {
+      expect(file.pragma('journal_mode', {simple:true})).toBe('wal');
+      expect(file.prepare('SELECT COUNT(*) FROM messages WHERE accepted=1').pluck().get()).toBe(1);
+    } finally { file.close(); }
+    expect((await engine.history.read(c,{}))?.messages.map(m=>m.text)).toEqual(['model','model2']);
+  });
+
+  it('uses the engine icon and exposes safe shell commands through the live socket preview', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    await engine.input.submit(c, 'shell');
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    const frames: AgentStreamSnapshot[] = [];
+    engine.stream.observe(c, frame => { if (frame.type === 'snapshot') frames.push(frame); })();
+    const tool = frames[0].activities[0];
+    expect.soft(session.agent.presentation.icon).toBe(agent);
+    expect(tool.input_preview).toMatch(/^printf start/);
+    expect(tool.command_preview?.cwd).toBe('/work');
+    expect(readActivityCommand(tool.command_preview)).toMatch(/^printf start --token \[隐藏\] .* end$/);
+    expect(JSON.stringify(frames)).not.toContain('hidden-input');
+    await engine.lifecycle.release(c);
+    expect(readActivityCommand(tool.command_preview)).toBeUndefined();
+  });
+
+  it('claims isolated blanks for creation, new and brief without another handshake or replay', async () => {
+    const payload = { project_id: 'test', project_path: db.dir, cli_type: agent, environment_id: binding,
+      launch_preference: { model_id: 'model2' } };
+    const post = (url: string, extra = {}) => app.inject({ method: 'POST', url: '/api/sessions' + url,
+      headers: { cookie }, payload: { ...payload, ...extra } });
+    const calls = vi.spyOn(Rpc.prototype, 'call');
+    try {
+      const starts = () => calls.mock.calls.filter(([method]) => ['initialize', 'get_state'].includes(method)).length;
+      expect((await post('/prepare')).json()).toMatchObject({ready:true,count:1});
+      expect((await post('/prepare')).statusCode).toBe(200);
+      expect(getDb().prepare('SELECT id FROM sessions').all()).toHaveLength(0);
+      expect((await post('', {require_prepared:true,launch_preference:{model_id:'model1'}})).statusCode).toBe(409);
+      const response = await post('', {require_prepared:true});
+      expect(response.statusCode, response.json().error).toBe(200);
+      const {session} = response.json();
+      expect(starts()).toBe(1);
+      expect((await post('', {require_prepared:true})).statusCode).toBe(409);
+      for (const brief of [false, true]) {
+        const c = agentContext({...manager.getSession(session.id)!, project_path:db.dir}, {actorUserId:user});
+        await engine.input.submit(c, 'model');
+        await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+        expect((await engine.history.read(c, {}))?.messages.at(-1)?.text).toBe('model2');
+        await engine.lifecycle.warmFresh!(c, 'active');
+        const homes = readdirSync(join(homeFor(agent,c.nativeId!), '..'));
+        expect(homes).toHaveLength(2);
+        const before = starts();
+        const receipt = await manager.newSessionConversation(session.id, undefined, undefined, c.nativeId!, undefined, {brief});
+        expect(receipt).toMatchObject({ok:true});
+        const next = agentContext({...manager.getSession(session.id)!, project_path:db.dir});
+        expect(next.nativeId).not.toBe(c.nativeId);
+        expect(homes).toContain(next.nativeId);
+        expect((await engine.history.read(next, {}))?.messages).toEqual([]);
+        expect(starts()).toBeLessThanOrEqual(before + 1); // Only the next refill may start.
+        expect((await manager.purgeSessionRecord(receipt.history_id!, {background:true})).ok).toBe(true);
+        expect(existsSync(homeFor(agent,c.nativeId!))).toBe(false);
+      }
+    } finally { calls.mockRestore(); }
+  });
+
+  it('detaches an idle source before process exit but waits for it before deleting files', async () => {
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session,project_path:db.dir},{actorUserId:user});
+    await engine.lifecycle.warmFresh!(c, 'active');
+    let finish!:()=>void, stopping!:()=>void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const stopped = new Promise<void>(resolve => { stopping = resolve; });
+    const stop = Rpc.prototype.stop;
+    const spy = vi.spyOn(Rpc.prototype, 'stop').mockImplementationOnce(async function(this:Rpc) {
+      stopping();
+      await gate;
+      return stop.call(this);
+    });
+    const change = manager.newSessionConversation(session.id, undefined, undefined, c.nativeId!, undefined, {deferArchive:true});
+    try {
+      await stopped;
+      const receipt = await Promise.race([change, new Promise<null>(resolve=>setTimeout(()=>resolve(null),1000))]);
+      expect(receipt).toMatchObject({ok:true});
+      const purge = manager.purgeSessionRecord(receipt!.history_id!, {background:true});
+      await new Promise(resolve=>setImmediate(resolve));
+      expect(existsSync(homeFor(agent,c.nativeId!))).toBe(true);
+      finish();
+      expect(await purge).toMatchObject({ok:true});
+      expect(existsSync(homeFor(agent,c.nativeId!))).toBe(false);
+    } finally { finish(); await change; spy.mockRestore(); }
+  });
+
+  it('discards a disconnected standby without creating a hidden session', async () => {
+    const payload = { project_id:'test', project_path:db.dir, cli_type:agent, environment_id:binding };
+    const headers = {cookie};
+    const pool = engine.launch.idlePool!;
+    const scope = {projectId:'test',path:db.dir,environment:binding,userId:user};
+    const spy = vi.spyOn(Rpc.prototype,'call');
+    try {
+      expect((await app.inject({method:'POST',url:'/api/sessions/prepare',headers,payload})).statusCode).toBe(200);
+      await (spy.mock.instances[0] as Rpc).stop();
+      expect(pool.claim(scope)).toBeUndefined();
+      expect(await pool.warm(scope)).toBe(true);
+      const reserved = pool.claim(scope);
+      expect(reserved).toBeDefined();
+      reserved!.release();
+      await engine.stream.shutdown?.();
+      expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([]);
+      expect(readdirSync(join(homeFor(agent,randomUUID()),'..'))).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('refuses reserved creation after the provider is revoked and releases unused storage', async () => {
+    const payload = { project_id:'test', project_path:db.dir, cli_type:agent, environment_id:binding };
+    const headers = {cookie};
+    expect((await app.inject({method:'POST',url:'/api/sessions/prepare',headers,payload})).statusCode).toBe(200);
+    deny();
+    expect((await app.inject({method:'POST',url:'/api/sessions',headers,payload:{...payload,require_prepared:true}})).statusCode).toBe(403);
+    await engine.stream.shutdown?.();
+    expect(readdirSync(join(homeFor(agent,randomUUID()),'..'))).toEqual([]);
+  });
+
   it.each(['progress', 'tool-failure'])('merges safe live tool details for %s across subscriptions', async mode => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });

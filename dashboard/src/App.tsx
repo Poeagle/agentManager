@@ -28,7 +28,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
-import { projectOpenModes } from './components/project-open-modes';
+import { foregroundProvider, projectOpenModes, standbyKey } from './components/project-open-modes';
 import { usePhoneAppearance } from './components/usePhoneAppearance';
 import {applyAppFont,applyAppFontSize} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
@@ -419,14 +419,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     if (activeChannelTab) lastChannelTabId.current = activeChannelTab.id;
   }, [activeChannelTab]);
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
-  const warmProject=projects.find(p=>p.id===activeProjectId && p.tool_access?.can_session &&
-    p.tool_access.access_level!=='read' && p.tool_access.session_clients.includes('codex'));
+  const warmProject = projects.find(p=>p.id===activeProjectId && p.tool_access?.can_session &&
+    p.tool_access.access_level!=='read' && !channelsView && activeTabState===activeTab);
+  const provider = useMemo(() => foregroundProvider(warmProject,authUser.id,sessions),[warmProject,authUser.id,sessions]);
   // Keep one creation blank while the project is in the foreground. A
   // project or account change must never claim another scope's reservation.
   useQuery({
-    queryKey:['agent-standby',warmProject?.id,'native',''],
-    enabled:!!warmProject&&!channelsView&&activeTabState===activeTab,
+    queryKey:standbyKey(warmProject?.id,'codex','native'),
+    enabled:!!warmProject?.tool_access?.session_clients.includes('codex'),
     queryFn:()=>api.sessions.prepare(warmProject!,'native'),
+    retry:false,refetchInterval:60_000,gcTime:0,
+  });
+  useQuery({
+    queryKey:standbyKey(warmProject?.id,provider?.engine,provider?.environment,provider?.model),
+    enabled:!!provider,
+    queryFn:()=>api.sessions.prepare(warmProject!,provider!.environment,provider!.model,undefined,provider!.engine),
     retry:false,refetchInterval:60_000,gcTime:0,
   });
   const showProjectDirectory = activeTab === PROJECT_DIRECTORY_VIEW;

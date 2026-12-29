@@ -1034,8 +1034,7 @@ test.describe('mobile workspace', () => {
         quota_segments:[{start:'00:00',end:'00:17',quota:1.5},{start:'00:17',end:'00:42',quota:2.5}],
         observed:4,partial:true,rows:[{name:'成员甲',requests:42,tokens:{total_tokens:145000000},estimated_usd:112,actual_quota:3.93,
         usd_coverage:{covered:42,total:42},children:[{name:'研发平台',requests:42,tokens:{total_tokens:145000000},
-          estimated_usd:112,actual_quota:3.93,usd_coverage:{covered:42,total:42},children:[
-            {name:'测试模型',requests:42,tokens:{total_tokens:145000000},estimated_usd:112,actual_quota:3.93,usd_coverage:{covered:42,total:42}}]}]},{name:'未归属',requests:1,unattributed:true,tokens:{total_tokens:600000},estimated_usd:2.01,
+          estimated_usd:112,actual_quota:3.93,usd_coverage:{covered:42,total:42}}]},{name:'未归属',requests:1,unattributed:true,tokens:{total_tokens:600000},estimated_usd:2.01,
         actual_quota:0.07,usd_coverage:{covered:1,total:1}}]}}});
       const project=(name:string,actual_quota:number|null,estimated_usd:number,total_tokens:number)=>({
         name,actual_quota,estimated_usd,tokens:{total_tokens},requests:1,usd_coverage:{covered:1,total:1},
@@ -1252,7 +1251,8 @@ test.describe('mobile workspace', () => {
       ...Array.from({length:9},(_,i)=>'示例项目'+(i+1)),'资料整理']);
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（12）');
     await expect(accountRanking).toContainText('分摊差额 5.18%');
-    await expect(accountRanking.getByRole('columnheader',{name:'请求次数'})).toHaveCount(0);
+    await expect(accountRanking.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
+    await expect(accountRanking.getByRole('cell',{name:'1,623'})).toHaveCount(12);
     await page.setViewportSize({width:320,height:844});
     expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     await accountRanking.screenshot({path:info.outputPath('cycle-320.png')});
@@ -1310,8 +1310,9 @@ test.describe('mobile workspace', () => {
     await expect(users).not.toContainText('账号用户排名');
     expect(await users.locator('header').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
     await users.getByRole('button',{name:'展开 成员甲'}).tap();
-    await users.getByRole('button',{name:'展开 研发平台'}).tap();
-    await expect(users.getByRole('rowheader',{name:'测试模型'})).toBeVisible();
+    await expect(users.getByRole('rowheader',{name:'研发平台'})).toBeVisible();
+    await expect(users.getByRole('cell',{name:'42',exact:true})).toHaveCount(2);
+    await expect(users.getByRole('cell',{name:'1',exact:true})).toBeVisible();
     expect(await users.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     await users.screenshot({path:info.outputPath('users-320.png')});
     await page.setViewportSize({width:393,height:852});

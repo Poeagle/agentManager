@@ -48,7 +48,7 @@ import {
   type AgentOperationProgress,
   type CodexEnvironment,
 } from "../lib/api";
-import { ClaudeIcon, CodexIcon } from "./CliIcons";
+import { AgentIcon } from "./AgentIcon";
 import { Dialog } from "./Dialog";
 import { DataTable,TableDetailRow,TableExpandButton } from './table/DataTable';
 import { TableActionButton, TableActions } from './table/TableActions';
@@ -88,14 +88,6 @@ function InfoTip({ text }: { text: string }) {
       <Info size={11} aria-hidden="true" />
     </span>
   );
-}
-
-function AgentIcon({ id }: { id: string }) {
-  if (id === "codex")
-    return <CodexIcon className="agent-management-agent-icon" />;
-  if (id === "claude")
-    return <ClaudeIcon className="agent-management-agent-icon" />;
-  return <Activity className="agent-management-agent-icon" />;
 }
 
 function FieldEditor({
@@ -1617,7 +1609,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   return <Fragment><tr>
     <td>{(row.state || row.harnessProvider) && <TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/>}</td>
     <td><strong title={name}>{name}</strong></td>
-    <td title={agent.label}><span className="agent-provider-agent"><AgentIcon id={agentId}/>{agent.label}</span></td>
+    <td title={agent.label}><span className="agent-provider-agent"><AgentIcon session={{agent_id:agentId}} className="agent-management-agent-icon"/>{agent.label}</span></td>
     <td>{row.auth}</td>
     <td title={row.connection}>{row.connection || '—'}</td>
     <td title={provider?.defaultModel||undefined}>{provider?.defaultModel||'—'}</td>

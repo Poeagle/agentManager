@@ -177,7 +177,6 @@ export async function openGateway(
         }
         events.startup(text);
       }
-      events?.progress('等待模型响应');
       const requestedAt = new Date().toISOString();
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]);
       const result = route.send ? await route.send(context.session.created_by_user_id!,

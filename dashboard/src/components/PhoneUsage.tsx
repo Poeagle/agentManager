@@ -273,7 +273,7 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     </div>
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
-      <p>活跃时间取所选时段内该行最近一笔用量请求的时间。展开后只统计该用户在该项目中的请求。</p>
+      <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
       <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
       {cycle && allocated!=null && <p>本轮已分摊 {dailyQuotaText(allocated)}</p>}
@@ -336,7 +336,7 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
           {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
         </time>:'—'}
       </td>
-      <td className="ranking-detail">{exact(row.details?.requests)}</td>
+      <td className={row.details?.requests!=null?'ranking-requests':undefined}>{exact(row.details?.requests)}</td>
       <RankingTokens metrics={row.details!}/>
       <td className="ranking-compact" title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
       <td className="ranking-compact">{formatEstimatedTokenCost(row.amount,'USD',!!row.partial)}</td>
@@ -373,7 +373,7 @@ function Ranking({title,dimension='project',dimensions,byQuota,report,query,onCl
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<>{!subscription&&<th>排名</th>}<th>{label}{subscription && <span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span>}</th>
-        {subscription && <><th className="ranking-activity">活跃时间</th><th className="ranking-detail">请求次数</th><th className="ranking-detail">输入</th>
+        {subscription && <><th className="ranking-activity">活跃时间</th><th>调用次数</th><th className="ranking-detail">输入</th>
           <th className="ranking-detail" title="已包含在输入中">缓存输入</th>
           <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th></>}
         <th>Token{subscription && <span className="ranking-detail"> (USD)</span>}</th>

@@ -2,7 +2,7 @@
 
 ## 账号与引擎选择
 
-7.22.0 起，创建 agent 时一次选择账号或 API Key。先通过 `project.list` 找到目标引擎。Pi、OpenCode、DeepSeek Harness 的 `agents[].launch_providers` 按当前用户授权提供可选来源、模型和可选的 `reasoning_efforts` 映射。Codex、Claude 分别从 `codex_account.list`、`claude_account.list` 获取环境。Codex 的 `can_control` 表示可控制环境，Claude 的 `launch_models` 表示已知的创建模型。
+7.23.0 起，创建 agent 时一次选择账号或 API Key。先通过 `project.list` 找到目标引擎。Pi、OpenCode、DeepSeek Harness 的 `agents[].launch_providers` 按当前用户授权提供可选来源、模型和可选的 `reasoning_efforts` 映射。Codex、Claude 分别从 `codex_account.list`、`claude_account.list` 获取环境。Codex 的 `can_control` 表示可控制环境，Claude 的 `launch_models` 表示已知的创建模型。
 
 `api_key_id` 是跨引擎匹配同一来源的不透明标识，订阅也可返回该标识。提交目标引擎实际返回的 `environment_id`，模型和推理强度按该环境的可用值填写。禁止从匹配标识拼接环境或推断凭据。无权使用、已停用和不支持的选择由服务端拒绝。模型代理只供本机运行时使用，平台 API 不提供订阅令牌。
 
@@ -250,4 +250,4 @@ agent 负责理解自然语言。服务端只对结构化标识做精确匹配�
 
 ## 网页创建和简要压缩
 
-`POST /api/sessions/prepare`、创建的 `require_prepared` 及简要压缩的 `brief_check_input` 仅供已登录网页使用。能力目录描述参数和边界，服务端拒绝 API Key 和托管 agent 代调。普通创建和独立的发送检查保持原有调用方式。详见内置 [会话操作指引](../server/src/data/agent-skills/agent-docs/references/sessions.md)。
+`POST /api/sessions/prepare`、创建的 `require_prepared` 及简要压缩的 `brief_check_input` 仅供已登录网页使用。能力目录描述参数和边界，服务端拒绝 API Key 和托管 agent 代调。项目目录以 `idle_prepare` 声明是否支持预备。Codex 支持批量，OpenCode、dsh、Pi 按当前用户、项目、Provider 和模型预备一条。普通创建和独立的发送检查保持原有调用方式。详见内置 [会话操作指引](../server/src/data/agent-skills/agent-docs/references/sessions.md)。

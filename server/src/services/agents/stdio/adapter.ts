@@ -1,3 +1,4 @@
+import { stdioStandby } from './standby.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +27,7 @@ export function stdioAdapter(
     id,
     label,
     sessionHost: 'managed',
-    presentation: { icon: 'agent', color, order: 30 },
+    presentation: { icon: id, color, order: 30 },
     capabilities: capabilities([
       'history',
       'runtime',
@@ -100,6 +101,7 @@ export function stdioAdapter(
     const handle = c.nativeId;
     if (!handle) return;
     const runtime = get(c);
+    standby.drop(handle);
     if (!runtime) return closing.get(handle);
     live.delete(handle);
     const done = runtime.close(shuttingDown).finally(() => closing.delete(handle));
@@ -110,7 +112,7 @@ export function stdioAdapter(
     await release(c);
     purge(id, c);
   }
-  async function launch(c: AgentContext, resume = false, requested?: ModelPreference) {
+  async function launch(c: AgentContext, resume = false, requested?: ModelPreference, signal?: AbortSignal) {
     if (draining) throw Error('服务正在关闭，未启动会话');
     if (!c.projectPath || !c.session.id || !c.session.created_by_user_id)
       throw Error('缺少会话身份或工作目录');
@@ -158,7 +160,7 @@ export function stdioAdapter(
         for (const changed of changes.get(k) ?? []) changed();
       });
       live.set(handle, runtime);
-      await runtime.start();
+      await runtime.start(signal);
       return runtime;
     } catch (error) {
       if (live.get(handle) === runtime) live.delete(handle);
@@ -168,6 +170,12 @@ export function stdioAdapter(
       throw error;
     }
   }
+  const standby = stdioStandby(id, (c, signal, preference) => launch(c, false, preference, signal), discard);
+  const warmFresh = async (c: AgentContext) => {
+    if (draining || !c.nativeId) return;
+    const selection = get(c) ?? storedModel(id, c);
+    if (selection) await standby.warmFresh(c, {model:selection.model, effort:selection.effort});
+  };
   const messageId = (value: string) => conversationMessageId('', 'user', value);
   return {
     descriptor,
@@ -229,6 +237,7 @@ export function stdioAdapter(
       checkedAt: new Date().toISOString(),
     })},
     launch: {
+      idlePool: standby.idlePool,
       supportsPlatformTools: true,
       platformSkillDiscovery: 'catalog',
       supportsInitialClientId: true,
@@ -300,6 +309,7 @@ export function stdioAdapter(
       apply: async (c, value) => {
         if (!c.nativeId || !provider(source, c).models.includes(value.model)) throw Error('模型不可用');
         const runtime = get(c);
+        if (runtime?.model !== value.model) standby.drop(c.nativeId);
         if (runtime) runtime.selectModel(value.model, value.effort);
         else {
           const journal = new Journal(homeFor(id, c.nativeId));
@@ -309,6 +319,7 @@ export function stdioAdapter(
             journal.close();
           }
         }
+        if (c.actorUserId) void warmFresh(c).catch(() => {});
         return value;
       },
       confirmed: (_context, value, data) =>
@@ -379,7 +390,9 @@ export function stdioAdapter(
             true,
           ));
         const identity = clientId ?? randomUUID();
-        return runtime.submit(text, messageId(identity), identity, c.actorUserId);
+        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId);
+        if (accepted && c.actorUserId) void warmFresh(c).catch(() => {});
+        return accepted;
       },
     },
     stream: {
@@ -419,6 +432,7 @@ export function stdioAdapter(
       },
       shutdown: async () => {
         try {
+          await standby.close();
           await Promise.all([...closing.values(), ...[...live.values()].map((r) => release(r.context, true))]);
         } finally { draining = false; }
       },
@@ -441,10 +455,20 @@ export function stdioAdapter(
         });
       },
       release,
+      warmFresh,
       discardFresh: discard,
       prepareFresh: async (c, preference) => {
         const selection = preference ?? get(c) ?? storedModel(id, c);
-        return (await launch(c, false, selection && { model: selection.model, effort: selection.effort })).context.nativeId!;
+        const requested = selection && {model:selection.model, effort:selection.effort};
+        const blank = await standby.fresh(c, requested);
+        return (blank ?? await launch(c, false, requested)).context.nativeId!;
+      },
+      async detachIdleForReplacement(c) {
+        const runtime = get(c);
+        if (!runtime || runtime.snapshot().busy) return release(c);
+        // release removes the live binding synchronously. The closing map
+        // fences both resume (rollback) and purge until the process exits.
+        void release(c).catch(() => console.warn('Idle Agent shutdown failed'));
       },
       interrupt: release,
       stopTurn: async (c, turn) => (await get(c)?.interrupt(turn)) ?? false,

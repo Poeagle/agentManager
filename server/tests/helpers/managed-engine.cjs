@@ -104,8 +104,8 @@ require('node:readline')
         params: { sessionId, questions: [{ id: 'q', question: 'Which?' }] },
       });
     const tool = (failed) => {
-      const name = 'agent_manager_agents';
-      const args = { action: 'list', token: 'hidden-input' };
+      const name = mode.startsWith('shell') ? 'bash' : 'agent_manager_agents';
+      const args = mode.startsWith('shell') ? { command: 'printf start --token hidden-input ' + 'x'.repeat(1500) + ' verify-full-command ' + 'y'.repeat(1500) + ' end', cwd: '/work' } : { action: 'list', token: 'hidden-input' };
       const text = failed ? 'Permission denied' : 'Project agents';
       const native = (type, data) => send({ method: 'session.event', params: { sessionId, event: { type, data } } });
       if (pi) {
@@ -132,7 +132,7 @@ require('node:readline')
         patch({ locations: [] });
       }
     };
-    if (mode === 'progress' || mode === 'tool-failure') {
+    if (mode === 'shell' || mode === 'progress' || mode === 'tool-failure') {
       output('prelude');
       tool(mode === 'tool-failure');
     }
@@ -144,7 +144,7 @@ require('node:readline')
           : mode === 'post-reset'
             ? 'fresh answer'
             : undefined;
-    if (mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
+    if (mode === 'shell-meter' || mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
       const target = pi ? piConfig : sdk
         ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))
             .find((entry) => entry.id === 'llm-pi-ai').config.providers.octo

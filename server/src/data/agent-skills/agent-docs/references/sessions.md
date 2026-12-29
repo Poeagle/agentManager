@@ -98,6 +98,6 @@ openCode、dsh 和 Pi 的底栏使用当前原生会话的回执。若两次请�
 
 ## 网页预备新 agent
 
-浏览器以当前用户身份调用 `POST /api/sessions/prepare`，例如 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"codex","environment_id":"native","count":1}`。可带与创建相同的 `launch_preference`。数量为 1 至 50，收到 `ready:true` 只表示预备完成。随后同一账号通过 `POST /api/sessions` 逐个领取，使用相同选项，去掉 `count` 并添加 `require_prepared:true`。缺少匹配预留返回 409，先刷新准备状态。禁止重复提交结果未知的创建请求。
+浏览器以当前用户身份调用 `POST /api/sessions/prepare`，例如 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"codex","environment_id":"native","count":1}`。可带与创建相同的 `launch_preference`。项目目录中 `idle_prepare:true` 表示支持网页预备。Codex 一次可准备 1 至 50 条。OpenCode、dsh 和 Pi 一次准备一条，示例为 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"pi","environment_id":"获授权的 Provider ID","launch_preference":{"model_id":"已启用的模型"}}`。收到 `ready:true` 只表示预备完成。随后同一账号通过 `POST /api/sessions` 逐个领取，使用相同选项，去掉 `count` 并添加 `require_prepared:true`。缺少匹配预留返回 409，先刷新准备状态。禁止重复提交结果未知的创建请求。
 
 这两个预热入口仅限浏览器登录身份。预备身份只允许 MCP 握手、存活检查和发现工具，不能调用工具。预读的共享目录在领取时复核版本和权限，预备线程不含个人知识或历史。受管 agent 直接调用普通创建接口，等待 `running` 和原生 ID 后再发送。兼容的 `background_start:true` 返回 202 时尚未就绪。
