@@ -82,3 +82,23 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 - Grok 订阅由有设置写权限的用户在 Codex 新增 Provider 页授权。网页在 `/api/agent-management/codex/grok-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["grok-4.7"],"defaultModel":"grok-4.7"}`，可附 `providerId`、`name`）。预览后由用户选择并保存，默认模型须在已选列表中。旧客户端仍可直接传 `callback` 完成登录。过期后重新开始，保存后检查 `restarted` 和 `warning`。
 
 - Gemini 订阅同样由有设置写权限的用户在 Codex 新增 Provider 页授权。网页在 `/api/agent-management/codex/gemini-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["gemini-2.5-flash"],"defaultModel":"gemini-2.5-flash"}`，可附 `providerId`、`name`）。登录使用 Google 账号，本机密封保存刷新令牌和 Code Assist 项目。Codex 仍发 Responses，本机桥把它包进 `generateContent` 后发往 `cloudcode-pa.googleapis.com`。Claude 共用这个 Provider 时先转成 Responses，再走同一条桥。过期后重新开始，保存后检查 `restarted` 和 `warning`。
+
+## 客户模型 API
+
+管理员在「Agent 配置 → 客户 Key」选账号、复制固定 Base URL、按客户签发独立 Key。仅对上游允许向外部客户提供 API 服务的来源操作。普通个人订阅不具备这项授权。已另签授权的 Codex 或 Grok 订阅须由管理员在浏览器核验协议并登记编号。关闭订阅授权会撤销该账号的全部客户 Key。
+
+通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。只有上游已授权、用户明确要求签发并指定接收方式时，才通过网页或 [私密传输](files.md) 使用 `customer_key.create`。名称用于区分客户，有效期 1–365 天，每日上限 1–1000000 次。不要将一次性 `secret` 放入对话、日志或项目文件。
+
+```sh
+python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
+{"endpoint_id":"POST /api/agent-management/customer-keys","body":{"account":"<账号 ID>","name":"<客户名称>","models":["<已启用模型>"],"daily_limit":100,"days":30,"authorized":true}}
+JSON
+```
+
+客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。仅支持无状态文本和函数工具，`stream:true` 返回 SSE。400 检查模型协议和参数，401 检查地址、Key 和到期时间，403 核对来源、模型、授权和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
+
+```sh
+curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
+```
+
+按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要撤销时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。

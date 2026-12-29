@@ -1,3 +1,4 @@
+import {CustomerKeys} from './CustomerKeys';
 import {EngineChoices,UpstreamLibrary,type KeyEditor} from './UpstreamLibrary';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import { DeepSeekHarnessSettings } from './DeepSeekHarnessSettings';
@@ -1630,12 +1631,12 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
 type ProviderDialog = {type:'add'; agentId:string; kind:'api'|'account'|'grok'|'gemini'} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
-export function AgentManagementPanel({readOnly = false, phone = false}: {readOnly?:boolean; phone?:boolean}) {
+export function AgentManagementPanel({readOnly = false, phone = false,administrator=false}: {readOnly?:boolean; phone?:boolean;administrator?:boolean}) {
   const client = useQueryClient();
   const { data: settingsData } = useQuery({ queryKey: ['settings'], queryFn: api.settings.get, staleTime: 30_000 });
   const harnessUrl = settingsData?.settings?.[HARNESS_URL_SETTING] ?? '';
   const harnessModel = harnessModelSelection(settingsData?.settings);
-  const [settingsPage,setSettingsPage] = useState<'api'|'accounts'|'providers'|'models'>('api');
+  const [settingsPage,setSettingsPage] = useState<'api'|'accounts'|'providers'|'models'|'customers'>('api');
   const harness = useHarnessProviders(harnessUrl, settingsPage === 'providers');
   const setHarnessModel = useHarnessDefaultModel(harnessUrl);
   const [expandedProviders,setExpandedProviders] = useState<Set<string>>(()=>new Set());
@@ -1775,7 +1776,9 @@ export function AgentManagementPanel({readOnly = false, phone = false}: {readOnl
   const tabs=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
     {([['api','API 上游'],['accounts','官方账号'],['providers','其他接入'],['models','模型资料']] as const).map(([id,label])=>
       <button type="button" key={id} role="tab" aria-selected={settingsPage===id} onClick={()=>{setSettingsPage(id);setSearch('');}}>{label}</button>)}
+    {administrator&&!readOnly&&<button type="button" role="tab" aria-selected={settingsPage==='customers'} onClick={()=>setSettingsPage('customers')}>客户 Key</button>}
   </div>;
+  if(settingsPage==='customers'&&administrator&&!readOnly)return <div className="agent-management-page">{tabs}<CustomerKeys/></div>;
   const navigation=<>
     {tabs}
     {!showModels && !phone && <div className="agent-provider-toolbar">

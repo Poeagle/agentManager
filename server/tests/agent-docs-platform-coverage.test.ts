@@ -445,11 +445,11 @@ it('allows project members to read tasks and requires project write access to ch
   expect((await patch('visible-task', 'completed')).statusCode).toBe(404);
 });
 
-function python(args: string[], value: object) {
+function python(args: string[], value: object, token = memberToken) {
   const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
   return new Promise<string>((resolve, reject) => {
     const proc = execFile('python3', [client, ...args], {
-      env: { ...process.env, AGENT_MANAGER_COLLABORATION_URL: base + '/api/agent-docs', AGENT_MANAGER_COLLABORATION_SESSION: memberToken },
+      env: { ...process.env, AGENT_MANAGER_COLLABORATION_URL: base + '/api/agent-docs', AGENT_MANAGER_COLLABORATION_SESSION: token },
       timeout: 10000,
     }, (error, stdout) => error ? reject(error) : resolve(stdout));
     proc.stdin!.end(JSON.stringify(value));
@@ -1682,4 +1682,30 @@ it('batches workspace listings with per-project access and no automation route',
   expect(denied.json().projects).toEqual([{project_id:'fixture',error:403}]);
   const single=await app.inject({url:'/api/knowledge/drafts',headers:stranger,query:{project_id:'fixture',scope:'project'}});
   expect(single.statusCode).toBe(403);
+});
+
+it('issues a customer key only over private transport and revokes it as the current admin', async () => {
+  const admin = createUser({username:'customer-admin',password:'fixture-test',role:'admin'});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('customer-tab','fixture','Keys','running','session','claude',?)").run(admin.id);
+  const token = agentDocsLaunch(getSession('customer-tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const headers = {authorization:'Bearer '+token};
+  const invoke = (payload:object)=>app.inject({url:'/api/agent-docs/invoke',method:'POST',headers,payload});
+  const {getAgent} = await import('../src/services/agents/index.js');
+  await getAgent('pi').management.createProvider({id:'fixture',kind:'api',apiKey:'fixture',
+    fields:{baseUrl:'https://gateway.invalid/v1',models:['fixture']}});
+  const list = {endpoint_id:'GET /api/agent-management/customer-keys'};
+  const account = (await invoke(list)).json().data.accounts[0].id;
+  const payload = {endpoint_id:'POST /api/agent-management/customer-keys',
+    body:{account,name:'customer',models:['fixture'],days:7,daily_limit:10,authorized:true}};
+  expect((await invoke({...payload,request_id:'not-public'})).statusCode).toBe(422);
+  const output = join(fixture.dir,'customer.json');
+  const receipt = await python(['call-transport','--output',output],payload,token);
+  expect(receipt).not.toContain('sk-octo-');
+  expect((await stat(output)).mode & 0o777).toBe(0o600);
+  const {id,secret} = JSON.parse(await readFile(output,'utf8'));
+  expect(secret.startsWith('sk-octo-')).toBe(true);
+  const revoke = {endpoint_id:'DELETE /api/agent-management/customer-keys/:id',path_params:{id}};
+  expect((await invocation({...revoke,request_id:'denied'})).json().result.status_code).toBe(403);
+  expect((await invoke({...revoke,request_id:'revoke-key'})).json().result.data.ok).toBe(true);
+  expect((await invoke(list)).json().data.keys[0].revoked_at).toBeGreaterThan(0);
 });

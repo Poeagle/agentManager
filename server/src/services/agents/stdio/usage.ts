@@ -31,7 +31,7 @@ function referenceRate(model: string, at: string, tokens: Tokens, fields?: Store
     };
 }
 
-function monitor(stream: boolean, record: (tokens: Tokens) => void) {
+export function monitorModelUsage(stream: boolean, record: (tokens: Tokens) => void) {
   const usage = responseUsage(stream, record);
   return new Transform({
     transform(bytes, _encoding, next) {
@@ -124,7 +124,7 @@ export class TurnUsage {
     const item = this.item;
     item.requests++;
     this.last = undefined;
-    return monitor(stream, (tokens) => {
+    return monitorModelUsage(stream, (tokens) => {
       if (request === this.turn.requests) this.last = tokens;
       const estimate =
         estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);

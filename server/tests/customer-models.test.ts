@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
+import { authHook, createUser, createSession } from '../src/auth.js';
+import { createTestDatabase } from './helpers/database.js';
+import { getDb } from '../src/db/index.js';
+import { agentRoutes } from '../src/routes/agent.js';
+import { customerModelRoutes } from '../src/routes/customer-models.js';
+import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
+import { writeAgentManagement } from '../src/services/agents/management-store.js';
+import { saveGrokCredential, grokCliBaseUrl } from '../src/services/agents/codex/grok-subscription.js';
+import { collectAccountStatus, initAccountStatus } from '../src/services/agents/codex/account-status.js';
+import * as balance from '../src/services/agents/codex/engine-balance.js';
+import * as stream from '../src/services/agents/codex/stream.js';
+
+let db: ReturnType<typeof createTestDatabase>,
+  app: ReturnType<typeof Fastify>,
+  admin: string,
+  reader: string,
+  issuer: string;
+const url = '/api/agent-management/customer-keys';
+const upstream = vi.fn();
+const list = async () => (await app.inject({ url, headers: { cookie: admin } })).json();
+const issue = (account: string, options = {}, cookie = admin) =>
+  app.inject({
+    url,
+    method: 'POST',
+    headers: { cookie },
+    payload: {
+      account,
+      name: 'client',
+      models: ['m1'],
+      daily_limit: 2,
+      days: 1,
+      authorized: true,
+      ...options,
+    },
+  });
+const permit = (account: string, enabled: boolean, cookie = admin) =>
+  app.inject({
+    url: url + '/subscriptions/' + account,
+    method: 'PUT',
+    headers: { cookie },
+    payload: enabled ? { enabled, reference: 'test agreement', authorized: true } : { enabled },
+  });
+const send = (key: any, body?: object, headers = {}, path = body ? 'responses' : 'models') =>
+  app.inject({
+    url: new URL(key.base_url).pathname + '/' + path,
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: 'Bearer ' + key.secret, ...headers },
+    payload: body,
+  });
+const input = { model: 'm1', input: 'hello' };
+beforeEach(async () => {
+  db = createTestDatabase();
+  app = Fastify();
+  installPlatformApiRegistry(app);
+  app.addHook('onRequest', authHook);
+  await app.register(agentRoutes, { prefix: '/api' });
+  await app.register(customerModelRoutes, { prefix: '/api' });
+  issuer = createUser({ username: 'manager', password: 'fixture-only', role: 'admin' }).id;
+  admin = 'agentmanager_session=' + createSession(issuer);
+  reader =
+    'agentmanager_session=' + createSession(createUser({ username: 'member', password: 'fixture-only' }).id);
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_ORIGIN', '');
+  vi.stubGlobal('fetch', upstream);
+  upstream
+    .mockReset()
+    .mockImplementation(async () =>
+      Response.json({ output: [], usage: { input_tokens: 5, output_tokens: 2 } }),
+    );
+});
+afterEach(async () => {
+  await app.close();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  db.cleanup();
+});
+async function setup(protocol = 'responses') {
+  const write = (payload: object) =>
+    app.inject({
+      url: '/api/agent-management/upstreams',
+      method: 'PUT',
+      headers: { cookie: admin },
+      payload,
+    });
+  const upstreamId = (
+    await write({ action: 'save_upstream', name: 'test', baseUrl: 'https://example.invalid/v1' })
+  ).json().upstreams[0].id;
+  for (const name of ['first', 'second']) {
+    const result = await write({
+      action: 'save_key',
+      upstreamId,
+      name,
+      apiKey: 'fixture-' + name,
+      fields: { protocol, models: ['m1', 'm2'] },
+    });
+    expect(result.statusCode).toBe(200);
+  }
+  const data = await list();
+  expect(data.accounts).toHaveLength(2);
+  const [one, two] = data.accounts;
+  const created = await issue(one.id);
+  expect(created.statusCode).toBe(200);
+  return { one, two, key: created.json() };
+}
+
+it('separates customer and admin credentials, accounts, models and network boundaries', async () => {
+  const { one, two, key } = await setup();
+  expect((await app.inject({ url, headers: { cookie: reader } })).statusCode).toBe(403);
+  expect((await issue(one.id, {}, reader)).statusCode).toBe(403);
+  expect((await issue(one.id, { authorized: false })).statusCode).toBe(400);
+  expect((await issue(one.id, { models: ['removed'] })).statusCode).toBe(400);
+  expect((await app.inject({ url, headers: { authorization: 'Bearer ' + key.secret } })).statusCode).toBe(
+    401,
+  );
+  expect((await send({ ...key, base_url: two.base_url })).statusCode).toBe(401);
+  expect((await send({ ...key, secret: 'unknown' }, undefined, { cookie: admin })).statusCode).toBe(401);
+  expect((await send(key, undefined, { 'x-forwarded-for': '203.0.113.1' })).statusCode).toBe(403);
+  expect(
+    (
+      await app.inject({
+        url: new URL(key.base_url).pathname + '/models',
+        remoteAddress: '203.0.113.1',
+        headers: { authorization: 'Bearer ' + key.secret },
+      })
+    ).statusCode,
+  ).toBe(403);
+  expect((await send(key)).json().data.map((m: any) => m.id)).toEqual(['m1']);
+  expect((await send(key, { ...input, model: 'm2' })).statusCode).toBe(403);
+  for (const extra of [
+    { previous_response_id: 'abc' },
+    { tools: [{ type: 'file_search' }] },
+    { input: [{ type: 'item_reference', id: 'other' }] },
+  ]) {
+    expect((await send(key, { ...input, ...extra })).statusCode).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect(JSON.stringify(await list())).not.toContain(key.secret);
+  expect(JSON.stringify(getDb().prepare('SELECT * FROM customer_model_keys').all())).not.toContain(
+    key.secret,
+  );
+  expect(
+    (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: reader } })).statusCode,
+  ).toBe(403);
+  for (let i = 0; i < 2; i++)
+    expect(
+      (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } }))
+        .statusCode,
+    ).toBe(200);
+  expect((await send(key)).statusCode).toBe(401);
+});
+
+it('reserves concurrent requests atomically, records receipts, isolates and reuses cache keys', async () => {
+  const { one, key } = await setup();
+  const statuses = await Promise.all([1, 2, 3].map(async () => (await send(key, input)).statusCode));
+  expect(statuses.sort()).toEqual([200, 200, 429]);
+  const stats = (await list()).keys[0];
+  expect(stats).toMatchObject({
+    today: 2,
+    requests: 2,
+    receipts: 2,
+    input_tokens: 10,
+    output_tokens: 4,
+    cached_tokens: null,
+  });
+  const other = (await issue(one.id)).json();
+  expect(other.base_url).toEqual(key.base_url);
+  expect((await send(other, input)).statusCode).toBe(200);
+  const keys = upstream.mock.calls.map(([url, options]) => {
+    expect(url).toBe('https://example.invalid/v1/responses');
+    expect(options.headers.authorization).toMatch(/^Bearer fixture-/);
+    expect(options.redirect).toBe('error');
+    return JSON.parse(options.body).prompt_cache_key;
+  });
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[1]).not.toBe(keys[2]);
+  getDb().prepare('UPDATE customer_model_keys SET expires_at=0 WHERE id=?').run(other.id);
+  expect((await send(other)).statusCode).toBe(401);
+  getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(issuer);
+  expect((await send(key)).statusCode).toBe(401);
+});
+
+it('streams Chat Completions with bounded usage accounting and hides provider failures', async () => {
+  const { key } = await setup('chat_completions');
+  expect((await send(key, input)).statusCode).toBe(400);
+  const body = {
+    model: 'm1',
+    messages: [{ role: 'user', content: 'hi' }],
+    stream: true,
+    prompt_cache_key: 'client-session',
+  };
+  const invalid = {
+    role: 'assistant',
+    tool_calls: [{ type: 'function', id: 'a', function: { name: 'math', arguments: '{}' } }],
+    content: [{ type: 'file', file: { file_id: 'other' } }],
+  };
+  expect((await send(key, { ...body, messages: [invalid] }, {}, 'chat/completions')).statusCode).toBe(400);
+  const sse =
+    'data: {"usage":{"prompt_tokens":234,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":100}}}\n\ndata: [DONE]\n\n';
+  upstream.mockResolvedValueOnce(new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
+  expect((await send(key, body, {}, 'chat/completions')).body).toBe(sse);
+  const forwarded = upstream.mock.calls[0][1];
+  expect(JSON.parse(forwarded.body).prompt_cache_key).toBe(forwarded.headers['session-id']);
+  expect(forwarded.body).not.toContain('client-session');
+  expect((await list()).keys[0]).toMatchObject({ receipts: 1, cached_tokens: 100 });
+  upstream.mockResolvedValueOnce(new Response('sensitive', { status: 401 }));
+  const failed = await send(key, body, {}, 'chat/completions');
+  expect(failed.statusCode).toBe(502);
+  expect(failed.body).not.toContain('sensitive');
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+
+it('gates subscriptions separately, uses the approved Grok bridge and rejects replacement logins', async () => {
+  writeAgentManagement('codex', {
+    defaults: {},
+    providers: [
+      {
+        id: 'sample',
+        kind: 'api',
+        enabled: true,
+        name: 'Example',
+        fields: {
+          authMode: 'grok_subscription',
+          baseUrl: grokCliBaseUrl,
+          protocol: 'responses',
+          models: ['m1'],
+        },
+      },
+    ],
+  });
+  const credential = {
+    accessToken: 'fixture',
+    refreshToken: 'fixture',
+    expiresAt: Date.now() + 1000000,
+    email: 'one@example.invalid',
+  };
+  saveGrokCredential('sample', credential);
+  const account = (await list()).accounts[0];
+  expect(account.enabled).toBe(false);
+  expect((await issue(account.id)).statusCode).toBe(403);
+  expect((await permit(account.id, true, reader)).statusCode).toBe(403);
+  expect((await permit(account.id, true)).statusCode).toBe(200);
+  const key = (await issue(account.id)).json();
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect(upstream.mock.calls[0][0]).toContain('/api/codex-providers/sample/v1/responses');
+  saveGrokCredential('sample', { ...credential, email: 'two@example.invalid' });
+  expect((await send(key, input)).statusCode).toBe(403);
+});
+
+it('uses the selected Codex subscription and fails closed after authorization is removed', async () => {
+  initAccountStatus();
+  const rpc = vi.fn(
+    async (method: string) =>
+      ({
+        'config/read': { config: { model: 'm1' } },
+        'account/read': { account: { type: 'chatgpt', email: 'test@example.invalid', planType: 'pro' } },
+        getAuthStatus: { authMethod: 'chatgpt', authToken: 'opaque-fixture' },
+      })[method] ?? {},
+  );
+  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) => callback(rpc));
+  await collectAccountStatus('native');
+  vi.spyOn(balance, 'cachedEngineModelCatalog').mockReturnValue({
+    state: 'ready',
+    checked_at: null,
+    default_model: 'm1',
+    models: [
+      {
+        model: 'm1',
+        name: 'm1',
+        description: '',
+        defaultEffort: 'high',
+        efforts: [{ value: 'high', description: '' }],
+      },
+    ],
+  });
+  const account = (await list()).accounts[0];
+  expect(account.enabled).toBe(false);
+  expect((await permit(account.id, true, reader)).statusCode).toBe(403);
+  expect((await permit(account.id, true)).statusCode).toBe(200);
+  const key = (await issue(account.id)).json();
+  upstream.mockResolvedValueOnce(
+    new Response(
+      'data: {"type":"response.completed","response":{"id":"resp","usage":{"input_tokens":6,"output_tokens":1}}}\n\n',
+    ),
+  );
+  expect((await send(key, input)).json().id).toBe('resp');
+  expect(upstream.mock.calls[0][0]).toBe('https://chatgpt.com/backend-api/codex/responses');
+  expect((await list()).keys[0].receipts).toBe(1);
+  expect(getDb().prepare('SELECT cwd,actor,model,requests FROM subscription_receipts').all()).toEqual([
+    { cwd: '客户 API', actor: null, model: 'm1', requests: 1 },
+  ]);
+  expect((await permit(account.id, false)).statusCode).toBe(200);
+  expect((await permit(account.id, true)).statusCode).toBe(200);
+  expect((await send(key, input)).statusCode).toBe(401);
+});
+
+it('requires a matching HTTPS proxy on loopback and fails closed for invalid settings', async () => {
+  const { key } = await setup();
+  const headers = { host: 'gateway.example.org', 'x-forwarded-proto': 'https' };
+  expect((await send(key, undefined, headers)).statusCode).toBe(403);
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_ORIGIN', 'http://gateway.example.org');
+  expect((await list()).local_only).toBe(true);
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_ORIGIN', 'https://gateway.example.org');
+  expect((await list()).local_only).toBe(false);
+  expect((await list()).accounts[0].base_url).toBe(
+    'https://gateway.example.org' + new URL(key.base_url).pathname,
+  );
+  expect((await send(key, undefined, headers)).statusCode).toBe(200);
+  for (const wrong of [
+    { host: 'other.example.org' },
+    { 'x-forwarded-proto': 'http' },
+    { 'x-agentmanager-client-ip': '203.0.113.1' },
+  ]) {
+    expect((await send(key, undefined, { ...headers, ...wrong })).statusCode).toBe(403);
+  }
+  expect(
+    (
+      await app.inject({
+        url: new URL(key.base_url).pathname + '/models',
+        remoteAddress: '203.0.113.1',
+        headers: { ...headers, authorization: 'Bearer ' + key.secret },
+      })
+    ).statusCode,
+  ).toBe(403);
+});

@@ -158,9 +158,9 @@ export function PlatformCenter({ agents, phoneAppearance, fromPhoneHome, current
                       <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}
                         canReadAgents={canReadAgents} canReadSettings={canConfigure}/>
                     </div>
-                    {canConfigure && <AgentManagement phone readOnly={configReadOnly} />}
+                    {canConfigure && <AgentManagement administrator={currentUser.role==='admin'} phone readOnly={configReadOnly} />}
                   </>}
-                  {current.id === 'agents' && <AgentManagement readOnly={configReadOnly} />}
+                  {current.id === 'agents' && <AgentManagement administrator={currentUser.role==='admin'} readOnly={configReadOnly} />}
                   {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}
                   {current.id === 'monitor' && <Monitor onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}

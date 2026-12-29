@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.26.0 增加[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。管理员用 `customer_key.list` 查看账号地址和 Key 的模型、日限、到期时间、累计用量及撤销时间。最多返回 1000 行，优先返回未撤销且未到期的 Key，再按创建时间倒序排列。时间戳使用 Unix 毫秒。`customer_key.create` 仅用私密传输，返回 `{id,secret,base_url}`，达到 1000 个有效 Key 返回 409。结果未知时先核对列表，不能恢复密钥时撤销后重新签发。`customer_key.revoke` 按 ID 幂等撤销，成功返回 `{ok:true}`，未知 ID 返回 404。订阅授权登记和关闭限管理员登录网页执行。客户推理接口单独使用客户 Key，不开放给平台工具调用。
+
 7.25.3 修复 openCode、dsh 和 Pi 的实时额度耗用展示。按「实时额度耗用」查找 `conversation.read`，用 [逐步用量](../server/src/data/agent-skills/agent-docs/references/sessions.md) 核对每步回执和整轮统计。沿用现有会话读取权限。
 
 7.25.2 的 `codex_account.insights` 纳入共享订阅网关回执。按账号返回的实际额度窗口计算本轮起点。查询参数与访问权限不变。

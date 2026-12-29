@@ -360,6 +360,20 @@ function createCurrentSchema(): void {
       last_heartbeat_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS customer_model_grants (
+      account TEXT PRIMARY KEY, approved_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      approved_at INTEGER NOT NULL, reference TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS customer_model_keys (
+      id TEXT PRIMARY KEY, issuer TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      account TEXT NOT NULL, binding TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      models TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER,
+      daily_limit INTEGER NOT NULL, day TEXT, day_requests INTEGER NOT NULL DEFAULT 0,
+      last_used_at INTEGER, requests INTEGER NOT NULL DEFAULT 0, receipts INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+      cached_tokens INTEGER NOT NULL DEFAULT 0, cache_receipts INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS api_keys (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
