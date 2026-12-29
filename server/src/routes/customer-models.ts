@@ -3,6 +3,8 @@ import {
   dispatchAgentRequest,
   internalKeys,
   modelBaseUrl,
+  modelBodyError,
+  modelBodyLimit,
   modelSessionHeader,
   recordModelUsage,
 } from '../services/agents/model-gateway.js';
@@ -414,12 +416,32 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     },
   );
   let total = 0;
+  // Keep the original 64 x 4 MiB aggregate envelope while accommodating
+  // individual image-heavy histories. Charge unknown lengths at the maximum.
+  const byteBudget = 256 * 1024 * 1024;
+  let reserved = 0;
   for (const path of ['models', 'responses', 'chat/completions'] as const) {
     app.route({
       url: base + '/' + path,
       method: path === 'models' ? 'GET' : 'POST',
-      onRequest: async (req, reply) => gate(req, reply, path),
-      bodyLimit: 4 * 1024 * 1024,
+      onRequest: async (req, reply) => {
+        const denied = await gate(req, reply, path);
+        if (denied || reply.sent || path === 'models') return denied;
+        const bytes = Number(req.headers['content-length'] ?? modelBodyLimit);
+        if (bytes > modelBodyLimit) return; // Fastify rejects this before parsing.
+        if (reserved + bytes > byteBudget)
+          return fail(reply, 429, 'Model request capacity reached', 'payload_capacity');
+        reserved += bytes;
+        const release = () => {
+          reply.raw.off('finish', release);
+          reply.raw.off('close', release);
+          reserved -= bytes;
+        };
+        reply.raw.once('finish', release);
+        reply.raw.once('close', release);
+      },
+      bodyLimit: modelBodyLimit,
+      errorHandler: modelBodyError,
       async handler(req, reply) {
         const key = authenticate(req);
         if (!key) return fail(reply, 401, 'Invalid or expired customer key');
@@ -510,9 +532,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             !['application/json', 'text/event-stream'].includes(type ?? '')
           ) {
             await upstream.body?.cancel();
+            if (upstream.status === 413)
+              return fail(reply, 413, 'Upstream payload too large', 'upstream_payload_too_large');
             return fail(
               reply,
-              [400, 413, 429].includes(upstream.status) ? upstream.status : 502,
+              [400, 429].includes(upstream.status) ? upstream.status : 502,
               'Upstream request failed',
             );
           }

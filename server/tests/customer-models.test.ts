@@ -1169,11 +1169,29 @@ it('detects a LAN key for free then streams a question through the saved Respons
   expect(answer.statusCode).toBe(200);
   expect(answer.body).toBe(sse);
   expect(requests.slice(2)).toEqual([origin + '/api/v1/responses', 'https://example.invalid/v1/responses']);
-  const followUp = { ...question, input: [...question.input, { role: 'user', content: 'more' }] };
+  // Codex replays each earlier view_image result. Neither result alone
+  // reaches 4 MiB, but the second follow-up used to fail on the LAN hop.
+  const bytes = Buffer.alloc(1800000);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  const image = 'data:image/png;base64,' + bytes.toString('base64');
+  const turns = [1, 2].flatMap((i) => [
+    { type: 'function_call', name: 'view_image', call_id: 'call' + i, arguments: '{}' },
+    {
+      type: 'function_call_output',
+      call_id: 'call' + i,
+      output: [{ type: 'input_image', image_url: image }],
+    },
+  ]);
+  const followUp = { ...question, input: [...question.input, ...turns, { role: 'user', content: 'more' }] };
+  expect(Buffer.byteLength(JSON.stringify(followUp))).toBeGreaterThan(4 * 1024 * 1024);
   expect((await ask(followUp)).body).toBe(sse);
   expect((await ask(question, 'private-thread-b')).body).toBe(sse);
   // After reconnect the SDK can send the same conversation only in the body.
   expect((await ask({ ...followUp, prompt_cache_key: 'private-thread-a' }, '')).body).toBe(sse);
+  const posted = JSON.parse(
+    upstream.mock.calls.filter(([url]) => String(url).startsWith('https://example.invalid')).at(-1)![1].body,
+  );
+  expect(posted.input.slice(question.input.length, -1)).toEqual(turns);
   expect(cacheKeys).toHaveLength(4);
   expect(cacheKeys[0]).toBe(cacheKeys[3]);
   expect(cacheKeys[0]).toBeTruthy();
@@ -1187,6 +1205,13 @@ it('detects a LAN key for free then streams a question through the saved Respons
   expect(rejected.json().error.message).toContain('400');
   expect(rejected.body).not.toContain('private-ref');
   expect(requests).toHaveLength(11);
+  upstream.mockResolvedValueOnce(
+    Response.json({ error: { code: 'model_payload_too_large', message: 'private' } }, { status: 413 }),
+  );
+  const oversized = await ask(question);
+  expect(oversized.statusCode).toBe(413);
+  expect(oversized.json().error.message).toContain('64 MiB');
+  expect(oversized.body).not.toContain('private');
   expect((await list()).keys[0]).toMatchObject({ today: 4, receipts: 4, cached_tokens: 12 });
 });
 
@@ -1439,4 +1464,56 @@ it('keeps view_image tool outputs and inline user images through subscription fo
   }
   expect(upstream).toHaveBeenCalledTimes(3);
   expect((await list()).keys[0].today).toBe(3);
+});
+
+it('rejects oversized transcripts after authentication but before charging and distinguishes upstream 413', async () => {
+  const { key } = await setup();
+  const tooBig = { 'content-length': String(64 * 1024 * 1024 + 1) };
+  expect((await send({ ...key, secret: 'invalid' }, input, tooBig)).statusCode).toBe(401);
+  const denied = await send(key, input, tooBig);
+  expect(denied.statusCode).toBe(413);
+  expect(denied.json().error).toMatchObject({
+    code: 'model_payload_too_large',
+    message: expect.stringContaining('64 MiB'),
+  });
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await list()).keys[0].today).toBe(0);
+  upstream.mockResolvedValueOnce(new Response('private upstream message', { status: 413 }));
+  const remote = await send(key, input);
+  expect(remote.statusCode).toBe(413);
+  expect(remote.json().error.code).toBe('upstream_payload_too_large');
+  expect(remote.body).not.toContain('private');
+  expect((await list()).keys[0].today).toBe(1);
+  expect(upstream).toHaveBeenCalledOnce();
+});
+
+it('reserves a bounded upload budget before parsing and releases it after disconnect', async () => {
+  const { request } = await import('node:http');
+  const { key } = await setup();
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const endpoint = origin + new URL(key.base_url).pathname + '/responses';
+  const headers = { authorization: 'Bearer ' + key.secret, 'content-type': 'application/json' };
+  const pending: ReturnType<typeof request>[] = [];
+  try {
+    for (let i = 0; i < 4; i++) {
+      const received = new Promise<void>((resolve) => app.server.once('request', () => resolve()));
+      const upload = request(endpoint, {
+        method: 'POST',
+        headers: { ...headers, 'content-length': 64 * 1024 * 1024 },
+      });
+      pending.push(upload);
+      upload.on('error', () => {});
+      upload.write('{');
+      await received;
+    }
+    const busy = await send(key, input);
+    expect(busy.statusCode).toBe(429);
+    expect(busy.json().error.code).toBe('payload_capacity');
+    expect(upstream).not.toHaveBeenCalled();
+  } finally {
+    for (const req of pending) req.destroy();
+  }
+  await vi.waitFor(async () => expect((await send(key, input)).statusCode).toBe(200));
+  expect(upstream).toHaveBeenCalledOnce();
+  expect((await list()).keys[0].today).toBe(1);
 });

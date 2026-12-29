@@ -1,5 +1,5 @@
 import { providerStream, type ProviderEvents } from './stream.js';
-import { bindModelGateway, internalRequest, recordModelUsage } from '../model-gateway.js';
+import { bindModelGateway, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { useChatCompletions, type ModelSource } from '../model-source.js';
 import { monitorModelUsage, type TurnUsage } from './usage.js';
 import { createHash } from 'node:crypto';
@@ -75,8 +75,8 @@ export async function openGateway(
       const chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of req) {
-        if ((bytes += chunk.length) > 32 * 1024 * 1024) {
-          res.writeHead(413).end();
+        if ((bytes += chunk.length) > modelBodyLimit) {
+          res.writeHead(413, { 'content-type': 'application/json' }).end(JSON.stringify(modelPayloadError));
           return;
         }
         chunks.push(chunk);

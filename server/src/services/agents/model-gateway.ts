@@ -1,3 +1,4 @@
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getDb } from '../../db/index.js';
@@ -6,6 +7,23 @@ import { agentDescriptors } from './registry.js';
 import { savedSessionTabName } from '../session-tabs.js';
 import type { AgentContext } from './types.js';
 import { config } from '../../config.js';
+
+// Agents replay full histories, including base64 tool outputs. Keep the same
+// byte ceiling at the local bridge and the authenticated inference gateway.
+export const modelBodyLimit = 64 * 1024 * 1024;
+export const modelPayloadError = {
+  error: {
+    type: 'invalid_request_error',
+    code: 'model_payload_too_large',
+    message: '模型请求超过 64 MiB，请压缩对话历史或减少图片后再发送。',
+  },
+};
+
+export function modelBodyError(error: FastifyError, req: FastifyRequest, reply: FastifyReply) {
+  if (error.code !== 'FST_ERR_CTP_BODY_TOO_LARGE') throw error;
+  req.log.info({ bytes: req.headers['content-length'], limit: modelBodyLimit }, 'Model payload too large');
+  return reply.code(413).send(modelPayloadError);
+}
 
 export const keyDigest = (value: string) => createHash('sha256').update(value).digest('hex');
 export const agentKeyPrefix = 'sk-octo-agent-';

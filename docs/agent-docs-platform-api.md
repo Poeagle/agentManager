@@ -6,6 +6,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.37.5 `customer_model.responses` 和 `customer_model.chat` 请求体上限统一为 64 MiB，区分受理前超限、上游拒绝和并发容量不足，见[模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md)。
+
 7.37.3 `customer_key.calls` 返回脱敏的 `failure_stage`，用于区分订阅授权、建连和结果未知。
 
 7.37.2 `customer_model.responses` 支持用户和客户端工具结果中的内嵌位图，继续拒绝远程地址和文件引用。

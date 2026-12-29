@@ -249,7 +249,15 @@ test('customer model key works outside an agent and is revoked from the narrow v
     ];
     expect((await post(withImage('https://example.invalid/image'))).status()).toBe(400);
     expect(calls).toBe(1);
-    expect((await post(withImage(image))).status()).toBe(200);
+    // Consecutive tool calls replay the prior image and the whole transcript.
+    const history = [
+      ...withImage(image),
+      { type: 'function_call', name: 'read', call_id: 'call2', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call2', output: 'a'.repeat(4 * 1024 * 1024) },
+      { type: 'function_call', name: 'view_image', call_id: 'call3', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call3', output: [{ type: 'input_image', image_url: image }] },
+    ];
+    expect((await post(history)).status()).toBe(200);
     expect(receivedImage).toBe(true);
     expect((await post('disconnect after receipt')).status()).toBe(502);
     await row.getByRole('button', { name: '调用记录' }).click();

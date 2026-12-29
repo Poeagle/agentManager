@@ -1,6 +1,6 @@
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
-import {runtimeBinding,internalRequest,recordModelUsage} from './model-gateway.js';
+import {runtimeBinding,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError} from './model-gateway.js';
 import {modelAccounts} from './model-accounts.js';
 import {responseUsage} from './response-usage.js';
 import {providerApiUrl} from './codex/provider-probe.js';
@@ -12,7 +12,6 @@ import { providerApiKey } from './codex/management.js';
 import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
 
 type Json = Record<string, any>;
-const limit = 64 * 1024 * 1024;
 const loopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || address.startsWith('::ffff:127.');
 
 function endpoint(value: string, suffix: string) {
@@ -31,7 +30,7 @@ function failure(reply: any, statusCode: number, message: string, streaming = fa
 }
 
 export const protocolProxyPlugin: FastifyPluginAsync = async app => {
-  app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: limit }, async (request, reply) => {
+  app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: modelBodyLimit, errorHandler: modelBodyError }, async (request, reply) => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
