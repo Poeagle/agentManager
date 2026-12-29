@@ -343,6 +343,10 @@ it('reports refused ports and failed authentication separately without exposing 
     [new Error('fixture-only',{cause:{code:'ECONNREFUSED'}}),'端口拒绝连接'],
     [new Error('模型探测失败 (401: fixture-only)'),'认证失败'],
     [new Error('模型探测失败 (403: fixture-only)'),'访问被拒绝'],
+    [new Error('模型探测失败 (404)'),'404'],
+    [new Error('模型列表格式无效'),'格式'],
+    [new Error('模型 fixture-only 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求'),'生成验证'],
+    [new Error('模型请求被上游拒绝 (403: fixture-only)'),'生成验证'],
   ] as const){
     probe.mockRejectedValueOnce(failure);
     const response=await app.inject({url:'/api/agent-management/upstreams/detect',method:'POST',

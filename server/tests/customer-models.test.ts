@@ -796,3 +796,51 @@ it('deletes only a revoked manual key after forwarding finishes and removes just
     ).toEqual([{ key_id: other.id }]);
   }
 });
+
+it('auto-detects a saved LAN upstream from its manual key alone without generating a response', async () => {
+  const origin = 'http://192.168.12.10:8080';
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN', origin);
+  const { key } = await setup();
+  const path = '/api/agent-management/upstreams';
+  const saved = await app.inject({
+    method: 'PUT',
+    url: path,
+    headers: { cookie: admin },
+    payload: { action: 'save_upstream', name: 'LAN', baseUrl: key.base_url },
+  });
+  const upstreamId = saved.json().upstreams.find((p: { name: string }) => p.name === 'LAN').id;
+  const detect = (apiKey: string) =>
+    app.inject({
+      method: 'POST',
+      url: path + '/detect',
+      headers: { cookie: admin },
+      payload: { upstreamId, apiKey },
+    });
+  const requests: string[] = [];
+  upstream.mockImplementation(async (url: string, options: RequestInit) => {
+    const target = new URL(url);
+    requests.push(target.href);
+    const response = await app.inject({
+      url: target.pathname,
+      headers: {
+        host: target.host,
+        'x-agentmanager-client-ip': '::ffff:192.168.12.42',
+        authorization: new Headers(options.headers).get('authorization') ?? '',
+      },
+    });
+    return new Response(response.body, {
+      status: response.statusCode,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  const result = await detect(key.secret);
+  expect(result.statusCode).toBe(200);
+  expect(result.json()).toMatchObject({ protocol: 'responses', models: [{ model: 'm1' }] });
+  expect(requests).toEqual([origin + '/api/v1/models']);
+  expect((await list()).keys[0].today).toBe(0);
+  expect((await detect('invalid')).json().error).toContain('401');
+  expect((await detect((await list()).keys[0].masked_key)).json().error).toContain('完整');
+  expect((await detect('Bearer ' + key.secret)).json().error).toContain('Bearer');
+  expect((await detect(key.secret.slice(0, -5))).json().error).toContain('完整');
+  expect(requests).toHaveLength(2);
+});

@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 上游模型探测
+
+7.35.1 在 `upstream.detect` 探测前提示用户纠正遮挡的密钥、残缺的模型 Key 或重复的 Bearer 前缀。HTTP 400 区分列表不存在、格式错误、认证失败和已取得模型列表后的生成验证失败。响应不包含密钥或上游报错正文。
+
 ## 删除已撤销的手动 Key
 
 7.35.0 新增 `customer_key.delete`。管理员可在手动 Key 撤销且调用结束后，永久删除该 Key 及其 IP 统计、调用记录和正文。撤销操作仍保留历史。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。

@@ -107,7 +107,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.35.0',
+    version:'7.35.1',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1240,6 +1240,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.post('/agent-management/upstreams/detect',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
+    const supplied=(req.body as {apiKey?:unknown}|null)?.apiKey;
+    if(typeof supplied==='string'){
+      const key=supplied.trim();
+      if(/^Bearer\s/i.test(key))return reply.code(400).send({error:'API Key 只填写密钥本身，请去掉 Bearer 前缀。'});
+      if(key.includes('••••')||(key.startsWith('sk-octo-')&&!/^sk-octo-[A-Za-z0-9_-]{43}$/.test(key)))
+        return reply.code(400).send({error:'请使用完整的 API Key。在「Key 详情」点击密钥旁的复制按钮，不要复制遮挡文本或 Key ID。'});
+    }
     try{return await detectUpstream(req.body);}
     catch(error){
       const cause=error instanceof Error?error.cause:undefined;
@@ -1250,6 +1257,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         :code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT'||(error instanceof Error&&error.name==='TimeoutError')?'连接上游超时，请检查网络和端口。'
         :message.startsWith('模型探测失败 (401')?'模型列表认证失败（401），请核对 API Key、所属地址和有效期。'
         :message.startsWith('模型探测失败 (403')?'模型列表访问被拒绝（403），请检查来源限制和账号权限。'
+        :message.startsWith('模型探测失败 (404')?'找不到模型列表（404），请核对完整 Base URL。'
+        :message.startsWith('模型列表格式无效')?'上游返回的模型列表格式无效，请核对 Base URL 和协议。'
+        :message.startsWith('模型请求被上游拒绝 (')||message.includes('已列出，但 Responses 与 Chat Completions')?'已读取模型列表，但生成验证失败，请核对模型调用权限、协议和额度。'
         :message.startsWith('Provider 未返回可用模型')?'上游未返回可用模型，请检查模型授权。'
         :'探测失败，请检查上游地址和 API Key';
       return reply.code(400).send({error:hint});

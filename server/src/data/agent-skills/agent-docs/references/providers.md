@@ -20,7 +20,7 @@
 {"action":"call","resource":"upstream","operation":"update","request_id":"new-gateway-1","body":{"action":"save_upstream","name":"研发网关","baseUrl":"https://example.invalid/v1","initialize":["codex","pi"]}}
 ```
 
-`save_upstream` 修改时传上游 `id`，`initialize` 是新 Key 默认提前准备的引擎。已有 Key 的地址锁定。用 `upstream.detect` 传 `upstreamId` 和已保存的 Key ID（`providerId`），返回协议和模型。需要 Messages 时另传 `protocol=anthropic_messages`。
+`save_upstream` 修改时传上游 `id`，`initialize` 是新 Key 默认提前准备的引擎。已有 Key 的地址锁定。用 `upstream.detect` 传 `upstreamId` 和已保存的 Key ID（`providerId`），返回协议和模型。需要 Messages 时另传 `protocol=anthropic_messages`。例如 `platform_api.call` 传 `{"resource":"upstream","operation":"detect","request_id":"<请求 ID>","body":{"upstreamId":"<上游 ID>","providerId":"<已保存的 Key ID>"}}`。新密钥由用户在网页点击复制密钥按钮获取完整值，粘贴时省略 Bearer。若返回 400，先按提示区分输入不完整、模型列表认证失败、地址错误、列表格式错误和列表成功但生成验证失败。
 
 `upstream.update` 的 `save_key` 传 `upstreamId`、`name`、可选 `account`、`group`、`enabled`、`initialize`、`defaults`（引擎 ID 到模型 ID）和 `fields`。其中 `protocol` 为 responses、chat_completions、gemini 或 anthropic_messages，`models` 为已启用列表，`availableModels` 保存完整列表，`defaultModel` 必须已启用，`providerRateMultiplier` 为正数字符串。新增需通过安全客户端传 `apiKey`。旧上游的 `id` 为空字符串时，探测、新建和编辑均用返回的 `baseUrl` 代替 `upstreamId`，保存时自动归组。已有 Key 不允许指定其他地址。编辑时传 Key 的 `id`，保留原配置，省略密钥可沿用。结果里的 `keyId` 可关联 `upstreams`。逐项核对 `initialization`。started 表示已启动，prepared 表示已准备好按需启动，failed 表示配置已保存但该引擎初始化失败。只重试失败项。
 
