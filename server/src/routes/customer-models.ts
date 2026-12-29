@@ -443,6 +443,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       bodyLimit: modelBodyLimit,
       errorHandler: modelBodyError,
       async handler(req, reply) {
+        const received = performance.now();
         const key = authenticate(req);
         if (!key) return fail(reply, 401, 'Invalid or expired customer key');
         const account = key.account;
@@ -505,7 +506,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           };
           return fail(reply, 429, reasons[admission], admission);
         }
-        const log = captureCustomerCall(key.id, admission.id, body);
+        const log = captureCustomerCall(key.id, admission.id, body, received);
         let usage: Record<string, number | null> | undefined;
         let setupFailure: ModelSetupError | undefined;
         let status = 'failed',
@@ -523,6 +524,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             path,
             group.affinity,
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
+            log.timing,
           );
           http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();

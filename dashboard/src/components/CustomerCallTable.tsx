@@ -14,6 +14,10 @@ export type Call = {
   http_status: number | null;
   failure_stage?: string | null;
   duration_ms: number | null;
+  admission_ms?: number | null;
+  gateway_ms?: number | null;
+  upstream_headers_ms?: number | null;
+  first_event_ms?: number | null;
   first_token_ms: number | null;
   tokens_per_second: number | null;
   input_tokens: number | null;
@@ -64,7 +68,7 @@ export const protocolLabel = (r: Call) => (r.protocol === 'responses' ? 'Respons
 export const streamLabel = (r: Call) =>
   r.stream ? '流式' : r.status === 'failed' && r.input_tokens == null ? '未知' : '非流式';
 export const actionLabel = (r: Call, canView: boolean) =>
-  !r.has_content ? '—' : canView ? '详情' : '仅签发人';
+  r.has_content && canView ? '详情' : r.admission_ms != null ? '耗时明细' : r.has_content ? '仅签发人' : '—';
 const seconds = (ms: number | null) => (ms == null ? null : ms / 1000);
 
 const pageSize = 15;

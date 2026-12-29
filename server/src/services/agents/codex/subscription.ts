@@ -1,6 +1,6 @@
 import { accountLabel } from '../api-keys.js';
 import { subscriptionDispatcher } from './subscription-transport.js';
-import { modelAccount, ModelSetupError, type AccountSource } from '../model-source.js';
+import { modelAccount, ModelSetupError, type AccountSource, type ModelRequestTiming } from '../model-source.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
@@ -182,6 +182,7 @@ export async function sendSubscription(
   payload: Json,
   signal: AbortSignal,
   usage?: {cwd: string; actor?: string; customerKeyId?: string},
+  timing?: ModelRequestTiming,
 ) {
   const { account, email } = check(alias, user, payload.model);
   if (
@@ -263,7 +264,10 @@ export async function sendSubscription(
         conversation_id: key,
       },
     };
-    return fetch(endpoint, init);
+    timing?.sending();
+    const response = await fetch(endpoint, init);
+    timing?.headers();
+    return response;
   };
   const requestedAt = Date.now();
   let response = await send(false);
@@ -299,7 +303,7 @@ export const codexAccounts: AccountSource = {
   route(binding) {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
-      send:(user,conversation,payload,signal,usage)=>sendSubscription(binding.slice(9),user,conversation,payload,signal,usage),
+      send: (...args) => sendSubscription(binding.slice(9), ...args),
     };
   },
 };

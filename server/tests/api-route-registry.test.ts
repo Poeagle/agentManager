@@ -132,6 +132,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       {endpoint_id:'DELETE /api/agent-management/customer-keys/:id/record',invoke:true}]);
     expect(catalog.search('缓存会话',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
+    expect(catalog.search('首字分段耗时',{settings:'write'},1,'GET')).toMatchObject([
+      {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
+    expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls',{settings:'write'})?.parameters)
+      .toContain('upstream_headers_ms');
     expect(catalog.search('客户 Key 逐次调用记录',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
     expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls/:call',{settings:'write'})).toMatchObject({transport:'user'});

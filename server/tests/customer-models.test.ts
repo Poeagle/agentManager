@@ -522,7 +522,13 @@ it('keeps setup failures distinct from an ambiguous submission in the log and da
   });
   expect(resultLog.body).not.toContain('private');
   expect(resultLog.json().calls).toMatchObject([
-    { status: 'failed', http_status: null, failure_stage: 'no_response' },
+    {
+      status: 'failed',
+      http_status: null,
+      failure_stage: 'no_response',
+      upstream_headers_ms: null,
+      first_event_ms: null,
+    },
     { status: 'failed', http_status: null, failure_stage: 'connect_reset' },
   ]);
 });
@@ -926,6 +932,9 @@ it('lists accepted calls newest first and keeps encrypted request and reply issu
       input_tokens: 12,
       cached_tokens: 4,
       output_tokens: 6,
+      gateway_ms: expect.any(Number),
+      upstream_headers_ms: expect.any(Number),
+      first_event_ms: null,
       first_token_ms: null,
       tokens_per_second: null,
       has_content: true,
@@ -951,6 +960,50 @@ it('lists accepted calls newest first and keeps encrypted request and reply issu
   expect(JSON.stringify(getDb().prepare('SELECT * FROM customer_call_content').all())).not.toContain(msg);
 });
 
+it('separates gateway preparation, HTTP waits, first SSE event and first output across subscription refresh', async () => {
+  const key = await subscriptionKey();
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const authorize = vi.mocked(stream.withCodexConnection).getMockImplementation()!;
+  vi.mocked(stream.withCodexConnection).mockImplementation(async (callback) => {
+    now += 13;
+    return authorize(callback);
+  });
+  upstream.mockImplementationOnce(async () => {
+    now += 24;
+    return new Response(null, { status: 401 });
+  });
+  upstream.mockImplementationOnce(async () => {
+    now += 75;
+    return new Response(
+      new ReadableStream({
+        async start(controller) {
+          controller.enqueue(Buffer.from(': ping\n\ndata: {"type":"response.cre'));
+          await new Promise((resolve) => setImmediate(resolve));
+          now += 40;
+          controller.enqueue(Buffer.from('ated"}\n\n'));
+          await new Promise((resolve) => setImmediate(resolve));
+          now += 300;
+          controller.enqueue(
+            Buffer.from('data: {"type":"response.function_call_arguments.delta","delta":"{}"}\n\n'),
+          );
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  });
+  expect((await send(key, question)).statusCode).toBe(200);
+  const calls = url + '/' + key.id + '/calls';
+  const result = await app.inject({ url: calls + '?view=table', headers: { cookie: admin } });
+  expect(result.json().calls[0]).toMatchObject({
+    gateway_ms: 26,
+    upstream_headers_ms: 99,
+    first_event_ms: 165,
+    first_token_ms: 465,
+  });
+});
+
 it('measures only streamed output deltas and reconstructs the answer once', async () => {
   const { key } = await setup('chat_completions');
   const stream = new ReadableStream({
@@ -974,6 +1027,10 @@ it('measures only streamed output deltas and reconstructs the answer once', asyn
   const calls = url + '/' + key.id + '/calls';
   const read = async (url: string) => (await app.inject({ url, headers: { cookie: admin } })).json();
   const [row] = (await read(calls)).calls;
+  expect(row.gateway_ms).toBeGreaterThanOrEqual(0);
+  expect(row.upstream_headers_ms).toBeGreaterThanOrEqual(0);
+  expect(row.first_event_ms).toBeGreaterThanOrEqual(row.gateway_ms + row.upstream_headers_ms);
+  expect(row.first_token_ms).toBeGreaterThanOrEqual(row.first_event_ms);
   expect(row.tokens_per_second).toBeGreaterThan(0);
   expect(row.first_token_ms).toBeGreaterThanOrEqual(0);
   expect(row.output_tokens).toBe(4);
@@ -1025,7 +1082,13 @@ it('retains only the latest 100 encrypted bodies per key and marks clipped reque
   const table = (await read(calls + '?view=table')).json();
   expect(table.calls).toHaveLength(101);
   expect(table.next_cursor).toBeNull();
-  expect(table.calls.at(-1).cache_session).toBeNull();
+  expect(table.calls.at(-1)).toMatchObject({
+    cache_session: null,
+    admission_ms: null,
+    gateway_ms: null,
+    upstream_headers_ms: null,
+    first_event_ms: null,
+  });
   expect(JSON.stringify(table)).not.toContain('placeholder');
   for (const suffix of ['?view=unknown', '?view=table&limit=15', '?view=table&before=42'])
     expect((await read(calls + suffix)).statusCode).toBe(400);

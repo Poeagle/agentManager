@@ -10,7 +10,7 @@ import { canControlEnvironment } from './environment-access.js';
 import { providerApiUrl } from './codex/provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
 import { referenceRate } from './stdio/usage.js';
-import { useChatCompletions } from './model-source.js';
+import { useChatCompletions, type ModelRequestTiming } from './model-source.js';
 
 export function privateIPv4(address: string) {
   return isIPv4(address) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
@@ -539,17 +539,20 @@ export async function forwardCustomerModel(
   path: 'responses' | 'chat/completions',
   affinity: string,
   signal: AbortSignal,
+  timing: ModelRequestTiming,
 ) {
   const { route } = source;
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
   if (path === 'responses') payload.store = false;
   else if (payload.stream) payload.stream_options = { include_usage: true };
   // Attribute the receipt by key without charging the issuer as the sender.
-  if (route.send) return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id });
-  return fetch(providerApiUrl(route.baseUrl, path), {
+  if (route.send)
+    return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id }, timing);
+  const url = providerApiUrl(route.baseUrl, path);
+  const init = {
     method: 'POST',
     signal,
-    redirect: 'error',
+    redirect: 'error' as const,
     body: JSON.stringify(payload),
     headers: {
       authorization: 'Bearer ' + route.key,
@@ -559,5 +562,9 @@ export async function forwardCustomerModel(
       session_id: affinity,
       conversation_id: affinity,
     },
-  });
+  };
+  timing.sending();
+  const response = await fetch(url, init);
+  timing.headers();
+  return response;
 }

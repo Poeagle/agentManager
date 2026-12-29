@@ -223,3 +223,55 @@ it('shows setup failures separately from legacy rows and allows filtering them',
     client.clear();
   }
 });
+
+it('shows individual wait intervals without fetching restricted or expired bodies', async () => {
+  const client = new QueryClient();
+  const row = {
+    started_at: 1234,
+    protocol: 'responses',
+    model: 'm',
+    status: 'success',
+    stream: true,
+    admission_ms: 8,
+    gateway_ms: 0,
+    upstream_headers_ms: 120,
+    first_event_ms: 320,
+    first_token_ms: 901,
+    duration_ms: 2345,
+  };
+  vi.mocked(fetchJSON)
+    .mockClear()
+    .mockResolvedValueOnce({
+      calls: [
+        { ...row, id: 1, has_content: true },
+        { ...row, id: 2, has_content: false },
+      ],
+      can_view_content: false,
+    });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <CustomerCalls name="fixture" url="/timing" onClose={() => {}}>
+        {null}
+      </CustomerCalls>
+    </QueryClientProvider>,
+  );
+  try {
+    const buttons = await screen.findAllByRole('button', { name: '耗时明细' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    const timing = screen.getByRole('region', { name: '分段耗时' });
+    expect([...timing.querySelectorAll('dd')].map((el) => el.textContent)).toEqual([
+      '0 ms',
+      '120 ms',
+      '200 ms',
+      '581 ms',
+    ]);
+    expect(timing).toHaveTextContent('首字 901 ms');
+    expect(timing).toHaveTextContent('总耗时 2.35 s');
+    expect(screen.queryByText('查看原文')).toBeNull();
+    expect(fetchJSON).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

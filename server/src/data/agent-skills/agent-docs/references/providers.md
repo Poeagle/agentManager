@@ -121,6 +121,12 @@ curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 
 查手动 Key 的逐次调用，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"limit":15}}`。按受理顺序倒序，`limit` 为 1–50，下一页将 `next_cursor` 放入 `query.before`，为空即结束。查 `calls[]` 的 IP、模型、状态、输入/缓存/输出/推理 Token、首字和总耗时（毫秒）、流式生成速度（Token/s）。缺失指标为 null。400 检查分页，403 核对管理员身份，404 核对手动 Key ID。
 
+排查首字慢，用 `{"action":"call","resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"limit":5},"select":["calls.started_at","calls.admission_ms","calls.gateway_ms","calls.upstream_headers_ms","calls.first_event_ms","calls.first_token_ms","calls.duration_ms"]}`。按毫秒比较同一调用的各段，缺值或旧记录保留 null。
+
+- `admission_ms` 是请求体解析后到受理完成的校验时间，独立于原有首字和总耗时。
+- `gateway_ms` 是受理后到发起 HTTP 请求的准备时间，含订阅授权。`upstream_headers_ms` 累加每次发出请求到取得响应头的等待，含网络、上游处理和可能的中间代理。订阅 401 重试的授权和等待分别计入这两段。
+- `first_event_ms` 和 `first_token_ms` 都从受理后起算。前者减去准备和响应头等待得到响应头至首个可解析流事件的间隔，后者减去前者得到事件至有效输出的间隔。转发至首字还含网关读流和解析，不能单凭它断定模型排队多久。非流式响应没有流事件或首字分段。
+
 `http_status` 记录上游 HTTP 状态，是否完成以 `status` 和流的终止事件为准。比如上游返回 200，订阅响应无法识别为事件流时，客户端会收到 `response.failed`，记录标为失败。没有用量回执时不能推断用量为零。排查 429 时先查同一时段有无连续失败和剩余日限，避免继续重试。
 
 按缓存会话对照同一把 Key 的调用，用 `{"action":"call","resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"view":"table"}}` 一次取回保留的摘要（最多 1,000 条），再按 `cache_session` 筛选或排序。`view=table` 与分页参数互斥。短标识按上游账号、Key、模型和分组生成。`S-` 表示客户端会话头或缓存 Key，`P-` 表示按对话前缀推断，旧记录为 null。分组无法确认真实用户身份，缓存率按命中的输入 Token 占比计算。

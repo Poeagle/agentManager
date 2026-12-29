@@ -23,7 +23,7 @@ import './CustomerCalls.css';
 type Page = { calls: Call[]; can_view_content: boolean };
 type Content = { request: string; response: string; truncated: boolean };
 const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
-const duration = (ms: number | null) =>
+const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s';
 const role: Record<string, string> = {
   user: '用户',
@@ -118,10 +118,60 @@ function Rendered({ source, request = false, raw }: { source: string; request?: 
   );
 }
 
-function CallDetail({ row, url, close }: { row: Call; url: string; close: () => void }) {
+function CallTiming({ row }: { row: Call }) {
+  const {
+    gateway_ms: gateway,
+    upstream_headers_ms: wait,
+    first_event_ms: event,
+    first_token_ms: first,
+  } = row;
+  const headers = gateway != null && wait != null ? gateway + wait : null;
+  const stages = [
+    ['网关准备', gateway],
+    ['等待上游响应头', wait],
+    ...(row.stream
+      ? ([
+          ['响应头 → 首个事件', headers != null && event != null ? event - headers : null],
+          ['首个事件 → 首字', event != null && first != null ? first - event : null],
+        ] as const)
+      : []),
+  ] as const;
+  return (
+    <section className="ck-timing" aria-label="分段耗时">
+      <h3>
+        分段耗时
+        {row.stream && <span>首字 {duration(first)}</span>}
+        {first != null && gateway != null && <span>转发至首字 {duration(first - gateway)}</span>}
+        <span>总耗时 {duration(row.duration_ms)}</span>
+      </h3>
+      {row.admission_ms == null ? (
+        <p>此记录未采集分段耗时。</p>
+      ) : (
+        <>
+          <dl>
+            {stages.map(([label, ms]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{duration(ms)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            受理前校验 {duration(row.admission_ms)}
+            ，另计。网关准备含订阅授权，等待响应头含网络传输和上游处理。
+            {row.stream && '首个事件可能只含状态，首字按正文或工具调用等有效输出计。'}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CallDetail({ row, url, close }: { row: Call; url?: string; close: () => void }) {
   const [raw, setRaw] = useState(false);
   const result = useQuery({
     queryKey: ['customer-call-content', url, row.id],
+    enabled: !!url,
     queryFn: ({ signal }) => fetchJSON<Content>(url + '/' + row.id, { signal }),
     gcTime: 0,
     retry: false,
@@ -137,9 +187,11 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
       className="ck-dialog"
       onClose={close}
       actions={
-        <button className="ck-link" aria-pressed={raw} onClick={() => setRaw(!raw)}>
-          {raw ? '渲染预览' : '查看原文'}
-        </button>
+        url && (
+          <button className="ck-link" aria-pressed={raw} onClick={() => setRaw(!raw)}>
+            {raw ? '渲染预览' : '查看原文'}
+          </button>
+        )
       }
     >
       <div className="ck-transcript">
@@ -157,7 +209,8 @@ function CallDetail({ row, url, close }: { row: Call; url: string; close: () => 
           <span>缓存率 {cacheRate(row)}</span>
           <span>推理 Token {number(row.reasoning_tokens)}</span>
         </header>
-        {result.isPending ? (
+        <CallTiming row={row} />
+        {!url ? null : result.isPending ? (
           <p role="status">正在读取…</p>
         ) : result.isError ? (
           <p role="alert">
@@ -290,11 +343,11 @@ function Records({ url }: { url: string }) {
               <td data-label="耗时">{duration(r.duration_ms)}</td>
               <td data-label="Token/s">{number(r.tokens_per_second)}</td>
               <td>
-                {!r.has_content || !query.data?.can_view_content ? (
+                {r.admission_ms == null && (!r.has_content || !query.data?.can_view_content) ? (
                   <span className="ck-muted">{actionLabel(r, !!query.data?.can_view_content)}</span>
                 ) : (
                   <button className="ck-link" onClick={() => setSelected(r)}>
-                    详情
+                    {actionLabel(r, !!query.data?.can_view_content)}
                   </button>
                 )}
               </td>
@@ -317,7 +370,13 @@ function Records({ url }: { url: string }) {
         点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
         —。每把 Key 最多保留 1,000 条记录及 100 条正文。
       </p>
-      {selected && <CallDetail row={selected} url={url} close={() => setSelected(undefined)} />}
+      {selected && (
+        <CallDetail
+          row={selected}
+          url={selected.has_content && query.data?.can_view_content ? url : undefined}
+          close={() => setSelected(undefined)}
+        />
+      )}
     </>
   );
 }

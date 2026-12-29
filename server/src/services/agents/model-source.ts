@@ -40,6 +40,12 @@ export class ModelSetupError extends Error {
   }
 }
 
+// Observe each HTTP attempt at the transport boundary, after any account setup.
+export interface ModelRequestTiming {
+  sending(): void;
+  headers(): void;
+}
+
 export interface ModelSource {
   gatewayAliases(): Map<string, string>;
   account(user: string, binding: string): ModelAccount;
@@ -57,6 +63,7 @@ export interface ModelSource {
       payload: Record<string, unknown>,
       signal: AbortSignal,
       usage?: { cwd: string; actor?: string; customerKeyId?: string },
+      timing?: ModelRequestTiming,
     ) => Promise<Response>;
     baseUrl: string;
     chat: boolean;

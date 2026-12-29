@@ -29,27 +29,33 @@ test('customer model key works outside an agent and is revoked from the narrow v
     let body = '';
     for await (const chunk of req) body += chunk;
     calls++;
-    const { input } = JSON.parse(body);
+    const { input, stream } = JSON.parse(body);
     if (input === 'disconnect after receipt') {
       res.destroy();
       return;
     }
     if (Array.isArray(input)) receivedImage = input.at(-1)?.output?.[0]?.image_url === image;
-    res.writeHead(200, { 'content-type': 'application/json' }).end(
-      JSON.stringify({
-        id: 'response-test',
-        output: [
-          {
-            type: 'message',
-            role: 'assistant',
-            content: [
-              { type: 'output_text', text: '**成功** 接收 ![external](https://example.invalid/image)' },
-            ],
-          },
-        ],
-        usage: { input_tokens: 700, output_tokens: 8, input_tokens_details: { cached_tokens: 300 } },
-      }),
-    );
+    const response = {
+      id: 'response-test',
+      output: [
+        {
+          type: 'message',
+          role: 'assistant',
+          content: [
+            { type: 'output_text', text: '**成功** 接收 ![external](https://example.invalid/image)' },
+          ],
+        },
+      ],
+      usage: { input_tokens: 700, output_tokens: 8, input_tokens_details: { cached_tokens: 300 } },
+    };
+    if (!stream) {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(response));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"type":"response.created"}\n\n');
+    res.write('data: {"type":"response.output_text.delta","delta":"成功"}\n\n');
+    res.end('data: ' + JSON.stringify({ type: 'response.completed', response }) + '\n\n');
   });
   const client = await playwright.request.newContext();
   try {
@@ -119,7 +125,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const send = () =>
       client.post(base + '/responses', {
         headers,
-        data: { model: 'fixture-model', input: 'hello **world**' + '\n\n这是一段用于验证长请求滚动和换行的文字。'.repeat(40) },
+        data: { model: 'fixture-model', stream: true, input: 'hello **world**' + '\n\n这是一段用于验证长请求滚动和换行的文字。'.repeat(40) },
       });
     expect((await send()).status()).toBe(200);
     await page.route('**/api/agent-management/customer-keys', route => route.fulfill({status:500,body:''}), {times:1});
@@ -184,6 +190,10 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog.locator('img')).toHaveCount(0);
       await expectCentered(dialog);
       await expect(dialog).toContainText('缓存率 42.86%');
+      const timing = dialog.getByRole('region', { name: '分段耗时' });
+      await expect(timing).toContainText('转发至首字');
+      await expect(timing.locator('dd')).toHaveCount(4);
+      await expect(timing).not.toContainText('—');
       const box = (await dialog.boundingBox())!;
       expect(box.width).toBeCloseTo((await logs.boundingBox())!.width, 0);
       expect(box.height).toBeCloseTo(844 * 0.8, 0);

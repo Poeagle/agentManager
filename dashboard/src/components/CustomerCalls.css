@@ -129,6 +129,33 @@
   padding-bottom: 6px;
   border-bottom: 1px solid var(--ops-border);
 }
+.ck-timing {
+  font-variant-numeric: tabular-nums;
+}
+.ck-timing h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+}
+.ck-timing h3 span {
+  font-size: 13px;
+}
+.ck-timing dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 6px 12px;
+  margin: 8px 0;
+}
+.ck-timing dt,
+.ck-timing p {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ck-timing dd {
+  margin: 0;
+  font-weight: 600;
+}
 .ck-transcript section > div,
 .ck-transcript details {
   margin-top: 10px;

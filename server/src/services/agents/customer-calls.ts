@@ -11,6 +11,7 @@ export function customerCalls(key: string, user: string, before: number, limit: 
     .prepare(
       `SELECT c.id,c.started_at,c.ip,c.cache_session,c.model,c.protocol,c.stream,c.http_status,c.failure_stage,
    CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
+   c.admission_ms,c.gateway_ms,c.upstream_headers_ms,c.first_event_ms,
    c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
    EXISTS(SELECT 1 FROM customer_call_content WHERE call_id=c.id) AS has_content
    FROM customer_model_calls c WHERE c.key_id=? AND c.id<? ORDER BY c.id DESC LIMIT ?`,
@@ -67,9 +68,33 @@ function snapshot(data: unknown) {
 }
 
 // Observe only what was requested and returned, before gateway rewriting. Never persist headers or upstream errors.
-export function captureCustomerCall(key: string, id: number, body: Record<string, unknown>) {
+export function captureCustomerCall(
+  key: string,
+  id: number,
+  body: Record<string, unknown>,
+  received: number,
+) {
   const start = performance.now();
   const request = snapshot(body);
+  let gateway: number | null = null;
+  let headers: number | null = null;
+  let firstEvent: number | null = null;
+  // Subtract completed HTTP waits on reauthorization. Round only at the
+  // boundaries so the displayed intervals always sum to the recorded TTFT.
+  let waited = 0;
+  let sent = 0;
+  const timing = {
+    sending() {
+      sent = performance.now();
+      gateway = Math.round(sent - start - waited);
+      headers = null;
+    },
+    headers() {
+      const now = performance.now();
+      waited += now - sent;
+      headers = Math.round(now - start) - gateway!;
+    },
+  };
   let first: number | undefined, last: number | undefined;
   let tokens: Record<string, number | null> = {};
   let output: ReturnType<typeof snapshot> | undefined;
@@ -88,7 +113,8 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     else text += delta.slice(0, remaining);
   }
   function observe(event: any) {
-    if (!event) return;
+    if (!event || typeof event !== 'object') return;
+    if (streamed) firstEvent ??= Math.round(performance.now() - start);
     if (event.type === 'error' || event.type === 'response.failed' || event.error) {
       endState = 'failed';
       return;
@@ -128,6 +154,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     const updated = db
       .prepare(
         `UPDATE customer_model_calls SET status=?,http_status=?,failure_stage=?,duration_ms=?,stream=COALESCE(?,stream),
+     admission_ms=?,gateway_ms=?,upstream_headers_ms=?,first_event_ms=?,
      first_token_ms=?,tokens_per_second=?,input_tokens=?,cached_tokens=?,output_tokens=?,reasoning_tokens=?
      WHERE key_id=? AND id=?`,
       )
@@ -137,6 +164,10 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
         failureStage,
         elapsed,
         streamed === undefined ? null : Number(streamed),
+        Math.round(start - received),
+        gateway,
+        http === null ? null : headers,
+        firstEvent,
         first === undefined ? null : Math.round(first - start),
         speed,
         tokens.input_tokens ?? null,
@@ -172,6 +203,7 @@ export function captureCustomerCall(key: string, id: number, body: Record<string
     });
   }
   return {
+    timing,
     observe,
     finish,
     stream: (value: boolean) => {
