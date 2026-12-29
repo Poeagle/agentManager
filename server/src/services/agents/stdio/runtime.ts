@@ -331,17 +331,15 @@ export class Runtime implements Events {
     this.summary = '';
   }
   progressFrame(): AgentStreamFrame | undefined {
-    if (!this.turn || !this.context.nativeId) return;
-    const recorded = this.usage?.snapshot(this.turn, '', this.started, now());
-    if (!recorded?.tokens) return;
-    const {tokens, requests, tool_calls, tool_rounds, complete, cost} = recorded;
-    const counts = {tokens, requests, tool_calls, tool_rounds, complete, cost};
-    return {
-      type: 'progress_statistics', native_id: this.context.nativeId,
-      progress: {turn_id:this.turn, ...counts, segment:{
-        ...counts, id:this.turn, start_at:this.started, end_at:null, elapsed_ms:null, end_reason:null,
-      }},
-    };
+    if (!this.turn || !this.context.nativeId || !this.usage) return;
+    const progress = this.usage.progress(this.turn, this.started);
+    if (!progress.tokens) return;
+    const previous = this.messages.at(-1);
+    const step = previous?.phase === 'commentary' && previous.turn_id === this.turn
+      ? { ...this.usage.interval(), segment_id: this.turn, after_message_id: previous.id,
+          after_sequence: previous.sequence ?? null, start_at: previous.statistics?.item_at ?? null }
+      : undefined;
+    return { type: 'progress_statistics', native_id: this.context.nativeId, progress: { ...progress, step } };
   }
   private reportProgress() {
     const frame = this.progressFrame();
@@ -398,11 +396,11 @@ export class Runtime implements Events {
     if (!old) {
       this.endSummary();
       this.usage?.tool(id);
-      this.reportProgress();
       if (this.output) {
         this.append({ ...this.output, streaming: false, phase: 'commentary' });
         this.output = undefined;
       }
+      this.reportProgress();
     }
     // ACP may replace a tool title with a path and send metadata-only patches after completion.
     const name = old?.tool_name || activityLabelPreview(update.name);
@@ -485,8 +483,10 @@ export class Runtime implements Events {
     this.publish();
   }
   private append(message: AgentMessage) {
-    if (message.role === 'assistant' && message.phase !== 'commentary' && message.turn_id) {
-      message.statistics = this.usage?.snapshot(message.turn_id, message.id, this.started, now());
+    if (message.role === 'assistant' && message.turn_id && this.usage) {
+      message.statistics = message.phase === 'commentary'
+        ? this.usage.finishStep(message.turn_id, message.id, this.started, now())
+        : this.usage.snapshot(message.turn_id, message.id, this.started, now());
     }
     const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model);
     if (message.statistics) message.statistics.sequence = sequence;

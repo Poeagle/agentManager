@@ -820,6 +820,16 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(draft).toBeInViewport();
     advance!();
     await expect.poll(()=>meterRequests).toBe(4);
+    const progress=chat.locator('.session-chat-progress').filter({hasText:'正在检查文件'});
+    const header=progress.locator('summary .session-chat-message-statistics');
+    const step=progress.locator('.session-chat-progress-entry').filter({hasText:'正在检查文件'}).locator('.session-chat-message-statistics');
+    for(const reload of [false,true]){
+      if(reload)await page.reload();
+      await expect(header).toHaveAttribute('title',/Total 120.*Cache 60.*Estimated USD: (?!unknown)/);
+      await expect(header).toContainText('1 round | 1 call');
+      await expect(step).toHaveAttribute('title',/Total 120.*Cache 60/);
+      await expect(progress.locator('.session-chat-progress-pending .session-chat-message-statistics')).toHaveText('等待用量回执');
+    }
     const shell = chat.locator('.session-chat-live-tool').filter({hasText:'printf start'});
     await expect(shell).toBeVisible();
     await expect(chat.getByText('等待模型响应',{exact:true})).toHaveCount(0);
@@ -837,6 +847,10 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(detail).toHaveCount(0);
     advance!();
     await expect(chat.getByText('measured',{exact:true})).toHaveCount(2);
+    await expect(progress.locator('.session-chat-final-meta .session-chat-message-statistics')).toHaveAttribute('title',/Total 240.*Cache 120/);
+    await expect(progress.locator('.session-chat-final-step .session-chat-message-statistics')).toHaveAttribute('title',/Total 120.*Cache 60/);
+    await expect(step).toHaveAttribute('title',/Total 120.*Cache 60/);
+    await expect(footer).toContainText('360');
     await assertSettled();
     await page.screenshot({path:info.outputPath(cli+'-narrow.png')});
     await page.setViewportSize({width:1280,height:720});

@@ -23,7 +23,8 @@ type Receipt = {
 
 function addReceipt(previous: Receipt | undefined, message: AgentMessage, last?: Record<string, number | null>, model?: string) {
   const stats = message.statistics;
-  if (!stats?.tokens) return previous;
+  // Commentary carries a running snapshot. Only the closing reply settles the turn.
+  if (message.phase === 'commentary' || !stats?.tokens) return previous;
   const total = publicTokenCounters(stats.tokens);
   if (previous) {
     for (const key of tokenFields) {
@@ -128,7 +129,7 @@ export class Journal {
       this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message))
         .lastInsertRowid,
     );
-    if (!message.statistics?.tokens) return insert();
+    if (message.phase === 'commentary' || !message.statistics?.tokens) return insert();
     return this.db.transaction(() => {
       const receipt = addReceipt(this.receipt(), message, last, model);
       const sequence = insert();

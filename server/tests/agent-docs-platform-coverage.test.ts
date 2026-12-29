@@ -141,6 +141,8 @@ it('discovers injected context and applies session access to startup and continu
   const endpoint_id = 'GET /api/sessions/:id/conversation';
   const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});
   expect(catalog.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const usage = await app.inject({url:'/api/agent-docs/apis',query:{q:'实时额度耗用'},headers:{authorization:'Bearer '+memberToken}});
+  expect(usage.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   const occupancy = await app.inject({url:'/api/agent-docs/apis',query:{q:'上下文窗口占用率'},headers:{authorization:'Bearer '+memberToken}});
   expect(occupancy.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id,invoke:true}));
   const native = await app.inject({url:'/api/agent-docs/apis',query:{q:'Claude Code 系统提示词'},headers:{authorization:'Bearer '+memberToken}});

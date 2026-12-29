@@ -3,7 +3,7 @@ import { responseUsage } from '../response-usage.js';
 import type { StoredProvider } from '../management-store.js';
 import { applyProviderRate, estimateProviderApiCost, officialModelId, modelApiCatalog } from '../provider-pricing.js';
 import { bundledModelRecords, tokenPriceBreakdown } from '../model-pricing.js';
-import type { AgentCostEstimate, AgentStatistics } from '../types.js';
+import type { AgentCostEstimate, AgentStatistics, TokenCostBreakdown } from '../types.js';
 
 type Tokens = Record<string, number | null>;
 // Fresh installations can have a bundled rate before the first pricing sync.
@@ -45,18 +45,63 @@ function monitor(stream: boolean, record: (tokens: Tokens) => void) {
   });
 }
 
-export class TurnUsage {
-  constructor(private onReceipt?: () => void) {}
-  private requests = 0;
+class UsageCounters {
+  requests = 0;
+  calls = 0;
+  rounds = 0;
   private receipts = 0;
-  // A turn can issue multiple requests. Context occupancy uses only the latest.
-  last?: Tokens;
   private totals: Tokens | null = null;
-  private calls = new Set<string>();
-  private rounds = new Set<number>();
   private cost?: AgentCostEstimate;
   private priced = 0;
+
+  record(tokens: Tokens, estimate?: { unit: string; amount: number; breakdown: TokenCostBreakdown }) {
+    this.receipts++;
+    if (!this.totals) this.totals = { ...tokens };
+    else
+      for (const [key, value] of Object.entries(tokens)) {
+        const prior = this.totals[key];
+        this.totals[key] = prior === null || value === null ? null : prior + value;
+      }
+    if (!estimate || (this.cost && estimate.unit !== this.cost.unit)) return;
+    this.priced++;
+    const a = this.cost?.breakdown, b = estimate.breakdown;
+    this.cost = {
+      unit: estimate.unit,
+      amount: (this.cost?.amount ?? 0) + estimate.amount,
+      complete: true,
+      basis: 'api',
+      breakdown: {
+        input: (a?.input ?? 0) + b.input,
+        cache: (a?.cache ?? 0) + b.cache,
+        output: (a?.output ?? 0) + b.output,
+        reasoning: a?.reasoning === null || b.reasoning === null ? null : (a?.reasoning ?? 0) + b.reasoning,
+      },
+    };
+  }
+
+  snapshot(overflow: boolean) {
+    const complete = !overflow && this.requests > 0 && this.receipts === this.requests;
+    return {
+      requests: this.requests,
+      tool_calls: this.calls,
+      tool_rounds: this.rounds,
+      tokens: this.totals && { ...this.totals },
+      complete,
+      cost: this.cost ? { ...this.cost, complete: complete && this.priced === this.requests } : null,
+    };
+  }
+}
+
+export class TurnUsage {
+  constructor(private onReceipt?: () => void) {}
+  private turn = new UsageCounters();
+  private item = new UsageCounters();
+  private calls = new Set<string>();
+  private lastToolRequest = -1;
   private overflow = false;
+  // A turn can issue multiple requests. Context occupancy uses only the latest.
+  last?: Tokens;
+
   tool(id: string) {
     if (this.calls.has(id)) return;
     if (this.calls.size >= 4096) {
@@ -64,70 +109,68 @@ export class TurnUsage {
       return;
     }
     this.calls.add(id);
-    this.rounds.add(this.requests);
+    this.turn.calls++;
+    this.item.calls++;
+    if (this.lastToolRequest !== this.turn.requests) {
+      this.lastToolRequest = this.turn.requests;
+      this.turn.rounds++;
+      this.item.rounds++;
+    }
   }
+
   request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString()) {
-    const request = ++this.requests;
+    const request = ++this.turn.requests;
+    // An overlapping request still belongs to the item that opened it.
+    const item = this.item;
+    item.requests++;
     this.last = undefined;
     return monitor(stream, (tokens) => {
-      this.receipts++;
-      if (request === this.requests) this.last = tokens;
-      if (!this.totals) this.totals = { ...tokens };
-      else
-        for (const [key, value] of Object.entries(tokens)) {
-          const prior = this.totals[key];
-          this.totals[key] = prior === null || value === null ? null : prior + value;
-        }
+      if (request === this.turn.requests) this.last = tokens;
       const estimate =
         estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
-      if (!estimate || (this.cost && estimate.unit !== this.cost.unit)) {
-        this.onReceipt?.();
-        return;
-      }
-      this.priced++;
-      const a = this.cost?.breakdown,
-        b = estimate.breakdown;
-      this.cost = {
-        unit: estimate.unit,
-        amount: (this.cost?.amount ?? 0) + estimate.amount,
-        complete: true,
-        basis: 'api',
-        breakdown: {
-          input: (a?.input ?? 0) + b.input,
-          cache: (a?.cache ?? 0) + b.cache,
-          output: (a?.output ?? 0) + b.output,
-          reasoning: a?.reasoning === null || b.reasoning === null ? null : (a?.reasoning ?? 0) + b.reasoning,
-        },
-      };
+      this.turn.record(tokens, estimate);
+      item.record(tokens, estimate);
       this.onReceipt?.();
     });
   }
+
+  interval() {
+    return { ...this.item.snapshot(this.overflow), shared_messages: 1 };
+  }
+
+  progress(turn_id: string, start_at: string | null) {
+    const counts = this.turn.snapshot(this.overflow);
+    return {
+      ...counts, turn_id,
+      segment: { ...counts, id: turn_id, start_at, end_at: null, elapsed_ms: null, end_reason: null },
+    };
+  }
+
+  finishStep(turn_id: string, message_id: string, start_at: string | null, end_at: string): AgentStatistics | undefined {
+    if (!this.turn.requests && !this.calls.size) return;
+    const interval = this.interval();
+    this.item = new UsageCounters();
+    return { ...this.progress(turn_id, start_at), sequence: 0, message_id, item_at: end_at, interval };
+  }
+
   snapshot(
     turn_id: string,
     message_id: string,
     start_at: string | null,
     end_at: string,
   ): AgentStatistics | undefined {
-    if (!this.requests && !this.calls.size) return;
-    const complete = !this.overflow && this.requests > 0 && this.receipts === this.requests;
-    const value = {
-      requests: this.requests,
-      tool_calls: this.calls.size,
-      tool_rounds: this.rounds.size,
-      tokens: this.totals,
-      complete,
-      cost: this.cost ? { ...this.cost, complete: complete && this.priced === this.requests } : null,
-    };
-    const interval = { ...value, shared_messages: 1 };
+    if (!this.turn.requests && !this.calls.size) return;
+    const value = this.turn.snapshot(this.overflow);
     return {
       ...value,
       sequence: 0,
       turn_id,
       message_id,
       item_at: end_at,
-      interval,
+      interval: this.interval(),
       conclusion: {
-        ...interval,
+        ...value,
+        shared_messages: 1,
         start_at,
         end_at,
         elapsed_ms: start_at ? Math.max(0, Date.parse(end_at) - Date.parse(start_at)) : null,

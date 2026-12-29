@@ -2,6 +2,8 @@
 
 ## 账号与引擎选择
 
+7.25.3 修复 openCode、dsh 和 Pi 的实时额度耗用展示。按「实时额度耗用」查找 `conversation.read`，用 [逐步用量](../server/src/data/agent-skills/agent-docs/references/sessions.md) 核对每步回执和整轮统计。沿用现有会话读取权限。
+
 7.25.2 的 `codex_account.insights` 纳入共享订阅网关回执。按账号返回的实际额度窗口计算本轮起点。查询参数与访问权限不变。
 
 7.25.1 修正共享订阅账号的会话显示名和推理强度。会话的 `agent_account_label` 使用账号原名。openCode、dsh 和 Pi 未指定强度且模型支持调整时，`session.controls` 返回 `effort=default`。通过 [agent 设置](../server/src/data/agent-skills/agent-docs/references/allocation.md#修改已有-agent-的模型)核对生效值和待应用值。

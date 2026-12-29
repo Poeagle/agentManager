@@ -527,10 +527,10 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     const check = async (state: string) => expect((await engine.runtime.read(c)).state).toBe(state);
     await check('ready');
     const log = new Journal(homeFor(agent, c.nativeId!));
-    const save = (phase?: 'final' | 'error', text = 'reply') => {
+    const save = (phase?: 'commentary' | 'final' | 'error', text = 'reply') => {
       const id = randomUUID().replaceAll('-', '');
       log.save({ id, turn_id: id, role: phase ? 'assistant' : 'user', text, timestamp: new Date().toISOString(),
-        phase, ...(phase === 'final' ? { statistics: {
+        phase, ...(phase === 'final' || phase === 'commentary' ? { statistics: {
           turn_id: id, message_id: id, sequence: 0, complete: true, requests: 1, tool_calls: 0, tool_rounds: 0,
           tokens: { input_tokens: 100, cached_input_tokens: 50, output_tokens: 7, total_tokens: 107 },
         } } : {}) });
@@ -538,6 +538,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     try {
       save();
       await check('interrupted');
+      save('commentary');
+      expect(log.receipt()).toBeUndefined();
       save('final');
       await check('idle');
       const legacy = new Database(join(log.home, 'public.sqlite'), { fileMustExist: true });
@@ -547,6 +549,8 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       await check('failed');
       save('error', '任务已停止');
       await check('interrupted');
+      save('commentary');
+      expect(log.receipt()?.total.total_tokens).toBe(107);
       save('final');
       await check('idle');
       const expected = { total: { total_tokens: 214, cached_input_tokens: 100 }, last: { total_tokens: 107 } };
@@ -1394,6 +1398,29 @@ describe('managed model receipts', () => {
     });
     expect(usage.last?.total_tokens).toBe(110);
     expect(stats.cost?.amount).toBeCloseTo(0.000524, 8);
+  });
+  it('keeps commentary receipts immutable and separates item usage from the whole answer', async () => {
+    const usage = new TurnUsage();
+    const at = new Date().toISOString();
+    const record = (n: number) => request(usage, false, JSON.stringify({
+      usage: { input_tokens: n, output_tokens: 10, cached_tokens: 20 },
+    }));
+    await record(100);
+    usage.tool('read');
+    const first = usage.finishStep('turn', 'one', at, at)!;
+    expect(first.conclusion).toBeUndefined();
+    await record(200);
+    usage.tool('write');
+    usage.tool('write');
+    const second = usage.finishStep('turn', 'two', at, at)!;
+    await record(300);
+    const final = usage.snapshot('turn', 'answer', at, at)!;
+    expect(first.segment).toMatchObject({ id: 'turn', tokens: { total_tokens: 110 }, tool_calls: 1 });
+    expect(second.segment).toMatchObject({ id: 'turn', tokens: { total_tokens: 320 }, tool_calls: 2 });
+    expect(second.interval).toMatchObject({ requests: 1, tokens: { total_tokens: 210 }, tool_calls: 1 });
+    expect(final.interval).toMatchObject({ requests: 1, tokens: { total_tokens: 310 }, tool_calls: 0 });
+    expect(final.conclusion).toMatchObject({ requests: 3, tokens: { total_tokens: 630 }, tool_calls: 2 });
+    expect(final.cost?.amount).toBeCloseTo([first, second, final].reduce((n, s) => n + s.interval!.cost!.amount!, 0), 8);
   });
   it('keeps unknown counters and incomplete usage distinct from zero', async () => {
     const usage = new TurnUsage();

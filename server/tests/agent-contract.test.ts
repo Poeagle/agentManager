@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.25.2');
+    expect(contract.version).toBe('7.25.3');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.response?.effort)
       .toContain('default preserves native reasoning');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='GET')?.description)
@@ -214,6 +214,10 @@ describe('Agent API contract', () => {
     expect(stream?.description).toContain('Browser-only optional fresh_interest');
     expect(stream?.description).toContain('tool_command_result');
     expect(stream?.description).toContain('write_preview');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation' && e.method==='GET')).toMatchObject({
+      keywords: expect.arrayContaining(['实时额度耗用']),
+      response: {messages: expect.stringMatching(/statistics.interval.*statistics.segment.*statistics.conclusion/)},
+    });
     expect(stream?.keywords).toContain('新开预热');
     expect(stream?.description).toContain('after_message_id');
     expect(stream?.description).toContain('tool_name, input_preview, arguments_preview and result_preview');

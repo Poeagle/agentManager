@@ -193,6 +193,7 @@ require('node:readline')
       if (ordinary) return model === 'fixture' ? finish(ordinary) : call().then(() => finish(ordinary));
       return call()
         .then(() => {
+          if (mode === 'shell-meter') output('正在检查文件');
           tool(true);
           return call();
         })

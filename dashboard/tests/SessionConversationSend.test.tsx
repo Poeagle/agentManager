@@ -1227,6 +1227,26 @@ describe('conversation send transaction', () => {
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{...progress,step:{...step,after_message_id:'wrong-boundary',tokens:{total_tokens:999999}}}}));
     expect(bubble.querySelector('.session-chat-message-statistics')).not.toHaveTextContent('1M');
   });
+  it.each(['codex','claude','opencode','deepseek','pi'])('keeps recorded progress visible while the final reply streams after a tool in %s', async cli_type => {
+    const descriptor=sessionAgent({cli_type});
+    const agent={...descriptor,sessionHost:'managed' as const,
+      capabilities:{...descriptor.capabilities,history:true,stream:true,usage:true}};
+    await mount({...session,cli_type,agent,native_session_id:'native',codex_session_id:null});
+    const stamp=new Date(Date.now()-5000).toISOString();
+    const counts={tokens:{total_tokens:120},requests:1,tool_calls:1,tool_rounds:1,complete:true};
+    const segment={...counts,id:'part',start_at:stamp,end_at:null,elapsed_ms:null,end_reason:null};
+    const progress={...counts,segment,turn_id:'turn'};
+    const prior={id:'step',role:'assistant',phase:'commentary',turn_id:'turn',text:'Checking files',timestamp:stamp,
+      statistics:{...progress,message_id:'step',sequence:1,interval:{...counts,shared_messages:1}}};
+    const answer={id:'reply',role:'assistant',phase:'final',turn_id:'turn',text:'Result',streaming:true,timestamp:stamp};
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[prior,answer],activities:[],busy:true,stage:'answering',turn_id:'turn',started_at:stamp}));
+    act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress}));
+    const footer=document.querySelector('.session-chat-final-meta .session-chat-message-statistics');
+    expect(footer).toHaveAttribute('title',expect.stringContaining('Total 120;'));
+    const next={...segment,requests:2,tokens:{total_tokens:420}};
+    act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{...next,turn_id:'turn',segment:next}}));
+    expect(footer).toHaveAttribute('title',expect.stringContaining('Total 420;'));
+  });
   it.each(['account:fixture','provider:fixture'])('updates the running Item and the whole Progress in %s',async(environment)=>{
     await mount({...session,agent_environment_id:environment});
     const stamp=new Date(Date.now()-5000).toISOString();

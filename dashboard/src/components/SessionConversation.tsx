@@ -2371,7 +2371,10 @@ export function SessionConversation({
     const live=progressStatistics?.segment;
     const step=progressStatistics?.step;
     const currentTurnMatches=!last?.turn_id || !liveTurn || last.turn_id===liveTurn;
-    const activeGroup=busy && (pending || (!pendingGroupId && tail===group && currentTurnMatches));
+    // A streaming answer replaces the progress header. Keep its group live
+    // until the final receipt replaces the running total.
+    const atTail=tail===group || (tail===reply && !!final?.streaming && final.turn_id===liveTurn);
+    const activeGroup=busy && (pending || (!pendingGroupId && atTail && currentTurnMatches));
     const savedScope=scope??saved?.id;
     const boundaryMatches=!step?.after_message_id||group.messages.some(message=>
       message.id===step.after_message_id||(step.after_sequence!=null&&message.sequence===step.after_sequence));
@@ -2701,7 +2704,8 @@ export function SessionConversation({
         generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
         message={message.id === currentNativeRetry?.message_id && message.error?.will_retry
           ? { ...message, timestamp: currentNativeRetry.started_at }
-          : message.id === streamingId && streamingStatistics ? { ...message, statistics: streamingStatistics } : message}
+          : message.id === streamingId && streamingStatistics && !(steps?.usage?.tokens && steps.usage.turn_id === liveTurn)
+            ? { ...message, statistics: streamingStatistics } : message}
         streaming={message.id === streamingId}
         streamStatus={message.id === streamingId && modelProgress && (
           <div className="session-chat-stream-status" role="status"><span>{modelProgress}</span>{progressTime}</div>
