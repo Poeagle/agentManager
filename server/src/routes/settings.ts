@@ -12,21 +12,7 @@ import { withAllPermissions, type CliType } from '../services/cli-command.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** Default values for all settings */
-const DEEPSEEK_HARNESS_URL = 'deepseek_harness_url';
-const DEEPSEEK_HARNESS_MODEL = 'deepseek_harness_model';
-
-function normalizeHarnessUrl(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 2048) throw Error();
-  if (!value.trim()) return '';
-  const url = new URL(value.trim());
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#]/u.test(url.href)) throw Error();
-  if (!url.pathname.endsWith('/')) url.pathname += '/';
-  return url.href;
-}
-
 const DEFAULTS: Record<string, string> = {
-  [DEEPSEEK_HARNESS_URL]: '',
-  [DEEPSEEK_HARNESS_MODEL]: '',
   [SEND_GUARD_KEY]:JSON.stringify(DEFAULT_SEND_GUARD),
   session_claude_command: 'claude --dangerously-skip-permissions',
   session_codex_command: 'codex --dangerously-bypass-approvals-and-sandbox',
@@ -80,29 +66,6 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     if(Object.hasOwn(settings,SEND_GUARD_KEY)){
       if(!isAdmin(req.user!.id))return reply.code(403).send({error:'只有管理员可以设置发送保护'});
       try{if(typeof settings[SEND_GUARD_KEY]!=='string'||settings[SEND_GUARD_KEY].length>20000)throw Error('发送保护配置过大或格式无效');validateSendGuard(JSON.parse(settings[SEND_GUARD_KEY]));}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'发送保护配置无效'});}
-    }
-    if (Object.hasOwn(settings, DEEPSEEK_HARNESS_URL)) {
-      try {
-        settings[DEEPSEEK_HARNESS_URL] = normalizeHarnessUrl(settings[DEEPSEEK_HARNESS_URL]);
-      } catch {
-        return reply.code(400).send({ error: '请输入 DeepSeek Harness 的 HTTP(S) 根地址，地址不能包含账号、密码或登录参数。' });
-      }
-    }
-    if (Object.hasOwn(settings, DEEPSEEK_HARNESS_MODEL) && settings[DEEPSEEK_HARNESS_MODEL] !== '') {
-      try {
-        const value = settings[DEEPSEEK_HARNESS_MODEL];
-        if (typeof value !== 'string' || value.length > 4096) throw Error();
-        const { url, provider, model } = JSON.parse(value);
-        if (!url || url !== (settings[DEEPSEEK_HARNESS_URL] ?? getSetting(DEEPSEEK_HARNESS_URL))
-          || typeof provider !== 'string' || !/^[\w.:-]{1,128}$/u.test(provider)
-          || typeof model !== 'string' || !/^[^\s\u0000-\u001f\u007f]{1,256}$/u.test(model)) throw Error();
-        settings[DEEPSEEK_HARNESS_MODEL] = JSON.stringify({ url, provider, model });
-      } catch {
-        return reply.code(400).send({ error: '请选择当前 Harness 实例中的 Provider 和模型。' });
-      }
-    } else if (Object.hasOwn(settings, DEEPSEEK_HARNESS_URL)
-      && settings[DEEPSEEK_HARNESS_URL] !== getSetting(DEEPSEEK_HARNESS_URL)) {
-      settings[DEEPSEEK_HARNESS_MODEL] = '';
     }
     if(Object.prototype.hasOwnProperty.call(settings,'app_font_family')&&
       (typeof settings.app_font_family!=='string'||! /^[\p{L}\p{N} _.-]{0,100}$/u.test(settings.app_font_family))) {

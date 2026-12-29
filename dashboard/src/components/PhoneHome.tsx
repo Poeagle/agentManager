@@ -445,7 +445,7 @@ export function PhoneHome({
                       <strong>{project.name}</strong>
                       <span>{items.length}</span>
                     </button>
-                    {createAgent && projectOpenModes(project).some(option=>option.mode==='session') &&
+                    {createAgent && projectOpenModes(project).length > 0 &&
                       <button type="button" className="phone-create-agent" aria-label={`在 ${project.name} 新建 agent`}
                         aria-haspopup="dialog" onClick={()=>createAgent(project.id)}><Plus size={20} aria-hidden/></button>}
                   </SwipeRow>

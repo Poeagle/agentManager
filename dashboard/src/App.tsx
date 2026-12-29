@@ -7,7 +7,6 @@ import {PhoneDailyUsage} from './components/PhoneUsage';
 import {PhoneHome,type PhonePage} from './components/PhoneHome';
 import {phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './lib/phone-workspace';
 import {WorkspaceSearch} from './lib/reading-index';
-import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
 import { Activity, lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -327,7 +326,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   useEffect(() => {
     if (createSessionProjectId) void loadProjectView().catch(() => {});
   }, [createSessionProjectId]);
-  const harnessUrl = appSettings?.settings?.[HARNESS_URL_SETTING];
   const sessions = useMemo(() => sessionsData?.sessions ?? [], [sessionsData]);
   const allowedProjectIds = useMemo(() => new Set(allProjects.map((project) => project.id)), [allProjects]);
   // Ownership is a mobile display filter. Never save it as a tab closure on the desktop.
@@ -753,14 +751,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     handleOpenProject(project.id, project.name);
     setFocusSessionId(session.id);
   };
-
-  const [focusHarnessProjectId, setFocusHarnessProjectId] = useState<string | null>(null);
-  const clearHarnessFocus = useCallback(() => setFocusHarnessProjectId(null), []);
-  const openHarnessProject = useCallback((projectId: string, name: string) => {
-    handleOpenProject(projectId, name);
-    setFocusSessionId(null);
-    setFocusHarnessProjectId(projectId);
-  }, [handleOpenProject]);
 
   const openNotification=useCallback((notification:Notification)=>{
     if(!notification.project_id || (phoneProjectIds && !phoneProjectIds.has(notification.project_id)))return;
@@ -1290,7 +1280,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         aria-label={`在 ${label} 新建 agent`}
                         aria-haspopup="dialog"
                         title="新建 agent"
-                        disabled={!project || projectOpenModes(project, harnessUrl).length === 0}
+                        disabled={!project || projectOpenModes(project).length === 0}
                         onClick={() => setCreateSessionProjectId(tab.projectId)}
                       >
                         <Plus size={14} aria-hidden="true" />
@@ -1341,7 +1331,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
                   <ProjectDashboard ownerId={handset?authUser.id:undefined}
                     onOpenProject={handleOpenProject}
-                    onOpenHarness={openHarnessProject}
                     onOpenSession={(projectId, sessionId) => {
                       const project = projects.find((item) => item.id === projectId);
                       if (!project) return;
@@ -1435,10 +1424,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     notificationUnread={notifications.data?.unread_by_session}
                     focusSessionId={isActive ? focusSessionId : null}
                     onFocusSessionHandled={handleFocusSessionHandled}
-                    configuredHarnessUrl={harnessUrl}
-                    configuredHarnessModel={harnessModelSelection(appSettings?.settings)}
-                    focusHarness={isActive && focusHarnessProjectId === tab.projectId}
-                    onFocusHarnessHandled={clearHarnessFocus}
                   />
                 </Suspense>
               </ErrorBoundary>
@@ -1497,7 +1482,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           project={createSessionProject}
           phone={handset ? {userId:authUser.id,sessions} : undefined}
           title="新建 agent"
-          harnessUrl={harnessUrl}
           onClose={() => setCreateSessionProjectId(null)}
           onSessionCreated={(session) => {
             if(handset)setConversationTarget(null);
@@ -1507,10 +1491,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             } else activateProject(createSessionProject.id);
             setProjectExpanded(createSessionProject.id, true);
             setFocusSessionId(session.id);
-          }}
-          onHarnessOpen={() => {
-            setProjectExpanded(createSessionProject.id, true);
-            openHarnessProject(createSessionProject.id, createSessionProject.name);
           }}
         />}
       </Suspense>

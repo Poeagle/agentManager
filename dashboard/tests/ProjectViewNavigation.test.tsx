@@ -362,11 +362,12 @@ describe('project workspace navigation', () => {
     const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1"/></QueryClientProvider>);
     try{await waitFor(()=>expect(api.sessions.list).toHaveBeenCalledWith(undefined,'p1',expect.any(AbortSignal),'summary'));expect(api.userState.set).not.toHaveBeenCalled();await act(async()=>hydrate({state:{'project:p1':saved}}));expect(await screen.findByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(await screen.findByText('Live conversation jira')).toBeVisible();await act(async()=>{await client.invalidateQueries({queryKey:['sessions']});await client.invalidateQueries({queryKey:['project-sessions','p1']});});expect(screen.getByRole('button',{name:'Jira',exact:true})).toBeVisible();expect(JSON.parse(localStorage.getItem('agentmanager-project-u1-p1')!).terminalInstances.map((t:{id:string})=>t.id)).toContain('jira');}finally{view.unmount();client.clear();}
   });
-  it('ignores legacy webpage selection and restores the existing terminal without creating a session', async () => {
+  it.each(['terminal', 'harness'])('ignores retired web tabs and restores the existing session from %s', async activeMode => {
     const session = { ...oldSession, id: 'current', status: 'running' as const };
     vi.mocked(api.sessions.list).mockResolvedValue({ sessions: [session] });
     const saved = {
-      activeMode: 'terminal', explorerInstances: [], terminalInstances: [{ id: 'current', label: 'Session 1', customLabel: 'Investigation' }],
+      activeMode, explorerInstances: [], terminalInstances: [{ id: 'current', label: 'Session 1', customLabel: 'Investigation' }],
+      ...(activeMode === 'harness' && { harnessOpen: true, lastSessionMode: 'harness', harnessTab: { customLabel: 'Old Harness' } }),
       activeTerminalId: null, webPageInstances: [{ id: 'u1-p1-webpage-1', label: 'Old preview', url: 'https://example.com' }], activeWebPageId: 'u1-p1-webpage-1',
     };
     localStorage.setItem('agentmanager-project-u1-p1', JSON.stringify(saved));
@@ -383,6 +384,10 @@ describe('project workspace navigation', () => {
         const cached = JSON.parse(localStorage.getItem('agentmanager-project-u1-p1')!);
         expect(cached.activeTerminalId).toBe('current');
         expect(cached.terminalInstances[0].customLabel).toBe('Investigation');
+        expect(cached.activeMode).toBe('terminal');
+        expect(cached).not.toHaveProperty('harnessOpen');
+        expect(cached).not.toHaveProperty('harnessTab');
+        expect(cached).not.toHaveProperty('lastSessionMode');
         expect(cached).not.toHaveProperty('webPageInstances');
         expect(cached).not.toHaveProperty('activeWebPageId');
       });

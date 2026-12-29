@@ -105,7 +105,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.26.0',
+    version:'7.26.1',
     updatedAt:'2026-12-29',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -184,7 +184,7 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'GET',
         path: '/api/projects', resource: 'project', operations: ['list'],
-        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'Pi Coding Agent', 'launch_providers', '跨引擎订阅账号', 'Pi 使用 Codex 账号', 'Grok 订阅', 'Gemini 订阅'],
+        keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'dsh', 'Pi Coding Agent', 'launch_providers', '跨引擎订阅账号', 'Pi 使用 Codex 账号', 'Grok 订阅', 'Gemini 订阅'],
         description: 'List projects visible to the authenticated user. Each project includes tool_access flags: can_session, can_terminal, and session_clients.',
         response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional idle_prepare for browser prewarming and launch_providers (authorized id, name, models, defaultModel, optional api_key_id for matching sources across engines and optional reasoning_efforts keyed by model. Includes compatible shared API keys and verified subscription accounts). Intersect with project session_clients.' },
       },
@@ -360,7 +360,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions', resource: 'session', operations: ['create'],
-        keywords: ['OpenCode', 'ACP', 'DeepSeek Harness SDK', 'Pi Coding Agent', '新建托管 agent'],
+        keywords: ['OpenCode', 'ACP', 'DeepSeek Harness SDK', 'dsh', 'Pi Coding Agent', '新建托管 agent'],
         description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user. Managed conversations start on the server and return once their native thread is ready.',
         request: {
           project_id: { type: 'string', required: false, recommended: true, description: 'ID returned by GET /api/projects.' },

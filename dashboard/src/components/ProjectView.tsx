@@ -9,14 +9,12 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { lazy, Suspense, useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, TerminalSquare, Globe, Loader2, ChevronDown, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import { X, TerminalSquare, Loader2, ChevronDown, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import {SharedHistoryPane} from './SharedHistory';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
 import type { FileRefreshRequest } from './FileExplorer';
-import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
-import type { HarnessModelSelection } from '../lib/deepseek-harness';
 import { api, type NativeAgentChild, type Session } from '../lib/api';
 import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
@@ -48,10 +46,6 @@ interface ProjectViewProps {
   /** Workspace navigation request, cleared when handled */
   focusSessionId?: string | null;
   onFocusSessionHandled?: () => void;
-  configuredHarnessUrl?: string;
-  configuredHarnessModel?: HarnessModelSelection;
-  focusHarness?: boolean;
-  onFocusHarnessHandled?: () => void;
   conversationTarget?:{sessionId:string;focus:ConversationFocus}|null;
   notificationUnread?:Record<string,number>;
   toolbarHost?: HTMLElement | null;
@@ -112,24 +106,12 @@ interface ExplorerInstance {
   label: string;
 }
 
-type SessionMode = 'terminal' | 'harness';
-
-type ActiveMode = SessionMode | 'explorer' | 'events' | 'git' | 'history';
-
-const HARNESS_TAB = { id: 'deepseek-harness', label: 'DeepSeek Harness' };
-
-interface HarnessTabState {
-  customLabel?: string;
-  followingSessionIds?: string[];
-}
+type ActiveMode = 'terminal' | 'explorer' | 'events' | 'git' | 'history';
 
 interface PersistedState {
   activeMode: ActiveMode;
-  lastSessionMode?: SessionMode;
   showAllSessions?: boolean;
   collapsedSessionBranches?: string[];
-  harnessOpen?: boolean;
-  harnessTab?: HarnessTabState;
   explorerInstances: ExplorerInstance[];
   activeExplorerId: string | null;
   terminalInstances: TerminalInstance[];
@@ -191,7 +173,7 @@ function persistState(userId: string, projectId: string, state: PersistedState) 
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, phoneAgents, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, focusSessionId, onFocusSessionHandled, conversationTarget, notificationUnread, toolbarHost, phoneAgents, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onDragAgents, onMoveAgents, onActiveSessionChange, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, navigationFilter = '', matchProject, navigationOnly, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
 
@@ -200,8 +182,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     queryFn: () => api.projects.list(),
   });
   const project = projectsData?.projects.find((p) => p.id === projectId);
-  const harnessUrl = project && project.tool_access !== null && project.tool_access?.access_level !== 'read' && (project.tool_access?.can_session ?? true)
-    ? configuredHarnessUrl : '';
 
   const [restoredRecords,setRestoredRecords]=useState<Record<string,Session>>({});
   const restoreRecord=useCallback((session:Session)=>setRestoredRecords(current=>({...current,[session.id]:session})),[]);
@@ -268,30 +248,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // written even when nothing else changes afterward.
   const [projHydrated, setProjHydrated] = useState(false);
 
-  const [savedViewMode, setViewMode] = useState<ActiveMode>(() => {
+  const [savedViewMode, setActiveMode] = useState<ActiveMode>(() => {
     const mode = initialized?.activeMode;
-    if (mode === 'harness' || mode === 'history' || (!onOpenWorkspaceFiles && (mode === 'explorer' || mode === 'git'))) return mode;
+    if (mode === 'history' || (!onOpenWorkspaceFiles && (mode === 'explorer' || mode === 'git'))) return mode;
     return 'terminal';
   });
   const activeMode = workspaceMode ?? savedViewMode;
-  const [lastSessionMode, setLastSessionMode] = useState<SessionMode>(
-    initialized?.lastSessionMode ?? (initialized?.activeMode === 'harness' ? 'harness' : 'terminal'),
-  );
-  const setActiveMode = useCallback((mode: ActiveMode) => {
-    setViewMode(mode);
-    if (mode === 'terminal' || mode === 'harness') setLastSessionMode(mode);
-  }, []);
-  const [harnessOpen, setHarnessOpen] = useState(initialized?.harnessOpen === true);
-  const [harnessTab, setHarnessTab] = useState<HarnessTabState>(initialized?.harnessTab ?? {});
-  const openHarness = useCallback(() => {
-    setHarnessOpen(true);
-    setActiveMode('harness');
-  }, [setActiveMode]);
-  useEffect(() => {
-    if (!projHydrated || !focusHarness || !project || !harnessUrl) return;
-    openHarness();
-    onFocusHarnessHandled?.();
-  }, [projHydrated, focusHarness, project, harnessUrl, openHarness, onFocusHarnessHandled]);
   const [showMobileFileEditor, setShowMobileFileEditor] = useState(false);
   useEffect(() => {
     if (fileTreeReveal !== undefined) setShowMobileFileEditor(false);
@@ -306,23 +268,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   useEffect(() => {
     onSessionTabsChanged?.(projectId, terminalInstances.map(tab => tab.id));
   }, [onSessionTabsChanged, projectId, terminalInstances]);
-  const workspaceTabs = useMemo(() => {
-    if (!harnessOpen) return terminalInstances;
-    // Anchor to the first surviving tab on the right so closing a neighbor
-    // leaves the Harness in place relative to the other open tabs.
-    const followingIds = new Set(harnessTab.followingSessionIds);
-    const next = terminalInstances.findIndex(tab => followingIds.has(tab.id));
-    const index = next === -1 ? terminalInstances.length : next;
-    return [
-      ...terminalInstances.slice(0, index),
-      { ...HARNESS_TAB, customLabel: harnessTab.customLabel },
-      ...terminalInstances.slice(index),
-    ];
-  }, [harnessOpen, harnessTab, terminalInstances]);
   const [sidebarOrder, setSidebarOrder] = useState<string[]>([]);
   const sidebarTabs = useMemo(
-    () => orderItemsByKeys(workspaceTabs, sidebarOrder, tab => tab.id),
-    [workspaceTabs, sidebarOrder],
+    () => orderItemsByKeys(terminalInstances, sidebarOrder, tab => tab.id),
+    [terminalInstances, sidebarOrder],
   );
   useEffect(() => {
     setTerminalInstances(previous => {
@@ -398,32 +347,23 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     setEditingTabValue('');
   }, []);
   const commitTabRename = useCallback((id: string) => {
-    const currentTab = workspaceTabs.find(tab => tab.id === id);
+    const currentTab = terminalInstances.find(tab => tab.id === id);
     if (currentTab) {
-      const customLabel = uniqueTabName(editingTabValue.trim() || currentTab.label, workspaceTabs, id);
-      if (id === HARNESS_TAB.id) {
-        setHarnessTab(current => ({ ...current, customLabel }));
-      } else {
-        // Keep the synced label map in lockstep so reconciliation can re-apply it.
-        if (customLabel) terminalLabelsRef.current[id] = customLabel;
-        else delete terminalLabelsRef.current[id];
-        setTerminalInstances(current => current.map(tab => tab.id === id
-          ? { ...tab, customLabel: customLabel || undefined }
-          : tab));
-      }
+      const customLabel = uniqueTabName(editingTabValue.trim() || currentTab.label, terminalInstances, id);
+      // Keep the synced label map in lockstep so reconciliation can re-apply it.
+      if (customLabel) terminalLabelsRef.current[id] = customLabel;
+      else delete terminalLabelsRef.current[id];
+      setTerminalInstances(current => current.map(tab => tab.id === id
+        ? { ...tab, customLabel: customLabel || undefined }
+        : tab));
     }
     cancelTabRename();
-  }, [editingTabValue, workspaceTabs, cancelTabRename]);
+  }, [editingTabValue, terminalInstances, cancelTabRename]);
   const reorderTabs = useCallback((targetId: string) => {
     if (!draggingTabId || draggingTabId === targetId) return;
     const next = moveItemByKey(sidebarTabs, draggingTabId, targetId, tab => tab.id);
-    setSidebarOrder(next.map(tab => tab.id));
-    const harnessIndex = next.findIndex(tab => tab.id === HARNESS_TAB.id);
-    if (harnessIndex !== -1) {
-      const followingSessionIds = next.slice(harnessIndex + 1).map(tab => tab.id);
-      setHarnessTab(current => ({ ...current, followingSessionIds }));
-    }
-    const sessionOrder = next.filter(tab => tab.id !== HARNESS_TAB.id).map(tab => tab.id);
+    const sessionOrder = next.map(tab => tab.id);
+    setSidebarOrder(sessionOrder);
     setTerminalInstances(current => {
       const ordered = orderItemsByKeys(current, sessionOrder, tab => tab.id);
       return ordered.every((tab, index) => tab === current[index]) ? current : ordered;
@@ -557,7 +497,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       return;
     }
     if (focusSessionId === '__workspace_conversation') {
-      setActiveMode(harnessOpen ? lastSessionMode : 'terminal');
+      setActiveMode('terminal');
       onFocusSessionHandled?.();
       return;
     }
@@ -610,7 +550,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       setActiveMode('terminal');
       onFocusSessionHandled?.();
     }
-  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode, harnessOpen, lastSessionMode, activeTerminalId]);
+  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode, activeTerminalId]);
 
   // Explorer instances
   const [explorerInstances, setExplorerInstances] = useState<ExplorerInstance[]>(() => {
@@ -653,11 +593,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (navigationOnly || !projHydrated) return;
     persistState(currentUserId, projectId, {
       activeMode: savedViewMode,
-      lastSessionMode,
       showAllSessions,
       collapsedSessionBranches: [...collapsedSessionBranches],
-      harnessOpen,
-      harnessTab,
       explorerInstances,
       activeExplorerId,
       terminalInstances,
@@ -665,7 +602,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       pendingSelection: activeTerminalId !== syncedActiveTerminalId,
       hiddenSessionIds: [...closedSessionIds.current],
     });
-  }, [navigationOnly, currentUserId, projectId, savedViewMode, lastSessionMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
+  }, [navigationOnly, currentUserId, projectId, savedViewMode, showAllSessions, collapsedSessionBranches, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
 
   // Wait for a successful read before treating the local cache as authoritative
   // or writing it back. Reuse the same snapshot that selected the active project.
@@ -842,22 +779,22 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [sessionSearch, setSessionSearch] = useState('');
   const sessionTabList = useRef<HTMLElement>(null);
   const sessionFilter = navigationFilter || sessionSearch.trim().toLocaleLowerCase();
-  const activeWorkspaceTab = activeMode === 'harness' ? HARNESS_TAB.id : activeMode === 'terminal' ? activeTerminalId : null;
-  const sidebarActivity = useRef({ workspaceTabs, allSessionLookup, draggingTabId });
+  const activeWorkspaceTab = activeMode === 'terminal' ? activeTerminalId : null;
+  const sidebarActivity = useRef({ terminalInstances, allSessionLookup, draggingTabId });
   useEffect(() => {
-    sidebarActivity.current = { workspaceTabs, allSessionLookup, draggingTabId };
-  }, [workspaceTabs, allSessionLookup, draggingTabId]);
+    sidebarActivity.current = { terminalInstances, allSessionLookup, draggingTabId };
+  }, [terminalInstances, allSessionLookup, draggingTabId]);
   const hasSummaryHistory = projectHistoryData?.view === 'summary';
   useEffect(() => {
     if (!sessionSidebarOpen || !projHydrated || !projectHistorySettled) return;
     const sampleSidebarOrder = () => {
-      const { workspaceTabs, allSessionLookup, draggingTabId } = sidebarActivity.current;
+      const { terminalInstances, allSessionLookup, draggingTabId } = sidebarActivity.current;
       if (draggingTabId) return;
       const liveActivity = useStreamStore.getState().activityAt;
       // Include records that workspace reconciliation may still add to the sidebar.
       // Start from the saved order so equal or unknown timestamps stay stable.
       const activity = new Map<string, number>();
-      for (const { id } of workspaceTabs) activity.set(id, -Infinity);
+      for (const { id } of terminalInstances) activity.set(id, -Infinity);
       for (const session of allSessionLookup.values()) {
         if (session.project_id !== projectId) continue;
         activity.set(session.id, sessionActivityMs(session, liveActivity[session.id]) ?? -Infinity);
@@ -929,9 +866,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     ...sidebarTabs.map((tab, index) => ({ tab, index })),
     ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1})),
   ], navigationParent);
-  const showTreeMarkers = visibleNativeRows.length > 0 || workspaceTabs.some(tab => navigationParent(tab.id));
+  const showTreeMarkers = visibleNativeRows.length > 0 || terminalInstances.some(tab => navigationParent(tab.id));
   const previewBranches = tabBranches.filter(previewBranch);
-  const remainingSessions = workspaceTabs.length - previewBranches.reduce((total, branch) => total + branch.filter(({index}) => index >= 0).length, 0);
+  const remainingSessions = terminalInstances.length - previewBranches.reduce((total, branch) => total + branch.filter(({index}) => index >= 0).length, 0);
   const visibleWorkspaceTabs = sessionFilter
     ? tabBranches.flatMap(branch => {
       const matching = new Set(branch.filter(({ tab }) =>
@@ -975,7 +912,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     }
   }
   const { scheduleForSession, scheduledToggleError } = useSessionSchedules(
-    projectId, (active || !!sessionNavigationExpanded) && workspaceTabs.length > 0,
+    projectId, (active || !!sessionNavigationExpanded) && terminalInstances.length > 0,
   );
 
   useEffect(() => {
@@ -1004,22 +941,18 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       return;
     }
     onActivateProject?.(projectId);
-    if (id === HARNESS_TAB.id) {
-      openHarness();
-      return;
-    }
     if (!projHydrated) selectedBeforeHydration.current = id;
     setActiveTerminalId(id);
     setActiveMode('terminal');
   }
 
 
-  const currentTab = workspaceTabs.find(tab => tab.id === activeWorkspaceTab);
+  const currentTab = terminalInstances.find(tab => tab.id === activeWorkspaceTab);
   const handset = useTouchPhone();
   const phoneLookup=useMemo(()=>new Map(phoneAgents?.map(session=>[session.id,session])),[phoneAgents]);
   const phoneSession=(id:string)=>phoneLookup.get(id)??allSessionLookup.get(id);
   const currentAgent=handset && currentTab ? phoneSession(currentTab.id) : undefined;
-  const sessionSwitcher = workspaceTabs.length > 0 && <button
+  const sessionSwitcher = terminalInstances.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
         aria-label="切换 agent"
@@ -1092,16 +1025,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               </button>
             </div>;
           }
-          const isHarness = inst.id === HARNESS_TAB.id;
           const isActive = (!nestedSessionNavigation || active) && inst.id === activeWorkspaceTab;
-          const schedule = isHarness ? undefined : scheduleForSession(inst.id, label);
+          const schedule = scheduleForSession(inst.id, label);
           const parentLabel = depth ? '由上级 agent 创建' : '由其他 agent 创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
           const movable = movableIds.has(inst.id);
           const selected = movable && selectedAgents.includes(inst.id);
           const account = session?.agent_account_label;
           const unread = session && notificationUnread?.[inst.id];
-          const closeLabel = isHarness ? '关闭' : session?.my_access_level === 'read' || session?.my_access_level === 'write'
+          const closeLabel = session?.my_access_level === 'read' || session?.my_access_level === 'write'
             ? '从我的视图移除' : '关闭并永久删除';
           // Status signal light — a leaf component subscribes to just this
           // session's live state, so a state tick doesn't re-render the view.
@@ -1110,8 +1042,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const tabKind = session ? sessionTabKind(session) : 'session';
           const isTerminal = tabKind === 'terminal';
           const iconClass = 'workspace-tab-icon w-3 h-3 shrink-0';
-          const tabIcon = isHarness ? <Globe className={iconClass} aria-hidden="true" />
-            : isTerminal ? <TerminalSquare className={iconClass} style={{ color: '#f59e0b' }} />
+          const tabIcon = isTerminal ? <TerminalSquare className={iconClass} style={{ color: '#f59e0b' }} />
             : session ? <AgentIcon session={session} className={iconClass} /> : <span className={iconClass} aria-hidden="true" />;
           return (
             <div
@@ -1134,7 +1065,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 setTabDropTargetId(null);
               }}
               className="workspace-tab group"
-              data-session-id={isHarness ? undefined : inst.id}
+              data-session-id={inst.id}
               data-active={isActive}
               data-parent-session-id={session?.parent_session_id || undefined}
               onDragOver={(event) => {
@@ -1227,25 +1158,18 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   }}
                   className="workspace-tab-button"
                   style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-                  title={navigationFilter ? label : isHarness ? `${label} · 双击或按 F2 重命名` : movable ? '双击重命名 · 拖到项目或右键移动 · Ctrl/⌘ 多选 · Shift 连选' : '双击重命名'}
+                  title={navigationFilter ? label : movable ? '双击重命名 · 拖到项目或右键移动 · Ctrl/⌘ 多选 · Shift 连选' : '双击重命名'}
                 >
                   {tabIcon}
-                  {isHarness ? <span className="truncate">{label}</span>
-                    : <SessionTabTitle session={session} label={label} unread={unread} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} showActivity={nestedSessionNavigation && !schedule} />}
+                  <SessionTabTitle session={session} label={label} unread={unread} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} showActivity={nestedSessionNavigation && !schedule} />
                 </button>
               )}
               {schedule && editingTabId !== inst.id && <SessionScheduleButton {...schedule} />}
-              {!navigationFilter && !isHarness&&session?.can_manage_access&&<button type="button" onClick={()=>setSharingTab({id:inst.id,label})} className="workspace-tab-close" aria-label={`授权 ${label}`} title="agent 授权"><Users className="w-3 h-3" /></button>}
+              {!navigationFilter && session?.can_manage_access&&<button type="button" onClick={()=>setSharingTab({id:inst.id,label})} className="workspace-tab-close" aria-label={`授权 ${label}`} title="agent 授权"><Users className="w-3 h-3" /></button>}
               {!navigationFilter && <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (isHarness) {
-                    setHarnessOpen(false);
-                    setLastSessionMode('terminal');
-                    if (activeMode === 'harness') setActiveMode('terminal');
-                    return;
-                  }
                   void closeTerminal(inst.id, label);
                 }}
                 className="workspace-tab-close"
@@ -1260,7 +1184,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         })}
         {closeError && <p role="alert" className="workspace-session-empty text-[var(--error)]">{closeError}</p>}
         {!nestedSessionNavigation && sessionFilter && visibleWorkspaceTabs.length === 0 && <p className="workspace-session-empty" role="status">没有匹配的 agent</p>}
-        {nestedSessionNavigation && !sessionFilter && workspaceTabs.length === 0 && <p className="workspace-session-empty">
+        {nestedSessionNavigation && !sessionFilter && terminalInstances.length === 0 && <p className="workspace-session-empty">
           {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
         </p>}
       </nav>
@@ -1370,12 +1294,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               </div>
           </div>
 
-          {harnessOpen && <div className="absolute inset-0" hidden={activeMode !== 'harness'}>
-            {harnessUrl && project
-              ? <DeepSeekHarnessFrame key={harnessUrl + project.path} url={harnessUrl} path={project.path} model={configuredHarnessModel} />
-              : <p role="status" className="p-3 text-sm">DeepSeek Harness 接入或项目访问当前不可用。</p>}
-          </div>}
-
           {/* Explorer instances retain edits while their trees/tabs are docked. */}
           {projectPath && mountExplorer && mountedExplorerInstances.map((expl) => (
             <div
@@ -1438,7 +1356,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const session = allSessionLookup.get(tab.id);
           return session && !session.tab_closed && !session.parent_session_id &&
             session.record_deletion !== 'pending' && isLiveSessionStatus(session.status);
-        }) : workspaceTabs).map(tab => {
+        }) : terminalInstances).map(tab => {
           const label = tab.customLabel?.trim() || tab.label;
           return {
             id: tab.id,

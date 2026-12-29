@@ -149,6 +149,8 @@ for (const shell of [false, true]) {
           const claude = page.getByRole('dialog',{name:'Claude',exact:true});
           await expect(claude.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
           await claude.getByRole('button',{name:'关闭Claude'}).tap();
+          await expect(content.getByRole('tab',{name:'其他接入'})).toHaveCount(0);
+          await expect(content.getByRole('button',{name:'Anthropic Messages'})).toBeVisible();
           await content.getByRole('button',{name:'新增上游'}).tap();
           const editor=page.getByRole('dialog',{name:'新增上游'});
           for(const id of ['openCode','dsh','Pi']){
@@ -316,7 +318,7 @@ test.describe('mobile account sessions',()=>{
       }
       if (username === other.username) {
         await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
-        await expect(dialog.getByRole('button',{name:/新增上游|添加 Key/})).toHaveCount(0);
+        await expect(dialog.getByRole('button',{name:/新增上游|添加 Key|Anthropic Messages/})).toHaveCount(0);
         await dialog.getByRole('tab',{name:'官方账号'}).tap();
         await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
         await expect(dialog.getByRole('button',{name:/添加官方账号|编辑 .* ·/})).toHaveCount(0);

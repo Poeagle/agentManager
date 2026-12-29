@@ -285,6 +285,20 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers public settings, ignores retired keys and rejects unauthorized updates', async () => {
+  const admin = createUser({username:'settings-admin', password:'fixture-test', role:'admin'});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('settings-tab','fixture','Settings','running','session','claude',?)").run(admin.id);
+  const headers = {authorization:'Bearer '+agentDocsLaunch(getSession('settings-tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+  const endpoint_id = 'PUT /api/settings';
+  const search = await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'修改平台设置',method:'PUT',limit:'1'}),headers});
+  expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const payload = {endpoint_id, request_id:'settings-write', body:{settings:{app_font_size:'18', deepseek_harness_url:'https://old.example/'}}};
+  const result = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
+  expect(result.json().result.data.settings).toMatchObject({app_font_size:'18'});
+  expect(result.json().result.data.settings).not.toHaveProperty('deepseek_harness_url');
+  expect((await invocation({...payload,request_id:'settings-denied'})).json().result.status_code).toBe(403);
+});
+
 it('discovers the upstream settings and restricts writes to settings managers',async()=>{
   const admin=createUser({username:'upstream-admin',password:'fixture-test',role:'admin'});
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('up-tab','fixture','Settings','running','session','claude',?)").run(admin.id);

@@ -82,9 +82,10 @@ test('creates, discovers, edits and selects the same Claude Provider in a new se
  await page.goto('/');
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
- await page.getByRole('tab',{name:'其他接入'}).click();
+ await expect(page.getByRole('tab',{name:'API 上游'})).toHaveAttribute('aria-selected','true');
+ await expect(page.getByRole('tab',{name:'其他接入'})).toHaveCount(0);
  await page.getByRole('button',{name:'Anthropic Messages',exact:true}).click();
- const add=page.getByRole('dialog',{name:'其他接入'});
+ const add=page.getByRole('dialog',{name:'添加 Anthropic Messages'});
  const providers=page.locator('.library-group');
  const form=page.getByRole('form',{name:'Claude Provider 配置'});
  await form.getByLabel('Claude Provider ID').fill('xindu-real');

@@ -2,8 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyInstance } from 'fastify';
 
 export const platformApiExtras = [
-  { method: 'GET', path: '/api/settings', resource: 'platform', operations: ['settings'], category: 'Platform settings', description: 'Read public platform settings; secrets are excluded.', keywords: ['查看平台设置', '系统配置'] },
-  { method: 'PUT', path: '/api/settings', resource: 'platform', operations: ['update_settings'], category: 'Platform settings', description: 'Update supported platform settings; settings write permission required. Body: {settings: {key: string value}}.', keywords: ['修改平台设置', '更新系统配置'] },
+  { method: 'GET', path: '/api/settings', resource: 'platform', operations: ['settings'], category: 'Platform settings', description: 'Read public platform settings for appearance, session commands, status line and send protection. Only supported keys are returned.', keywords: ['查看平台设置', '系统配置'] },
+  { method: 'PUT', path: '/api/settings', resource: 'platform', operations: ['update_settings'], category: 'Platform settings', description: 'Update supported platform settings; settings write permission required. Send a settings object with string values for keys returned by platform.settings. Unknown keys are ignored.', keywords: ['修改平台设置', '更新系统配置'] },
   { method: 'GET', path: '/api/admin/server-resources', resource: 'monitor', operations: ['resources'], category: 'Monitoring', description: 'Read server resource snapshot; monitor permission required.', keywords: ['查看服务器资源', '系统监控', '内存 CPU'] },
   { method: 'GET', path: '/api/health', resource: 'platform', operations: ['health'], category: 'Monitoring', description: 'Read platform health and uptime.', keywords: ['服务健康检查', '运行状态'] },
   { method: 'GET', path: '/api/rbac/me', resource: 'role', operations: ['permissions'], category: 'Access control', description: 'Read current permissions, roles, feature catalog (features) and effective feature_limits.', keywords: ['查看当前用户权限', '我的角色', '功能权限目录'] },

@@ -16,7 +16,7 @@
 
 新回复的 `messages[].statistics` 可含模型请求数、原生工具调用数、Token 和费用估算。缺失表示未知，`complete=false` 表示只收到部分回执。不要把单轮数据当成账号账单。管理员本人在自己创建的项目 agent 中发送时，系统可自动批准当前工具调用，交互提问仍要由用户回答。
 
-调用 `platform_api.call` 的 `project.list`，取项目的 `tool_access.session_clients` 和 `agents`。对允许的 `opencode`、`deepseek` 或 `pi`，从对应的 `launch_providers` 选择有权使用的条目。账号和 API Key 共用一个选择项，空数组表示暂无已授权且目录就绪的来源。可用 `api_key_id` 在引擎之间匹配来源，提交时始终用目标引擎返回的 `id`。DeepSeek Harness 网页入口仍由用户在浏览器打开。
+调用 `platform_api.call` 的 `project.list`，取项目的 `tool_access.session_clients` 和 `agents`。对允许的 `opencode`、`deepseek` 或 `pi`，从对应的 `launch_providers` 选择有权使用的条目。账号和 API Key 共用一个选择项，空数组表示暂无已授权且目录就绪的来源。可用 `api_key_id` 在引擎之间匹配来源，提交时始终用目标引擎返回的 `id`。
 
 调用 `session.create` 时用实际返回的项目、Provider 和模型替换下面的占位符。省略 `launch_preference` 时使用该 Provider 的默认模型。每次新建使用独立的请求 ID。
 
@@ -26,7 +26,7 @@
 
 指定推理强度时，先取所选来源的 `reasoning_efforts[模型 ID]`，只在该列表包含目标值时传 `launch_preference.reasoning_effort`。省略时沿用原生设置。共享订阅的会话字段 `agent_account_label` 只显示账号名，匹配来源仍用 `api_key_id`。
 
-选择 Pi 时用 `cli_type=pi`，选择 DeepSeek Harness SDK 时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的附件和额度能力保持不可用。
+选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的附件和额度能力保持不可用。
 
 ## 常用平台接口
 

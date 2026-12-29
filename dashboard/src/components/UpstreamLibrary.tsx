@@ -224,6 +224,7 @@ export function UpstreamLibrary({
   loading,
   renderKey,
   nav,
+  addProvider,
 }: {
   upstreams: ApiUpstream[];
   legacy: Entry[];
@@ -232,6 +233,7 @@ export function UpstreamLibrary({
   refresh: () => void;
   loading: boolean;
   nav: ReactNode;
+  addProvider: ReactNode;
   renderKey: (props: KeyEditor) => ReactNode;
 }) {
   const client = useQueryClient();
@@ -353,6 +355,7 @@ export function UpstreamLibrary({
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
+          {addProvider}
           {!readOnly && (
             <button
               type="button"

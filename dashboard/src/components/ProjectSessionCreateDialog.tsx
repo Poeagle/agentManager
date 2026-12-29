@@ -73,9 +73,8 @@ function LaunchModel({phone,projectId,cli,account,value,onChange,known,effort,on
 }
 
 /** One creation flow for the project list and the workspace project rows. */
-export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionCreated, title, harnessUrl, onHarnessOpen }: {
+export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionCreated, title }: {
   phone?:PhoneContext; project: Project; onClose: () => void; onSessionCreated: (session: Session) => void; title?: string;
-  harnessUrl?: string; onHarnessOpen?: () => void;
 }) {
   const client = useQueryClient();
   // Leave marked text and its selection to the native IME until creation.
@@ -120,16 +119,16 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   // preparation (which creates no agent) permits an explicit cold start.
   const coldStart = !!selected && standby.isError;
   const mutation = useMutation({
-    mutationFn: async ({ mode, cli, name }: { name:string; mode: 'session'; cli?: string }) => {
-      if (!projectOpenModes(project).some((option) => option.mode === mode && option.cli === cli)) throw new Error('该打开方式未获授权');
-      const clientId=mode==='session'&&cli==='claude'?claudeInitialClientId.current:undefined;
-      const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode,
+    mutationFn: async ({ cli, name }: { name:string; cli: string }) => {
+      if (!projectOpenModes(project).some((option) => option.cli === cli)) throw new Error('该打开方式未获授权');
+      const clientId=cli==='claude'?claudeInitialClientId.current:undefined;
+      const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode: 'session',
         ...(phone && name ? {tab_name:name} : {}),
         ...(selected?{environment_id:selected.id,launch_preference:{model_id:activeModel!,...effort&&{reasoning_effort:effort}}}:{}),
         ...(!providers && model.trim() && environmentId ? {launch_preference:{model_id:model.trim(),...effort&&{reasoning_effort:effort}}} : {}),
         ...(clientId?{client_id:clientId}:{}),
-        ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
-        ...(mode === 'session' ? { cli_type: cli, ...(prepare&&!coldStart&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
+        ...((cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
+        cli_type: cli, ...(prepare&&!coldStart&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }),
       });
       if(result.session?.status!=='running'||!agentNativeId(result.session))
         throw Error('尚未确认引擎就绪，请先检查 agent 列表，避免重复创建。');
@@ -158,7 +157,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       void client.invalidateQueries({ queryKey: ['project-sessions', project.id] });
     },
   });
-  return <ProjectOpenDialog sessionOnly={!!phone} project={project} harnessUrl={onHarnessOpen ? harnessUrl : undefined} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
+  return <ProjectOpenDialog phone={!!phone} project={project} title={title} onClose={onClose} busy={mutation.isPending} error={mutation.error?.message}
     onModeChange={id => {
       if(selected)setPreferred(selected.api_key_id);
       setEngine(id);
@@ -166,7 +165,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       setEnvironmentId(undefined);
       setEnvironmentReady(false);
     }}
-    renderOptions={(mode, cli) => mode === 'session' && <>
+    renderOptions={cli => <>
       {phone && <div className="project-open-mode">
         <label htmlFor="phone-agent-name">名称</label>
         <textarea ref={nameField} id="phone-agent-name" aria-label="agent 名称" rows={1} wrap="off" maxLength={120}
@@ -213,18 +212,12 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       </label> : <label className="flex items-center gap-2 text-sm">
         使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>}
     </>}
-    isChoiceReady={(mode,cli)=>
-      mode!=='session'||(prepare ? canPrepare && (coldStart || (!!standby.data?.ready && !standby.isError)) : providers ? !!selected : cli!=='claude'||environmentReady)}
-    onOpen={(mode, cli) => {
-      if (mode === 'deepseek-harness') {
-        onHarnessOpen?.();
-        onClose();
-      } else {
-        // Explicit phone taps must still work if the IME omitted compositionend.
-        // Finish editing only after click so keyboard dismissal cannot move the target.
-        nameField.current?.blur();
-        const name=nameField.current?.value.replace(/[\r\n]+/g,' ').trim() ?? '';
-        mutation.mutate({ mode, cli, name });
-      }
+    isChoiceReady={cli => prepare ? canPrepare && (coldStart || (!!standby.data?.ready && !standby.isError)) : providers ? !!selected : cli!=='claude'||environmentReady}
+    onOpen={cli => {
+      // Explicit phone taps must still work if the IME omitted compositionend.
+      // Finish editing only after click so keyboard dismissal cannot move the target.
+      nameField.current?.blur();
+      const name=nameField.current?.value.replace(/[\r\n]+/g,' ').trim() ?? '';
+      mutation.mutate({ cli, name });
     }} />;
 }

@@ -4,6 +4,8 @@
 
 网页和渠道 superAgent 使用各自原生会话的 MCP。`agents.whoami` 核对当前身份。`history` 查询当前 agent 的归档，旧网页记录见[渠道历史](channels.md)。
 
+通过 `platform.settings` 读取公开平台设置。有设置写权限时，用 `platform.update_settings` 的 `body.settings` 只提交要修改的键和字符串值。未支持的键会被忽略，按返回的 `settings` 核对结果。
+
 ## 按需加载工具
 
 `feedback` 直接调用。`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
