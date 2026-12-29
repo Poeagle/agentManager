@@ -22,6 +22,9 @@ import {
   customerSources,
   forwardCustomerModel,
   issueCustomerKey,
+  editCustomerKey,
+  supportsBudget,
+  settleCustomerRequest,
   keyList,
   lookupCustomerKey,
   reserveCustomerRequest,
@@ -33,13 +36,30 @@ import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
 const base = '/v1';
-const create = z.strictObject({
-  account: z.string().length(24),
+const settings = {
   name: z.string().trim().min(1).max(80),
   models: z.array(z.string().min(1).max(160)).min(1).max(256),
+  daily_token_limit: z.number().int().min(1).max(1e12).nullable().optional(),
+  daily_usd_limit: z.number().min(0.000001).max(1e6).multipleOf(0.000001).nullable().optional(),
+  daily_limit: z.number().int().min(1).max(1000000).nullable(),
+  concurrency_limit: z.number().int().min(1).max(8),
+};
+const edit = z
+  .strictObject({
+    ...settings,
+    expires_at: z
+      .number()
+      .int()
+      .refine((t) => t > Date.now() && t <= Date.now() + 365 * 86400000),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0);
+const create = z.strictObject({
+  ...settings,
+  account: z.string().length(24),
   days: z.number().int().min(1).max(365).default(30),
-  daily_limit: z.number().int().min(1).max(1000000).default(100),
-  concurrency_limit: z.number().int().min(1).max(8).default(4),
+  daily_limit: settings.daily_limit.default(100),
+  concurrency_limit: settings.concurrency_limit.default(4),
   // Accept older dashboard tabs until they reload.
   authorized: z.literal(true).optional(),
 });
@@ -267,9 +287,19 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     if (!source?.info.enabled) return reply.code(403).send({ error: '上游账号不可用' });
     if (input.models.some((m) => !source.info.models.some((o) => o.model === m)))
       return reply.code(400).send({ error: '包含未启用的模型' });
+    if (input.daily_usd_limit != null && !supportsBudget(source.route, input.models))
+      return reply.code(400).send({ error: '所选模型缺少美元价格，请调整模型或清空金额上限' });
     const issued = issueCustomerKey(req.user!.id, source, input);
     if (!issued) return reply.code(409).send({ error: '已达到有效手动 Key 上限' });
     return issued;
+  });
+  app.patch<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
+    const parsed = edit.safeParse(req.body);
+    if (!parsed.success)
+      return reply.code(400).send({ error: '请检查名称、模型、使用限制和到期时间（未来 365 天内）' });
+    const result = editCustomerKey(req.params.id, req.user!.id, parsed.data);
+    if (result.status) return reply.code(result.status).send({ error: result.error });
+    return result;
   });
   app.get<{ Params: { id: string } }>(
     management + '/:id/clients',
@@ -351,7 +381,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         .run(id);
       if (result.changes) return { ok: true };
       if (db.prepare('SELECT 1 FROM customer_model_keys WHERE id=?').get(id))
-        return reply.code(409).send({ error: '请先撤销该 Key' });
+        return reply.code(409).send({ error: '请先作废该 Key' });
       return reply.code(404).send({ error: '手动 Key 不存在' });
     },
   );
@@ -404,12 +434,23 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
-        const callId =
+        const admission =
           count >= key.concurrency_limit || total >= 64
             ? undefined
             : reserveCustomerRequest(key.id, ip, selected.model, path, !!body.stream);
-        if (!callId) return fail(reply, 429, 'Request limit reached');
-        const log = captureCustomerCall(key.id, callId, body);
+        if (!admission) return fail(reply, 429, 'Request limit reached');
+        if (typeof admission === 'string') {
+          const reasons = {
+            daily_limit: 'Daily request limit reached',
+            daily_token_limit: 'Daily token limit reached',
+            daily_usd_limit: 'Daily USD budget reached',
+            usage_unknown: 'Daily usage unavailable',
+            usage_pending: 'Awaiting previous usage receipt',
+          };
+          return fail(reply, 429, reasons[admission], admission);
+        }
+        const log = captureCustomerCall(key.id, admission.id, body);
+        let usage: Record<string, number | null> | undefined;
         let status = 'failed',
           http: number | null = null;
         active.set(key.id, count + 1);
@@ -453,6 +494,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             monitorModelUsage(
               type === 'text/event-stream',
               (tokens) => {
+                usage = tokens;
                 log.receipt(tokens);
                 recordModelUsage('customer', key.id, tokens);
               },
@@ -473,6 +515,14 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           reply.raw.off('close', abort);
           total--;
           try {
+            settleCustomerRequest(
+              key.id,
+              admission.started,
+              source.route,
+              selected.model,
+              usage,
+              http !== null && http >= 400,
+            );
             log.finish(status, http);
           } catch {
             req.log.warn('Unable to save customer call details');

@@ -8,6 +8,8 @@ import { modelAccounts } from './index.js';
 import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
 import { providerApiUrl } from './codex/provider-probe.js';
+import { estimateProviderApiCost } from './provider-pricing.js';
+import { referenceRate } from './stdio/usage.js';
 import { useChatCompletions } from './model-source.js';
 
 export function privateIPv4(address: string) {
@@ -74,22 +76,129 @@ export function customerSources(
 }
 
 type Source = ReturnType<typeof customerSources>[number];
+
+type Tokens = Record<string, number | null>;
+type Route = Source['route'];
+const nanos = 1_000_000_000;
+function costNanos(route: Route | undefined, model: string, started: number, tokens: Tokens) {
+  if (!route) return null;
+  const at = new Date(started).toISOString();
+  try {
+    const price =
+      estimateProviderApiCost(route.baseUrl, route.billing, model, at, tokens) ??
+      referenceRate(model, at, tokens, route.billing);
+    const value = price && Math.round(price.amount * nanos);
+    return price?.unit === 'USD' && value != null && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function supportsBudget(route: Route, models: string[]) {
+  return models.every(
+    (model) =>
+      costNanos(route, model, Date.now(), { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 }) !==
+      null,
+  );
+}
+
+type DailyRow = {
+  id: string;
+  binding: string;
+  today: number;
+  day_tokens: number | null;
+  day_nanos: number | null;
+  day_pending: number;
+};
+const dayFields = `CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,
+ CASE WHEN day=date('now') THEN day_pending ELSE 0 END AS day_pending,day_tokens,day_nanos`;
+
+// Only pre-upgrade keys need a bounded reconstruction before the first new admission.
+// Counters then live independently of the rolling call history. Negative means unknown.
+function dailyUsage(row: DailyRow) {
+  if (!row.today) return { tokens: 0, cost: 0 };
+  if (row.day_tokens !== null) return { tokens: row.day_tokens, cost: row.day_nanos ?? -1 };
+  const calls = getDb()
+    .prepare(
+      `SELECT started_at,model,status,input_tokens,output_tokens,cached_tokens FROM customer_model_calls
+ WHERE key_id=? AND started_at>=unixepoch(date('now'))*1000 ORDER BY id DESC LIMIT 1000`,
+    )
+    .all(row.id) as {
+    started_at: number;
+    model: string;
+    status: string;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    cached_tokens: number | null;
+  }[];
+  if (calls.length < row.today) return { tokens: -1, cost: -1 };
+  let route: Route | undefined;
+  try {
+    route = modelAccounts.route(row.binding);
+  } catch {
+    /* Removed accounts may have no pricing metadata. */
+  }
+  let tokens = 0,
+    cost = 0;
+  for (const c of calls) {
+    if (c.input_tokens == null || c.output_tokens == null) {
+      if (c.status === 'failed') continue;
+      return { tokens: -1, cost: -1 };
+    }
+    tokens += c.input_tokens + c.output_tokens;
+    const price = costNanos(route, c.model, c.started_at, {
+      input_tokens: c.input_tokens,
+      output_tokens: c.output_tokens,
+      cached_input_tokens: c.cached_tokens,
+    });
+    cost = cost < 0 || price == null ? -1 : cost + price;
+  }
+  return { tokens, cost };
+}
+
+export function settleCustomerRequest(
+  id: string,
+  started: number,
+  route: Route,
+  model: string,
+  usage: Tokens | undefined,
+  rejected: boolean,
+) {
+  const tokens = usage ? usage.input_tokens! + usage.output_tokens! : rejected ? 0 : -1;
+  const cost = usage ? (costNanos(route, model, started, usage) ?? -1) : rejected ? 0 : -1;
+  getDb()
+    .prepare(
+      `UPDATE customer_model_keys SET day_pending=day_pending-1,
+ day_tokens=CASE WHEN day_tokens<0 OR @tokens<0 THEN -1 ELSE day_tokens+@tokens END,
+ day_nanos=CASE WHEN day_nanos<0 OR @cost<0 THEN -1 ELSE day_nanos+@cost END
+ WHERE id=@id AND day=date(@started/1000,'unixepoch') AND day_pending>0`,
+    )
+    .run({ id, started, tokens, cost });
+}
+
 export function keyList(user: string) {
   return getDb()
     .prepare(
-      `SELECT id,account,name,CASE WHEN issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AND key_suffix IS NOT NULL THEN 'sk-octo-••••••••'||key_suffix END AS masked_key,
+      `SELECT id,account,name,binding,issuer=? AND revoked_at IS NULL AS can_edit,CASE WHEN issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AND key_suffix IS NOT NULL THEN 'sk-octo-••••••••'||key_suffix END AS masked_key,
     issuer=? AND sealed_secret IS NULL AND revoked_at IS NULL AND expires_at>? AS can_restore,issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AS can_reveal,created_at,expires_at,revoked_at,last_used_at,
-    daily_limit,concurrency_limit,CASE WHEN day=date('now') THEN day_requests ELSE 0 END AS today,
+    NULLIF(daily_limit,0) AS daily_limit,daily_token_limit,daily_usd_limit,concurrency_limit,${dayFields},
     requests,receipts,CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
     CASE WHEN receipts>0 THEN output_tokens END AS output_tokens,
     CASE WHEN cache_receipts=receipts AND receipts>0 THEN cached_tokens END AS cached_tokens,
     models FROM customer_model_keys ORDER BY (revoked_at IS NULL AND expires_at>?) DESC,created_at DESC LIMIT 1000`,
     )
-    .all(user, Date.now(), user, Date.now(), user, Date.now(), Date.now())
+    .all(user, user, Date.now(), user, Date.now(), user, Date.now(), Date.now())
     .map((row) => {
-      const { models, ...info } = row as Record<string, unknown> & { models: string; account: string };
+      const data = row as DailyRow &
+        Record<string, unknown> & { models: string; account: string; can_edit: number };
+      const { models, binding, day_tokens, day_nanos, day_pending, ...info } = data;
+      const { tokens, cost } = dailyUsage(data);
       return {
         ...info,
+        can_edit: !!info.can_edit,
+        today_tokens: tokens < 0 ? null : tokens,
+        today_usd: cost < 0 ? null : cost / nanos,
+        pending: day_pending,
         can_restore: !!info.can_restore,
         can_reveal: !!info.can_reveal,
         models: JSON.parse(models) as string[],
@@ -103,7 +212,9 @@ export function issueCustomerKey(
     name: string;
     models: string[];
     days: number;
-    daily_limit: number;
+    daily_limit: number | null;
+    daily_token_limit?: number | null;
+    daily_usd_limit?: number | null;
     concurrency_limit: number;
   },
 ) {
@@ -121,8 +232,8 @@ export function issueCustomerKey(
   const now = Date.now();
   db.prepare(
     `INSERT INTO customer_model_keys
-    (id,issuer,account,binding,token_hash,sealed_secret,key_suffix,name,models,created_at,expires_at,daily_limit,concurrency_limit)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    (id,issuer,account,binding,token_hash,sealed_secret,key_suffix,name,models,created_at,expires_at,daily_limit,concurrency_limit,daily_token_limit,daily_usd_limit)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     issuer,
@@ -135,10 +246,87 @@ export function issueCustomerKey(
     JSON.stringify(input.models),
     now,
     now + input.days * 86400000,
-    input.daily_limit,
+    input.daily_limit ?? 0,
     input.concurrency_limit,
+    input.daily_token_limit ?? null,
+    input.daily_usd_limit ?? null,
   );
   return { id, secret, base_url: source.info.base_url };
+}
+
+export function editCustomerKey(
+  id: string,
+  user: string,
+  patch: {
+    name?: string;
+    models?: string[];
+    daily_limit?: number | null;
+    daily_token_limit?: number | null;
+    daily_usd_limit?: number | null;
+    concurrency_limit?: number;
+    expires_at?: number;
+  },
+) {
+  const db = getDb();
+  const row = db
+    .prepare(
+      'SELECT issuer,account,binding,models,revoked_at,daily_usd_limit,expires_at FROM customer_model_keys WHERE id=?',
+    )
+    .get(id) as
+    | {
+        issuer: string;
+        account: string;
+        binding: string;
+        models: string;
+        revoked_at: number | null;
+        daily_usd_limit: number | null;
+        expires_at: number;
+      }
+    | undefined;
+  if (!row) return { status: 404, error: '手动 Key 不存在' };
+  if (row.issuer !== user) return { status: 403, error: '仅签发管理员可编辑' };
+  if (row.revoked_at !== null) return { status: 409, error: '已作废的 Key 不可编辑' };
+  const source = customerSources(user, row.binding).find((s) => s.info.id === row.account && s.info.enabled);
+  if (!source) return { status: 403, error: '上游账号不可用' };
+  const models = patch.models ?? (JSON.parse(row.models) as string[]);
+  if (models.some((m) => !source.info.models.some((o) => o.model === m)))
+    return { status: 400, error: '包含未启用的模型' };
+  if (
+    (patch.daily_usd_limit === undefined ? row.daily_usd_limit : patch.daily_usd_limit) != null &&
+    !supportsBudget(source.route, models)
+  )
+    return { status: 400, error: '所选模型缺少美元价格，请调整模型或清空金额上限' };
+  return mainWrite(db, () => {
+    const now = Date.now();
+    if (
+      patch.expires_at !== undefined &&
+      row.expires_at <= now &&
+      Number(
+        db
+          .prepare('SELECT count(*) FROM customer_model_keys WHERE revoked_at IS NULL AND expires_at>?')
+          .pluck()
+          .get(now),
+      ) >= 1000
+    )
+      return { status: 409, error: '已达到有效手动 Key 上限' };
+    // Only fields from the strict edit schema may be updated. Never touch secrets or counters.
+    const fields: Record<string, unknown> = {};
+    if (patch.name !== undefined) fields.name = patch.name;
+    if (patch.models) fields.models = JSON.stringify(patch.models);
+    if (patch.daily_limit !== undefined) fields.daily_limit = patch.daily_limit ?? 0;
+    for (const name of ['concurrency_limit', 'daily_token_limit', 'daily_usd_limit', 'expires_at'] as const)
+      if (patch[name] !== undefined) fields[name] = patch[name];
+    const assignments = Object.keys(fields)
+      .map((k) => k + '=?')
+      .join(',');
+    const result = db
+      .prepare(
+        'UPDATE customer_model_keys SET ' + assignments + ' WHERE id=? AND issuer=? AND revoked_at IS NULL',
+      )
+      .run(...Object.values(fields), id, user);
+    if (!result.changes) return { status: 409, error: 'Key 已变化，请刷新' };
+    return { ok: true };
+  });
 }
 
 export function lookupCustomerKey(token: string) {
@@ -197,7 +385,7 @@ export function revealCustomerKey(id: string, user: string) {
   if (!row) return { status: 404, error: '手动 Key 不存在' };
   if (row.issuer !== user) return { status: 403, error: '仅签发管理员可查看密钥' };
   if (row.revoked_at !== null || row.expires_at <= Date.now() || !row.sealed_secret)
-    return { status: 409, error: '旧版、过期或已撤销的 Key 无法查看' };
+    return { status: 409, error: '旧版、过期或已作废的 Key 无法查看' };
   try {
     const secret = openAgentSecret(row.sealed_secret, 'customer-model:' + id);
     if (digest(secret) === row.token_hash) return { secret };
@@ -248,29 +436,41 @@ export function reserveCustomerRequest(
 ) {
   const db = getDb();
   return mainWrite(db, () => {
-    const accepted =
-      db
-        .prepare(
-          `UPDATE customer_model_keys SET requests=requests+1,
-      day_requests=CASE WHEN day=date('now') THEN day_requests+1 ELSE 1 END,
-      day=date('now'), last_used_at=?
-      WHERE id=? AND revoked_at IS NULL AND expires_at>?
-      AND (day IS NOT date('now') OR day_requests<daily_limit)`,
-        )
-        .run(Date.now(), id, Date.now()).changes === 1;
-    if (!accepted) return;
+    const row = db
+      .prepare(
+        `SELECT id,binding,daily_limit,daily_token_limit,daily_usd_limit,${dayFields}
+ FROM customer_model_keys WHERE id=? AND revoked_at IS NULL AND expires_at>?`,
+      )
+      .get(id, Date.now()) as
+      | (DailyRow & { daily_limit: number; daily_token_limit: number | null; daily_usd_limit: number | null })
+      | undefined;
+    if (!row || (row.daily_limit && row.today >= row.daily_limit)) return 'daily_limit';
+    const { tokens, cost } = dailyUsage(row);
+    if (row.daily_token_limit != null || row.daily_usd_limit != null) {
+      if (row.day_pending) return 'usage_pending';
+      if ((row.daily_token_limit != null && tokens < 0) || (row.daily_usd_limit != null && cost < 0))
+        return 'usage_unknown';
+      if (row.daily_token_limit != null && tokens >= row.daily_token_limit) return 'daily_token_limit';
+      if (row.daily_usd_limit != null && cost >= Math.round(row.daily_usd_limit * nanos))
+        return 'daily_usd_limit';
+    }
+    const started = Date.now();
+    db.prepare(
+      `UPDATE customer_model_keys SET requests=requests+1,day_requests=?,day_pending=?,day_tokens=?,day_nanos=?,
+ day=date(?/1000,'unixepoch'),last_used_at=? WHERE id=?`,
+    ).run(row.today + 1, row.day_pending + 1, tokens, cost, started, started, id);
     recordCustomerClient(id, ip, model);
     const call = db
       .prepare(
         'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream) VALUES(?,?,?,?,?,?)',
       )
-      .run(id, Date.now(), ip, model, protocol, Number(stream));
+      .run(id, started, ip, model, protocol, Number(stream));
     db.prepare('DELETE FROM customer_model_calls WHERE id<=?').run(Number(call.lastInsertRowid) - 20000);
     db.prepare(
       `DELETE FROM customer_model_calls WHERE key_id=? AND id<=(
       SELECT id FROM customer_model_calls WHERE key_id=? ORDER BY id DESC LIMIT 1 OFFSET 1000)`,
     ).run(id, id);
-    return Number(call.lastInsertRowid);
+    return { id: Number(call.lastInsertRowid), started };
   });
 }
 
@@ -304,7 +504,11 @@ function initialPrefix(payload: Record<string, unknown>) {
   // Object field order may change when a client reconnects. Arrays retain their order.
   const canonical = JSON.stringify(prefix, (_, value) =>
     value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
       : value,
   );
   return { prefix: digest(canonical) };

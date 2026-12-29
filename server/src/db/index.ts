@@ -663,6 +663,11 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
     addColumn('customer_model_keys','sealed_secret','TEXT');
     addColumn('customer_model_keys','key_suffix','TEXT');
     addColumn('customer_model_keys','concurrency_limit','INTEGER NOT NULL DEFAULT 4');
+    addColumn('customer_model_keys','daily_token_limit','INTEGER');
+    addColumn('customer_model_keys','daily_usd_limit','REAL');
+    addColumn('customer_model_keys','day_tokens','INTEGER');
+    addColumn('customer_model_keys','day_nanos','INTEGER');
+    addColumn('customer_model_keys','day_pending','INTEGER NOT NULL DEFAULT 0');
     addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
     addColumn('session_user_access','shared_history','TEXT');
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_isolated_recipient

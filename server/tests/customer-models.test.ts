@@ -1101,3 +1101,120 @@ it('detects a LAN key for free then streams a question through the saved Respons
   expect(requests).toHaveLength(11);
   expect((await list()).keys[0]).toMatchObject({ today: 4, receipts: 4, cached_tokens: 12 });
 });
+
+const edit = (id: string, payload: object, cookie = admin) =>
+  app.inject({ url: url + '/' + id, method: 'PATCH', headers: { cookie }, payload });
+
+it('edits exhausted manual keys without rotating the secret, clearing usage or granting other admins access', async () => {
+  const { key, two } = await setup('responses', 1);
+  const original = (await list()).keys[0];
+  expect(original.can_edit).toBe(true);
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect((await send(key, input)).statusCode).toBe(429);
+  const other =
+    'agentmanager_session=' +
+    createSession(createUser({ username: 'second-admin', password: 'fixture-only', role: 'admin' }).id);
+  for (const user of [reader, other])
+    expect((await edit(key.id, { daily_limit: 9 }, user)).statusCode).toBe(403);
+  for (const payload of [
+    {},
+    { name: ' ' },
+    { account: two.id },
+    { models: ['not-offered'] },
+    { daily_limit: 0 },
+    { daily_token_limit: -1 },
+    { daily_usd_limit: 0 },
+    { expires_at: 1 },
+    { concurrency_limit: 9 },
+    { today: 0 },
+  ])
+    expect((await edit(key.id, payload)).statusCode).toBe(400);
+  expect(
+    (
+      await edit(key.id, {
+        daily_limit: 4,
+        name: 'new',
+        concurrency_limit: 3,
+        models: ['m2'],
+        daily_token_limit: 14,
+      })
+    ).json(),
+  ).toEqual({ ok: true });
+  expect((await list()).keys[0]).toMatchObject({
+    id: key.id,
+    name: 'new',
+    today: 1,
+    requests: 1,
+    today_tokens: 7,
+    daily_limit: 4,
+    daily_token_limit: 14,
+    expires_at: original.expires_at,
+    concurrency_limit: 3,
+  });
+  expect((await send(key, input)).statusCode).toBe(403);
+  const next = { ...input, model: 'm2' };
+  expect((await send(key, next)).statusCode).toBe(200);
+  expect((await send(key, next)).json().error.code).toBe('daily_token_limit');
+  expect((await send(key)).statusCode).toBe(200);
+  expect((await list()).keys[0]).toMatchObject({ today: 2, today_tokens: 14 });
+  expect((await edit(key.id, { daily_limit: null, daily_token_limit: null })).statusCode).toBe(200);
+  expect((await send(key, next)).statusCode).toBe(200);
+  await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } });
+  expect((await edit(key.id, { name: 'revive' })).statusCode).toBe(409);
+  expect((await send(key)).statusCode).toBe(401);
+});
+
+it('applies token budgets on creation, blocks missing receipts, and resets by UTC admission day', async () => {
+  const { one } = await setup();
+  const issued = await issue(one.id, { daily_limit: null, daily_token_limit: 7 });
+  expect(issued.statusCode).toBe(200);
+  const key = issued.json();
+  upstream.mockResolvedValueOnce(Response.json({ output: [] }));
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect((await send(key, input)).json().error.code).toBe('usage_unknown');
+  getDb().prepare("UPDATE customer_model_keys SET day=date('now','-1 day') WHERE id=?").run(key.id);
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect((await send(key, input)).json().error.code).toBe('daily_token_limit');
+  expect((await list()).keys.find((k: any) => k.id === key.id)).toMatchObject({
+    today: 1,
+    requests: 2,
+    today_tokens: 7,
+    daily_limit: null,
+  });
+});
+
+it('uses cached input pricing for daily USD budgets, preserves spent amounts and rejects unpriced models', async () => {
+  const { one, key } = await setup();
+  expect((await issue(one.id, { daily_usd_limit: 1 })).statusCode).toBe(400);
+  expect((await edit(key.id, { daily_usd_limit: 1 })).statusCode).toBe(400);
+  const pricing = await import('../src/services/agents/provider-pricing.js');
+  vi.spyOn(pricing, 'estimateProviderApiCost').mockImplementation((_base, _fields, _model, _at, tokens) => {
+    if (!tokens || tokens.cached_input_tokens == null) return null;
+    const breakdown = {
+      input: (tokens.input_tokens! - tokens.cached_input_tokens) * 0.001,
+      cache: tokens.cached_input_tokens * 0.0001,
+      output: tokens.output_tokens! * 0.002,
+      reasoning: null,
+    };
+    return {
+      amount: breakdown.input + breakdown.cache + breakdown.output,
+      unit: 'USD',
+      breakdown,
+      multiplier: 1,
+      rateVersion: 'test',
+    };
+  });
+  expect((await edit(key.id, { daily_usd_limit: 0.0063 })).statusCode).toBe(200);
+  upstream.mockResolvedValueOnce(
+    Response.json({
+      usage: { input_tokens: 5, output_tokens: 2, input_tokens_details: { cached_tokens: 3 } },
+    }),
+  );
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect((await list()).keys[0]).toMatchObject({ today_usd: 0.0063, today_tokens: 7 });
+  expect((await send(key, input)).json().error.code).toBe('daily_usd_limit');
+  expect((await edit(key.id, { daily_usd_limit: 1, daily_limit: 10 })).statusCode).toBe(200);
+  expect((await send(key, input)).statusCode).toBe(200);
+  expect((await send(key, input)).json().error.code).toBe('usage_unknown');
+  expect((await list()).keys[0]).toMatchObject({ today_usd: null, today_tokens: 14 });
+});

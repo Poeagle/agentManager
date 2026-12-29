@@ -85,7 +85,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动撤销。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
 
 管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。`network` 为 `local` 时仅限本机，`lan` 为可信局域网 HTTP 入口，`https` 为 HTTPS 代理。直接使用返回的完整 Base URL，不能把回环地址直接改为服务器 IP。模型探测报端口拒绝连接时，先核对监听地址和端口。
 
@@ -97,9 +97,17 @@ python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSO
 JSON
 ```
 
+签发管理员用 `customer_key.update` 编辑 `can_edit=true` 的手动 Key。例如通过 `platform_api.call` 提交以下参数。
+
+```json
+{"resource":"customer_key","operation":"update","path_params":{"id":"<手动 Key ID>"},"body":{"daily_limit":200,"daily_token_limit":500000,"daily_usd_limit":5},"request_id":"<独立请求 ID>"}
+```
+
+至少传一个要改的字段。可改名称、原账号下的可用模型、并发、到期时间 `expires_at`（未来 365 天内的 Unix 毫秒）和日限。保留原密钥、账号和计数。创建和编辑均可设置每日次数、`daily_token_limit`（1 至 10¹²，输入含缓存加输出）和 `daily_usd_limit`（0.000001 至 1000000 美元，最多六位小数）。任一日限传 null 表示不限。金额按模型价格与适用倍率估算，无美元价格时无法启用。UTC 零点重置。按受理日归属，启用 Token 或金额日限时逐笔结算，并发为 1，最后一笔可能超额。用列表读回 `today`、`today_tokens`、`today_usd` 和在途数 `pending`。已作废 Key 不能编辑。
+
 客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。探测成功仅代表模型列表可读。提问时传无状态文本，`stream:true` 返回 SSE。Chat Completions 使用函数工具。Responses 也支持 `custom`、`namespace` 和 `execution: "client"` 的 `tool_search`。传完整的内联历史并保留 `call_id`。同一把 Key 供多人使用时，每段对话传独立且稳定的 `session-id`。会话头优先于请求体的 `prompt_cache_key`。两者都省略时按初始提示、工具和首条用户消息分组，相同开场可能同组。实际缓存命中看逐次调用的 `cached_tokens`。自动模式混入本地工具的网页搜索和图片生成声明会移除。禁止指定托管工具、文件和已存会话引用。
 
-400 先核对协议，再按 `error.code` 排查。受理前的 `unsupported_input`、`unsupported_tools` 和 `unsupported_parameter` 分别检查历史内容、工具类型和请求参数，不扣次数。401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 表示达到请求或并发上限。502 表示上游失败，勿自动重复提交。
+400 先核对协议，再按 `error.code` 排查。受理前的 `unsupported_input`、`unsupported_tools` 和 `unsupported_parameter` 分别检查历史内容、工具类型和请求参数，不扣次数。401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 查看次数、Token、金额日限或并发，`usage_pending` 等待前一笔结算，`usage_unknown` 表示当日回执或计价不完整，相关额度暂停使用。502 表示上游失败，勿自动重复提交。
 
 ```sh
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
@@ -119,7 +127,7 @@ curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 
 查某个手动 Key 的来源 IP 和次数，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"clients","path_params":{"id":"<手动 Key ID>"}}`。`clients` 按最近活动时间 `last_seen` 倒序，`requests` 计已受理推理，`probes` 单列成功的模型列表查询。`other` 汇总 256 个地址以外的请求，`unknown` 表示代理来源不明，`unattributed` 是没有 IP 记录的历史请求。
 
-仅在用户明确要求并指定私密接收方式时，签发管理员可对 `can_reveal=true` 的 Key 使用私密传输取回原文。旧版、过期、撤销的 Key 返回 409，内部 Key 不支持。禁止把密钥写入普通响应。
+仅在用户明确要求并指定私密接收方式时，签发管理员可对 `can_reveal=true` 的 Key 使用私密传输取回原文。旧版、过期、作废的 Key 返回 409，内部 Key 不支持。禁止把密钥写入普通响应。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'
@@ -127,6 +135,6 @@ python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSO
 JSON
 ```
 
-按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要撤销时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。
+按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要作废时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。
 
-撤销保留用量和记录。用户明确授权永久删除该手动 Key 及历史后，管理员先确认已撤销，再通过 `platform_api.call` 传 `{"resource":"customer_key","operation":"delete","path_params":{"id":"<已撤销的手动 Key ID>"},"request_id":"<独立请求 ID>"}`。成功返回 `ok`，用列表核对已移除。删除同时清除该 Key 的 IP 统计、调用记录和加密正文，保留上游账号。403 核对管理员权限，404 核对 ID，409 检查撤销状态及在途请求。
+作废保留用量和记录。用户明确授权永久删除该手动 Key 及历史后，管理员先确认已作废，再通过 `platform_api.call` 传 `{"resource":"customer_key","operation":"delete","path_params":{"id":"<已作废的手动 Key ID>"},"request_id":"<独立请求 ID>"}`。成功返回 `ok`，用列表核对已移除。删除同时清除该 Key 的 IP 统计、调用记录和加密正文，保留上游账号。403 核对管理员权限，404 核对 ID，409 检查作废状态及在途请求。

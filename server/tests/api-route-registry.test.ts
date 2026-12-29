@@ -126,7 +126,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/archive',transport:'user'}]);
     expect(catalog.describe('GET /api/sessions/:id/conversation/archive', {agent_api:'read'})?.parameters)
       .toContain('statistics.conclusion');
-    expect(catalog.search('删除已撤销的客户 API Key',{settings:'write'},1,'DELETE')).toMatchObject([
+    expect(catalog.search('编辑客户 API Key 每日 Token 上限和金额上限',{settings:'write'},1,'PATCH')).toMatchObject([
+      {endpoint_id:'PATCH /api/agent-management/customer-keys/:id',invoke:true}]);
+    expect(catalog.search('删除已作废的客户 API Key',{settings:'write'},1,'DELETE')).toMatchObject([
       {endpoint_id:'DELETE /api/agent-management/customer-keys/:id/record',invoke:true}]);
     expect(catalog.search('客户 Key 逐次调用记录',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);

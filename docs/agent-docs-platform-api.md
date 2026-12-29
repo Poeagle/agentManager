@@ -2,6 +2,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.36.0 新增 `customer_key.update`，签发管理员按手动 Key ID 编辑名称、模型、并发、到期时间和三类日限，创建也可限制每日 Token 与预估美元金额。见[参数、用量与超额语义](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。作废仍通过 `customer_key.revoke` 保留历史。
+
 7.35.3 明确 `customer_key.calls` 的 `http_status` 仅表示上游 HTTP 状态。订阅流式请求收到 200 后，无法识别的响应按 `response.failed` 结束。详见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
 ## 客户 Key 探测成功后提问

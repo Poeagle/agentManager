@@ -7,7 +7,7 @@ import type { AgentCostEstimate, AgentStatistics, TokenCostBreakdown } from '../
 
 type Tokens = Record<string, number | null>;
 // Fresh installations can have a bundled rate before the first pricing sync.
-function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields']) {
+export function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields']) {
   const id = officialModelId(model);
   const catalog = modelApiCatalog(id);
   if (!catalog) return;

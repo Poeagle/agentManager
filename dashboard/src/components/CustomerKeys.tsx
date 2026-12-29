@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
 import { copyConversationText } from '../lib/conversation-clipboard';
-import { estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
+import {
+  beijingDateTimeInput,
+  parseBeijingDateTime,
+  estimatedServerNow,
+  formatDisplayTimestamp,
+} from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import './CustomerKeys.css';
 import { CustomerCalls } from './CustomerCalls';
@@ -37,6 +42,12 @@ type Key = {
   base_url?: string;
   concurrency_limit: number | null;
   created_at?: number;
+  can_edit?: boolean;
+  daily_token_limit?: number | null;
+  daily_usd_limit?: number | null;
+  today_tokens?: number | null;
+  today_usd?: number | null;
+  pending?: number;
   can_reveal?: boolean;
   masked_key?: string | null;
   can_restore?: boolean;
@@ -62,6 +73,19 @@ const button = 'agent-management-button';
 const primary = button + ' agent-management-button--primary';
 const count = (n: number | null) => n?.toLocaleString() ?? '—';
 
+const usd = (amount?: number | null) =>
+  amount == null
+    ? '—'
+    : amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+function budgetStatus(k: Key) {
+  if (k.daily_limit && k.today >= k.daily_limit) return '已达日限';
+  if ((k.daily_token_limit && k.today_tokens == null) || (k.daily_usd_limit && k.today_usd == null))
+    return '用量未知';
+  if (k.daily_token_limit && k.today_tokens! >= k.daily_token_limit) return 'Token 达限';
+  if (k.daily_usd_limit && k.today_usd! >= k.daily_usd_limit) return '金额达限';
+  if ((k.daily_token_limit || k.daily_usd_limit) && k.pending) return '待结算';
+  return '有效';
+}
 type Client = {
   ip: string;
   requests: number;
@@ -141,7 +165,7 @@ function KeyAccess({
           ) : (
             <span className="ck-muted">
               {item.revoked_at
-                ? '已撤销'
+                ? '已作废'
                 : item.expires_at && item.expires_at <= estimatedServerNow()
                   ? '已过期'
                   : item.can_restore
@@ -374,7 +398,7 @@ function KeyDetails({
           <div>
             <dt>今日调用 / 日限</dt>
             <dd>
-              {count(item.today)} / {count(item.daily_limit)}
+              {count(item.today)} / {item.daily_limit ? count(item.daily_limit) : '不限'}
             </dd>
           </div>
           <div>
@@ -393,6 +417,19 @@ function KeyDetails({
           </div>
           {!item.agents && (
             <>
+              <div>
+                <dt>今日 Token / 上限</dt>
+                <dd>
+                  {count(item.today_tokens ?? null)} /{' '}
+                  {item.daily_token_limit ? count(item.daily_token_limit) : '不限'}
+                </dd>
+              </div>
+              <div>
+                <dt>今日预估 USD / 上限</dt>
+                <dd>
+                  {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit) : '不限'}
+                </dd>
+              </div>
               <div>
                 <dt>创建时间</dt>
                 <dd>{time(item.created_at)}</dd>
@@ -490,8 +527,12 @@ function CopyAddress({ url, name, sensitive = false }: { url: string; name: stri
   );
 }
 
-function ModelPicker({ models }: { models: Account['models'] }) {
-  const [selected, setSelected] = useState(() => models.slice(0, 1).map((m) => m.model));
+function ModelPicker({ models, initial }: { models: Account['models']; initial?: string[] }) {
+  const [selected, setSelected] = useState(() =>
+    initial
+      ? models.filter((m) => initial.includes(m.model)).map((m) => m.model)
+      : models.slice(0, 1).map((m) => m.model),
+  );
   const all = selected.length === models.length;
   return (
     <div role="group" aria-label="可用模型" className="ck-models">
@@ -530,19 +571,30 @@ function ModelPicker({ models }: { models: Account['models'] }) {
   );
 }
 
-function KeyLimits() {
-  const [daily, setDaily] = useState('100');
-  const [concurrency, setConcurrency] = useState('4');
+function KeyLimits({ item }: { item?: Key }) {
+  const [daily, setDaily] = useState(item ? String(item.daily_limit ?? '') : '100');
+  const [concurrency, setConcurrency] = useState(String(item?.concurrency_limit ?? 4));
+  const [tokens, setTokens] = useState(String(item?.daily_token_limit ?? ''));
+  const [budget, setBudget] = useState(String(item?.daily_usd_limit ?? ''));
   const [days, setDays] = useState('30');
   return (
-    <details className="ck-limits">
+    <details className="ck-limits" open={!!item}>
       <summary>
-        <ChevronRight size={14} /> <span>使用限制</span>
+        <ChevronRight size={14} />
+        <span>使用限制</span>
         <span className="ck-muted ml-auto">
-          每天 {daily || '—'} 次 · 并发 {concurrency || '—'} · {days || '—'} 天
+          {[
+            daily && daily + ' 次',
+            tokens && tokens + ' Token',
+            budget && budget + ' USD',
+            '并发 ' + (tokens || budget ? '1' : concurrency || '—'),
+            !item && days + ' 天',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
       </summary>
-      <div className="grid grid-cols-3 gap-2 pt-2">
+      <div className="ck-limit-fields">
         <label>
           每日请求上限
           <input
@@ -550,9 +602,34 @@ function KeyLimits() {
             min="1"
             max="1000000"
             name="limit"
+            placeholder="不限"
             value={daily}
             onChange={(e) => setDaily(e.target.value)}
-            required
+          />
+        </label>
+        <label>
+          每日 Token 上限
+          <input
+            type="number"
+            min="1"
+            max="1000000000000"
+            name="tokens"
+            placeholder="不限"
+            value={tokens}
+            onChange={(e) => setTokens(e.target.value)}
+          />
+        </label>
+        <label>
+          每日金额上限（USD）
+          <input
+            type="number"
+            min="0.000001"
+            step="0.000001"
+            max="1000000"
+            name="budget"
+            placeholder="不限"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
           />
         </label>
         <label>
@@ -562,24 +639,52 @@ function KeyLimits() {
             min="1"
             max="8"
             name="concurrency"
-            value={concurrency}
+            required
+            readOnly={!!(tokens || budget)}
+            value={tokens || budget ? '1' : concurrency}
             onChange={(e) => setConcurrency(e.target.value)}
-            required
           />
         </label>
-        <label>
-          有效天数
-          <input
-            type="number"
-            min="1"
-            max="365"
-            name="days"
-            value={days}
-            onChange={(e) => setDays(e.target.value)}
-            required
-          />
-        </label>
+        <input type="hidden" name="configuredConcurrency" value={concurrency} />
+        {item ? (
+          <label className="ck-expiration">
+            到期时间（北京时间）
+            <input
+              type="datetime-local"
+              name="expires"
+              required
+              defaultValue={beijingDateTimeInput(item.expires_at!)}
+            />
+          </label>
+        ) : (
+          <label>
+            有效天数
+            <input
+              type="number"
+              min="1"
+              max="365"
+              name="days"
+              required
+              value={days}
+              onChange={(e) => setDays(e.target.value)}
+            />
+          </label>
+        )}
       </div>
+      <p className="ck-muted">
+        日限留空为不限，每天北京时间 08:00 重置。Token 按输入和输出合计，金额按模型价格预估。
+      </p>
+      {(tokens || budget) && (
+        <p className="ck-muted">
+          按回执逐笔结算，同时仅允许 1 次调用。单次可能超额，达限或用量未知时暂停后续请求。
+        </p>
+      )}
+      {item && (
+        <p className="ck-muted">
+          今日已用 {count(item.today)} 次 · {count(item.today_tokens ?? null)} Token · 预估{' '}
+          {usd(item.today_usd)} USD
+        </p>
+      )}
     </details>
   );
 }
@@ -593,9 +698,10 @@ export function CustomerKeys() {
   });
   const [account, setAccount] = useState('');
   const [create, setCreate] = useState<Account>();
+  const [editing, setEditing] = useState<Key>();
   const [pendingKey, setPendingKey] = useState<Key>();
   const deleting = !!pendingKey?.revoked_at;
-  const action = deleting ? '删除' : '撤销';
+  const action = deleting ? '删除' : '作废';
   const nameInput = useRef<HTMLInputElement>(null);
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -628,14 +734,12 @@ export function CustomerKeys() {
         ? '使用中'
         : '空闲'
       : k.revoked_at
-        ? '已撤销'
+        ? '已作废'
         : k.expires_at && k.expires_at <= estimatedServerNow()
           ? '已过期'
           : !byId.get(k.account)?.enabled
             ? '账号不可用'
-            : k.daily_limit && k.today >= k.daily_limit
-              ? '已达日限'
-              : '有效';
+            : budgetStatus(k);
 
   const visible = keys.filter(
     (k) =>
@@ -665,6 +769,7 @@ export function CustomerKeys() {
   function close() {
     setDetail('');
     setCreate(undefined);
+    setEditing(undefined);
     setPendingKey(undefined);
     setSecret('');
     setError('');
@@ -680,23 +785,40 @@ export function CustomerKeys() {
     setBusy(true);
     setError('');
     try {
-      const result = await fetchJSON<{ secret: string }>(path, {
-        method: 'POST',
-        body: JSON.stringify({
-          account: create.id,
-          name: form.get('name'),
-          models: form.getAll('model'),
-          daily_limit: Number(form.get('limit')),
-          concurrency_limit: Number(form.get('concurrency')),
-          days: Number(form.get('days')),
-        }),
-      });
-      reset();
-
-      setSecret(result.secret);
+      const limit = (field: string) => (form.get(field) ? Number(form.get(field)) : null);
+      const settings = {
+        name: form.get('name'),
+        models: form.getAll('model'),
+        daily_limit: limit('limit'),
+        daily_token_limit: limit('tokens'),
+        daily_usd_limit: limit('budget'),
+        concurrency_limit: Number(form.get('configuredConcurrency')),
+      };
+      if (editing) {
+        const expires = String(form.get('expires'));
+        const expires_at =
+          expires === beijingDateTimeInput(editing.expires_at!) ? undefined : parseBeijingDateTime(expires);
+        if (
+          expires_at !== undefined &&
+          !(expires_at > estimatedServerNow() && expires_at <= estimatedServerNow() + 365 * 86400000)
+        )
+          throw Error('到期时间须在未来 365 天内');
+        await fetchJSON(path + '/' + editing.id, {
+          method: 'PATCH',
+          body: JSON.stringify({ ...settings, expires_at }),
+        });
+        close();
+      } else {
+        const result = await fetchJSON<{ secret: string }>(path, {
+          method: 'POST',
+          body: JSON.stringify({ ...settings, account: create.id, days: Number(form.get('days')) }),
+        });
+        reset();
+        setSecret(result.secret);
+      }
       void query.refetch();
     } catch (ex) {
-      setError(ex instanceof Error ? ex.message : '创建结果未知，请刷新列表核对');
+      setError(ex instanceof Error ? ex.message : '操作结果未知，请刷新列表核对');
     } finally {
       setBusy(false);
     }
@@ -800,7 +922,19 @@ export function CustomerKeys() {
               }}
             >
               <option value="">全部状态</option>
-              {['使用中', '空闲', '有效', '已达日限', '已过期', '已撤销', '账号不可用'].map((v) => (
+              {[
+                '使用中',
+                '空闲',
+                '有效',
+                '已达日限',
+                'Token 达限',
+                '金额达限',
+                '用量未知',
+                '待结算',
+                '已过期',
+                '已作废',
+                '账号不可用',
+              ].map((v) => (
                 <option key={v}>{v}</option>
               ))}
             </select>
@@ -838,7 +972,7 @@ export function CustomerKeys() {
                 <th>Key 名称 / agent</th>
                 <th>上游账号 / 模型</th>
                 <th>状态</th>
-                <th>今日请求 / 日限</th>
+                <th>今日用量 / 日限</th>
                 <th>Token 用量</th>
                 <th>到期时间</th>
                 <th>操作</th>
@@ -886,8 +1020,20 @@ export function CustomerKeys() {
                           <span className="ck-muted">/ {count(k.daily_limit)}</span>
                           <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
                         </>
-                      ) : (
+                      ) : k.agents ? (
                         <small>共 {count(k.requests)} 次</small>
+                      ) : (
+                        <span className="ck-muted">/ 不限</span>
+                      )}
+                      {k.daily_token_limit != null && (
+                        <small>
+                          Token {count(k.today_tokens ?? null)} / {count(k.daily_token_limit)}
+                        </small>
+                      )}
+                      {k.daily_usd_limit != null && (
+                        <small>
+                          USD {usd(k.today_usd)} / {usd(k.daily_usd_limit)}
+                        </small>
                       )}
                     </td>
                     <td>
@@ -913,6 +1059,17 @@ export function CustomerKeys() {
                         <button className="ck-link" onClick={() => setDetail(k.id)}>
                           详情
                         </button>
+                        {k.can_edit && a?.enabled && !k.agents && !k.revoked_at && (
+                          <button
+                            className="ck-link"
+                            onClick={() => {
+                              setEditing(k);
+                              setCreate(a);
+                            }}
+                          >
+                            编辑
+                          </button>
+                        )}
                         {!k.agents && (
                           <button className="ck-link" onClick={() => setLog(k)}>
                             调用记录
@@ -920,7 +1077,7 @@ export function CustomerKeys() {
                         )}
                         {!k.agents && (
                           <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
-                            {k.revoked_at ? '删除' : '撤销'}
+                            {k.revoked_at ? '删除' : '作废'}
                           </button>
                         )}
                       </div>
@@ -969,11 +1126,7 @@ export function CustomerKeys() {
         />
       )}
       {log && (
-        <CustomerCalls
-          name={log.name}
-          url={path + '/' + log.id + '/calls'}
-          onClose={() => setLog(undefined)}
-        >
+        <CustomerCalls name={log.name} url={path + '/' + log.id + '/calls'} onClose={() => setLog(undefined)}>
           <Clients id={log.id} onRefresh={() => void query.refetch()} />
         </CustomerCalls>
       )}
@@ -981,9 +1134,9 @@ export function CustomerKeys() {
         <Dialog
           appearance="manager"
           size="lg"
-          width={secret ? 740 : 540}
+          width={secret ? 740 : 592}
           initialFocus={nameInput}
-          title={secret ? 'API Key 已创建' : '创建 API Key'}
+          title={secret ? 'API Key 已创建' : editing ? '编辑 API Key' : '创建 API Key'}
           busy={busy}
           onClose={close}
         >
@@ -1002,7 +1155,11 @@ export function CustomerKeys() {
                 <div className="ck-fields">
                   <label>
                     上游账号
-                    <select value={create.id} onChange={(e) => setCreate(byId.get(e.target.value))}>
+                    <select
+                      disabled={!!editing}
+                      value={create.id}
+                      onChange={(e) => setCreate(byId.get(e.target.value))}
+                    >
                       {available.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}
@@ -1012,13 +1169,22 @@ export function CustomerKeys() {
                   </label>
                   <label>
                     Key 名称
-                    <input ref={nameInput} required name="name" maxLength={80} placeholder="例如项目联调" />
+                    <input
+                      defaultValue={editing?.name}
+                      ref={nameInput}
+                      required
+                      name="name"
+                      maxLength={80}
+                      placeholder="例如项目联调"
+                    />
                   </label>
                 </div>
-                <ModelPicker key={create.id} models={create.models} />
-                <KeyLimits />
+                <ModelPicker initial={editing?.models} key={create.id} models={create.models} />
+                <KeyLimits item={editing} />
                 <p className="ck-muted">
-                  系统会记录来源 IP 和用量，并加密保存近期请求与回复，正文仅签发人可见。
+                  {editing
+                    ? '保存后新请求立即生效。密钥、上游账号、已用额度及调用记录保持不变。'
+                    : '系统会记录来源 IP 和用量，并加密保存近期请求与回复，正文仅签发人可见。'}
                 </p>
               </fieldset>
               {error && (
@@ -1031,7 +1197,7 @@ export function CustomerKeys() {
                   取消
                 </button>
                 <button className={primary} disabled={busy}>
-                  {busy ? '创建中…' : '创建'}
+                  {editing ? (busy ? '保存中…' : '保存') : busy ? '创建中…' : '创建'}
                 </button>
               </footer>
             </form>
@@ -1044,10 +1210,10 @@ export function CustomerKeys() {
             {deleting ? (
               <>
                 将永久删除「{pendingKey.name}」及其调用记录、请求和回复正文、IP
-                统计。此操作无法撤销，上游账号不受影响。
+                统计。此操作不可恢复，上游账号不受影响。
               </>
             ) : (
-              <>撤销「{pendingKey.name}」后，该 Key 将无法发起新请求。已记录的用量会保留。</>
+              <>「{pendingKey.name}」将永久失效，无法恢复或发起新请求。调用记录和用量会保留。</>
             )}
           </p>
           {error && <p role="alert">{error}</p>}
