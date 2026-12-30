@@ -351,9 +351,9 @@ export const ConversationBubble = memo(function ConversationBubble({
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
-    {deliveredReport && <span className="session-chat-kind">
-      已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
-    </span>}
+    {deliveredReport?.delivered_content == null && deliveredReport?.content && (
+      <span className="session-chat-kind">历史仅留汇报正文</span>
+    )}
     {message.queued && onCancelQueued && (
       <button
         type="button"
@@ -433,7 +433,6 @@ export const ConversationBubble = memo(function ConversationBubble({
     switch (report?.status) {
       case 'pending': reportStatus = report.error ? '待重试' : report.content ? '待投递' : '等待评估'; break;
       case 'sending': reportStatus = '正在处理'; break;
-      case 'sent': reportStatus = '已投递'; break;
       case 'failed': reportStatus = '汇报失败'; break;
       case 'cancelled':
         reportStatus = report.error === 'superAgent 已保留在网页' || report.error === '项目经理已保留在网页' ? '留在网页'

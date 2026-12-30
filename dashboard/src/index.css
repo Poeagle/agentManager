@@ -27,7 +27,8 @@
   --app-font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif;
   --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --default-prose-font: "Source Serif 4 Variable", "Noto Serif SC Variable", "Songti SC", SimSun, serif;
-  --default-prose-weight: 500;
+  --default-prose-weight: 475;
+  --custom-prose-weight: 425;
   --prose-text: var(--default-prose-weight) var(--phone-font-size, 1.0625rem)/1.78 var(--default-prose-font);
   --reading-font-size: max(14px, .875rem);
   --code-font-size: max(13px, .8125rem);

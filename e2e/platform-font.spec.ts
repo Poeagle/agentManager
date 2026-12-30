@@ -30,6 +30,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  };
  await expect(picker).toContainText('阅读默认');
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','17px');
+ await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-weight','475',{timeout:1200});
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-family',/Source Serif 4 Variable.*Noto Serif SC Variable/);
  const client = await page.context().newCDPSession(page);
  await client.send('DOM.enable');
@@ -57,7 +58,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await dialog.getByLabel('字体来源').selectOption({label:'内置'});
  const comparison = dialog.locator('.font-picker-list');
  await expect(comparison.getByRole('button')).toHaveCount(7);
- for (const [label, weight] of [['阅读默认', '500'], ['内置黑体', '450']]) {
+ for (const [label, weight] of [['阅读默认', '475'], ['内置黑体', '425']]) {
    const row = comparison.getByRole('button',{name:new RegExp(label)});
    await expect(row.getByText('阅读与排版 · Agents 123')).toHaveCSS('font-weight', weight);
  }

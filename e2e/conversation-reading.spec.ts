@@ -572,7 +572,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(form).toHaveCSS('background-color', 'rgb(255, 254, 250)');
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
-  await expect(prose).toHaveCSS('font-weight', '500');
+  await expect(prose).toHaveCSS('font-weight', '475');
   await expect(page.locator('body')).toHaveCSS('font-weight', '450');
   await expect(feed.locator('.session-chat-user-text').first()).toHaveCSS('font-weight', '450');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
@@ -651,7 +651,7 @@ test('conversation controls share the project toolbar and rich content remains n
   }
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
-  await expect(prose).toHaveCSS('font-weight', '500');
+  await expect(prose).toHaveCSS('font-weight', '475');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -724,10 +724,13 @@ test('conversation controls share the project toolbar and rich content remains n
   await settings.getByRole('button',{name:/Arial/}).click();
   await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
-  for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor'), settings.getByLabel('字体预览')]) {
+  for (const [text, weight] of [
+    [prose,'425'], [settings.getByLabel('字体预览'),'425'],
+    [feed.locator('.session-chat-user-text').first(),'450'], [chat.locator('.session-chat-editor'),'450'],
+  ] as const) {
     await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
     await expect(text).toHaveCSS('font-size','13px',{timeout:2000});
-    await expect(text).toHaveCSS('font-weight','450');
+    await expect(text).toHaveCSS('font-weight', weight);
   }
   await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
   await settings.getByRole('button',{name:'关闭平台管理'}).click();
