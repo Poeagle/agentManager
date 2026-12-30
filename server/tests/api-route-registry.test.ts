@@ -147,7 +147,13 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toContain('upstream_headers_ms');
     expect(catalog.search('客户 Key 逐次调用记录',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
-    expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls/:call',{settings:'write'})).toMatchObject({transport:'user'});
+    const content = 'GET /api/agent-management/customer-keys/:id/calls/:call';
+    expect(catalog.describe(content,{settings:'write'})).toMatchObject({
+      resource:'customer_key',operations:['call_content'],transport:'json',invoke:true,
+      call:{path_params:['id','call']},
+    });
+    for (const query of ['查看调用正文','查看模型请求原文','查看单次调用的请求和模型回复'])
+      expect(catalog.search(query,{settings:'write'},1,'GET'),query).toMatchObject([{endpoint_id:content,invoke:true}]);
     expect(catalog.search('客户 Key 调用 IP 次数',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',invoke:true}]);
     expect(catalog.describe('POST /api/agent-management/customer-keys/:id/reveal',{settings:'write'}))

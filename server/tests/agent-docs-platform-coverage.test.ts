@@ -1754,6 +1754,68 @@ it('batches workspace listings with per-project access and no automation route',
   expect(single.statusCode).toBe(403);
 });
 
+it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call content only as the issuing admin via %s', async agent => {
+  const db = getDb();
+  const admin = createUser({username:'issuer',password:'fixture-only',role:'admin'});
+  const peer = createUser({username:'other-admin',password:'fixture-only',role:'admin'});
+  function asAdmin(id:string,user:string) {
+    db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,agent_id,cli_type,created_by_user_id) VALUES(?,'fixture','Calls','running','session',?,?,?)")
+      .run(id,agent,agent,user);
+    return agentDocsLaunch(getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  }
+  const token = asAdmin('issuer-tab',admin.id);
+  const peerToken = asAdmin('other-tab',peer.id);
+  db.prepare(`INSERT INTO customer_model_keys(id,issuer,account,binding,token_hash,name,models,created_at,expires_at,daily_limit)
+    VALUES('fixture-key',?,'test','test','fixture','test','[]',0,1,10)`).run(admin.id);
+  db.prepare(`INSERT INTO customer_model_calls(id,key_id,started_at,ip,model,protocol,stream)
+    VALUES(128,'fixture-key',0,'127.0.0.1','fixture','responses',0)`).run();
+  const {captureCustomerCall} = await import('../src/services/agents/customer-calls.js');
+  const capture = captureCustomerCall('fixture-key',128,{
+    instructions:'Fixture instructions',tools:[{type:'function',name:'fixture_tool'}],authorization:'omit-this-value',
+  },performance.now());
+  capture.observe({output_text:'Fixture reply'});
+  capture.finish('success',200);
+  const input = {resource:'customer_key',operation:'call_content',path_params:{id:'fixture-key',call:'128'}};
+  const read = (credential:string, call='128') => app.inject({method:'POST',url:'/api/agent-docs/invoke',
+    headers:{authorization:'Bearer '+credential},payload:{...input,path_params:{...input.path_params,call}}});
+  const client = new Client({name:'customer-call-fixture',version:'1'});
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),
+      {requestInit:{headers:{authorization:'Bearer '+token}}}));
+    const call = (args:object)=>client.callTool({name:'platform_api',arguments:{action:'call',...args}});
+    const list = await call({resource:'customer_key',operation:'calls',path_params:{id:'fixture-key'}});
+    expect(list.structuredContent).toMatchObject({data:{can_view_content:true,calls:[{id:128,has_content:true}]}});
+    expect(JSON.stringify(list)).not.toContain('Fixture instructions');
+    const detail = await call(input);
+    expect(detail.structuredContent).toMatchObject({data:{request:expect.stringContaining('fixture_tool'),
+      response:expect.stringContaining('Fixture reply'),truncated:false}});
+    expect(JSON.stringify(detail)).not.toContain('omit-this-value');
+    const selected = await call({...input,select:['request']});
+    expect(selected.structuredContent).toEqual({data:{request:expect.stringContaining('Fixture instructions'),truncated:false}});
+    expect(JSON.parse(await python(['call-api'],{...input,select:['response']},token)))
+      .toEqual({data:{response:expect.stringContaining('Fixture reply'),truncated:false}});
+    const wrongKey = await call({...input,path_params:{id:'other-key',call:'128'}});
+    expect(wrongKey.structuredContent).toMatchObject({status_code:404});
+    expect(JSON.stringify(wrongKey)).not.toContain('Fixture instructions');
+    for (const actor of [memberToken,peerToken]) {
+      const rejected = await read(actor);
+      expect(rejected.statusCode).toBe(403);
+      expect(rejected.body).not.toContain('Fixture');
+    }
+    expect((await read(token,'invalid')).statusCode).toBe(400);
+    db.prepare(`INSERT INTO customer_model_calls(id,key_id,started_at,ip,model,protocol,stream)
+      VALUES(129,'fixture-key',0,'127.0.0.1','fixture','responses',0)`).run();
+    captureCustomerCall('fixture-key',129,{input:'x'.repeat(70000)},performance.now()).finish('success',200);
+    const clipped = await call({...input,path_params:{id:'fixture-key',call:'129'},select:['request']});
+    expect(clipped.structuredContent).toEqual({data:{request:expect.any(String),truncated:true}});
+    expect((clipped.structuredContent!.data as {request:string}).request).toHaveLength(65536);
+    db.prepare("UPDATE customer_call_content SET sealed='invalid' WHERE call_id=128").run();
+    expect((await read(token)).statusCode).toBe(409);
+    db.prepare('DELETE FROM customer_call_content WHERE call_id=128').run();
+    expect((await read(token)).statusCode).toBe(404);
+  } finally { await client.close(); }
+});
+
 it('issues a customer key only over private transport and revokes it as the current admin', async () => {
   const admin = createUser({username:'customer-admin',password:'fixture-test',role:'admin'});
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('customer-tab','fixture','Keys','running','session','claude',?)").run(admin.id);

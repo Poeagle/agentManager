@@ -104,7 +104,8 @@ def parse_args():
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
     api_help = ("Call an invoke=true API with JSON from stdin. Supply resource and operation or endpoint_id. Omit action. For GET, select up to 16 data paths, e.g. [\"tasks.id\"]. Writes require request_id. For GET /api/tasks pass data.next_before "
                 "as query.before. GET /api/scheduled-tasks defaults to summary. Use view=full with limit "
-                "for settings. Continue with data.next_offset as query.offset until null.")
+                "for settings. Continue with data.next_offset as query.offset until null. "
+                "For customer_key.call_content use path_params.id (manual key ID) and path_params.call (call ID as a string).")
     commands.add_parser("call-api", help=api_help, description=api_help)
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation (including a diagram png or svg descriptor) to a new private output file")
     upload = transfer.add_mutually_exclusive_group()

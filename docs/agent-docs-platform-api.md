@@ -10,6 +10,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.40.0 支持签发管理员用 `customer_key.call_content` 按手动 Key ID 和调用 ID 读取已保留的请求和回复。复用网页的鉴权和脱敏快照。列表仍只返回摘要，见[查看调用正文](../server/src/data/agent-skills/agent-docs/references/providers.md#查看调用正文)。
+
 7.38.0 支持按“创建外部 API Key”或“签发模型 Key”查找 `customer_key.create`。签发仍限管理员通过私密渠道操作。
 
 7.37.8 `customer_model.responses` 的 Codex 订阅支持输出上限、旧版函数声明和工具结果转换。上游明确拒绝可选加密推理时可省略后重试一次。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
@@ -48,7 +50,7 @@
 
 ## 逐次调用记录
 
-7.34.0 新增管理员查询 `customer_key.calls`，按手动 Key 倒序分页。调用正文 `customer_key.call_content` 和补录原密钥 `customer_key.restore` 仅限签发管理员通过网页使用。`customer_key.list` 增加 `masked_key` 和 `can_restore`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+7.34.0 新增管理员查询 `customer_key.calls`，按手动 Key 倒序分页。补录原密钥 `customer_key.restore` 仅限签发管理员通过网页使用。`customer_key.list` 增加 `masked_key` 和 `can_restore`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
 ## 模型 Key 详情和调用 IP
 
