@@ -3,7 +3,7 @@
   position:absolute;pointer-events:auto;cursor:pointer;appearance:none;min-height:0;min-width:0;
   background:transparent;border:0;padding:0;margin:0;border-radius:6px;
 }
-.mermaid-trace-image>button:hover {background:color-mix(in srgb,var(--accent) 8%,transparent);}
+.mermaid-trace-image>button:hover {background:var(--bg-secondary);}
 .mermaid-trace-image>button:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 .mermaid-trace {flex:none;max-height:25vh;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--border);padding:7px 12px 9px;
   font:var(--text-ui-12)/1.5 var(--app-font-family,system-ui);color:var(--text-primary);background:var(--bg-primary);text-align:left;overflow-wrap:anywhere;}

@@ -529,17 +529,23 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
  for(const [id,cost] of [['fixture',12],['small',2]] as const){
   client.setQueryData(['codex-engine-balance','provider:'+id],{
-   status:'available',currency:'USD',amount:10,todayActualCost:cost,todayRequests:0,totalTokens:1234,
+   status:'available',currency:'USD',amount:10,todayActualCost:cost,todayRequests:0,totalTokens:1234,averageDurationMs:9980,
+   dailyUsage:[{date:'2026-12-31',actualCost:2,cacheWriteTokens:19}],modelStats:[{model:'demo',cost:25,actualCost:2}],
   });
  }
  mount();
  const table=within(await screen.findByRole('table',{name:'fixture.invalid 的 Key'}));
  fireEvent.click(table.getByRole('button',{name:'展开Small API 用量与详情'}));
+ expect(table.getByText('9.98 秒')).toBeVisible();
+ fireEvent.click(table.getByText(/每日用量 · 上游返回/));
+ fireEvent.click(table.getByText(/模型用量 · 上游返回/));
+ expect(table.getByRole('table',{name:'Small API 每日用量'})).toHaveTextContent('2026-12-31');
+ expect(table.getByRole('table',{name:'Small API 模型用量'})).toHaveTextContent('demo');
  fireEvent.click(table.getByRole('button',{name:'今日费用排序'}));
  expect(table.getAllByRole('row')[1]).toHaveTextContent('Small API');
  expect(table.getAllByRole('row')[2]).toContainElement(table.getByRole('table',{name:'Small API 用量'}));
  const today=within(table.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
- expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','—','—','—','$2.00']);
+ expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','$2.00']);
  fireEvent.click(table.getByRole('button',{name:'筛选今日费用'}));
  const popup=within(screen.getByRole('dialog',{name:'今日费用筛选'}));
  fireEvent.change(popup.getByLabelText('最小值'),{target:{value:'10'}});

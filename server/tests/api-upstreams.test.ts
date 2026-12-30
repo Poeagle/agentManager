@@ -323,6 +323,7 @@ it('counts one name per URL without replacing conflicting credentials or leaking
     { id: 'second', api_key_id: group.keys[0].id },
   ];
   expect(uniqueKeyChoices(choices)).toEqual([choices[0]]);
+  expect(uniqueKeyChoices(choices.map(choice=>({...choice,balance_group:'same-wallet-report'})))).toHaveLength(2);
   expect(uniqueKeyChoices([choices[1]])).toEqual([choices[1]]);
   const changed = await write({
     action: 'save_key',

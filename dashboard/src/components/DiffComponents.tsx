@@ -18,7 +18,7 @@ import {
 
 export function FileSeparator({ name }: { name: string }) {
   return (
-    <div className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold" style={{ background: 'var(--accent)', color: '#fff', minHeight: 28 }}>
+    <div className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minHeight: 28 }}>
       <FileDiff className="w-3.5 h-3.5 shrink-0" />
       <span className="min-w-0 break-all">{name}</span>
     </div>
@@ -41,7 +41,7 @@ export const SplitHalf = forwardRef<HTMLDivElement, {
 }>(function SplitHalf({ num, text, type, isCurrentHunk, isEditable, isEdited, onEdit, onClick }, ref) {
   if (type === 'separator') {
     return (
-      <div ref={ref} className="diff-half diff-file-header flex min-w-0 items-center px-2 font-semibold" style={{ background: 'var(--accent)', color: '#fff', letterSpacing: '0.02em' }}>
+      <div ref={ref} className="diff-half diff-file-header flex min-w-0 items-center px-2 font-semibold" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>
         <FileDiff className="w-3.5 h-3.5 mr-1.5 shrink-0" />
         <span className="truncate">{text}</span>
       </div>

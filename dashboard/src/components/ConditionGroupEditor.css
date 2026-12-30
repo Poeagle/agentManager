@@ -30,7 +30,7 @@
   padding: 0 5px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary));
+  background: var(--bg-secondary);
   color: var(--accent);
   font-size: var(--text-ui-11);
   font-weight: 600;
@@ -38,7 +38,7 @@
   cursor: pointer;
 }
 .schedule-condition-panel .rule-operator-toggle:hover {
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-primary));
+  background: var(--selection);
 }
 .schedule-condition-panel .rule-operator-toggle:focus-visible,
 .schedule-condition-panel .rule-connector:focus-visible {

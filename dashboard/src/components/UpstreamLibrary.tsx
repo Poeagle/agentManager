@@ -1,3 +1,4 @@
+import {WalletUsageDetails} from './WalletUsageDetails';
 import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, Plus, Server, Pencil, Trash2, Check, RefreshCw, Search } from 'lucide-react';
 import { useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +14,7 @@ import {
 import { BalanceSummary, engineBalanceOptions } from './CodexEngineBalance';
 import { Dialog } from './Dialog';
 import { formatDisplayTimestamp } from '../lib/display-clock';
-import { DataTable, TableDetailRow, TableExpandButton, TableFrame } from './table/DataTable';
+import { DataTable, TableDetailRow, TableExpandButton } from './table/DataTable';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import './UpstreamLibrary.css';
@@ -520,7 +521,7 @@ export function UpstreamLibrary({
 function keyData(p: UpstreamKey, info?: CodexEngineBalance) {
   const account = field(p, 'account') || info?.accountName;
   const group = field(p, 'group') || info?.groupName;
-  const rate = field(p, 'providerRateMultiplier') || info?.upstreamRate;
+  const rate = info?.upstreamRate ?? (field(p, 'providerRateMultiplier') || undefined);
   const status = !p.enabled
     ? '已停用'
     : info?.upstreamStatus === 'expired'
@@ -617,7 +618,6 @@ export function KeyUsageCells({ row }: { row: KeyData }) {
   const { info, money, count } = row;
   return (
     <>
-      {' '}
       <td>{count(info?.todayRequests)}</td>
       <td>{money(info?.todayActualCost)}</td>
       <td>{money(info?.totalActualCost)}</td>
@@ -637,7 +637,7 @@ function KeyRow({
   select: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { provider: p, info, account, group, rate, status, money, count } = row;
+  const { provider: p, info, account, group, rate, status, money } = row;
   const records = [item, ...(item.variants ?? [])];
   const binding = 'provider:' + p.id;
   const client = useQueryClient();
@@ -651,11 +651,8 @@ function KeyRow({
     ['上游 Key 名称', info?.keyName !== p.name ? info?.keyName : null],
     ['上游账号', info?.accountName !== account ? info?.accountName : null],
     ['上游分组', info?.groupName !== group ? info?.groupName : null],
-    ['上游倍率', info?.upstreamRate != null && Number(rate) !== info.upstreamRate ? info.upstreamRate + '×' : null],
     ['计费方案', info?.planName],
     ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
-    ['每分钟请求', info?.rpm],
-    ['每分钟 Token', info?.tpm],
     ['已用额度', info?.quotaUsed != null ? money(info.quotaUsed) : null],
     ['额度上限', info?.quotaLimit != null ? money(info.quotaLimit) : null],
     ['当前并发', info?.concurrency],
@@ -663,27 +660,6 @@ function KeyRow({
     ['其他名称', aliases?.join('、')],
     ['可用模型', p.models.join('、')],
   ];
-  const usage = [
-    [
-      '今日',
-      info?.todayRequests,
-      info?.todayInputTokens,
-      info?.todayCacheReadTokens,
-      info?.todayOutputTokens,
-      info?.todayTokens,
-      info?.todayActualCost,
-    ],
-    [
-      '累计',
-      info?.totalRequests,
-      info?.totalInputTokens,
-      info?.totalCacheReadTokens,
-      info?.totalOutputTokens,
-      info?.totalTokens,
-      info?.totalActualCost,
-    ],
-  ] as const;
-  const hasUsage = usage.some(([, ...values]) => values.some((value) => value != null));
   return (
     <>
       <tr className="library-row">
@@ -700,7 +676,7 @@ function KeyRow({
         <td title={account}>{account || '—'}</td>
         <td title={group}>{group || '—'}</td>
         <td title={p.models.join(' · ')}>{p.defaultModel || '—'}</td>
-        <td title={field(p, 'providerRateMultiplier') ? '已配置倍率' : '上游返回的倍率'}>
+        <td title={info?.upstreamRate != null ? '上游返回的倍率' : '已配置倍率'}>
           {rate != null ? rate + '×' : '—'}
         </td>
         <td>
@@ -768,31 +744,7 @@ function KeyRow({
       )}
       {expanded && (
         <TableDetailRow columnCount={keyColumnCount}>
-          {hasUsage && (
-            <TableFrame
-              label={p.name + ' 用量'}
-              className="key-usage"
-              fitWidth
-              pagination={false}
-              header={['周期', '请求', '输入', '缓存读取', '输出', 'Token', '费用'].map((label) => (
-                <th scope="col" key={label}>
-                  {label}
-                </th>
-              ))}
-            >
-              {usage.map(([period, requests, input, cache, output, tokens, cost]) => (
-                <tr key={period}>
-                  <td>{period}</td>
-                  <td>{count(requests)}</td>
-                  <td>{count(input)}</td>
-                  <td>{count(cache)}</td>
-                  <td>{count(output)}</td>
-                  <td>{count(tokens)}</td>
-                  <td>{money(cost)}</td>
-                </tr>
-              ))}
-            </TableFrame>
-          )}
+          <WalletUsageDetails name={p.name} data={info} />
           <dl className="key-details">
             {detail
               .filter(([, value]) => value != null && value !== '')

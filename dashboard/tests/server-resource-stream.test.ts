@@ -118,25 +118,26 @@ describe('shared resource stream cache', () => {
     const quota = watch(['agent-weekly-quota', 'codex', 'native']);
     const resetCredits = watch(['codex-reset-credits', 'native']);
     const balance = watch(['codex-engine-balance', 'provider']);
+    const claudeBalance = watch(['claude-balance', 'team']);
     const report = watch(['codex-insights', 'native', false]);
     const group = watch(['codex-group-insights', 'group', false]);
     const other = watch(['agent-weekly-quota', 'claude', 'global']);
-    const queries = [quota, resetCredits, balance, report, group, other];
+    const queries = [quota, resetCredits, balance, claudeBalance, report, group, other];
     const values = () => queries.map(query => query.observer.getCurrentResult().data);
     const push = (type: string) => socket.onmessage?.({ data: JSON.stringify({ type }) });
     try {
       await vi.advanceTimersByTimeAsync(0);
-      expect(values()).toEqual([1, 1, 1, 1, 1, 1]);
+      expect(values()).toEqual([1, 1, 1, 1, 1, 1, 1]);
       snapshot = 2;
       push('codex.account-status.updated');
       await vi.advanceTimersByTimeAsync(50);
-      expect(values()).toEqual([2, 2, 2, 1, 1, 1]);
+      expect(values()).toEqual([2, 2, 2, 2, 1, 1, 1]);
       const daily=watch(['daily-user-usage','user']);
       await vi.advanceTimersByTimeAsync(0);
       snapshot = 3;
       push('codex.insights.updated');
       await vi.advanceTimersByTimeAsync(50);
-      expect(values()).toEqual([2, 2, 2, 3, 3, 1]);
+      expect(values()).toEqual([2, 2, 2, 2, 3, 3, 1]);
       expect(daily.observer.getCurrentResult().data).toBe(3);
       daily.close();
       const native=watch(['claude-insights','anthropic']),otherProvider=watch(['claude-insights','other']);
@@ -150,7 +151,7 @@ describe('shared resource stream cache', () => {
       snapshot = 4;
       socket.onopen?.();
       await vi.advanceTimersByTimeAsync(50);
-      expect(values()).toEqual([4, 4, 4, 4, 4, 1]);
+      expect(values()).toEqual([4, 4, 4, 4, 4, 4, 1]);
     } finally {
       for (const query of queries) query.close();
     }

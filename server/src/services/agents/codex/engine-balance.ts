@@ -1,6 +1,6 @@
 import {grokCredentialConfigured} from './grok-subscription.js';
 import {geminiCredentialConfigured} from './gemini-subscription.js';
-import {sealedApiSecret} from '../api-keys.js';
+import {library,sealedApiSecret,storedWalletIdentity,walletIdentity} from '../api-keys.js';
 import {loadEnvironmentModelCatalog} from './controls.js';
 import {createHash} from 'crypto';
 import {statSync} from 'fs';
@@ -8,14 +8,14 @@ import {homedir} from 'os';
 import {join} from 'path';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
-import {readProviderBilling,sub2ApiOrigin} from '../provider-billing.js';
-import {runtimeProviders} from '../management-store.js';
+import {applyObservedBilling,readProviderBilling} from '../provider-billing.js';
+import {readAgentManagement,runtimeProviders} from '../management-store.js';
 import {allCodexEnvironments,environmentConnection,engineForEnvironment,getCodexEnvironment} from './environments.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
 import {nativeCodexConnectionConfig,providerApiKey,providerApiKeyConfigured} from './management.js';
-import {readWallet,type WalletDetails,type BalanceFailure} from '../balance-protocol.js';
+import {balanceProtocol,readWallet,type WalletDetails,type BalanceFailure} from '../balance-protocol.js';
 
 type AuthMode='account'|'api';
 type Cached=WalletDetails & {auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};
@@ -25,11 +25,16 @@ function sourceProvider(e:ReturnType<typeof getCodexEnvironment>){
  return e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
 }
 function sourceIdentity(id:string,e=getCodexEnvironment(id),p=sourceProvider(e)):string {
- const sealed=e.provider?.startsWith('_claude_')?(getDb().prepare('SELECT value FROM settings WHERE key=?').get('agent_management_claude_provider_secret:'+e.provider.slice(8)) as {value:string}|undefined)?.value:e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
- const env=typeof p?.fields.envKey==='string'?process.env[p.fields.envKey]||'':'';
+ const provider=e.kind==='native'?'native':e.provider;
+ const sealed=provider?.startsWith('_claude_')?(getDb().prepare('SELECT value FROM settings WHERE key=?').get('agent_management_claude_provider_secret:'+provider.slice(8)) as {value:string}|undefined)?.value:provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${provider}`) as {value:string}|undefined)?.value:'';
+ const envKey=e.kind==='native'?nativeCodexConnectionConfig().envKey:p?.fields.envKey;
+ const env=typeof envKey==='string'?process.env[envKey]||'':'';
+ // Rate snapshots change independently of the wallet and model catalogue.
+ const fields=p&&Object.fromEntries(Object.entries(p.fields).filter(([name])=>
+  !['providerBillingSnapshot','providerRateSource','providerRateMultiplier','modelRateVersions'].includes(name)));
  const home=process.env.CODEX_HOME||join(homedir(),'.codex');
  const files=e.kind==='native'?['config.toml','auth.json'].map(file=>{try{const stat=statSync(join(home,file));return [stat.mtimeMs,stat.size];}catch{return null;}}):null;
- return createHash('sha256').update(JSON.stringify([e.kind,e.connection,p?.fields,p?.id.startsWith('_key_')?sealedApiSecret(p):sealed,env,home,files])).digest('hex');
+ return createHash('sha256').update(JSON.stringify([e.kind,e.connection,fields,p?.id.startsWith('_key_')?sealedApiSecret(p):sealed??'',env,home,files])).digest('hex');
 }
 type ModelSnapshot = Awaited<ReturnType<typeof loadEnvironmentModelCatalog>>;
 const modelCatalogs = new Map<string, { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean }>();
@@ -107,23 +112,71 @@ function saveEngineBalance(id: string, identity: string, balance: Cached) {
   if (result.changes) broadcastEphemeral({ type: codexAccountStatusUpdatedEvent });
 }
 
-export async function collectEngineBalance(id:string):Promise<void>{
+export function managedWallet(e:Pick<ReturnType<typeof getCodexEnvironment>,'kind'|'provider'>){
+ if(e.kind==='native')return nativeCodexConnectionConfig().apiMode;
+ return !!e.provider&&(e.provider.startsWith('_key_')||e.provider.startsWith('_claude_')||providerApiKeyConfigured(e.provider));
+}
+
+function sample(base:string,key:string){
+ return {wallet:readWallet(base,key),billing:readProviderBilling(base,key)};
+}
+export type WalletRound=Map<string,ReturnType<typeof sample>>;
+const active:WalletRound=new Map();
+function sampleKey(base:string,key:string,round?:WalletRound){
+ const token=walletIdentity(base,key);
+ let request=round?.get(token)??active.get(token);
+ if(!request){
+  request=sample(base,key);
+  active.set(token,request);
+  void Promise.allSettled([request.wallet,request.billing]).then(()=>active.delete(token));
+ }
+ round?.set(token,request);
+ return request;
+}
+
+function billingOwner(provider:ReturnType<typeof sourceProvider>){
+ if(provider?.id.startsWith('_claude_'))return {agent:'claude',id:provider.id.slice(8)};
+ if(provider?.id.startsWith('_key_'))return {agent:String(provider.fields.sourceAgent||library),id:String(provider.fields.sourceId||provider.id)};
+ return {agent:'codex',id:provider?.id??'native'};
+}
+
+// Only compare authorized bindings. The equality token stays inside this call.
+export function walletRepresentatives(environments: Array<{id:string;enabled:boolean;can_control:boolean;provider?:string}>){
+ const providers=new Map(runtimeProviders('codex').map(p=>[p.id,p]));
+ const representatives=new Map<string,string>();
+ const visible=new Map<string,string>();
+ for(const environment of environments){
+  if(!environment.enabled)continue;
+  const native=environment.id==='native'&&environment.can_control?nativeCodexConnectionConfig():null;
+  const provider=environment.provider?providers.get(environment.provider):undefined;
+  const base=native?.apiMode?native.baseUrl:provider?.fields.baseUrl;
+  if(typeof base!=='string'||!balanceProtocol(base))continue;
+  const owner=billingOwner(provider);
+  const identity=storedWalletIdentity(base,owner.agent,owner.id,native?process.env[native.envKey]:undefined);
+  if(!identity)continue;
+  const representative=representatives.get(identity)??environment.id;
+  representatives.set(identity,representative);
+  visible.set(environment.id,representative);
+ }
+ return visible;
+}
+
+export async function collectEngineBalance(id:string,round?:WalletRound):Promise<void>{
  if(pending.has(id))return pending.get(id)!;
  const task=(async()=>{
   const e=getCodexEnvironment(id);if(!e.enabled)return;const sourceKey=sourceIdentity(id);
- const storedConfig=e.kind==='native'?nativeCodexConnectionConfig():null;
+  const storedConfig=e.kind==='native'?nativeCodexConnectionConfig():null;
   let auth:AuthMode|null=null,runtimeProviderId:string|null=null,runtimeConfig:{providerId:string;base:string;envkey:string}|undefined;
-  if(e.provider&&(e.provider.startsWith('_key_')||e.provider.startsWith('_claude_')||providerApiKeyConfigured(e.provider)))auth='api';
+  const managed=storedConfig?.apiMode??managedWallet(e);
+  if(managed)auth='api';
   else try{
    const {result,config}=await runInCodexEngine(await engineForEnvironment(id),()=>withCodexConnection(async request=>({result:await request('account/read',{}),config:await request('config/read',{}).catch(()=>null)})));
    const settings=config?.config as Record<string,any>|undefined,provider=settings?.model_providers?.[settings?.model_provider];
    if(typeof settings?.model_provider==='string'&&settings.model_provider)runtimeProviderId=settings.model_provider;
    if(runtimeProviderId&&provider)runtimeConfig={providerId:runtimeProviderId,base:typeof provider.base_url==='string'?provider.base_url:'',envkey:typeof provider.env_key==='string'?provider.env_key:''};
-   if(storedConfig?.apiMode||provider&&(typeof provider.env_key==='string'&&provider.env_key||provider.requires_openai_auth===false)||result.account?.type==='apiKey'||!result.account&&result.requiresOpenaiAuth===false)auth='api';
+   if(provider&&(typeof provider.env_key==='string'&&provider.env_key||provider.requires_openai_auth===false)||result.account?.type==='apiKey'||!result.account&&result.requiresOpenaiAuth===false)auth='api';
    else if(result.account?.type==='chatgpt'||result.account?.type==='chatgptAuthTokens')auth='account';
-  }catch{
-   if(storedConfig?.apiMode)auth='api';
-  }
+  }catch{ /* No runtime authentication available. */ }
   if(auth!=='api'){
    const current=cachedEngineBalance(id,'upstream');
    if(sourceIdentity(id)!==sourceKey)return;
@@ -131,30 +184,46 @@ export async function collectEngineBalance(id:string):Promise<void>{
    else saveEngineBalance(id,sourceKey,current.auth_mode?{...current,status:current.amount!==undefined?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'});
    return;
   }
-  let cfg:{base:string;key:string;providerId:string};try{cfg=await apiConfig(id,runtimeConfig);}catch{cfg={base:runtimeConfig?.base||'',key:'',providerId:runtimeConfig?.providerId||''};}
-  if(e.kind==='native'&&(!cfg.base||!cfg.providerId)){
+  // Keep the configured endpoint and credential together. A previous login's
+  // auth.json may still be present after switching to a managed API key.
+  let cfg:{base:string;key:string;providerId:string};
+  if(storedConfig?.apiMode){
+   cfg={base:storedConfig.baseUrl,providerId:storedConfig.providerId,
+    key:providerApiKey('native')||process.env[storedConfig.envKey]||''};
+  }else{
+   try{cfg=await apiConfig(id,runtimeConfig);}
+   catch{cfg={base:runtimeConfig?.base||'',key:'',providerId:runtimeConfig?.providerId||''};}
    if(storedConfig)cfg={...cfg,base:cfg.base||storedConfig.baseUrl,providerId:cfg.providerId||storedConfig.providerId};
+   if(runtimeProviderId&&cfg.providerId&&runtimeProviderId!==cfg.providerId)cfg={base:'',key:'',providerId:runtimeProviderId};
   }
-  if(e.kind==='native'&&!cfg.key){
-   if(storedConfig?.apiMode)cfg.key=providerApiKey('native')||(storedConfig.envKey?process.env[storedConfig.envKey]||'':'');
-  }
-  if(runtimeProviderId&&cfg.providerId&&runtimeProviderId!==cfg.providerId)cfg={base:'',key:'',providerId:runtimeProviderId};
   const identity=sourceKey;
   const row=getDb().prepare('SELECT identity,data FROM codex_engine_balance WHERE id=?').get(id) as {identity:string;data:string}|undefined;
   const previous:Cached|undefined=row?.identity===identity?JSON.parse(row.data):undefined;
-  const result=await readWallet(cfg.base,cfg.key);
+  const sample=managed&&cfg.key&&balanceProtocol(cfg.base)?sampleKey(cfg.base,cfg.key,round):undefined;
+  const provider=sourceProvider(e)??(storedConfig?readAgentManagement('codex').providers.find(p=>p.id==='native'):undefined);
+  const billing=sample?.billing.then(result=>{
+   if(result.status==='available'&&getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey){
+    const owner=billingOwner(provider);
+    applyObservedBilling(owner.agent,owner.id,cfg.base,result.snapshot,provider?.fields.modelRateVersions);
+   }
+   return result;
+  }).catch(()=>undefined); // A failed rate update must not discard a successful wallet reading.
+  const [result,rate]=await Promise.all([sample?.wallet??readWallet(cfg.base,cfg.key),billing]);
   let groupKey:string|undefined,origin:string|undefined;
   try{const url=new URL(cfg.base);origin=url.origin;const path=url.pathname.replace(/\/+$/,'').replace(/\/v1$/,'');groupKey=createHash('sha256').update(origin+path).digest('hex');}catch{/* No valid upstream URL. */}
   let next:Cached;
   if(result.status==='available'){
    next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};
-   if(e.provider&&providerApiKeyConfigured(e.provider)&&sub2ApiOrigin(cfg.base)){
-     const billing=await readProviderBilling(cfg.base,cfg.key);
-     if(billing.status==='available')Object.assign(next,billing.details,{upstreamRate:billing.snapshot.effectiveRate});
-   }
+   if(rate?.status==='available')Object.assign(next,rate.details);
   }
   else if(previous?.amount!==undefined)next={...previous,status:'stale',error:result.error};
   else next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result};
+  if(rate?.status==='available'){
+   next.upstreamRate=rate.snapshot.effectiveRate;
+   next.resolvedRate=rate.snapshot.resolvedRate;
+   next.rateObservedAt=new Date(rate.snapshot.observedAt).toISOString();
+   next.peakRateEnabled=rate.details?.peakRateEnabled;
+  }
   if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)saveEngineBalance(id,identity,next);
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
@@ -181,8 +250,46 @@ export function cachedEngineBalance(id:string,scope:'wallet'|'upstream'='wallet'
   const identity=subscription?['subscription',id]:['api',data.accountName||null];
   data.groupKey=createHash('sha256').update(JSON.stringify([data.groupKey,...identity])).digest('hex');
  }
- if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>600000)return {...data,status:'stale'};
+ if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>(managedWallet(environment)?60_000:600_000))return {...data,status:'stale'};
  return data;
 }
-export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),!e.provider?.startsWith('_')&&!runtimeProviders('codex').some(p=>p.id===e.provider&&p.fields.upstreamId)&&refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
+// The Claude wallet view uses the same authorized binding and sampling job.
+// Keep its transient-failure contract and expose only the public wallet fields.
+export async function readSharedWallet(id:string,refresh:boolean){
+ const environment=allCodexEnvironments().find(e=>e.id===id&&e.enabled);
+ if(!environment||!managedWallet(environment))return {status:'unsupported',error:'unsupported'};
+ const identity=sourceIdentity(id,environment);
+ let value=cachedEngineBalance(id,'upstream');
+ if(refresh||value.error==='auth_unknown'){
+  if(pending.size>=35&&!pending.has(id))throw Object.assign(Error('钱包队列已满'),{statusCode:503});
+  await collectEngineBalance(id);
+  if(sourceIdentity(id)!==identity)throw Object.assign(Error('钱包配置已变更'),{statusCode:409});
+  value=cachedEngineBalance(id,'upstream');
+ }
+ const {groupKey,auth_mode,providerId,...wallet}=value;
+ if(wallet.status!=='stale')return wallet;
+ if(wallet.checkedAt&&Date.now()-Date.parse(wallet.checkedAt)<900_000&&(!wallet.error||['timeout','network'].includes(wallet.error)))
+  return {...wallet,status:'available',stale:true,lastSuccessAt:wallet.checkedAt};
+ return {origin:wallet.origin,status:'unavailable',error:wallet.error};
+}
+
+// Keep engine discovery and model loading on their slower schedule. The Key
+// sampler never needs to launch an engine or open a remote account connection.
+export function startEngineBalance(){
+ initEngineBalance();
+ stopped=false;
+ const tick=async()=>{
+  try{
+   const providers=runtimeProviders('codex');
+   for(const e of allCodexEnvironments()){
+    if(stopped)break;
+    if(!e.enabled)continue;
+    const models=!e.provider?.startsWith('_')&&!providers.some(p=>p.id===e.provider&&p.fields.upstreamId);
+    await Promise.allSettled([!managedWallet(e)&&collectEngineBalance(e.id),models&&refreshEngineModelCatalog(e.id)]);
+   }
+  }catch{/* Retry discovery on the next pass. */}
+  finally{if(!stopped)timer=setTimeout(tick,300_000).unref();}
+ };
+ timer=setTimeout(tick,1000).unref();
+}
 export async function stopEngineBalance(){stopped=true;clearTimeout(timer);await Promise.allSettled([...pending.values(),...loadingModels.values()]);modelCatalogs.clear();}

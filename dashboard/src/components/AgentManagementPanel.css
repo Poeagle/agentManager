@@ -208,7 +208,7 @@
   padding: 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 3%, var(--bg-primary));
+  background: var(--bg-secondary);
 }
 .agent-management-defaults .agent-management-section-title { margin-bottom: 10px; }
 .agent-management-section-title { align-items: center; margin-bottom: 12px; }
@@ -614,7 +614,7 @@
 }
 
 .codex-account-heading { display: flex; align-items: flex-start; gap: 12px; }
-.codex-account-heading-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); flex: 0 0 auto; }
+.codex-account-heading-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--accent); background: var(--bg-secondary); flex: 0 0 auto; }
 .codex-account-heading-copy { flex: 1; min-width: 0; }
 .codex-account-heading-copy h3 { margin: 3px 0 5px; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
 .codex-account-heading-copy p, .codex-account-description { margin: 0; font-size: var(--text-ui-11); color: var(--text-muted); line-height: 1.7; }
@@ -634,7 +634,7 @@
 .codex-account-editor input[aria-invalid=true] + small { color: var(--error,#dc2626); }
 .codex-account-users { display: grid; grid-template-columns: repeat(auto-fill,minmax(175px,1fr)); gap: 9px; margin-top: 13px; }
 .codex-account-user { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; cursor: pointer; background: var(--bg-secondary); }
-.codex-account-user.selected { border-color: color-mix(in srgb,var(--accent) 50%,var(--border)); background: color-mix(in srgb,var(--accent) 5%,var(--bg-primary)); }
+.codex-account-user.selected { border-color: color-mix(in srgb,var(--accent) 50%,var(--border)); background: var(--selection); }
 .codex-account-user input, .codex-account-enabled input { width: 14px; height: 14px; flex: 0 0 auto; accent-color: var(--accent); }
 .codex-account-avatar { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: var(--text-ui-12); color: var(--text-secondary); background: var(--bg-tertiary); flex: 0 0 auto; }
 .codex-account-user > span:last-child { min-width: 0; }

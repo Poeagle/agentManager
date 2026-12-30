@@ -10,16 +10,16 @@ export interface ProviderBillingSnapshot {
  peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string;
 }
 export interface ProviderBillingMetadata extends Omit<ProviderBillingSnapshot,'observedAt'|'effectiveRate'>{observedAt:string;}
-type RateVersion = {at:number;rates:Record<string,number>;providerRate?:number|null;providerBilling?:ProviderBillingSnapshot;fallbackRate?:number};
+type RateVersion = {at:number;rates:Record<string,number>;providerRate?:number|null;providerBilling?:ProviderBillingSnapshot;effective?:boolean;fallbackRate?:number};
 
 export function providerRateFields(base:unknown,fields?:Fields) {
   if(!base)return [];
   if(officialApiCatalog(base)||isOfficialDeepSeek(base))return [{key:'providerRateMultiplier',label:'官方倍率',type:'text' as const,
     value:'1',readOnly:true,description:'官方 API 按官方费率计价。'}];
   return [{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text' as const,
-    ...(fields?.providerRateSource==='sub2api'?{label:'Provider 自动倍率（可手动覆盖）'}:{}),
+    ...(fields?.providerRateSource==='sub2api'?{label:'Provider 自动倍率'}:{}),
     value:typeof fields?.providerRateMultiplier==='string'?fields.providerRateMultiplier:'',
-    description:(fields?.providerRateSource==='sub2api'?'当前值由 Sub2API 提供，手动修改后将覆盖自动同步。':'第三方未提供模型费率时，用此倍率折算官方参考价。')+' 仅修改倍率时，保存后立即用于后续请求。'}];
+    description:(fields?.providerRateSource==='sub2api'?'每 30 秒读取 Sub2API 倍率。手动值在下次成功同步前生效。':'第三方未提供模型费率时，用此倍率折算官方参考价。')+' 仅修改倍率时，保存后立即用于后续请求。'}];
 }
 
 function versions(fields?:Fields):RateVersion[] {
@@ -82,14 +82,15 @@ export function saveModelRates(next:Fields, previous?:Fields, now=Date.now()) {
   if(history.length)next.modelRateVersions=JSON.stringify(history);
 }
 
-export function saveProviderBillingSnapshot(next:Fields,previous:Fields,snapshot:ProviderBillingSnapshot){
- const history=versions(previous),at=snapshot.observedAt;
- const stored:ProviderBillingSnapshot={source:'sub2api',observedAt:at,resolvedRate:snapshot.resolvedRate,effectiveRate:snapshot.effectiveRate,peakEnabled:snapshot.peakEnabled,
+export function saveProviderBillingSnapshot(next:Fields,previous:Fields,snapshot:ProviderBillingSnapshot,at=Date.now()){
+ // The upstream observation can predate local acceptance. Never reprice earlier requests.
+ const history=versions(previous);
+ const stored:ProviderBillingSnapshot={source:'sub2api',observedAt:snapshot.observedAt,resolvedRate:snapshot.resolvedRate,effectiveRate:snapshot.effectiveRate,peakEnabled:snapshot.peakEnabled,
   ...(snapshot.peakEnabled?{peakMultiplier:snapshot.peakMultiplier,peakStart:snapshot.peakStart,peakEnd:snapshot.peakEnd,timeZone:snapshot.timeZone}:{})};
  const first=history[0];
- if(first?.providerRate!==snapshot.resolvedRate||JSON.stringify(first.providerBilling?{...first.providerBilling,observedAt:0}:null)!==JSON.stringify({...stored,observedAt:0}))
-  appendRateVersion(history,{at,rates:first?.rates??{},providerRate:snapshot.resolvedRate,providerBilling:stored},previous);
- next.providerRateMultiplier=String(snapshot.resolvedRate);
+ if(!first?.effective||first.providerRate!==snapshot.effectiveRate||JSON.stringify(first.providerBilling?{...first.providerBilling,observedAt:0}:null)!==JSON.stringify({...stored,observedAt:0}))
+  appendRateVersion(history,{at,rates:first?.rates??{},providerRate:snapshot.effectiveRate,providerBilling:stored,effective:true},previous);
+ next.providerRateMultiplier=String(snapshot.effectiveRate);
  next.providerRateSource='sub2api';
  next.providerBillingSnapshot=JSON.stringify(stored);
  next.modelRateVersions=JSON.stringify(history);
@@ -237,7 +238,7 @@ export function applyProviderRate(fields:Fields|undefined,model:string,epoch:num
   const version=versions(fields).find(entry=>entry.at<=epoch);
   const providerRate=version?.providerRate;
   const schedule=version?.providerBilling;
-  const peak=providerRate!==undefined&&providerRate!==null&&schedule&&isPeak(epoch,schedule)?schedule.peakMultiplier??1:1;
+  const peak=!version?.effective&&providerRate!==undefined&&providerRate!==null&&schedule&&isPeak(epoch,schedule)?schedule.peakMultiplier??1:1;
   const modelRate=version?.rates&&Object.hasOwn(version.rates,model)?version.rates[model]:undefined;
   const fallbackRate=fixed?1:providerRate??modelRate??version?.fallbackRate??configuredRate(fields);
   const multiplier=fallbackRate*peak;

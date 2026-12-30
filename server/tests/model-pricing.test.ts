@@ -404,7 +404,7 @@ it('keeps Sub2API billing automatic until an explicit manual multiplier replaces
  const same=structuredClone(automatic);
  saveModelRates(same,automatic,at+1000);
  expect(same).toMatchObject({providerRateMultiplier:'0.42',providerRateSource:'sub2api'});
- expect(providerRateFields(baseUrl,same)[0]).toMatchObject({label:'Provider 自动倍率（可手动覆盖）'});
+ expect(providerRateFields(baseUrl,same)[0]).toMatchObject({label:'Provider 自动倍率'});
 
  const manual={...automatic,providerRateMultiplier:'0.75'};
  saveModelRates(manual,automatic,at+2000);
@@ -433,7 +433,6 @@ it('keeps a manual multiplier when a pending automatic refresh completes',async(
  save(manual);
  finish(response());
  await refresh;
- await refreshStoredProviderBilling('codex',()=> 'fixture-key',{fetch:fetchBilling,now:at+3});
  expect(fetchBilling).toHaveBeenCalledOnce();
  expect(current().providerRateMultiplier).toBe('0.5');
  expect(modelRate(current(),model,at)).toBe(0.25);

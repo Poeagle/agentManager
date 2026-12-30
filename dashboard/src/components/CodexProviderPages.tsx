@@ -23,8 +23,10 @@ export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<Ag
 
   const balance = balanceQuery?.data;
   if (balance?.amount != null) {
-    const status = balance.status === 'stale' || balanceQuery?.isError ? ' · 显示上次成功读取的余额' : '';
-    return {value: formatWalletBalance(balance.amount, balance.currency), checkedAt: balance.checkedAt, title: name + ' · API 余额' + status};
+    const stale = balance.status === 'stale' || balanceQuery?.isError;
+    const value = formatWalletBalance(balance.amount, balance.currency) + (stale ? ' · 过期' : '');
+    const title = name + ' · API 余额' + (stale ? ' · 显示上次成功读取的余额' : '');
+    return {value, checkedAt: balance.checkedAt, title};
   }
   return {title: balanceQuery ? name + (balanceQuery.isPending ? ' · 正在读取余额' : ' · API 余额暂不可用') : name};
 }
@@ -163,24 +165,32 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
     const group = provider.auth_mode === 'api' && provider.balance_group;
     const id = group ? 'wallet:' + group : provider.id;
     const members = groups.get(id) ?? [];
+    if (group && provider.wallet_key_id && members.some(item => item.wallet_key_id === provider.wallet_key_id)) continue;
     members.push(provider);
     groups.set(id, members);
   }
-  const tabs = Array.from(groups, ([id, members]) => {
+  const entries = Array.from(groups, ([id, members]) => {
     const provider = members[0];
     const wallet = balances.get(provider.id)?.data;
     const upstream = members.map(item => balances.get(item.id)?.data?.origin).find(Boolean);
     const unassigned = members.length > 1 && !wallet?.accountName;
     const name = [upstream?.replace(/^https?:\/\//, ''), wallet?.accountName].filter(Boolean).join(' · ') || provider.name;
-    return {id, name, provider, unassigned};
+    return {id, name, provider, unassigned, members};
   });
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const {name} of entries) {
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
+  const tabs = entries.map(entry => duplicates.has(entry.name) ? {...entry, name:entry.provider.name} : entry);
   return <ProviderDialog agent={agent} providers={tabs} query={query} onClose={onClose}
     statusFor={({provider, name, unassigned}) => unassigned
-      ? {title: name + ' · 账号未标注，按 Key 查看余额'}
+      ? {title: name + ' · 按上游汇总，选择 Key 查看余额'}
       : provider.auth_mode === 'grok'
       ? grokStatus(provider.name, grokAllowances.get(provider.id))
       : provider.auth_mode === 'gemini'
         ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
         : codexProviderStatus(name, quotas.get(provider.id), balances.get(provider.id))}
-    renderPage={({provider}) => <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
+    renderPage={({provider,members}) => <CodexProviderPage provider={provider} providers={provider.auth_mode === 'api' ? members : providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
 }

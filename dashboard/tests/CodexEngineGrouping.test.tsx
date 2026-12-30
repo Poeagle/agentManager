@@ -77,3 +77,30 @@ it('separates equal balances on the same host when an updated Key moves to a dif
     view.unmount();client.clear();readBalance.mockReset();
   }
 });
+
+it('shows one wallet entry when the native Key is also bound to another engine',async()=>{
+ const {api}=await import('../src/lib/api');
+ vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:['native','copy','other'].map(id=>({
+  id,name:id,kind:'provider',enabled:true,allowed_user_ids:null,auth_mode:'api',balance_group:'same-url',wallet_key_id:id==='copy'?'native':id,
+ }))});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ readBalance.mockImplementation(async()=>({status:'available',amount:80}));
+ const view=render(<QueryClientProvider client={client}><CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}}/></QueryClientProvider>);
+ try{
+  const panel=await screen.findByRole('tabpanel');
+  expect(panel).toHaveTextContent('native: native, other');
+  expect(panel).not.toHaveTextContent('copy');
+ }finally{view.unmount();client.clear();readBalance.mockReset();}
+});
+
+it('distinguishes two connection paths with the same origin and balance', async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  readBalance.mockImplementation(async () => ({status:'available',amount:3.6,origin:'https://example.test'}));
+  const view = render(<QueryClientProvider client={client}>
+    <CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}} />
+  </QueryClientProvider>);
+  try {
+    expect(await screen.findByRole('tab',{name:'Host'})).toBeVisible();
+    expect(await screen.findByRole('tab',{name:'API Y (3.60)'})).toBeVisible();
+  } finally {view.unmount();client.clear();readBalance.mockReset();}
+});

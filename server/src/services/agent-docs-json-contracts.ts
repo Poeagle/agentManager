@@ -7,6 +7,10 @@ const query = (type='string', required=false): Field => ({in:'query',type,requir
 const body = (type='string', required=false): Field => ({in:'body',type,required});
 const pathParam: Field = {in:'path_params',type:'string',required:true};
 
+const walletFields = ['status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayInputTokens', 'todayOutputTokens', 'todayCacheReadTokens', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens', 'rpm', 'tpm', 'upstreamStatus', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'origin', 'checkedAt',
+  'error', 'averageDurationMs', 'todayCost', 'totalCost', 'todayCacheWriteTokens', 'totalCacheWriteTokens',
+  'dailyUsage', 'modelStats', 'grantedBalance', 'toppedUpBalance', 'groupRate', 'resolvedRate', 'peakRateEnabled', 'rateObservedAt'];
+
 // These are supported result keys, not a promise that optional fields are
 // present on every variant. A missing input block uses the rich route schema.
 const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
@@ -146,7 +150,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['current', 'environments'],
   },
   'GET /api/claude/environments/:id/balance': {
-    fields: ['status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayInputTokens', 'todayOutputTokens', 'todayCacheReadTokens', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens', 'rpm', 'tpm', 'upstreamStatus', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'origin', 'checkedAt', 'lastSuccessAt', 'stale', 'error'],
+    fields: [...walletFields, 'lastSuccessAt', 'stale'],
   },
   'GET /api/claude/environments/:id/insights': {
     fields: ['usage'],
@@ -171,8 +175,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['environment'],
   },
   'GET /api/codex/environments/:id/balance': {
-    input: {refresh:query('string')},
-    fields: ['auth_mode', 'providerId', 'groupKey', 'origin', 'status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'checkedAt', 'error'],
+    fields: ['auth_mode', 'providerId', 'groupKey', ...walletFields],
   },
   'POST /api/codex/environments/:id/close-tabs': {
     input: {session_ids: body('string[]',true)},

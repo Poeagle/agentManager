@@ -539,7 +539,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
           <button onClick={onOpen} disabled={!session || !canOpenSessions} className="min-w-0 flex-1 text-left disabled:cursor-default" title={session && canOpenSessions ? `打开 ${tab.name}` : '查看会话监控信息'}>
             <span className="flex items-center gap-2">
               <span className="truncate font-semibold">{tab.name}</span>
-              {tab.is_active && <span className="shrink-0 rounded px-1 py-0.5 text-ui-9" style={{ color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }}>当前</span>}
+              {tab.is_active && <span className="shrink-0 rounded px-1 py-0.5 text-ui-9" style={{ color: 'var(--accent)', background: 'var(--bg-secondary)' }}>当前</span>}
               {session && <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />}
             </span>
             <span className="mt-1 block truncate text-ui-10" title={session?.task} style={{ color: 'var(--text-muted)' }}>

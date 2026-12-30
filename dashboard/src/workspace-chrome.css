@@ -908,7 +908,7 @@
 }
 
 .workspace-project-tabs .workspace-tab[data-move-selected="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-primary)) !important;
+  background: var(--selection) !important;
   box-shadow: inset 2px 0 var(--accent);
 }
 

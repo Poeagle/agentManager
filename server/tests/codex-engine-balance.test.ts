@@ -4,7 +4,10 @@ import {mkdtempSync,rmSync,writeFileSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {createTestDatabase} from './helpers/database.js';
-import {updateAgentManagement} from '../src/services/agents/management-store.js';
+import {getDb} from '../src/db/index.js';
+import {startProviderBillingSync,stopProviderBillingSync} from '../src/services/agents/provider-billing-sync.js';
+import {applyProviderRate} from '../src/services/agents/provider-pricing.js';
+import {readAgentManagement,sealAgentSecret,updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import * as transport from '../src/services/agents/codex/account-transport.js';
 import {initEngineBalance,collectEngineBalance,cachedEngineBalance} from '../src/services/agents/codex/engine-balance.js';
@@ -14,6 +17,50 @@ describe('engine balance snapshots',()=>{
  let home:string,oldHome:string|undefined;
  beforeEach(()=>{oldHome=process.env.CODEX_HOME;home=mkdtempSync(join(tmpdir(),'engine-balance-'));process.env.CODEX_HOME=home;db=createTestDatabase();initEngineBalance();updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'one',name:'One',kind:'responses',enabled:true,fields:{baseUrl:'https://sub.wanzhao.top/v1',models:['m'],envKey:'FIXTURE_WALLET_KEY'}},{id:'two',name:'Two',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m'],envKey:'FIXTURE_WALLET_KEY'}}]}));process.env.FIXTURE_WALLET_KEY=randomUUID();vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(vi.fn(async()=>({account:{type:'apiKey'}})) as any));});
  afterEach(()=>{delete process.env.FIXTURE_WALLET_KEY;if(oldHome===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=oldHome;rmSync(home,{recursive:true,force:true});vi.unstubAllGlobals();vi.restoreAllMocks();db.cleanup();});
+ it('samples each upstream credential once every 30 seconds across bindings and versions the rate for new requests',async()=>{
+  vi.useFakeTimers();
+  try{
+   const first=randomUUID(),second=randomUUID();
+   const providers=[['one',first],['copy',first],['two',second]];
+   updateAgentManagement('codex',state=>({...state,providers:providers.map(([id])=>({
+    id,name:id,kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m'],providerRateMultiplier:'0.8'},
+   }))}));
+   for(const [id,value] of providers)getDb().prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+    .run('agent_management_codex_provider_secret:'+id,sealAgentSecret(value,'codex-provider:'+id));
+   let rate=0.04;
+   const fetch=vi.fn(async(url:URL,options:RequestInit)=>{
+    const same=new Headers(options.headers).get('authorization')==='Bearer '+first;
+    const effective=same?rate:0.25;
+    if(url.pathname==='/v1/usage')return Response.json({balance:same?80:20,usage:{today:{requests:same?470:0}}});
+    return Response.json({billing_scope:'token',observed_at:new Date(Date.now()-5000).toISOString(),
+     resolved_rate_multiplier:effective/2,effective_rate_multiplier:effective,peak_rate_enabled:true,
+     peak_rate_multiplier:2,peak_start:'00:00',peak_end:'23:59',timezone:'UTC'});
+   });
+   vi.stubGlobal('fetch',fetch);
+   const start=Date.now();
+   const price=(at:number)=>applyProviderRate(readAgentManagement('codex').providers[0].fields,'m',at,{input:1,cache:0,output:0,reasoning:null}).amount;
+   startProviderBillingSync();
+   await vi.advanceTimersByTimeAsync(29999);
+   expect(fetch).toHaveBeenCalledTimes(4);
+   for(const id of ['one','copy'])expect(cachedEngineBalance('provider:'+id)).toMatchObject({amount:80,upstreamRate:0.04,resolvedRate:0.02,peakRateEnabled:true,todayRequests:470});
+   expect(cachedEngineBalance('provider:two')).toMatchObject({amount:20,todayRequests:0,upstreamRate:0.25});
+   rate=0.02;
+   await vi.advanceTimersByTimeAsync(1);
+   expect(fetch).toHaveBeenCalledTimes(8);
+   expect(price(start-1)).toBe(0.8);
+   expect(price(start+1)).toBe(0.04);
+   expect(price(start+29999)).toBe(0.04);
+   expect(price(start+30001)).toBe(0.02);
+   expect(cachedEngineBalance('provider:copy').upstreamRate).toBe(0.02);
+   fetch.mockImplementation(async url=>url.pathname==='/v1/usage'?Response.json({balance:0}):new Response(null,{status:503}));
+   await vi.advanceTimersByTimeAsync(30000);
+   expect(cachedEngineBalance('provider:copy')).toMatchObject({amount:0,status:'available'});
+   expect(price(start+60001)).toBe(0.02);
+   await stopProviderBillingSync();
+   await vi.advanceTimersByTimeAsync(30000);
+   expect(fetch).toHaveBeenCalledTimes(12);
+  }finally{await stopProviderBillingSync();vi.useRealTimers();}
+ });
  it('coalesces concurrent collection, isolates engines and makes cache reads inert',async()=>{
   const fetch=vi.fn(async(url:URL)=>new Response(JSON.stringify({balance:url.hostname==='xindu.xyz'?9:6,usage:{today:{actual_cost:2}}})));vi.stubGlobal('fetch',fetch);
   expect(cachedEngineBalance('provider:one').auth_mode).toBeNull();
@@ -74,6 +121,6 @@ describe('engine balance snapshots',()=>{
    status:'available',
    amount:15,
   });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
  });
 });

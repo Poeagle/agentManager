@@ -303,6 +303,23 @@ it('refreshes the session wallet from the Claude dialog and hides it on permissi
   await waitFor(() => expect(header.container).toHaveTextContent(/^team$/));
 });
 
+it('labels a stale native API balance on desktop and phone until a fresh reading arrives',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('native',{kind:'native',auth_mode:'api'})]});
+  vi.mocked(fetchJSON).mockResolvedValue({auth_mode:'api',status:'stale',amount:91.10,error:'unauthorized'});
+  const session={cli_type:'codex',agent_environment_id:'native',agent_account_label:'API'} as Session;
+  const header=(phone=false)=><QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} phone={phone}/></QueryClientProvider>;
+  const view=render(header());
+  expect(await screen.findByText('(余额 91.10 · 过期)')).toBeVisible();
+  view.rerender(header(true));
+  expect(await screen.findByRole('button')).toHaveAccessibleName(/91.10 · 过期/);
+  vi.mocked(fetchJSON).mockResolvedValue({auth_mode:'api',status:'available',amount:81.25});
+  await act(()=>client.invalidateQueries());
+  expect(await screen.findByRole('button')).toHaveAccessibleName(/81.25/);
+  expect(screen.queryByText(/过期/)).toBeNull();
+});
+
 it('shows the remaining Grok allowance in the provider dialog and session header', async () => {
   const resetsAt = Math.floor(Date.now() / 1000) + 7 * 24 * 60 * 60;
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [

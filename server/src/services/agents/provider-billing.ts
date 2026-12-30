@@ -1,7 +1,7 @@
 import {walletDetails,type WalletDetails} from './balance-protocol.js';
 import {library,libraryKeys} from './api-keys.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from './management-store.js';
-import {saveProviderBillingSnapshot,type ProviderBillingSnapshot} from './provider-pricing.js';
+import {providerBillingSnapshot,saveProviderBillingSnapshot,type ProviderBillingSnapshot} from './provider-pricing.js';
 
 const supportedOrigins=new Set(['https://sub.wanzhao.top','https://xindu.xyz']);
 const MAX_RESPONSE_BYTES=32768;
@@ -46,29 +46,37 @@ export async function readProviderBilling(baseUrl:string,key:string,options:{fet
   try{while(true){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;if(size>(options.maxBytes??MAX_RESPONSE_BYTES)){await reader.cancel();return {status:'unavailable',error:'too_large'};}chunks.push(item.value);}}finally{reader.releaseLock();}
   let data:unknown;try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return {status:'unavailable',error:'invalid_response'};}
   const snapshot=parseProviderBilling(data,options.now);
-  const details=walletDetails(data);
+  const details=walletDetails(data,key);
+  const peak=object(data).peak_rate_enabled;
+  if(typeof peak==='boolean')details.peakRateEnabled=peak;
   if(Object.values(details).some(v=>typeof v==='string'&&v.includes(key)))return {status:'unavailable',error:'invalid_response'};
   return snapshot?{status:'available',snapshot,...(Object.keys(details).length?{details}:{})}:{status:'unavailable',error:'invalid_response'};
  }catch{return {status:'unavailable',error:controller.signal.aborted?'timeout':'network'};}finally{clearTimeout(timer);}
 }
 
-function usesAutomaticRate(provider:StoredProvider) {
- return provider.fields.providerRateMultiplier===undefined||provider.fields.providerRateSource==='sub2api';
+export function applyObservedBilling(agentId:string,id:string,baseUrl:string,snapshot:ProviderBillingSnapshot,versions:StoredProvider['fields'][string]|undefined,now=Date.now()){
+ const provider=(agentId===library?libraryKeys():readAgentManagement(agentId).providers).find(p=>p.id===id);
+ if(!provider?.enabled||provider.fields.baseUrl!==baseUrl||provider.fields.modelRateVersions!==versions)return;
+ const previous=providerBillingSnapshot(provider.fields);
+ if(previous&&previous.observedAt>snapshot.observedAt)return;
+ const fields={...provider.fields};
+ saveProviderBillingSnapshot(fields,provider.fields,snapshot,now);
+ if(fields.modelRateVersions===versions&&fields.providerRateMultiplier===provider.fields.providerRateMultiplier&&previous)return;
+ if(agentId===library)delete fields.baseUrl;
+ updateAgentManagement(agentId,current=>({...current,providers:current.providers.map(p=>p.id===id?{...p,fields}:p)}));
 }
 
 export async function refreshStoredProviderBilling(agentId:string,keyFor:(provider:StoredProvider)=>string,options:{fetch?:typeof fetch;now?:number;providerId?:string}={}):Promise<void>{
- const providers=(agentId===library?libraryKeys():readAgentManagement(agentId).providers).filter(provider=>provider.enabled&&usesAutomaticRate(provider)&&(!options.providerId||provider.id===options.providerId));
- for(const provider of providers){
-  const baseUrl=provider.fields.baseUrl;if(typeof baseUrl!=='string'||!sub2ApiOrigin(baseUrl))continue;
+ const stored=()=>agentId===library?libraryKeys():readAgentManagement(agentId).providers;
+ for(const provider of stored()){
+  if(!provider.enabled||options.providerId&&provider.id!==options.providerId)continue;
+  const baseUrl=provider.fields.baseUrl;
+  if(typeof baseUrl!=='string'||!sub2ApiOrigin(baseUrl))continue;
   const key=keyFor(provider);
   const result=await readProviderBilling(baseUrl,key,{fetch:options.fetch,now:options.now});
   if(result.status!=='available')continue;
-  updateAgentManagement(agentId,current=>({...current,providers:current.providers.map(latest=>{
-   if(latest.id!==provider.id||!latest.enabled||!usesAutomaticRate(latest))return latest;
-   if(agentId===library ? latest.fields.upstreamId!==provider.fields.upstreamId : latest.fields.baseUrl!==baseUrl)return latest;
-   if(keyFor(latest)!==key)return latest;
-   const fields={...latest.fields};saveProviderBillingSnapshot(fields,latest.fields,result.snapshot);
-   return {...latest,fields};
-  })}));
+  const current=stored().find(p=>p.id===provider.id);
+  if(!current||keyFor(current)!==key)continue;
+  applyObservedBilling(agentId,provider.id,baseUrl,result.snapshot,provider.fields.modelRateVersions,options.now);
  }
 }

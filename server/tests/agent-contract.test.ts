@@ -13,7 +13,14 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.52.2');
+    expect(contract.version).toBe('7.53.0');
+    expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
+    for (const agent of ['codex','claude']) {
+      const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);
+      expect(balance?.request?.refresh?.type).toBe('1');
+      expect(JSON.stringify(balance?.response)).toContain('dailyUsage');
+      expect(JSON.stringify(balance?.response)).toContain('modelStats');
+    }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/brief')?.response?.prefix).toContain('history_hint');
     const wallet = contract.endpoints.find(e=>e.path==='/api/codex/balance-groups/:group/insights');
     expect(wallet?.description).toContain('Unlabeled keys');

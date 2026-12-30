@@ -100,6 +100,14 @@ const comparisons = new Map<string, string>();
 function fingerprint(value: string) {
   return createHmac('sha256', comparisonKey).update(value).digest('hex');
 }
+export function walletIdentity(baseUrl: string, credential: string) {
+  // Both wallet protocols use root-relative paths on the configured origin.
+  return new URL(baseUrl).origin + ' ' + fingerprint(credential);
+}
+export function storedWalletIdentity(baseUrl: string, agent: string, id: string, fallback?: string) {
+  const token = identity(agent, id) ?? (fallback && fingerprint(fallback));
+  return token && URL.canParse(baseUrl) ? new URL(baseUrl).origin + ' ' + token : undefined;
+}
 function identity(agent: string, id: string) {
   const value = sealed(agent, id);
   if (!value) return;
@@ -186,7 +194,8 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
     if (!canonical) continue;
     const binding = allowed.get(canonical.route)!;
     // Keep the same credential collapsed, without hiding another account's identically named key.
-    const name = JSON.stringify([canonical.url, canonical.record.name.trim(), 'balance_group' in binding ? binding.balance_group : null]);
+    // Wallet reports must expose every distinct credential, even with identical display names.
+    const name = 'balance_group' in binding ? canonical.route : JSON.stringify([canonical.url, canonical.record.name.trim()]);
     const prior = selected.get(name);
     if (!prior || (current && choice.id === current) ||
         ((!current || prior.id !== current) && prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);

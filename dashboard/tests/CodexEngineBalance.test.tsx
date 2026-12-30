@@ -27,7 +27,7 @@ it('shows a shared upstream wallet with the common statistics view',async()=>{
  expect(link).toHaveAttribute('href','https://api.example.invalid/');
  expect(link).toHaveAttribute('target','_blank');
  expect(link).toHaveAttribute('rel','noopener noreferrer');
- expect(within(table).getByText('1.25')).toBeVisible();
+ expect(within(table).getByText('按 Key 查看')).toBeVisible();
  expect(screen.queryByText('重置卡')).not.toBeInTheDocument();view.unmount();client.clear();
 });
 it('uses the latest successful upstream reading including a zero balance',async()=>{
@@ -88,7 +88,7 @@ it('keeps unassigned wallet readings separate and switches both wallet and repor
   const table=screen.getByRole('table',{name:'Provider 钱包与实际扣费'});
   const select=within(table).getByRole('combobox');
   await within(table).findByText('有效');
-  expect(table).toHaveTextContent('未标注账号');
+  expect(table).toHaveTextContent('按上游汇总 · 2 个 Key');
   expect(table).not.toHaveTextContent(/12\.00|56\.00|7\.00/);
   fireEvent.change(select,{target:{value:'second'}});
   expect(await screen.findByText('56.00')).toBeVisible();

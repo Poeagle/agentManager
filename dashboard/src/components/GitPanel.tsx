@@ -646,13 +646,13 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
               <div className="flex items-center gap-1 px-2 py-1 shrink-0 overflow-x-auto" style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
                 <button onClick={() => setSelectedCommitFile(null)}
                   className="px-2 py-0.5 text-xs rounded shrink-0 transition-colors"
-                  style={{ background: !selectedCommitFile ? 'var(--accent)' : 'var(--bg-tertiary)', color: !selectedCommitFile ? '#fff' : 'var(--text-secondary)' }}>
+                  style={{ background: !selectedCommitFile ? 'var(--selection)' : 'var(--bg-tertiary)', color: !selectedCommitFile ? 'var(--accent-ink)' : 'var(--text-secondary)' }}>
                   All
                 </button>
                 {commitFiles.map(f => (
                   <button key={f.path} onClick={() => setSelectedCommitFile(f.path)}
                     className="flex items-center gap-1 px-2 py-0.5 text-xs rounded shrink-0 transition-colors"
-                    style={{ background: selectedCommitFile === f.path ? 'var(--accent)' : 'var(--bg-tertiary)', color: selectedCommitFile === f.path ? '#fff' : 'var(--text-secondary)' }}>
+                    style={{ background: selectedCommitFile === f.path ? 'var(--selection)' : 'var(--bg-tertiary)', color: selectedCommitFile === f.path ? 'var(--accent-ink)' : 'var(--text-secondary)' }}>
                     <span style={{ color: selectedCommitFile === f.path ? '#fff' : statusColor(f.status) }}>{f.status}</span>
                     {f.path.split('/').pop()}
                   </button>

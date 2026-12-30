@@ -222,10 +222,10 @@
 .workflow-graph button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .workflow-graph button>span {color:var(--text-secondary);}
 .workflow-graph button:hover {border-color:var(--accent);}
-.workflow-graph button[aria-pressed=true] {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--bg-primary));box-shadow:0 0 0 1px var(--accent);}
+.workflow-graph button[aria-pressed=true] {border-color:var(--accent);background:var(--selection);box-shadow:0 0 0 1px var(--accent);}
 .workflow-editor .workflow-dependencies {display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
 .workflow-dependencies button {border:1px solid var(--border);border-radius:5px;padding:3px 8px;max-width:100%;color:var(--text-secondary);}
-.workflow-dependencies button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-ink);background:color-mix(in srgb,var(--accent) 6%,transparent);}
+.workflow-dependencies button[aria-pressed=true] {border-color:var(--accent);color:var(--accent-ink);background:var(--selection);}
 .program-detail .overflow-auto { max-height:none; }
 .program-detail table { min-width:100%; }
 .program-detail td { max-width:min(480px,65vw); white-space:normal; overflow-wrap:anywhere; }

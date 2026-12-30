@@ -6,7 +6,7 @@ import {accountConfigFiles} from '../services/agents/codex/account-config-files.
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
-import {collectEngineBalance,cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
+import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
 import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
@@ -17,7 +17,7 @@ import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
-import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
+import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
 import {stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
@@ -216,7 +216,8 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const query=z.strictObject({refresh:z.literal('1').optional()}).safeParse(req.query);
   if(!query.success)return reply.code(400).send({error:'无效的刷新参数'});
   reply.header('Cache-Control','private, no-store');
-  const wallet=await readClaudeBalance(provider.provider,req.user!.id,!!query.data.refresh);
+  const route=claudeKeyRoute(provider.provider);
+  const wallet=await readSharedWallet(route==='native'?'native':'provider:'+route,!!query.data.refresh);
   if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!claudeProvider(req.params.id,req.user!.id))
     return reply.code(403).send({error:'Provider 访问权限已变更'});
   return wallet;
@@ -300,13 +301,16 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    return {environments:allCodexEnvironments().map(describe),users:getDb().prepare('SELECT id,username,display_name,role FROM users WHERE disabled=0 ORDER BY username').all()};
   }
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  return {environments:uniqueKeyChoices(visibleCodexEnvironments(req.user!.id).map(environment => {
+  const environments=uniqueKeyChoices(visibleCodexEnvironments(req.user!.id).map(environment => {
    const summary=describe(environment);
    const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
      (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
    const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
    return {...summary,can_control:canControlEnvironment(environment.id,req.user!.id),api_key_id:environment.provider??(summary.auth_mode==='api'?'native':subscriptionAlias(environment.id)),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
-  }))};
+  }));
+  if(req.user!.role!=='admin')return {environments};
+  const representatives=walletRepresentatives(environments);
+  return {environments:environments.map(e=>({...e,wallet_key_id:representatives.get(e.id)}))};
  });
  app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/codex/environments/:id/balance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -314,9 +318,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!e||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id))return reply.code(404).send({error:'环境不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额'});
   if(req.query.refresh!==undefined&&req.query.refresh!=='1')return reply.code(400).send({error:'refresh 须为 1'});
-  if(req.query.refresh==='1'&&e.provider&&keyInventory().all.some(members=>members.some(m=>m.route===e.provider))){
+  if(req.query.refresh==='1'&&managedWallet(e)){
     await collectEngineBalance(e.id);
-    if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!canUseEnvironment('codex',e.id,req.user!.id))
+    if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!canUseEnvironment('codex',e.id,req.user!.id)
+      ||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id))
       return reply.code(403).send({error:'环境访问权限已变更'});
   }
   reply.header('Cache-Control','private, no-store');return cachedEngineBalance(e.id);

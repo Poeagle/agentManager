@@ -70,7 +70,7 @@
   background: var(--bg-secondary);
 }
 .reading-filter button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: var(--bg-secondary);
   color: var(--accent);
   font-weight: 600;
 }
@@ -251,7 +251,7 @@
   white-space: pre-wrap;
 }
 .history-window article[data-target='true'] {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
+  background: var(--selection);
 }
 .history-window small {
   color: var(--text-secondary);

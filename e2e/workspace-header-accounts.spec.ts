@@ -86,6 +86,8 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     if (id === 'provider:0') return route.fulfill({json: {auth_mode:'api',status:'unavailable',error:'unauthorized'}});
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
       ...(['provider:1','provider:2'].includes(id) && {accountName:'xindu'}),
+      ...(id==='provider:1' && {todayRequests:470,upstreamRate:0.04,modelStats:[{model:'demo-model',requests:470}],
+        dailyUsage:[{date:'2026-12-31',requests:470,actualCost:3.47}]}),
       amount: ['provider:1','provider:2'].includes(id) ? 63.17 : 24.68, currency: 'USD'}});
   });
   await page.route(/\/api\/codex\/environments\/[^/]+\/insights(?:\?.*)?$/, route => route.fulfill({
@@ -232,6 +234,26 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
   const keyPicker = dialog.getByRole('combobox',{name:'按 Key 查看用量'});
+  const dayCell = dialog.locator('.ci-usage-table .ci-day td').first();
+  await expect(dayCell).toBeVisible();
+  await page.mouse.move(0,0);
+  for (const theme of ['midnight','light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await expect.poll(() => dayCell.evaluate(cell => {
+      const swatch = document.createElement('span');
+      cell.append(swatch);
+      const matches = (node:Element, background:string) => {
+        swatch.style.backgroundColor = background;
+        return getComputedStyle(node).backgroundColor === getComputedStyle(swatch).backgroundColor;
+      };
+      const colors = {
+        row: matches(cell, 'var(--bg-primary)'),
+        expanded: matches(cell.querySelector('.ci-model-toggle')!, 'var(--bg-secondary)'),
+      };
+      swatch.remove();
+      return colors;
+    }), {timeout:1500}).toEqual({row:true, expanded:true});
+  }
   await dialog.getByRole('button',{name:'展开 demo'}).click();
   await expect(dialog.getByText('model-a',{exact:true})).toBeVisible();
   await expect(dialog.getByText('model-b',{exact:true})).toBeVisible();
@@ -239,7 +261,15 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(dialog.getByText('model-a',{exact:true})).toHaveCount(0);
   await expect(wallet).toContainText('没有余额查询权限');
   await expect(wallet).not.toContainText('63.17');
+  await keyPicker.selectOption('provider:1');
+  const upstreamUsage = dialog.getByRole('region',{name:'ds 上游用量'});
+  await expect(upstreamUsage).toContainText('0.04×');
+  await upstreamUsage.getByText(/模型用量 · 上游返回/).click();
+  await expect(upstreamUsage.getByText('demo-model')).toBeVisible();
+  await upstreamUsage.getByText(/每日用量 · 上游返回/).click();
+  await expect(upstreamUsage.getByRole('table',{name:'ds 每日用量'})).toContainText('470');
   await keyPicker.selectOption('');
+  await expect(upstreamUsage).toHaveCount(0);
   await expect(wallet).toContainText('63.17');
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);

@@ -26,7 +26,9 @@ const connection={username:'ymchen',port:22,identityFile:'',codexCommand:'codex'
 describe('Codex account environments and platform ACLs',()=>{
  let app:FastifyInstance,db:ReturnType<typeof createTestDatabase>,owner:ReturnType<typeof createUser>,other:ReturnType<typeof createUser>,admin:ReturnType<typeof createUser>,cookies:Record<string,string>;
  beforeEach(async()=>{
-  db=createTestDatabase();owner=createUser({username:'ymchen',password:'password1'});other=createUser({username:'other',password:'password1'});admin=createUser({username:'admin',password:'password1',role:'admin'});
+  db=createTestDatabase();
+  vi.stubEnv('CODEX_HOME',join(db.dir,'isolated-codex'));
+  owner=createUser({username:'ymchen',password:'password1'});other=createUser({username:'other',password:'password1'});admin=createUser({username:'admin',password:'password1',role:'admin'});
   cookies={other:'agentmanager_session='+createSession(other.id),owner:'agentmanager_session='+createSession(owner.id),admin:'agentmanager_session='+createSession(admin.id)};
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','Project','/tmp/fixture-project',?)").run(owner.id);
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin.id});
@@ -79,11 +81,58 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(result.json().current).toBe(current);
   expect(result.json().environments.filter((e:any)=>e.name==='example.invalid · Shared').map((e:any)=>e.id)).toEqual([current]);
  });
+ it('refreshes the native API wallet with the configured key despite a previous login',async()=>{
+  const {mkdirSync,writeFileSync}=await import('node:fs');
+  const home=join(db.dir,'wallet');
+  mkdirSync(home);
+  vi.stubEnv('CODEX_HOME',home);
+  writeFileSync(join(home,'config.toml'),[
+   'model_provider = "native"','[model_providers.native]',
+   'base_url = "https://xindu.xyz/v1"','env_key = "TEST_NATIVE_WALLET"',
+  ].join('\n'));
+  const prior=randomUUID();
+  const current=randomUUID();
+  writeFileSync(join(home,'auth.json'),JSON.stringify({OPENAI_API_KEY:prior}));
+  const save=getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const setKey=(value:string)=>save.run('agent_management_codex_provider_secret:native',sealAgentSecret(value,'codex-provider:native'));
+  setKey(current);
+  updateAgentManagement('codex',state=>({...state,providers:[{id:'copy',name:'Copy',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m']}}]}));
+  save.run('agent_management_codex_provider_secret:copy',sealAgentSecret(current,'codex-provider:copy'));
+  const engine=vi.spyOn(stream,'withCodexConnection').mockRejectedValue(Error('no engine'));
+  const local=vi.spyOn(transport,'localCommandInput').mockResolvedValue(JSON.stringify({key:prior}));
+  const fetch=vi.fn(async(url:URL,options:RequestInit)=>{
+   if(new Headers(options.headers).get('authorization')!=='Bearer '+current)return new Response(null,{status:401});
+   return Response.json(url.pathname==='/v1/usage'?{balance:81.25}:
+    {billing_scope:'token',resolved_rate_multiplier:0.04,effective_rate_multiplier:0.04});
+  });
+  vi.stubGlobal('fetch',fetch);
+  const read=(cookie:string,refresh=true)=>app.inject({url:'/api/codex/environments/native/balance'+(refresh?'?refresh=1':''),headers:{cookie}});
+  expect([403,404]).toContain((await read(cookies.owner)).statusCode);
+  expect(fetch).not.toHaveBeenCalled();
+  await collectEngineBalance('native');
+  expect(cachedEngineBalance('native')).toMatchObject({status:'available',amount:81.25,upstreamRate:0.04});
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const response=await read(cookies.admin);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toMatchObject({status:'available',amount:81.25,upstreamRate:0.04});
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(engine).not.toHaveBeenCalled();
+  expect(local).not.toHaveBeenCalled();
+  const list=await app.inject({url:'/api/codex/environments',headers:{cookie:cookies.admin}});
+  const rows=list.json().environments.filter((row:any)=>['native','provider:copy'].includes(row.id));
+  expect(rows).toHaveLength(2);
+  expect(rows.map((row:any)=>row.wallet_key_id)).toEqual(['native','native']);
+  setKey(randomUUID());
+  expect((await read(cookies.admin,false)).json()).not.toHaveProperty('amount');
+  expect((await read(cookies.admin)).json()).toMatchObject({status:'unavailable',error:'unauthorized'});
+ });
  it('refreshes shared Key usage directly and rejects invalid or unauthorized refreshes before contacting the upstream',async()=>{
   updateAgentManagement('codex',state=>({...state,providers:[{id:'wallet',name:'Team',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m']}}]}));
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:wallet',sealAgentSecret('fixture','codex-provider:wallet'));
   const fetch=vi.fn(async(url:URL)=>Response.json(url.pathname==='/v1/usage'?
-   {balance:10,usage:{today:{actual_cost:0,requests:8},total:{actual_cost:2.5,tokens:241}}}:
+   {balance:10,usage:{average_duration_ms:9876,today:{actual_cost:0,cost:5,cache_creation_tokens:3,requests:8},total:{actual_cost:2.5,tokens:241}},
+    daily_usage:[{date:'2026-12-31',cache_write_tokens:3,actual_cost:0,requests:8},{date:'bad'}],
+    model_stats:[{model:'demo',cost:5,actual_cost:0,requests:8,private_field:'fixture'},{model:'fixture'}]}:
    {billing_scope:'token',resolved_rate_multiplier:0.2,effective_rate_multiplier:0.1,group_name:'Dev'}));
   vi.stubGlobal('fetch',fetch);
   const read=(cookie:string,suffix='?refresh=1')=>app.inject({url:'/api/codex/environments/provider:wallet/balance'+suffix,headers:{cookie}});
@@ -92,7 +141,9 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(fetch).not.toHaveBeenCalled();
   const result=await read(cookies.admin);
   expect(result.statusCode).toBe(200);
-  expect(result.json()).toMatchObject({amount:10,todayActualCost:0,todayRequests:8,totalActualCost:2.5,totalTokens:241,groupName:'Dev',upstreamRate:0.1});
+  expect(result.json()).toMatchObject({amount:10,todayActualCost:0,todayRequests:8,totalActualCost:2.5,totalTokens:241,groupName:'Dev',upstreamRate:0.1,resolvedRate:0.2,rateObservedAt:expect.any(String)});
+  expect(result.json()).toMatchObject({averageDurationMs:9876,todayCost:5,todayCacheWriteTokens:3,
+   dailyUsage:[{date:'2026-12-31',cacheWriteTokens:3,actualCost:0,requests:8}],modelStats:[{model:'demo',cost:5,actualCost:0,requests:8}]});
   expect(result.body).not.toContain('fixture');
   expect((await read(cookies.admin,'')).json()).toEqual(result.json());
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -105,7 +156,7 @@ describe('Codex account environments and platform ACLs',()=>{
   const read=(suffix='')=>app.inject({url:'/api/claude/environments/claude-provider:wallet/balance'+suffix,headers:{cookie:cookies.admin}});
   await Promise.all([read(),read()]);
   expect((await read()).json()).toMatchObject({amount:12,todayActualCost:0});
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
   fetch.mockRejectedValueOnce(Error('offline'));
   expect((await read('?refresh=1')).json()).toMatchObject({amount:12,stale:true,error:'network',lastSuccessAt:expect.any(String)});
   fetch.mockResolvedValueOnce(new Response(null,{status:403}));

@@ -32,17 +32,17 @@
 
 ## 查看星度等 Sub2API 用量
 
-管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照。
+管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 和已配置 API Key 的本机 `native` 环境支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照，核对 `checkedAt` 和 `error`。`claude_account.balance` 用 Claude 授权环境 ID 读取同一采集结果。管理员在 `codex_account.list` 的同一 `balance_group` 内按 `wallet_key_id` 去重。相同地址可能有多个账号，账号名缺失时逐 Key 查看钱包。
 
 ```json
-{"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"}}
+{"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"},"select":["status","amount","currency","checkedAt","upstreamRate","todayRequests","totalRequests","dailyUsage","modelStats"]}
 ```
 
-按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。上游数据只作参考，不覆盖用户配置。
+按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。`todayCacheWriteTokens`、`totalCacheWriteTokens` 为缓存写入，`todayCost`、`totalCost` 为标准费用。`dailyUsage` 和 `modelStats` 仅覆盖上游返回的日期和模型，普通 Key 的聚合读数无法还原逐次调用。按需查平均耗时 `averageDurationMs`、分组倍率 `groupRate`、基础倍率 `resolvedRate`、峰时开关 `peakRateEnabled`、倍率观测时间 `rateObservedAt` 和赠送、充值余额 `grantedBalance`、`toppedUpBalance`。
 
 ## 调整旧版 Provider 计费倍率
 
-Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。支持自动同步的网关允许手动覆盖。
+Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。受支持的上游启动时和每 30 秒按实际 Key 同步余额和用量，同一凭据的重复绑定共享采集。Sub2API 同时读取有效倍率 `upstreamRate`，同步成功立即用于后续计费。手动值有效至下次成功同步，失败沿用已有费率。
 
 有设置写权限时，创建可附 `fields.providerRateMultiplier`，仅修改倍率用以下请求。字符串必须为正数，整数最多 4 位，小数最多 6 位。空串清除倍率，恢复按参考原价估算。无效值或修改官方倍率返回 400，权限不足返回 403。
 

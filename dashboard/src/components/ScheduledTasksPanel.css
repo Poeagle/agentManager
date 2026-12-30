@@ -136,7 +136,7 @@
   border-color: var(--ops-primary);
 }
 .schedule-shortcuts button[aria-pressed=true], .schedule-shortcuts button:hover, .schedule-add:hover {
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  background: var(--bg-secondary);
 }
 .schedule-preview { column-gap: 14px; }
 .schedule-preview time { color: var(--text-primary); font-variant-numeric: tabular-nums; }

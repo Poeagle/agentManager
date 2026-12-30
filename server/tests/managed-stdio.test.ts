@@ -1,3 +1,7 @@
+vi.mock('../src/services/agents/environment-store.js', async original => ({
+  ...await original<typeof import('../src/services/agents/environment-store.js')>(),
+  readManagedEnvironment: () => ({}),
+}));
 import { useChatCompletions } from '../src/services/agents/model-source.js';
 import { listenModelGateway } from './helpers/model-gateway.js';
 import { readActivityCommand, redactText } from '../src/services/conversation-activity.js';
@@ -435,7 +439,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await gateway.close();
     }
   });
-  it('syncs supported gateways until a manual rate overrides automatic billing', async () => {
+  it('applies the latest successful gateway rate after a temporary manual change', async () => {
     const model = 'gpt-6.2-sol';
     const response = await app.inject({ url: path, method: 'POST', headers: write,
       payload: { ...data, id: 'auto', name: 'Auto', fields: { baseUrl: 'https://xindu.xyz/v1', models: [model] } } });
@@ -447,10 +451,11 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await engine.management.refreshProviderBilling!('auto');
       expect(read().api_pricing?.provider_multiplier).toBe(0.4);
       await engine.management.updateProvider('auto', { fields: { providerRateMultiplier: '0.6' } });
-      await engine.management.refreshProviderBilling!('auto');
-      expect(upstream).toHaveBeenCalledTimes(1);
       expect(read().api_pricing?.provider_multiplier).toBe(0.6);
-      expect(read().provider_billing).toBeUndefined();
+      await engine.management.refreshProviderBilling!('auto');
+      expect(upstream).toHaveBeenCalledTimes(2);
+      expect(read().api_pricing?.provider_multiplier).toBe(0.4);
+      expect(read().provider_billing).toBeDefined();
     } finally {
       upstream.mockRestore();
     }

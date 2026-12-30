@@ -99,7 +99,7 @@ export function ExportTransferOverlay() {
               {active && task.phase !== 'cancelling' && (
                 <span
                   className="rounded px-1.5 py-0.5 text-ui-9 font-bold tracking-[0.16em]"
-                  style={{ color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }}
+                  style={{ color: 'var(--accent)', background: 'var(--bg-secondary)' }}
                 >
                   LIVE
                 </span>

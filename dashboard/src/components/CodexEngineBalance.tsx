@@ -1,3 +1,4 @@
+import {WalletUsageDetails} from './WalletUsageDetails';
 import {useState} from 'react';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {formatDisplayTimestamp} from '../lib/display-clock';
@@ -18,8 +19,8 @@ export function engineBalanceOptions(id: string) {
     queryKey: ['codex-engine-balance', id],
     queryFn: () => fetchJSON<Balance>('/codex/environments/' + encodeURIComponent(id) + '/balance'),
     retry: false,
-    staleTime: 300_000,
-    refetchInterval: 300_000,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -58,12 +59,14 @@ function balanceTime(data?: Balance) {
 export function WalletOverview({fields,minWidth}:{fields:[string,React.ReactNode,string?][];minWidth:number}) {
   const label='Provider 钱包与实际扣费';
   const phone=useTouchPhone();
+  const numeric = (key:string) => ['钱包余额','今日实际扣费','今日预估费用'].includes(key) || undefined;
+  const shown = fields.filter(([key,value]) => !numeric(key) || value !== '未提供');
   if(phone) return <dl aria-label={label} className="ci-wallet-list">
-    {fields.map(([key,value,title])=><div key={key}><dt>{key}</dt><dd title={title}>{value}</dd></div>)}
+    {shown.map(([key,value,title])=><div key={key}><dt>{key}</dt><dd title={title}>{value}</dd></div>)}
   </dl>;
-  return <TableFrame label={label} className="ci-table-scroll" tableClassName="ci-table" style={{minWidth}}
-    header={fields.map(([key])=><th key={key}>{key}</th>)}>
-    <tr>{fields.map(([key,value,title])=><td key={key} title={title}>{value}</td>)}</tr>
+  return <TableFrame label={label} className="ci-table-scroll" tableClassName="ci-table" style={{minWidth: Math.max(620,minWidth - (fields.length-shown.length)*130)}}
+    header={shown.map(([key])=><th scope="col" key={key} data-number={numeric(key)}>{key}</th>)}>
+    <tr>{shown.map(([key,value,title])=><td key={key} data-number={numeric(key)} data-balance={key==='钱包余额'||undefined} title={title}>{value}</td>)}</tr>
   </TableFrame>;
 }
 
@@ -85,6 +88,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
         ['Key 状态',data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'],
         ['读取时间',balanceTime(data)],
       ]}/>
+      <WalletUsageDetails name={name} data={data}/>
     </section>
   </section>;
   return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
@@ -101,7 +105,6 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
   const wallet = key ? snapshots[index] : snapshots.reduce(preferredWallet);
   const unassigned = multiple && !snapshots.some(query => query.data?.accountName);
   const perKey = !key && unassigned;
-  const costs = new Set(snapshots.map(query => query.data?.todayActualCost).filter(value => value != null));
   const data = wallet.data;
   const valid = snapshots.filter(query => !query.isError && query.data?.status === 'available' && query.data.valid !== false).length;
   const details = snapshots.map((query, index) => {
@@ -113,7 +116,7 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
   const title = details.map(item => item.name + ' · ' + item.status).join('\n');
   const selector = multiple ? <select className="ci-wallet-key" aria-label="按 Key 查看用量"
     value={key?.id ?? ''} title={key?.name ?? title} onChange={event => setSelected(event.target.value)}>
-    <option value="">{unassigned ? '未标注账号' : '全部'} · {members.length} 个 Key</option>
+    <option value="">{unassigned ? '按上游汇总' : '按账号汇总'} · {members.length} 个 Key</option>
     {members.map((item, i) => <option key={item.id} value={item.id}>{item.name} · {details[i].status}</option>)}
   </select> : members[0].name;
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
@@ -122,11 +125,12 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
       ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
       [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount,data.currency)
         + (wallet.isError || data.status === 'stale' ? ' · 已过期' : ''))],
-      ['今日实际扣费',perKey || (!key && costs.size > 1) ? '按 Key 查看' : formatWalletBalance(data?.todayActualCost,data?.currency)],
+      ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : formatWalletBalance(data?.todayActualCost,data?.currency)],
       ['今日预估费用',estimate],
       ['Key 状态',key ? details[index].status : valid === members.length ? '有效' : `${valid}/${members.length} 有效`,title],
       ['读取时间',balanceTime(data)],
     ]}/>
+    {(!multiple || key) && !allowance && <WalletUsageDetails name={key?.name ?? provider.name} data={data}/>}
   </section>;
   return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={key?.name ?? provider.name} groupId={key ? undefined : group} apiOverview={overview} />;
 }

@@ -1,3 +1,4 @@
+import {WalletUsageDetails} from './WalletUsageDetails';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
@@ -18,8 +19,8 @@ function walletOptions(id: string, refresh = false) {
     queryKey: ['claude-balance', id],
     queryFn: ({signal}) => fetchJSON<Wallet>(base(id) + '/balance' + (refresh ? '?refresh=1' : ''), {signal}),
     retry: false,
-    staleTime: refresh ? 0 : 60_000,
-    refetchInterval: 300_000,
+    staleTime: refresh ? 0 : 30_000,
+    refetchInterval: 30_000,
   });
 }
 
@@ -63,6 +64,7 @@ function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:Us
         ['URL',<ProviderUrl value={data?.origin}/>],
         ['Provider',name],
       ]}/>
+      <WalletUsageDetails name={name} data={data}/>
     </section>
     {report.tableContent({actions})}
   </div>;

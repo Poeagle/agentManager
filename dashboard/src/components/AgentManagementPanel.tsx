@@ -1,3 +1,4 @@
+import {WalletUsageDetails} from './WalletUsageDetails';
 import {CustomerKeys} from './CustomerKeys';
 import {EngineChoices,UpstreamLibrary,keyColumnCount,KeyUsageCells,type KeyData,type KeyEditor} from './UpstreamLibrary';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
@@ -1554,7 +1555,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const status = rowStatus(row, provider);
   const rate = library?.rate ?? providerRate(row);
   const rateField = !readOnly && row.authMode==='api' && provider?.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly);
-  const rateButton = rateField&&provider&&<ProviderRateButton agent={row.state.agent} provider={provider} field={rateField}/>;
+  const rateButton = rateField&&provider&&<ProviderRateButton agent={row.state.agent} provider={provider} field={library?.info?.upstreamRate!=null?{...rateField,value:String(library.info.upstreamRate)}:rateField}/>;
   const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
   const quotaId=agentId==='codex'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
   const weekly = quotaId ? <CodexQuotaSummary id={quotaId}/>
@@ -1587,7 +1588,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
       <KeyUsageCells row={library}/>
       <td><TableActions><TableActionButton aria-label={label} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
     </tr>
-    {expanded&&<TableDetailRow columnCount={keyColumnCount}>{models}</TableDetailRow>}
+    {expanded&&<TableDetailRow columnCount={keyColumnCount}><WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
   </>;
   if (phone) return <li>
     <div className="phone-provider-row">

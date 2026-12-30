@@ -109,7 +109,7 @@
 .manager-ui .permission-detail :is(.feature-table,.engine-access-table,.project-permission-table,.agent-permission-table,.knowledge-permission-table)>.data-table>tbody>tr:not(.table-detail-row)>td {padding-block:3px}
 .permission-detail .data-table input[type=checkbox] {width:15px;height:15px;vertical-align:middle;cursor:pointer}
 .permission-detail .data-table input:disabled {opacity:.55;cursor:not-allowed}
-.permission-detail .data-table tr[data-changed=true]>td {background:color-mix(in srgb,var(--accent) 6%,var(--bg-primary))}
+.permission-detail .data-table tr[data-changed=true]>td {background:var(--selection)}
 .permission-detail .data-table tr[data-changed=true]>td:first-child {box-shadow:inset 3px 0 var(--accent)}
 .permission-state,.feature-result {color:var(--text-secondary);font-size:var(--text-ui-12)}
 .permission-state[data-on=true] {color:var(--success)}
@@ -163,6 +163,8 @@
   .permission-categories button {padding-inline:0}
   .permission-results .data-table tr>:first-child:not([colspan]),.agent-permission-table .data-table tr>:nth-child(2) {display:none}
   .permission-results th:nth-child(2) {width:46%}
+  /* Keep the nested grants within the visible width of the scrolling tools table. */
+  .project-permission-table .project-agents {position:sticky;left:5px;max-width:calc(100cqi - 12px)}
   .agent-permission-table .permission-compact {display:block}
   .agent-permission-table th:first-child,.knowledge-permission-table th:first-child {width:auto}
   .agent-permission-table th:nth-child(3) {width:90px}
