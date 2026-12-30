@@ -135,6 +135,41 @@ test('creates one upstream and selects its API key across managed project dialog
   }
 });
 
+for (const cli of ['opencode', 'deepseek', 'pi']) test(cli + ' pastes and sends an image and restores it on reload', async ({page}, info) => {
+  await prepareProjects(page);
+  const id = 'attach' + cli + info.retry;
+  const created = await page.request.post('/api/agent-management/' + cli + '/providers', {data:{
+    id, name:id, kind:'api', apiKey:'fixture-only-' + id,
+    fields:{baseUrl:'http://127.0.0.1:1/v1', models:['fixture'], protocol:'responses'},
+  }});
+  expect(created.ok()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button', {name:'项目列表', exact:true}).click();
+  await page.getByRole('button', {name:'打开项目 ' + projectName}).click();
+  const dialog = page.getByRole('dialog').last();
+  await dialog.getByLabel('选择打开方式').selectOption(cli);
+  await dialog.getByLabel('账号 / API Key', {exact:true}).selectOption({label:'127.0.0.1:1 · ' + id});
+  await dialog.getByRole('button', {name:'新建 agent', exact:true}).click();
+  const chat = page.getByRole('region', {name:'会话对话'}).filter({visible:true});
+  const editor = chat.getByRole('textbox', {name:'发送给当前 Agent 的消息'});
+  await expect(editor).toBeEditable();
+  await editor.evaluate(node => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], '截图.png', {type:'image/png'}));
+    node.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData}));
+  });
+  await expect(chat.getByRole('button', {name:'预览待发送图片 截图.png'})).toHaveAttribute('data-status', 'ready');
+  await chat.getByRole('button', {name:'发送消息', exact:true}).click();
+  await expect(chat.getByText('image received', {exact:true})).toBeVisible();
+  const attachment = chat.getByRole('button', {name:'打开附件 截图.png'});
+  await expect(attachment).toHaveCount(1);
+  await page.reload();
+  await expect(attachment).toHaveCount(1);
+  await attachment.click();
+  await expect(page.getByRole('dialog', {name:'图片预览 · 截图.png'})).toBeVisible();
+});
+
 for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
   test.setTimeout(90_000);
   await prepareProjects(page);

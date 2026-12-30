@@ -12,6 +12,7 @@ import type { Driver } from './protocol.js';
 import {findExecutable} from '../management-cli.js';
 import {registerApiSource} from '../api-keys.js';
 import { managedProviders } from './providers.js';
+import { AgentSubmissionError } from '../submission.js';
 import { Runtime } from './runtime.js';
 
 // A subscription lists explicit overrides only. Leaving the native setting
@@ -42,6 +43,7 @@ export function stdioAdapter(
       'history',
       'runtime',
       'input',
+      ...(driver.supportsAttachments ? ['attachments' as const] : []),
       'stream',
       'controls',
       'usage',
@@ -395,7 +397,7 @@ export function stdioAdapter(
       supportsInitialClientIdentity: true,
       messageId,
       submit: async (c, text, clientId, attachments, options) => {
-        if (draining || attachments?.length || options?.afterCurrentTurn) return false;
+        if (draining || (attachments?.length && !driver.supportsAttachments) || options?.afterCurrentTurn) return false;
         provider(source, c);
         const runtime =
           get(c) ??
@@ -404,7 +406,12 @@ export function stdioAdapter(
             true,
           ));
         const identity = clientId ?? randomUUID();
-        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId);
+        if (attachments?.some(item => item.kind === 'image')) {
+          const inputs = metadataFor(c.session.agent_environment_id!)(runtime.model).input_modalities;
+          if (inputs?.length && !inputs.includes('image'))
+            throw new AgentSubmissionError('当前模型不支持图片，请切换到支持图片输入的模型', 'rejected');
+        }
+        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId, attachments);
         if (accepted && c.actorUserId) void warmFresh(c).catch(() => {});
         return accepted;
       },

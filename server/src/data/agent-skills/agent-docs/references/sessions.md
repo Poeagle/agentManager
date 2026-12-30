@@ -26,7 +26,17 @@
 
 指定推理强度时，先取所选来源的 `reasoning_efforts[模型 ID]`，只在该列表包含目标值时传 `launch_preference.reasoning_effort`。省略时沿用原生设置。共享订阅的会话字段 `agent_account_label` 只显示账号名，匹配来源仍用 `api_key_id`。
 
-选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的附件和额度能力保持不可用。
+选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的额度能力保持不可用。
+
+### 发送图片和文件附件
+
+先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh 和 Pi 支持在 `session.input` 中传附件，Pi 运行中的同一发送者追问也支持。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
+
+```json
+{"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"attach-example-01","body":{"source":"conversation","client_id":"attach-message-01","input":"检查截图","attachments":[{"kind":"image","name":"截图.png","path":"<本会话上传返回的路径>"}]}}
+```
+
+图片随原生消息发送，普通文件用 `kind=file` 交付路径引用。已知纯文本模型拒收图片时切换到支持图片的模型。修改内容或附件时使用新的消息 ID。提交后用 `conversation.read` 按 `client_id` 核对附件，回执只确认提交。
 
 ### 创建 Freehand
 

@@ -10,7 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { captureTabConversationMemory, listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
-import { tabStoragePath } from '../src/services/tab-storage.js';
+import { tabFileDirectory, tabStoragePath } from '../src/services/tab-storage.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
@@ -127,14 +127,14 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     vi.unstubAllEnvs();
     db.cleanup();
   });
-  const create = (environment_id?: string, model = 'model2') =>
+  const create = (environment_id?: string, model = 'model2', project_path = db.dir) =>
     app.inject({
       url: '/api/sessions',
       method: 'POST',
       headers: { cookie },
       payload: {
         project_id: 'test',
-        project_path: db.dir,
+        project_path,
         cli_type: agent,
         environment_id,
         mode: 'session',
@@ -145,6 +145,47 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  if (agent !== 'freehand') it('delivers pasted images and files with the native prompt and restores attachments after release', async () => {
+    const project = join(db.dir, 'project');
+    mkdirSync(project);
+    getDb().prepare("UPDATE projects SET path=? WHERE id='test'").run(project);
+    const { session } = (await create(binding, 'model2', project)).json();
+    const c = agentContext({ ...session, project_path: project });
+    const dir = tabFileDirectory(session.id, 'attachments', true);
+    const image = { kind: 'image', name: 'shot.png', path: join(dir, 'shot.png'), offset: 1 };
+    const file = { kind: 'file', name: 'note.txt', path: join(dir, 'note.txt') };
+    writeFileSync(image.path, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+    writeFileSync(file.path, 'fixture note');
+    const send = (input: string, client_id: string, attachments: unknown[], headers = {cookie}) => app.inject({
+      method: 'POST', url: '/api/sessions/' + session.id + '/input', headers,
+      payload: { source: 'conversation', input, client_id, attachments },
+    });
+    expect((await send('', 'denied', [image], {cookie:''})).statusCode).toBe(401);
+    expect((await send('', 'invalid', [{...image, path:join(db.dir, 'agent.cjs')}])).statusCode).toBe(400);
+    const response = await send('看图', 'mixed', [image, file]);
+    expect(response.statusCode, response.body).toBe(202);
+    expect(engine.descriptor.capabilities.attachments).toBe(true);
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect((await send('看图', 'mixed', [image, file])).statusCode).toBe(202);
+    expect((await send('看图', 'mixed', [file])).statusCode).toBe(409);
+    expect((await send('', 'only', [image])).statusCode).toBe(202);
+    await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    await engine.lifecycle.release(c);
+    const { messages } = (await app.inject({url:'/api/sessions/'+session.id+'/conversation', headers:{cookie}})).json();
+    expect(messages.map((m: any) => m.text)).toEqual(['看图', 'image and file received', '请查看附件。', 'image received']);
+    expect(messages[0].attachments).toEqual([image, file]);
+    expect(messages[2].attachments).toEqual([image]);
+    expect(JSON.stringify(messages)).not.toContain('iVBOR');
+    if (agent === 'pi') {
+      expect((await send('partial', 'active', [])).statusCode).toBe(202);
+      await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('running'));
+      expect((await send('', 'steer-image', [image])).statusCode).toBe(202);
+      await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+      const history = (await engine.history.read(c, {}))!.messages;
+      expect(history.at(-1)?.text).toBe('image received');
+      expect(history.at(-2)).toMatchObject({client_id:'steer-image', attachments:[image]});
+    }
+  });
   it('shows one account for shared engine aliases and retains the current route', async () => {
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const {session} = (await create(binding)).json();
@@ -558,6 +599,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(JSON.parse(program.env.OPENCODE_CONFIG_CONTENT)).toMatchObject({
       model: 'octo/model1',
       agent: { title: { disable: true } },
+      provider: { octo: { models: { model1: { attachment: true, modalities: { input: ['text','image'] } } } } },
     });
   });
   it('reuses the native Responses cache identity without forwarding arbitrary client headers', async () => {
@@ -1263,6 +1305,16 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(unknown.official_context_window).toBeUndefined();
     expect(unknown.context_window).toBe(agent === 'opencode' || agent === 'freehand' ? undefined : 128000);
     expect(unknown.input_modalities).toBeUndefined();
+    const context = agentContext({ ...session, project_path: db.dir });
+    const image = {kind:'image' as const, name:'shot.png', path:join(db.dir, 'missing.png')};
+    if (agent === 'freehand') {
+      expect(engine.descriptor.capabilities.attachments).toBe(false);
+      expect(await engine.input.submit(context, 'look', 'unsupported', [image])).toBe(false);
+    } else {
+      await expect(engine.input.submit(context, 'look', 'text-only', [image]))
+        .rejects.toMatchObject({submission:'rejected', message:expect.stringContaining('当前模型不支持图片')});
+      expect((await engine.history.read(context, {}))!.messages).toEqual([]);
+    }
   });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
     const model = 'gpt-6.3-astra';

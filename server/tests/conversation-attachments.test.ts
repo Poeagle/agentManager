@@ -4,7 +4,7 @@ import {join} from 'path';
 import {createTestDatabase} from './helpers/database.js';
 import {projectAttachmentDirectory} from '../src/services/attachment-storage.js';
 import {getDb} from '../src/db/index.js';
-import {conversationImagePaths,decorateConversationAttachments,rememberConversationAttachments,nativeConversationInput,formatConversationInput,validateConversationAttachments,validateConversationAnswerAttachments} from '../src/services/conversation-attachments.js';
+import {encodeConversationImages,conversationImagePaths,decorateConversationAttachments,rememberConversationAttachments,nativeConversationInput,formatConversationInput,validateConversationAttachments,validateConversationAnswerAttachments} from '../src/services/conversation-attachments.js';
 import {conversationQuestionReply} from '../src/services/conversation-question-reply.js';
 let cleanup:()=>void,root:string,directory:string;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=','base64');
@@ -16,6 +16,16 @@ beforeEach(()=>{
 });
 afterEach(()=>cleanup());
 describe('conversation attachment validation',()=>{
+  it('rechecks image format and size after validation before encoding native data',async()=>{
+    const path=join(directory,'image.png');
+    const items=await validateConversationAttachments('s',[{kind:'image',name:'shot.png',path}]);
+    expect(await encodeConversationImages(items)).toEqual([{type:'image',mimeType:'image/png',data:png.toString('base64')}]);
+    writeFileSync(path,'no longer a PNG');
+    await expect(encodeConversationImages(items)).rejects.toThrow();
+    writeFileSync(path,png);
+    truncateSync(path,10*1024*1024+1);
+    await expect(encodeConversationImages(items)).rejects.toThrow();
+  });
   it('keeps answer-editor image offsets outside the structured question reply envelope',()=>{
     const id=JSON.stringify(['request_user_input_async','ask',0]),text='<send_user_message_question_reply>'+JSON.stringify([{questionItemId:id,question:'查看截图？',answer:'是的'}])+'</send_user_message_question_reply>';
     for(const offset of [0,3,15,text.length]){

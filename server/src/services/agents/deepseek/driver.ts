@@ -13,6 +13,7 @@ const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 const command=()=>process.env.AGENTMANAGER_DSH_BIN || 'dsh';
 export const deepSeek: Driver = {
   command,
+  supportsAttachments: true,
   modelLimits,
   completedMessagesOnly: true,
   program({ env, home, context, gateway: { model, chat, url, token, headers } }) {
@@ -52,7 +53,7 @@ export const deepSeek: Driver = {
               api: chat ? 'openai-completions' : 'openai-responses',
               baseURL: url,
               headers,
-              models: [{ id: model, ...modelLimits }],
+              models: [{ id: model, input: ['text', 'image'], ...modelLimits }],
               retryPolicy: { mode: 'normal', maxRetries: 0 },
             },
           },
@@ -164,9 +165,9 @@ export const deepSeek: Driver = {
     }
     return false;
   },
-  submit(rpc, sessionId, text) {
+  submit(rpc, sessionId, text, images) {
     const accepted = rpc
-      .call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }] })
+      .call('session/prompt', { sessionId, contentBlocks: [{ type: 'text', text }, ...images] })
       .then((r) => {
         if (!r.messageId) throw Error('SDK 缺少消息回执');
       });

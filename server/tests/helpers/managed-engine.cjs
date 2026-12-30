@@ -24,6 +24,16 @@ function finish(text) {
   send({ id: turn, result: sdk ? {} : { stopReason: 'end_turn' } });
 }
 let mode;
+function promptMode(text, images = []) {
+  if (!images.length) return inputMode(text);
+  const image = images[0];
+  if (images.length !== 1 || image.type !== 'image' || image.mimeType !== 'image/png' ||
+      image.data !== 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' ||
+      text.includes('shot.png')) return 'wrong image';
+  if (text.endsWith('请查看附件。')) return 'image received';
+  const file = text.split('看图\n\n附件：\n- note.txt: ')[1];
+  return file && require('node:fs').readFileSync(file, 'utf8') === 'fixture note' ? 'image and file received' : 'wrong file';
+}
 function inputMode(text) {
   const last = text.split('\n').at(-1);
   if (last === 'check-import') return text.includes('source-question') ? 'imported' : 'missing';
@@ -50,10 +60,11 @@ require('node:readline')
         if (record.message === 'late') finish('original');
         reply({ disposition: 'queued' });
         if (record.message === 'hold' || record.message === 'late') return;
+        if (record.images) return finish(promptMode(record.message, record.images));
         return finish('received ' + record.message);
       }
       if (type !== 'prompt') process.exit(7);
-      mode = inputMode(record.message);
+      mode = promptMode(record.message, record.images);
       if (mode === 'lost') process.exit(5);
       reply({ disposition: 'started' });
       if (mode === 'partial') return output('working');
@@ -70,7 +81,7 @@ require('node:readline')
           ? { serverInfo: { name: 'deepseek-harness-sdk-runtime' } }
           : {
               protocolVersion: 1,
-              agentCapabilities: { sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } },
+              agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } },
             },
       });
     if (!method)
@@ -92,11 +103,13 @@ require('node:readline')
     if (method === 'session/cancel') return send({ id: turn, result: { stopReason: 'cancelled' } });
     if (method === 'session/prompt') {
       sessionId = p.sessionId;
-      mode = inputMode((p.prompt ?? p.contentBlocks)[0].text);
+      const [body, ...images] = sdk ? p.contentBlocks : p.prompt;
+      mode = promptMode(body.text, images);
       if (sdk && mode === 'lost') return process.exit(5);
       if (sdk) return send({ id, result: { messageId: 'receipt' } });
     } else if (method !== 'session/wait') return send({ id, result: {} });
     turn = id;
+    if (mode === 'image received' || mode === 'image and file received') return finish(mode);
     if (mode === 'imported' || mode === 'missing') return finish(mode);
     if (mode === 'wait') return;
     if (mode === 'crash') return process.exit(3);

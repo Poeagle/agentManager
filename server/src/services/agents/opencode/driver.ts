@@ -5,6 +5,7 @@ import type { Driver } from '../stdio/protocol.js';
 const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
 export const openCode: Driver = {
   command,
+  supportsAttachments: true,
   ...acp({modelId: (id) => 'octo/' + id, elicitation: true}),
   program({ env, gateway: { chat, model, url, token, headers } }) {
     // OpenCode also runs a background plugin install when default plugins
@@ -28,7 +29,14 @@ export const openCode: Driver = {
           name: 'OctoAlly',
           npm: chat ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
           options: { baseURL: url, apiKey: token, headers },
-          models: { [model]: { name: model, ...(!chat && { options: { store: false } }) } },
+          models: {
+            [model]: {
+              name: model,
+              attachment: true,
+              modalities: { input: ['text', 'image'], output: ['text'] },
+              ...(!chat && { options: { store: false } }),
+            },
+          },
         },
       },
       permission: 'ask',

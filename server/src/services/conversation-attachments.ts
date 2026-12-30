@@ -1,3 +1,4 @@
+import { AgentSubmissionError } from './agents/submission.js';
 import { sessionWorkspacePath } from './agents/session.js';
 import {constants} from 'node:fs';
 import {lstat,open,realpath,stat} from 'fs/promises';
@@ -78,9 +79,21 @@ function inputKey(text:string,images:string[]) {
 export function rememberConversationAttachments(sessionId:string,clientId:string,text:string,attachments:ConversationAttachment[],nativeImages:boolean) {
   if(!attachments.length)return;
   const nativeText=nativeImages?nativeConversationInput(text,attachments)[0].text:formatConversationInput(text,attachments,true);
-  getDb().prepare(`INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments)
-    VALUES(?,?,?,?,?) ON CONFLICT(session_id,client_id) DO UPDATE SET input_key=excluded.input_key,input_text=excluded.input_text,attachments=excluded.attachments`)
-    .run(sessionId,clientId,inputKey(nativeText,nativeImages?attachments.filter(item=>item.kind==='image').map(item=>item.path):[]),text.trim()?text:'请查看附件。',JSON.stringify(attachments));
+  const db = getDb();
+  const body = text.trim() ? text : '请查看附件。';
+  const encoded = JSON.stringify(attachments);
+  // The stream can echo before submit returns. A rejected retry must never
+  // replace the attachment metadata of an earlier message.
+  const saved = db.prepare('SELECT input_text, attachments FROM conversation_attachments WHERE session_id=? AND client_id=?')
+    .get(sessionId, clientId) as {input_text: string; attachments: string} | undefined;
+  if (saved) {
+    if (saved.input_text !== body || saved.attachments !== encoded)
+      throw new AgentSubmissionError('消息标识已被其他内容使用', 'rejected');
+    return;
+  }
+  const images = nativeImages ? attachments.filter(item => item.kind === 'image').map(item => item.path) : [];
+  db.prepare('INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES(?,?,?,?,?)')
+    .run(sessionId, clientId, inputKey(nativeText, images), body, encoded);
 }
 
 /** Both native localImage input and persisted image wrappers carry the same
@@ -117,6 +130,48 @@ export function decorateConversationAttachments<T extends {role:string;text:stri
   });
 }
 
+// Files may change between upload validation and dispatch. Never follow a
+// replaced link, stream a device, or allocate beyond the remaining image budget.
+async function readImageBytes(path: string, remaining: number) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || !info.size || info.size > remaining) throw Error('图片不可用');
+    const data = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) throw Error('图片已变化');
+    return data.subarray(0, offset);
+  } finally { await handle.close(); }
+}
+
+function imageMimeType(path: string, bytes: Buffer) {
+  const extension = extname(path).toLowerCase();
+  if (extension === '.png' && bytes.subarray(0, 8).equals(pngSignature)) return 'image/png';
+  if (['.jpg', '.jpeg'].includes(extension) && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if (extension === '.gif' && ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString())) return 'image/gif';
+  if (extension === '.webp' && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  throw Error('图片格式无效');
+}
+
+export type ConversationImage = { type: 'image'; mimeType: string; data: string };
+
+export async function encodeConversationImages(attachments: ConversationAttachment[]) {
+  let remaining = 10 * MIB;
+  const images: ConversationImage[] = [];
+  for (const item of attachments) {
+    if (item.kind !== 'image') continue;
+    const bytes = await readImageBytes(item.path, remaining);
+    remaining -= bytes.length;
+    images.push({ type: 'image', mimeType: imageMimeType(item.path, bytes), data: bytes.toString('base64') });
+  }
+  return images;
+}
+
 /** Embedded image inputs in older transcripts have neither the upload path
  * nor the browser's ID. A repeated prompt alone cannot identify its images. */
 export async function recoverConversationImageAttachments(sessionId:string,nativeId:string|null,messageId:string,projectPath:string,text:string,digests:string[]) {
@@ -142,22 +197,9 @@ export async function recoverConversationImageAttachments(sessionId:string,nativ
       for(const [index,image] of images.entries()) {
         const path=await realpath(image.path);
         if(!validAttachmentPath(sessionId,path,projectPath)){verified=false;break;}
-        const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-        try {
-          const info=await handle.stat();
-          if(!info.isFile()||info.size>remaining){verified=false;break;}
-          const data=Buffer.alloc(info.size+1);
-          let bytesRead=0;
-          while(bytesRead<data.length) {
-            const chunk=await handle.read(data,bytesRead,data.length-bytesRead,bytesRead);
-            if(!chunk.bytesRead)break;
-            bytesRead+=chunk.bytesRead;
-          }
-          if(bytesRead!==info.size||createHash('sha256').update(data.subarray(0,bytesRead)).digest('hex')!==digests[index]){
-            verified=false;break;
-          }
-          remaining-=info.size;
-        }finally{await handle.close();}
+        const data=await readImageBytes(path,remaining);
+        if(createHash('sha256').update(data).digest('hex')!==digests[index]){verified=false;break;}
+        remaining-=data.length;
       }
       if(!verified)continue;
       if(match&&JSON.stringify(match.attachments)!==JSON.stringify(attachments))return undefined;
@@ -186,12 +228,7 @@ export async function validateConversationAttachments(sessionId:string,value:unk
       if(item.kind==='image') {
         if(info.size>10*MIB)throw new Error();images+=info.size;
         const handle=await open(path,'r');const header=Buffer.alloc(16);try{await handle.read(header,0,16,0);}finally{await handle.close();}
-        const extension=extname(path).toLowerCase();
-        const valid=extension==='.png' && header.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
-          || ['.jpg','.jpeg'].includes(extension) && header[0]===255 && header[1]===216 && header[2]===255
-          || extension==='.gif' && ['GIF87a','GIF89a'].includes(header.subarray(0,6).toString())
-          || extension==='.webp' && header.subarray(0,4).toString()==='RIFF' && header.subarray(8,12).toString()==='WEBP';
-        if(!valid)throw new Error();
+        imageMimeType(path, header);
       }
       if(item.offset!==undefined&&(!Number.isSafeInteger(item.offset)||item.offset<0||item.offset>65536))throw new Error();
       attachments.push({kind:item.kind,name:item.name,path,...(item.offset!==undefined?{offset:item.offset}:{})});

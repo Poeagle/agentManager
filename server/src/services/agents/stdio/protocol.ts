@@ -1,3 +1,4 @@
+import type { ConversationImage } from '../../conversation-attachments.js';
 import type { AgentContext } from '../types.js';
 import type { Gateway } from './provider.js';
 import type { Json, Program, Rpc } from './rpc.js';
@@ -40,6 +41,9 @@ export type Setup = {
   active(): boolean;
 };
 export interface Driver {
+  /** Receives validated files by reference and raster images as native blocks. */
+  supportsAttachments?: boolean;
+  canSendImages?(rpc: Rpc): boolean;
   command?():string;
   /** Limits applied to every custom model by this CLI profile, when known. */
   readonly modelLimits?: { contextWindow: number; maxTokens: number };
@@ -58,9 +62,9 @@ export interface Driver {
     remote: string,
   ): boolean;
   // ACP settles a long-running prompt, SDK returns a durable enqueue receipt.
-  submit(rpc: Rpc, remote: string, text: string): { accepted?: Promise<unknown>; finished: Promise<unknown> };
+  submit(rpc: Rpc, remote: string, text: string, images: ConversationImage[]): { accepted?: Promise<unknown>; finished: Promise<unknown> };
   /** Append to the active turn. Confirm synchronously before processing any subsequent output. */
-  steer?(rpc: Rpc, text: string, accept: () => void): Promise<void>;
+  steer?(rpc: Rpc, text: string, images: ConversationImage[], accept: () => void): Promise<void>;
   cancel?(rpc: Rpc, remote: string): void;
 }
 export function decision(value: Json) {

@@ -540,7 +540,7 @@ openCode、dsh、Pi 使用原有的 `thinking` 块显示上游提供的可见摘
 
 直连 `https://xindu.xyz/v1` 的 DeepSeek V4 Flash、V4.1 Flash 和 V4 Pro 在客户端初始化时使用 Chat Completions 以获取缓存和推理明细。无缓存分项时展示含缓存的总输入，未知分项不推算。
 
-新回复按轮次汇总经本机转发的 Responses 或 Chat Completions 请求和用量回执，按原生工具 ID 计次。单次请求只采信一份用量。缺回执标为不完整，无计价依据时费用未知。单轮统计随公开消息保存。新开或简要压缩前，没有独立统计来源的适配器将最终回答的统计随消息 ID 存入归档索引，旧索引在原历史仍可用时补齐。分页和刷新读取同一份回执。已有独立统计来源的适配器继续按来源关联查询。openCode、dsh、Pi 和 Freehand 的跨会话累计用量仍独立于账号统计。使用 Codex 共享订阅时，账号报表按网关回执计入对应订阅，Claude Code 的订阅桥也遵循相同规则。旧消息不会补造用量。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。未声明自动重试、原生压缩和附件能力。新开走统一生命周期，旧记录归档后清理绑定目录。
+新回复按轮次汇总经本机转发的 Responses 或 Chat Completions 请求和用量回执，按原生工具 ID 计次。单次请求只采信一份用量。缺回执标为不完整，无计价依据时费用未知。单轮统计随公开消息保存。新开或简要压缩前，没有独立统计来源的适配器将最终回答的统计随消息 ID 存入归档索引，旧索引在原历史仍可用时补齐。分页和刷新读取同一份回执。已有独立统计来源的适配器继续按来源关联查询。openCode、dsh、Pi 和 Freehand 的跨会话累计用量仍独立于账号统计。使用 Codex 共享订阅时，账号报表按网关回执计入对应订阅，Claude Code 的订阅桥也遵循相同规则。旧消息不会补造用量。正在流式生成的未完成片段、原生思考和工具详情不作为完整历史。未声明自动重试和原生压缩能力。新开走统一生命周期，旧记录归档后清理绑定目录。
 
 参考 [OpenCode ACP](https://opencode.ai/docs/cli/acp/) 和 [DeepSeek SDK 协议](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/sdk/protocol/README.md)。
 
@@ -570,6 +570,12 @@ Codex 环境沿用 `native`、`provider:*` 和 `account:*` 标识以恢复既有
 
 原生会话标题作为可选的中立 `native_title` 元数据提供给 agent 展示。Codex 适配器从 `thread/read` 的 `name` 和 `thread/name/updated` 的 `threadName` 采集，按 Engine 与原生会话身份匹配平台会话并持久化。订阅与 API Provider 使用相同路径；未提供标题时沿用默认名称。用户 `customLabel` 始终优先，自动去重不把自动名称转成用户手动名称。
 
+
+### 托管引擎的附件输入
+
+声明 `attachments` 的适配器接收平台已校验的附件。普通文件通过文件名和授权路径引用交付，读取沿用引擎的文件权限。仅有附件时使用「请查看附件。」。实时消息和历史保存原文、位置和引用，图片编码仅用于原生提交。重试须保持同一消息 ID 的正文和附件一致。
+
+OpenCode 在 ACP 握手确认图片能力后发送 `prompt` 图片块，dsh 通过 SDK `contentBlocks` 发送，Pi 通过 `prompt` 或同一发送者的 `steer` 的 `images` 发送。模型明确不支持图片、图片读取失败或 ACP 未声明图片能力时，在投递前拒绝；模型能力未知时允许原生提交，最终以实际上游响应为准。Freehand 暂未声明附件能力。
 
 ### 附件存储与仓库边界
 

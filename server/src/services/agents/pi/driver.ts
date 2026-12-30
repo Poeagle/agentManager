@@ -65,6 +65,7 @@ const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 const command=()=>process.env.AGENTMANAGER_PI_BIN || 'pi';
 export const pi: Driver = {
   command,
+  supportsAttachments: true,
   modelLimits,
   program({ context, env, home, remote, gateway: { model, url, chat, token, headers } }) {
     const dir = join(home, '.pi', 'agent');
@@ -74,7 +75,7 @@ export const pi: Driver = {
     save('models.json', {
       providers: { octo: {
         baseUrl: url, apiKey: token, headers, api: chat ? 'openai-completions' : 'openai-responses',
-        models: [{ id: model, name: model, ...modelLimits }],
+        models: [{ id: model, name: model, input: ['text', 'image'], ...modelLimits }],
       } },
     });
     save('settings.json', { retry: { enabled: false } });
@@ -136,16 +137,16 @@ export const pi: Driver = {
     }
     return true;
   },
-  submit(rpc, _sessionId, message) {
+  submit(rpc, _sessionId, message, images) {
     let accept!: () => void;
     const receipt = new Promise<void>(resolve => { accept = resolve; });
-    const finished = rpc.call('prompt', { message }, 3600000, accept).then(result => {
+    const finished = rpc.call('prompt', { message, images: images.length ? images : undefined }, 3600000, accept).then(result => {
       if (result.aborted) throw Error('已停止');
     });
     return { accepted: Promise.race([receipt, finished]), finished };
   },
-  async steer(rpc, message, accept) {
-    const result = await rpc.call('steer', { message }, 10000, accept);
+  async steer(rpc, message, images, accept) {
+    const result = await rpc.call('steer', { message, images: images.length ? images : undefined }, 10000, accept);
     if (result.rejected) throw new AgentSubmissionError('Pi 未接受本轮追问，消息尚未提交', 'rejected');
   },
   cancel(rpc) {

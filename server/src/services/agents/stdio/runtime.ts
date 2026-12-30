@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
 import { ActivityCommands, redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
+import { encodeConversationImages, formatConversationInput, type ConversationAttachment, type ConversationImage } from '../../conversation-attachments.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
 import type { AgentContext, AgentMessage, AgentRuntime, ModelPreference } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
@@ -520,17 +521,17 @@ export class Runtime implements Events {
       this.output = undefined;
     }
   }
-  private async steer(text: string, id: string, clientId: string, actor?: string) {
+  private async steer(message: AgentMessage, prompt: string, images: ConversationImage[], actor?: string) {
     const turn = this.turn, rpc = this.rpc;
     // A second writer must not inherit the first writer's automatic tool approvals.
     if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
         this.actor !== actor || this.steering || this.retired) return false;
-    const message: AgentMessage = { id, text, client_id: clientId, role: 'user', turn_id: turn, timestamp: now() };
+    message.turn_id = turn;
     this.journal.reserveInput(message);
     this.steering = true;
     let confirmed = false;
     try {
-      await this.driver.steer(rpc, text, () => {
+      await this.driver.steer(rpc, prompt, images, () => {
         if (this.turn !== turn || this.rpc !== rpc || confirmed) return;
         this.commitCommentary();
         const sequence = this.journal.confirmInput(message);
@@ -543,21 +544,35 @@ export class Runtime implements Events {
       return true;
     } catch (error) {
       if (error instanceof AgentSubmissionError && error.submission === 'rejected')
-        this.journal.discardReservation(id);
+        this.journal.discardReservation(message.id);
       throw submissionFailure(error, true);
     } finally {
       this.steering = false;
     }
   }
-  async submit(text: string, id: string, clientId: string, actor?: string) {
+  async submit(text: string, id: string, clientId: string, actor?: string, attachments: ConversationAttachment[] = []) {
     const prior = this.journal.prior(id);
     if (prior) {
-      if (prior.message.role !== 'user' || prior.message.text !== text)
+      if (prior.message.role !== 'user' || prior.message.text !== text ||
+          JSON.stringify(prior.message.attachments ?? []) !== JSON.stringify(attachments))
         throw new AgentSubmissionError('消息标识已被其他内容使用', 'rejected');
       if (!prior.accepted) throw new AgentSubmissionError('上次提交结果未知，请先核对历史', 'unknown');
       return true;
     }
-    if (this.turn) return this.steer(text, id, clientId, actor);
+    const activeTurn = this.turn;
+    if (activeTurn && !this.driver.steer) return false;
+    let images: ConversationImage[] = [];
+    if (attachments.some(item => item.kind === 'image')) {
+      try { images = await encodeConversationImages(attachments); }
+      catch { throw new AgentSubmissionError('图片不可用，请重新上传', 'rejected'); }
+      if (this.turn !== activeTurn || this.retired) return false;
+    }
+    const message: AgentMessage = {
+      id, text, client_id: clientId, role: 'user', timestamp: now(),
+      ...(attachments.length ? { attachments } : {}),
+    };
+    const body = formatConversationInput(text, attachments);
+    if (activeTurn) return this.steer(message, body, images, actor);
     try {
       if (!provider(this.source, this.context).models.includes(this.model))
         throw Error('模型已停用，请切换到可用模型');
@@ -568,10 +583,12 @@ export class Runtime implements Events {
       throw submissionFailure(e, false);
     }
     if (this.turn || !this.rpc || this.retired) return false;
+    if (images.length && this.driver.canSendImages?.(this.rpc) === false)
+      throw new AgentSubmissionError('当前引擎版本未启用图片输入，请升级或切换引擎', 'rejected');
     const turn = randomUUID();
     const timestamp = now();
     if (!this.messages.length) this.startupTurn = turn;
-    this.append({ id, text, timestamp, role: 'user', turn_id: turn, client_id: clientId });
+    this.append({ ...message, timestamp, turn_id: turn });
     this.actor = actor;
     // An edit during generation must not change subsequent tool calls in this turn.
     this.turnEffort = this.effort;
@@ -587,10 +604,10 @@ export class Runtime implements Events {
     this.interrupted = false;
     this.commands.clear();
     this.activities = [];
-    const prompt = this.prefix ? this.prefix + '\n\n' + text : text;
+    const prompt = this.prefix ? this.prefix + '\n\n' + body : body;
     this.prefix = '';
     this.publish();
-    const { accepted, finished } = this.driver.submit(this.rpc, this.remote, prompt);
+    const { accepted, finished } = this.driver.submit(this.rpc, this.remote, prompt, images);
     void finished.then(
       () => this.finish(turn),
       (err) => {

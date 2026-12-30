@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 会话附件
+
+7.48.0 起，`session.input` 支持 OpenCode、dsh 和 Pi 的图片和文件附件。用「会话发送附件」查询入口，见[发送图片和文件附件](../server/src/data/agent-skills/agent-docs/references/sessions.md#发送图片和文件附件)。
+
 ## 渠道后台回收
 
 7.47.0 起，`notification.list` 的普通通知与计数排除已明确关闭的 agent，保留清理失败提醒。见[站内通知](../server/src/data/agent-skills/agent-docs/references/api.md#站内通知与程序结果已读)。

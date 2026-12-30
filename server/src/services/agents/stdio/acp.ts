@@ -1,7 +1,7 @@
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { conversationQuestions } from '../../conversation-interactions.js';
 import { decision, toolText, type Driver, type Interaction } from './protocol.js';
-import type { Json } from './rpc.js';
+import type { Json, Rpc } from './rpc.js';
 
 function form(params: Json): Interaction | undefined {
   const schema = params.requestedSchema;
@@ -34,13 +34,16 @@ type AcpProfile = {
   elicitation?: boolean;
 };
 export function acp({modelId, load, name, mcpUrl, elicitation, cwd}: AcpProfile): Omit<Driver, 'program'> {
+  const imageInputs = new WeakSet<Rpc>();
   return {
+    canSendImages: rpc => imageInputs.has(rpc),
     async start(rpc, { context, remote, gateway }) {
       const hello = await rpc.call('initialize', {
         protocolVersion: 1,
         clientCapabilities: elicitation ? { elicitation: { form: {} } } : {},
       });
       if (name && hello.agentInfo?.name !== name) throw Error('ACP 引擎身份不匹配');
+      if (hello.agentCapabilities?.promptCapabilities?.image) imageInputs.add(rpc);
       const canResume = load
         ? hello.agentCapabilities?.loadSession
         : hello.agentCapabilities?.sessionCapabilities?.resume;
@@ -125,10 +128,10 @@ export function acp({modelId, load, name, mcpUrl, elicitation, cwd}: AcpProfile)
       }
       return false;
     },
-    submit(rpc, sessionId, text) {
+    submit(rpc, sessionId, text, images) {
       return {
         finished: rpc
-          .call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, 3600000)
+          .call('session/prompt', { sessionId, prompt: [{ type: 'text', text }, ...images] }, 3600000)
           .then((result) => {
             if (result.stopReason === 'cancelled') throw Error('已停止');
             if (result.stopReason !== 'end_turn') throw Error('Agent 未正常完成');
