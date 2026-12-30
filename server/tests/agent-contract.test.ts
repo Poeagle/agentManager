@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.53.0');
+    expect(contract.version).toBe('7.53.1');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {
       const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);
@@ -49,6 +49,7 @@ describe('Agent API contract', () => {
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
     expect(create?.keywords).toEqual(expect.arrayContaining(['Pi Coding Agent', 'Freehand ACP']));
+    expect(create?.request?.cli_type?.description).toContain('macOS or Linux sandbox');
     expect(create?.request?.environment_id?.description).toContain('opencode, deepseek, pi, freehand');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');
     for (const method of ['POST','PATCH','DELETE']) {

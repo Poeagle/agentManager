@@ -1,9 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { redactText } from '../../conversation-activity.js';
@@ -15,7 +23,35 @@ import { decision, type Driver, type Setup } from '../stdio/protocol.js';
 const root = () =>
   process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), '.local/share/octoally/freehand-0.2.1');
 const command = () => join(root(), 'bin/freehand');
+const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
 const origin = 'http://127.0.0.1:8123';
+
+// macOS has no private loopback namespace. Only the per-process Unix sockets
+// for the gateway and Freehand's own ACP broker are reachable.
+const macProfile = `
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec process-fork sysctl-read file-read-metadata)
+(allow signal (target self) (target children))
+(allow file-read* file-map-executable
+  (subpath "/System") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/share")
+  (literal "/opt/homebrew/etc/gitconfig") (literal "/usr/local/etc/gitconfig") (literal "/private/etc/gitconfig")
+  (literal "/private/etc/paths") (subpath "/private/etc/paths.d")
+  (literal "/private/etc/profile") (literal "/private/etc/bashrc")
+  (subpath "/bin") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
+  (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar")
+  (literal (param "PYTHON")) (subpath (param "PYLIB")) (subpath (param "VENV"))
+  (subpath (param "BRIDGE")) (literal (param "CONFIG")) (subpath (param "ATTACHMENTS")))
+(allow file-read* file-write* file-map-executable
+  (subpath (param "PROJECT")) (subpath (param "ARTIFACTS"))
+  (subpath (param "SESSIONS")) (subpath (param "TRACE")) (subpath (param "SNAPSHOTS")) (subpath (param "TEMP")))
+(allow file-read* file-write* (literal "/dev/null"))
+(allow network-bind network-inbound (local unix-socket (subpath (param "TEMP"))))
+(allow network-outbound (remote unix-socket (literal (param "SOCKET")))
+  (remote unix-socket (subpath (param "TEMP"))))
+(allow mach-lookup (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.bsd.dirhelper"))`;
 
 async function approve({ events, active }: Setup, req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];
@@ -87,16 +123,22 @@ export const freehand: Driver = {
   supportsQuestions: false,
   ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),
   async program(setup) {
-    const { home, context, gateway, remote } = setup;
-    if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || !existsSync(command()))
-      throw Error('Freehand 需要 Linux、bubblewrap 和独立的 freehand-ai 0.2.1 环境');
+    const { context, gateway, remote } = setup;
+    const home = realpathSync(setup.home);
+    const mac = process.platform === 'darwin';
+    const sandbox = mac ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap';
+    if ((!mac && process.platform !== 'linux') || !existsSync(sandbox))
+      throw Error('Freehand 需要 macOS sandbox-exec 或 Linux bubblewrap');
+    if (!existsSync(command()) || !existsSync(join(root(), 'bin/python3')))
+      throw Error('Freehand 需要独立的 freehand-ai 0.2.1 Python 环境');
     const project = realpathSync(context.projectPath!);
     const venv = realpathSync(root());
     if (
       project === '/' ||
       project === '/tmp' ||
+      (mac && (project === '/private' || project === '/private/tmp')) ||
       /^\/(?:usr|proc|dev(?!\/shm\/)|run|profile)(?:\/|$)/.test(project) ||
-      [realpathSync(home), venv].some(
+      [home, venv].some(
         (path) => path === project || path.startsWith(project + '/') || project.startsWith(path + '/'),
       )
     )
@@ -106,7 +148,7 @@ export const freehand: Driver = {
     const tab = context.session.id!;
     const artifacts = tabArtifactDirectory(tab, true);
     const attachments = tabFileDirectory(tab, 'attachments');
-    const dir = mkdtempSync('/tmp/octo-fh-');
+    const dir = realpathSync(mkdtempSync('/tmp/octo-fh-'));
     const server = createServer((req, res) => {
       void route(setup, req, res).catch(() => res.destroy());
     });
@@ -122,17 +164,98 @@ export const freehand: Driver = {
       rmSync(dir, { recursive: true, force: true });
     };
     try {
+      const config = join(mac ? home : dir, 'config.json');
+      const hook = mac
+        ? '"$AGENT_PYTHON" -I -B "$AGENT_BRIDGE/agent.py" approve'
+        : '/usr/bin/python3 -I /run/agent.py approve';
       writeFileSync(
-        join(dir, 'config.json'),
+        config,
         JSON.stringify({
-          hooks: { pre_bash: [{ command: '/usr/bin/python3 -I /run/agent.py approve', timeout_s: 120 }] },
+          hooks: { pre_bash: [{ command: hook, timeout_s: 120 }] },
+          session_titles: 'off',
           projects: { [project]: 'trusted' },
         }),
         { mode: 0o600 },
       );
       server.listen(join(dir, 'api.sock'));
       await once(server, 'listening');
-      const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
+      const python = join(venv, 'bin/python3');
+      const launch = [
+        remote ?? '',
+        JSON.stringify({
+          api_base: origin + '/v1',
+          model: gateway.model,
+          auth: 'none',
+          provider: gateway.chat ? 'openai-chat' : 'openai-responses',
+          request_max_retries: 0,
+          stream_max_retries: 0,
+          retry_budget_s: 0,
+          next_question: false,
+          request_user_input: false,
+        }),
+      ];
+      const env = {
+        HOME: '/tmp',
+        FREEHAND_HOME: '/profile',
+        PATH: join(venv, 'bin') + ':/usr/local/bin:/usr/bin:/bin',
+        SHELL: '/bin/bash',
+        LANG: 'C.UTF-8',
+        USER: 'agent',
+        LOGNAME: 'agent',
+      };
+      if (mac) {
+        const temp = join(dir, 'tmp');
+        mkdirSync(temp, { mode: 0o700 });
+        // Login Bash runs macOS path_helper, which puts Xcode shims before
+        // the isolated interpreter and the actual Git executable.
+        const path = [
+          join(venv, 'bin'),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/Library/Developer/CommandLineTools/usr/bin',
+          '/Applications/Xcode.app/Contents/Developer/usr/bin',
+          '/usr/bin',
+          '/bin',
+        ].join(':');
+        writeFileSync(join(dir, 'bash-env'), 'export PATH="$AGENT_PATH"\n');
+        const entry = join(dir, 'agent.py');
+        copyFileSync(script, entry);
+        const interpreter = realpathSync(python);
+        const paths = {
+          PYTHON: interpreter,
+          PYLIB: join(dirname(dirname(interpreter)), 'lib'),
+          VENV: venv,
+          PROJECT: project,
+          CONFIG: config,
+          BRIDGE: dir,
+          SOCKET: join(dir, 'api.sock'),
+          TEMP: temp,
+          SESSIONS: sessions,
+          TRACE: join(home, 'trace'),
+          SNAPSHOTS: join(home, 'snapshots'),
+          ARTIFACTS: artifacts || temp,
+          ATTACHMENTS: attachments,
+        };
+        const parameters = Object.entries(paths).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
+        return {
+          command: sandbox,
+          args: [...parameters, '-p', macProfile, python, '-I', '-B', entry, ...launch],
+          dispose,
+          env: {
+            ...env,
+            HOME: temp,
+            TMPDIR: temp,
+            FREEHAND_HOME: home,
+            AGENT_PYTHON: python,
+            AGENT_BRIDGE: dir,
+            PATH: path,
+            BASH_ENV: join(dir, 'bash-env'),
+            AGENT_PATH: path,
+            LANG: 'en_US.UTF-8',
+            NO_PROXY: '*',
+          },
+        };
+      }
       const args = [
         '--die-with-parent',
         '--new-session',
@@ -184,37 +307,13 @@ export const freehand: Driver = {
         '--chdir',
         project,
         '--',
-        join(venv, 'bin/python3'),
+        python,
         '-I',
         '-B',
         '/run/agent.py',
-        remote ?? '',
-        JSON.stringify({
-          api_base: origin + '/v1',
-          model: gateway.model,
-          auth: 'none',
-          provider: gateway.chat ? 'openai-chat' : 'openai-responses',
-          request_max_retries: 0,
-          stream_max_retries: 0,
-          retry_budget_s: 0,
-          next_question: false,
-          request_user_input: false,
-        }),
+        ...launch,
       ];
-      return {
-        command: '/usr/bin/bwrap',
-        args,
-        dispose,
-        env: {
-          HOME: '/tmp',
-          FREEHAND_HOME: '/profile',
-          PATH: join(venv, 'bin') + ':/usr/local/bin:/usr/bin:/bin',
-          SHELL: '/bin/bash',
-          LANG: 'C.UTF-8',
-          USER: 'agent',
-          LOGNAME: 'agent',
-        },
-      };
+      return { command: sandbox, args, dispose, env };
     } catch (error) {
       await dispose();
       throw error;

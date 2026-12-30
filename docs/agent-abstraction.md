@@ -502,9 +502,9 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
-Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/acp.md)。服务账号需要 Linux、支持非特权用户命名空间的 `/usr/bin/bwrap` 和独立 Python 环境。可用 `python3 -m venv ~/.local/share/octoally/freehand-0.2.1` 后运行 `~/.local/share/octoally/freehand-0.2.1/bin/pip install freehand-ai==0.2.1`。自定义环境用 `AGENTMANAGER_FREEHAND_HOME` 指向该虚拟环境根目录。缺少隔离或启动条件时拒绝启动。
+Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/acp.md)。服务账号需要独立 Python 环境。macOS 使用系统 `/usr/bin/sandbox-exec`，Linux 使用支持非特权用户命名空间的 `/usr/bin/bwrap`。可用 `python3 -m venv ~/.local/share/octoally/freehand-0.2.1` 后运行 `~/.local/share/octoally/freehand-0.2.1/bin/pip install freehand-ai==0.2.1`。自定义环境用 `AGENTMANAGER_FREEHAND_HOME` 指向该虚拟环境根目录。缺少隔离或启动条件时拒绝启动。
 
-Freehand 在独立的进程、挂载和网络命名空间内运行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。
+Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。
 
 新建使用 `session/new`，恢复时在隔离环境中按当前绑定更新模型配置后执行 `session/load`，忽略握手中的回放。公开增量、命令及结果从实时 ACP 事件读取，历史和用量从平台日志恢复。原生 `transcript.json` 允许模型自主整理，不覆盖平台归档。停止使用 `session/cancel`。不声明原生提问、插话或手动原生压缩。
 

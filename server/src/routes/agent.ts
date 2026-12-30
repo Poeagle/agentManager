@@ -113,7 +113,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.53.0',
+    version:'7.53.1',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -381,7 +381,7 @@ export function getAgentApiContract() {
           background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
-          cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode. freehand runs in a Linux sandbox with project and artifact writes, isolated networking and per-command approval.' },
+          cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode. freehand runs in a macOS or Linux sandbox with project and artifact writes, isolated networking and per-command approval.' },
           environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek, pi, freehand), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id and a reasoning_effort advertised for that model. Pass only the chosen environment_id, never a separate Provider or login. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },

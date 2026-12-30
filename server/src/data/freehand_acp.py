@@ -1,15 +1,66 @@
-"""Freehand 0.2.1 entry point. Runs entirely inside a private Linux namespace."""
+"""Freehand 0.2.1 entry point. Sandboxed by the platform on Linux and macOS."""
 import asyncio
 import http.client
 import json
 import os
 import re
+import socket
 import sys
 import threading
 
 
+class BridgeConnection(http.client.HTTPConnection):
+    """A local HTTP request over the current runtime's private Unix socket."""
+
+    def connect(self):
+        if (self.host, self.port) != ("127.0.0.1", 8123):
+            raise OSError("Unknown Freehand endpoint")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(os.path.join(os.environ["AGENT_BRIDGE"], "api.sock"))
+
+
+def bridge_opener(*, track=None, check_cancel=None):
+    import urllib.request
+    from freehand.runtime import auth
+
+    class Connection(BridgeConnection):
+        def connect(self):
+            if check_cancel:
+                check_cancel()
+            super().connect()
+            if track:
+                track(self.sock)
+
+    class Handler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(Connection, req)
+
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), auth._NoRedirect, Handler())
+
+
+def mac_run(acp, options):
+    import tempfile
+    from types import SimpleNamespace
+    from freehand import acp_mcp
+    from freehand.runtime import auth, pylaunch
+
+    # 0.2.1 hardcodes /tmp for the ACP broker and starts a fresh interpreter for
+    # HTTP MCP. Keep both within this sandbox, including on session/load.
+    acp_mcp.tempfile = SimpleNamespace(
+        mkdtemp=lambda prefix, dir: tempfile.mkdtemp(prefix=prefix, dir=os.environ["TMPDIR"])
+    )
+    acp_mcp.pylaunch = SimpleNamespace(
+        child_env=pylaunch.child_env,
+        module_command=lambda module: [sys.executable, "-I", "-B", __file__, "mcp"],
+    )
+    auth.api_opener = bridge_opener
+    return acp.run(options)
+
+
 def approve():
-    client = http.client.HTTPConnection("127.0.0.1", 8123, timeout=115)
+    connection = BridgeConnection if sys.platform == "darwin" else http.client.HTTPConnection
+    client = connection("127.0.0.1", 8123, timeout=115)
     client.request("POST", "/approve", sys.stdin.buffer.read())
     if client.getresponse().status != 204:
         sys.exit("Command declined or approval expired.")
@@ -36,8 +87,32 @@ async def relay(reader, writer):
             peer.close()
 
 
+def install_reply_fallback(control):
+    # ACP 0.2.1 forwards deltas only. Some compatible APIs answer a stream
+    # request with JSON instead. Use the accepted final reply once in that case.
+    class Agent(control.Agent):
+        streamed = False
+
+        def observe(self, kind, **data):
+            if kind == "model_call":
+                self.streamed = False
+            elif kind == "stream" and data["event"] == "response.output_text.delta" and data["data"].get("delta"):
+                self.streamed = True
+            super().observe(kind, **data)
+
+        def submit(self, *args, **kwargs):
+            status, reply = super().submit(*args, **kwargs)
+            if status == "replied" and reply and not self.streamed:
+                self.observe("stream", event="response.output_text.delta", data={"delta": reply})
+            return status, reply
+
+    control.Agent = Agent
+
+
 def run():
-    from freehand import acp, session
+    from freehand import acp, control, session
+
+    install_reply_fallback(control)
 
     remote, options = sys.argv[1], json.loads(sys.argv[2])
     # ACP load ignores launch overrides. Refresh only the native model settings
@@ -52,6 +127,9 @@ def run():
         temp.write_text(json.dumps(saved))
         os.replace(temp, config)
 
+    if sys.platform == "darwin":
+        return mac_run(acp, options)
+
     loop = asyncio.new_event_loop()
     server = loop.run_until_complete(asyncio.start_server(relay, "127.0.0.1", 8123, backlog=16))
     threading.Thread(target=loop.run_forever, daemon=True).start()
@@ -63,4 +141,11 @@ def run():
 
 
 if __name__ == "__main__":
-    sys.exit(approve() if len(sys.argv) == 2 and sys.argv[1] == "approve" else run())
+    if sys.argv[1:] == ["approve"]:
+        sys.exit(approve())
+    if sys.argv[1:] == ["mcp"]:
+        from freehand import acp_mcp, mcp
+
+        mcp._OPENER = bridge_opener()
+        sys.exit(acp_mcp.main())
+    sys.exit(run())
