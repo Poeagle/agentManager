@@ -10,6 +10,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.41.0 `customer_key.calls` 增加 `client_agent`，管理员可在调用记录中查看、排序和筛选客户端 Agent。未知返回 null。旧记录由签发管理员查阅时从保留的请求补识别。见[模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 7.40.0 支持签发管理员用 `customer_key.call_content` 按手动 Key ID 和调用 ID 读取已保留的请求和回复。复用网页的鉴权和脱敏快照。列表仍只返回摘要，见[查看调用正文](../server/src/data/agent-skills/agent-docs/references/providers.md#查看调用正文)。
 
 7.38.0 支持按“创建外部 API Key”或“签发模型 Key”查找 `customer_key.create`。签发仍限管理员通过私密渠道操作。

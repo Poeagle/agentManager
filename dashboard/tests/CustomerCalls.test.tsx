@@ -92,6 +92,7 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     started_at: 200000 - i * 1000,
     ip: '10.0.0.1',
     model: 'model-' + i,
+    client_agent: i === 0 || i === 16 ? 'Codex' : i === 1 ? null : 'Pi',
     cache_session: i === 0 || i >= 15 ? 'S-123456abcdef' : i === 1 ? null : 'P-567890abcdef',
     protocol: 'responses',
     stream: true,
@@ -118,6 +119,7 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     const fields = [
       '请求时间',
       '来源 IP',
+      'Agent',
       '缓存会话',
       '会话来源',
       '模型',
@@ -152,6 +154,14 @@ it('sorts and combines session, enum and numeric filters across all pages, keepi
     const fill = (title: string, label: string, value: string) =>
       filter(title, (popup) => fireEvent.change(popup.getByLabelText(label), { target: { value } }));
     const clear = () => fireEvent.click(screen.getByRole('button', { name: '清空筛选' }));
+    choose('Agent', 'Codex');
+    expect(table.getAllByRole('row')).toHaveLength(3);
+    expect(table.getByText('model-16')).toBeVisible();
+    clear();
+    choose('Agent', '未知');
+    expect(table.getAllByRole('row')).toHaveLength(2);
+    expect(first()).toHaveTextContent('model-1');
+    clear();
     fireEvent.click(head.getByRole('button', { name: '缓存率排序' }));
     expect(first()).toHaveTextContent('model-1');
     fireEvent.click(head.getByRole('button', { name: '缓存率排序' }));

@@ -1,15 +1,17 @@
+import { setImmediate } from 'node:timers/promises';
+import { retainedCustomerClient } from './customer-client.js';
 import { getDb, mainWrite } from '../../db/index.js';
 import { openAgentSecret, sealAgentSecret } from './management-store.js';
 import { redactOutput } from './management-cli.js';
 
-export function customerCalls(key: string, user: string, before: number, limit: number) {
+export async function customerCalls(key: string, user: string, before: number, limit: number) {
   const db = getDb();
   const owner = db.prepare('SELECT issuer FROM customer_model_keys WHERE id=?').get(key) as
     { issuer: string } | undefined;
   if (!owner) return;
   const rows = db
     .prepare(
-      `SELECT c.id,c.started_at,c.ip,c.cache_session,c.model,c.protocol,c.stream,c.http_status,c.failure_stage,
+      `SELECT c.id,c.started_at,c.ip,c.cache_session,c.client_agent,c.model,c.protocol,c.stream,c.http_status,c.failure_stage,
    CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
    c.admission_ms,c.gateway_ms,c.upstream_headers_ms,c.first_event_ms,
    c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
@@ -20,8 +22,33 @@ export function customerCalls(key: string, user: string, before: number, limit: 
     id: number;
     stream: number;
     has_content: number;
+    client_agent: string | null;
   }[];
-  const calls = rows.slice(0, limit).map((r) => ({ ...r, stream: !!r.stream, has_content: !!r.has_content }));
+  const page = rows.slice(0, limit);
+  // NULL means pre-upgrade. Only the issuer can inspect retained snapshots (at most 100 per key).
+  const legacy = owner.issuer === user ? page.filter((r) => r.client_agent === null && r.has_content) : [];
+  if (legacy.length) {
+    for (const [index, row] of legacy.entries()) {
+      if (index && index % 8 === 0) await setImmediate();
+      const request = callContent(key, row.id, user).data?.request;
+      if (typeof request !== 'string') continue;
+      row.client_agent = retainedCustomerClient(request) ?? 'unknown';
+    }
+    mainWrite(db, () => {
+      const save = db.prepare(
+        'UPDATE customer_model_calls SET client_agent=? WHERE key_id=? AND id=? AND client_agent IS NULL',
+      );
+      for (const row of legacy) {
+        if (row.client_agent !== null) save.run(row.client_agent, key, row.id);
+      }
+    });
+  }
+  const calls = page.map((r) => ({
+    ...r,
+    client_agent: r.client_agent === 'unknown' ? null : r.client_agent,
+    stream: !!r.stream,
+    has_content: !!r.has_content,
+  }));
   return {
     calls,
     can_view_content: owner.issuer === user,

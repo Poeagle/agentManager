@@ -133,6 +133,8 @@ Codex 订阅的 Responses 客户端可选用回合状态。例如使用上例的
 
 `http_status` 记录上游 HTTP 状态，101 表示 WebSocket 升级成功。客户端仍收 HTTP 或 SSE，是否完成以 `status` 和流的终止事件为准。比如上游返回 200，订阅响应无法识别为事件流时，客户端会收到 `response.failed`，记录标为失败。没有用量回执时不能推断用量为零。排查 429 时先查同一时段有无连续失败和剩余日限，避免继续重试。
 
+查哪些调用来自 Codex 等客户端，用 `{"action":"call","resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"view":"table"},"select":["calls.id","calls.started_at","calls.client_agent"]}`，按 `client_agent` 筛选。该字段为 `Codex`、`dsh`、`Pi`、`OpenCode`、`Claude Code` 或 null（未知）。名称由客户端标识或开场指令推断，不能验证身份。签发管理员查看时会为仍有正文的旧记录补识别，已识别的名称随摘要保留。无需读取正文。
+
 按缓存会话对照同一把 Key 的调用，用 `{"action":"call","resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"view":"table"}}` 一次取回保留的摘要（最多 1,000 条），再按 `cache_session` 筛选或排序。`view=table` 与分页参数互斥。短标识按上游账号、Key、模型和分组生成。`S-` 表示客户端会话头或缓存 Key，`P-` 表示按对话前缀推断，旧记录为 null。分组无法确认真实用户身份，缓存率按命中的输入 Token 占比计算。
 
 `POST /responses` 和 `POST /chat/completions` 的 64 MiB 上限按完整 JSON 字节数计算，包含多轮工具结果与 Base64 图片。收到 413 时先缩短历史或减小图片，避免原样重试。例如 `{"error":{"code":"model_payload_too_large"}}` 表示网关受理前超限，不占次数。`upstream_payload_too_large` 表示上游拒绝了已转发的请求，计一次。所有手动 Key 在途请求体共用 256 MiB 容量，缺少长度的请求按 64 MiB 预留，容量不足时返回 429 `payload_capacity`，不占次数，待其他请求结束后可重试。

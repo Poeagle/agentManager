@@ -35,6 +35,7 @@ import {
   reserveCustomerRequest,
   customerOrigin,
 } from '../services/agents/customer-models.js';
+import { customerClient } from '../services/agents/customer-client.js';
 import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
 import { ModelSetupError, retryAfter } from '../services/agents/model-source.js';
@@ -356,12 +357,12 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       .safeParse(req.query);
     if (!parsed.success) return reply.code(400).send({ error: '分页参数无效' });
     return (
-      customerCalls(
+      (await customerCalls(
         req.params.id,
         req.user!.id,
         ('before' in parsed.data && parsed.data.before) || Number.MAX_SAFE_INTEGER,
         'view' in parsed.data ? customerCallLimit : parsed.data.limit,
-      ) ?? reply.code(404).send({ error: '手动 Key 不存在' })
+      )) ?? reply.code(404).send({ error: '手动 Key 不存在' })
     );
   });
   app.get<{ Params: { id: string; call: string } }>(
@@ -496,6 +497,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           path,
           !!body.stream,
           group.label,
+          customerClient(body, req.headers),
         );
         if (!admission) return fail(reply, 429, 'Request limit reached');
         if (typeof admission === 'string') {

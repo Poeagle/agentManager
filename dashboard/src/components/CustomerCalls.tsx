@@ -9,6 +9,7 @@ import { TableFrame, TableHeaders } from './table/DataTable';
 import {
   type Call,
   callHeaders,
+  clientAgent,
   upstreamResult,
   labels,
   useCallTable,
@@ -181,7 +182,7 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
     <Dialog
       appearance="manager"
       size="image"
-      width={1240}
+      width={1320}
       maxHeight="80dvh"
       title="调用详情"
       className="ck-dialog"
@@ -197,6 +198,7 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
       <div className="ck-transcript">
         <header>
           <strong>{row.model}</strong>
+          <span>Agent {clientAgent(row)}</span>
           <span>{formatDisplayTimestamp(row.started_at)}</span>
           <span>{row.ip}</span>
           <span>
@@ -303,6 +305,7 @@ function Records({ url }: { url: string }) {
                 <small>{formatDisplayTimestamp(r.started_at).split(' ')[0]}</small>
               </td>
               <td>{r.ip === 'unknown' ? '未知' : r.ip}</td>
+              <td className="ck-call-agent">{clientAgent(r)}</td>
               <td className="ck-call-session">
                 {r.cache_session ? (
                   <>
@@ -367,7 +370,7 @@ function Records({ url }: { url: string }) {
         )}
       </div>
       <p className="ck-muted">
-        点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
+        Agent 由客户端标识或开场指令推断。点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
         —。每把 Key 最多保留 1,000 条记录及 100 条正文。
       </p>
       {selected && (
@@ -398,7 +401,7 @@ export function CustomerCalls({
       title={'调用记录 · ' + name}
       onClose={onClose}
       size="image"
-      width={1240}
+      width={1320}
       className="ck-dialog"
     >
       <section className="customer-keys ck-calls">

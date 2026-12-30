@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import * as zlib from 'node:zlib';
 import WebSocket, { WebSocketServer } from 'ws';
 import * as transport from '../src/services/agents/codex/subscription-transport.js';
+import { retainedCustomerClient } from '../src/services/agents/customer-client.js';
 import { turnStateScope } from '../src/services/agents/codex/subscription-request.js';
 import Fastify from 'fastify';
 import { authHook, createUser, createSession } from '../src/auth.js';
@@ -176,6 +177,73 @@ it('separates customer and admin credentials, accounts, models and network bound
         .statusCode,
     ).toBe(200);
   expect((await send(key)).statusCode).toBe(401);
+});
+
+it('recognizes the leading identity in clipped Responses snapshots without scanning user or tool text', () => {
+  for (const role of ['developer', 'user', 'assistant']) {
+    const input = [
+      { type: 'message', role, content: [{ type: 'input_text', text: 'You are Codex, an agent.' }] },
+    ];
+    const clipped = JSON.stringify({ model: 'fixture', stream: true, input }).slice(0, -5);
+    expect(retainedCustomerClient(clipped)).toBe(role === 'developer' ? 'Codex' : null);
+  }
+  expect(retainedCustomerClient('{"tools":[{"instructions":"You are Codex, an agent.')).toBeNull();
+});
+
+it('labels the calling agent from client headers and leading instructions only', async () => {
+  const { key } = await setup('responses', 8);
+  const cases = [
+    [
+      { input: [{ role: 'developer', content: [{ type: 'input_text', text: 'You are Codex, an agent.' }] }] },
+      {},
+      'Codex',
+    ],
+    [{ instructions: 'You are a coding assistant running inside pi, a coding agent harness.' }, {}, 'Pi'],
+    [{ input: [{ role: 'system', content: 'You are an AI agent powered by DeepSeek Harness.' }] }, {}, 'dsh'],
+    [{}, { 'x-opencode-session': 'private-session' }, 'OpenCode'],
+    [{}, { 'user-agent': 'codex_cli_rs/1.2.3' }, 'Codex'],
+    [{ instructions: 'You are Claude Code, an assistant.' }, {}, 'Claude Code'],
+    [{ input: [{ role: 'user', content: 'You are Codex, an agent.' }] }, {}, null],
+    [{ instructions: 'Review a prompt: You are Codex.' }, { 'user-agent': 'OpenAI/JS' }, null],
+  ] as const;
+  for (const [payload, headers] of cases)
+    expect((await send(key, { ...input, ...payload }, headers)).statusCode).toBe(200);
+  const calls = url + '/' + key.id + '/calls?view=table';
+  expect((await app.inject({ url: calls, headers: { cookie: reader } })).statusCode).toBe(403);
+  getDb().prepare('DELETE FROM customer_call_content WHERE key_id=?').run(key.id);
+  const result = await app.inject({ url: calls, headers: { cookie: admin } });
+  expect(
+    result
+      .json()
+      .calls.map((c: { client_agent: string | null }) => c.client_agent)
+      .reverse(),
+  ).toEqual(cases.map(([, , label]) => label));
+  expect(result.body).not.toContain('private-session');
+  expect(result.body).not.toContain('codex_cli_rs');
+});
+
+it('backfills only retained legacy calls, including clipped requests, without reading user prompts as identity', async () => {
+  const { key } = await setup('chat_completions', 3);
+  for (const role of ['system', 'user', 'developer']) {
+    const messages = [{ role, content: 'You are OpenCode, a coding assistant.' + 'x'.repeat(68000) }];
+    expect((await send(key, { model: 'm1', messages }, {}, 'chat/completions')).statusCode).toBe(200);
+  }
+  const db = getDb();
+  db.prepare('UPDATE customer_model_calls SET client_agent=NULL WHERE key_id=?').run(key.id);
+  db.prepare(
+    'UPDATE customer_call_content SET sealed=? WHERE call_id=(SELECT min(call_id) FROM customer_call_content)',
+  ).run('unreadable');
+  const read = async (cookie: string) =>
+    (await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie } }))
+      .json()
+      .calls.map((c: { client_agent: string | null }) => c.client_agent);
+  const peer =
+    'agentmanager_session=' +
+    createSession(createUser({ username: 'peer', password: 'fixture-only', role: 'admin' }).id);
+  expect(await read(peer)).toEqual([null, null, null]);
+  expect(await read(admin)).toEqual(['OpenCode', null, null]);
+  db.prepare('DELETE FROM customer_call_content WHERE key_id=?').run(key.id);
+  expect(await read(peer)).toEqual(['OpenCode', null, null]);
 });
 
 const localTools = [

@@ -1771,7 +1771,7 @@ it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call c
     VALUES(128,'fixture-key',0,'127.0.0.1','fixture','responses',0)`).run();
   const {captureCustomerCall} = await import('../src/services/agents/customer-calls.js');
   const capture = captureCustomerCall('fixture-key',128,{
-    instructions:'Fixture instructions',tools:[{type:'function',name:'fixture_tool'}],authorization:'omit-this-value',
+    instructions:'You are Codex, an agent. Fixture instructions',tools:[{type:'function',name:'fixture_tool'}],authorization:'omit-this-value',
   },performance.now());
   capture.observe({output_text:'Fixture reply'});
   capture.finish('success',200);
@@ -1784,7 +1784,7 @@ it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call c
       {requestInit:{headers:{authorization:'Bearer '+token}}}));
     const call = (args:object)=>client.callTool({name:'platform_api',arguments:{action:'call',...args}});
     const list = await call({resource:'customer_key',operation:'calls',path_params:{id:'fixture-key'}});
-    expect(list.structuredContent).toMatchObject({data:{can_view_content:true,calls:[{id:128,has_content:true}]}});
+    expect(list.structuredContent).toMatchObject({data:{can_view_content:true,calls:[{id:128,client_agent:'Codex',has_content:true}]}});
     expect(JSON.stringify(list)).not.toContain('Fixture instructions');
     const detail = await call(input);
     expect(detail.structuredContent).toMatchObject({data:{request:expect.stringContaining('fixture_tool'),

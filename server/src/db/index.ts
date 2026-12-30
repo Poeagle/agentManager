@@ -668,6 +668,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
     addColumn('customer_model_keys','day_tokens','INTEGER');
     addColumn('customer_model_keys','day_nanos','INTEGER');
     addColumn('customer_model_calls','cache_session','TEXT');
+    addColumn('customer_model_calls','client_agent','TEXT');
     addColumn('customer_model_calls','failure_stage','TEXT');
     for (const column of ['admission_ms', 'gateway_ms', 'upstream_headers_ms', 'first_event_ms'])
       addColumn('customer_model_calls', column, 'INTEGER');

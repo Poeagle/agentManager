@@ -124,7 +124,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     expect(calls).toBe(0);
     const send = () =>
       client.post(base + '/responses', {
-        headers,
+        headers: { ...headers, 'user-agent': 'codex_cli_rs/1.0' },
         data: { model: 'fixture-model', stream: true, input: 'hello **world**' + '\n\n这是一段用于验证长请求滚动和换行的文字。'.repeat(40) },
       });
     expect((await send()).status()).toBe(200);
@@ -174,6 +174,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     await expect(details).toHaveCount(0);
     const records = logs.getByRole('table', { name: '逐次调用记录' });
     await expect(records).toContainText('fixture-model');
+    await expect(records.getByText('Codex', { exact: true })).toBeVisible();
     await expect(records).toContainText('700');
     await expect(records).toContainText('42.86%');
     await expect(records).not.toContainText('hello');
@@ -189,6 +190,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog.locator('strong').filter({ hasText: '成功' })).toBeVisible();
       await expect(dialog.locator('img')).toHaveCount(0);
       await expectCentered(dialog);
+      await expect(dialog).toContainText('Agent Codex');
       await expect(dialog).toContainText('缓存率 42.86%');
       const timing = dialog.getByRole('region', { name: '分段耗时' });
       await expect(timing).toContainText('转发至首字');
@@ -432,6 +434,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
         next_cursor: null,
         calls: Array.from({ length: 16 }, (_, i) => ({
           id: 54 - i,
+          client_agent: i === 0 || i === 15 ? 'OpenCode' : i === 1 ? null : 'Pi',
           cache_session: i === 0 || i === 15 ? 'S-123456abcdef' : 'P-567890abcdef',
           started_at: Date.now() - i * 95000,
           ip: i === 15 ? '192.168.0.90' : '192.168.0.' + (12 + i),
@@ -482,12 +485,21 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(logs.locator('tbody tr')).toHaveCount(2);
   await expect(logs.getByText('192.168.0.90')).toBeVisible();
   await logs.getByRole('button', { name: '清空筛选' }).click();
-  await expect(logs.locator('thead .smart-table-filter svg')).toHaveCount(17);
-  await expect(logs.locator('thead .smart-table-sort svg')).toHaveCount(17);
+  await expect(logs.locator('thead .smart-table-filter svg')).toHaveCount(18);
+  await expect(logs.locator('thead .smart-table-sort svg')).toHaveCount(18);
+  await logs.getByRole('button', { name: '筛选Agent' }).click();
+  const agentFilter = page.getByRole('dialog', { name: 'Agent筛选' });
+  await agentFilter.getByRole('checkbox', { name: 'OpenCode' }).check();
+  await agentFilter.getByRole('button', { name: '筛选' }).click();
+  await expect(logs.locator('tbody tr')).toHaveCount(2);
+  await expect(logs.getByText('192.168.0.90')).toBeVisible();
+  await logs.getByRole('button', { name: '清空筛选' }).click();
   await logs.getByRole('button', { name: '输入排序', exact:true }).click();
   await logs.getByRole('button', { name: '输入排序', exact:true }).click();
   await expect(logs.locator('tbody tr').first()).toContainText('192.168.0.90');
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(logs.locator('tbody tr').first().getByText('OpenCode')).toBeVisible();
+  expect(await logs.locator('tbody tr').first().evaluate(row => row.scrollWidth <= row.clientWidth + 1)).toBe(true);
   await logs.getByRole('button', { name: '筛选状态' }).click();
   const statusFilter=page.getByRole('dialog',{name:'状态筛选'});
   await statusFilter.getByRole('checkbox',{name:'失败'}).check();

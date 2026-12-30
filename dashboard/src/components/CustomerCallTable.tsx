@@ -7,6 +7,7 @@ export type Call = {
   started_at: number;
   ip: string;
   cache_session: string | null;
+  client_agent: string | null;
   model: string;
   protocol: string;
   stream: boolean;
@@ -62,6 +63,7 @@ export function cacheRate(row: Usage) {
   return rate == null ? '—' : rate.toFixed(2) + '%';
 }
 
+export const clientAgent = (r: Call) => r.client_agent ?? '未知';
 export const sessionSource = (r: Call) =>
   !r.cache_session ? '未记录' : r.cache_session.startsWith('S-') ? '客户端' : '前缀';
 export const protocolLabel = (r: Call) => (r.protocol === 'responses' ? 'Responses' : 'Chat');
@@ -105,6 +107,13 @@ function columns(canView: boolean): TableColumn<Call>[] {
     },
     { key: 'ip', title: '来源 IP', filterMode: 'text', value: (r) => (r.ip === 'unknown' ? '未知' : r.ip) },
     {
+      key: 'agent',
+      title: 'Agent',
+      description: '根据客户端标识或开场指令识别',
+      filterMode: 'enum',
+      value: clientAgent,
+    },
+    {
       key: 'session',
       title: '缓存会话',
       description: '点击标识筛选同一缓存会话',
@@ -131,6 +140,7 @@ function columns(canView: boolean): TableColumn<Call>[] {
 export const callHeaders = [
   ['time'],
   ['ip'],
+  ['agent'],
   ['session', 'source'],
   ['model'],
   ['protocol', 'stream'],

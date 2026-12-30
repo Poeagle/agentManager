@@ -436,6 +436,7 @@ export function reserveCustomerRequest(
   protocol: string,
   stream: boolean,
   cacheSession: string,
+  clientAgent: string | null,
 ) {
   const db = getDb();
   return mainWrite(db, () => {
@@ -465,9 +466,9 @@ export function reserveCustomerRequest(
     recordCustomerClient(id, ip, model);
     const call = db
       .prepare(
-        'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream,cache_session) VALUES(?,?,?,?,?,?,?)',
+        'INSERT INTO customer_model_calls(key_id,started_at,ip,model,protocol,stream,cache_session,client_agent) VALUES(?,?,?,?,?,?,?,?)',
       )
-      .run(id, started, ip, model, protocol, Number(stream), cacheSession);
+      .run(id, started, ip, model, protocol, Number(stream), cacheSession, clientAgent ?? 'unknown');
     db.prepare('DELETE FROM customer_model_calls WHERE id<=?').run(Number(call.lastInsertRowid) - 20000);
     db.prepare(
       `DELETE FROM customer_model_calls WHERE key_id=? AND id<=(
