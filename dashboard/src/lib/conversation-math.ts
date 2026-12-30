@@ -1,4 +1,4 @@
-import {asciiDigit, markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character';
+import {asciiAlphanumeric, markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character';
 import {codes} from 'micromark-util-symbol';
 import type {Code, State, Tokenizer} from 'micromark-util-types';
 import type {Plugin} from 'unified';
@@ -93,7 +93,13 @@ function mathTokenizer(flow: boolean, streaming = false): Tokenizer {
       return finish;
     }
     function finish(code: Code) {
-      if (!length || (close === codes.dollarSign && !display && asciiDigit(code))) return nok(code);
+      if (!length) return nok(code);
+      // A dollar starting another price or shell expansion is not a closing delimiter.
+      // Backtrack so Markdown can still parse the text between the two dollars.
+      if (close === codes.dollarSign && !display && (asciiAlphanumeric(code)
+        || code === codes.underscore || code === codes.leftCurlyBrace || code === codes.leftParenthesis)) {
+        return nok(code);
+      }
       if (flow && code !== null && !markdownLineEnding(code)) {
         if (!markdownLineEndingOrSpace(code)) return nok(code);
         effects.consume(code);

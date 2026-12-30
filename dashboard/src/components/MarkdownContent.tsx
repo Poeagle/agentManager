@@ -5,7 +5,7 @@ import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import {conversationMath} from '../lib/conversation-math';
 import {Check, Copy, Download, Maximize2, WrapText} from 'lucide-react';
-import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
+import {conversationProse} from '../lib/conversation-prose';
 import {copyConversationText} from '../lib/conversation-clipboard';
 import {conversationSvgImage, startsWithSvg} from '../lib/conversation-svg';
 import {isMermaidCode} from '../lib/mermaid-render';
@@ -90,7 +90,7 @@ const commonComponents: Components = {
 // Only conversation segments opt into workspace path detection and attachment resolution.
 export function MarkdownContent({children, components, remarkPlugins, ...options}: Options) {
   const streaming = useContext(Streaming);
-  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, [conversationMath, {streaming}], conversationCjkStrong, ...(remarkPlugins ?? [])]}
+  return <ReactMarkdown {...options} skipHtml remarkPlugins={[remarkGfm, [conversationMath, {streaming}], conversationProse, ...(remarkPlugins ?? [])]}
     components={{...commonComponents, ...components}}>{children}</ReactMarkdown>;
 }
 

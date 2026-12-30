@@ -83,6 +83,26 @@ describe('conversation Markdown',()=>{
     expect(screen.getByText('\\(x\\)')).toBeVisible();
     expect(screen.getByLabelText('代码内容')).toHaveTextContent('\\[x\\]');
   });
+  it('preserves shell paths and file placeholders during streaming and history rendering',()=>{
+    const prompt='目录 R="$HOME/.local/share/manager-release"，核对报告与 <SHA>.facts.json。运行 "$R/finalize.py" "$SHA"。';
+    const view=render(<ConversationMarkdown {...props} streaming content={prompt.split('/finalize')[0]}/>);
+    for(const streaming of [true,false]){
+      view.rerender(<ConversationMarkdown {...props} streaming={streaming} content={prompt}/>);
+      expect(view.container.querySelector('math')).toBeNull();
+      expect(view.container.textContent).toBe(prompt);
+    }
+  });
+  it('keeps adjacent variables literal alongside real inline math',()=>{
+    const shell='参数 "$root/bin" "$_target" "${rev}" "$(pwd)"，检查 $HOME/$file。';
+    const {container}=render(<MarkdownDocument content={shell+' 计算 $x/y$、$y$和$z_1$。'}/>);
+    expect(container).toHaveTextContent(shell);
+    expect(Array.from(container.querySelectorAll('annotation'),node=>node.textContent)).toEqual(['x/y','y','z_1']);
+  });
+  it('only restores filename placeholders as text and leaves HTML inert',()=>{
+    const {container}=render(<MarkdownDocument content={'文件 <ID>.log 和 <TAG>，<b>正文</b>。'}/>);
+    expect(container.textContent).toBe('文件 <ID>.log 和 ，正文。');
+    expect(container.querySelector('id,tag,b')).toBeNull();
+  });
   it('preserves invalid TeX and heading offsets alongside a single-line display formula',()=>{
     const content='\\[ \\frac{100B}{0.01s}=100KB/s \\]\n\n\\(\\frac{1}\\)\n\n## 速度';
     const {container}=render(<ConversationMarkdown {...props} content={content}/>);

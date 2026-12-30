@@ -385,6 +385,14 @@ describe('managed conversations',()=>{
     trigger.focus();fireEvent.click(trigger);const dialog=screen.getByRole('dialog',{name:'定时任务 · 每日检查'});expect(dialog).toHaveTextContent('定时提示正文');expect(within(dialog).getByRole('status',{name:'已发送'})).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});expect(screen.queryByRole('dialog')).toBeNull();expect(trigger).toHaveFocus();
   });
+  it.each(['codex','claude','opencode','deepseek','pi','freehand'])('preserves shell variables in %s scheduled details',async agent=>{
+    const row={...session,cli_type:agent,agent:sessionAgent({cli_type:agent}),native_session_id:'native'};
+    const text='目录 "$HOME/release"，检查 <SHA>.json，运行 "$R/check.py" "$SHA"。';
+    page.messages=[{id:'scheduled',role:'user',text,timestamp:null,input_source:{kind:'scheduled',label:'发布检查'}}];
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active/></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button',{name:/发布检查/}));
+    expect(screen.getByRole('dialog',{name:'定时任务 · 发布检查'})).toHaveTextContent(text);
+  });
   it('updates a live input to a sourced card on durable reconciliation without duplication',async()=>{
     const sockets:Array<{onmessage:((event:{data:string})=>void)|null}>=[];
     vi.stubGlobal('WebSocket',class{onmessage=null;onclose=null;onerror=null;close=vi.fn();constructor(){sockets.push(this);}});
