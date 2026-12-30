@@ -164,6 +164,24 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   const sentRow=thumb.locator('xpath=ancestor::article');
   await expect(sentRow.locator('.session-chat-body')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(sentRow.locator('.conversation-card-chevron')).toBeVisible();
+  // Hold the first uncached response across paints. A final-size assertion alone misses the jump.
+  const preview=page.getByRole('dialog',{name:'图片预览 · 截图.png'});
+  let releaseImage!:()=>void;
+  const imageReady=new Promise<void>(resolve=>{releaseImage=resolve;});
+  await page.route('**/files/preview?*',async route=>{
+    await imageReady;
+    await route.continue();
+  },{times:1});
+  await thumb.click();
+  try {
+    await expect(preview.locator('img')).toBeAttached();
+    await expect(preview.getByLabel('图片预览区域')).toBeHidden({timeout:1000});
+    await expect(preview.getByRole('group',{name:'图片缩放'})).toBeHidden({timeout:1000});
+    await expect(preview.getByRole('button',{name:/正在加载图片.*取消/})).toBeVisible();
+  } finally {releaseImage();}
+  await expect(preview.getByText('1008 × 275')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
   const messageDialog=page.getByRole('dialog',{name:'消息详情'});
   for (const size of [{width:390,height:844}, desktop]) {
     await page.setViewportSize(size);

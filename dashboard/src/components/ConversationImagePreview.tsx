@@ -14,7 +14,7 @@ import {imageExportBlob,imageExportFormats,imageExportMimeType,imageExportName,i
 import './ConversationImagePreview.css';
 
 type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
-type PreviewImage=ExportableImage & {trace?:FlowTrace;load?: (signal:AbortSignal)=>Promise<Response>};
+type PreviewImage=ExportableImage & {size?:{width:number;height:number};trace?:FlowTrace;load?: (signal:AbortSignal)=>Promise<Response>};
 type Selection=({kind:'image';gallery?:PreviewImage[];index?:number}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
 // Switching tabs should notify dialogs, without invalidating every Markdown
 // segment and attachment that only consumes the preview actions.
@@ -139,6 +139,12 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
   const actions=useMemo(()=>({allowLocalFiles,loadAttachment,image:(image:PreviewImage, trigger?:HTMLElement)=>{
+    // Read the original dimensions, never the cropped thumbnail's layout box.
+    const thumb=trigger instanceof HTMLImageElement?trigger:trigger?.querySelector('img');
+    if(!image.load && thumb?.complete && thumb.naturalWidth && thumb.naturalHeight &&
+      (thumb.getAttribute('src')===image.src || thumb.src===image.src)) {
+      image={...image,size:{width:thumb.naturalWidth,height:thumb.naturalHeight}};
+    }
     // Only use URLs already resolved by the rendered, authorized message group.
     const group = trigger?.closest('.conversation-image-grid, .conversation-linked-images, .message-detail-images') ?? trigger?.closest('.conversation-markdown');
     const entries = Array.from(group?.querySelectorAll<HTMLImageElement>('button:not(:disabled) > img[src]') ?? []);
@@ -203,7 +209,10 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
   const lastTouchExport=useRef(-Infinity);
   const stage=useRef<HTMLDivElement>(null),frame=useRef<HTMLDivElement>(null);
   usePhonePreviewZoom(stage, phone, 'image');
-  const [natural,setNatural]=useState({width:0,height:0,lightPaper:false});
+  // Phone previews also need the paper colour sampled from the loaded image.
+  const [natural,setNatural]=useState(()=>({
+    ...(!phone && image.size ? image.size : {width:0,height:0}),lightPaper:false,
+  }));
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(initiallyMaximized);
   const [headerHeight,setHeaderHeight]=useState(36);
@@ -308,7 +317,7 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     const observer=new ResizeObserver(measure);
     observer.observe(header,{box:'border-box'});
     return ()=>observer.disconnect();
-  },[]);
+  },[phone,natural.width,natural.height]);
   const [screen,setScreen] = useState<{width:number;height:number}>();
   useLayoutEffect(()=>{
     const el = stage.current;
@@ -383,7 +392,9 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
     event.stopPropagation();
   }
   const trace=useNodeTrace(image.trace);
-  const exportDisabled=!source.src||!natural.width||failed||!!exporting;
+  const loadFailed=failed||source.failed;
+  const pending=!loadFailed && (!source.src||!natural.width);
+  const exportDisabled=pending||loadFailed||!!exporting;
   const toolbar=!phone && (
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <strong title={image.name}>{image.name}</strong>
@@ -402,9 +413,10 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={15}/>关闭</button>
     </div>
   );
-  return createPortal(<div className="conversation-image-lightbox" data-paper={image.mermaidSource ? 'diagram' : natural.lightPaper ? 'light' : undefined} onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
-    <div ref={frame} role="dialog" aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
+  return createPortal(<div className="conversation-image-lightbox" data-loading={pending||undefined} data-paper={image.mermaidSource ? 'diagram' : natural.lightPaper ? 'light' : undefined} onMouseDown={event=>{if(!exporting&&(event.target===event.currentTarget||event.target===frame.current))onClose();}}>
+    <div ref={frame} role="dialog" aria-busy={pending} aria-modal="true" aria-label={`图片预览 · ${image.name}`} tabIndex={-1} onKeyDown={previewKey}
       className={`conversation-image-lightbox-frame${maximized?' maximized':''}`}>
+    {pending && <button type="button" className="conversation-image-loading" onClick={onClose}>正在加载图片… 取消</button>}
     {phone && <header className="phone-image-header">
       <strong className="truncate">{image.name}</strong>
       {count>1 && <span aria-live="polite">{index+1} / {count}</span>}
@@ -430,15 +442,17 @@ export function ImagePreview({image,onClose,initiallyMaximized=false,index=0,cou
       <button type="button" aria-label={`关闭图片预览 · ${image.name}`} disabled={!!exporting} onClick={onClose}><X size={23}/></button>
     </header>}
     <div ref={stage} {...gestures} className="conversation-image-preview-stage" style={!phone && stageWidth?{width:stageWidth,height:stageHeight,overflow:stageScrolls?'auto':'hidden'}:undefined} tabIndex={0} aria-label="图片预览区域">
-      {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas" style={canvasStyle}>
+      {loadFailed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas" style={canvasStyle}>
         {trace.renderImage({src:source.src,alt:image.name,draggable:false,
           onLoad:event=>{
             const img = event.currentTarget;
+            if(!img.naturalWidth||!img.naturalHeight)return setFailed(true);
+            if(!phone && natural.width===img.naturalWidth && natural.height===img.naturalHeight)return;
             setNatural({width:img.naturalWidth,height:img.naturalHeight,
               lightPaper:phone && !image.mermaidSource && needsLightPaper(img)});
           },
-          onError:()=>setFailed(true),style:natural.width?{width:natural.width*scale,height:natural.height*scale}:phone?{opacity:0}:undefined})}
-      </div>:<p role="status">正在读取图片…</p>}
+          onError:()=>setFailed(true),style:natural.width?{width:natural.width*scale,height:natural.height*scale}:undefined})}
+      </div>:null}
     </div>
     {toolbar}
     {trace.details}

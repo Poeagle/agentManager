@@ -9,6 +9,25 @@ import {api,ApiError,fetchJSON} from '../src/lib/api';
 vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest,readOnly}:{openFileRequest:{path:string};readOnly:boolean})=><div data-testid="preview-file" data-readonly={readOnly}>{openFileRequest.path}</div>}));
 const image={kind:'image' as const,name:'截图.png',path:'/project/.agentmanager/pastes/test.png'};
 describe('conversation image preview',()=>{
+  it('fits a loaded inline image on click, before the preview has its own load event',()=>{
+    vi.stubGlobal('innerWidth',1280);
+    vi.stubGlobal('innerHeight',690);
+    try {
+      render(<ConversationMarkdown content="![竖图](https://example.com/tall.png)" messageId="m" projectId="p" onNavigate={()=>{}}/>);
+      const thumb=screen.getByRole('img',{name:'竖图'});
+      Object.defineProperties(thumb,{complete:{value:true},naturalWidth:{value:1280},naturalHeight:{value:1920}});
+      fireEvent.click(thumb);
+      const dialog=within(screen.getByRole('dialog'));
+      const picture=dialog.getByRole('img');
+      const stage=dialog.getByLabelText('图片预览区域');
+      expect(dialog.getByLabelText('图片缩放比例')).toHaveTextContent('22%');
+      expect(stage).toHaveStyle({width:'283px',height:'425px'});
+      const first=picture.style.cssText;
+      Object.defineProperties(picture,{naturalWidth:{value:1280},naturalHeight:{value:1920}});
+      fireEvent.load(picture);
+      expect(picture.style.cssText).toBe(first);
+    } finally {vi.unstubAllGlobals();}
+  });
   it('shares the original phone image on tap, cancels quietly and offers a manual fallback',async()=>{
     const share=vi.fn().mockResolvedValue(undefined);
     const canShare=vi.fn().mockReturnValue(true);

@@ -21,7 +21,7 @@ function Image({image, index, quoted}: {image: AiAttachment; index: number; quot
     onClick={event=>{
       if(!preview||failed||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
       event.preventDefault();
-      preview({src:url,name,mimeType:image.mime});
+      preview({src:url,name,mimeType:image.mime},event.currentTarget);
     }}>
     {failed ? <span className="text-xs">图片加载失败，点击重试查看原图</span> : <img src={url} alt={name} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className={`${quoted ? 'max-h-20' : 'max-h-56'} max-w-full rounded object-contain`} />}
   </a>;

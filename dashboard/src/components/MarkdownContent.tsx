@@ -41,7 +41,7 @@ function MarkdownPreviewImage({src,alt,title}:{src:string;alt?:string;title?:str
 
   function open(target:HTMLImageElement) {
     if(target.closest('a'))return;
-    if(preview)preview({src,name});
+    if(preview)preview({src,name},target);
     else setExpanded(true);
   }
 
@@ -128,7 +128,7 @@ function SvgCodeBlock({source,language}:{source:string;language:string}) {
   if(!image||image.src===failed)return <PlainCodeBlock source={source} language={language}/>;
   return <figure className="conversation-svg-preview">
     <button type="button" className="conversation-inline-image" aria-label={`预览图片 ${image.name}`}
-      data-chat-artifact="" data-chat-artifact-name={image.name} onClick={()=>preview ? preview(image) : setExpanded(true)}>
+      data-chat-artifact="" data-chat-artifact-name={image.name} onClick={event=>preview ? preview(image,event.currentTarget) : setExpanded(true)}>
       <img src={image.src} alt={image.name} loading="lazy" onError={()=>setFailed(image.src)}/>
     </button>
     {expanded&&<ImagePreview image={image} onClose={()=>setExpanded(false)}/>}
