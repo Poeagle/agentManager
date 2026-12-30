@@ -65,8 +65,8 @@ export function AgentQuotaIndicator({agent}: {agent: AgentDescriptor}) {
       }}
     >
       <AgentIcon session={{agent}} className="h-3.5 w-3.5 shrink-0"/>
-      <span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>{label}</span>
-      <strong className="text-[11px] font-medium tabular-nums" style={{ color }}>
+      <span className="truncate text-ui-11 font-medium" style={{ color: 'var(--text-muted)' }}>{label}</span>
+      <strong className="text-ui-11 font-medium tabular-nums" style={{ color }}>
         {quota ? `${quota.remainingPercent}%` : notApplicable ? 'N/A' : quotaQuery.isError ? 'Unavailable' : 'Loading'}
       </strong>
       <button type="button" aria-label={`刷新 ${label} 额度`} title="重新读取后台额度缓存，不触发采集"

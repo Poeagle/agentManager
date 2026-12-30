@@ -335,9 +335,9 @@ function MarketplaceBrowser({
                 <h2 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {query ? `“${query}” 的搜索结果` : '热门 Skills'}
                 </h2>
-                {data && <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{data.skills.length} 项</span>}
+                {data && <span className="text-ui-11" style={{ color: 'var(--text-secondary)' }}>{data.skills.length} 项</span>}
               </div>
-              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              <p className="mt-1 text-ui-11" style={{ color: 'var(--text-secondary)' }}>
                 下载到「我的 Skills」，该账号下的 agent 可以按需使用。
               </p>
             </div>
@@ -347,7 +347,7 @@ function MarketplaceBrowser({
                   <span
                     key={provider.id}
                     title={provider.message}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[10px]"
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-ui-10"
                     style={{
                       color: provider.ok ? 'var(--text-primary)' : 'var(--text-secondary)',
                       background: 'var(--bg-tertiary)',
@@ -363,7 +363,7 @@ function MarketplaceBrowser({
             )}
           </div>
 
-          <div className="flex items-start gap-2 px-3 py-2 rounded-md text-[10px]" style={{ color: 'var(--text-secondary)', background: 'rgba(234,179,8,0.07)', border: '1px solid rgba(234,179,8,0.18)' }}>
+          <div className="flex items-start gap-2 px-3 py-2 rounded-md text-ui-10" style={{ color: 'var(--text-secondary)', background: 'rgba(234,179,8,0.07)', border: '1px solid rgba(234,179,8,0.18)' }}>
             <ShieldAlert className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--warning)' }} />
             <span>社区技能可能包含脚本和外部指令。下载包会经过路径与体积校验，但仍建议先查看来源和 SKILL.md。</span>
           </div>
@@ -394,7 +394,7 @@ function MarketplaceBrowser({
           <div className="py-16 text-center">
             <PackageSearch className="w-8 h-8 mx-auto mb-2" style={{ color: 'var(--text-secondary)', opacity: 0.4 }} />
             <p className="text-sm" style={{ color: 'var(--text-primary)' }}>没有找到匹配的 Skill</p>
-            <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>试试更短的关键词或英文术语</p>
+            <p className="text-ui-11 mt-1" style={{ color: 'var(--text-secondary)' }}>试试更短的关键词或英文术语</p>
           </div>
         ) : (
           <ul className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
@@ -410,16 +410,16 @@ function MarketplaceBrowser({
                       <a href={skill.url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 rounded" style={{ color: 'var(--text-primary)' }}>
                         {skill.name}
                       </a>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-medium" style={{ color: 'var(--text-secondary)', background: 'var(--bg-tertiary)' }}>{skill.providerLabel}</span>
-                      {skill.official && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium" style={{ color: 'var(--success)', background: 'rgba(34,197,94,0.08)' }}>官方</span>}
-                      {skill.featured && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium" style={{ color: 'var(--warning)', background: 'rgba(234,179,8,0.08)' }}>精选</span>}
+                      <span className="px-1.5 py-0.5 rounded text-ui-9 font-medium" style={{ color: 'var(--text-secondary)', background: 'var(--bg-tertiary)' }}>{skill.providerLabel}</span>
+                      {skill.official && <span className="px-1.5 py-0.5 rounded text-ui-9 font-medium" style={{ color: 'var(--success)', background: 'rgba(34,197,94,0.08)' }}>官方</span>}
+                      {skill.featured && <span className="px-1.5 py-0.5 rounded text-ui-9 font-medium" style={{ color: 'var(--warning)', background: 'rgba(234,179,8,0.08)' }}>精选</span>}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1 text-[10px] font-mono min-w-0" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="mt-0.5 flex items-center gap-1 text-ui-10 font-mono min-w-0" style={{ color: 'var(--text-secondary)' }}>
                       <span className="truncate">{skill.author ? `${skill.author}/` : ''}{skill.slug}</span>
                       <a href={skill.url} target="_blank" rel="noopener noreferrer" className="p-0.5 rounded hover:bg-white/10 shrink-0" aria-label={`打开 ${skill.name} 的市场页面`}><ExternalLink className="w-2.5 h-2.5" /></a>
                     </div>
-                    {skill.description && <p className="mt-1 text-[11px] leading-relaxed line-clamp-2" style={{ color: 'var(--text-secondary)' }}>{skill.description}</p>}
-                    <div className="mt-1.5 flex items-center gap-3 flex-wrap text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                    {skill.description && <p className="mt-1 text-ui-11 leading-relaxed line-clamp-2" style={{ color: 'var(--text-secondary)' }}>{skill.description}</p>}
+                    <div className="mt-1.5 flex items-center gap-3 flex-wrap text-ui-10" style={{ color: 'var(--text-secondary)' }}>
                       <span className="inline-flex items-center gap-1"><Download className="w-3 h-3" /> {formatMarketCount(skill.downloads)} 次下载</span>
                       {skill.version && <span>v{skill.version}</span>}
                     </div>
@@ -428,7 +428,7 @@ function MarketplaceBrowser({
                     type="button"
                     onClick={() => onInstall(skill)}
                     disabled={installBusy || skill.installed}
-                    className="self-stretch md:self-auto min-w-28 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-[11px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 shrink-0"
+                    className="self-stretch md:self-auto min-w-28 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-ui-11 font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 shrink-0"
                     style={{
                       color: skill.installed ? 'var(--success)' : '#fff',
                       background: skill.installed ? 'var(--bg-tertiary)' : 'var(--accent)',
@@ -483,13 +483,13 @@ function NewSkillModal({ projectId, projects, locations, onProjectChange, onClos
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>新建技能</h3>
         </div>
         <div className="px-5 py-3 space-y-3">
-          <label className="block text-[11px]">所属项目
+          <label className="block text-ui-11">所属项目
             <select value={projectId} onChange={event => onProjectChange(event.target.value)} disabled={createMutation.isPending}
               className="mt-1 block w-full rounded-md border border-[var(--border)] bg-[var(--bg-secondary)] px-2 py-1.5">
               {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>
-          <label className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+          <label className="block text-ui-11" style={{ color: 'var(--text-secondary)' }}>
             目录
             <select value={group.key} onChange={event => setLocationKey(event.target.value)} disabled={createMutation.isPending}
               className="mt-1 block w-full rounded-md border px-2 py-1.5 text-xs"
@@ -498,17 +498,17 @@ function NewSkillModal({ projectId, projects, locations, onProjectChange, onClos
             </select>
           </label>
           <div>
-            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>技能名（目录名）</label>
+            <label className="block text-ui-11 font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>技能名（目录名）</label>
             <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="my-skill"
               className="w-full px-2.5 py-1.5 rounded-md text-xs outline-none font-mono" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }} />
-            <p className="text-[10px] mt-1" style={{ color: 'var(--text-secondary)', opacity: 0.7 }}>只能用字母、数字、. _ - ；会生成一个含 SKILL.md 的目录</p>
+            <p className="text-ui-10 mt-1" style={{ color: 'var(--text-secondary)', opacity: 0.7 }}>只能用字母、数字、. _ - ；会生成一个含 SKILL.md 的目录</p>
           </div>
           <div>
-            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>描述（可选）</label>
+            <label className="block text-ui-11 font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>描述（可选）</label>
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="什么时候用这个技能…" rows={2}
               className="w-full px-2.5 py-1.5 rounded-md text-xs outline-none resize-none" style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }} />
           </div>
-          {error && <p className="text-[11px]" style={{ color: 'var(--error)' }}>{error}</p>}
+          {error && <p className="text-ui-11" style={{ color: 'var(--error)' }}>{error}</p>}
         </div>
         <div className="flex items-center justify-end gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
           <button onClick={onClose} className="px-3 py-1.5 rounded-md text-xs font-medium" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>取消</button>

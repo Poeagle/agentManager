@@ -5,7 +5,7 @@
 
 .font-comparison {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   container-type: inline-size;
 }
 .font-comparison summary { cursor: pointer; width: fit-content; color: var(--accent-ink); line-height: 1.8; }
@@ -30,7 +30,7 @@
 .font-comparison button:hover { background: var(--bg-secondary); }
 .font-comparison button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .font-comparison button[aria-pressed="true"] { color: var(--accent-ink); background: var(--bg-tertiary); }
-.font-comparison button span:nth-child(2) { color: var(--text-primary); font-size: 18px; }
+.font-comparison button span:nth-child(2) { color: var(--text-primary); font-size: 1.125rem; }
 @container (max-width: 500px) {
   .font-comparison button { grid-template-columns: 1fr 18px; }
   .font-comparison button span:nth-child(2) { grid-row: 2; }
@@ -56,8 +56,8 @@
 .settings-panel-navigation button {
   min-height: 40px;
   padding: 8px 12px;
-  line-height: 20px;
-  font-size: 14px;
+  line-height: 1.25rem;
+  font-size: var(--text-ui-14);
   font-weight: 400;
 }
 
@@ -86,8 +86,8 @@
   border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-ui-13);
+  line-height: 1.25rem;
 }
 
 .settings-panel-section {
@@ -107,16 +107,16 @@
 
 .settings-panel-section-heading h4 {
   margin: 0 0 3px;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 600;
-  line-height: 24px;
+  line-height: 1.5rem;
 }
 
 .settings-panel-section-heading p {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: var(--text-ui-13);
+  line-height: 1.25rem;
 }
 
 .settings-panel-form-grid {
@@ -138,8 +138,8 @@
   gap: 6px;
   margin: 0;
   color: var(--text-primary);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-ui-14);
+  line-height: 1.375rem;
 }
 
 .settings-panel-field > label {
@@ -160,7 +160,7 @@
   width: 100%;
   min-width: 0;
   max-width: none;
-  height: 32px;
+  height: var(--ops-control-height);
   padding: 4px 11px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -168,8 +168,8 @@
   background: var(--bg-primary);
   color: var(--text-primary);
   font: inherit;
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-ui-14);
+  line-height: 1.375rem;
 }
 
 .settings-panel-control:focus-visible,
@@ -202,9 +202,9 @@
 .settings-panel-help {
   display: block;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   font-weight: 400;
-  line-height: 20px;
+  line-height: 1.25rem;
 }
 
 .settings-panel-actions {
@@ -219,7 +219,7 @@
 
 .settings-panel-button {
   display: inline-flex;
-  height: 32px;
+  height: var(--ops-control-height);
   flex: none;
   align-items: center;
   justify-content: center;
@@ -229,8 +229,8 @@
   border-radius: 6px;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: var(--text-ui-14);
+  line-height: 1.375rem;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -258,8 +258,8 @@
   gap: 8px;
   padding-top: 2px;
   color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 22px;
+  font-size: var(--text-ui-13);
+  line-height: 1.375rem;
 }
 
 .settings-panel-toggle input {
@@ -308,7 +308,7 @@
   .settings-panel-workbench { display: flex; flex-direction: column; }
   .settings-panel-navigation { border-right: 0; border-bottom: 1px solid var(--border); }
   .settings-panel-navigation nav { display: flex; gap: 4px; }
-  .settings-panel-navigation button { width: auto; flex: none; padding-inline: 10px; font-size: 12px; }
+  .settings-panel-navigation button { width: auto; flex: none; padding-inline: 10px; font-size: var(--text-ui-12); }
   .settings-panel-content { flex: 1; }
 }
 

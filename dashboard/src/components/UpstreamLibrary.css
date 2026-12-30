@@ -61,7 +61,7 @@
   margin-bottom: 6px;
   flex-wrap: wrap;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .library-toggle {
   flex: 1;
@@ -71,7 +71,7 @@
 }
 .library-toggle strong {
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   max-width: 48%;
 }
 .library-toggle :is(strong, span) {
@@ -92,7 +92,7 @@
 }
 .upstream-form small,
 .upstream-engines span {
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-secondary);
 }
 .library-group > header .agent-management-button,
@@ -115,7 +115,7 @@
 .library-receipt {
   gap: 10px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-secondary);
 }
 .library-receipt svg {
@@ -159,7 +159,7 @@
 .engine-options label {
   cursor: pointer;
   gap: 5px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .engine-options input {
   accent-color: var(--accent);
@@ -169,7 +169,7 @@
   padding-inline: 4px;
   max-width: 170px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .agent-provider-dialog .library-fields.provider-connection-fields {
   grid-template-columns: 1fr 1fr 1fr 1.5fr 0.9fr;
@@ -297,7 +297,7 @@
     display: block;
     margin: 4px 0 4px auto;
     color: var(--accent-ink);
-    font-size: 12px;
+    font-size: var(--text-ui-12);
   }
 }
 .key-details,
@@ -306,8 +306,8 @@
   flex-wrap: wrap;
   gap: 4px 20px;
   align-items: baseline;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: var(--text-ui-12);
+  line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
 }
 .key-usage + .key-details:not(:empty) {
@@ -416,8 +416,8 @@
   .library-row > td::before {
     display: block;
     color: var(--text-secondary);
-    font-size: 11px;
-    line-height: 16px;
+    font-size: var(--text-ui-11);
+    line-height: 1rem;
   }
   .library-entries > .data-table > tbody > tr.table-detail-row {
     display: block;
@@ -499,7 +499,7 @@
     text-align: right;
     width: 100%;
     padding: 3px 6px;
-    line-height: 22px;
+    line-height: 1.375rem;
   }
   .key-usage > .data-table > thead > tr > th:nth-child(n) {
     text-align: left;

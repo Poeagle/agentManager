@@ -59,7 +59,7 @@
 .phone-project-browser .folder-browser-bar {
   padding: 0 4px 0 12px;
   gap: 4px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .phone-project-browser .folder-browser-bar button {
   color: var(--accent-ink);
@@ -141,7 +141,7 @@
   color: var(--accent-ink);
   border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
 }
 .phone-avatar[data-channel='true'] {
@@ -182,7 +182,7 @@
   flex-direction: column;
   align-items: end;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .phone-home b,
 .phone-notice-trigger b {
@@ -192,7 +192,7 @@
   padding: 0 5px;
   min-width: 19px;
   text-align: center;
-  font: 600 12px/19px system-ui;
+  font: 600 var(--text-ui-12)/1.1875rem system-ui;
 }
 .phone-home[data-filter-keyboard] .phone-main {
   max-height: calc(var(--filter-tabs-top) - env(safe-area-inset-top));
@@ -217,8 +217,9 @@
   justify-content: center;
   gap: 3px;
   height: 60px;
+  white-space: nowrap;
   color: var(--text-secondary);
-  font-size: clamp(12px, .75rem, 14px);
+  font-size: var(--text-ui-12);
 }
 .phone-avatar {
   position: relative;
@@ -263,17 +264,17 @@
   color: var(--text-secondary);
   font-weight: 400;
 }
-.phone-project-counts { flex: none; font-size: 12px; }
+.phone-project-counts { flex: none; font-size: var(--text-ui-12); }
 .phone-project-counts i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .phone-project-counts > span, .workspace-mobile-bar button .phone-project-counts > span { gap: 1px; }
 .workspace-mobile-bar button .phone-project-counts {
-  font-size: 12px;
-  line-height: 14px;
+  font-size: var(--text-ui-12);
+  line-height: 0.875rem;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.workspace-mobile-bar button .phone-project-counts:has(> span:nth-child(4)) { font-size: 10px; gap: 2px; }
+.workspace-mobile-bar button .phone-project-counts:has(> span:nth-child(4)) { font-size: var(--text-ui-10); gap: 2px; }
 .workspace-mobile-bar .phone-project-counts i { width: 6px; height: 6px; }
 .workspace-mobile-bar .workspace-mobile-project-toggle:has(.phone-project-counts > span:nth-child(4)) { flex-grow: 1.35; }
 .phone-daily {
@@ -281,8 +282,8 @@
   max-width: 50%;
   padding-inline: 6px 4px;
   border-inline-start: 1px solid var(--border);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--text-ui-12);
+  line-height: 1rem;
   font-variant-numeric: tabular-nums;
   text-align: end;
   white-space: nowrap;
@@ -304,7 +305,7 @@
 }
 .workspace-mobile-bar .phone-daily button .phone-token-counts {
   line-height: inherit;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-primary);
 }
 .phone-daily b, .phone-agent-usage b {
@@ -339,7 +340,7 @@
 .ranking-period button {
   position: relative;
   padding: 5px 10px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-secondary);
   border-radius: 6px;
 }
@@ -369,7 +370,7 @@
   min-width: 0;
   align-items: baseline;
   gap: 3px 12px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   font-variant-numeric: tabular-nums;
 }
 .ranking-account > div {
@@ -378,7 +379,7 @@
   flex-wrap: wrap;
   gap: 2px 12px;
 }
-.ranking-account h3 { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
+.ranking-account h3 { font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
 .ranking-account span { white-space: nowrap; }
 .ranking-account .ranking-range, .ranking-account p, .ranking-segments {
   color: var(--text-secondary);
@@ -407,21 +408,21 @@
 .account-ranking tr[data-depth="2"] th { font-weight: 400; color: var(--text-secondary); }
 .account-ranking tr[data-depth="2"] .ci-group-label > svg { color: var(--text-secondary); }
 @media (max-width: 879px) {
-  .account-ranking > header { gap: 4px 8px; padding-block: 12px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .account-ranking > header { gap: 4px 8px; padding-block: 12px 8px; font-size: var(--text-ui-12); font-variant-numeric: tabular-nums; }
   .ranking-account { display: contents; }
   .ranking-account > div, .ranking-account p { grid-column: 1 / -1; column-gap: 8px; }
   .account-ranking > header > .ranking-period { grid-area: 1 / 2; }
   .account-ranking > header > button { grid-area: 1 / 3; }
   .ranking-toolbar { column-gap: 6px; }
-  .ranking-toolbar .ranking-period button { padding-inline: 5px; font-size: 12px; }
+  .ranking-toolbar .ranking-period button { padding-inline: 5px; font-size: var(--text-ui-12); }
   /* Keep the name out of the table's intrinsic width so only it can ellipsize. */
   .account-ranking .ci-group-label { --tree-indent: 10px; gap: 3px; width: 0; min-width: 100%; font-weight: 400; }
   .account-ranking .ci-group-title { white-space: nowrap; max-width: 100%; }
   .account-ranking .ci-badged-name { flex-wrap: wrap; gap: 2px 4px; }
-  .account-ranking .ci-name-badge { font-size: 10px; padding: 0 2px; }
+  .account-ranking .ci-name-badge { font-size: var(--text-ui-10); padding: 0 2px; }
   .account-ranking .ci-model-toggle { width: 16px; }
   .account-ranking .ci-model-toggle-spacer { width: 16px; }
-  .account-ranking .ci-count { font-size: 10px; }
+  .account-ranking .ci-count { font-size: var(--text-ui-10); }
   .ranking-activity time span { color: var(--text-secondary); }
   .account-ranking th button.ci-group-label { min-height: 28px; margin-block: -3px; }
   .ranking-segments { justify-content: space-between; }
@@ -429,7 +430,7 @@
 .ranking-summary {
   display: grid;
   gap: 2px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -453,7 +454,7 @@
 @media (max-width: 879px) {
   .phone-ranking .ranking-detail { display: none; }
   .phone-ranking .ranking-compact { display: table-cell; }
-  .ranking-summary { font-size: 12px; }
+  .ranking-summary { font-size: var(--text-ui-12); }
   .ranking-summary > div { column-gap: 8px; }
   .account-ranking .phone-ranking-table :is(td, th) { padding-block: 7px; }
 }
@@ -461,10 +462,10 @@
   .dialog-backdrop:has(> .account-ranking) { padding-inline: 6px; }
   .account-ranking > header + div { padding-inline: 6px; }
   .account-ranking .phone-ranking-table { font-family: Arial, sans-serif; }
-  .account-ranking .phone-ranking-table :is(th, td) { padding: 6px 2px; font-size: 11px; }
+  .account-ranking .phone-ranking-table :is(th, td) { padding: 6px 2px; font-size: var(--text-ui-11); }
   .account-ranking .phone-ranking-table thead th,
-  .account-ranking .phone-ranking-table .ranking-activity { font-size: 10px; }
-  .account-ranking .ci-group-label { gap: 2px; font-size: clamp(10px, 2.6vw, 11px); letter-spacing: -.15px; }
+  .account-ranking .phone-ranking-table .ranking-activity { font-size: var(--text-ui-10); }
+  .account-ranking .ci-group-label { gap: 2px; font-size: clamp(var(--text-ui-10), 2.6vw, var(--text-ui-11)); letter-spacing: -.15px; }
   .account-ranking .ci-group-label > svg, .account-ranking .ci-count-unit { display: none; }
   .account-ranking .ci-count { margin-inline-start: auto; padding-inline: 2px; }
   .account-ranking [data-kind="project"] .ci-count::after { content: "人"; }
@@ -472,25 +473,25 @@
   .account-ranking :is(.ci-model-toggle, .ci-model-toggle-spacer) { width: 12px; }
 }
 @media (max-width: 389px) {
-  .account-ranking .phone-ranking-table :is(th, td) { font-size: 10px; }
+  .account-ranking .phone-ranking-table :is(th, td) { font-size: var(--text-ui-10); }
 }
 @media (max-width: 374px) {
   .account-ranking .ci-count { display: none; }
   .account-ranking > header { gap: 8px 4px; padding-inline: 10px; }
-  .account-ranking > header h3 { font-size: 14px; }
+  .account-ranking > header h3 { font-size: var(--text-ui-14); }
   .ranking-account > div { column-gap: 6px; }
   .ranking-summary > div { column-gap: 6px; }
 }
-.ranking-cost { color: var(--text-secondary); font-size: 12px; }
+.ranking-cost { color: var(--text-secondary); font-size: var(--text-ui-12); }
 @media (min-width: 880px) and (max-width: 979px) {
   .ranking-cost { display: block; }
 }
 @media (min-width: 880px) {
-  .phone-ranking .phone-ranking-table :is(td, th) { padding: 8px 6px; font-size: 13px; }
+  .phone-ranking .phone-ranking-table :is(td, th) { padding: 8px 6px; font-size: var(--text-ui-13); }
 }
 .phone-ranking table {
   width: 100%;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
@@ -529,9 +530,9 @@
 .personal-ranking .ranking-summary > div { justify-content: space-between; }
 .personal-ranking tbody th { font-weight: 400; }
 @media (min-width: 360px) and (max-width: 519px) {
-  .personal-ranking .phone-ranking-table :is(th, td) { font-size: 12px; }
+  .personal-ranking .phone-ranking-table :is(th, td) { font-size: var(--text-ui-12); }
   .personal-ranking .phone-ranking-table thead th,
-  .personal-ranking .ci-group-label, .personal-breakdown { font-size: 11px; }
+  .personal-ranking .ci-group-label, .personal-breakdown { font-size: var(--text-ui-11); }
   .personal-ranking .phone-ranking-table tr > :nth-child(n+3) { padding-left: clamp(5px, 2vw, 10px); }
 }
 .personal-breakdown {
@@ -549,7 +550,7 @@
 }
 .phone-ranking p {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .phone-ranking p button {
   color: var(--accent-ink);
@@ -571,7 +572,7 @@
   white-space: nowrap;
   min-height: 28px;
   padding: 0 2px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   font-weight: 400;
 }
 .phone-account-slot:empty,
@@ -589,7 +590,7 @@
   justify-content: center;
   min-height: 28px;
   color: var(--accent-ink);
-  font: 400 12px/18px var(--app-font-family);
+  font: 400 var(--text-ui-12)/1.125rem var(--app-font-family);
   white-space: nowrap;
 }
 .phone-account-choice:has(:disabled) {
@@ -601,7 +602,7 @@
 }
 .phone-account-name {
   color: color-mix(in srgb, var(--text-secondary) 80%, var(--bg-primary));
-  font-size: 11px;
+  font-size: var(--text-ui-11);
   max-width: 10em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -638,7 +639,7 @@
 .phone-agent-usage, .phone-context-usage {
   text-align: center;
   color: var(--text-secondary);
-  font: 400 11px/18px var(--app-font-family);
+  font: 400 var(--text-ui-11)/1.125rem var(--app-font-family);
   font-variant-numeric: tabular-nums;
 }
 .workspace-root[data-handset='true'] .session-chat-composer:has(.phone-usage-footer > :not(.phone-account-slot:empty)) {
@@ -658,7 +659,7 @@
   top: 1px;
   right: 0;
   min-width: 17px;
-  font: 400 11px/17px system-ui;
+  font: 400 var(--text-ui-11)/1.0625rem system-ui;
   box-shadow: 0 0 0 2px var(--bg-primary);
 }
 .phone-notices li + li {
@@ -671,14 +672,14 @@
   gap: 3px 12px;
   width: 100%;
   padding-block: 11px;
-  font-size: 15px;
+  font-size: var(--text-ui-15);
   text-align: start;
 }
 .phone-notices li button:active {
   background: var(--bg-secondary);
 }
 .phone-notices li span, .phone-notices li small {
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-secondary);
 }
 .phone-notices li small { grid-column: 1 / -1; }
@@ -722,7 +723,7 @@
 .manager-overlay[data-handset='true'] .manager-navigation > div > div:first-child {
   display: block;
   margin: 12px 0 4px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .manager-overlay[data-handset='true'] .manager-navigation > div > div:last-child {
   flex-direction: column;
@@ -750,7 +751,7 @@
 .manager-overlay[data-handset='true']
   .manager-platform
   :is(input:not([type='checkbox'], [type='radio']), textarea, select) {
-  font-size: 16px;
+  font-size: max(16px, 1rem);
 }
 
 .manager-overlay[data-handset='true'] .manager-navigation button svg:first-child {
@@ -944,7 +945,7 @@
 .phone-home .phone-directory ul .phone-avatar {
   width: 40px;
   height: 40px;
-  font-size: 17px;
+  font-size: 1.0625rem;
   border-radius: 50%;
 }
 .phone-home .phone-directory ul .phone-trailing {
@@ -1124,7 +1125,7 @@
   gap: 12px;
 }
 .manager-overlay[data-handset='true'][data-home='true'] .account-identity > span:first-child {
-  font-size: 16px;
+  font-size: 1rem;
 }
 .manager-overlay[data-handset='true'][data-home='true'] .account-actions {
   display: grid;
@@ -1133,7 +1134,7 @@
 }
 .manager-overlay[data-handset='true'][data-home='true'] .account-actions button {
   height: 44px;
-  font-size: 15px;
+  font-size: var(--text-ui-15);
 }
 .phone-settings-list button + button {
   border-top: 1px solid var(--border);
@@ -1156,7 +1157,7 @@
   padding: 0;
   height: 44px;
   border-radius: 11px;
-  font-size: clamp(14px, .875rem, 17px) !important;
+  font-size: var(--text-ui-14) !important;
 }
 .manager-overlay[data-handset='true'] .manager-content .phone-appearance button[aria-pressed='true'] {
   background: var(--accent);
@@ -1185,7 +1186,7 @@
   align-items: center;
   justify-content: space-between;
   margin: 6px 16px 0;
-  font-size: 16px;
+  font-size: 1rem;
 }
 .phone-font-label button {
   min-height: 44px;
@@ -1197,7 +1198,7 @@
 .phone-font-note {
   margin-inline: 16px;
   color: var(--text-secondary);
-  font-size: 14px;
+  font-size: var(--text-ui-14);
 }
 
 /* The avatar jumps to an unread item. The rest of the row opens the latest reply. */
@@ -1243,7 +1244,7 @@
   justify-content: center;
   color: white;
   background: #cf2d36;
-  font-size: 15px;
+  font-size: var(--text-ui-15);
   font-weight: 600;
 }
 .phone-home .phone-directory .phone-swipe-row > button.phone-row-delete:active {
@@ -1255,7 +1256,7 @@
   justify-content: space-between;
   padding-left: 16px;
   color: var(--error);
-  font-size: 14px;
+  font-size: var(--text-ui-14);
 }
 .phone-delete-error button {
   display: grid;
@@ -1269,7 +1270,7 @@
   min-width: 0;
   gap: 4px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   font-weight: 400;
 }
 .phone-model-tools > :is(label, button) {
@@ -1311,7 +1312,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  font-size: 16px;
+  font-size: max(16px, 1rem);
   opacity: 0;
 }
 .phone-model-slot {
@@ -1329,7 +1330,7 @@
   }
 }
 .phone-model-notice {
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1347,7 +1348,7 @@
   height: 44px;
   color: var(--accent-ink);
   background: transparent;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .phone-active h3 {
   display: flex;
@@ -1361,7 +1362,7 @@
 .phone-active h3 span {
   color: var(--text-secondary);
   font-weight: 500;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .phone-active > li + li {
   margin-top: 6px;
@@ -1388,7 +1389,7 @@
 .phone-switch {
   border-top: 1px solid var(--border);
   padding: 6px 0;
-  font-size: 15px;
+  font-size: var(--text-ui-15);
 }
 .phone-switch button, .phone-switch-row, .phone-switch form {
   display: flex;
@@ -1401,7 +1402,7 @@
 .phone-switch svg { flex: none; color: var(--text-secondary); }
 .phone-switch > button svg:last-child { margin-left: auto; }
 .phone-switch > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
-.phone-switch-row { color: var(--text-secondary); font-size: 14px; }
+.phone-switch-row { color: var(--text-secondary); font-size: var(--text-ui-14); }
 .phone-switch-row span { flex: 1; overflow-wrap: anywhere; }
 .phone-switch-row button { min-width: 44px; justify-content: center; }
 .phone-switch form button { color: var(--accent-ink); }
@@ -1410,13 +1411,13 @@
   flex: 1;
   min-width: 0;
   min-height: 44px;
-  font-size: 16px;
+  font-size: max(16px, 1rem);
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-primary);
 }
-.phone-switch [role=alert] { color: var(--error); font-size: 13px; }
+.phone-switch [role=alert] { color: var(--error); font-size: var(--text-ui-13); }
 .phone-switch-row .phone-user-select {
   flex: 1;
   justify-content: flex-start;

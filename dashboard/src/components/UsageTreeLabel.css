@@ -1,8 +1,8 @@
-.ci-count{font-size:11px;font-weight:400;color:var(--text-secondary);white-space:nowrap;flex-shrink:0;}
+.ci-count{font-size:var(--text-ui-11);font-weight:400;color:var(--text-secondary);white-space:nowrap;flex-shrink:0;}
 .ci-group-label{display:flex;align-items:center;gap:6px;min-width:0;}
 .ci-group-label>svg{color:var(--accent);flex-shrink:0;}
 .ci-badged-name{display:flex;align-items:center;gap:5px;min-width:0;}
-.ci-name-badge{flex:none;white-space:nowrap;padding:1px 4px;border-radius:4px;font-size:11px;font-weight:500;line-height:1.35;color:color-mix(in srgb,var(--accent) 65%,var(--text-primary));background:color-mix(in srgb,var(--accent) 9%,transparent);}
+.ci-name-badge{flex:none;white-space:nowrap;padding:1px 4px;border-radius:4px;font-size:var(--text-ui-11);font-weight:500;line-height:1.35;color:color-mix(in srgb,var(--accent) 65%,var(--text-primary));background:color-mix(in srgb,var(--accent) 9%,transparent);}
 .ci-group-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ci-group-label[data-kind="agent"] .ci-group-title{white-space:normal;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance;}
 .ci-model-toggle,.ci-model-toggle-spacer{display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;flex:none;border-radius:4px;color:var(--text-secondary);}

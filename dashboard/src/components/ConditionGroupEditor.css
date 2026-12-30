@@ -6,7 +6,7 @@
   border-radius: 8px;
 }
 .schedule-condition-panel > .rule-group-header { margin-bottom: 5px; }
-.schedule-condition-panel > .rule-group-header h3 { font-size: 12px; line-height: 20px; }
+.schedule-condition-panel > .rule-group-header h3 { font-size: var(--text-ui-12); line-height: 1.25rem; }
 .schedule-condition-panel > .rule-group-header .rule-group-actions { gap: 6px; }
 
 .schedule-condition-panel .rule-group-operator {
@@ -15,7 +15,7 @@
   gap: 4px;
   min-height: 24px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--text-ui-11);
   white-space: nowrap;
 }
 .schedule-condition-panel .rule-group-operator-summary {
@@ -32,9 +32,9 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary));
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--text-ui-11);
   font-weight: 600;
-  line-height: 20px;
+  line-height: 1.25rem;
   cursor: pointer;
 }
 .schedule-condition-panel .rule-operator-toggle:hover {
@@ -59,8 +59,8 @@
   background: transparent;
   color: var(--accent);
   font-weight: 600;
-  font-size: 11px;
-  line-height: 18px;
+  font-size: var(--text-ui-11);
+  line-height: 1.125rem;
   cursor: pointer;
 }
 .schedule-condition-panel .rule-connector::before,
@@ -140,7 +140,7 @@
   flex: 0 0 auto;
   margin: 0;
 }
-.schedule-condition-panel > .rule-help { color: var(--text-secondary); margin-top: 5px; font-size: 11px; line-height: 16px; }
+.schedule-condition-panel > .rule-help { color: var(--text-secondary); margin-top: 5px; font-size: var(--text-ui-11); line-height: 1rem; }
 
 @media(max-width:600px) {
   .schedule-condition-panel .rule-clause > .rule-row,

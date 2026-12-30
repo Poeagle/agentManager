@@ -276,7 +276,7 @@ function splitFrontmatter(text: string): { meta: { key: string; value: string }[
 function FrontmatterPanel({ meta, highlighted }: { meta: { key: string; value: string }[]; highlighted: boolean }) {
   return (
     <div className={'rounded-lg border overflow-hidden mb-4' + (highlighted ? ' ' + documentLineTargetClass : '')} style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
-      <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider border-b" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}>
+      <div className="px-3 py-1.5 text-ui-10 font-semibold uppercase tracking-wider border-b" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}>
         Frontmatter
       </div>
       <div>
@@ -2063,7 +2063,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             />
           )}
           {(readOnly || activePreviewType !== 'text') && (
-            <span className="file-preview-readonly shrink-0 text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>
+            <span className="file-preview-readonly shrink-0 text-ui-10 px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>
               只读
             </span>
           )}

@@ -8,6 +8,18 @@
 @import "lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css";
 @import "@fontsource/zcool-xiaowei/400.css";
 
+/* UI sizes are named for their pixels at the default 16px root. Use rem
+   so nested labels scale once with either the desktop or handset setting. */
+@theme static {
+  --text-ui-9: max(8px, 0.5625rem);
+  --text-ui-10: max(8px, 0.625rem);
+  --text-ui-11: max(8px, 0.6875rem);
+  --text-ui-12: max(8px, 0.75rem);
+  --text-ui-13: 0.8125rem;
+  --text-ui-14: 0.875rem;
+  --text-ui-15: 0.9375rem;
+}
+
 /* Shared page width and gutters for workspace and management content. */
 :root {
   --page-gutter: 16px;
@@ -51,7 +63,7 @@
 }
 .compact-form :where(input:not([type=checkbox]):not([type=radio]):not([type=range]), select) {
   min-height: 30px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .compact-form > fieldset > label { display: block; max-width: 420px; }
 .compact-form input[type=password] { max-width: 420px; }
@@ -305,7 +317,7 @@ select:hover {
   padding: 0 6px;
   border-radius: 4px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   font-weight: 600;
 }
 .markdown-visual-toolbar button:hover,
@@ -331,7 +343,7 @@ select:hover {
 
 /* Shared compact tables for platform lists and expandable detail rows. */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
-.table-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 0; min-width: 0; font-size: 12px; color: var(--text-secondary); }
+.table-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 0; min-width: 0; font-size: var(--text-ui-12); color: var(--text-secondary); }
 .table-pagination label, .table-page-navigation { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .table-page-navigation { font-variant-numeric: tabular-nums; }
 .table-pagination :is(select, button) { min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); }
@@ -341,7 +353,7 @@ select:hover {
 .table-pagination button:not(:disabled):hover { background: var(--bg-tertiary); }
 .table-pagination button:disabled { opacity: .4; }
 
-.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-primary); }
+.data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; font-size: var(--text-ui-12); color: var(--text-primary); }
 .data-table > thead > tr > th { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); color: var(--text-secondary); font-weight: 600; text-align: left; white-space: nowrap; }
 .data-table > thead > tr > th,
 .data-table > tbody > tr > td { padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -354,7 +366,7 @@ select:hover {
 .table-state { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 20px; color: var(--text-secondary); }
 .row-expand { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 3px; color: var(--text-secondary); background: var(--bg-primary); }
 .row-expand:hover { border-color: var(--accent); color: var(--accent); }
-.table-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); border-radius: 8px; padding: 4px 9px; font-size: 12px; white-space: nowrap; color: var(--text-primary); }
+.table-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border); border-radius: 8px; padding: 4px 9px; font-size: var(--text-ui-12); white-space: nowrap; color: var(--text-primary); }
 .table-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .table-button:disabled { opacity: .4; cursor: not-allowed; }
 .table-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 5px; }

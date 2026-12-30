@@ -726,10 +726,13 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('font-family',readingFont);
   await expect(prose).toHaveCSS('font-size','17px');
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
+  const codeLabel = block.locator('.conversation-code-toolbar');
   await setFontSize(14);
+  await expect(codeLabel).toHaveCSS('font-size','10.5px');
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
+  await expect(codeLabel).toHaveCSS('font-size','15px');
   await expect(answer.locator('h2')).toHaveCSS('font-size','28.75px');
   await expect(answer.locator('p').first()).toHaveCSS('font-size','21.25px');
   await checkMath();

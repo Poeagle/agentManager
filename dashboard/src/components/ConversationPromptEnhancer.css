@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 
 .prompt-enhancer-panel {
@@ -29,7 +29,7 @@
 .prompt-enhancer-context,
 .prompt-enhancer-note {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   font-weight: 400;
   overflow-wrap: anywhere;
 }

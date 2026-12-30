@@ -114,7 +114,7 @@ export function AgentGuideModal({
             </h2>
             {contract && (
               <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-mono shrink-0"
+                className="px-2 py-0.5 rounded-full text-ui-10 font-mono shrink-0"
                 style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}
               >
                 v{contract.version} · {contract.updatedAt}
@@ -283,7 +283,7 @@ function EndpointTable({ category, endpoints }: { category: string; endpoints: A
 function EndpointDetails({ endpoint }: { endpoint: AgentApiEndpoint }) {
   const [expanded, setExpanded] = useState(false);
   const hasDetails = endpoint.request || endpoint.response || endpoint.errors || endpoint.incomingMessages || endpoint.outgoingMessages;
-  return <Fragment><tr><td>{hasDetails && <TableExpandButton expanded={expanded} label={`接口 ${endpoint.method} ${endpoint.path}`} onClick={() => setExpanded(!expanded)} />}</td><td><MethodBadge method={endpoint.method} /></td><td><code className="text-xs whitespace-nowrap">{endpoint.path}</code></td><td>{endpoint.description}{endpoint.public && <span className="ml-2 text-[10px]" style={{ color: 'var(--success)' }}>Public</span>}</td></tr>
+  return <Fragment><tr><td>{hasDetails && <TableExpandButton expanded={expanded} label={`接口 ${endpoint.method} ${endpoint.path}`} onClick={() => setExpanded(!expanded)} />}</td><td><MethodBadge method={endpoint.method} /></td><td><code className="text-xs whitespace-nowrap">{endpoint.path}</code></td><td>{endpoint.description}{endpoint.public && <span className="ml-2 text-ui-10" style={{ color: 'var(--success)' }}>Public</span>}</td></tr>
     {expanded && <TableDetailRow columnCount={4}><div className="space-y-2">{endpoint.request && <JsonDetails title="Request" value={endpoint.request} />}{endpoint.response && <JsonDetails title="Response" value={endpoint.response} />}{endpoint.errors && <JsonDetails title="Errors" value={endpoint.errors} />}{endpoint.incomingMessages && <JsonDetails title="Incoming messages" value={endpoint.incomingMessages} />}{endpoint.outgoingMessages && <JsonDetails title="Outgoing messages" value={endpoint.outgoingMessages} />}</div></TableDetailRow>}
   </Fragment>;
 }
@@ -295,14 +295,14 @@ function MethodBadge({ method }: { method: AgentApiEndpoint['method'] }) {
         : method === 'WS' ? '#a78bfa'
           : '#fbbf24';
   return (
-    <span className="w-16 shrink-0 text-[11px] font-mono font-bold" style={{ color }}>{method}</span>
+    <span className="w-16 shrink-0 text-ui-11 font-mono font-bold" style={{ color }}>{method}</span>
   );
 }
 
 function JsonDetails({ title, value }: { title: string; value: unknown }) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-wide mb-1" style={{ color: 'var(--text-secondary)' }}>{title}</div>
+      <div className="text-ui-10 uppercase tracking-wide mb-1" style={{ color: 'var(--text-secondary)' }}>{title}</div>
       <PlainCodeBlock language="json" source={JSON.stringify(value, null, 2)} />
     </div>
   );

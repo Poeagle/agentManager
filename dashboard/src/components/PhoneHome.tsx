@@ -396,7 +396,7 @@ export function PhoneHome({
             </div>
           )}
           {deleteTarget && <Dialog title="删除项目" busy={projectDeletion.isPending} onClose={() => setDeleteTarget(null)}>
-            <p className="text-[15px] [overflow-wrap:anywhere]">确定删除「{deleteTarget.name}」？项目内运行中的 agent 将停止，磁盘文件和会话历史会保留。</p>
+            <p className="text-ui-15 [overflow-wrap:anywhere]">确定删除「{deleteTarget.name}」？项目内运行中的 agent 将停止，磁盘文件和会话历史会保留。</p>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" className="h-11 rounded-lg px-4" disabled={projectDeletion.isPending}
                 onClick={() => setDeleteTarget(null)}>取消</button>

@@ -51,7 +51,7 @@
   width: 100%;
   text-align: right;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-call-frame th {
   font-weight: 550;
@@ -87,7 +87,7 @@
 .ck-transcript small {
   display: block;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--text-ui-11);
 }
 .ck-call-toolbar {
   gap: 6px 14px;
@@ -95,7 +95,7 @@
 .ck-call-pages {
   margin-left: auto;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-secondary);
 }
 .ck-call-frame .table-wrap {
@@ -107,7 +107,7 @@
   cursor: default;
 }
 .ck-transcript {
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   line-height: 1.6;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
@@ -120,10 +120,10 @@
   align-items: center;
   gap: 4px 12px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-transcript header strong {
-  font-size: 14px;
+  font-size: var(--text-ui-14);
   color: var(--text-primary);
 }
 .ck-transcript header .ck-state {
@@ -142,7 +142,7 @@
 .ck-message > h4,
 .ck-call-stats h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-ui-14);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -174,11 +174,11 @@
 .ck-call-stats b {
   display: block;
   color: var(--text-primary);
-  font-size: 14px;
+  font-size: var(--text-ui-14);
   font-weight: 600;
 }
 .ck-call-stats h3 {
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--accent);
 }
 .ck-breakdown {
@@ -194,7 +194,7 @@
 .ck-timing p,
 .ck-clipped {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-timing dd {
   margin: 0;
@@ -206,7 +206,7 @@
   border-radius: 5px;
 }
 .ck-message > h4 {
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-secondary);
   font-weight: 500;
 }
@@ -222,7 +222,7 @@
 }
 .ck-transcript pre {
   font:
-    12px/1.6 ui-monospace,
+    var(--text-ui-12)/1.6 ui-monospace,
     monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -286,7 +286,7 @@
   .ck-call-frame td[data-label]::before {
     content: attr(data-label);
     display: block;
-    font-size: 11px;
+    font-size: var(--text-ui-11);
     color: var(--text-secondary);
   }
   .ck-call-frame tr td:nth-child(5) {
@@ -344,7 +344,7 @@
   min-height: 20px;
 }
 .ck-call-frame .smart-table-heading + .smart-table-heading {
-  font-size: 11px;
+  font-size: var(--text-ui-11);
 }
 .ck-call-frame th[aria-sort='none'] .smart-table-sort svg,
 .ck-call-frame .smart-table-filter:not([data-filter-active]) svg {
@@ -358,7 +358,7 @@
   gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-secondary);
 }
 .ck-call-tags {
@@ -380,7 +380,7 @@
 }
 .ck-call-session .ck-link {
   font:
-    12px ui-monospace,
+    var(--text-ui-12) ui-monospace,
     monospace;
   min-height: 20px;
 }

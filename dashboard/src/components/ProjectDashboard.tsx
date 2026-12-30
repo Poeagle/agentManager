@@ -73,7 +73,7 @@ const inputStyle = {
   color: 'var(--text-primary)',
 };
 
-const inputClass = 'w-full px-2.5 py-1.5 rounded-md border text-[13px] outline-none';
+const inputClass = 'w-full px-2.5 py-1.5 rounded-md border text-ui-13 outline-none';
 
 function useProjectFile(project: Project | undefined, file: string) {
   const client = useQueryClient();
@@ -387,24 +387,24 @@ function ProjectForm({
                 </div>
 
                 {!projectPath ? (
-                  <p className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                  <p className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>
                     Select a folder path first.
                   </p>
                 ) : !gitPath || checkingRepo ? (
-                  <p role="status" className="text-[10px]">正在检查仓库…</p>
+                  <p role="status" className="text-ui-10">正在检查仓库…</p>
                 ) : hasRemote ? (
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px]" style={{ color: '#22c55e' }}>
+                    <div className="flex items-center gap-1.5 text-ui-10" style={{ color: '#22c55e' }}>
                       <GitBranch className="w-3 h-3" />
                       <span className="font-medium">{gitStatusData!.branch}</span>
                     </div>
-                    <p className="text-[10px] font-mono truncate" style={{ color: 'var(--text-secondary)' }}>
+                    <p className="text-ui-10 font-mono truncate" style={{ color: 'var(--text-secondary)' }}>
                       {gitStatusData!.remoteUrl}
                     </p>
                   </div>
                 ) : hasGitRepo ? (
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-center gap-1.5 text-[10px]" style={{ color: '#f59e0b' }}>
+                    <div className="flex items-center gap-1.5 text-ui-10" style={{ color: '#f59e0b' }}>
                       <GitBranch className="w-3 h-3" />
                       <span className="font-medium">{gitStatusData!.branch}</span>
                       <span style={{ color: 'var(--text-secondary)' }}>(local only)</span>
@@ -421,7 +421,7 @@ function ProjectForm({
                   </div>
                 ) : (
                   <>
-                    <p className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                    <p className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>
                       No git repository found. Create one with a GitHub remote.
                     </p>
                     {!createRepo && (
@@ -439,10 +439,10 @@ function ProjectForm({
                 {createRepo && !!gitPath && !checkingRepo && !hasRemote && (
                   <div className="flex flex-col gap-2.5 pt-1" style={{ borderTop: '1px solid var(--border)' }}>
                     <div>
-                      <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Account</label>
-                      {loadingAccounts ? <p role="status" className="text-[10px]">正在读取账号…</p> : ghAccounts.length === 0 ? (
-                        <p className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                          No accounts. Run <code className="px-1 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', fontSize: '9px' }}>gh auth login</code>
+                      <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Account</label>
+                      {loadingAccounts ? <p role="status" className="text-ui-10">正在读取账号…</p> : ghAccounts.length === 0 ? (
+                        <p className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>
+                          No accounts. Run <code className="px-1 py-0.5 rounded text-ui-9" style={{ background: 'var(--bg-tertiary)' }}>gh auth login</code>
                         </p>
                       ) : (
                         <select
@@ -456,7 +456,7 @@ function ProjectForm({
                       )}
                     </div>
                     <div>
-                      <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Repository Name</label>
+                      <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Repository Name</label>
                       <input
                         value={repoName}
                         onChange={(e) => setRepoName(e.target.value)}
@@ -465,7 +465,7 @@ function ProjectForm({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Default Branch</label>
+                      <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Default Branch</label>
                       <input
                         value={repoBranch}
                         onChange={(e) => setRepoBranch(e.target.value)}
@@ -474,11 +474,11 @@ function ProjectForm({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Visibility</label>
+                      <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Visibility</label>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setRepoPrivate(true)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-medium flex-1 justify-center"
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded text-ui-10 font-medium flex-1 justify-center"
                           style={{
                             background: repoPrivate ? '#f59e0b22' : 'var(--bg-tertiary)',
                             color: repoPrivate ? '#f59e0b' : 'var(--text-secondary)',
@@ -489,7 +489,7 @@ function ProjectForm({
                         </button>
                         <button
                           onClick={() => setRepoPrivate(false)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded text-[10px] font-medium flex-1 justify-center"
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded text-ui-10 font-medium flex-1 justify-center"
                           style={{
                             background: !repoPrivate ? '#22c55e22' : 'var(--bg-tertiary)',
                             color: !repoPrivate ? '#22c55e' : 'var(--text-secondary)',
@@ -538,7 +538,7 @@ function ProjectForm({
                     </button>
                     <button
                       onClick={() => setCreateRepo(false)}
-                      className="text-[10px] text-center"
+                      className="text-ui-10 text-center"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       Cancel
@@ -548,7 +548,7 @@ function ProjectForm({
 
                 {repoResult && (
                   <div
-                    className="text-[10px] px-2 py-1.5 rounded"
+                    className="text-ui-10 px-2 py-1.5 rounded"
                     style={{
                       background: repoResult.ok ? '#22c55e15' : '#ef444415',
                       color: repoResult.ok ? '#22c55e' : '#ef4444',
@@ -794,7 +794,7 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
       <>
         <button
           onClick={() => setCreateRepoOpen(true)}
-          className="flex items-center gap-1 px-2 py-1 rounded text-[10px] w-full"
+          className="flex items-center gap-1 px-2 py-1 rounded text-ui-10 w-full"
           style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}
         >
           <Github className="w-3 h-3 shrink-0" style={{ opacity: 0.5 }} />
@@ -849,7 +849,7 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
           }}
         >
           {/* Current branch */}
-          <div className="px-3 py-1.5 text-[10px] font-semibold" style={{ color: 'var(--text-secondary)', borderBottom: '1px solid var(--border)' }}>
+          <div className="px-3 py-1.5 text-ui-10 font-semibold" style={{ color: 'var(--text-secondary)', borderBottom: '1px solid var(--border)' }}>
             <span>Current: {gitStatus.branch}</span>
             <button type="button" className="ml-3" onClick={() => fetchBranches.mutate()} disabled={fetchBranches.isPending}>
               {fetchBranches.isPending ? '正在获取…' : '获取远端分支'}
@@ -865,14 +865,14 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
             <>
               {localBranches.length > 0 && (
                 <>
-                  <div className="px-3 py-1 text-[9px] font-semibold uppercase" style={{ color: 'var(--text-secondary)', background: 'var(--bg-secondary)' }}>
+                  <div className="px-3 py-1 text-ui-9 font-semibold uppercase" style={{ color: 'var(--text-secondary)', background: 'var(--bg-secondary)' }}>
                     Local
                   </div>
                   {localBranches.map(b => (
                     <button
                       key={b.name}
                       onClick={() => { setSwitchTarget({ name: b.name, isRemote: false }); setDropdownOpen(false); }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] w-full text-left hover:bg-white/5"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-ui-10 w-full text-left hover:bg-white/5"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       <GitBranch className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
@@ -883,14 +883,14 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
               )}
               {remoteBranches.length > 0 && (
                 <>
-                  <div className="px-3 py-1 text-[9px] font-semibold uppercase" style={{ color: 'var(--text-secondary)', background: 'var(--bg-secondary)' }}>
+                  <div className="px-3 py-1 text-ui-9 font-semibold uppercase" style={{ color: 'var(--text-secondary)', background: 'var(--bg-secondary)' }}>
                     Remote
                   </div>
                   {remoteBranches.map(b => (
                     <button
                       key={b.name}
                       onClick={() => { setSwitchTarget({ name: b.name, isRemote: true }); setDropdownOpen(false); }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] w-full text-left hover:bg-white/5"
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-ui-10 w-full text-left hover:bg-white/5"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       <GitBranch className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
@@ -900,7 +900,7 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
                 </>
               )}
               {localBranches.length === 0 && remoteBranches.length === 0 && (
-                <div className="px-3 py-2 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                <div className="px-3 py-2 text-ui-10" style={{ color: 'var(--text-secondary)' }}>
                   No other branches
                 </div>
               )}
@@ -912,7 +912,7 @@ const GitInfoBadge = memo(function GitInfoBadge({ projectPath, gitStatus }: {
               <div style={{ borderTop: '1px solid var(--border)' }} />
               <button
                 onClick={() => { setCreateRepoOpen(true); setDropdownOpen(false); }}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] w-full text-left hover:bg-white/5"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-ui-10 w-full text-left hover:bg-white/5"
                 style={{ color: 'var(--accent)' }}
               >
                 <Github className="w-3 h-3 shrink-0" />
@@ -1034,10 +1034,10 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
         <div className="px-5 py-3 flex flex-col gap-3">
           {/* Owner */}
           <div>
-            <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Account</label>
+            <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Account</label>
             {accounts.length === 0 ? (
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                No GitHub accounts found. Run <code className="px-1 py-0.5 rounded text-[10px]" style={{ background: 'var(--bg-tertiary)' }}>gh auth login</code> first.
+                No GitHub accounts found. Run <code className="px-1 py-0.5 rounded text-ui-10" style={{ background: 'var(--bg-tertiary)' }}>gh auth login</code> first.
               </p>
             ) : (
               <select
@@ -1053,7 +1053,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
 
           {/* Repo name */}
           <div>
-            <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Repository Name</label>
+            <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Repository Name</label>
             <input
               type="text"
               value={repoName}
@@ -1065,7 +1065,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
 
           {/* Branch name */}
           <div>
-            <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Default Branch</label>
+            <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Default Branch</label>
             <input
               type="text"
               value={defaultBranch}
@@ -1077,7 +1077,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
 
           {/* Visibility */}
           <div>
-            <label className="text-[10px] font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Visibility</label>
+            <label className="text-ui-10 font-semibold uppercase mb-1 block" style={{ color: 'var(--text-secondary)' }}>Visibility</label>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setIsPrivate(true)}
@@ -1352,7 +1352,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
                       <button className="flex min-w-0 items-center gap-2 text-left font-medium" title={project.name} onClick={() => onOpenProject(project.id, project.name)}><Folder className="h-3.5 w-3.5 shrink-0" style={{ color: project.color || 'var(--accent)' }} /><span className="min-w-0 break-words [overflow-wrap:anywhere]">{project.name}</span></button>
                     </div></td>
                     <td><div className="line-clamp-2 break-words" style={{color:'var(--text-secondary)'}} title={project.description || undefined}>{project.description || '—'}</div></td>
-                    <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
+                    <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-ui-11" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
                     <td><div className="truncate" title={project.path}>{project.path}</div></td>
                     <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} gitStatus={gitById.get(project.id)} /> : '未授权'}</td>
                     <td>{activeSessionsByProject[project.id] ?? 0}</td>

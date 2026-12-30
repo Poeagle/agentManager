@@ -33,7 +33,7 @@ function Settings({value,timezone,save,busy,close,error}: {
   const [localMode,setLocalMode] = useState<'auto'|'smart'>(value.mode==='auto'?'auto':'smart');
   const preview = draft.mode==='suggest';
   return <Dialog title="整理设置" onClose={close} busy={busy}>
-    <form className="text-[13px] leading-relaxed" onSubmit={e=>{e.preventDefault();if(changed) save({action:'settings',settings:draft});}}>
+    <form className="text-ui-13 leading-relaxed" onSubmit={e=>{e.preventDefault();if(changed) save({action:'settings',settings:draft});}}>
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div>
           <label className="flex flex-wrap items-center justify-between gap-2 font-medium">整理方式
@@ -178,7 +178,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
   const buttonTab = (active:boolean)=>'border-b-2 py-3 font-medium '+(active
     ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent hover:text-[var(--text-primary)] '+muted);
   const send = mutation.mutate;
-  return <div className="min-w-0 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+  return <div className="min-w-0 text-ui-13 leading-relaxed [overflow-wrap:anywhere]">
     <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
       {navigation}
       <button type="button" className={button} disabled={busy} aria-haspopup="dialog"
@@ -187,7 +187,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
     <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-primary)]">
       <div className="flex flex-wrap items-center gap-x-9 gap-y-3 px-4 py-5 sm:px-6 sm:py-6">
         <div className="min-w-0 flex-[1_1_320px]">
-          <h3 className="flex items-center gap-2 text-[18px] font-semibold leading-7" aria-live="polite">
+          <h3 className="flex items-center gap-2 text-[1.125rem] font-semibold leading-7" aria-live="polite">
             {running ? <LoaderCircle className="animate-spin text-[var(--accent)]" size={20}/> :
               warning && !empty ? <CircleAlert size={20} className="text-[var(--error)]"/> :
               !pending && !empty && !inventory?.changedSkills ? <CircleCheck size={20} className="text-[var(--success)]"/> :

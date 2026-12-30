@@ -1,5 +1,5 @@
 .conversation-html-preview {margin:8px 0;min-width:0;border:1px solid var(--border);border-radius:8px;overflow:hidden;}
-.conversation-html-actions {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px;color:var(--text-secondary);font-size:12px;}
+.conversation-html-actions {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px;color:var(--text-secondary);font-size:var(--text-ui-12);}
 .conversation-html-actions button {display:grid;place-items:center;min-width:28px;min-height:28px;padding:0 4px;border-radius:4px;}
 .conversation-html-actions button:is(:hover,:focus-visible) {color:var(--accent);background:var(--bg-tertiary);}
 .conversation-html-frame {display:block;width:100%;height:clamp(280px,55vh,580px);height:clamp(280px,55dvh,580px);border:0;background:white;}

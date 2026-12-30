@@ -55,12 +55,41 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await comparison.screenshot({path:testInfo.outputPath('font-comparison.png')});
  await comparison.locator('summary').click();
  const slider=dialog.getByRole('slider',{name:'应用字体大小'});
+ const groupLabel = dialog.getByRole('navigation',{name:'平台管理分类'}).getByText('个人',{exact:true});
+ const checkScale = async (size:number) => {
+   await expect(groupLabel).toHaveCSS('font-size',11 * size / 16 + 'px',{timeout:1500});
+   await expect(comparison.locator('summary')).toHaveCSS('font-size',12 * size / 16 + 'px');
+   await expect(page.locator('.workspace-brand')).toHaveCSS('font-size',13 * size / 16 + 'px');
+ };
+ await checkScale(16);
+ await slider.fill('20');
+ await checkScale(20);
+ await slider.fill('32');
+ await checkScale(32);
+ const chooser = dialog.getByLabel('平台字体',{exact:true});
+ // Native selects can report a line-height of "normal". Compare against
+ // the browser's intrinsic height for the same options and font.
+ const heights = await chooser.evaluate(node => {
+   const probe = node.cloneNode(true) as HTMLSelectElement;
+   probe.removeAttribute('id');
+   probe.style.cssText = 'position:absolute; visibility:hidden; height:auto; min-height:0';
+   node.after(probe);
+   const natural = probe.offsetHeight;
+   probe.remove();
+   return {actual:node.getBoundingClientRect().height, natural};
+ });
+ expect(heights.actual).toBeGreaterThanOrEqual(heights.natural);
+ await page.screenshot({path:testInfo.outputPath('font-largest.png')});
+ await slider.fill('10');
+ await expect(groupLabel).toHaveCSS('font-size','8px');
+ await expect(comparison.locator('summary')).toHaveCSS('font-size','8px');
  await slider.fill('13');
+ await checkScale(13);
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','13px');
  await dialog.getByLabel('平台字体',{exact:true}).selectOption('yahei');await expect.poll(bodyFont).toMatch(/^"?Microsoft YaHei/);
  await expect.poll(()=>dialog.locator('.settings-panel-shell').evaluate(node=>getComputedStyle(node).fontFamily)).toContain('Microsoft YaHei');
  await dialog.getByRole('button',{name:'关闭平台管理'}).click();await expect.poll(bodyFont).toBe(systemFont);await expect(page.locator('html')).toHaveCSS('font-size','16px');
- await open();await slider.fill('15');await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
+ await open();await checkScale(16);await slider.fill('15');await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(dialog.getByLabel('字体预览')).toContainText('项目、对话与任务进展');await page.screenshot({path:testInfo.outputPath('platform-font-preview.png')});
  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();
  expect(writes).toHaveLength(0);
@@ -77,7 +106,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await newTab.close();
  await page.reload();await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(page.locator('html')).toHaveCSS('font-size','15px');
- await open();await expect(slider).toHaveValue('15');await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
+ await open();await checkScale(15);await expect(slider).toHaveValue('15');await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
  await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('MissingFontForFallback');
  await expect.poll(bodyFont).toContain('MissingFontForFallback');expect(await bodyFont()).toContain('sans-serif');
  await expect(dialog.getByRole('status').filter({hasText:'中文已回退'})).toContainText('英文已回退',{timeout:3000});

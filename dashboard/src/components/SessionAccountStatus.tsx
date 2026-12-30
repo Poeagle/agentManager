@@ -72,7 +72,7 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
   const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
   const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
   const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount + ' USD';
-  const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
+  const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-11 tabular-nums"
     title={[status?.title ?? name, pointLabel].filter(Boolean).join('\n')}>
     <span className="truncate font-medium">{name}</span>
     {status?.plan && <span className="daily-usage-account-type">{status.plan}</span>}

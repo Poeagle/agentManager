@@ -166,7 +166,7 @@ function sessionLabel(session: Session, tabName?: string): string {
 }
 
 const channelScope = ':channels';
-const fieldClass = 'w-full min-w-0 rounded-md border px-2.5 py-1.5 text-[13px] outline-none focus:ring-1';
+const fieldClass = 'w-full min-w-0 rounded-md border px-2.5 py-1.5 text-ui-13 outline-none focus:ring-1';
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
 
 type TargetTab = { id: string; label: string; canSend: boolean };
@@ -583,9 +583,9 @@ export function ScheduledTaskEditor({
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-semibold">停止条件</h3>
-                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即停止任务，需手动重新启用。日期时间按任务时区 {editor.timezone} 填写。</p>
+                    <p className="mt-0.5 text-ui-10" style={{ color: 'var(--text-muted)' }}>满足任意一条即停止任务，需手动重新启用。日期时间按任务时区 {editor.timezone} 填写。</p>
                   </div>
-                  <button type="button" onClick={addStopCondition} disabled={editor.stopConditions.length >= STOP_CONDITION_OPTIONS.length} className="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--border))', color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
+                  <button type="button" onClick={addStopCondition} disabled={editor.stopConditions.length >= STOP_CONDITION_OPTIONS.length} className="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-ui-11 font-medium disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--border))', color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
                     <Plus className="h-3.5 w-3.5" />添加停止条件
                   </button>
                 </div>
@@ -606,7 +606,7 @@ export function ScheduledTaskEditor({
                           </select>
 
                           {condition.type === 'absolute_time' && <input aria-label="指定停止日期时间" type="datetime-local" value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} />}
-                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? 'Codex 周额度下限' : condition.type === 'success_count' ? '成功派发次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
+                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? 'Codex 周额度下限' : condition.type === 'success_count' ? '成功派发次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-ui-11" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
                           {condition.type === 'target_unavailable' && <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--border)', background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>立即停止任务</div>}
 
                           <button type="button" aria-label={`删除停止条件 ${index + 1}`} onClick={() => removeStopCondition(condition.id)} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-red-500/10" style={{ color: 'var(--text-muted)' }}><XCircle className="h-4 w-4" /></button>
@@ -619,11 +619,11 @@ export function ScheduledTaskEditor({
                 {editor.stopConditions.some((condition) => condition.type === 'quota_floor') && usesAgentQuota && (
                   <div className="mt-2 flex items-center gap-3 rounded-lg border px-3 py-2" style={{ borderColor: 'color-mix(in srgb, var(--accent) 25%, var(--border))', background: 'color-mix(in srgb, var(--accent) 5%, transparent)' }}>
                     <Gauge className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-                    {quotaQuery.isLoading ? <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>正在读取 Codex 周额度…</span> : quotaQuery.data?.quota ? <><span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><strong className="font-mono text-xs tabular-nums" style={{ color: quotaQuery.data.quota.remainingPercent < 20 ? 'var(--error)' : 'var(--accent)' }}>{quotaQuery.data.quota.remainingPercent}%</strong><span className="ml-auto text-[9px]" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-[10px]" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
+                    {quotaQuery.isLoading ? <span className="text-ui-10" style={{ color: 'var(--text-muted)' }}>正在读取 Codex 周额度…</span> : quotaQuery.data?.quota ? <><span className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><strong className="font-mono text-xs tabular-nums" style={{ color: quotaQuery.data.quota.remainingPercent < 20 ? 'var(--error)' : 'var(--accent)' }}>{quotaQuery.data.quota.remainingPercent}%</strong><span className="ml-auto text-ui-9" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-ui-10" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
                   </div>
                 )}
 
-                {selectedTask && (selectedTask.successful_runs > 0 || selectedTask.consecutive_failures > 0) && <p className="mt-2 font-mono text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>{program?"执行成功":"成功派发"} {selectedTask.successful_runs} 次 · {program?"连续执行失败":"连续派发失败"} {selectedTask.consecutive_failures} 次</p>}
+                {selectedTask && (selectedTask.successful_runs > 0 || selectedTask.consecutive_failures > 0) && <p className="mt-2 font-mono text-ui-9 tabular-nums" style={{ color: 'var(--text-muted)' }}>{program?"执行成功":"成功派发"} {selectedTask.successful_runs} 次 · {program?"连续执行失败":"连续派发失败"} {selectedTask.consecutive_failures} 次</p>}
               </section>
               </details>
               </div>

@@ -1,9 +1,9 @@
 .permission-center {
   display:flex; flex-direction:column; height:100%; min-height:0; container-type:inline-size;
-  color:var(--text-primary); font-size:13px;
+  color:var(--text-primary); font-size:var(--text-ui-13);
 }
 .permission-center :is(h3,strong) {font-weight:600;overflow-wrap:anywhere}
-.permission-center small,.permission-grants summary {color:var(--text-secondary);font-size:12px}
+.permission-center small,.permission-grants summary {color:var(--text-secondary);font-size:var(--text-ui-12)}
 .permission-center [role=alert] {color:var(--error)}
 .permission-center [role=status] {color:var(--success)}
 .permission-center button:disabled {opacity:.5;cursor:not-allowed}
@@ -14,7 +14,7 @@
 .permission-tabs button,.permission-footer button,.permission-create,.permission-actions button,.permission-save {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;color:var(--text-secondary);white-space:nowrap;
 }
-.permission-tabs button {height:32px;border-bottom:2px solid transparent;padding:0 2px;font-size:13px}
+.permission-tabs button {height:32px;border-bottom:2px solid transparent;padding:0 2px;font-size:var(--text-ui-13)}
 .permission-tabs button[aria-pressed=true],.permission-actions button[aria-pressed=true] {color:var(--accent);border-color:var(--accent);font-weight:600}
 .permission-tabs button:hover,.permission-actions button:hover,.permission-name:hover {color:var(--accent)}
 .permission-directory {display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;padding:10px 12px;gap:8px}
@@ -84,7 +84,7 @@
 .permission-center .permission-list {overflow:visible}
 .permission-list>.data-table>thead th {z-index:3}
 .permission-list>.data-table>tbody>tr[data-open=true]>td {background:var(--ops-primary-soft)}
-.permission-name {display:inline-block;vertical-align:top;text-align:left;max-width:100%;text-overflow:ellipsis;overflow:hidden;font-size:13px;font-weight:600;line-height:22px}
+.permission-name {display:inline-block;vertical-align:top;text-align:left;max-width:100%;text-overflow:ellipsis;overflow:hidden;font-size:var(--text-ui-13);font-weight:600;line-height:1.375rem}
 .permission-name[aria-expanded=true] {color:var(--accent)}
 .permission-detail {min-width:0;container-type:inline-size;white-space:normal}
 .permission-detail>.space-y-3>:not(:last-child) {margin-bottom:8px}
@@ -94,9 +94,9 @@
 .permission-fields label:nth-child(2) {flex:2}
 .permission-fields input {flex:1}
 .permission-actions {gap:4px}
-.permission-actions button,.permission-footer button,.permission-create,.permission-save {font-size:12px;padding:4px 10px;border-radius:5px;min-height:30px;border:1px solid var(--border)}
+.permission-actions button,.permission-footer button,.permission-create,.permission-save {font-size:var(--text-ui-12);padding:4px 10px;border-radius:5px;min-height:30px;border:1px solid var(--border)}
 .permission-actions button {min-height:26px;padding:1px 8px;background:var(--bg-primary)}
-.permission-detail .access-controls {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;font-size:12px}
+.permission-detail .access-controls {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;font-size:var(--text-ui-12)}
 .permission-detail .access-controls label {display:flex;align-items:center;gap:6px;white-space:nowrap}
 .permission-detail .access-controls select {margin:0;max-width:320px}
 .permission-detail .access-controls label:first-child {flex:0 1 360px}
@@ -105,13 +105,13 @@
 .permission-grants[open] summary,.permission-detail .permission-tools {margin-bottom:8px}
 .permission-detail .table-wrap {max-height:clamp(240px,46dvh,540px);scrollbar-width:thin}
 .permission-user-content .permission-detail .table-wrap {max-height:max(220px,calc(100cqh - 150px))}
-.permission-detail .data-table select {width:100%;max-width:148px;font-size:12px;min-height:26px;height:26px;padding:1px 6px}
+.permission-detail .data-table select {width:100%;max-width:148px;font-size:var(--text-ui-12);min-height:26px;height:26px;padding:1px 6px}
 .manager-ui .permission-detail :is(.feature-table,.engine-access-table,.project-permission-table,.agent-permission-table,.knowledge-permission-table)>.data-table>tbody>tr:not(.table-detail-row)>td {padding-block:3px}
 .permission-detail .data-table input[type=checkbox] {width:15px;height:15px;vertical-align:middle;cursor:pointer}
 .permission-detail .data-table input:disabled {opacity:.55;cursor:not-allowed}
 .permission-detail .data-table tr[data-changed=true]>td {background:color-mix(in srgb,var(--accent) 6%,var(--bg-primary))}
 .permission-detail .data-table tr[data-changed=true]>td:first-child {box-shadow:inset 3px 0 var(--accent)}
-.permission-state,.feature-result {color:var(--text-secondary);font-size:12px}
+.permission-state,.feature-result {color:var(--text-secondary);font-size:var(--text-ui-12)}
 .permission-state[data-on=true] {color:var(--success)}
 .permission-results th:nth-child(2) {width:34%}
 .permission-results .feature-result {color:var(--text-primary)}
@@ -141,7 +141,7 @@
 .permission-center :is(.permission-save,.permission-create) {color:white;background:#165bcd;border-color:transparent;padding-inline:12px}
 .permission-center :is(.permission-save,.permission-create):hover:enabled {background:#104cb0}
 .permission-compact {display:none}
-.permission-detail small.permission-compact {font-size:11px;line-height:16px}
+.permission-detail small.permission-compact {font-size:var(--text-ui-11);line-height:1rem}
 .engine-access-table th:first-child {width:25%}
 .engine-access-table .data-table td:first-child {white-space:normal;overflow-wrap:anywhere}
 .engine-access-table .row-expand {margin-right:5px;vertical-align:middle}
@@ -149,7 +149,7 @@
 .project-permission-table>.data-table>thead>tr>th:first-child {width:34%}
 .project-permission-table>.data-table>thead>tr>th:nth-child(2) {width:20%}
 .project-permission-table>.data-table>:is(thead,tbody)>tr>:nth-child(n+3) {text-align:center}
-.project-permission-table>.data-table>thead>tr>th:nth-child(n+3) {white-space:normal;line-height:16px}
+.project-permission-table>.data-table>thead>tr>th:nth-child(n+3) {white-space:normal;line-height:1rem}
 .project-permission-table>.data-table>tbody>tr:not(.table-detail-row)>td:first-child {white-space:normal;overflow-wrap:anywhere}
 @container (max-width:780px) {
   .permission-tabs {gap:12px}

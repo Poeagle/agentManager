@@ -3,7 +3,7 @@
   display: grid;
   gap: 14px;
   grid-template-columns: minmax(0, 1fr);
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   line-height: 1.5;
   padding-top: 14px;
   font-variant-numeric: tabular-nums;
@@ -30,7 +30,7 @@
 }
 .ck-actions .agent-management-button {
   height: 32px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   padding-inline: 11px;
 }
 .ck-actions .ck-refresh {
@@ -44,7 +44,7 @@
 .ck-list footer,
 .ck-detail dt {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-network {
   gap: 4px;
@@ -76,7 +76,7 @@
   background: var(--ops-table-header);
   font-weight: 500;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-list td,
 .ck-list footer {
@@ -98,7 +98,7 @@
   cursor: pointer;
   color: var(--accent);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   min-height: 26px;
   text-align: left;
 }
@@ -128,7 +128,7 @@
 }
 .ck-kind {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-ui-11);
   border-radius: 4px;
   padding: 1px 5px;
   background: var(--bg-secondary);
@@ -147,7 +147,7 @@
   align-items: center;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   white-space: nowrap;
 }
 .ck-state::before {
@@ -183,7 +183,7 @@
 .ck-empty strong {
   font-weight: 550;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: var(--text-ui-15);
 }
 .ck-empty svg {
   margin-bottom: 5px;
@@ -247,7 +247,7 @@
   max-width: 100%;
   display: block;
   font-weight: 550;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-primary);
 }
 .ck-list footer {
@@ -264,7 +264,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -277,7 +277,7 @@
   gap: 6px 12px;
 }
 .ck-detail > header strong {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 600;
 }
 .ck-detail > header span,
@@ -286,7 +286,7 @@
 }
 .ck-detail > header code {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-access,
 .ck-client-frame {
@@ -313,7 +313,7 @@
 .ck-access code,
 .ck-new-field textarea {
   font:
-    13px/1.6 ui-monospace,
+    var(--text-ui-13)/1.6 ui-monospace,
     monospace;
   overflow-wrap: anywhere;
   user-select: all;
@@ -370,7 +370,7 @@
   background: var(--ops-primary-soft);
   color: var(--ops-primary);
   border-radius: 5px;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-clients {
   border-top: 1px solid var(--ops-border);
@@ -381,7 +381,7 @@
   margin-bottom: 7px;
 }
 .ck-clients > header strong {
-  font-size: 14px;
+  font-size: var(--text-ui-14);
 }
 .ck-clients .ck-row-actions {
   margin-left: auto;
@@ -395,7 +395,7 @@
   min-width: 575px;
   text-align: left;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .ck-clients :is(td, th) {
   padding: 9px 11px;
@@ -556,7 +556,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ck-limits label {
-    font-size: 12px;
+    font-size: var(--text-ui-12);
   }
 }
 @container model-keys (max-width:890px) {
@@ -587,7 +587,7 @@
     padding: 0;
     border: 0;
     width: auto;
-    font-size: 12px;
+    font-size: var(--text-ui-12);
   }
   .ck-list td:nth-child(2) {
     grid-row: 2;
@@ -644,7 +644,7 @@
   }
   .ck-filters select {
     padding-inline: 4px;
-    font-size: 12px;
+    font-size: var(--text-ui-12);
   }
   .ck-filters select,
   .ck-search input {

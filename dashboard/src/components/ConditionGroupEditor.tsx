@@ -37,7 +37,7 @@ export function ConditionGroupEditor<T extends {type:string}>({group,onChange,ti
    </div>
   </div>
   <div className="rule-conditions">
-   {!group.conditions.length&&<p className="py-2 text-[11px]" style={{color:'var(--text-muted)'}}>{emptyText}</p>}
+   {!group.conditions.length&&<p className="py-2 text-ui-11" style={{color:'var(--text-muted)'}}>{emptyText}</p>}
    {group.conditions.map((condition,index)=>{
     const label=`${title} ${index+1}`;
     const subgroup='conditions' in condition;

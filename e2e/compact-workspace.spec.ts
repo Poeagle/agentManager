@@ -292,6 +292,13 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(inactiveName).toHaveCSS('font-weight','700');
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-weight','400');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
+  const rootSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
+  await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
+  await expect(activeName).toHaveCSS('font-size','16.25px');
+  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','15px');
+  await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','12.5px');
+  await page.screenshot({path:testInfo.outputPath('workspace-large.png')});
+  await page.evaluate(size => document.documentElement.style.setProperty('--app-font-size', size), rootSize);
   await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
   await expect(sessions.getByText('jira',{exact:true})).toHaveAttribute('title',/最后活跃：/);
   await expect(activeName).toHaveAttribute('title',/最后活跃：/);

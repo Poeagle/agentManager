@@ -93,7 +93,12 @@ for (const shell of [false, true]) {
         await button.tap();
         await expect(button).toHaveAttribute('aria-pressed', 'true');
         await expect(preview).toHaveCSS('font-size', size + 'px');
+        await expect(dialog.locator('.phone-font-note')).toHaveCSS('font-size', 14 * size / 16 + 'px', {timeout:1500});
       }
+      const superTab = tabs.getByRole('button', { name: 'Super Agent', exact: true });
+      await expect(superTab).toHaveCSS('font-size', '16.5px');
+      expect((await superTab.locator('svg').boundingBox())!.height).toBe(23);
+      expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath('font-night.png') });
       await dialog.getByRole('button', { name: '返回管理分类' }).tap();
       const refresh = nav.getByRole('button', { name: '刷新应用', exact: true });

@@ -134,7 +134,7 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
               </div> : <>
               {['个人', '权限中心', '平台', '集成'].map((group) => {
                 const items = allowed.filter((section) => section.group === group);
-                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => {setSelected(item.id);setDetail(true);}} aria-current={!directory && item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}{handset && <ChevronRight className="ml-auto" size={16}/>}</button>)}</div></div>;
+                return items.length > 0 && <div key={group} className="shrink-0"><div className="mb-2 px-2 text-ui-11" style={{ color: 'var(--text-muted)' }}>{group}</div><div className="flex gap-1 sm:flex-col">{items.map((item) => <button key={item.id} onClick={() => {setSelected(item.id);setDetail(true);}} aria-current={!directory && item.id === current.id ? 'page' : undefined} className="flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm text-left"><item.icon className="h-4 w-4 shrink-0" />{item.label}{handset && <ChevronRight className="ml-auto" size={16}/>}</button>)}</div></div>;
               })}
               {handset && <ServerLink />}
               </>}

@@ -1051,13 +1051,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" style={{ color: '#60a5fa' }} />
             <span style={{ color: 'var(--text-secondary)' }}>
               <strong style={{ color: 'var(--text-primary)' }}>Agents v{versionData.latest}</strong>
-              {versionData.prerelease && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ background: 'rgba(250, 204, 21, 0.15)', color: '#facc15' }}>pre-release</span>}
+              {versionData.prerelease && <span className="ml-1 px-1.5 py-0.5 rounded text-ui-10 font-medium" style={{ background: 'rgba(250, 204, 21, 0.15)', color: '#facc15' }}>pre-release</span>}
               {' '}is available
               {versionData.name && <span> &mdash; {versionData.name}</span>}
             </span>
             <button
               onClick={() => triggerUpdate()}
-              className="px-2 py-0.5 rounded text-[10px] font-medium transition-colors hover:brightness-110"
+              className="px-2 py-0.5 rounded text-ui-10 font-medium transition-colors hover:brightness-110"
               style={{ background: 'rgba(96, 165, 250, 0.2)', color: '#60a5fa' }}
             >
               {updateCopied ? 'Copied — paste in terminal!' : 'Copy Update Command'}
@@ -1067,7 +1067,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 href={versionData.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2 py-0.5 rounded text-[10px] font-medium"
+                className="px-2 py-0.5 rounded text-ui-10 font-medium"
                 style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)' }}
               >
                 Release Notes

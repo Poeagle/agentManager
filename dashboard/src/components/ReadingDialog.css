@@ -33,7 +33,7 @@
   border-bottom: 1px solid var(--border);
 }
 .reading-query input {
-  font-size: 21px;
+  font-size: 1.3125rem;
   line-height: 1.45;
   outline: none;
   flex: 1;
@@ -65,7 +65,7 @@
   padding: 4px 12px;
   white-space: nowrap;
   border-radius: 9px;
-  font-size: 13px;
+  font-size: var(--text-ui-13);
   color: var(--text-secondary);
   background: var(--bg-secondary);
 }
@@ -138,12 +138,12 @@
   white-space: nowrap;
 }
 .reading-info strong {
-  font-size: 15px;
+  font-size: var(--text-ui-15);
   line-height: 1.5;
   font-weight: 500;
 }
 .reading-info small {
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   color: var(--text-secondary);
   line-height: 1.55;
 }
@@ -163,7 +163,7 @@
   background: transparent;
 }
 .reading-outline .reading-result[data-kind='章节'] strong {
-  font-size: 14px;
+  font-size: var(--text-ui-14);
 }
 .reading-info mark {
   background: color-mix(in srgb, #fbbf24 32%, transparent);
@@ -174,7 +174,7 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   padding: 9px 19px;
   border-top: 1px solid var(--border);
   color: var(--text-secondary);
@@ -186,7 +186,7 @@
 .reading-next {
   text-align: center;
   padding: 35px 10px;
-  font-size: 14px;
+  font-size: var(--text-ui-14);
   color: var(--text-secondary);
 }
 .reading-source {
@@ -203,7 +203,7 @@
     padding: 12px 0;
   }
   .reading-query input {
-    font-size: 17px;
+    font-size: 1.0625rem;
   }
   .reading-results {
     padding-inline: 5px;
@@ -213,10 +213,10 @@
     padding: 9px;
   }
   .reading-info strong {
-    font-size: 14px;
+    font-size: var(--text-ui-14);
   }
   .reading-info small {
-    font-size: 11px;
+    font-size: var(--text-ui-11);
   }
   .reading-dialog footer span:nth-child(2) {
     display: none;
@@ -226,7 +226,7 @@
 .reading-switch {
   white-space: nowrap;
   color: var(--accent);
-  font-size: 13px;
+  font-size: var(--text-ui-13);
 }
 .reading-result[data-kind='章节'] {
   margin-left: 24px;
@@ -255,11 +255,11 @@
 }
 .history-window small {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
 }
 .reading-result .history-group {
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-ui-12);
   flex-shrink: 0;
   padding: 8px;
 }

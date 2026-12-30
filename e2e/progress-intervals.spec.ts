@@ -140,6 +140,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await page.screenshot({path:info.outputPath('reading-workspace.png')});
   const centerY=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.y+box.height/2;};
   expect(Math.abs(await centerY(badge)-await centerY(finalHeading.locator('.session-chat-agent-icon')))).toBeLessThan(3);
+  const savedSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
+  await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
+  await expect(finalHeading.locator('.session-chat-progress-count')).toHaveCSS('font-size','17.5px');
+  await expect(reply.locator('.session-chat-progress-entry time').first()).toHaveCSS('font-size','13.75px');
+  await expect(stepUsage).toHaveCSS('font-size','13.75px');
+  await expect(statistics).toHaveCSS('font-size','15px');
+  await page.screenshot({path:info.outputPath('reading-large.png')});
+  await page.evaluate(size => document.documentElement.style.setProperty('--app-font-size', size), savedSize);
   const baseline=await centerY(footer.locator('time'));
   for(const element of [footer.locator('.session-chat-message-duration'),statistics,quote,copy]){
     await expect(element).toBeVisible();

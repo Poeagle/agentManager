@@ -98,16 +98,16 @@ export function ExportTransferOverlay() {
               <h2 className="text-sm font-semibold tracking-tight">{copy.title}</h2>
               {active && task.phase !== 'cancelling' && (
                 <span
-                  className="rounded px-1.5 py-0.5 text-[9px] font-bold tracking-[0.16em]"
+                  className="rounded px-1.5 py-0.5 text-ui-9 font-bold tracking-[0.16em]"
                   style={{ color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }}
                 >
                   LIVE
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>{copy.detail}</p>
+            <p className="mt-0.5 text-ui-11" style={{ color: 'var(--text-secondary)' }}>{copy.detail}</p>
             <p className="mt-2 truncate font-mono text-xs font-medium" title={task.fileName}>{task.fileName}</p>
-            <p className="mt-0.5 truncate font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }} title={task.sourcePath}>{task.sourcePath}</p>
+            <p className="mt-0.5 truncate font-mono text-ui-10" style={{ color: 'var(--text-secondary)' }} title={task.sourcePath}>{task.sourcePath}</p>
           </div>
 
           {!active && (
@@ -140,7 +140,7 @@ export function ExportTransferOverlay() {
               />
             )}
           </div>
-          <div className="mt-1.5 flex justify-between font-mono text-[9px] uppercase tracking-[0.12em]" style={{ color: 'var(--text-secondary)' }}>
+          <div className="mt-1.5 flex justify-between font-mono text-ui-9 uppercase tracking-[0.12em]" style={{ color: 'var(--text-secondary)' }}>
             <span>{task.phase === 'preparing' ? 'Packaging' : task.phase === 'transferring' ? 'Streaming bytes' : task.phase}</span>
             {determinate && <span>{task.totalIsEstimate ? 'Estimated total' : `${Math.round(ratio * 100)}%`}</span>}
           </div>
@@ -158,7 +158,7 @@ export function ExportTransferOverlay() {
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-4 border-t px-5 py-3.5" style={{ borderColor: 'var(--border)', background: 'color-mix(in srgb, var(--bg-primary) 45%, transparent)' }}>
-          <div className="min-w-0 text-[10px] leading-4" style={{ color: failed ? 'var(--error)' : 'var(--text-secondary)' }}>
+          <div className="min-w-0 text-ui-10 leading-4" style={{ color: failed ? 'var(--error)' : 'var(--text-secondary)' }}>
             {failed ? task.error : active ? '切换项目或 Session 不会中断此任务。' : complete ? '该状态将在几秒后自动关闭。' : '可以关闭此提示。'}
           </div>
           {active && (
@@ -186,8 +186,8 @@ export function ExportTransferOverlay() {
 function Metric({ label, value, divided = false }: { label: string; value: string; divided?: boolean }) {
   return (
     <div className="min-w-0 px-3 py-3" style={{ borderLeft: divided ? '1px solid var(--border)' : undefined }}>
-      <div className="text-[9px] font-medium uppercase tracking-[0.14em]" style={{ color: 'var(--text-secondary)' }}>{label}</div>
-      <div className="mt-1 truncate font-mono text-[11px] font-semibold tabular-nums" title={value}>{value}</div>
+      <div className="text-ui-9 font-medium uppercase tracking-[0.14em]" style={{ color: 'var(--text-secondary)' }}>{label}</div>
+      <div className="mt-1 truncate font-mono text-ui-11 font-semibold tabular-nums" title={value}>{value}</div>
     </div>
   );
 }
