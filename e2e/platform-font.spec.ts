@@ -57,6 +57,10 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await dialog.getByLabel('字体来源').selectOption({label:'内置'});
  const comparison = dialog.locator('.font-picker-list');
  await expect(comparison.getByRole('button')).toHaveCount(7);
+ for (const [label, weight] of [['阅读默认', '500'], ['内置黑体', '450']]) {
+   const row = comparison.getByRole('button',{name:new RegExp(label)});
+   await expect(row.getByText('阅读与排版 · Agents 123')).toHaveCSS('font-weight', weight);
+ }
  await expect(comparison.getByRole('button',{name:/霞鹜文楷/})).toHaveAttribute('aria-pressed','true');
  await page.evaluate(()=>document.fonts.ready);
  await dialog.locator('.font-picker').screenshot({path:testInfo.outputPath('font-comparison.png')});

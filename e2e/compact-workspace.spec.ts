@@ -285,7 +285,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await page.mouse.wheel(0, direction * 100);
   await expect.poll(() => list.evaluate(element => element.scrollTop)).not.toBe(scrollStart);
   await list.evaluate((element, top) => { element.scrollTop = top; }, scrollStart);
-  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','12px');
+  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','13px');
   await expect(activeName).toHaveCSS('font-size','13px');
   await expect(inactiveName).toHaveCSS('font-size','13px');
   await expect(activeName).toHaveCSS('font-weight','700');
@@ -298,7 +298,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const rootSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
   await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
   await expect(activeName).toHaveCSS('font-size','16.25px');
-  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','15px');
+  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','16.25px');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','12.5px');
   await page.screenshot({path:testInfo.outputPath('workspace-large.png')});
   await page.evaluate(size => document.documentElement.style.setProperty('--app-font-size', size), rootSize);

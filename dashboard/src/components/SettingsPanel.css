@@ -34,7 +34,7 @@
 .font-picker-list button[aria-pressed=true] {background:var(--bg-tertiary);}
 .font-picker-list button[aria-pressed=true] > :is(span:first-child, svg) {color:var(--accent-ink);}
 .font-picker-list small {display:block; font-size:var(--text-ui-11); color:var(--text-secondary);}
-.font-picker-list button span:nth-child(2) {font-size:1.0625rem; font-weight:400;}
+.font-picker-list button span:nth-child(2) {font-size:1.0625rem;}
 @container (max-width: 465px) {
   .font-picker .font-picker-list > button {grid-template-columns:minmax(0,1fr) 16px;}
   .font-picker-list button span:nth-child(2) {grid-row:2;}

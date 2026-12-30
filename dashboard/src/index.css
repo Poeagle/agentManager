@@ -23,10 +23,12 @@
 /* Shared page width and gutters for workspace and management content. */
 :root {
   --page-gutter: 16px;
+  --app-font-weight: 450;
   --app-font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif;
   --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --default-prose-font: "Source Serif 4 Variable", "Noto Serif SC Variable", "Songti SC", SimSun, serif;
-  --prose-text: 450 var(--phone-font-size, 1.0625rem)/1.78 var(--default-prose-font);
+  --default-prose-weight: 500;
+  --prose-text: var(--default-prose-weight) var(--phone-font-size, 1.0625rem)/1.78 var(--default-prose-font);
   --reading-font-size: max(14px, .875rem);
   --code-font-size: max(13px, .8125rem);
   --code-line-height: calc(var(--code-font-size) * 1.5);
@@ -210,6 +212,7 @@ html {
 
 body {
   margin: 0;
+  font-weight: var(--app-font-weight);
   background: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--app-font-family);
@@ -243,7 +246,7 @@ select:hover {
 .markdown-preview, .conversation-text {
   min-width: 0;
   overflow-wrap: anywhere;
-  font: var(--reading-font-size)/1.7 var(--app-font-family);
+  font: var(--app-font-weight) var(--reading-font-size)/1.7 var(--app-font-family);
 }
 .conversation-text { white-space: pre-wrap; }
 .markdown-preview { white-space: normal; }

@@ -120,7 +120,10 @@ export function FontPicker({family, onPick, onCustom}: {
           <button type="button" key={font.family} aria-pressed={family === font.family}
             onClick={() => {onPick(font.family); close();}}>
             <span>{font.label}<small>{font.source}{font.family && !font.label.includes(font.family) && ' · ' + font.family}</small></span>
-            <span style={{fontFamily: font.family ? appFontStack(font.family) : 'var(--default-prose-font)'}}>
+            <span style={{
+              fontFamily: font.family ? appFontStack(font.family) : 'var(--default-prose-font)',
+              fontWeight: font.family ? 'var(--app-font-weight)' : 'var(--default-prose-weight)',
+            }}>
               阅读与排版 · Agents 123
             </span>
             {family === font.family && <Check size={15} aria-hidden/>}

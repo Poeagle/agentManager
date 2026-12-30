@@ -278,6 +278,7 @@
 .workspace-mobile-bar .phone-project-counts i { width: 6px; height: 6px; }
 .workspace-mobile-bar .workspace-mobile-project-toggle:has(.phone-project-counts > span:nth-child(4)) { flex-grow: 1.35; }
 .phone-daily {
+  font-weight: 400;
   flex: 0 0 auto;
   max-width: 50%;
   padding-inline: 6px 4px;

@@ -52,6 +52,6 @@ export function FontPreview({family}: {family: string}) {
       {status.includes('回退') && '，可改选内置字体'}
     </div>
     <div aria-label="字体预览" style={{font:'var(--prose-text)'}}>项目、对话与任务进展 · Agent 0123</div>
-    <div style={{font:'1rem/1.65 var(--app-font-family)'}}>输入框与界面 · Agent 0123</div>
+    <div style={{font:'var(--app-font-weight) 1rem/1.65 var(--app-font-family)'}}>输入框与界面 · Agent 0123</div>
   </div>;
 }

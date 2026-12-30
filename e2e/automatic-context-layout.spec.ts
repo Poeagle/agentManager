@@ -181,11 +181,14 @@ Platform agent identity: {}
       await update.scrollIntoViewIfNeeded();
       const body=scroll.getByText('已保存这次经验。',{exact:true});
       await expect(update.locator('.conversation-card-title')).toHaveCSS('font-weight', '400');
+      await expect(update.locator('.conversation-card-title')).toHaveCSS('font-size', '14px', {timeout:1500});
+      await expect(update.locator('.conversation-card-label')).toHaveCSS('font-size', '14px');
       const icon=update.locator('.conversation-card-icon');
       const label=update.locator('.conversation-card-label');
       const left=(await body.boundingBox())!.x;
       expect((await icon.boundingBox())!.x).toBeCloseTo(left,0);
       expect((await label.boundingBox())!.x).toBeCloseTo(left+19,0);
+      await update.screenshot({path:testInfo.outputPath(`notice-${width}.png`)});
       await scroll.screenshot({path:testInfo.outputPath(`knowledge-${width}.png`)});
     }
     await page.setViewportSize(viewport);

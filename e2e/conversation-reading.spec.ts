@@ -572,6 +572,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(form).toHaveCSS('background-color', 'rgb(255, 254, 250)');
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
+  await expect(prose).toHaveCSS('font-weight', '500');
+  await expect(page.locator('body')).toHaveCSS('font-weight', '450');
+  await expect(feed.locator('.session-chat-user-text').first()).toHaveCSS('font-weight', '450');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
   await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
   const tableHeader = feed.locator('table th').first();
@@ -597,6 +600,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(editor).toHaveCSS('font-family', /Inter Variable/);
   await expect(editor).toHaveCSS('font-kerning', 'normal');
   await expect(editor).toHaveCSS('font-size', '16px');
+  await expect(editor).toHaveCSS('font-weight', '450');
   await expect(form).toHaveCSS('border-radius','17px');
   await expect(form.locator('.session-chat-input-tools')).toHaveCSS('border-top-width','0px');
   const setFont = (font: string) => page.evaluate(async name => {
@@ -626,6 +630,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(third).toHaveAttribute('aria-current','location');
   const answer=chat.locator('.session-chat-message.assistant').nth(2);await expect(answer.locator('.tok-keyword').first()).toContainText('const');
   await expect(answer.locator('pre code')).toHaveCSS('font-size','13px');
+  await expect(answer.locator('pre code')).toHaveCSS('font-weight','400');
   const table=answer.getByRole('region',{name:'横向滚动表格'});expect(await table.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
   await answer.getByRole('button',{name:'代码自动换行'}).click();await expect(answer.locator('pre')).toHaveCSS('white-space','pre-wrap');
   await context.grantPermissions(['clipboard-read','clipboard-write']);await answer.getByRole('button',{name:'复制代码',exact:true}).click();expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(code);
@@ -646,6 +651,7 @@ test('conversation controls share the project toolbar and rich content remains n
   }
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
+  await expect(prose).toHaveCSS('font-weight', '500');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -721,6 +727,7 @@ test('conversation controls share the project toolbar and rich content remains n
   for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor'), settings.getByLabel('字体预览')]) {
     await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
     await expect(text).toHaveCSS('font-size','13px',{timeout:2000});
+    await expect(text).toHaveCSS('font-weight','450');
   }
   await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
   await settings.getByRole('button',{name:'关闭平台管理'}).click();
