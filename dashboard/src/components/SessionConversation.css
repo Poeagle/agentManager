@@ -1,27 +1,5 @@
 .session-chat {position:relative;display:flex;height:100%;min-height:0;flex-direction:column;background:var(--bg-primary);color:var(--text-primary);font-size:14px;}
 
-/* Keep the desktop reading palette. On phones the conversation inherits the workspace theme. */
-:root[data-theme="light"] :is(.session-chat, .session-chat-container):not(:where([data-handset="true"] *)) {
-  --bg-primary: #fbfaf7;
-  --bg-secondary: #f2f0ea;
-  --border: #e1dfd7;
-  --text-primary: #232421;
-  --text-secondary: #655f56;
-  --accent: #a6381d;
-  --accent-hover: #872b16;
-  --accent-ink: var(--accent);
-}
-:root:is([data-theme="midnight"], [data-theme="dark"]) :is(.session-chat, .session-chat-container):not(:where([data-handset="true"] *)) {
-  --bg-primary: #1e1d1b;
-  --bg-secondary: #292724;
-  --bg-tertiary: #37332e;
-  --border: #514b42;
-  --text-primary: #f4efe5;
-  --text-secondary: #c3bbb0;
-  --accent: #bc4d2f;
-  --accent-hover: #a94024;
-  --accent-ink: #ffa488;
-}
 .session-chat, .session-chat-container {
   --text-muted: var(--text-secondary);
   --selection: color-mix(in srgb, var(--accent-ink) 12%, var(--bg-secondary));
@@ -601,7 +579,7 @@
 .desktop-account { display: inline-flex; min-width: 0; cursor: pointer; }
 .desktop-account:hover .truncate, .desktop-account:focus-visible .truncate { color: var(--accent-ink); text-decoration: underline; }
 .conversation-active-account:empty {display:none;}
-.conversation-daily-usage-trigger {min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:start;color:inherit;font:inherit;line-height:1.2;cursor:pointer;}
+.conversation-daily-usage-trigger {min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:start;color:inherit;font:inherit;line-height:16px;cursor:pointer;}
 .conversation-daily-usage-trigger:hover {text-decoration:underline;text-underline-offset:2px;}
 .conversation-daily-usage-trigger:focus-visible {outline:1px solid var(--accent);outline-offset:-1px;}
 /* Daily totals and platform reconciliation belong to different scopes. */
@@ -796,6 +774,10 @@
 .conversation-markdown blockquote {border-left:3px solid color-mix(in srgb,var(--accent) 40%,var(--border));padding:2px 0 2px 14px;margin:14px 0;color:var(--text-secondary);}
 .conversation-markdown hr {margin:14px 0;opacity:.7;}
 .conversation-markdown img {max-width:min(100%,320px);max-height:220px;object-fit:contain;border-radius:8px;}
+/* A percentage on the image refers to its shrink-to-fit button. During
+   intrinsic flex sizing that can reserve the original file width. */
+.conversation-linked-images {container-type:inline-size;}
+.conversation-markdown .conversation-linked-images img {display:block;max-width:min(100cqi,320px);}
 .conversation-image-grid {
   display:grid;
   grid-template-columns:repeat(auto-fill,minmax(min(100%,max(124px,calc((100% - 15px) / 4))),1fr));
@@ -1274,13 +1256,12 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-batch .session-batch-send:disabled {background:var(--bg-secondary);border-color:var(--border);color:var(--text-muted);opacity:1;cursor:default;}
 .session-batch-send:not(:disabled):hover {filter:brightness(1.08);}
 .session-batch-send:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
-.session-chat-message.user:has(> .session-chat-body--card) {width:max(50%, 228px);container-type:inline-size;}
+.session-chat-message.user:has(> .session-chat-body--card) {width:max(50%, 228px);}
 .session-chat-message.user:has(> .session-chat-body--card .session-chat-message-attachment) {width:max(50%, 320px);}
 .session-chat-message.user .session-chat-body--card {width:fit-content;max-width:100%;margin-left:auto;flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
 .session-chat-body--card > :first-child {min-width:0;}
 .session-chat-message.user .session-chat-body--card:has(.conversation-action-button) {flex-wrap:wrap;}
 .session-chat-message.user .session-chat-body--card:has(.conversation-action-button) > :first-child {flex:1 1 10rem;}
-@container(max-width:320px) {.session-chat-body--card .session-chat-message-meta time {display:none;}}
 .session-chat-message.user .conversation-card-title {font-size:var(--reading-font-size);line-height:1.7;}
 .conversation-user-card {
   position:relative;
@@ -1502,6 +1483,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
     max-height: 104px;
     object-fit: contain;
   }
+  .conversation-markdown .conversation-linked-images img { max-width:min(100cqi,104px); }
   .conversation-image-grid .conversation-markdown .conversation-inline-image img { max-height: none; }
 }
 

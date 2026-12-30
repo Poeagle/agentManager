@@ -29,7 +29,7 @@ import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
 import { foregroundProvider, projectOpenModes, standbyKey } from './components/project-open-modes';
 import { usePhoneAppearance } from './components/usePhoneAppearance';
-import {applyAppFont,applyAppFontSize} from './lib/app-font';
+import {applyAppFont,applyAppFontSize,clientFont} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
@@ -284,7 +284,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [draggingProjectTabId, setDraggingProjectTabId] = useState<string | null>(null);
   const [projectTabDropTargetId, setProjectTabDropTargetId] = useState<string | null>(null);
 
-  // Apply saved app font size on load
+  // Keep the active tab’s typography independent of other clients.
   const { data: appSettings } = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.settings.get(),
@@ -292,9 +292,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
   const phoneAppearance=usePhoneAppearance(handset,authUser.id,appSettings?.settings?.app_theme);
   useEffect(() => {
-    applyAppFontSize(appSettings?.settings?.app_font_size);
-    applyAppFont(appSettings?.settings?.app_font_family);
-  }, [appSettings]);
+    const font = appSettings && clientFont(authUser.id, appSettings.settings);
+    applyAppFontSize(font?.size);
+    applyAppFont(font?.family);
+    return () => {
+      applyAppFontSize();
+      applyAppFont('');
+    };
+  }, [authUser.id, appSettings]);
 
   const queryClient = useQueryClient();
 

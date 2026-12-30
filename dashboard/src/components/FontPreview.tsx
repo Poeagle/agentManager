@@ -1,3 +1,4 @@
+import {bundledFont} from '../lib/app-font';
 import {useEffect, useState} from 'react';
 
 // A CSS family name and FontFaceSet.check() can both report success when a
@@ -26,7 +27,7 @@ async function checkSample(family: string, sample: string, sans: string, serif: 
 }
 
 export function FontPreview({family}: {family: string}) {
-  const bundled = !family || family === 'Noto Sans SC' || family === 'Noto Serif SC';
+  const bundled = bundledFont(family);
   const [status, setStatus] = useState('');
   useEffect(() => {
     if (bundled || !document.fonts) return;

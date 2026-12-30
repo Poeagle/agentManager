@@ -734,7 +734,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(displayMode).toHaveCount(0);
   await expect(workspace.getByRole('group',{name:'会话显示方式'})).toHaveCount(0);
   const channelHeader = workspace.locator('.session-chat').filter({visible:true}).first();
-  await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(channelHeader).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   const currentMessage = workspace.getByText('仅研发群可见的消息',{exact:true});
   await expect(currentMessage).toBeVisible();
   const sidebarToggle = sidebar.getByRole('button', {name:/^(收起|展开)侧栏$/});
@@ -892,7 +892,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
   await renamedChat.click();
   await expect(sidebar).toBeHidden();
-  await expect(channelHeader).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(channelHeader).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   const more = page.getByRole('button',{name:'工作区工具'});
   const toolsToggle = workspace.getByRole('button',{name:'对话工具',exact:true});
   await toolsToggle.click();

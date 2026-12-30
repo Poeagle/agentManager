@@ -11,10 +11,11 @@ import { X, Settings, Check, Loader2, Zap, Type, Palette, Sparkles, PlugZap, Sea
 import { ClaudeIcon, CodexIcon } from './CliIcons';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {FontPreview} from './FontPreview';
-import {APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,validAppFont} from '../lib/app-font';
+import {bundledFonts,FONT_GROUPS,APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,clientFont,saveClientFont,validAppFont,type ClientFont} from '../lib/app-font';
 import './SettingsPanel.css';
 
 interface SettingsModalProps {
+  userId: string;
   auxiliary?: boolean;
   onClose: () => void;
   embedded?: boolean;
@@ -77,7 +78,7 @@ function SettingsSection({
   );
 }
 
-export function SettingsModal({ onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
+export function SettingsModal({ userId, onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
   const handset=useTouchPhone();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({
@@ -103,18 +104,18 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
     if (data?.settings) {
       const s = data.settings;
       // Query data is the external source that hydrates this editable form.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSessionClaudeCmd(s.session_claude_command || '');
       setSessionCodexCmd(s.session_codex_command || '');
-      persistedSizeRef.current = s.app_font_size || '16';
-      setAppFontSize(persistedSizeRef.current);
-      setAppFont(APP_FONT_OPTIONS.find(option=>option.family===(s.app_font_family||''))?.id||'custom');
-      setCustomFont(s.app_font_family||'');
-      persistedFontRef.current=s.app_font_family||'';
+      const font = clientFont(userId, s);
+      persistedSizeRef.current = font.size;
+      persistedFontRef.current = font.family;
+      setAppFontSize(font.size);
+      setAppFont(APP_FONT_OPTIONS.find(option=>option.family===font.family)?.id||'custom');
+      setCustomFont(font.family);
       setTheme(s.app_theme || DEFAULT_THEME);
       persistedThemeRef.current = s.app_theme || DEFAULT_THEME;
     }
-  }, [data]);
+  }, [data, userId]);
 
   // On unmount, undo unsaved previews, including after a failed save.
   useEffect(() => {
@@ -136,29 +137,43 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
   }, [onClose]);
 
   const mutation = useMutation({
-    mutationFn: (settings: Record<string, string>) => api.settings.update(settings),
-    onSuccess: (result,settings) => {
-      persistedThemeRef.current=settings.app_theme||DEFAULT_THEME;
-      persistedFontRef.current=settings.app_font_family||'';
-      persistedSizeRef.current=settings.app_font_size||'16';
-      queryClient.setQueryData(['settings'],{settings:result.settings});
+    mutationFn: async ({changes, font}: {changes: Record<string, string>; font: ClientFont}) => {
+      const result = Object.keys(changes).length ? await api.settings.update(changes) : null;
+      if (result) persistedThemeRef.current = result.settings.app_theme || DEFAULT_THEME;
+      try {
+        if (font.family !== persistedFontRef.current || font.size !== persistedSizeRef.current) {
+          saveClientFont(userId, font);
+          persistedFontRef.current = font.family;
+          persistedSizeRef.current = font.size;
+        }
+      } finally {
+        if (result) queryClient.setQueryData(['settings'],{settings:result.settings});
+      }
+    },
+    onSuccess: () => {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     },
   });
 
+  function previewFont(id: string) {
+    setSaved(false);
+    setAppFont(id);
+    applyAppFont(id === 'custom' ? customFont : APP_FONT_OPTIONS.find(option => option.id === id)?.family);
+  }
+
   const appFontFamily=appFont==='custom'?customFont.trim():APP_FONT_OPTIONS.find(option=>option.id===appFont)?.family||'';
   const appFontError=appFont==='custom'&&!appFontFamily?'请输入字体名称。':!validAppFont(appFontFamily)?'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。':null;
 
   function handleSave() {
-    if (appFontError) return;
-    mutation.mutate({
-      session_claude_command: sessionClaudeCmd,
-      session_codex_command: sessionCodexCmd,
-      app_font_size: appFontSize,
-      app_font_family:appFontFamily,
-      app_theme: theme,
-    });
+    if (appFontError || !data) return;
+    const changes: Record<string, string> = {};
+    if (!readOnly) {
+      if (sessionClaudeCmd !== (data.settings.session_claude_command || '')) changes.session_claude_command = sessionClaudeCmd;
+      if (sessionCodexCmd !== (data.settings.session_codex_command || '')) changes.session_codex_command = sessionCodexCmd;
+      if (theme !== persistedThemeRef.current) changes.app_theme = theme;
+    }
+    mutation.mutate({changes, font: {family: appFontFamily, size: appFontSize}});
   }
 
   const navigation = [
@@ -224,7 +239,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                     className="flex w-full items-center gap-2 rounded-md text-left font-medium transition-colors"
                     style={{
                       color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                      background: active ? 'var(--bg-primary)' : 'transparent',
+                      background: active ? 'var(--bg-secondary)' : 'transparent',
                       boxShadow: active ? 'inset 0 0 0 1px var(--border)' : 'none',
                     }}
                   >
@@ -239,12 +254,12 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
           {readOnly && (
             <div className="settings-panel-readonly">
               <LockKeyhole className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              当前为只读模式，需要平台设置的修改权限。
+              平台设置只读，仍可在外观中调整本机字体。
             </div>
           )}
           {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
-          <fieldset disabled={readOnly} className="block">
+          <fieldset disabled={mutation.isPending || (readOnly && activePage !== 'appearance')} className="block" onChange={()=>setSaved(false)}>
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--text-secondary)' }} />
@@ -278,33 +293,50 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
               {/* ── RIGHT COLUMN ── */}
               <div className={activePage === 'appearance' || activePage === 'enhancer' ? 'space-y-3' : 'hidden'}>
                 {/* Appearance */}
-                <SettingsSection title="外观" description="主题和字体即时预览；保存设置后在全平台生效。" className={activePage === 'appearance' ? '' : 'hidden'}>
+                <SettingsSection title="外观" description={handset ? "字体只在本机生效。正文字号在「我的」中调整。" : "字体和字号按账号保存在当前浏览器。已打开的其他标签页保持原样。主题仍为平台设置。"} className={activePage === 'appearance' ? '' : 'hidden'}>
                   <div className="space-y-6">
                     {/* Phone appearance is device-local and lives under My. */}
                     {!handset && <div className="space-y-2">
                       <label className="flex items-center gap-1.5 text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-                        <Palette className="w-3.5 h-3.5" style={{ color: '#a855f7' }} />
+                        <Palette className="w-3.5 h-3.5" style={{ color: 'var(--accent-ink)' }} />
                         主题
                       </label>
-                      <select aria-label="界面主题" value={theme} onChange={(event) => { setTheme(event.target.value); applyTheme(event.target.value); }} className="settings-panel-control">
+                      <select disabled={readOnly} aria-label="界面主题" value={theme} onChange={(event) => { setTheme(event.target.value); applyTheme(event.target.value); }} className="settings-panel-control">
                         {THEMES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                       </select>
                     </div>}
 
                     <div className="space-y-2">
                       <label htmlFor="app-font-family" className="text-xs font-medium">平台字体</label>
-                      <select id="app-font-family" value={appFont} onChange={event=>{const id=event.target.value;setAppFont(id);applyAppFont(id==='custom'?customFont:APP_FONT_OPTIONS.find(option=>option.id===id)?.family);}} className="settings-panel-control">
-                        {APP_FONT_OPTIONS.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}
+                      <select id="app-font-family" value={appFont} onChange={event=>previewFont(event.target.value)} className="settings-panel-control">
+                        {FONT_GROUPS.map(group => <optgroup key={group.title} label={group.title}>
+                          {group.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                        </optgroup>)}
                         <option value="custom">自定义字体</option>
                       </select>
+                      <details className="font-comparison">
+                        <summary>对比内置字体</summary>
+                        <div>
+                          {bundledFonts.map(option => (
+                            <button key={option.id} type="button" aria-pressed={appFont===option.id}
+                              onClick={()=>previewFont(option.id)}>
+                              <span>{option.label}</span>
+                              <span style={{fontFamily: option.id==='system' ? 'var(--default-prose-font)' : option.stack}}>
+                                阅读与排版 · OctoAlly 123
+                              </span>
+                              {appFont===option.id && <Check size={15} aria-hidden="true"/>}
+                            </button>
+                          ))}
+                        </div>
+                      </details>
                       {appFont==='custom'&&<label className="settings-panel-field"><span>自定义字体名称</span><input className="settings-panel-control" value={customFont} maxLength={100} placeholder="例如：LXGW WenKai 或 思源宋体" onChange={event=>{setCustomFont(event.target.value);if(validAppFont(event.target.value))applyAppFont(event.target.value);}}/></label>}
-                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>阅读默认使用 Lora 和 Noto Serif SC 显示回答，输入框与表格使用无衬线体。选择其他字体会同时应用到界面和对话，代码保留等宽。</p>
+                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>阅读默认用宋体显示回答，界面用黑体。其他字体同时用于界面和对话，代码保留等宽。本机字体需在当前设备安装。</p>
                       {appFontError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{appFontError}</p>}
                       <FontPreview family={appFontError ? '' : appFontFamily} key={appFontFamily}/>
                     </div>
 
-                    {/* App Font Size */}
-                    <div className="space-y-2">
+                    {/* The handset size control lives under My. */}
+                    {!handset && <div className="space-y-2">
                       <label className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
                         <span>应用字体大小</span>
                         <span
@@ -325,14 +357,14 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                           setAppFontSize(e.target.value);
                           applyAppFontSize(e.target.value);
                         }}
-                        className="w-full accent-purple-500"
+                        className="w-full accent-[var(--accent)]"
                         style={{ height: '4px' }}
                       />
                       <div className="flex justify-between text-xs" style={{ color: 'var(--text-secondary)', opacity: 0.5 }}>
                         <span>10</span>
                         <span>32</span>
                       </div>
-                    </div>
+                    </div>}
 
                   </div>
                 </SettingsSection>
@@ -348,7 +380,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
         </div>
 
         {/* Footer */}
-        {activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && (!embedded || !readOnly) && <div className="settings-panel-footer">
+        {activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && (!embedded || !readOnly || activePage==='appearance') && <div className="settings-panel-footer">
           {mutation.isError && <p role="alert" className="mr-auto text-xs" style={{ color: 'var(--error)' }}>{mutation.error.message}</p>}
           {!embedded && <button
             onClick={onClose}
@@ -361,9 +393,9 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
           >
             取消
           </button>}
-          {!readOnly && <button
+          {(!readOnly || activePage==='appearance') && <button
             onClick={handleSave}
-            disabled={mutation.isPending || !!appFontError}
+            disabled={!data || mutation.isPending || !!appFontError}
             className="settings-panel-button settings-panel-button--primary"
             style={{
               background: saved ? 'var(--success, #22c55e)' : 'var(--accent)',

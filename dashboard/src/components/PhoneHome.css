@@ -394,9 +394,9 @@
 .account-ranking .ci-group-label { width: 100%; box-sizing: border-box; }
 .account-ranking .ci-group-title { white-space: normal; overflow-wrap: anywhere; }
 [data-theme="light"] .account-ranking {
-  --ranking-subtle: #f8f9fa;
-  --ranking-hover: #f5f6f7;
-  --ranking-divider: #eaecef;
+  --ranking-subtle: var(--bg-secondary);
+  --ranking-hover: var(--bg-tertiary);
+  --ranking-divider: var(--border);
 }
 .account-ranking tr[data-depth="0"] { background: var(--bg-primary); }
 .account-ranking tr[data-depth]:not([data-depth="0"]) { background: var(--ranking-subtle, var(--bg-secondary)); }
@@ -1019,7 +1019,7 @@
   padding: 8px 11px;
   border-radius: 12px;
   margin-right: var(--avatar-space);
-  background: color-mix(in srgb, #408aff 15%, var(--bg-primary));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
 }
 .workspace-root[data-handset='true'] .phone-message-avatar {
   position: absolute;
@@ -1178,7 +1178,7 @@
   justify-self: end;
   padding: 8px 11px;
   border-radius: 12px;
-  background: color-mix(in srgb, #408aff 15%, var(--bg-primary));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
 }
 .phone-font-label {
   display: flex;

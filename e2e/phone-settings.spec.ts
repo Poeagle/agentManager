@@ -81,7 +81,7 @@ for (const shell of [false, true]) {
       await themes.tap();
       await appearance.getByRole('button', { name: '深色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'midnight');
-      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
+      await checkStatusSurface('#1e1d1b', 'rgb(30, 29, 27)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       const fonts = nav.getByRole('button', { name: '字体大小', exact: true });
       await fonts.tap();
@@ -108,7 +108,7 @@ for (const shell of [false, true]) {
       expect(page.url()).toBe(address);
       expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
       await expect(html).toHaveAttribute('data-theme', 'midnight');
-      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
+      await checkStatusSurface('#1e1d1b', 'rgb(30, 29, 27)');
       await tabs.getByRole('button', { name: '我的', exact: true }).tap();
       await expect(fonts).toHaveCSS('font-size', '22px');
       await themes.tap();
@@ -116,14 +116,14 @@ for (const shell of [false, true]) {
       await page.screenshot({ path: info.outputPath('night.png'), animations: 'disabled' });
       await appearance.getByRole('button', { name: '浅色' }).tap();
       await expect(html).toHaveAttribute('data-theme', 'light');
-      await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
+      await checkStatusSurface('#fbfaf7', 'rgb(251, 250, 247)');
       await appearance.getByRole('button', { name: '跟随系统' }).tap();
       await page.emulateMedia({ colorScheme: 'dark' });
       await expect(html).toHaveAttribute('data-theme', 'midnight');
-      await checkStatusSurface('#121212', 'rgb(18, 18, 18)');
+      await checkStatusSurface('#1e1d1b', 'rgb(30, 29, 27)');
       await page.emulateMedia({ colorScheme: 'light' });
       await expect(html).toHaveAttribute('data-theme', 'light');
-      await checkStatusSurface('#ffffff', 'rgb(255, 255, 255)');
+      await checkStatusSurface('#fbfaf7', 'rgb(251, 250, 247)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       for (const name of ['我的账户', 'Provider', '外观', '字体大小']) {
         await nav.getByRole('button', { name, exact: true }).tap();

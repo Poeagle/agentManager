@@ -8,7 +8,7 @@ export function chartTheme(dark: boolean) {
     ink: dark ? '#edf2fa' : '#19283e',
     muted: dark ? '#b5c2d4' : '#52627a',
     rule: dark ? '#394555' : '#dfe6ef',
-    paper: dark ? '#121212' : '#ffffff',
+    paper: dark ? '#1e1d1b' : '#fbfaf7',
     border: dark ? '#8196b4' : '#8196af',
     panel: dark ? '#1c293b' : '#eef5ff',
     series: dark

@@ -9,15 +9,20 @@ const options = [
 const fontSizes = [14, 16, 18, 20, 22];
 const defaultSize = 16;
 
-function usePhoneChoice<T extends string | number>(key: string, values: readonly T[]) {
+function usePhoneChoice<T extends string | number>(key: string, values: readonly T[], tabDefault?: T) {
   const [choice, setChoice] = useState(() => {
     try {
-      const saved = localStorage.getItem(key);
-      return values.find(value => String(value) === saved);
+      const current = tabDefault === undefined ? null : sessionStorage.getItem(key);
+      const saved = current ?? localStorage.getItem(key);
+      return values.find(value => String(value) === saved) ?? tabDefault;
     } catch {
       return undefined;
     }
   });
+  useLayoutEffect(() => {
+    if (tabDefault === undefined) return;
+    try { sessionStorage.setItem(key, String(choice ?? tabDefault)); } catch { /* private mode */ }
+  }, [choice, key, tabDefault]);
   function select(value: T) {
     setChoice(value);
     try {
@@ -31,7 +36,7 @@ function usePhoneChoice<T extends string | number>(key: string, values: readonly
 
 export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?: string) {
   const [choice, setChoice] = usePhoneChoice('agents:phone-appearance:' + user, options.map(([value]) => value));
-  const [size, setSize] = usePhoneChoice('agents:phone-font-size:' + user, fontSizes);
+  const [size, setSize] = usePhoneChoice('agents:phone-font-size:' + user, fontSizes, defaultSize);
   const fontSize = size ?? defaultSize;
   useLayoutEffect(() => {
     if (!handset) return;

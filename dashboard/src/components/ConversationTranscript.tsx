@@ -340,12 +340,13 @@ export const ConversationBubble = memo(function ConversationBubble({
       interval={message.phase === "commentary"||!!message.streaming}
     />
   );
-  const dateTime = observedAt && Number.isFinite(Date.parse(observedAt)) ? formatConversationTimestamp(observedAt) : null;
+  // User messages keep their timestamp in the full-message dialog.
+  const dateTime = message.role !== 'user' && observedAt && Number.isFinite(Date.parse(observedAt)) ? formatConversationTimestamp(observedAt) : null;
   const timestamp = observedAt && dateTime ? (
     <time className={isFinal?'session-chat-timestamp':undefined}
       aria-label={compact ? '进展完成时间' : undefined}
       dateTime={observedAt}
-      title={message.channel_record?.channel_time_ms != null && !isFinal ? '渠道消息时间' : waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
+      title={message.channel_record?.channel_time_ms != null && !isFinal ? '渠道消息时间' : metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
       {dateTime}
     </time>
   ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;

@@ -3,6 +3,40 @@
   font-family:var(--app-font-family);
 }
 
+.font-comparison {
+  color: var(--text-secondary);
+  font-size: 12px;
+  container-type: inline-size;
+}
+.font-comparison summary { cursor: pointer; width: fit-content; color: var(--accent-ink); line-height: 1.8; }
+.font-comparison > div {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.font-comparison button {
+  display: grid;
+  grid-template-columns: minmax(190px, 33%) 1fr 18px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  padding: 5px 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.font-comparison button + button { border-top: 1px solid var(--border); }
+.font-comparison button:hover { background: var(--bg-secondary); }
+.font-comparison button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.font-comparison button[aria-pressed="true"] { color: var(--accent-ink); background: var(--bg-tertiary); }
+.font-comparison button span:nth-child(2) { color: var(--text-primary); font-size: 18px; }
+@container (max-width: 500px) {
+  .font-comparison button { grid-template-columns: 1fr 18px; }
+  .font-comparison button span:nth-child(2) { grid-row: 2; }
+  .font-comparison button svg { grid-area: 1 / 2 / 3; }
+}
+
 .settings-panel-workbench {
   display: grid;
   min-height: 0;
@@ -16,7 +50,7 @@
   padding: 6px;
   overflow: auto;
   border-right: 1px solid var(--border);
-  background: var(--bg-tertiary);
+  background: var(--bg-primary);
 }
 
 .settings-panel-navigation button {

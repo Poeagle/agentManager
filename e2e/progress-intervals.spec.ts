@@ -46,7 +46,7 @@ test('progress badges and folding keep metadata separate from the message conten
   });
   expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
     toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'6px 10px 6px 14px'});
-  await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
+  await expect(header).toHaveCSS('background-color','rgb(251, 250, 247)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
   await expect(brand).toHaveText('Agents');
   expect(await brand.locator('span').evaluateAll(parts => parts.map(part =>
@@ -54,10 +54,10 @@ test('progress badges and folding keep metadata separate from the message conten
   ))).toEqual([['Agent', 'rgb(239, 68, 68)'], ['s', 'rgb(0, 0, 0)']]);
   const conversationBackground = await chat.evaluate(node => getComputedStyle(node).backgroundColor);
   expect(conversationBackground).toBe('rgb(251, 250, 247)');
-  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(243, 244, 247)');
-  await expect(activeChat).toHaveCSS('color','rgb(37, 99, 235)');
+  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', 'rgb(251, 250, 247)');
+  await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', 'rgb(251, 250, 247)');
+  await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(234, 231, 223)');
+  await expect(activeChat).toHaveCSS('color','rgb(166, 56, 29)');
   const fontSizes = await header.evaluate(el => {
     const sizes = (selector: string) => Array.from(el.querySelectorAll(selector), node => getComputedStyle(node).fontSize);
     return {brand: sizes('.workspace-brand'),
@@ -66,7 +66,9 @@ test('progress badges and folding keep metadata separate from the message conten
   expect(fontSizes).toEqual({brand:['13px'], icons:[16]});
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '16px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','16px');
-  await expect(chat.locator('.session-chat-message.user time').first()).toHaveCSS('font-size','11px');
+  await expect(chat.locator('.session-chat-message.user time')).toHaveCount(0);
+  await expect(chat.locator('.session-chat-message.user').first().getByRole('button',{name:'引用这条消息'})).toBeVisible();
+  await page.screenshot({path:info.outputPath('workspace-light.png')});
   await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','20px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
   await page.screenshot({path:info.outputPath('brand.png'), clip:{x:0, y:0, width:87, height:32}});

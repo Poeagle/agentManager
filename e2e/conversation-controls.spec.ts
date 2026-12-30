@@ -359,15 +359,15 @@ test('model controls use native capabilities and a docked file stays readable wh
      return feed.getBoundingClientRect().right-row.querySelector('.session-chat-message-meta')!.getBoundingClientRect().right;
     });
     expect(Math.abs(rightGap)).toBeLessThan(1);
+    await expect(timestamp).toHaveCount(0);
     if(width>390){
-     await expect(timestamp).toBeVisible();
      const button=(await card.boundingBox())!;
-     const metadata=(await timestamp.boundingBox())!;
+     const metadata=(await article.locator('.session-chat-message-meta').boundingBox())!;
      const gap=metadata.x-button.x-button.width;
      expect(gap).toBeGreaterThanOrEqual(0);
      expect(gap).toBeLessThanOrEqual(12);
      expect(Math.abs(metadata.y+metadata.height/2-button.y-button.height/2)).toBeLessThan(2);
-    }else await expect(timestamp).toBeHidden();
+    }
    }
    const title=(await sentBatch.getByText('批量消息',{exact:false}).boundingBox())!;
    const preview=(await sentBatch.getByText('请确认',{exact:true}).boundingBox())!;

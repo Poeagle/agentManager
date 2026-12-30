@@ -1,6 +1,6 @@
 ---
 name: ui-design
-description: 设计、审查和优化 UI、网页、报表与信息可视化。含排印、苹果风格、Apple HIG、Liquid Glass，以及选图、绘制和解读数据图、流程图与知识图。
+description: 设计、审查和优化 UI、网页、报表与信息可视化。含排印、苹果风格、Apple HIG、Liquid Glass，以及选图、绘制和解读数据图、架构图、流程图与知识图，支持 Mermaid 与 SVG。
 ---
 
 # 界面与信息可视化设计
@@ -21,7 +21,7 @@ description: 设计、审查和优化 UI、网页、报表与信息可视化。�
 | 追踪流程、系统结构、状态、因果或耗时 | [系统与机制](references/systems.md) |
 | 整理知识、论证、数学或科学关系 | [概念与示意](references/concepts.md) |
 | 选视觉编码、排图、拆图或组织多图叙事 | [图形含义与布局](references/composition.md) |
-| 精简流程图连线、调整节点与图表样式 | [路径与样式验收](references/diagram.md) |
+| 选用 Mermaid 或 SVG、画主备架构图、精简流程图连线 | [路径与样式验收](references/diagram.md) |
 | 同一材料换视角，参考完整画法 | [选型与成图示例](references/examples.md) |
 
 ## 从设计到验收

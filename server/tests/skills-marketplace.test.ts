@@ -160,7 +160,7 @@ describe('Skill marketplace packages', () => {
     ]) });
     const design = library + '/builtin/ui-design';
     const assets = (await call(design)).json().files;
-    expect(assets).toEqual(expect.arrayContaining(['assets/apple.css', 'assets/activity.html', 'assets/density.html', 'scripts/contrast.mjs']));
+    expect(assets).toEqual(expect.arrayContaining(['assets/apple.css', 'assets/failover.svg', 'assets/activity.html', 'assets/density.html', 'scripts/contrast.mjs']));
     for (const topic of ['systems', 'data', 'concepts', 'composition', 'diagram', 'examples', 'dense-tools']) {
       const file = 'references/' + topic + '.md';
       expect(assets).toContain(file);

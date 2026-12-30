@@ -544,9 +544,16 @@ describe('conversation send transaction', () => {
       expect(cards).toHaveLength(1);
       expect(screen.getByRole('group',{name:'QQ 引用'})).toHaveTextContent('原消息内容');
       expect(screen.getAllByText('原消息内容')).toHaveLength(1);
-      expect(cards[0].closest('article')?.querySelector('time')).toHaveAttribute('datetime',received);
       const rows = [...document.querySelectorAll('article.session-chat-message')];
-      expect(rows.map(row=>row.querySelector('time')?.dateTime)).toEqual([followUp.timestamp,received,answer.timestamp]);
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toHaveTextContent(followUp.text);
+      expect(rows[1]).toContainElement(cards[0]);
+      expect(rows[2]).toHaveTextContent(answer.text);
+      expect(rows.map(row=>row.querySelector('time')?.dateTime)).toEqual([undefined,undefined,answer.timestamp]);
+      fireEvent.click(within(rows[1] as HTMLElement).getByRole('button',{name:'查看消息全文'}));
+      const dialog=screen.getByRole('dialog',{name:'消息详情'});
+      expect(dialog.querySelector('time')).toHaveAttribute('datetime',received);
+      fireEvent.click(within(dialog).getByRole('button',{name:'关闭消息详情'}));
     };
     check();
     act(()=>Socket.latest.emit({type:'history',messages:[{...native,timestamp:'2026-12-19T00:42:04.000Z'}]}));
@@ -656,6 +663,7 @@ describe('conversation send transaction', () => {
     const view=await mount(target);
     const originalNode=(await screen.findByText(original.text)).closest('article')!;
     const ownNode=screen.getByText(own.text).closest('article')!;
+    expect(ownNode.querySelector('time')).toBeNull();
     input('这部分展开说一下。');
     fireEvent.click(within(ownNode).getByRole('button',{name:'引用这条消息'}));
     expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(own.text);
@@ -805,7 +813,8 @@ describe('conversation send transaction', () => {
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
     const pending = await screen.findByRole('status',{name:'发送结果待确认'});
     const pendingBubble = pending.closest('article')!;
-    const submittedAt = Date.parse(pendingBubble.querySelector('time')!.dateTime);
+    expect(pendingBubble.querySelector('time')).toBeNull();
+    const submittedAt = Date.now();
     const newInput = {
       id:'later-input',client_id:'different-send',role:'user',text:'检查其他场景',
       timestamp:new Date(submittedAt+1).toISOString(),sequence:2,

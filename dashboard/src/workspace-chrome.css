@@ -445,8 +445,7 @@
 :root[data-theme="light"] .workspace-project-tabs {
   --project-name: #a6381d;
 }
-:root[data-theme="light"] .workspace-project-tabs .workspace-tab[data-active="true"] { background: #f3f4f7; }
-:root[data-theme="light"] .workspace-project-tabs .workspace-tab:not([data-active="true"]):hover { background: #f8f8fa; }
+:root[data-theme="light"] .workspace-project-tabs .workspace-tab:not([data-active="true"]):hover { background: var(--bg-secondary); }
 .workspace-project-row[data-active="true"] > .workspace-project-disclosure { color: var(--text-primary); }
 .workspace-tab:not([data-active="true"]):hover { background: var(--bg-tertiary); }
 .workspace-channel-dot {
@@ -477,13 +476,22 @@
 .workspace-project-row .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
 .workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
 .workspace-project-row:has(> .workspace-project-history) .workspace-tab-button {
-  margin-inline: 4px 2px;
+  margin-inline: 3px 1px;
+  gap: 3px;
   font-size: 13px;
   color: var(--project-name, color-mix(in srgb, var(--text-primary) 50%, var(--text-secondary)));
   &[aria-current="page"] { color: var(--project-name, var(--text-primary)); }
-  & > .truncate { font-weight: 700; }
+  & > .truncate { font-weight: 700; letter-spacing: -.01em; }
 }
 .workspace-project-row:has(> .workspace-project-history) > .workspace-tab-close { position: static; flex: 0 0 22px; }
+/* Reuse the hidden close button's space for project names with unread counts. */
+@media (hover: hover) {
+  .workspace-project-row:has(.notification-tab-count):not(:hover,:focus-within) > .workspace-tab-close[aria-busy="false"] {
+    flex-basis: 0;
+    width: 0;
+    overflow: hidden;
+  }
+}
 :is(.workspace-project-create, .workspace-project-history) { width: 22px; height: 22px; }
 :is(.workspace-project-create, .workspace-project-history):hover:not(:disabled) { background: var(--bg-primary); color: var(--accent); }
 :is(.workspace-project-disclosure, .workspace-session-disclosure) {

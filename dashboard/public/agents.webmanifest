@@ -6,7 +6,7 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "background_color": "#fbfaf7",
   "icons": [
     { "src": "/agents-touch.png", "sizes": "1024x1024", "type": "image/png" }
   ]

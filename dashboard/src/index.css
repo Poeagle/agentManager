@@ -3,13 +3,18 @@
 @import "@fontsource-variable/lora";
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-serif-sc";
+@import "@fontsource-variable/source-sans-3";
+@import "@fontsource-variable/source-serif-4";
+@import "lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css";
+@import "@fontsource/zcool-xiaowei/400.css";
 
 /* Shared page width and gutters for workspace and management content. */
 :root {
   --page-gutter: 16px;
   --app-font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif;
   --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --prose-font: var(--custom-app-font, "Lora Variable", "Noto Serif SC Variable", "Songti SC", SimSun, serif);
+  --default-prose-font: "Lora Variable", "Noto Serif SC Variable", "Songti SC", SimSun, serif;
+  --prose-font: var(--custom-app-font, var(--default-prose-font));
   --prose-text: 1rem/1.8 var(--prose-font);
   --reading-font-size: max(14px, .875rem);
   --code-font-size: max(13px, .8125rem);
@@ -83,14 +88,14 @@
    Theme ids/labels are mirrored in src/lib/themes.ts. */
 :root,
 :root[data-theme="midnight"] {
-  --bg-primary: #121212;
-  --bg-secondary: #1e1e1e;
-  --bg-tertiary: #333333;
-  --border: #404040;
-  --text-primary: #f5f5f5;
-  --text-secondary: #bbbbbb;
-  --accent: #0071e3;
-  --accent-hover: #0064ca;
+  --bg-primary: #1e1d1b;
+  --bg-secondary: #292724;
+  --bg-tertiary: #37332e;
+  --border: #514b42;
+  --text-primary: #f4efe5;
+  --text-secondary: #c3bbb0;
+  --accent: #bc4d2f;
+  --accent-hover: #a94024;
   --usage-low: #55d998;
   --usage-mid: #ffc263;
   --usage-high: #ff8585;
@@ -100,7 +105,7 @@
   --error: #ff8078;
 }
 
-/* Reserve the filled accent for white glyphs. Links need a lighter blue on dark surfaces. */
+/* Reserve the filled accent for white glyphs. Links use a lighter ink on dark surfaces. */
 :root {
   --selection: color-mix(in srgb, var(--text-primary) 10%, var(--bg-secondary));
   --surface-shadow: 0 1px 3px #0000000d, 0 6px 24px #0000000a;
@@ -109,18 +114,18 @@
 }
 :root:not([data-theme]), :root[data-theme="midnight"] {
   color-scheme: dark;
-  --accent-ink: #78bcff;
+  --accent-ink: #ffa488;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg-primary: #ffffff;
-  --bg-secondary: #f3f4f6;
-  --bg-tertiary: #e7e9ee;
-  --border: #d4d7e0;
-  --text-primary: #1a1d27;
-  --text-secondary: #5b6472;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
+  --bg-primary: #fbfaf7;
+  --bg-secondary: #f2f0ea;
+  --bg-tertiary: #eae7df;
+  --border: #e1dfd7;
+  --text-primary: #232421;
+  --text-secondary: #655f56;
+  --accent: #a6381d;
+  --accent-hover: #872b16;
   --usage-low: #087443;
   --usage-mid: #905704;
   --usage-high: #c32128;

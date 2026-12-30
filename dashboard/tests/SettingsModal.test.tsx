@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsModal } from '../src/components/SettingsModal';
 import { api } from '../src/lib/api';
-import {appFontStack,applyAppFont} from '../src/lib/app-font';
+import {appFontStack,applyAppFont,clientFont,saveClientFont} from '../src/lib/app-font';
 
 vi.mock('../src/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/api')>();
@@ -17,6 +17,7 @@ describe('settings', () => {
   let client: QueryClient;
 
   beforeEach(() => {
+    localStorage.clear();sessionStorage.clear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     vi.mocked(api.settings.get).mockResolvedValue({ settings: {
       memory_cleanup_enabled: 'true', memory_cleanup_threshold_percent: '90', memory_cleanup_idle_minutes: '20',
@@ -31,7 +32,7 @@ describe('settings', () => {
   afterEach(() => { client.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
   async function mount(readOnly = false) {
-    render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
   it('omits retired terminal cleanup settings for all users', async()=>{
@@ -39,23 +40,58 @@ describe('settings', () => {
     expect(screen.queryByLabelText('内存使用率阈值（%）')).toBeNull();
     expect(screen.queryByRole('button',{name:'服务器'})).toBeNull();
   });
+  it('keeps per-account choices independent and falls back for invalid storage', () => {
+    const saved = {family:'LXGW WenKai Screen', size:'17'};
+    saveClientFont('alice', saved);
+    sessionStorage.clear();
+    expect(clientFont('bob', {})).toEqual({family:'',size:'16'});
+    expect(clientFont('alice', {})).toEqual(saved);
+    sessionStorage.setItem('agents:font:alice', '{');
+    localStorage.setItem('agents:font:alice', JSON.stringify({...saved,size:'500'}));
+    expect(clientFont('alice',{app_font_family:'Arial'})).toEqual({family:'Arial',size:'16'});
+  });
+  it('can save local fonts with read-only platform access', async () => {
+    await mount(true);
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
+    expect(screen.getByLabelText('界面主题')).toBeDisabled();
+    const options = screen.getByLabelText('平台字体');
+    expect(options).toBeEnabled();
+    fireEvent.change(options,{target:{value:'wenkai-screen'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    await screen.findByText('已保存');
+    expect(api.settings.update).not.toHaveBeenCalled();
+    expect(clientFont('alice',{}).family).toBe('LXGW WenKai Screen');
+  });
+  it('only submits shared fields when changing a font and theme together', async () => {
+    await mount();
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
+    fireEvent.change(screen.getByLabelText('界面主题'),{target:{value:'light'}});
+    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'xiaowei'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    await screen.findByText('已保存');
+    expect(api.settings.update).toHaveBeenCalledWith({app_theme:'light'});
+    expect(clientFont('alice',{}).family).toBe('ZCOOL XiaoWei');
+  });
   it('previews a custom font, saves it and restores the saved font after a later unsaved preview',async()=>{
-    const view=render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()}/></QueryClientProvider>);
+    const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
     await screen.findByLabelText('平台字体');
     fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'custom'}});fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'测试字体'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
-    await waitFor(()=>expect(api.settings.update).toHaveBeenCalledWith(expect.objectContaining({app_font_family:'测试字体'})));
-    await screen.findByText('已保存');fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'arial'}});view.unmount();expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));
+    await screen.findByText('已保存');
+    expect(api.settings.update).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'arial'}});view.unmount();expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));
   });
 
   it('restores the persisted font if saving a preview fails',async()=>{
-    vi.mocked(api.settings.get).mockResolvedValue({settings:{app_font_family:'Arial',app_font_size:'15'}});vi.mocked(api.settings.update).mockRejectedValueOnce(new Error('保存字体失败'));applyAppFont('Arial');
-    const view=render(<QueryClientProvider client={client}><SettingsModal onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveValue('arial'));
+    vi.mocked(api.settings.get).mockResolvedValue({settings:{app_font_family:'Arial',app_font_size:'15'}});applyAppFont('Arial');
+    const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveValue('arial'));
     fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'yahei'}});
     fireEvent.change(screen.getByLabelText('应用字体大小'),{target:{value:'13'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-size')).toBe('13px');
+    const write=vi.spyOn(Storage.prototype,'setItem').mockImplementationOnce(()=>{throw new Error('blocked');});
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
-    expect(await screen.findByRole('alert')).toHaveTextContent('保存字体失败');
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法保存字体');
+    write.mockRestore();
     view.unmount();
     expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('Arial'));
     expect(document.documentElement.style.getPropertyValue('--app-font-size')).toBe('15px');

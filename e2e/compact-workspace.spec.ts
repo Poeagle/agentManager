@@ -1,3 +1,4 @@
+import {seedConversation} from './session-fixture';
 import { backFromChat, touchScreen } from './phone-touch';
 import { expect, test, type Locator } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -113,7 +114,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(page.getByRole('heading',{name:'Agents',exact:true})).toBeVisible();
   const header = page.locator('.workspace-header');
   const projectTabs = page.getByRole('navigation',{name:'项目导航'});
-  const firstBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'dolphindb_manager',exact:true})});
+  const firstBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:/^dolphindb_manager(?: \d+ 条未读通知)?$/})});
   const sessions = firstBranch.getByRole('navigation',{name:'agent 列表'});
   await expect(sessions.getByRole('button',{name:'jira',exact:true})).toBeVisible();
   const inactiveCodexTab = sessions.locator('[data-session-id="compact-4"]');
@@ -146,7 +147,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const projectClip = { x: 0, y: 32, width: 232, height: 326 };
   await page.screenshot({ path: testInfo.outputPath('project-names.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
-  await expect(activeName).toHaveCSS('color', 'rgb(245, 245, 245)');
+  await expect(activeName).toHaveCSS('color', 'rgb(244, 239, 229)');
   await expect(inactiveName).not.toHaveCSS('color', lightProjectColor);
   await page.screenshot({ path: testInfo.outputPath('project-names-dark.png'), clip: projectClip });
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
@@ -217,8 +218,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const scheduledRow = sessions.locator('[data-session-id="compact-23"]');
   const scheduledBadge = scheduledRow.getByRole('button', { name: /定时任务 · 并行任务 16/ });
   await expect(scheduledBadge).toHaveAccessibleName('启用全部定时任务 · 并行任务 16');
-  const stoppedBackground = 'color(srgb 0.927451 0.834314 0.729412)';
-  const enabledBackground = 'color(srgb 0.736275 0.877451 0.796078)';
+  const stoppedBackground = 'color(srgb 0.92451 0.822549 0.694118)';
+  const enabledBackground = 'color(srgb 0.733333 0.865686 0.760784)';
   const projectRow = projectRows.first();
   const plus = projectRow.locator('.workspace-project-create svg');
   const right = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().right);
@@ -299,9 +300,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(sessions.getByText(/· (刚刚|\d+[分时天])/)).toHaveCount(0);
   const tab = sessions.locator('.workspace-tab').first();
   const bounds = await tab.boundingBox();
-  await expect(tab).toHaveCSS('background-color', 'rgb(243, 244, 247)');
+  await expect(tab).toHaveCSS('background-color', 'rgb(234, 231, 223)');
   await sessionRows.nth(1).hover();
-  await expect(sessionRows.nth(1)).toHaveCSS('background-color', 'rgb(248, 248, 250)');
+  await expect(sessionRows.nth(1)).toHaveCSS('background-color', 'rgb(242, 240, 234)');
   const badges = tab.locator('.workspace-session-badges');
   const badgeBounds = (await badges.boundingBox())!;
   expect(bounds!.x + bounds!.width - badgeBounds.x - badgeBounds.width).toBeLessThanOrEqual(6);
@@ -368,8 +369,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(searchToggle).toBeFocused();
   await expect(projectTabs.getByRole('button',{name:'展开 backuprestore 的 agent'})).toBeVisible();
   await expect(sessionRows).toHaveCount(36);
-  const secondBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'backuprestore',exact:true})});
-  const secondProjectButton = secondBranch.getByRole('button',{name:'backuprestore',exact:true});
+  const secondBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:/^backuprestore(?: \d+ 条未读通知)?$/})});
+  const secondProjectButton = secondBranch.getByRole('button',{name:/^backuprestore(?: \d+ 条未读通知)?$/});
   await secondBranch.getByRole('button',{name:'展开 backuprestore 的 agent'}).click();
   await expect(secondBranch.getByRole('button',{name:'备份验证',exact:true})).toBeVisible();
   await secondBranch.getByRole('button',{name:'收起 backuprestore 的 agent'}).click();
@@ -416,7 +417,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(sessionRows).toHaveCount(36);
   await secondBranch.getByRole('button',{name:'收起 backuprestore 的 agent'}).click();
   await expect(backupSession).toBeHidden();
-  await projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true }).click();
+  await projectTabs.getByRole('button', { name:/^dolphindb_manager(?: \d+ 条未读通知)?$/ }).click();
   await expect(sessions.getByRole('button', { name: '界面设计', exact: true })).toBeVisible();
   const secondProject = projectRows.filter({ hasText: 'backuprestore' });
   const closeProject = secondProject.getByTitle('关闭项目');
@@ -433,7 +434,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
     await expect(backupSession).toBeHidden();
     await closeProject.click();
     await expect(closeProject).toHaveAttribute('aria-busy', 'true');
-    await projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true }).click();
+    await projectTabs.getByRole('button', { name:/^dolphindb_manager(?: \d+ 条未读通知)?$/ }).click();
   } finally {
     releaseCheck();
   }
@@ -516,13 +517,13 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await mobileProjects.click();
   await projectsView.click();
   await expect(projectsView).toHaveAttribute('aria-current', 'page');
-  await expect(projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true })).toBeVisible();
+  await expect(projectTabs.getByRole('button', { name:/^dolphindb_manager(?: \d+ 条未读通知)?$/ })).toBeVisible();
   await expect(activeName).toHaveCSS('color', lightProjectColor);
   await expect(activeName).toHaveCSS('font-weight','700');
   await expect(activeName).toHaveCSS('font-size','15px');
   await expect(destination).toBeVisible();
-  await expect(workspaceNav).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(sidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(workspaceNav).toHaveCSS('background-color', 'rgb(251, 250, 247)');
+  await expect(sidebar).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   const drawerSearch = projectTabs.getByRole('searchbox', { name: '搜索项目和 agent' });
   await drawerSearch.fill('界面设计');
   await expect(sessionRows).toHaveCount(1);
@@ -582,6 +583,14 @@ test('compact workspace preserves readable labels, activity details and keyboard
 
   await mobileProjects.click();
   const target = projectTabs.getByRole('button', { name: 'octoally-app', exact: true });
+  // Check mobile navigation and the submitted request without starting a real engine.
+  await page.route('**/api/sessions/prepare', route=>route.fulfill({json:{ready:true,count:1}}));
+  await page.route(isSessionList, async route=>{
+    if (route.request().method() !== 'POST') return route.fallback();
+    const response = await seedConversation(page, route.request().postDataJSON().project_id);
+    const {session} = await response.json();
+    await route.fulfill({json:{ok:true,session:{...session,native_session_id:'compact-mobile-fixture'}}});
+  });
   const targetCreate = projectTabs.getByRole('button', { name: '在 octoally-app 新建 agent' });
   await targetCreate.scrollIntoViewIfNeeded();
   await expect(targetCreate).toBeInViewport();

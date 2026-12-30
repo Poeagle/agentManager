@@ -152,7 +152,7 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
-                  {current.id === 'settings' && <SettingsPanel auxiliary={hasPermission(query.data,'settings','write') && featureAllowed(query.data,'platform_ai','write') && featureAllowed(query.data,'ai_sources','write')} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
+                  {current.id === 'settings' && <SettingsPanel userId={currentUser.id} auxiliary={hasPermission(query.data,'settings','write') && featureAllowed(query.data,'platform_ai','write') && featureAllowed(query.data,'ai_sources','write')} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
                   {current.id === 'providers' && detail && <>
                     <div className="phone-provider-status" role="group" aria-label="Provider 用量">
                       <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}

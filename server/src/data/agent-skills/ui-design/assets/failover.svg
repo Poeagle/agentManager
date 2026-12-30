@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 452" width="840" height="452" role="img" aria-labelledby="ha-title ha-desc" lang="zh-CN">
+  <title id="ha-title">双机主备访问路径</title>
+  <desc id="ha-desc">客户端连接虚拟 IP。正常时访问主用服务器 A 的数据库，发生故障时切换到备用服务器 B。每台主机上的 systemd 管理本机进程，Keepalived 检查本机数据库。两台主机的 Keepalived 通过 VRRP 传递心跳。</desc>
+  <style>
+    .ha { --paper:#fffefa; --ink:#282824; --muted:#62635e; --line:#787b76; --rule:#e4e1d9; --panel:#f5f3ee; --card:#fff; --border:#d7d5ce; --accent:#ad411d; --wash:#f9e9de; --rim:#e4b59e }
+    @media (prefers-color-scheme:dark) {
+      .ha { --paper:#1e1d1b; --ink:#f4efe5; --muted:#cec8bc; --line:#a8a9a6; --rule:#49463e; --panel:#2b2926; --card:#36332f; --border:#625e56; --accent:#ffb18c; --wash:#4d3024; --rim:#ab7056 }
+    }
+    .ha text { fill:var(--ink); font:400 15px system-ui,"PingFang SC","Microsoft YaHei",sans-serif; text-anchor:middle }
+    .ha .name { font-weight:600 }
+    .ha .note { fill:var(--muted); font-size:13px }
+    .ha .focus { fill:var(--accent); color:var(--accent) }
+    .ha .panel { fill:var(--panel); stroke:var(--rule) }
+    .ha .card { fill:var(--card); stroke:var(--border) }
+    .ha .wire { fill:none; stroke:var(--line); stroke-width:1.4; marker-end:url(#ha-tip) }
+    .ha .primary { stroke:var(--accent); stroke-width:1.8; marker-end:url(#ha-hot) }
+    .ha .icon { fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round }
+  </style>
+  <g class="ha" style="color:var(--muted)">
+    <defs>
+      <marker id="ha-tip" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+        <path d="M0 0 8 4 0 8 2 4Z" fill="var(--line)"/>
+      </marker>
+      <marker id="ha-hot" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+        <path d="M0 0 8 4 0 8 2 4Z" fill="var(--accent)"/>
+      </marker>
+      <g id="ha-server" class="icon" fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect width="15" height="6" rx="1.5"/><rect y="9" width="15" height="6" rx="1.5"/>
+        <path d="M3 3h1M3 12h1"/>
+      </g>
+      <g id="ha-db" class="icon" fill="none" stroke="currentColor" stroke-width="1.4">
+        <ellipse cx="8" cy="3" rx="7" ry="2.8"/>
+        <path d="M1 3v11c0 4 14 4 14 0V3M1 8c0 4 14 4 14 0"/>
+      </g>
+    </defs>
+    <rect x="1" y="1" width="838" height="450" rx="16" fill="var(--paper)" stroke="var(--rule)"/>
+    <g id="ha-entry">
+      <g transform="translate(381 20)" class="icon" color="var(--ink)">
+        <rect width="18" height="13" rx="2"/><path d="M9 13v4m-4 0h8"/>
+      </g>
+      <text x="435" y="34" class="name">客户端</text>
+      <path d="M420 45V65" class="wire"/>
+      <rect x="352" y="66" width="136" height="40" rx="10" fill="var(--wash)" stroke="var(--rim)"/>
+      <g transform="translate(381 78)" class="icon focus">
+        <circle cx="8" cy="8" r="8"/><ellipse cx="8" cy="8" rx="3.5" ry="8"/><path d="M0 8h16"/>
+      </g>
+      <text x="434" y="91" class="focus">虚拟 IP</text>
+    </g>
+    <rect x="26" y="163" width="342" height="226" rx="15" class="panel"/>
+    <rect x="472" y="163" width="342" height="226" rx="15" class="panel"/>
+    <g id="ha-access">
+      <path d="M420 106V122Q420 131 411 131H206Q197 131 197 140V214" class="wire primary"/>
+      <path d="M420 122Q420 131 429 131H634Q643 131 643 140V214" class="wire" stroke-dasharray="5 5"/>
+      <text x="308" y="123" class="note focus">正常访问</text>
+      <text x="531" y="123" class="note">故障切换</text>
+    </g>
+    <g id="ha-main" transform="translate(26 163)">
+      <use href="#ha-server" x="19" y="19"/><text x="77" y="32" class="name">服务器 A</text>
+      <rect x="267" y="15" width="56" height="23" rx="12" fill="var(--wash)"/>
+      <text x="295" y="31" class="note focus">主用</text>
+      <rect x="83" y="54" width="176" height="44" rx="10" class="card"/>
+      <use href="#ha-db" x="113" y="67" class="focus"/><text x="184" y="81">DolphinDB</text>
+      <path d="M92 166V154Q92 144 102 144H111Q121 144 121 134V131M121 113V100" class="wire"/>
+      <path d="M250 166V154Q250 144 240 144H231Q221 144 221 134V131M221 113V100" class="wire"/>
+      <text x="115" y="127" class="note">管理与自动重启</text>
+      <text x="224" y="127" class="note">健康检查</text>
+      <rect x="23" y="166" width="138" height="39" rx="9" class="card"/>
+      <rect x="181" y="166" width="138" height="39" rx="9" class="card"/>
+      <text x="92" y="191">systemd</text><text x="250" y="191">Keepalived</text>
+    </g>
+    <g id="ha-standby" transform="translate(472 163)">
+      <use href="#ha-server" x="19" y="19"/><text x="77" y="32" class="name">服务器 B</text>
+      <rect x="267" y="15" width="56" height="23" rx="12" fill="var(--rule)"/>
+      <text x="295" y="31" class="note">备用</text>
+      <rect x="83" y="54" width="176" height="44" rx="10" class="card"/>
+      <use href="#ha-db" x="113" y="67"/><text x="184" y="81">DolphinDB</text>
+      <path d="M92 166V154Q92 144 102 144H111Q121 144 121 134V131M121 113V100" class="wire"/>
+      <path d="M250 166V154Q250 144 240 144H231Q221 144 221 134V131M221 113V100" class="wire"/>
+      <text x="117" y="127" class="note">健康检查</text>
+      <text x="229" y="127" class="note">管理与自动重启</text>
+      <rect x="23" y="166" width="138" height="39" rx="9" class="card"/>
+      <rect x="181" y="166" width="138" height="39" rx="9" class="card"/>
+      <text x="92" y="191">Keepalived</text><text x="250" y="191">systemd</text>
+    </g>
+    <g id="ha-heartbeat">
+      <path d="M347 348.5H493" class="wire" marker-start="url(#ha-tip)"/>
+      <text x="420" y="335" class="note">VRRP 心跳</text>
+    </g>
+    <text x="420" y="425" class="note">实线表示正常访问，虚线表示故障切换。双向箭头表示两台主机之间的心跳关系。</text>
+  </g>
+</svg>

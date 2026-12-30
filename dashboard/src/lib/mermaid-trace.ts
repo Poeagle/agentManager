@@ -4,7 +4,7 @@ export type FlowTrace = {nodes: TraceNode[]; links: Link[]; svg: string};
 
 // Read the final SVG while it is measurable. Percentages are relative to
 // the image, so preview zoom and CSS resizing need no new layout pass.
-export function readTrace(root: SVGSVGElement, svg: string): FlowTrace | undefined {
+export function readTrace(root: SVGSVGElement): Omit<FlowTrace,'svg'> | undefined {
   const paths = root.querySelectorAll<SVGPathElement>('path.flowchart-link');
   if (!paths.length || paths.length > 300) return;
   const bounds = root.getBoundingClientRect();
@@ -45,7 +45,7 @@ export function readTrace(root: SVGSVGElement, svg: string): FlowTrace | undefin
   for (const n of participants.filter(node => participants.some(other => other !== node && other.name === node.name))) {
     n.name += ' · ' + n.id;
   }
-  return {nodes:participants, links, svg};
+  return {nodes:participants, links};
 }
 
 // Keep the SVG in the image sandbox. Never insert Mermaid markup into

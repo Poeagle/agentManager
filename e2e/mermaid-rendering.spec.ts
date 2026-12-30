@@ -170,13 +170,13 @@ flowchart LR
  expect(await typography('platform')).toEqual(await typography('chat'));
  for (const id of ['chat', 'platform', 'editor']) {
   const image = page.locator(`#${id}`).getByRole('img', { name: 'Mermaid 图表' });
-  await expect(page.locator('#' + id + ' .mermaid-diagram').first()).toHaveCSS('background-color','rgb(255, 255, 255)');
+  await expect(page.locator('#' + id + ' .mermaid-diagram').first()).toHaveCSS('background-color','rgb(251, 250, 247)');
   const appearance = await diagramAppearance(image);
   expect.soft(appearance).toMatchObject({
-    fill: 'rgb(255, 255, 255)',
-    border: 'rgb(213, 212, 206)',
+    fill: 'rgb(52, 57, 53)',
+    border: 'rgb(52, 57, 53)',
     borderWidth: '1px',
-    corners: ['6px', '6px'],
+    corners: ['9px', '9px'],
     edge: 'rgb(119, 121, 117)',
     edgeWidth: '1.2px',
   });
@@ -227,11 +227,11 @@ flowchart LR
  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
  await expect(chatImage).not.toHaveAttribute('src', lightSource!);
  expect.soft(await diagramAppearance(chatImage)).toMatchObject({
-   fill: 'rgb(36, 35, 31)',
-   border: 'rgb(131, 121, 107)',
+   fill: 'rgb(233, 227, 216)',
+   border: 'rgb(233, 227, 216)',
    borderWidth: '1px',
    edgeWidth: '1.2px',
-   corners: ['6px', '6px'],
+   corners: ['9px', '9px'],
  });
  await expect(sequenceImage).not.toHaveAttribute('src', lightSequenceSource!);
  expect.soft(await diagramAppearance(sequenceImage, sequenceSelectors)).toMatchObject({
@@ -362,7 +362,7 @@ flowchart LR
  const svg=(await downloadFormat('SVG（矢量）','svg')).toString();
  expect(svg).toContain('<svg');
  expect(svg).toContain('viewBox=');
- expect(svg).toMatch(/<rect[^>]* rx="6"[^>]* ry="6"/);
+ expect(svg).toMatch(/<rect[^>]* rx="9"[^>]* ry="9"/);
  const pdf=await downloadFormat('PDF','pdf');
  expect(pdf.subarray(0,5).toString()).toBe('%PDF-');
  expect((await downloadFormat('Mermaid 源码','mmd')).toString()).toContain('flowchart TD');
@@ -591,6 +591,39 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   return files;
 }
 
+test('converging flows distinguish the entry, processing, junction and results in both themes', async ({page},info)=>{
+  const render = await routeDiagram(page);
+  const source = `flowchart TD
+  A[OctoAlly 平台] --> B[统一账号与模型网关]
+  A --> C[记忆与 Skill]
+  A --> D[权限与执行隔离]
+  A --> E[协作与任务调度]
+  A --> F[用量与成本统计]
+  B --> G[Freehand 极简执行引擎]
+  C --> G
+  D --> G
+  E --> G
+  F --> G
+  G --> H[模型自主规划]
+  G --> I[模型自主构建工具]
+  G --> J[模型自主管理上下文]`;
+  for (const dark of [false,true]) {
+    const {tips, detached} = await render(source,dark);
+    const svg = page.locator('body > svg');
+    await svg.screenshot({path:info.outputPath(dark?'platform-dark.png':'platform-light.png')});
+    expect(tips).toHaveLength(13);
+    expect(detached).toHaveLength(0);
+    const roles = await svg.locator('g.node').evaluateAll(groups => groups.map(g => ({
+      name:g.textContent?.trim(), fill:getComputedStyle(g.querySelector('rect')!).fill,
+    })));
+    expect(roles).toHaveLength(10);
+    expect(new Set(roles.map(r=>r.fill)).size).toBe(4);
+    for (const pattern of [/^模型/, /网关|Skill|隔离|调度|统计/]) {
+      expect(new Set(roles.filter(r=>pattern.test(r.name!)).map(r=>r.fill)).size).toBe(1);
+    }
+  }
+});
+
 test('a six-step flow keeps labels readable without heavy outlines', async ({page}, info) => {
   const render = await routeDiagram(page);
   const {tips, detached} = await render(`flowchart LR
@@ -620,15 +653,24 @@ test('flowchart nodes, group headers and secondary labels have distinct weights 
     VIP -.故障切换.-> DB
     KA <-->|VRRP 心跳| KB`;
   for (const dark of [false, true]) {
-    await render(source, dark, 1, dark ? 375 : 900);
+    const {tips,detached} = await render(source, dark, 1, dark ? 375 : 900);
+    expect(tips).toHaveLength(8);
+    expect(detached).toEqual([]);
     const svg = page.locator('body > svg');
     const fills = (selector: string) => svg.locator(selector).evaluateAll(labels =>
       [...new Set(labels.map(label => getComputedStyle(label).fill))]);
     const ink = dark ? 'rgb(244, 239, 229)' : 'rgb(35, 36, 33)';
-    expect.soft(await fills('g.node text')).toEqual([ink]);
+    expect.soft(await fills('g.node text')).toEqual(expect.arrayContaining([ink, dark ? 'rgb(255, 197, 158)' : 'rgb(139, 57, 27)']));
     expect.soft(await fills('g.cluster-label text')).toEqual([ink]);
-    expect.soft(await fills('g.edgeLabel text')).toEqual([dark ? 'rgb(210, 203, 192)' : 'rgb(96, 97, 92)']);
-    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','500');
+    const accent = dark ? 'rgb(255, 173, 112)' : 'rgb(182, 75, 6)';
+    const primary = svg.locator('[data-id="L_VIP_DA_0"].flowchart-link');
+    const secondary = svg.locator('[data-id="L_VIP_DB_0"].flowchart-link');
+    await expect(primary).toHaveCSS('stroke',accent);
+    await expect(secondary).not.toHaveCSS('stroke',accent);
+    await expect(secondary).not.toHaveCSS('stroke-dasharray','none');
+    await expect(svg.locator('g.edgeLabel text').filter({hasText:'正常访问'})).toHaveCSS('fill',accent);
+    expect.soft(await fills('g.edgeLabel text')).toEqual(expect.arrayContaining([dark ? 'rgb(210, 203, 192)' : 'rgb(96, 97, 92)', accent]));
+    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','400');
     await expect(svg.locator('.cluster-label tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','600');
     await svg.screenshot({path:info.outputPath(dark ? 'keepalived-dark.png' : 'keepalived-light.png')});
   }

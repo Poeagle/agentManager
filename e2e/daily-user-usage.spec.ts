@@ -806,10 +806,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       expect(offsets[0]).toBeLessThan(offsets[1]);
       if(width===1600){
         await parent.hover();
-        await expect(parent).toHaveCSS('background-color','rgb(245, 246, 247)');
+        await expect(parent).toHaveCSS('background-color','rgb(234, 231, 223)');
         await ranking.getByRole('columnheader',{name:'调用次数'}).hover();
-        await expect(parent).toHaveCSS('background-color','rgb(255, 255, 255)');
-        await expect(ranking.locator('tbody tr').last()).toHaveCSS('background-color','rgb(248, 249, 250)');
+        await expect(parent).toHaveCSS('background-color','rgb(251, 250, 247)');
+        await expect(ranking.locator('tbody tr').last()).toHaveCSS('background-color','rgb(242, 240, 234)');
       }
       await ranking.screenshot({path:info.outputPath(`cycle-${view}-${width}.png`)});
       await ranking.getByRole('button',{name:'今日'}).click();

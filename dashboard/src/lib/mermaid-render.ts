@@ -1,5 +1,5 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
-import { emphasizeFlowchartArrows, flowchartStyles, shadeFlowchartGroups, styleDiagram } from './mermaid-theme';
+import { emphasizeFlowchartArrows, flowchartStyles, styleFlowRoles, shadeFlowchartGroups, styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -176,7 +176,6 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
       }
     }
     shadeFlowchartGroups(diagram);
-    emphasizeFlowchartArrows(diagram);
     for (const shadow of diagram.querySelectorAll('filter[id$="-drop-shadow"] feDropShadow')) {
       shadow.setAttribute('dx', '0');
       shadow.setAttribute('dy', '2');
@@ -189,12 +188,15 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
   // Match the Neo sequence participant corners in both preview and SVG export.
   for(const rect of root.querySelectorAll('g.node > rect.basic.label-container, g.cluster > rect, rect.note')){
     if(Number(rect.getAttribute('rx'))>0||Number(rect.getAttribute('ry'))>0)continue;
-    rect.setAttribute('rx','6');
-    rect.setAttribute('ry','6');
+    const radius = diagramType === 'flowchart-v2' ? '9' : '6';
+    rect.setAttribute('rx',radius);
+    rect.setAttribute('ry',radius);
   }
+  const graph = diagramType === 'flowchart-v2' ? readTrace(diagram) : undefined;
+  if (graph) styleFlowRoles(diagram, graph, dark);
+  if (diagramType === 'flowchart-v2') emphasizeFlowchartArrows(diagram);
   const xml = new XMLSerializer().serializeToString(root);
-  const trace = diagramType === 'flowchart-v2' ? readTrace(diagram,xml) : undefined;
-  return {svg:xml, trace};
+  return {svg:xml, trace: graph && {...graph, svg:xml}};
 }
 export function cleanMermaidSource(source: string): string {
   const clean = source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
@@ -231,7 +233,10 @@ function quoteXYCategories(source: string): string {
 const compactWidth = 116;
 const wrapWidth = 140;
 
-// Neo uses 14px Arial for flowchart labels. Measure short Chinese labels and identifiers
+// SVG images cannot inherit the app’s webfonts. Use local multilingual
+// faces, with the same stack for the layout probe and the standalone image.
+const flowFont = 'Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
+// Neo uses 14px for flowchart labels. Measure short Chinese labels and identifiers
 // before layout so a small width increase doesn't require a second render.
 function initialWrap(source: string) {
   if (!/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
@@ -244,7 +249,7 @@ function initialWrap(source: string) {
   if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
-  ctx.font = '500 14px Arial, sans-serif';
+  ctx.font = '400 14px ' + flowFont;
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);
@@ -317,10 +322,10 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
       }
       rect.actor { fill: ${theme.panel}; }
       text.messageText, text.loopText, text.sectionTitle {
-        paint-order: stroke; stroke: ${dark ? '#111113' : '#fff'}; stroke-width: 3px; stroke-linejoin: round;
+        paint-order: stroke; stroke: ${theme.paper}; stroke-width: 3px; stroke-linejoin: round;
       }`,
     htmlLabels: false,
-    fontFamily: 'Arial, sans-serif',
+    fontFamily: flowchart ? flowFont : 'Arial, sans-serif',
   });
   const container = document.createElement('div');
   container.style.cssText = 'position:fixed;left:-100000px;top:0;width:1400px;visibility:hidden;pointer-events:none';

@@ -1,4 +1,64 @@
+import type { FlowTrace } from './mermaid-trace';
 import { chartTheme } from './mermaid-charts';
+
+// Colour only unambiguous structural roles, never guessed from label text.
+// Keep explicit Mermaid styles, special shapes and ambiguous endpoints intact.
+export function styleFlowRoles(svg: SVGSVGElement, graph: Omit<FlowTrace, 'svg'>, dark: boolean) {
+  if (graph.nodes.length < 3) return;
+  const neighbors = new Map(graph.nodes.map(node => [node.id, {incoming: new Set<string>(), outgoing: new Set<string>()}]));
+  const ambiguous = new Set<string>();
+  for (const {from, to, relation} of graph.links) {
+    neighbors.get(from)?.outgoing.add(to);
+    neighbors.get(to)?.incoming.add(from);
+    if (relation !== '单向') {
+      ambiguous.add(from);
+      ambiguous.add(to);
+    }
+  }
+  // A solid / dotted fork is an explicit visual distinction in the source.
+  // Match the single solid branch to its hub without inferring a business role.
+  const paths = new Map([...svg.querySelectorAll<SVGPathElement>('path.flowchart-link[data-id]')]
+    .map(path => [path.dataset.id, path]));
+  const entries = graph.nodes.filter(n => !ambiguous.has(n.id) && !neighbors.get(n.id)?.incoming.size);
+  const grouped = !!svg.querySelector('g.cluster');
+  const palette = dark ? {
+    entry: ['#e9e3d8','#e9e3d8','#292724'],
+    hub: ['#4d3024','#ae7154','#ffc59e'],
+    exit: ['#223c37','#507c71','#b7e2d3'],
+  } : {
+    entry: ['#343935','#343935','#fffefa'],
+    hub: ['#f9e8dc','#db9874','#8b391b'],
+    exit: ['#e8f1ed','#adcac0','#27594d'],
+  };
+  for (const node of graph.nodes) {
+    const group = svg.getElementById(node.svgId);
+    if (ambiguous.has(node.id) || !group?.matches('g.node.default[data-look="neo"]')) continue;
+    if ([...group.classList].some(name => name !== 'node' && name !== 'default')) continue;
+    const box = group.querySelector<SVGRectElement>(':scope > rect.basic.label-container');
+    const label = group.querySelector<SVGTextElement>('.label text');
+    if (!box || !label || box.style.fill || box.style.stroke || label.style.fill) continue;
+    const link = neighbors.get(node.id)!;
+    let role: keyof typeof palette;
+    if (!grouped && entries.length === 1 && entries[0] === node) role = 'entry';
+    else if (!grouped && !link.outgoing.size) role = 'exit';
+    else if (link.incoming.size && link.outgoing.size && link.incoming.size + link.outgoing.size > 2) role = 'hub';
+    else continue;
+    const [fill, stroke, ink] = palette[role];
+    box.style.fill = fill;
+    box.style.stroke = stroke;
+    label.style.fill = ink;
+    if (role !== 'hub' || link.outgoing.size !== 2) continue;
+    const branches = graph.links.filter(edge => edge.from === node.id).map(edge => paths.get(edge.id));
+    if (branches.length !== 2 || !branches.every(path => path?.classList.contains('edge-thickness-normal') && !path.style.stroke)) continue;
+    const solid = branches.find(path => path?.classList.contains('edge-pattern-solid'));
+    const dotted = branches.find(path => path?.classList.contains('edge-pattern-dotted'));
+    if (!solid || !dotted) continue;
+    solid.classList.add('primary-branch');
+    for (const caption of svg.querySelectorAll<SVGGElement>('g.edgeLabel g.label[data-id]')) {
+      if (caption.dataset.id === solid.dataset.id) caption.classList.add('primary-branch');
+    }
+  }
+}
 
 // Apply these rules during layout so label measurements match the exported SVG.
 export function flowchartStyles(dark: boolean) {
@@ -29,12 +89,15 @@ export function flowchartStyles(dark: boolean) {
     }
     .node.default .label text { fill: ${ink}; }
     .node.highlight .label text { fill: ${accent}; }
-    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: 500; }
+    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: 400; }
     .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
     .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#60615c'}; }
     .flowchart-link { stroke: ${wire}; }
     .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.2px; }
     .flowchart-link.edge-thickness-thick { stroke: ${accent}; stroke-width: 2.5px; }
+    .flowchart-link.edge-pattern-dotted { stroke-dasharray: 4 4; }
+    .flowchart-link.edge-thickness-normal.primary-branch { stroke: ${accent}; stroke-width: 1.8px; }
+    .edgeLabel .label.primary-branch text { fill: ${accent}; }
     .marker.flowchart-v2 { stroke: ${wire}; fill: ${wire}; }
     .marker.flowchart-v2.emphasis { stroke: ${accent}; fill: ${accent}; }`;
 }
@@ -55,10 +118,9 @@ export function shadeFlowchartGroups(svg: SVGSVGElement) {
   });
 }
 
-// Mermaid shares marker definitions between normal and thick arrows. A separate
-// marker keeps the arrowhead matched to ==> without recoloring neighboring edges.
+// Mermaid shares marker definitions. Clone the arrowhead for emphasized paths.
 export function emphasizeFlowchartArrows(svg: SVGSVGElement) {
-  for (const edge of svg.querySelectorAll<SVGPathElement>('path.flowchart-link.edge-thickness-thick')) {
+  for (const edge of svg.querySelectorAll<SVGPathElement>('path.flowchart-link:is(.edge-thickness-thick, .primary-branch)')) {
     if (edge.style.stroke) continue;
     for (const attr of ['marker-start', 'marker-end']) {
       const id = edge.getAttribute(attr)?.match(/^url\(#(.+)\)$/)?.[1];
@@ -89,7 +151,7 @@ export function styleDiagram(svg: SVGSVGElement, type: string, container: HTMLEl
     }
   }
   // The same standalone SVG is used for zoom, node tracing and downloads.
-  svg.style.backgroundColor = dark && type === 'flowchart-v2' ? '#1e1d1b' : paper;
+  svg.style.backgroundColor = paper;
   switch (type) {
     case 'wardley':
       paint('.wardley-node-label[fill="#000"]', ink);

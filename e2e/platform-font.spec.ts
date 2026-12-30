@@ -16,13 +16,19 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  };
  const bodyFont=()=>page.locator('body').evaluate(node=>getComputedStyle(node).fontFamily);
  const systemFont=await bodyFont();
+ const other=await page.context().newPage();
+ await other.goto('/');
+ await expect(other.getByTitle('My account')).toBeVisible();
+ const writes:string[]=[];
+ page.on('request',r=>{if(r.method()==='PUT' && new URL(r.url()).pathname==='/api/settings') writes.push(r.url());});
  await open();
  await checkNavigation();
  const client = await page.context().newCDPSession(page);
  await client.send('DOM.enable');
  await client.send('CSS.enable');
  const {root} = await client.send('DOM.getDocument');
- for (const [option, family] of [['sans', 'Noto Sans SC'], ['serif', 'Noto Serif SC']]) {
+ for (const [option, family] of [['sans', 'Noto Sans SC'], ['serif', 'Noto Serif SC'],
+   ['wenkai-screen', 'LXGW WenKai'], ['xiaowei', 'ZCOOL XiaoWei'], ['source-sans', 'Source Sans 3'], ['source-serif', 'Source Serif 4']]) {
    await dialog.getByLabel('平台字体',{exact:true}).selectOption(option);
    await expect(dialog.getByRole('status').filter({hasText:'内置字体'})).toBeVisible();
    await expect.poll(async () => {
@@ -30,8 +36,21 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
      const {fonts} = await client.send('CSS.getPlatformFontsForNode',{nodeId});
      return fonts.filter(font => font.isCustomFont).map(font => font.familyName).join(',');
    }).toContain(family);
+   if (option === 'wenkai-screen') {
+     await page.evaluate(() => document.fonts.ready);
+     await page.screenshot({path:testInfo.outputPath('font-wenkai.png')});
+   }
  }
  await client.detach();
+ const comparison = dialog.locator('.font-comparison');
+ await comparison.locator('summary').click();
+ const wenkai = comparison.getByRole('button',{name:/霞鹜文楷/});
+ await wenkai.click();
+ await expect(wenkai).toHaveAttribute('aria-pressed','true');
+ await expect(dialog.getByLabel('平台字体',{exact:true})).toHaveValue('wenkai-screen');
+ await page.evaluate(()=>document.fonts.ready);
+ await comparison.screenshot({path:testInfo.outputPath('font-comparison.png')});
+ await comparison.locator('summary').click();
  const slider=dialog.getByRole('slider',{name:'应用字体大小'});
  await slider.fill('13');
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','13px');
@@ -41,7 +60,19 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await open();await slider.fill('15');await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(dialog.getByLabel('字体预览')).toContainText('项目、对话与任务进展');await page.screenshot({path:testInfo.outputPath('platform-font-preview.png')});
  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();
- expect((await(await page.request.get('/api/settings')).json()).settings.app_font_family).toBe('DejaVu Serif');await page.reload();await expect.poll(bodyFont).toContain('DejaVu Serif');
+ expect(writes).toHaveLength(0);
+ expect((await(await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'',app_font_size:'16'});
+ await other.reload();
+ await expect(other.getByTitle('My account')).toBeVisible();
+ await expect(other.locator('body')).toHaveCSS('font-family',systemFont);
+ await expect(other.locator('html')).toHaveCSS('font-size','16px');
+ await other.close();
+ const newTab=await page.context().newPage();
+ await newTab.goto('/');
+ await expect(newTab.locator('body')).toHaveCSS('font-family',/DejaVu Serif/);
+ await expect(newTab.locator('html')).toHaveCSS('font-size','15px');
+ await newTab.close();
+ await page.reload();await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(page.locator('html')).toHaveCSS('font-size','15px');
  await open();await expect(slider).toHaveValue('15');await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
  await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('MissingFontForFallback');
@@ -53,7 +84,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await expect(slider).toHaveValue('15');
  await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
  await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'',app_font_size:'16'});
- await page.reload();await expect.poll(bodyFont).toBe(systemFont);
+ await page.reload();await expect.poll(bodyFont).toBe(systemFont);expect(writes).toHaveLength(0);
 });
 
 test('file preview fragment navigation stays in the sandbox', async ({page}) => {

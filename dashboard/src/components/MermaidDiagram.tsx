@@ -93,7 +93,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
   const sourceLabel = visible ? '收起源码' : '查看源码';
   const copied = copy?.source === source && copy.ok;
   const copyLabel = copied ? '已复制' : '复制源码';
-  return <figure className="mermaid-diagram" data-chart={responsive || undefined} aria-label="Mermaid 图表" contentEditable={false}>
+  return <figure className="mermaid-diagram" data-flow={/^\s*(?:flowchart|graph)\s/im.test(source) || undefined} data-chart={responsive || undefined} aria-label="Mermaid 图表" contentEditable={false}>
     <div className="mermaid-diagram-body" ref={body}>
       {image ? <div className="mermaid-diagram-image">
         <button type="button" className="mermaid-diagram-zoom" data-chat-artifact="" data-chat-artifact-name="Mermaid 图表"

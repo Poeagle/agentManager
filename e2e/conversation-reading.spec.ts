@@ -785,3 +785,27 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.keyboard.press('Escape');
   await page.request.delete(`/api/sessions/${session.id}`);
 });
+
+test('linked thumbnails sit eight pixels apart on wide screens and wrap by their painted size', async ({page}) => {
+  const styles = ['ConversationImagePreview', 'SessionConversation'].map(name =>
+    readFileSync(join(process.cwd(), 'dashboard/src/components', name + '.css'), 'utf8')).join('\n');
+  // Exercise intrinsic sizing with the dimensions of a font sample, desktop capture and portrait.
+  const images = [[974,307],[1536,1140],[1080,1920]].map(([width,height]) => {
+    const src = encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#444"/></svg>`);
+    return `<button class="conversation-inline-image"><img src="data:image/svg+xml,${src}"></button>`;
+  });
+  await page.setContent(`<style>button{padding:0;border:none}img{display:block}${styles}</style>
+    <div class="conversation-markdown"><div class="conversation-linked-images">${images.join('')}</div></div>`);
+  await page.evaluate(() => Promise.all([...document.images].map(img=>img.decode())));
+  for (const width of [1660, 1380, 390, 280]) {
+    await page.setViewportSize({width, height:800});
+    const bounds=await page.locator('img').evaluateAll(items=>items.map(img=>img.getBoundingClientRect().toJSON()));
+    for (let i=1; i<bounds.length; i++) {
+      if (bounds[i].top === bounds[i-1].top) expect(bounds[i].left-bounds[i-1].right).toBeCloseTo(8,0);
+      else expect(bounds[i].left).toBe(bounds[0].left);
+    }
+    expect(bounds[1].top).toBe(bounds[0].top);
+    if(width===280) expect(bounds[2].top).toBeGreaterThan(bounds[1].top);
+    expect(bounds.every(item=>item.right<=width)).toBe(true);
+  }
+});

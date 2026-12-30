@@ -26,7 +26,13 @@ test('progress uses Beijing time across reload, shows completion metadata and al
   await expect(summaryTime).toHaveText('2026-11-03 15:01:45');
   await expect(summaryTime).toHaveAttribute('datetime',end);
   await expect(summaryTime).toHaveAttribute('title',/Asia\/Shanghai/);
-  await expect(chat.locator('.session-chat-message.user time').first()).toHaveText('2026-11-03 15:00:00');
+  const user=chat.locator('.session-chat-message.user').first();
+  await expect(user.locator('time')).toHaveCount(0);
+  await user.getByRole('button',{name:'查看消息全文'}).click();
+  const details=page.getByRole('dialog',{name:'消息详情'});
+  await expect(details.locator('time')).toHaveText('2026-11-03 15:00:00');
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
   await chat.screenshot({path:info.outputPath('beijing-'+timezoneId.split('/')[1]+'.png')});
   // The busy segment advances on the monotonic clock even with Date fixed.
   // Bound it by time since navigation. The completed entry below stays exact.
