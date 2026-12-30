@@ -3,7 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 type Tokens = Record<string, number | null>;
 const count = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null);
 
-function receipt(usage: any): Tokens | null {
+export function modelReceipt(usage: any): Tokens | null {
   const input = count(usage?.input_tokens ?? usage?.prompt_tokens);
   const output = count(usage?.output_tokens ?? usage?.completion_tokens);
   if (input === null || output === null) return null;
@@ -35,7 +35,7 @@ export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: str
       const event = JSON.parse(stream ? line.slice(5) : line);
       observe?.(event);
       if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
-      const tokens = receipt(event.response?.usage ?? event.usage);
+      const tokens = modelReceipt(event.response?.usage ?? event.usage);
       if (tokens) {
         done = true;
         const id = event.response?.id ?? event.id;

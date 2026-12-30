@@ -2002,3 +2002,330 @@ it('reserves a bounded upload budget before parsing and releases it after discon
   expect(upstream).toHaveBeenCalledOnce();
   expect((await list()).keys[0].today).toBe(1);
 });
+
+const chatBody = { model: 'm1', messages: [{ role: 'user', content: 'hello' }] };
+const chatPath = 'chat/completions';
+const chatUsage = {
+  input_tokens: 8,
+  input_tokens_details: { cached_tokens: 5 },
+  output_tokens: 3,
+  output_tokens_details: { reasoning_tokens: 1 },
+};
+const chatAnswer = {
+  id: 'resp_1',
+  status: 'completed',
+  output: [{ type: 'message', content: [{ type: 'output_text', text: '你好' }] }],
+  usage: chatUsage,
+};
+const responseStream = (...events: object[]) =>
+  new Response(events.map((event) => 'data: ' + JSON.stringify(event) + '\r\n\r\n').join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+
+it.each(['api', 'subscription'])(
+  'bridges Chat Completions to %s Responses with one receipt',
+  async (kind) => {
+    const key = kind === 'api' ? (await setup()).key : await subscriptionKey();
+    upstream.mockResolvedValueOnce(
+      kind === 'api'
+        ? Response.json(chatAnswer)
+        : responseStream({ type: 'response.completed', response: chatAnswer }),
+    );
+    const result = await send(
+      key,
+      { ...chatBody, n: 1, frequency_penalty: 0, presence_penalty: 0, max_tokens: 100 },
+      {},
+      chatPath,
+    );
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({
+      object: 'chat.completion',
+      model: 'm1',
+      choices: [{ index: 0, message: { role: 'assistant', content: '你好' }, finish_reason: 'stop' }],
+      usage: {
+        prompt_tokens: 8,
+        completion_tokens: 3,
+        total_tokens: 11,
+        prompt_tokens_details: { cached_tokens: 5 },
+        completion_tokens_details: { reasoning_tokens: 1 },
+      },
+    });
+    expect(upstream).toHaveBeenCalledTimes(1);
+    const [target, init] = upstream.mock.calls[0];
+    expect(target).toMatch(/\/responses$/);
+    expect(JSON.parse(init.body)).toMatchObject({
+      input: [{ role: 'user', content: 'hello' }],
+      store: false,
+      max_output_tokens: 100,
+    });
+    expect((await list()).keys[0]).toMatchObject({ requests: 1, receipts: 1 });
+    const calls = url + '/' + key.id + '/calls';
+    const read = async (url: string) => (await app.inject({ url, headers: { cookie: admin } })).json();
+    const [call] = (await read(calls)).calls;
+    expect(call).toMatchObject({
+      protocol: chatPath,
+      stream: false,
+      status: 'success',
+      input_tokens: 8,
+      cached_tokens: 5,
+      output_tokens: 3,
+    });
+    const saved = await read(calls + '/' + call.id);
+    expect(JSON.parse(saved.request).messages).toEqual(chatBody.messages);
+    expect(saved.response).toContain('你好');
+  },
+);
+
+const readChunks = (body: string) =>
+  body
+    .split('\n\n')
+    .filter((line) => line && line !== 'data: [DONE]')
+    .map((line) => JSON.parse(line.slice(6)));
+
+it('streams Chat text and parallel calls once, including fallback snapshots and optional usage', async () => {
+  const key = await subscriptionKey();
+  const fn = { type: 'function_call', name: 'lookup', call_id: 'c1', arguments: '{"a":1}' };
+  const other = { ...fn, call_id: 'c2', arguments: '{}' };
+  upstream.mockResolvedValueOnce(
+    responseStream(
+      { type: 'response.created' },
+      { type: 'response.output_text.delta', output_index: 1, delta: '你' },
+      { type: 'response.output_text.delta', output_index: 1, delta: '好' },
+      { type: 'response.output_item.done', output_index: 1, item: chatAnswer.output[0] },
+      { type: 'response.output_item.added', output_index: 2, item: { ...fn, arguments: '' } },
+      { type: 'response.function_call_arguments.delta', output_index: 2, delta: '{"a":' },
+      { type: 'response.function_call_arguments.delta', output_index: 2, delta: '1}' },
+      { type: 'response.function_call_arguments.done', output_index: 2, arguments: fn.arguments },
+      { type: 'response.output_item.done', output_index: 2, item: fn },
+      {
+        type: 'response.completed',
+        response: {
+          ...chatAnswer,
+          output: [{ type: 'reasoning', encrypted_content: 'hidden' }, ...chatAnswer.output, fn, other],
+        },
+      },
+    ),
+  );
+  const result = await send(
+    key,
+    { ...chatBody, stream: true, stream_options: { include_usage: true } },
+    {},
+    chatPath,
+  );
+  expect(result.statusCode).toBe(200);
+  expect(result.headers['content-type']).toBe('text/event-stream');
+  expect(result.body).not.toContain('hidden');
+  expect(result.body.endsWith('data: [DONE]\n\n')).toBe(true);
+  const chunks = readChunks(result.body);
+  expect(new Set(chunks.map((c) => c.id)).size).toBe(1);
+  expect(chunks[0]).toMatchObject({
+    object: 'chat.completion.chunk',
+    choices: [{ delta: { role: 'assistant' } }],
+  });
+  const deltas = chunks.flatMap((c) => c.choices.map((v: any) => v.delta));
+  expect(deltas.map((d) => d.content).join('')).toBe('你好');
+  const calls = deltas.flatMap((d) => d.tool_calls ?? []);
+  expect(calls.filter((c) => c.id).map((c) => [c.index, c.id])).toEqual([
+    [0, 'c1'],
+    [1, 'c2'],
+  ]);
+  expect(
+    calls
+      .filter((c) => c.index === 0)
+      .map((c) => c.function.arguments)
+      .join(''),
+  ).toBe(fn.arguments);
+  expect(chunks.at(-2).choices[0].finish_reason).toBe('tool_calls');
+  expect(chunks.at(-1)).toMatchObject({ choices: [], usage: { total_tokens: 11 } });
+  expect((await list()).keys[0]).toMatchObject({ receipts: 1, requests: 1 });
+});
+
+it('bridges Chat function history, image input and structured output while keeping the client snapshot private', async () => {
+  const { key } = await setup();
+  const image =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY9sAAAAASUVORK5CYII=';
+  const tool = {
+    type: 'function',
+    function: { name: 'lookup', parameters: { type: 'object' }, strict: true },
+  };
+  const call = { type: 'function', id: 'c1', function: { name: 'lookup', arguments: '{}' } };
+  const format = { name: 'result', strict: true, schema: { type: 'object' } };
+  const body = {
+    model: 'm1',
+    messages: [
+      { role: 'system', content: 'help' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'read' },
+          { type: 'image_url', image_url: { url: image, detail: 'low' } },
+        ],
+      },
+      { role: 'assistant', content: null, tool_calls: [call] },
+      { role: 'tool', tool_call_id: 'c1', content: 'found' },
+    ],
+    tools: [tool],
+    tool_choice: { type: 'function', function: { name: 'lookup' } },
+    max_completion_tokens: 42,
+    reasoning_effort: 'high',
+    response_format: { type: 'json_schema', json_schema: format },
+  };
+  upstream.mockResolvedValueOnce(
+    Response.json({
+      ...chatAnswer,
+      output: [{ type: 'function_call', call_id: 'c2', name: 'lookup', arguments: '{}' }],
+    }),
+  );
+  const result = await send(key, body, {}, chatPath);
+  expect(result.json().choices[0]).toMatchObject({
+    finish_reason: 'tool_calls',
+    message: { content: null, tool_calls: [{ ...call, id: 'c2' }] },
+  });
+  expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
+    input: [
+      { role: 'system', content: 'help' },
+      {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'read' },
+          { type: 'input_image', image_url: image, detail: 'low' },
+        ],
+      },
+      { type: 'function_call', call_id: 'c1', name: 'lookup', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'c1', output: 'found' },
+    ],
+    tools: [{ type: 'function', ...tool.function }],
+    tool_choice: { type: 'function', name: 'lookup' },
+    max_output_tokens: 42,
+    reasoning: { effort: 'high' },
+    text: { format: { ...format, type: 'json_schema' } },
+  });
+  const calls = url + '/' + key.id + '/calls';
+  const read = async (url: string) => (await app.inject({ url, headers: { cookie: admin } })).json();
+  const saved = await read(calls + '/' + (await read(calls)).calls[0].id);
+  expect(saved.request).toContain('[inline image omitted]');
+  expect(saved.request).not.toContain(image);
+});
+
+it('rejects unauthorized and unsupported Chat requests before admission and respects limits', async () => {
+  const { key } = await setup('responses', 1);
+  expect((await send({ ...key, secret: 'unknown' }, chatBody, {}, chatPath)).statusCode).toBe(401);
+  expect((await send(key, { ...chatBody, model: 'm2' }, {}, chatPath)).statusCode).toBe(403);
+  for (const extra of [
+    { n: 2 },
+    { stop: ['end'] },
+    { tools: [{ type: 'web_search' }] },
+    { tools: [{ type: 'function' }] },
+    { messages: [{ role: 'tool', content: 'no id' }] },
+    {
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'image_url', image_url: { url: 'https://example.invalid/image.png' } }],
+        },
+      ],
+    },
+    { store: true },
+    { previous_response_id: 'other' },
+  ]) {
+    expect((await send(key, { ...chatBody, ...extra }, {}, chatPath)).statusCode).toBe(400);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await list()).keys[0].requests).toBe(0);
+  upstream.mockResolvedValueOnce(new Response('private', { status: 429, headers: { 'retry-after': '3' } }));
+  const result = await send(key, chatBody, {}, chatPath);
+  expect(result.statusCode).toBe(429);
+  expect(result.headers['retry-after']).toBe('3');
+  expect(result.body).not.toContain('private');
+  expect((await send(key, chatBody, {}, chatPath)).statusCode).toBe(429);
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes incomplete Chat output, failed events, missing terminal events and invalid JSON', async () => {
+  const { key } = await setup('responses', 4);
+  upstream
+    .mockResolvedValueOnce(
+      responseStream({ type: 'response.incomplete', response: { ...chatAnswer, status: 'incomplete' } }),
+    )
+    .mockResolvedValueOnce(
+      responseStream({ type: 'response.failed', response: { error: { message: 'private' } } }),
+    )
+    .mockResolvedValueOnce(responseStream({ type: 'response.output_text.delta', delta: 'partial' }))
+    .mockResolvedValueOnce(new Response('private', { headers: { 'content-type': 'application/json' } }));
+  const stream = () => send(key, { ...chatBody, stream: true }, {}, chatPath);
+  const truncated = await stream();
+  expect(readChunks(truncated.body).at(-1).choices[0].finish_reason).toBe('length');
+  expect(truncated.body).not.toContain('usage');
+  for (const result of [await stream(), await stream()]) {
+    expect(result.body).not.toContain('private');
+    expect(result.body).not.toContain('[DONE]');
+    expect(readChunks(result.body).at(-1).error.code).toBe('invalid_response');
+  }
+  const invalid = await send(key, chatBody, {}, chatPath);
+  expect(invalid.statusCode).toBe(502);
+  expect(invalid.body).not.toContain('private');
+  const { calls } = (
+    await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } })
+  ).json();
+  expect(calls.map((c: any) => c.status)).toEqual(['failed', 'failed', 'failed', 'incomplete']);
+  expect((await list()).keys[0]).toMatchObject({ requests: 4, receipts: 1 });
+});
+
+it('delivers Chat deltas over HTTP before completion and cancels the upstream on disconnect', async () => {
+  const { key } = await setup();
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  let cancelled = false;
+  upstream.mockImplementationOnce(
+    async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal!.addEventListener(
+              'abort',
+              () => {
+                cancelled = true;
+                controller.error(new Error('disconnected'));
+              },
+              { once: true },
+            );
+            const data = Buffer.from(
+              'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: '你好' }) + '\n\n',
+            );
+            const split = data.indexOf('你') + 1;
+            controller.enqueue(data.subarray(0, split));
+            controller.enqueue(data.subarray(split));
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  );
+  const { request } = await import('node:http');
+  const client = request(origin + '/api/v1/chat/completions', {
+    method: 'POST',
+    agent: false,
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key.secret },
+    signal: AbortSignal.timeout(3000),
+  });
+  try {
+    const received = once(client, 'response');
+    client.end(JSON.stringify({ ...chatBody, stream: true }));
+    const [result] = await received;
+    expect(result.statusCode).toBe(200);
+    let text = '';
+    for await (const part of result.setEncoding('utf8')) {
+      text += part;
+      if (text.includes('你好')) break;
+    }
+    expect(text).toContain('你好');
+    expect(text).toContain('chat.completion.chunk');
+    expect(text).not.toContain('[DONE]');
+  } finally {
+    client.destroy();
+  }
+  await vi.waitFor(async () => {
+    expect(cancelled).toBe(true);
+    const response = await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } });
+    expect(response.json().calls[0].status).toBe('interrupted');
+  });
+  expect(upstream).toHaveBeenCalledTimes(1);
+});

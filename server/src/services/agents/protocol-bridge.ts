@@ -123,16 +123,35 @@ export function chatToMessages(chat: Json, model: string): Json {
       chat.usage?.prompt_tokens_details, chat.usage?.completion_tokens_details) };
 }
 
-export function messagesToResponse(body: Json): Json {
-  const source = messagesToChat(body);
-  const input: Json[] = source.messages.flatMap((message: Json) => {
-    if (message.role === 'system') return [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: message.content }] }];
-    if (message.role === 'tool') return [{ type: 'function_call_output', call_id: message.tool_call_id, output: message.content }];
+export function chatInput(messages: Json[], developerSystem = false): Json[] {
+  return messages.flatMap((message: Json) => {
+    const { role, content } = message;
+    if (developerSystem && role === 'system')
+      return [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: content }] }];
+    if (role === 'tool') {
+      const output = Array.isArray(content) ? content.map((part: Json) => part.text).join('') : content;
+      return [{ type: 'function_call_output', call_id: message.tool_call_id, output }];
+    }
     const items: Json[] = [];
-    if (message.content) items.push({ type: 'message', role: message.role, content: Array.isArray(message.content) ? message.content.map((part: Json) => part.type === 'image_url' ? {type:'input_image',image_url:part.image_url.url} : {type:'input_text',text:part.text}) : message.content });
-    for (const call of message.tool_calls ?? []) items.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
+    if (content) {
+      const parts = Array.isArray(content)
+        ? content.map((part: Json) =>
+            part.type === 'image_url'
+              ? { type: 'input_image', image_url: part.image_url.url, detail: part.image_url.detail }
+              : { type: role === 'assistant' ? 'output_text' : 'input_text', text: part.text },
+          )
+        : content;
+      items.push({ type: 'message', role, content: parts });
+    }
+    for (const call of message.tool_calls ?? [])
+      items.push({ type: 'function_call', call_id: call.id, name: call.function.name, arguments: call.function.arguments });
     return items;
   });
+}
+
+export function messagesToResponse(body: Json): Json {
+  const source = messagesToChat(body);
+  const input = chatInput(source.messages, true);
   const tools = (body.tools ?? []).map((tool: Json) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema ?? {} }));
   return { model: body.model, input, store: false, tool_choice: source.tool_choice?.function ? {type:'function',name:source.tool_choice.function.name} : source.tool_choice, max_output_tokens: body.max_tokens, stream: body.stream === true,
     ...(tools.length ? { tools } : {}), ...(typeof body.temperature === 'number' ? { temperature: body.temperature } : {}),

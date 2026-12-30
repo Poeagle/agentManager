@@ -105,13 +105,21 @@ JSON
 
 至少传一个要改的字段。可改名称、原账号下的可用模型、并发、到期时间 `expires_at`（未来 365 天内的 Unix 毫秒）和日限。保留原密钥、账号和计数。创建和编辑均可设置每日次数、`daily_token_limit`（1 至 10¹²，输入含缓存加输出）和 `daily_usd_limit`（0.000001 至 1000000 美元，最多六位小数）。任一日限传 null 表示不限。金额按模型价格与适用倍率估算，无美元价格时无法启用。UTC 零点重置。按受理日归属，启用 Token 或金额日限时逐笔结算，并发为 1，最后一笔可能超额。用列表读回 `today`、`today_tokens`、`today_usd` 和在途数 `pending`。已作废 Key 不能编辑。
 
-客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，按模型的 `protocol` 调用 `POST /responses` 或 `POST /chat/completions`。探测成功仅代表模型列表可读。提问时传无状态输入，`stream:true` 返回 SSE。Chat Completions 使用函数工具。Responses 也支持 `custom`、`namespace` 和 `execution: "client"` 的 `tool_search`。传完整的内联历史并保留 `call_id`。Responses 用户消息和函数或自定义工具的 `output` 数组允许内嵌图片，例如 `{"type":"input_image","image_url":"data:image/png;base64,<图片的 Base64>"}`。支持 PNG、JPEG、WebP、GIF，请求体合计限 64 MiB。远程图片、文件 ID 和格式不符的图片在受理前返回 400，调用正文省略图片数据。同一把 Key 供多人使用时，每段对话传独立且稳定的 `session-id`。会话头优先于请求体的 `prompt_cache_key`。两者都省略时按初始提示、工具和首条用户消息分组，相同开场可能同组。固定指令放在 `input` 开头的 `developer` 消息里，保留顺序。Astra 和 Sol 的顶层 `instructions` 用于本次请求，处于缓存区间之外。实际缓存命中看逐次调用的 `cached_tokens`。自动模式混入本地工具的网页搜索和图片生成声明会移除。禁止指定托管工具、文件和已存会话引用。
+客户用 `Authorization: Bearer <客户 Key>` 访问 Base URL 下的 `GET /models`，返回的 `protocol` 表示原生协议。手动 Key 的所有授权模型都可用 `POST /chat/completions`，仅 Responses 模型可用 `POST /responses`。探测成功仅代表模型列表可读。提问时传无状态输入，`stream:true` 返回 SSE。Chat Completions 使用函数工具。Responses 也支持 `custom`、`namespace` 和 `execution: "client"` 的 `tool_search`。传完整的内联历史并保留 `call_id`。Responses 用户消息和函数或自定义工具的 `output` 数组允许内嵌图片，例如 `{"type":"input_image","image_url":"data:image/png;base64,<图片的 Base64>"}`。支持 PNG、JPEG、WebP、GIF，请求体合计限 64 MiB。远程图片、文件 ID 和格式不符的图片在受理前返回 400，调用正文省略图片数据。同一把 Key 供多人使用时，每段对话传独立且稳定的 `session-id`。会话头优先于请求体的 `prompt_cache_key`。两者都省略时按初始提示、工具和首条用户消息分组，相同开场可能同组。固定指令放在 `input` 开头的 `developer` 消息里，保留顺序。Astra 和 Sol 的顶层 `instructions` 用于本次请求，处于缓存区间之外。实际缓存命中看逐次调用的 `cached_tokens`。自动模式混入本地工具的网页搜索和图片生成声明会移除。禁止指定托管工具、文件和已存会话引用。
 
 400 先核对协议，再按 `error.code` 排查。受理前的 `unsupported_input`、`unsupported_tools` 和 `unsupported_parameter` 分别检查历史内容、工具类型和请求参数，不扣次数。401 检查地址、Key 和到期时间，403 核对账号权限、来源、模型和网络，429 查看次数、Token、金额日限或并发，`usage_pending` 等待前一笔结算，`usage_unknown` 表示当日回执或计价不完整，相关额度暂停使用。502 表示上游失败，勿自动重复提交。
 
 ```sh
 curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 ```
+
+配置 OpenAI 兼容客户端时，Base URL 填到 `/api/v1`，无需追加 `/responses` 或 `#`。客户端向 `POST /chat/completions` 发送以下请求时，网关自动适配 Responses 上游。一次生成计一次，调用记录显示客户端的 Chat 协议。
+
+```json
+{"model":"<模型 ID>","messages":[{"role":"user","content":"你好"}],"stream":true,"stream_options":{"include_usage":true}}
+```
+
+非流式取 `choices[0].message`。流式逐段读取 `choices[0].delta`，请求用量时末尾可收到空 `choices` 的用量块，成功以 `[DONE]` 结束。遇到 `error` 或缺少结束标记先查调用记录。转换支持客户端函数工具及结果、用户消息的内嵌 `image_url`、`response_format`、`reasoning_effort` 和 `max_completion_tokens`（兼容 `max_tokens`）。非空 `stop` 序列无法转换，受理前返回 400。
 
 用户发起生成时，Responses 请求体示例如下。将模型名换成列表中支持该协议的 ID。生成受理后计一次，单纯查模型时无需发送。
 

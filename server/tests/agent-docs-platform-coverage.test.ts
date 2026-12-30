@@ -215,6 +215,16 @@ it('discovers visible reasoning summaries through authorized conversation histor
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/sessions/:id/conversation',invoke:true});
 });
 
+it('finds the manual Chat bridge without granting model access to the agent credential',async()=>{
+  const headers={authorization:'Bearer '+memberToken};
+  const endpoint_id='POST /api/v1/chat/completions';
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'OpenAI 兼容调用',method:'POST'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,transport:'user'});
+  const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('stream_options.include_usage');
+  expect((await invocation({endpoint_id})).statusCode).toBe(422);
+});
+
 it('finds external gateway keys separately from agent creation and personal platform keys', async () => {
   const headers = {authorization:'Bearer '+memberToken};
   for (const q of ['创建外部 API Key', '创建客户 Key', '签发模型 Key', '新建 Freehand']) {

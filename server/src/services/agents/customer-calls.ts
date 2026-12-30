@@ -76,8 +76,10 @@ const maxChars = 65536;
 function snapshot(data: unknown) {
   try {
     const value = JSON.stringify(data, (name, item) => {
-      if (name === 'image_url' && typeof item === 'string' && item.startsWith('data:image/'))
-        return '[inline image omitted]';
+      if (name === 'image_url') {
+        const url = typeof item === 'string' ? item : item?.url;
+        if (typeof url === 'string' && url.startsWith('data:image/')) return '[inline image omitted]';
+      }
       if (
         /^(authorization|cookie|password|api[_-]?key|secret|token|access_token|refresh_token|encrypted_content|prompt_cache_key)$/i.test(
           name,

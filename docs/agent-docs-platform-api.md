@@ -10,6 +10,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.42.0 起，手动 Key 可对 Responses 模型调用 `customer_model.chat`。网关转换请求、普通回复与 SSE，沿用模型授权、限额和用量回执。模型列表的 `protocol` 保留原生协议，平台身份不能代替客户凭据。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 7.41.0 `customer_key.calls` 增加 `client_agent`，管理员可在调用记录中查看、排序和筛选客户端 Agent。未知返回 null。旧记录由签发管理员查阅时从保留的请求补识别。见[模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
 7.40.0 支持签发管理员用 `customer_key.call_content` 按手动 Key ID 和调用 ID 读取已保留的请求和回复。复用网页的鉴权和脱敏快照。列表仍只返回摘要，见[查看调用正文](../server/src/data/agent-skills/agent-docs/references/providers.md#查看调用正文)。

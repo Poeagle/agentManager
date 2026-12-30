@@ -39,6 +39,7 @@ import { customerClient } from '../services/agents/customer-client.js';
 import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
 import { ModelSetupError, retryAfter } from '../services/agents/model-source.js';
+import { chatRequest, chatCompletion, chatStream } from '../services/agents/customer-chat.js';
 import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
@@ -157,7 +158,7 @@ function inlineImage(part: any) {
   return imageMime(bytes) === match[1] && bytes.toString('base64') === match[2];
 }
 
-function inlineContent(value: unknown, images: boolean) {
+function inlineContent(value: unknown, images: 'responses' | 'chat' | false) {
   return (
     typeof value === 'string' ||
     (Array.isArray(value) &&
@@ -167,7 +168,18 @@ function inlineContent(value: unknown, images: boolean) {
             typeof part.text === 'string' &&
             !part.file_id &&
             !part.image_url) ||
-          (images && inlineImage(part)),
+          (images === 'responses' && inlineImage(part)) ||
+          (images === 'chat' &&
+            part?.type === 'image_url' &&
+            Object.keys(part).every((key) => ['type', 'image_url'].includes(key)) &&
+            part.image_url &&
+            typeof part.image_url === 'object' &&
+            Object.keys(part.image_url).every((key) => ['url', 'detail'].includes(key)) &&
+            inlineImage({
+              type: 'input_image',
+              image_url: part.image_url.url,
+              detail: part.image_url.detail,
+            })),
       ))
   );
 }
@@ -185,7 +197,7 @@ function inlineItem(item: any, chat: boolean): boolean {
         return typeof item.name === 'string' && typeof item.call_id === 'string';
       case 'function_call_output':
       case 'custom_tool_call_output':
-        return typeof item.call_id === 'string' && inlineContent(item.output, true);
+        return typeof item.call_id === 'string' && inlineContent(item.output, 'responses');
       case 'reasoning':
         return typeof item.encrypted_content === 'string' && !!item.encrypted_content;
       case 'additional_tools':
@@ -209,7 +221,7 @@ function inlineItem(item: any, chat: boolean): boolean {
     return false;
   return (
     ['system', 'developer', 'user', 'assistant', 'tool'].includes(item.role) &&
-    (inlineContent(item.content, !chat && item.role === 'user') ||
+    (inlineContent(item.content, item.role === 'user' && (chat ? 'chat' : 'responses')) ||
       (calls !== undefined && item.content == null))
   );
 }
@@ -238,6 +250,12 @@ function validateInline(body: Record<string, unknown>, chat: boolean) {
       );
       if (local.length) body.tools = local;
     }
+  }
+  if (chat) {
+    // Some clients serialize these defaults even for a single, unpenalized reply.
+    if (body.n === 1) delete body.n;
+    if (body.frequency_penalty === 0) delete body.frequency_penalty;
+    if (body.presence_penalty === 0) delete body.presence_penalty;
   }
   const common = [
     'model',
@@ -482,14 +500,19 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         }
         const selected = models.find((m) => m.model === body.model);
         if (!selected) return fail(reply, 403, 'Model unavailable');
-        if (selected.protocol !== path)
+        const bridge =
+          path === 'chat/completions' && selected.protocol === 'responses' ? chatRequest(body) : undefined;
+        if (bridge?.error) return fail(reply, 400, 'Cannot translate Chat request', bridge.error);
+        if (!bridge && selected.protocol !== path)
           return fail(reply, 400, 'Use /' + selected.protocol + ' for this model');
+        const payload = bridge?.payload ?? body;
+        if (bridge) source.route.normalizeResponses?.(payload);
         const session = modelSessionHeader(req.headers) ?? body.prompt_cache_key ?? '';
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
         const count = active.get(key.id) ?? 0;
         if (count >= key.concurrency_limit || total >= 64) return fail(reply, 429, 'Request limit reached');
-        const group = customerCacheGroup(source, key.id, body, session);
+        const group = customerCacheGroup(source, key.id, payload, session);
         const admission = reserveCustomerRequest(
           key.id,
           ip,
@@ -525,8 +548,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           const upstream = await forwardCustomerModel(
             source,
             key,
-            body,
-            path,
+            payload,
+            bridge ? 'responses' : path,
             group.affinity,
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
             log.timing,
@@ -550,29 +573,42 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
               'Upstream request failed',
             );
           }
-          log.stream(type === 'text/event-stream');
+          const record = (tokens: Record<string, number | null>) => {
+            usage = tokens;
+            log.receipt(tokens);
+            recordModelUsage('customer', key.id, tokens);
+          };
+          const sse = type === 'text/event-stream';
+          log.stream(bridge ? !!body.stream : sse);
           const turnState = stateHeader && upstream.headers.get(stateHeader);
           if (stateHeader && turnState) reply.raw.setHeader(stateHeader, turnState);
+          if (bridge && !body.stream) {
+            const answer = await chatCompletion(upstream, sse, selected.model, record);
+            log.observe(answer);
+            status = 'success';
+            return reply.send(answer);
+          }
           reply.hijack();
           reply.raw.writeHead(200, {
-            'content-type': type!,
+            'content-type': bridge ? 'text/event-stream' : type!,
             'cache-control': 'no-store',
             'x-accel-buffering': 'no',
           });
           reply.raw.flushHeaders();
-          await pipeline(
-            Readable.fromWeb(upstream.body as any),
-            monitorModelUsage(
-              type === 'text/event-stream',
-              (tokens) => {
-                usage = tokens;
-                log.receipt(tokens);
-                recordModelUsage('customer', key.id, tokens);
-              },
-              log.observe,
-            ),
-            reply.raw,
-          );
+          if (bridge) {
+            await pipeline(
+              chatStream(upstream, sse, selected.model, bridge.includeUsage, record, log.observe),
+              reply.raw,
+              { end: false },
+            );
+            reply.raw.end();
+          } else {
+            await pipeline(
+              Readable.fromWeb(upstream.body as any),
+              monitorModelUsage(sse, record, log.observe),
+              reply.raw,
+            );
+          }
           status = 'success';
           return reply;
         } catch (error) {
