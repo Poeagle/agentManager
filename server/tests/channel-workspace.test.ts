@@ -1275,6 +1275,172 @@ describe('persistent channel workspace', () => {
       } finally {setBotTransport(channel.id);}
     });
 
+  const cleanupAdapters=['claude','opencode','pi','deepseek','freehand'] as const;
+  it.each([...cleanupAdapters,'original','task','batch','ordinary','unauthorized','reused','revoked','wrong-task','notice','foreign','stale','pending',
+    'descendant','schedule','busy','queued','question','lost-project','lost-account','race','switched','correction','legacy-command'] as const)('restricts background cleanup to the authorized creation and active result (%s)',async scenario=>{
+    const external=scenario==='original'||scenario==='legacy-command'?boundChannel():undefined;
+    const chat=external?acceptChannelMessage(external,{chatId:'cleanup',externalUserId:'external-owner',messageId:'auth',
+      content:'/回收本次新建agent\n逐个收清理回执',replyContext:{received_at:Date.now()}}).conversation_id:await createWebAgent('协调');
+    createProject();
+    mockIdleChannel();
+    const db=getDb();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id=>{
+      db.prepare("UPDATE sessions SET native_session_id=?,status='running' WHERE id=?").run('native-'+id,id);
+    });
+    const session=await ensureChannelSession(getConversation(chat)!,userId);
+    const headers=(id:string)=>({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+    const post=(path:string,payload:object,id=session.id)=>app.inject({method:'POST',url:'/api/agent-docs/'+path,headers:headers(id),payload});
+    vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    const engine=cleanupAdapters.find(id=>id===scenario)??'codex';
+    const adapter=getAgent(engine);
+    const execution=engine==='codex'?undefined:{agent_id:engine,environment_id:adapter.environment?.choices?'fixture':undefined};
+    if (execution) {
+      vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+      vi.spyOn(adapter.runtime,'read').mockImplementation(async context=>({
+        source:'fixture',session_id:context.nativeId,state:'idle',observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+      }));
+      if (adapter.input.hasQueuedFollowUp) vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+      if (adapter.environment?.choices) {
+        vi.spyOn(adapter.environment,'choices').mockReturnValue([{id:'fixture',name:'Fixture',models:['test'],defaultModel:'test'}]);
+        vi.spyOn(adapter.environment,'canUse').mockReturnValue(true);
+      }
+    }
+    const kill=vi.spyOn(adapter.lifecycle,'interrupt').mockResolvedValue(undefined);
+    const direct=async (input:string,client_id:string)=>{
+      const sent=await app.inject({method:'POST',url:'/api/sessions/'+session.id+'/input',headers:{cookie},
+        payload:{source:'conversation',client_id,input}});
+      expect(sent.statusCode).toBe(202);
+    };
+    const later=['batch','task','revoked','wrong-task'].includes(scenario);
+    const mcp=(id:string,args:object)=>app.inject({method:'POST',url:'/api/agent-docs/mcp',
+      headers:{...headers(id),accept:'application/json, text/event-stream'},
+      payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'agents',arguments:args}}});
+    if (external) {
+      vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[],metadata:null,cache_drops:[],statistics:[],
+        available:true,has_more:false,reset:false,generation:'test'});
+      worker.tick();await worker.drain();
+    } else await direct(later||scenario==='unauthorized'?'示例 /回收本次新建agent':'/回收本次新建agent\n逐个收清理回执','original');
+    const batch_id=scenario==='batch'?(await post('batches',{request_id:'open'})).json().result.batch_id:undefined;
+    const reused=scenario==='reused';
+    const dispatched=reused
+      ? await post('messages',{request_id:'send',target_tab_ids:['s-channel'],intent:'task',text:'核对并清理'})
+      : await post('tabs',{request_id:'create',project_id:'p-channel',name:'临时',execution,initial_message:'核对并清理',batch_id});
+    const creation=dispatched.json().result;
+    if (!adapter.input.supportsImmediate) {
+      expect(creation).toMatchObject({initial_message_status:'rejected',initial_message_reason:expect.stringContaining('不支持即时协作消息')});
+      expect((await post('messages',{request_id:'no-task',intent:'result',reply_to:creation.initial_message_id,
+        cleanup_completed:true,text:'清理'},creation.tab_id)).json().result).toMatchObject({status:'rejected'});
+      expect(kill).not.toHaveBeenCalled();
+      return;
+    }
+    if (!reused) expect(creation).toMatchObject({launch_status:'ready',parent_tab_id:null,initial_message_status:'submitted'});
+    const task=reused?creation.results[0].message_id:creation.initial_message_id;
+    const target=reused?'s-channel':creation.tab_id;
+    if (batch_id) await post('batches/'+batch_id+'/seal',{request_id:'seal'});
+    const finish=()=>db.prepare("UPDATE platform_ai_messages SET status='done' WHERE conversation_id=?").run(chat);
+    finish();
+    if (later) {
+      await direct(scenario==='wrong-task'?'/回收任务 00000000-0000-4000-8000-000000000000':batch_id?'/回收批次 '+batch_id:'/回收任务 '+task,'grant');
+      finish();
+    }
+    if (scenario==='revoked') {
+      await direct('/取消回收任务 '+task,'revoke');
+      finish();
+    }
+    const payload={request_id:'report',reply_to:task,intent:'result',text:'清理已完成',
+      ...(scenario!=='ordinary' && {cleanup_completed:true})};
+    if (external) expect((await mcp(target,{action:'reply',...payload})).body).toContain('stored');
+    const reply=await post('messages',payload,target);
+    expect((await post('messages',payload,target)).json()).toEqual(reply.json());
+    const result=reply.json().result.results[0].message_id;
+    const key=batch_id?'channel-handoff-batch:'+batch_id:'channel-handoff:'+result;
+    if (external) {
+      worker.tick();await worker.drain();
+      worker.tick();await worker.drain();
+    } else db.prepare(`INSERT INTO platform_ai_messages(id,conversation_id,external_id,role,content,status,reply_context)
+      SELECT 'event',conversation_id,'report:'||id,'user','/回收本次新建agent','native_pending',
+        json_object('report_id',id,'coordination',1,'native_submission',json_object('native_id',?,'user_request',0))
+      FROM platform_ai_outbox WHERE dedupe_key=?`).run('native-'+session.id,key);
+    if (scenario==='legacy-command' && external) {
+      finish();
+      const deliver=vi.fn(async (_chat:string,content:string)=>content);
+      setBotTransport(external.id,{status:{state:'connected',message:'',updated_at:''},deliver});
+      try {
+        db.prepare(`UPDATE platform_ai_outbox SET available_at=0,reply_context=json_set(reply_context,'$.manager_report',json(?))
+          WHERE dedupe_key=?`).run(JSON.stringify({action:'send',content:'已完成',close_tab:true}),key);
+        worker.tick();await worker.drain();
+        expect(deliver).toHaveBeenCalledOnce();
+        expect(kill).not.toHaveBeenCalled();
+      } finally {setBotTransport(external.id);}
+      return;
+    }
+    const path='tabs/'+target+'/delete';
+    const close=(request_id:string,reviewed_result_id=result)=>post(path,{request_id,reviewed_result_id});
+    const get=async(path:string)=>(await app.inject({url:'/api/agent-docs/'+path,headers:headers(session.id)})).json();
+    const list=async()=> (await get('tabs?project_id=p-channel')).tabs.find((t:{tab_id:string})=>t.tab_id===target);
+    if (scenario==='notice') db.prepare("UPDATE platform_ai_outbox SET dedupe_key='project-notice:fake' WHERE dedupe_key=?").run(key);
+    if (scenario==='switched') db.prepare("UPDATE sessions SET native_session_id='different' WHERE id=?").run(target);
+    if (scenario==='correction') await post('messages',{request_id:'correction',intent:'blocker',reply_to:task,text:'先保留'},target);
+    if (scenario==='foreign') db.prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(otherUserId,target);
+    if (scenario==='lost-account') db.prepare("UPDATE sessions SET agent_environment_id='provider:missing' WHERE id=?").run(target);
+    if (scenario==='lost-project') {
+      db.prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+      db.prepare("UPDATE projects SET owner_id=? WHERE id='p-channel'").run(otherUserId);
+    }
+    if (scenario==='stale'||scenario==='pending') {
+      const extra=await post('messages',{request_id:'new-work',target_tab_ids:[target],intent:'task',text:'另一项工作'});
+      const next=extra.json().result.results[0];
+      expect(next.status).toBe('submitted');
+      if (scenario==='stale') expect((await post('messages',{request_id:'new-result',reply_to:next.message_id,
+        intent:'result',cleanup_completed:true,text:'其他清理'},target)).json().result.results[0].status).toBe('stored');
+    }
+    if (scenario==='descendant') db.prepare("UPDATE sessions SET parent_session_id=? WHERE id='s-channel'").run(target);
+    if (scenario==='schedule') db.prepare(`INSERT INTO scheduled_tasks(id,user_id,target_type,target_session_id,name,prompt,schedule_kind,schedule_value)
+      VALUES('keep',?,'existing',?,'定时任务','执行','interval','10')`).run(userId,target);
+    if (scenario==='queued') vi.mocked(adapter.input.hasQueuedFollowUp!).mockResolvedValue(true);
+    if (scenario==='busy'||scenario==='question') vi.mocked(adapter.runtime.read).mockImplementation(async context=>({
+      source:'fixture',session_id:context.nativeId,state:scenario==='busy'?'running':'idle',pending_question_count:scenario==='question'?1:0,
+      observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+    }));
+    const allowed=[...cleanupAdapters,'original','task','batch','race'].includes(scenario);
+    const row=await list();
+    if (allowed) expect(row).toMatchObject({state:'idle',cleanup_review:{task_message_id:task,result_message_id:result}});
+    expect(!!row?.can_delete).toBe(allowed);
+    expect((await get('capabilities')).operations.includes('delete-tab')).toBe(allowed);
+    if (!allowed) {
+      const denied=await close('deny');
+      if (['busy','question','queued'].includes(scenario))
+        expect(denied.json().result).toMatchObject({status:'rejected',code:'child_close_not_ready'});
+      else expect(denied.statusCode).toBe(403);
+      expect(kill).not.toHaveBeenCalled();
+      return;
+    }
+    expect((await close('wrong','other')).statusCode).toBe(403);
+    expect((await post(path,{request_id:'purge',delete_history:true})).statusCode).toBe(403);
+    expect((await post('tabs/'+target+'/controls',{request_id:'controls',execution:{model_id:'other'}})).statusCode).toBe(403);
+    if (scenario==='race') {
+      vi.mocked(adapter.input.hasQueuedFollowUp!).mockImplementationOnce(async()=>{
+        db.prepare("UPDATE platform_ai_messages SET status='done' WHERE id='event'").run();
+        return false;
+      });
+      expect((await close('changed')).json().result).toMatchObject({status:'rejected',code:'child_close_not_ready'});
+      expect(kill).not.toHaveBeenCalled();
+      return;
+    }
+    expect((await get('inbox/'+result)).message).toMatchObject({cleanup_completed:true,reply_to:task});
+    if (external) {
+      const search=await app.inject({url:'/api/agent-docs/apis',headers:headers(session.id),query:{q:'后台回收已授权的临时 agent',method:'POST'}});
+      expect(search.json().endpoints[0]).toMatchObject({endpoint_id:'POST /api/agent-docs/tabs/:id/delete'});
+      expect((await mcp(session.id,{action:'close',tab_id:target,request_id:'close',reviewed_result_id:result})).body).toContain('retained');
+    }
+    const receipt=await close('close');
+    expect(receipt.json()).toMatchObject({result:{status:'closed',history_status:'retained'}});
+    expect((await close('close')).json()).toEqual(receipt.json());
+    expect((await close('replay')).statusCode).toBe(403);
+    expect(manager.getSession(target)).toBeTruthy();
+    expect(kill).toHaveBeenCalledOnce();
+  });
+
   it('requires a current user request to delegate and records the originating browser input',async()=>{
     const id=await createWebAgent('协调');
     createProject();

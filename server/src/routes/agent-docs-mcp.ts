@@ -84,7 +84,7 @@ const actionContracts = {
     send: writeAction(['request_id', 'target_tab_ids', 'text'], ['intent', 'batch_id', 'direct_reply', 'after_current_turn', 'retain_child_tab_ids'], {
       schema:dispatchIntent, fields:['intent'], message:'Batch dispatch or direct reply requires task. For a blocker use reply.',
     }),
-    reply: writeAction(['request_id', 'reply_to', 'text'], ['intent']),
+    reply: writeAction(['request_id', 'reply_to', 'text'], ['intent','cleanup_completed']),
     channel_notices: readAction(),
     channel_update: writeAction(['request_id','message_id','text'], [], {
       schema:z.looseObject({text:collaborationInputs.channelUpdate.shape.text}), fields:['text'],
@@ -311,12 +311,13 @@ const agents = z.strictObject({
   intent: send.shape.intent.describe('Dispatch task (required for batches/direct_reply) or note. Reply with progress, blocker for urgent corrections, or one result per task. Check receipt on result_already_reported.'),
   direct_reply: z.boolean().optional().describe('Channel only. Enable direct replies only on explicit request. Default routes via superAgent.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
+  cleanup_completed: send.shape.cleanup_completed.describe('Channel result only. Confirm verified cleanup of the temporary agent. Does not grant authority to close.'),
   after_current_turn: send.shape.after_current_turn.describe('Use with send only. Queue after active turn if supported. Advisory reminders allow queuing. Automatic rules apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
   message_id: tabId.optional().describe('From inbox for read_message, channel_notices for channel actions.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('Stop: native ID from blocker.'),
   turn_id: stopChildTurn.shape.turn_id.optional().describe('Stop: turn ID from blocker.'),
-  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('Close: parent-reviewed result message ID. Enabled schedules block closing.'),
+  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('Close: reviewed result message ID. Channel reports require can_delete and a user-authorized cleanup result. Enabled schedules block closing.'),
   batch_id: create.shape.batch_id.describe('ID returned by open_batch. Use for task dispatch, read_batch or seal_batch.'),
   timeout_seconds: batchTimeout.optional().describe('Deadline in seconds for open_batch. Defaults to 1800.'),
 });
@@ -502,7 +503,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'reply':
       if (!input.reply_to || input.target_tab_ids) return invalid('回传需要原始 reply_to',
         [...(!input.reply_to ? ['reply_to'] : []), ...(input.target_tab_ids ? ['target_tab_ids'] : [])]);
-      return write('/messages', send, { reply_to: input.reply_to, text: input.text, intent: input.intent });
+      return write('/messages', send, { reply_to: input.reply_to, text: input.text, intent: input.intent, cleanup_completed:input.cleanup_completed });
     case 'inbox': return read('/inbox', { cursor });
     case 'read_message': return input.message_id ? read(`/inbox/${input.message_id}`) : invalid('需要 message_id', ['message_id']);
     case 'stop': return tab_id ? write(`/tabs/${tab_id}/stop`, stopChildTurn, { native_id: input.native_id, turn_id: input.turn_id }) : tabRequired();

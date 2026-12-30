@@ -56,6 +56,15 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 
 [批次](batches.md)封批或派工后立即答复。保留需跟进的 agent。回收本渠道创建且已验收的空闲 agent 用 `agents.close`，传 `tab_id`、`cleanup_review.result_message_id` 和独立 `request_id`，保留历史。
 
+## 后台回收临时 agent
+
+只有用户在原聊天直接发送的指令能授权。首行单独写 `/回收本次新建agent` 或 `允许回收本批新建agent`，下一行写任务。已创建时，用户首行写 `/回收任务 <initial_message_id>` 或 `/回收批次 <batch_id>`。撤销用 `/取消回收任务 <initial_message_id>` 或 `/取消回收批次 <batch_id>`。按最后一条匹配指令执行。自由文本、引用、事件和 agent 转述均不能授权。
+
+1. superAgent 用 `agents.create` 带 `initial_message`，保存返回的 `project_id`、`tab_id` 和 `initial_message_id`。创建时未派工、复用、另派任务或直发的 agent 均不走后台回收。
+2. 项目 agent 完成清理并核实后，只向原委派提交一次结果，例如 `{"action":"reply","reply_to":"<initial_message_id>","intent":"result","cleanup_completed":true,"text":"临时进程已退出，目录已移除。","request_id":"cleanup-01"}`。普通结果省略该字段。备用命令 `send-message` 从标准输入读取同一 JSON，移除 action。
+3. superAgent 在关联的单项或批次回传中用 `agents.read_message` 核对原委派、`cleanup_completed` 和完成证据。查 `agents.list` 确认目标空闲且 `can_delete=true`。验收后调用 `{"action":"close","tab_id":"<tab_id>","reviewed_result_id":"<cleanup_review.result_message_id>","request_id":"close-01"}`。只保留历史，确认 `closed` 和 `history_status=retained`。
+4. 有后续工作、队列、待答、活动后代或已启用的定时任务时保留目标。授权失效或 403 时停止。结果未知先查原操作回执，重试沿用原请求 ID 和参数。
+
 ## 跟进项目会话
 
 从渠道直发给已有项目会话时先确认目标 `session_id`、写权限和当前原生 ID。通过 `platform_api.call` 调用 `POST /api/sessions/:id/input`。正文例如 `{"input":"复验后回传结果","source":"conversation","client_id":"review-01","expected_native_id":"opaque-native-id","after_current_turn":true}`。外层另传本次调用的 `request_id`。仅在要等本轮结束时传 `after_current_turn:true`，给子 agent 派工用 `agents.send`。

@@ -452,7 +452,6 @@ export class PlatformAiWorker {
         reportedBody += '\n\n' + destination.batchResults.map(result =>
           formatTaskNotification(result.source_label.slice(0,30),progressExcerpt(result.content,limit))).join('\n\n');
       }
-      let closeResults: {id:string; source_tab_id:string}[] = [];
       if (evaluatesReport) {
         const report = destination.batchResults
           ? readOrQueueChannelReport(item, destination.conversation, metadata.manager_report, resultReadOnWeb, destination.batchResults)
@@ -465,11 +464,6 @@ export class PlatformAiWorker {
           if(metadata.scheduled_notice&&!['smart','custom'].includes(metadata.scheduled_notice.channel))throw new ChannelError('摘要未生成',422,true);
           cancel(metadata.scheduled_notice?.channel==='custom'?'未满足通知条件':'superAgent 已保留在网页');
           return;
-        }
-        if (isHandoffResult && report.close_tab && sourceSession) closeResults = [{id:reference, source_tab_id:sourceSession.id}];
-        if (destination.batchResults && report.close_result_ids) {
-          const reviewed = new Set(report.close_result_ids);
-          closeResults = destination.batchResults.filter(result => reviewed.has(result.id));
         }
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
         const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' | ');
@@ -562,16 +556,8 @@ export class PlatformAiWorker {
           'wecom_sent_at', CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL THEN ? END,
           'sent_at', datetime('now'), 'delivered_content', ?
         )) WHERE id=?`).run(Date.now(),deliveredContent,item.id);
-      if (closeResults.length && destination.conversation.session_id) {
-        // Delivery is already settled. A busy or unauthorized tab stays open.
-        try {
-          const {agentDocsLaunch} = await import('../agent-docs.js');
-          const manager = getSession(destination.conversation.session_id);
-          const credential = manager && agentDocsLaunch(manager)?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
-          if (credential) for (const result of closeResults) await this.app.inject({method:'POST',url:`/api/agent-docs/tabs/${encodeURIComponent(result.source_tab_id)}/delete`,
-            headers:{authorization:'Bearer '+credential},payload:{request_id:'channel-cleanup-'+result.id,reviewed_result_id:result.id}});
-        } catch { this.app.log.warn({conversation_id:destination.conversation.id},'Could not confirm channel task agent closeout'); }
-      }
+      // Never replay legacy model-generated close commands after delivery.
+      // Only the active coordination turn can present an authorized receipt.
     } catch (error) {
       if (error instanceof AiClientBusyError) {
         getDb().prepare(`UPDATE platform_ai_outbox SET status='pending', attempts=attempts-1,

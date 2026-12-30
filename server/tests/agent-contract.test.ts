@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.45.1');
+    expect(contract.version).toBe('7.46.0');
     expect(contract.authentication.customerModels).toContain('/chat/completions');
     expect(contract.authentication.customerModels).toContain('max_tokens=16');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
@@ -150,6 +150,9 @@ describe('Agent API contract', () => {
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
+    expect(closeChild).toContain('/回收批次');
+    expect(closeChild).toContain('cleanup_completed');
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('cleanup_completed=true');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage')?.description).toContain('verified native children');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage'&&e.method==='GET')?.description).toContain('descendant agents');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='POST')?.description).toContain('same Agent, Provider and account');

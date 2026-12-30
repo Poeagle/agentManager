@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 渠道后台回收
+
+7.46.0 起，用户可在直接请求或创建后的任务、批次指令中授权回收。渠道项目 agent 用 `agents.reply` 提交结构化清理回执。仅当前关联回传可在原权限范围内验收并保留历史关闭。用「后台回收已授权的临时 agent」查询入口，见[授权、撤销和验收](../server/src/data/agent-skills/agent-docs/references/channels.md#后台回收临时-agent)。
+
 ## 账号排名
 
 7.45.0 起，管理员通过 `codex_account.insights` 查询「项目加速请求占比」。本轮和单日排名行可返回 `accelerated_requests`。分母是同一行的 `requests`，不跨层相加。参见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。

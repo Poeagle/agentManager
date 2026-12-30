@@ -46,6 +46,8 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 ## 验收后关闭
 
+渠道 superAgent 处理后台事件时，按[后台回收临时 agent](channels.md#后台回收临时-agent)核验授权和清理回执。渠道跨项目创建的 agent 可以没有父 ID。
+
 单项结果、批次回传或接手已有协作后，先核对该项证据。验收通过且没有跟进或明确待命用途时，在本轮汇总前关闭空闲的直属子 agent。通过 `list-tabs --children --include-ended` 查 `cleanup_review`，用其中的 `result_message_id` 关闭：
 
 ```sh

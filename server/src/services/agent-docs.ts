@@ -1,3 +1,4 @@
+import { agentDocsBatchLimits } from './agent-docs-batches.js';
 import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
 import { canReadChannelConversation, channelConversationForSession } from './platform-ai/channel-tabs.js';
@@ -172,6 +173,56 @@ function activeChannelReport(chatId:string,native:string|null|undefined) {
     WHERE m.conversation_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.coordination')=1
       AND json_extract(m.reply_context,'$.native_submission.native_id')=? AND o.status IN ('pending','sending','sent')
       AND m.external_id='report:'||o.id LIMIT 1`).get(chatId,native) as {dedupe_key:string;reply_context:string}|undefined;
+}
+
+// A report can only spend the grant for the exact task created with the tab.
+// Match durable dispatch and receipt edges, never the model's event text.
+export function channelCleanupGrants(session:AgentSession) {
+  if (!session.id || session.project_id || !channelReportPending(session) || !agentDocsAllowed(session,'collaborate')) return [];
+  const chat = authorizedChannel(session);
+  const report = chat && activeChannelReport(chat.id,nativeConversationId(session));
+  if (!chat || !report) return [];
+  // Fail closed if more than one pending report could be using this credential.
+  if (getDb().prepare(`SELECT 1 FROM platform_ai_messages WHERE conversation_id=? AND status='native_pending'
+      AND json_extract(reply_context,'$.report_id') IS NOT NULL LIMIT 1 OFFSET 1`).get(chat.id)) return [];
+  const meta = JSON.parse(report.reply_context);
+  const delegation = channelDelegation(session.id,report.dedupe_key,meta);
+  if (!delegation) return [];
+  const batch = 'batchId' in delegation;
+  if (!batch && !report.dedupe_key.startsWith('channel-handoff:')) return [];
+  const results = batch ? meta.batch_result_ids : [report.dedupe_key.slice('channel-handoff:'.length)];
+  if (!Array.isArray(results) || !results.length || results.length>agentDocsBatchLimits.batch_tasks) return [];
+  return getDb().prepare(`
+    SELECT t.id AS task, r.id AS result, r.source_tab_id AS target, r.cleanup_native_id AS native,
+      json_extract(o.result,'$.project_id') AS project, json_extract(o.result,'$.applied_execution.agent_id') AS agent,
+      json_extract(o.result,'$.applied_execution.environment_id') AS environment
+    FROM agent_docs_handoffs r JOIN agent_docs_handoffs t ON t.id=r.reply_to
+    JOIN agent_docs_operations o ON o.tab_id=t.source_tab_id AND o.request_id=t.request_id
+    JOIN platform_ai_messages u ON u.id=t.channel_request_id AND u.conversation_id=@chat
+    WHERE r.id IN (SELECT value FROM json_each(@results)) AND r.intent='result' AND r.status='stored'
+      AND r.cleanup_state='reported' AND r.target_tab_id=@source AND r.source_tab_id=t.target_tab_id
+      AND t.source_tab_id=@source AND t.intent='task' AND t.reply_to IS NULL AND t.channel_direct=0
+      AND t.status IN ('submitted','queued') AND t.channel_request_id=@request
+      AND t.batch_id IS r.batch_id AND t.batch_id IS o.batch_id
+      AND (t.id=@task OR t.batch_id=@batch) AND o.state='settled'
+      AND json_extract(o.result,'$.launch_status')='ready' AND json_extract(o.result,'$.tab_id')=r.source_tab_id
+      AND json_extract(o.result,'$.initial_message_id')=t.id AND json_extract(o.result,'$.initial_message_status')=t.status
+      AND u.status='done' AND (
+        SELECT m.status='done' AND json_extract(m.reply_context,'$.native_submission.cleanup.allow')=1 FROM platform_ai_messages m
+        WHERE m.conversation_id=@chat AND m.rowid>=u.rowid AND m.role='user' AND m.status IN ('done','native_pending')
+          AND json_extract(m.reply_context,'$.native_submission.user_request')=1
+          AND json_extract(m.reply_context,'$.report_id') IS NULL
+          AND json_extract(m.reply_context,'$.native_submission.cleanup.user')=@user
+          AND json_extract(m.reply_context,'$.native_submission.cleanup.session')=@source
+          AND CASE json_extract(m.reply_context,'$.native_submission.cleanup.scope')
+            WHEN 'request' THEN m.id=u.id
+            WHEN 'task' THEN json_extract(m.reply_context,'$.native_submission.cleanup.id')=t.id
+            WHEN 'batch' THEN json_extract(m.reply_context,'$.native_submission.cleanup.id')=t.batch_id END
+        ORDER BY m.rowid DESC LIMIT 1
+      )=1
+    `).all({source:session.id,chat:chat.id,user:chat.user_id,request:delegation.requestId,
+      results:JSON.stringify(results),task:batch?null:delegation.id,batch:batch?delegation.batchId:null}) as
+    {task:string;result:string;target:string;native:string;project:string;agent:string;environment:string|null}[];
 }
 
 export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' | 'collaborate' | 'notify' = 'read', canUse:typeof userCanUseSessionTool & {isRetired?:typeof isRetiredEnvironment}=userCanUseSessionTool) {

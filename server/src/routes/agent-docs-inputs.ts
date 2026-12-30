@@ -90,6 +90,7 @@ const send = z.object({
   request_id: tabId,
   target_tab_ids: z.array(tabId).min(1).max(LIMITS.targets).refine(items => new Set(items).size === items.length).optional(),
   reply_to: tabId.optional(),
+  cleanup_completed: z.literal(true).optional(),
   intent: z.enum(['task', 'progress', 'result', 'note', 'blocker']).optional(),
   batch_id: tabId.optional(),
   text: message,
@@ -97,6 +98,7 @@ const send = z.object({
   direct_reply: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
 }).strict()
+  .refine(input => !input.cleanup_completed || !!input.reply_to && input.intent==='result', {path:['cleanup_completed']})
   .refine(input => !!input.target_tab_ids !== !!input.reply_to, {path:['target_tab_ids']})
   .refine(input => !input.after_current_turn || !!input.target_tab_ids, {path:['after_current_turn']})
   .refine(input => input.reply_to ? !input.batch_id && !input.direct_reply : dispatchIntent.safeParse(input).success, {path:['intent']});
