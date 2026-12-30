@@ -119,6 +119,8 @@ curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 {"model":"<模型 ID>","input":"你好","stream":true,"store":false,"prompt_cache_key":"<稳定的会话 ID>"}
 ```
 
+Codex 订阅的 Responses 可在上例加入 `"max_output_tokens":512` 限制输出。旧客户端可传 `max_tokens`，两个都有值时优先前者。客户端函数可以用 `tools` 和 `tool_choice`，也兼容旧写法 `"functions":[{"name":"read","parameters":{"type":"object"}}],"function_call":{"name":"read"}`。只声明本地执行的函数。工具结果用 `call_id` 配对。若上游 HTTP 400 明确拒绝加密推理项，网关可去掉这些可选项、保留消息和工具结果后再提交一次。受理次数仍计一次。超时或断线后先核对记录。
+
 Codex 订阅的 Responses 客户端可选用回合状态。例如使用上例的稳定 `prompt_cache_key`，如果收到 `x-codex-turn-state` 响应头，在同一回合提交工具结果时加入 `x-codex-turn-state: <上次响应头原值>`，同时提交完整历史。也可使用稳定的 `session-id`。状态限同一账号、Key、会话和模型，15 分钟有效。新回合丢弃，不要记录或分享。缺失、失效或不匹配时按完整历史处理。上游 429 若含有效 `Retry-After`，按秒数或 HTTP 日期等待。先确认调用结果，再决定是否重试。
 
 查手动 Key 的逐次调用，用 `platform_api.call` 传 `{"resource":"customer_key","operation":"calls","path_params":{"id":"<手动 Key ID>"},"query":{"limit":15}}`。按受理顺序倒序，`limit` 为 1–50，下一页将 `next_cursor` 放入 `query.before`，为空即结束。查 `calls[]` 的 IP、模型、状态、输入/缓存/输出/推理 Token、首字和总耗时（毫秒）、流式生成速度（Token/s）。缺失指标为 null。400 检查分页，403 核对管理员身份，404 核对手动 Key ID。

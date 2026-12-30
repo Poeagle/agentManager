@@ -92,11 +92,12 @@ export async function openGateway(
         res.writeHead(403).end();
         return;
       }
+      const route = source.route(binding);
+      if (chat !== useChatCompletions(route, model)) throw Error();
+      if (!chat) route.normalizeResponses?.(payload);
       // Title and other auxiliary requests must never enter the public reply.
       if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
         events = observe?.();
-      const route = source.route(binding);
-      if (chat !== useChatCompletions(route, model)) throw Error();
       const url = new URL(route.baseUrl);
       url.pathname =
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;

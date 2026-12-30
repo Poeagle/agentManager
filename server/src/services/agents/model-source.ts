@@ -71,6 +71,8 @@ export interface ModelSource {
   route(binding: string): {
     delegated?: boolean;
     promptCacheKey?: boolean;
+    // Translate supported aliases before the gateway validates inline tools and groups the request.
+    normalizeResponses?: (payload: Record<string, unknown>) => void;
     // Only adapters that issue scoped, opaque continuation values opt in.
     turnStateHeader?: string;
     send?: (

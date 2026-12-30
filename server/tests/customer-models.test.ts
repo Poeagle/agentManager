@@ -478,6 +478,108 @@ it('scopes subscription turn state to a key and session, without relaying client
   }
 });
 
+it('accepts legacy client functions and limits on subscription Responses only', async () => {
+  const key = await subscriptionKey();
+  upstream.mockImplementation(
+    async () =>
+      new Response(
+        'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  );
+  const fn = { name: 'read', description: 'local', parameters: { type: 'object' }, strict: true };
+  const body = {
+    model: 'm1',
+    input: 'hello',
+    stream: true,
+    max_tokens: 89,
+    functions: [fn],
+    function_call: { name: 'read' },
+  };
+  expect((await send(key, body)).statusCode).toBe(200);
+  const forwarded = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(forwarded).toMatchObject({
+    input: [{ type: 'message', role: 'user', content: 'hello' }],
+    max_output_tokens: 89,
+    tools: [{ type: 'function', ...fn }],
+    tool_choice: { type: 'function', name: 'read' },
+  });
+  expect(forwarded).not.toHaveProperty('functions');
+  expect(forwarded).not.toHaveProperty('max_tokens');
+  const tool = { type: 'function', function: fn };
+  const second = {
+    ...question,
+    tools: [tool],
+    tool_choice: tool,
+    max_tokens: 90,
+    max_output_tokens: 98,
+    input: [
+      ...question.input,
+      { type: 'function_call', name: 'read', call_id: 'c', arguments: '{}' },
+      { role: 'tool', tool_call_id: 'c', content: [{ type: 'text', text: 'result' }] },
+    ],
+  };
+  expect((await send(key, second)).statusCode).toBe(200);
+  const next = JSON.parse(upstream.mock.calls[1][1].body);
+  expect(next.max_output_tokens).toBe(98);
+  expect(next.input.at(-1)).toEqual({ type: 'function_call_output', call_id: 'c', output: 'result' });
+  expect(next.tools[0]).toMatchObject({ type: 'function', ...fn });
+  expect(next.tool_choice).toEqual({ type: 'function', name: 'read' });
+  await send(key, { ...question, max_output_tokens: null });
+  expect(JSON.parse(upstream.mock.calls[2][1].body)).not.toHaveProperty('max_output_tokens');
+  for (const invalid of [
+    { functions: [{ type: 'image_generation' }] },
+    { function_call: { type: 'file_search' } },
+    { functions: 123 },
+  ]) {
+    expect((await send(key, { ...body, ...invalid })).statusCode).toBe(400);
+  }
+  expect(upstream).toHaveBeenCalledTimes(3);
+});
+
+it('repairs rejected optional reasoning once without replaying accepted or unrelated errors', async () => {
+  const key = await subscriptionKey();
+  const turn = {
+    ...question,
+    input: [{ type: 'reasoning', encrypted_content: 'fixture' }, ...question.input],
+  };
+  const reject = (status = 400, code = 'invalid_encrypted_content') =>
+    Response.json({ error: { code, message: 'private' } }, { status });
+  upstream
+    .mockResolvedValueOnce(reject())
+    .mockResolvedValueOnce(
+      new Response(
+        'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    );
+  const result = await send(key, turn);
+  expect(result.statusCode).toBe(200);
+  expect(result.body).not.toContain('private');
+  const [first, second] = upstream.mock.calls.map(([, init]) => JSON.parse(init.body));
+  expect(first.input).toEqual(turn.input);
+  expect(second).toEqual({ ...first, input: question.input });
+  upstream.mockImplementation(async () => reject());
+  expect((await send(key, turn)).statusCode).toBe(400);
+  expect(upstream).toHaveBeenCalledTimes(4);
+  await send(key, question);
+  upstream.mockResolvedValueOnce(reject(400, 'other'));
+  await send(key, turn);
+  upstream.mockResolvedValueOnce(reject(500));
+  await send(key, turn);
+  expect(upstream).toHaveBeenCalledTimes(7);
+  upstream.mockResolvedValueOnce(new Response('bad json', { status: 400 }));
+  expect((await send(key, turn)).statusCode).toBe(400);
+  upstream.mockResolvedValueOnce(
+    Response.json(
+      { error: { code: 'invalid_encrypted_content', message: 'x'.repeat(65536) } },
+      { status: 400 },
+    ),
+  );
+  expect((await send(key, turn)).statusCode).toBe(400);
+  expect(upstream).toHaveBeenCalledTimes(9);
+});
+
 it('does not accept expired or malformed turn hints', () => {
   const scope = turnStateScope('example', 'fake@example.invalid');
   const ticket = scope.issue('opaque');
@@ -490,7 +592,7 @@ it('does not accept expired or malformed turn hints', () => {
 });
 
 it.runIf(typeof zlib.zstdDecompressSync === 'function')(
-  'compresses only large subscription HTTP bodies when opted in',
+  'compresses all nonempty subscription HTTP bodies when opted in',
   async () => {
     const key = await subscriptionKey();
     const big = { ...question, input: 'hello '.repeat(5000) };
@@ -506,7 +608,8 @@ it.runIf(typeof zlib.zstdDecompressSync === 'function')(
     await send(key, question);
     await send(key, big);
     const init = upstream.mock.calls.map(([, init]) => init);
-    expect(init.map((i) => new Headers(i.headers).get('content-encoding'))).toEqual([null, null, 'zstd']);
+    expect(init.map((i) => new Headers(i.headers).get('content-encoding'))).toEqual([null, 'zstd', 'zstd']);
+    expect(JSON.parse(zlib.zstdDecompressSync(init[1].body).toString()).model).toBe('m1');
     expect(init[2].body.length).toBeLessThan(init[0].body.length);
     expect(zlib.zstdDecompressSync(init[2].body).toString()).toEqual(init[0].body);
   },
@@ -547,7 +650,11 @@ it('negotiates subscription WebSockets, only falling back before submission on u
       (headers) => new WebSocket('ws://127.0.0.1:' + (http.address() as any).port, { headers }),
     );
     vi.stubEnv('AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT', 'websocket');
-    const first = await send(key, question, { session_id: 'one' });
+    const first = await send(
+      key,
+      { ...question, max_output_tokens: 120 },
+      { session_id: 'one', 'user-agent': 'client-a', version: 'private-a', originator: 'client-a' },
+    );
     expect(first.statusCode).toBe(200);
     expect(first.body).toContain('response.completed');
     expect(sent[0]).toMatchObject({
@@ -557,6 +664,8 @@ it('negotiates subscription WebSockets, only falling back before submission on u
       input: question.input,
     });
     expect(sent[0]).not.toHaveProperty('stream');
+    expect(sent[0].max_output_tokens).toBe(120);
+    expect(sent[0]).not.toHaveProperty('client_metadata');
     expect(handshakes[0]['openai-beta']).toContain('responses_websockets');
     const state = 'x-codex-turn-state';
     const next = await send(
@@ -592,6 +701,15 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect((await send(key, question)).body).toContain('response.completed');
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(4);
+    const httpHeaders = new Headers(upstream.mock.calls[0][1].headers);
+    expect(httpHeaders.get('version')).toMatch(/^\d+\.\d+\.\d+/);
+    for (const headers of handshakes) {
+      expect(headers.originator).toBe('octoally');
+      expect(headers.version).toBe(httpHeaders.get('version'));
+      expect(headers['user-agent']).toBe('OctoAlly/' + headers.version);
+    }
+    expect(handshakes[0].session_id).toBe(handshakes[1].session_id);
+    expect(handshakes[0].session_id).not.toBe(handshakes[2].session_id);
   } finally {
     for (const client of ws.clients) client.terminate();
     await Promise.all([

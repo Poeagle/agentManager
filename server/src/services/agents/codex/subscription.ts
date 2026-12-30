@@ -2,7 +2,15 @@ import { accountLabel } from '../api-keys.js';
 import { subscriptionWebSocket } from './subscription-websocket.js';
 import { subscriptionDispatcher, subscriptionEndpoint } from './subscription-transport.js';
 import { modelAccount, ModelSetupError, retryAfter, type AccountSource, type ModelRequestOptions } from '../model-source.js';
-import { subscriptionBody, subscriptionClient, turnStateHeader, turnStateScope } from './subscription-request.js';
+import {
+  normalizeSubscriptionResponses,
+  rejectsReasoning,
+  subscriptionBody,
+  subscriptionClient,
+  subscriptionInput,
+  turnStateHeader,
+  turnStateScope,
+} from './subscription-request.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
@@ -196,7 +204,9 @@ export async function sendSubscription(
   const key = createHash('sha256')
     .update(JSON.stringify([user, account, conversation, payload.model]))
     .digest('hex');
-  const input = typeof payload.input === 'string' ? [{ role: 'user', content: payload.input }] : payload.input;
+  const input = typeof payload.input === 'string'
+    ? (payload.input.trim() ? [{ type: 'message', role: 'user', content: payload.input }] : [])
+    : payload.input;
   if (!Array.isArray(input)) return new Response(null, { status: 400 });
   // This endpoint requires SSE, store=false and full history. Preserve order,
   // tool call IDs and encrypted reasoning, including when the SDK reconnects.
@@ -222,9 +232,8 @@ export async function sendSubscription(
     model: payload.model,
     instructions: instructions ?? payload.instructions ?? '',
     store: false,
-    input: (instructions !== undefined ? input.slice(1) : input).map((item) =>
-      item?.role === 'system' ? { ...item, role: 'developer' } : item,
-    ),
+    input: (instructions !== undefined ? input.slice(1) : input).map(subscriptionInput),
+    max_output_tokens: payload.max_output_tokens ?? undefined,
     tools: payload.tools,
     tool_choice: payload.tool_choice,
     parallel_tool_calls: payload.parallel_tool_calls,
@@ -293,10 +302,18 @@ export async function sendSubscription(
   };
   const requestedAt = Date.now();
   let response = await send(false);
-  // Retry only explicit authentication rejection. Never replay an accepted turn.
+  // Each repair requires an explicit rejection. Never replay an accepted turn.
   if (response.status === 401) {
     await response.body?.cancel();
     response = await send(true);
+  }
+  if (!websocket && response.status === 400) {
+    const history = request.input.filter((item) => !(item?.type === 'reasoning' && item.encrypted_content));
+    if (history.length && history.length < request.input.length && (await rejectsReasoning(response))) {
+      request.input = history;
+      encoded = undefined;
+      response = await send(false);
+    }
   }
   if (!response.ok) {
     await response.body?.cancel();
@@ -330,6 +347,7 @@ export const codexAccounts: AccountSource = {
   route(binding) {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
+      normalizeResponses: normalizeSubscriptionResponses,
       turnStateHeader,
       send: (...args) => sendSubscription(binding.slice(9), ...args),
     };

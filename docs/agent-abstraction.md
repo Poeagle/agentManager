@@ -29,11 +29,15 @@ flowchart TB
 
 创建时按引擎展示一项「账号 / API Key」，其中包含已授权的可用账号和 API。切换引擎按来源标识匹配，创建后固定环境，撤权、模型不兼容或来源失效时拒绝请求。原生会话保留自身的历史、工具和恢复协议。托管引擎通过 ModelSource 选择模型和推理强度。使用权不包含环境控制权、凭据导出或将订阅转换成 API Key 的权限。
 
-Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。仅明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
+Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
 
-Codex 订阅默认用 HTTP，客户端标识为 OctoAlly。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 且压缩后变小时才压缩至少 16 KiB 的 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+Codex 订阅默认用 HTTP，客户端标识为 OctoAlly。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+
+`ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。旧版函数和嵌套函数转成客户端工具，保留调用 ID。HTTP 和 WebSocket 共用 OctoAlly 的名称和包版本，不信任客户端自报的版本、来源和设备信息。不同 Key、登录身份和会话继续隔离。
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
+
+与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[可选指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对照时，分别检查客户端名称、版本和会话隔离。OctoAlly 保留自己的产品标识，不模拟官方客户端，也不将多位用户归并成同一设备。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
 
 手动 Key 的逐次调用由网关在受理后统一计时。直连和订阅适配器通过 `ModelRequestTiming` 在每次 HTTP 发送前和收到响应头时报告边界，包括订阅刷新后的重试。授权与网络等待分别累计，首个流事件和有效输出由同一条转发流观测。见[调用耗时口径](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
@@ -811,7 +815,7 @@ Pi、OpenCode 和 DeepSeek Harness 直接使用平台回环端口和账号固定
 
 手动 Key 的校验仍用摘要。新签发的密钥用平台凭据密钥加密存储，只有签发管理员可按需查看有效密钥，撤销时清空密文。旧版只保留摘要的 Key 继续有效，无法恢复原文。按 Key 聚合来源 IP，模型列表探测单独计数。超过 256 个地址后新增地址汇总到其他来源。
 
-Codex 订阅的模型请求复用 HTTPS 连接。仅在客户端尚未取得可发送请求的连接、出现临时解析错误或连接中断等瞬时故障时，重新建连至多两次，每次建连限时 7 秒。证书错误直接失败。除原有的明确 401 刷新授权外，已提交或送达情况不明的推理请求不会重发。一次受理只占一次请求次数。明确未发送的授权和建连失败按零 Token、零金额结算，存量未知用量不变。缺少响应头且无法判断送达时保留未知用量。调用摘要仅记录固定分类，不记录底层异常原文。
+Codex 订阅的模型请求复用 HTTPS 连接。仅在客户端尚未取得可发送请求的连接、出现临时解析错误或连接中断等瞬时故障时，重新建连至多两次，每次建连限时 7 秒。证书错误直接失败。仅明确的 401 可刷新授权一次，HTTP 400 返回 `invalid_encrypted_content` 时可去掉可选加密推理项并重新提交一次，保留消息和工具结果。已接受或送达情况不明的请求不会重发。一次受理只占一次请求次数。明确未发送的授权和建连失败按零 Token、零金额结算，存量未知用量不变。缺少响应头且无法判断送达时保留未知用量。调用摘要仅记录固定分类，不记录底层异常原文。
 
 手动 Key 按受理顺序记录推理调用，探测和未受理请求除外。每把 Key 最多保留最近 1000 行和 100 条加密正文，全局上限分别为 20000 和 1000。请求和输出各限 65536 字符，超限标记截断，不采集鉴权头和上游报错原文。只有签发管理员可以查看正文或补录与已有摘要匹配的原 Key。流式生成速度按首末输出增量之间的秒数和回执输出 Token 数减一估算。非流式或缺少测量条件时留空。
 

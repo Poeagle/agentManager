@@ -266,7 +266,10 @@ it.each(['pi', 'deepseek', 'opencode'])(
         reasoning: { effort: 'high' },
         tools: [{ type: 'function', name: 'read' }],
       });
-      expect(body).not.toHaveProperty('max_output_tokens');
+      expect(body.max_output_tokens).toBe(100);
+      const identity = new Headers(init.headers);
+      expect(identity.get('user-agent')).toBe('OctoAlly/' + identity.get('version'));
+      expect(identity.get('originator')).toBe('octoally');
       expect(body.prompt_cache_key).not.toBe('random-client-value');
       expect(new Headers(init.headers).get('session_id')).toBe(body.prompt_cache_key);
       return body.prompt_cache_key;
@@ -305,10 +308,14 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
         url: '/claude-providers/' + provider.id + '/v1/messages',
         method: 'POST',
         headers: { 'x-api-key': key,...grant.headers },
-        payload: { model, messages: [{ role: 'user', content: 'hi' }] },
+        payload: { model, messages: [{ role: 'user', content: 'hi' }], max_tokens: 321 },
       });
     expect((await send('wrong')).statusCode).toBe(401);
     const result = await send(provider.authToken);
+    expect(JSON.parse(upstream.mock.calls[0][1].body).max_output_tokens).toBe(321);
+    const identity = new Headers(upstream.mock.calls[0][1].headers);
+    expect(identity.get('originator')).toBe('octoally');
+    expect(identity.get('user-agent')).toBe('OctoAlly/' + identity.get('version'));
     expect(result.statusCode).toBe(200);
     expect(result.json()).toMatchObject({
       content: [{ type: 'text', text: 'hello' }],

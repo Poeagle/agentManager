@@ -472,6 +472,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           };
         }
         const body = req.body as Record<string, unknown>;
+        if (path === 'responses' && body && typeof body === 'object' && !Array.isArray(body))
+          source.route.normalizeResponses?.(body);
         const invalid = validateInline(body, path === 'chat/completions');
         if (invalid) {
           req.log.info({ protocol: path, code: invalid }, 'Rejected customer model request');

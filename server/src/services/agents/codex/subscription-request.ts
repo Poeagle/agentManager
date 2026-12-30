@@ -6,6 +6,7 @@ const { version } = createRequire(import.meta.url)('../../../../package.json');
 export const subscriptionClient = {
   'user-agent': 'OctoAlly/' + version,
   originator: 'octoally',
+  version: String(version),
 };
 
 export const turnStateHeader = 'x-codex-turn-state';
@@ -38,12 +39,95 @@ export async function subscriptionBody(body: string) {
   if (
     process.env.AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD === 'true' &&
     typeof zlib.zstdCompress === 'function' &&
-    Buffer.byteLength(body) >= 16 * 1024
+    body.length > 0
   ) {
-    const compressed = await new Promise<Buffer<ArrayBuffer>>((resolve, reject) =>
+    return new Promise<Buffer<ArrayBuffer>>((resolve, reject) =>
       zlib.zstdCompress(body, (error, data) => (error ? reject(error) : resolve(data))),
     );
-    if (compressed.length < Buffer.byteLength(body)) return compressed;
   }
   return body;
+}
+
+type Json = Record<string, any>;
+
+function hasName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+// Only translate local function declarations. Invalid legacy fields are left
+// in place so the customer gateway rejects them before admitting a request.
+export function normalizeSubscriptionResponses(payload: Json) {
+  if ('max_tokens' in payload) {
+    payload.max_output_tokens ??= payload.max_tokens;
+    delete payload.max_tokens;
+  }
+  if (Array.isArray(payload.functions) && payload.functions.every((fn) => hasName(fn?.name))) {
+    payload.tools = payload.functions.map((fn: Json) => ({ type: 'function', function: fn }));
+    delete payload.functions;
+  }
+  if (typeof payload.function_call === 'string' || hasName(payload.function_call?.name)) {
+    payload.tool_choice =
+      typeof payload.function_call === 'string'
+        ? payload.function_call
+        : { type: 'function', name: payload.function_call.name };
+    delete payload.function_call;
+  }
+  if (Array.isArray(payload.tools)) {
+    for (const tool of payload.tools) {
+      if (tool?.type !== 'function' || hasName(tool.name) || !hasName(tool.function?.name)) continue;
+      for (const field of ['name', 'description', 'parameters', 'strict'])
+        if (field in tool.function && !(field in tool)) tool[field] = tool.function[field];
+    }
+  }
+  const choice = payload.tool_choice;
+  if (choice?.type === 'function') {
+    const name = hasName(choice.name) ? choice.name.trim() : choice.function?.name;
+    payload.tool_choice =
+      hasName(name) &&
+      Array.isArray(payload.tools) &&
+      payload.tools.some((tool: Json) => tool?.type === 'function' && tool.name === name)
+        ? { type: 'function', name }
+        : 'auto';
+  }
+}
+
+export function subscriptionInput(item: Json) {
+  if (item?.role === 'system') return { ...item, role: 'developer' };
+  if (item?.role !== 'tool') return item;
+  const id = [item.call_id, item.tool_call_id, item.id].find(hasName);
+  if (!id) return { type: 'message', role: 'user', content: item.content };
+  const text = Array.isArray(item.content)
+    ? item.content
+        .map((part: Json) => part?.text)
+        .filter(hasName)
+        .join('\n')
+    : item.content;
+  const fallback = typeof item.output === 'string' ? item.output : JSON.stringify(item.content ?? '');
+  return { type: 'function_call_output', call_id: id.trim(), output: text || fallback };
+}
+
+// A rejected optional reasoning item can be omitted without changing messages
+// or tool results. Never inspect a successful response or infer rejection from
+// a transport error. Read only a bounded JSON error and discard its contents.
+export async function rejectsReasoning(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return false;
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 64 * 1024) return false;
+      if (value.byteLength) chunks.push(value);
+    }
+    const { error } = JSON.parse(Buffer.concat(chunks).toString());
+    return error?.code === 'invalid_encrypted_content';
+  } catch {
+    return false;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
