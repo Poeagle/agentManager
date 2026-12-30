@@ -622,6 +622,7 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
   const model='fixture-model';
   let sdk={ forwarding:'direct',concurrency:4,instances:1,idle_seconds:120 };
   let manual='direct';
+  let ready = false;
   const writes: Record<string,unknown>[]=[];
   await page.route('**/api/agent-management/customer-keys**',async route=>{
     const request=route.request();
@@ -634,7 +635,7 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
     }
     const usage={account:id,models:[model],today:0,requests:0,receipts:0,input_tokens:null,output_tokens:null,cached_tokens:null};
     return route.fulfill({json:{
-      accounts:[{id,name:'Codex · fixture',kind:'Codex',enabled:true,base_url:'http://localhost/api/v1',models:[{model,protocol:'responses'}],sdk}],
+      accounts:[{id,name:'Codex · fixture',kind:'Codex',enabled:true,base_url:'http://localhost/api/v1',models:[{model,protocol:'responses'}],sdk:{...sdk,state:manual==='sdk'?(ready?'ready':'warming'):'idle'}}],
       internal_keys:[{...usage,id:'internal-'+id,agents:[],forwarding:sdk.forwarding}],
       keys:[{...usage,id:'manual',name:'Test SDK',forwarding:manual,can_edit:true,concurrency_limit:4,
         daily_limit:100,expires_at:Date.now()+86400000,revoked_at:null}],local_only:true,network:'local',
@@ -655,7 +656,9 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
   await page.getByRole('dialog',{name:'API Key 已创建'}).getByRole('button',{name:'完成'}).click();
   expect(writes[0]).toMatchObject({account:id,forwarding:'sdk'});
   const manualRow=panel.locator('tr').filter({hasText:'Test SDK'});
-  await expect(manualRow.getByText('Codex SDK')).toBeVisible();
+  await expect(manualRow.getByText('Codex SDK · 预热中')).toBeVisible();
+  ready = true;
+  await expect(manualRow.getByText('Codex SDK · 就绪')).toBeVisible();
   await manualRow.getByRole('button',{name:'编辑'}).click();
   const edit=page.getByRole('dialog',{name:'编辑 API Key'});
   await edit.getByLabel('转发方式').selectOption('direct');
@@ -672,7 +675,11 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
   await expect(dialog.getByRole('alert')).toContainText('不能超过');
   await dialog.getByLabel('账号 SDK 总并发').fill('6');
   await dialog.getByLabel('空闲回收').fill('60');
+  const prewarm = dialog.getByLabel('常驻预热 1 个实例');
+  await expect(prewarm).not.toBeChecked();
+  await prewarm.check();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await dialog.getByRole('button',{name:'保存'}).click();
   await expect(row.getByText('Codex SDK')).toBeVisible();
-  expect(writes[2]).toEqual({forwarding:'sdk',instances:5,concurrency:6,idle_seconds:60});
+  expect(writes[2]).toEqual({forwarding:'sdk',instances:5,concurrency:6,idle_seconds:60,prewarm:true});
 });

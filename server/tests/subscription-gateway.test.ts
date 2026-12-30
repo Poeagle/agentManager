@@ -508,7 +508,7 @@ it.each(['pi','opencode','deepseek','freehand'])('applies internal forwarding ed
     expect(first.status).toBe(200);
     await first.text();
     expect(upstream).toHaveBeenCalledOnce();
-    getDb().prepare("INSERT INTO model_sdk_settings VALUES(?,'sdk',4,1,120)").run(account);
+    getDb().prepare("INSERT INTO model_sdk_settings(account,forwarding,concurrency,instances,idle_seconds) VALUES(?,'sdk',4,1,120)").run(account);
     const second=await call();
     expect(second.status).toBe(200);
     expect(await second.text()).toContain('hello');

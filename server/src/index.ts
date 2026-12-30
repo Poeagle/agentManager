@@ -24,6 +24,7 @@ import fastifyStatic from '@fastify/static';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
 import {runRequestedSplit} from './db/maintenance.js';
+import {startSdkPrewarm,stopSdkPrewarm} from './services/agents/sdk-prewarm.js';
 import {stopSdkPool} from './services/agents/codex/sdk-runtime.js';
 import {closeDb,initDb,getDb} from './db/index.js';
 import {startHistoryReads} from './services/prompt-context.js';
@@ -150,6 +151,7 @@ async function start() {
   startScheduledTaskScheduler();
   stopDreams = startDreamScheduler();
   startEngineBalance();
+  if (config.manageCodexEngines) startSdkPrewarm();
   startSessionStatistics();
   stopHistoryReads=startHistoryReads();
   startProviderBillingSync();
@@ -264,7 +266,9 @@ async function shutdown(exitCode = 0): Promise<void> {
 
   // Local SDK turns still need their tools and live connections while draining.
   stopScheduledTaskScheduler();
+  const sdkStopped = stopSdkPrewarm();
   await stopDreams?.();
+  await sdkStopped;
   if (exitCode === 0) {
     const deadline = AbortSignal.timeout(60_000);
     const drained = agentDescriptors().map(async ({id}) => {

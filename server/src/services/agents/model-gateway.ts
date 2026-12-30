@@ -174,9 +174,10 @@ export function recordModelUsage(
 }
 
 export function sdkSettings(account: string) {
-  return getDb().prepare('SELECT forwarding,concurrency,instances,idle_seconds FROM model_sdk_settings WHERE account=?')
-    .get(account) as (import('./model-source.js').SdkLimits & {forwarding: 'direct' | 'sdk'}) | undefined ??
-    { forwarding: 'direct' as const, concurrency: 4, instances: 1, idle_seconds: 120 };
+  const row = getDb().prepare('SELECT forwarding,concurrency,instances,idle_seconds,prewarm_user IS NOT NULL AS prewarm FROM model_sdk_settings WHERE account=?')
+    .get(account) as (import('./model-source.js').SdkLimits & {forwarding: 'direct' | 'sdk'; prewarm: number}) | undefined;
+  return row ? {...row, prewarm: !!row.prewarm} :
+    { forwarding: 'direct' as const, concurrency: 4, instances: 1, idle_seconds: 120, prewarm: false };
 }
 
 export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {

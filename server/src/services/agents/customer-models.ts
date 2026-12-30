@@ -1,3 +1,4 @@
+import { sdkInstanceState } from './sdk-prewarm.js';
 import { randomBytes } from 'node:crypto';
 import { isIPv4 } from 'node:net';
 import { config } from '../../config.js';
@@ -59,7 +60,7 @@ export function customerSources(
         models,
         enabled: models.length > 0,
         base_url: modelBaseUrl(customerOrigin()),
-        ...(route.acceptsSdk ? { sdk: sdkSettings(id) } : {}),
+        ...(route.acceptsSdk ? { sdk: { ...sdkSettings(id), state: sdkInstanceState(route.sdkPool, id) } } : {}),
       };
       return [{ info, binding: choice.id, route }];
     } catch {

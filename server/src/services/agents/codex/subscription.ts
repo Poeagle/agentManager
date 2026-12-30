@@ -1,3 +1,5 @@
+import { openSdk, prewarmSdk, retainSdk, retireSdk, sdkState } from './sdk-runtime.js';
+import { sdkWorkspace } from '../../tab-storage.js';
 import { sdkInput, sdkSubscription } from './subscription-sdk.js';
 import { accessCredentials } from './background-model.js';
 import { accountLabel } from '../api-keys.js';
@@ -117,6 +119,23 @@ async function authorization(account: string, email: string, refresh: boolean) {
       };
     }),
   );
+}
+
+async function sdkLogin(account: string, email: string, user: string, checkAccess: () => void) {
+  const auth = await authorization(account, email, false).catch(() => {
+    throw new ModelSetupError('authorization', 0, '订阅授权失败');
+  });
+  return {
+    fingerprint: createHash('sha256').update(auth.authorization).digest('hex'),
+    credentials: async () => {
+      checkAccess();
+      const credentials = await accessCredentials(getCodexEnvironment(account), user, 10000);
+      const tokens = credentials.tokens as { access_token: string };
+      if ('Bearer ' + tokens.access_token !== auth.authorization) throw Error('账号已变化');
+      checkAccess();
+      return { ...credentials, last_refresh: new Date().toISOString() };
+    },
+  };
 }
 
 async function completed(response: Response) {
@@ -269,17 +288,8 @@ export async function sendSubscription(
     const at = Date.now();
     // Revalidate the exact login even on a hot lease. Only the account's
     // managed engine may rotate its refresh token.
-    const auth = await authorization(account, email, false).catch(() => {
-      throw new ModelSetupError('authorization', 0, '订阅授权失败');
-    });
-    const fingerprint = createHash('sha256').update(auth.authorization).digest('hex');
-    let response = await sdkSubscription(input, options.sdk, key, email, async () => {
-      checkAccess();
-      const credentials = await accessCredentials(getCodexEnvironment(account), user, 10000);
-      const tokens = credentials.tokens as { access_token: string };
-      if ('Bearer ' + tokens.access_token !== auth.authorization) throw Error('账号已变化');
-      return { ...credentials, last_refresh: new Date().toISOString() };
-    }, checkAccess, signal, timing, fingerprint);
+    const login = await sdkLogin(account, email, user, checkAccess);
+    let response = await sdkSubscription(input, options.sdk, key, email, login.credentials, checkAccess, signal, timing, login.fingerprint);
     if (!response.ok) return response;
     if (usage) response = observeSubscription(response, account, payload.model, at, usage);
     return payload.stream ? response : completed(response);
@@ -371,6 +381,25 @@ export const codexAccounts: AccountSource = {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
       normalizeResponses: normalizeSubscriptionResponses,
+      sdkPool: {
+        state: sdkState,
+        retain: retainSdk,
+        retire: retireSdk,
+        async prepare(user, id, limits, current) {
+          const alias = binding.slice(9);
+          const source = subscriptionAccounts(user, alias)[0];
+          if (!source) throw Error('预热账号已变化');
+          const {account, email} = source;
+          const checkAccess = () => {
+            if (!current()) throw Error('预热配置已变化');
+          };
+          checkAccess();
+          const login = await sdkLogin(account, email, user, checkAccess);
+          checkAccess();
+          await prewarmSdk(id, limits, login.fingerprint, async () =>
+            openSdk(sdkWorkspace(id, 'internal-' + id), await login.credentials(), email));
+        },
+      },
       acceptsSdk: payload => !!sdkInput(payload),
       turnStateHeader,
       send: (...args) => sendSubscription(binding.slice(9), ...args),

@@ -35,6 +35,7 @@ import {
   reserveCustomerRequest,
   customerOrigin,
 } from '../services/agents/customer-models.js';
+import { sdkSettingsChanged } from '../services/agents/sdk-prewarm.js';
 import { customerClient } from '../services/agents/customer-client.js';
 import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
@@ -46,6 +47,7 @@ const management = '/agent-management/customer-keys';
 const base = '/v1';
 const forwarding = z.enum(['direct', 'sdk']);
 const internal = z.strictObject({
+  prewarm: z.boolean().optional(),
   forwarding,
   concurrency: z.number().int().min(1).max(32),
   instances: z.number().int().min(1).max(8),
@@ -347,6 +349,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: '所选模型缺少美元价格，请调整模型或清空金额上限' });
     const issued = issueCustomerKey(req.user!.id, source, input);
     if (!issued) return reply.code(409).send({ error: '已达到有效手动 Key 上限' });
+    if (input.forwarding === 'sdk') sdkSettingsChanged(input.account, source.binding, req.user!.id);
     return issued;
   });
   app.patch<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
@@ -357,8 +360,17 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       const parsed = internal.safeParse(req.body);
       if (!parsed.success || !source.route.acceptsSdk)
         return reply.code(400).send({ error: '请检查 SDK 支持、并发、实例上限及回收时间' });
-      getDb().prepare(`INSERT OR REPLACE INTO model_sdk_settings(account,forwarding,concurrency,instances,idle_seconds)
-        VALUES(@account,@forwarding,@concurrency,@instances,@idle_seconds)`).run({account,...parsed.data});
+      const {prewarm, ...settings} = parsed.data;
+      getDb().prepare(`INSERT INTO model_sdk_settings(account,forwarding,concurrency,instances,idle_seconds,prewarm_user,prewarm_binding)
+        VALUES(@account,@forwarding,@concurrency,@instances,@idle_seconds,@user,@binding)
+        ON CONFLICT(account) DO UPDATE SET forwarding=@forwarding, concurrency=@concurrency,
+          instances=@instances, idle_seconds=@idle_seconds,
+          prewarm_user=CASE WHEN @preserve THEN prewarm_user ELSE @user END,
+          prewarm_binding=CASE WHEN @preserve THEN prewarm_binding ELSE @binding END`).run({
+            account,...settings, preserve: Number(prewarm === undefined),
+            user: prewarm ? req.user!.id : null, binding: prewarm ? source.binding : null,
+          });
+      sdkSettingsChanged(account, source.binding, settings.forwarding === 'sdk' ? req.user!.id : undefined);
       return { ok: true };
     }
     const parsed = edit.safeParse(req.body);
@@ -366,6 +378,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({ error: '请检查名称、模型、使用限制和到期时间（未来 365 天内）' });
     const result = editCustomerKey(req.params.id, req.user!.id, parsed.data);
     if (result.status) return reply.code(result.status).send({ error: result.error });
+    if (parsed.data.forwarding || parsed.data.expires_at) {
+      const key = getDb().prepare('SELECT account,binding,forwarding FROM customer_model_keys WHERE id=?')
+        .get(req.params.id) as {account:string; binding:string; forwarding:string};
+      sdkSettingsChanged(key.account, key.binding, key.forwarding === 'sdk' ? req.user!.id : undefined);
+    }
     return result;
   });
   app.get<{ Params: { id: string } }>(
@@ -430,10 +447,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
     const result = getDb()
       .prepare(
-        'UPDATE customer_model_keys SET sealed_secret=NULL,key_suffix=NULL, revoked_at=COALESCE(revoked_at,?) WHERE id=?',
+        'UPDATE customer_model_keys SET sealed_secret=NULL,key_suffix=NULL, revoked_at=COALESCE(revoked_at,?) WHERE id=? RETURNING account,binding,forwarding',
       )
-      .run(Date.now(), req.params.id);
-    if (!result.changes) return reply.code(404).send({ error: '手动 Key 不存在' });
+      .get(Date.now(), req.params.id) as {account:string; binding:string; forwarding:string} | undefined;
+    if (!result) return reply.code(404).send({ error: '手动 Key 不存在' });
+    if (result.forwarding === 'sdk') sdkSettingsChanged(result.account, result.binding);
     return { ok: true };
   });
 

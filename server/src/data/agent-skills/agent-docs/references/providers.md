@@ -101,12 +101,14 @@ JSON
 
 在 `customer_key.list` 中查 `accounts[].sdk`。只有返回该字段的订阅账号可选 SDK。创建手动 Key 可加 `"forwarding":"sdk"`，旧 Key 和未指定时均为 `direct`。编辑手动 Key 用签发管理员身份，保留原密钥。账号管理员用 `internal_keys[].id` 一次提交内部共享 Key 的方式和全账号 SDK 限制。并发 1–32，实例 1–8 且不超过并发，空闲回收 1–1800 秒。默认值分别为 4、1、120。修改后读回核对，已发出的请求继续执行。
 
+启用 SDK 时自动尝试预热一次。若希望超过空闲时间后仍保留一个实例，编辑该账号的内部共享 Key，带上原有四项设置并传 `prewarm: true`，即使只有手动 Key 走 SDK 也可使用。默认关闭，省略保留原值，传 false 关闭。全平台最多同时常驻 4 个账号，按设置顺序优先。仅在有有效 SDK Key 且管理员仍有权控制账号时尝试常驻。预热加载进程、登录和模型目录，不发推理请求，不产生会话或计次。读回 `accounts[].sdk.prewarm` 和 `state`，分别表示常驻设置和当前实例状态（idle 空闲未启动、warming 启动中、ready 实例可用）。启动中、凭据变化、实例轮换、资源紧张或预热失败时仍可能等待。
+
 ```json
 {"resource":"customer_key","operation":"update","path_params":{"id":"<手动 Key ID>"},"body":{"forwarding":"sdk"},"request_id":"<本次唯一 ID>"}
 ```
 
 ```json
-{"resource":"customer_key","operation":"update","path_params":{"id":"<内部共享 Key ID>"},"body":{"forwarding":"direct","concurrency":4,"instances":1,"idle_seconds":120},"request_id":"<另一个唯一 ID>"}
+{"resource":"customer_key","operation":"update","path_params":{"id":"<内部共享 Key ID>"},"body":{"forwarding":"direct","concurrency":4,"instances":1,"idle_seconds":120,"prewarm":true},"request_id":"<另一个唯一 ID>"}
 ```
 
 SDK 会在服务器持久保存原生 JSONL，工作目录按 Key 隔离，撤销或删除手动 Key 后历史文件仍保留。仅用于文本对话，最多 512 条消息、文本合计 512 KiB，以 user 结束。继续使用相同 Base URL，发送稳定且不同用户不共享的 `session-id` 与完整历史，历史吻合时复用原生线程。没有标识时独立执行。需要工具、图片、结构化输出或输出上限时选直连。收到 400 `unsupported_sdk_input` 先核对输入，429 检查并发和会话占用，断流后先核对调用记录。不会自动改走直连。

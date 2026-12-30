@@ -2379,3 +2379,130 @@ it('refuses SDK for ordinary API sources on creation, editing and internal confi
     expect((await app.inject({url:url+'/'+id,method:'PATCH',headers:{cookie:admin},payload})).statusCode).toBe(400);
   }
 });
+
+it('prepares SDK keys without inference, preserves admin standby, and retires the last revoked key', async () => {
+  const { startSdkPrewarm, stopSdkPrewarm } = await import('../src/services/agents/sdk-prewarm.js');
+  const runtime = await import('../src/services/agents/codex/sdk-runtime.js');
+  const credentials = await import('../src/services/agents/codex/background-model.js');
+  const { id } = await subscriptionKey();
+  const data = await list();
+  const account = data.accounts[0].id;
+  const internal = data.internal_keys[0].id;
+  const settings = { forwarding: 'direct', instances: 1, concurrency: 1, idle_seconds: 1 };
+  const patch = (id: string, payload: object, cookie = admin) =>
+    app.inject({
+      url: url + '/' + id,
+      method: 'PATCH',
+      headers: { cookie },
+      payload,
+    });
+  const login = vi
+    .spyOn(credentials, 'accessCredentials')
+    .mockResolvedValue({ tokens: { access_token: 'opaque-fixture' } });
+  const request = vi.fn(async () => ({ data: [] }));
+  const dispose = vi.fn(async () => {});
+  const open = vi.spyOn(runtime, 'openSdk').mockResolvedValue({
+    request,
+    dispose,
+    closed: false,
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+  });
+  const state = async () => (await list()).accounts[0].sdk;
+  try {
+    startSdkPrewarm();
+    expect(await state()).toMatchObject({ state: 'idle', prewarm: false });
+    expect((await patch(internal, { ...settings, prewarm: true }, reader)).statusCode).toBe(403);
+    expect((await patch(internal, { ...settings, prewarm: 1 })).statusCode).toBe(400);
+    expect((await patch(id, { prewarm: true })).statusCode).toBe(400);
+    expect((await patch(internal, { ...settings, prewarm: true })).statusCode).toBe(200);
+    expect(await state()).toMatchObject({ state: 'idle', prewarm: true });
+    expect(login).not.toHaveBeenCalled();
+    const second = (await issue(account, { forwarding: 'sdk' })).json();
+    await vi.waitFor(async () => expect((await state()).state).toBe('ready'));
+    expect((await patch(id, { forwarding: 'sdk' })).statusCode).toBe(200);
+    expect((await patch(internal, settings)).statusCode).toBe(200);
+    expect(await state()).toMatchObject({ state: 'ready', prewarm: true });
+    expect(open).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith('model/list', expect.anything());
+    expect((await list()).keys.every((key: any) => key.requests === 0 && key.receipts === 0)).toBe(true);
+    expect(getDb().prepare('SELECT COUNT(*) FROM model_sdk_threads').pluck().get()).toBe(0);
+    await stopSdkPrewarm();
+    await runtime.stopSdkPool();
+    startSdkPrewarm();
+    await vi.waitFor(async () => expect((await state()).state).toBe('ready'));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect((await patch(id, { forwarding: 'direct' })).statusCode).toBe(200);
+    expect((await state()).state).toBe('ready');
+    expect(
+      (await app.inject({ url: url + '/' + second.id, method: 'DELETE', headers: { cookie: admin } }))
+        .statusCode,
+    ).toBe(200);
+    expect((await state()).state).toBe('idle');
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect((await patch(internal, { ...settings, prewarm: false })).statusCode).toBe(200);
+    expect((await state()).prewarm).toBe(false);
+    login.mockResolvedValueOnce({ tokens: { access_token: 'changed' } });
+    expect((await patch(internal, { ...settings, forwarding: 'sdk' })).statusCode).toBe(200);
+    await vi.waitFor(async () => expect((await state()).state).toBe('idle'));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(upstream).not.toHaveBeenCalled();
+  } finally {
+    await stopSdkPrewarm();
+    await runtime.stopSdkPool();
+  }
+}, 30000);
+
+it('backs off failed standby, rechecks admin access and releases an expired manual-only reservation', async () => {
+  const { startSdkPrewarm, stopSdkPrewarm } = await import('../src/services/agents/sdk-prewarm.js');
+  const runtime = await import('../src/services/agents/codex/sdk-runtime.js');
+  const credentials = await import('../src/services/agents/codex/background-model.js');
+  const { id } = await subscriptionKey();
+  const { account, binding } = getDb()
+    .prepare('SELECT account,binding FROM customer_model_keys WHERE id=?')
+    .get(id) as { account: string; binding: string };
+  getDb()
+    .prepare("UPDATE customer_model_keys SET forwarding='sdk',expires_at=? WHERE id=?")
+    .run(Date.now() + 90000, id);
+  getDb()
+    .prepare(
+      `INSERT INTO model_sdk_settings(account,forwarding,concurrency,instances,idle_seconds,prewarm_user,prewarm_binding)
+    VALUES(?,'direct',1,1,1,?,?)`,
+    )
+    .run(account, issuer, binding);
+  const login = vi
+    .spyOn(credentials, 'accessCredentials')
+    .mockResolvedValue({ tokens: { access_token: 'opaque-fixture' } });
+  const dispose = vi.fn(async () => {});
+  const open = vi
+    .spyOn(runtime, 'openSdk')
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue({
+      request: async () => ({ data: [] }),
+      dispose,
+      closed: false,
+      subscribe: vi.fn(),
+      unsubscribe: vi.fn(),
+    });
+  vi.useFakeTimers();
+  try {
+    startSdkPrewarm();
+    await vi.advanceTimersByTimeAsync(45000);
+    expect(open).toHaveBeenCalledOnce();
+    getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(issuer);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(login).toHaveBeenCalledOnce();
+    getDb().prepare('UPDATE users SET disabled=0 WHERE id=?').run(issuer);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(runtime.sdkState(account)).toBe('ready');
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(runtime.sdkState(account)).toBe('idle');
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(login).toHaveBeenCalledTimes(2);
+  } finally {
+    await stopSdkPrewarm();
+    await runtime.stopSdkPool();
+    vi.useRealTimers();
+  }
+});

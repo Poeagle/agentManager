@@ -29,7 +29,14 @@ import { cacheRate } from './CustomerCallTable';
 const path = '/agent-management/customer-keys';
 type Forwarding = 'direct' | 'sdk';
 type Account = {
-  sdk?: { forwarding: Forwarding; concurrency: number; instances: number; idle_seconds: number };
+  sdk?: {
+    forwarding: Forwarding;
+    concurrency: number;
+    instances: number;
+    idle_seconds: number;
+    prewarm?: boolean;
+    state?: 'idle' | 'warming' | 'ready';
+  };
   id: string;
   name: string;
   kind: string;
@@ -608,8 +615,13 @@ function ForwardingFields({ account, item }: { account: Account; item?: Key }) {
           </label>
         </>}
       </div>
-      {item?.agents && <p className="ck-muted">转发方式仅对内部共享 Key 生效。资源限制由该账号下所有 SDK Key 共享，实例数不能超过总并发。</p>}
-      {mode === 'sdk' && <p className="ck-muted">SDK 会在服务器保存原生 JSONL，额外上下文会增加输入 Token，冷启动较慢。仅支持文本对话，工具、图片和输出上限会被拒绝。失败时不会自动直连。</p>}
+      {item?.agents && <>
+        <div className="ck-options">
+          <label><input type="checkbox" name="prewarm" defaultChecked={limits.prewarm} />常驻预热 1 个实例</label>
+        </div>
+        <p className="ck-muted">转发方式只影响内部共享 Key。该账号的所有 SDK Key 共用资源，实例数不能超过总并发。只要还有可用的 SDK Key，就会尝试保留一个实例，计入实例上限。全平台最多常驻 4 个账号。</p>
+      </>}
+      {mode === 'sdk' && <p className="ck-muted">启用 SDK 后自动预热一次，不提交推理。{!item?.agents && '需要常驻预热可编辑内部共享 Key。'}对话会在服务器保存原生 JSONL，额外上下文会增加输入 Token。仅支持文本对话，工具、图片和输出上限会被拒绝。失败时不会自动直连。</p>}
     </>
   );
 }
@@ -736,6 +748,7 @@ export function CustomerKeys() {
   const query = useQuery({
     queryKey: ['customer-model-keys'],
     queryFn: ({ signal }) => fetchJSON<Catalog>(path, { signal }),
+    refetchInterval: q => q.state.data?.accounts.some(a => a.sdk?.state === 'warming') ? 2000 : false,
     retry: (attempt, error) =>
       attempt < 4 && (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)),
     gcTime: 0,
@@ -845,7 +858,13 @@ export function CustomerKeys() {
         if (instances > concurrency) throw Error('实例上限不能超过账号 SDK 总并发');
         await fetchJSON(path + '/' + editing.id, {
           method: 'PATCH',
-          body: JSON.stringify({ forwarding: settings.forwarding, concurrency, instances, idle_seconds: Number(form.get('idle_seconds')) }),
+          body: JSON.stringify({
+            forwarding: settings.forwarding,
+            concurrency,
+            instances,
+            idle_seconds: Number(form.get('idle_seconds')),
+            prewarm: form.has('prewarm'),
+          }),
         });
         close();
       } else if (editing) {
@@ -1068,7 +1087,11 @@ export function CustomerKeys() {
                     <span className="ck-state" data-state={status(k)}>
                       {status(k)}
                     </span>
-                    <small>{k.forwarding === 'sdk' ? 'Codex SDK' : '直连'}</small>
+                    <small>
+                      {k.forwarding === 'sdk' ? 'Codex SDK' : '直连'}
+                      {k.forwarding === 'sdk' && !k.revoked_at && a?.sdk?.state === 'warming' && ' · 预热中'}
+                      {k.forwarding === 'sdk' && !k.revoked_at && a?.sdk?.state === 'ready' && ' · 就绪'}
+                    </small>
                   </td>
                   <td>
                     <span className="ck-caption">今日请求 </span>

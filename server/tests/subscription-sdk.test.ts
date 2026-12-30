@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDatabase } from './helpers/database.js';
-import { getDb } from '../src/db/index.js';
+import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { sdkWorkspace } from '../src/services/tab-storage.js';
 import { sdkSubscription, sdkInput } from '../src/services/agents/codex/subscription-sdk.js';
 import * as runtime from '../src/services/agents/codex/sdk-runtime.js';
@@ -192,4 +192,105 @@ it('shares bounded instances per account without mixing streams or allowing a se
     await call('one', input([message('unrelated'), message('one!', 'assistant'), message('again')]), opts)
   ).text();
   expect(injected).toHaveLength(1);
+});
+
+it('warms the catalog once without a turn, and shares startup with a concurrent request', async () => {
+  const gate = Promise.withResolvers<void>();
+  const load = vi.fn(async () => {
+    const client = await open();
+    await gate.promise;
+    return client;
+  });
+  const warm = () => runtime.prewarmSdk(route.account, route.limits, 'fixture@example.invalid', load);
+  const first = warm();
+  const second = warm();
+  const response = call('a');
+  expect(starts).toHaveLength(0);
+  gate.resolve();
+  await Promise.all([first, second]);
+  expect(await (await response).text()).toContain('hello!');
+  expect(starts).toHaveLength(1);
+  expect(load).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledOnce();
+  expect(runtime.sdkState(route.account)).toBe('ready');
+});
+
+it('keeps only a single standby process, releases threads and rotates within 15 minutes', async () => {
+  vi.useFakeTimers();
+  const warm = () => runtime.prewarmSdk(route.account, route.limits, 'fixture@example.invalid', open);
+  await warm();
+  expect(starts).toHaveLength(0);
+  expect(runtime.sdkState(route.account)).toBe('ready');
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(runtime.sdkState(route.account)).toBe('idle');
+  await warm();
+  runtime.retainSdk(route.account, true);
+  await (await call('a')).text();
+  await vi.advanceTimersByTimeAsync(5100);
+  await (await call('a', input(history))).text();
+  expect(resumed).toEqual(['t1']);
+  expect(open).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(15 * 60000);
+  expect(runtime.sdkState(route.account)).toBe('idle');
+  expect(disposed).toHaveBeenCalledTimes(2);
+});
+
+it('discards failed warmups and stale credentials without using a different account', async () => {
+  await expect(
+    runtime.prewarmSdk(route.account, route.limits, 'old', async () => {
+      throw Error();
+    }),
+  ).rejects.toThrow();
+  expect(runtime.sdkState(route.account)).toBe('idle');
+  await runtime.prewarmSdk(route.account, route.limits, 'old', open);
+  expect(await (await call('a')).text()).toContain('hello!');
+  expect(disposed).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it('preserves existing forwarding and limits during upgrade without opting accounts into standby', async () => {
+  getDb().exec(`ALTER TABLE model_sdk_settings DROP COLUMN prewarm_user;
+    ALTER TABLE model_sdk_settings DROP COLUMN prewarm_binding;
+    INSERT INTO model_sdk_settings VALUES ('sample','sdk',7,2,45)`);
+  closeDb();
+  await initDb();
+  expect(getDb().prepare('SELECT * FROM model_sdk_settings').get()).toEqual({
+    account: 'sample',
+    forwarding: 'sdk',
+    concurrency: 7,
+    instances: 2,
+    idle_seconds: 45,
+    prewarm_user: null,
+    prewarm_binding: null,
+  });
+});
+
+it('reserves the last four slots for callers and drains active turns when standby is retired', async () => {
+  for (let i = 0; i < 17; i++) await runtime.prewarmSdk('background-' + i, route.limits, 'snapshot', open);
+  expect(open).toHaveBeenCalledTimes(12);
+  const responses = await Promise.all(
+    Array.from({ length: 4 }, (_, i) => call('s', input('pause'), { ...route, account: 'live-' + i })),
+  );
+  expect(responses.every((x) => x.ok)).toBe(true);
+  expect((await call('overflow')).status).toBe(429);
+  runtime.retireSdk('live-0');
+  expect(disposed).not.toHaveBeenCalled();
+  await Promise.all(responses.map((x) => x.body!.cancel()));
+  expect(disposed).toHaveBeenCalledOnce();
+  expect(interrupted).toHaveLength(4);
+});
+
+it('disposes the sandbox if catalog preparation fails and a real request can start normally', async () => {
+  const load = async () => ({
+    ...(await open()),
+    request: async () => {
+      throw Error('catalog unavailable');
+    },
+  });
+  await expect(
+    runtime.prewarmSdk(route.account, route.limits, 'fixture@example.invalid', load),
+  ).rejects.toThrow();
+  expect(disposed).toHaveBeenCalledOnce();
+  expect(starts).toHaveLength(0);
+  expect(await (await call('a')).text()).toContain('hello!');
 });

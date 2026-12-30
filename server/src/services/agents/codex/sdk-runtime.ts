@@ -167,11 +167,15 @@ type Slot = {
   fingerprint: string;
   active: number;
   ready: Promise<Runtime>;
+  client?: Runtime;
+  retained?: boolean;
+  idleMs: number;
   threads: Map<string, NodeJS.Timeout>;
   expires: number;
   timer?: NodeJS.Timeout;
   closing?: Promise<void>;
 };
+const maxInstances = 16;
 const slots = new Set<Slot>();
 const busy = new Set<string>();
 function close(slot: Slot) {
@@ -192,6 +196,94 @@ export async function stopSdkPool() {
   await Promise.all([...slots].map(close));
 }
 
+function spawnSlot(account: string, limits: SdkLimits, fingerprint: string, start: () => Promise<Runtime>) {
+  const slot: Slot = {
+    account,
+    fingerprint,
+    active: 0,
+    threads: new Map(),
+    expires: Date.now() + 15 * 60000,
+    idleMs: limits.idle_seconds * 1000,
+    ready: start().then((client) => (slot.client = client)),
+  };
+  slots.add(slot);
+  return slot;
+}
+
+function scheduleClose(slot: Slot) {
+  clearTimeout(slot.timer);
+  if (slot.active || slot.closing) return;
+  const remaining = slot.expires - Date.now();
+  if (slot.client?.closed || remaining <= 0) return void close(slot);
+  slot.timer = setTimeout(
+    () => void close(slot),
+    slot.retained ? remaining : Math.min(remaining, slot.idleMs),
+  ).unref();
+}
+
+export function sdkState(account: string) {
+  let starting = false;
+  for (const s of slots) {
+    if (s.account !== account || s.closing || s.expires <= Date.now()) continue;
+    if (s.client?.closed) continue;
+    if (s.client) return 'ready';
+    starting = true;
+  }
+  return starting ? 'warming' : 'idle';
+}
+
+// Pin at most one process, never its conversations or any concurrency permits.
+export function retainSdk(account: string, keep: boolean) {
+  for (const s of slots) {
+    if (s.account !== account || s.closing || s.expires <= Date.now()) continue;
+    if (!!s.retained !== keep) {
+      s.retained = keep;
+      scheduleClose(s);
+    }
+    keep = false;
+  }
+}
+
+export function retireSdk(account: string) {
+  for (const s of slots) {
+    if (s.account !== account) continue;
+    s.expires = 0;
+    scheduleClose(s);
+  }
+}
+
+export async function prewarmSdk(
+  account: string,
+  limits: SdkLimits,
+  fingerprint: string,
+  start: () => Promise<Runtime>,
+) {
+  // A foreground lease can join the same promise even with concurrency=1.
+  // Leave the last four global slots for requests, even during mass provisioning.
+  for (const slot of slots) {
+    if (slot.client?.closed && !slot.active) void close(slot);
+  }
+  if (slots.size >= maxInstances - 4 || [...slots].some((s) => s.account === account)) return;
+  const slot = spawnSlot(account, limits, fingerprint, async () => {
+    const client = await start();
+    try {
+      await client.request('model/list', { includeHidden: false, limit: 100 });
+      return client;
+    } catch (error) {
+      await client.dispose();
+      throw error;
+    }
+  });
+  try {
+    await slot.ready;
+    scheduleClose(slot);
+  } catch (error) {
+    await close(slot);
+    throw error;
+  }
+}
+
+type Lease = { client: Runtime; warm: boolean; release(threadId?: string, retain?: boolean): void };
 export async function leaseSdk(
   account: string,
   scope: string,
@@ -199,30 +291,35 @@ export async function leaseSdk(
   limits: SdkLimits,
   fingerprint: string,
   start: () => Promise<Runtime>,
-) {
+  waitForRetirement = true,
+): Promise<Lease | undefined> {
   const group = [...slots].filter((s) => s.account === account);
   if (busy.has(scope) || group.reduce((n, s) => n + s.active, 0) >= limits.concurrency) return;
   for (const s of group) {
-    if (s.fingerprint !== fingerprint || group.indexOf(s) >= limits.instances) {
+    if (
+      s.fingerprint !== fingerprint ||
+      group.indexOf(s) >= limits.instances ||
+      s.expires <= Date.now() ||
+      s.client?.closed
+    ) {
       s.expires = 0;
       if (!s.active) void close(s);
     }
   }
+  // A credential rotation during idle time must not turn the next call into a 429.
+  const draining = group.filter((s) => s.closing && !s.active);
+  if (waitForRetirement && draining.length && draining.length === group.length) {
+    await Promise.all(draining.map((s) => s.closing));
+    return leaseSdk(account, scope, thread, limits, fingerprint, start, false);
+  }
   const live = group.filter((s) => !s.closing && s.expires > Date.now()).sort((a, b) => a.active - b.active);
   const warm = thread && live.find((s) => s.threads.has(thread));
   let slot = warm || live[0];
-  if ((!slot || (slot.active && !warm)) && group.length < limits.instances && slots.size < 16) {
-    slot = {
-      account,
-      fingerprint,
-      active: 0,
-      ready: start(),
-      threads: new Map(),
-      expires: Date.now() + 15 * 60000,
-    };
-    slots.add(slot);
+  if ((!slot || (slot.active && !warm)) && group.length < limits.instances && slots.size < maxInstances) {
+    slot = spawnSlot(account, limits, fingerprint, start);
   }
   if (!slot) return;
+  slot.idleMs = limits.idle_seconds * 1000;
   busy.add(scope);
   slot.active++;
   clearTimeout(slot.timer);
@@ -257,14 +354,7 @@ export async function leaseSdk(
           slot.threads.set(threadId, setTimeout(() => unload(threadId), limits.idle_seconds * 1000).unref());
         } else unload(threadId);
       }
-      if (!slot.active && !slot.closing) {
-        if (client.closed || slot.expires <= Date.now()) void close(slot);
-        else
-          slot.timer = setTimeout(
-            () => void close(slot),
-            Math.min(slot.expires - Date.now(), limits.idle_seconds * 1000),
-          ).unref();
-      }
+      scheduleClose(slot);
     },
   };
 }

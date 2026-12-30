@@ -47,6 +47,12 @@ export interface ModelRequestTiming {
 }
 
 export type SdkLimits = { concurrency: number; instances: number; idle_seconds: number };
+export interface SdkPool {
+  state(account: string): 'idle' | 'warming' | 'ready';
+  prepare(user: string, account: string, limits: SdkLimits, current: () => boolean): Promise<void>;
+  retain(account: string, keep: boolean): void;
+  retire(account: string): void;
+}
 export type SdkRoute = { account: string; key: string; resume: boolean; limits: SdkLimits };
 export type ModelRequestOptions = {
   sdk?: SdkRoute;
@@ -74,6 +80,7 @@ export interface ModelSource {
   route(binding: string): {
     delegated?: boolean;
     // SDK requests must be representable without losing client controls.
+    sdkPool?: SdkPool;
     acceptsSdk?: (payload: Record<string, unknown>) => boolean;
     promptCacheKey?: boolean;
     // Translate supported aliases before the gateway validates inline tools and groups the request.

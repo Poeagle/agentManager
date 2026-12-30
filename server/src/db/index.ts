@@ -669,6 +669,8 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
        (plan.data!==undefined && db.pragma('data_version',{simple:true})!==plan.data))
       throw Error('Database changed during migration preparation');
     createCurrentSchema();
+    addColumn('model_sdk_settings','prewarm_user','TEXT');
+    addColumn('model_sdk_settings','prewarm_binding','TEXT');
     addColumn('customer_model_keys','forwarding',"TEXT NOT NULL DEFAULT 'direct'");
     addColumn('customer_model_keys','sealed_secret','TEXT');
     addColumn('customer_model_keys','key_suffix','TEXT');
