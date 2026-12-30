@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto';
+import Database from 'better-sqlite3';
+import * as programExecution from '../src/services/program-execution.js';
+import { startProgramCard } from '../src/services/program-results.js';
+import type { ScheduledTaskRow } from '../src/services/scheduled-task-runner.js';
 import {AgentSubmissionError} from '../src/services/agents/submission.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -640,6 +645,139 @@ with tempfile.NamedTemporaryFile() as f:
         .get(task.id)).toEqual({last_status:'unknown',last_error:reason,successful_runs:0,consecutive_failures:0});
       expect(db.prepare('SELECT count(*) n FROM notifications WHERE user_id=?').get(ownerId)).toEqual({n:0});
       expect(scheduleBusy(task.id)).toBe(false);
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it('retries only the result transaction when another SQLite writer holds the lock', async () => {
+    const task = await program({source: 'print("published")', notify: 'always'});
+    const db = getDb();
+    const writer = new Database(db.name);
+    const execute = programExecution.executeProgram;
+    let release: ReturnType<typeof setTimeout> | undefined;
+    db.pragma('busy_timeout = 1');
+    const launch = vi.spyOn(programExecution, 'executeProgram').mockImplementationOnce(async (...args) => {
+      const result = await execute(...args);
+      writer.exec('BEGIN IMMEDIATE');
+      release = setTimeout(() => writer.exec('COMMIT'), 75);
+      return result;
+    });
+    try {
+      const response = await task.request('/run', 'POST');
+      expect(response.json().run).toMatchObject({status: 'success'});
+      expect(launch).toHaveBeenCalledOnce();
+      expect(await task.feed()).toMatchObject([{status:'success', result:{summary:'published'}}]);
+      expect(db.prepare('SELECT successful_runs, consecutive_failures FROM scheduled_tasks WHERE id=?').get(task.id))
+        .toEqual({successful_runs: 1, consecutive_failures: 0});
+      expect(db.prepare('SELECT count(*) n FROM notifications WHERE user_id=?').get(ownerId)).toEqual({n:1});
+      expect(db.pragma('busy_timeout', {simple:true})).toBe(1);
+      expect(scheduleBusy(task.id)).toBe(false);
+    } finally {
+      clearTimeout(release);
+      writer.close();
+    }
+  });
+
+  it('closes an unconfirmed write on the next tick without replay or failure accounting', async () => {
+    const task = await program({source: '# agentmanager: resume\nprint("published")'});
+    const db = getDb();
+    const launch = vi.spyOn(programExecution, 'executeProgram');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.exec(`CREATE TRIGGER reject_result BEFORE UPDATE OF finished ON program_results
+      BEGIN SELECT RAISE(ABORT, 'write unavailable'); END`);
+    const response = await task.request('/run', 'POST');
+    expect(response.statusCode).toBe(503);
+    expect(response.json().run.status).toBe('unknown');
+    db.exec('DROP TRIGGER reject_result');
+    await tickScheduledTasks();
+    expect(await task.feed()).toMatchObject([{status:'unknown', result:{interrupted:true}}]);
+    expect(db.prepare('SELECT successful_runs,consecutive_failures,last_status FROM scheduled_tasks WHERE id=?')
+      .get(task.id)).toEqual({successful_runs:0, consecutive_failures:0, last_status:'unknown'});
+    try {
+      startScheduledTaskScheduler();
+      expect(scheduleBusy(task.id)).toBe(false);
+      expect(launch).toHaveBeenCalledOnce();
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it('keeps a committed success when writing the analysis receipt fails', async () => {
+    const task = await program({source:'print("published")', analyze:'always'});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    getDb().exec(`CREATE TRIGGER reject_analysis BEFORE UPDATE OF analysis ON program_results
+      BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END`);
+    expect((await task.run()).status).toBe('success');
+    expect(await task.feed()).toMatchObject([{status:'success',result:{summary:'published'}}]);
+    expect(getDb().prepare('SELECT successful_runs,consecutive_failures FROM scheduled_tasks WHERE id=?')
+      .get(task.id)).toEqual({successful_runs:1,consecutive_failures:0});
+  });
+
+  function unfinishedRun(taskId: string, id: string, started: string) {
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM scheduled_tasks WHERE id=?').get(taskId) as ScheduledTaskRow;
+    db.prepare(`INSERT INTO scheduled_task_runs
+      (task_id,id,trigger,status,started_at,scheduled_for,discovered_at,dispatch_started_at)
+      VALUES (?,?,'manual','running',?,?,?,?)`).run(taskId,id,started,started,started,started);
+    startProgramCard(row, id, createHash('sha256').update(row.program!).digest('hex'));
+  }
+
+  it.each(['older', 'same millisecond'])('resumes only the latest dispatch and closes the stale card (%s)', async (age) => {
+    const task = await program({source: `# agentmanager: resume
+import json, sys
+ctx = json.load(sys.stdin)
+if ctx['resumed']:
+    assert ctx['run_id'] == 'latest'
+else:
+    assert ctx['run_id'] not in ('latest', 'old')
+print('verified')`});
+    const db = getDb();
+    const now = Date.now();
+    unfinishedRun(task.id, 'old', new Date(now - (age === 'older' ? 2000 : 1000)).toISOString());
+    unfinishedRun(task.id, 'latest', new Date(now - 1000).toISOString());
+    db.prepare(`INSERT INTO scheduled_task_runs(task_id,id,trigger,status,started_at,scheduled_for)
+      VALUES (?,'skip','scheduled','skipped',?,?)`).run(task.id, new Date(now).toISOString(), new Date(now).toISOString());
+    try {
+      startScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      expect(await task.feed()).toMatchObject([
+        {id:'latest', status:'success', result:{summary:'verified'}},
+        {id:'old', status:'unknown', result:{interrupted:true}},
+      ]);
+      expect(db.prepare("SELECT id FROM scheduled_task_runs WHERE status='running'").all()).toEqual([]);
+      expect(db.prepare('SELECT successful_runs,consecutive_failures,last_status FROM scheduled_tasks WHERE id=?')
+        .get(task.id)).toEqual({successful_runs:1, consecutive_failures:0, last_status:'success'});
+      stopScheduledTaskScheduler();
+      startScheduledTaskScheduler();
+      expect(scheduleBusy(task.id)).toBe(false);
+      db.prepare('UPDATE scheduled_tasks SET enabled=1,next_run_at=? WHERE id=?')
+        .run(new Date(now).toISOString(), task.id);
+      await tickScheduledTasks();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      expect(db.prepare("SELECT status FROM scheduled_task_runs WHERE trigger='scheduled' ORDER BY rowid DESC LIMIT 1")
+        .get()).toEqual({status:'success'});
+    } finally {
+      stopScheduledTaskScheduler();
+    }
+  });
+
+  it('never revives stale work after a newer execution has completed', async () => {
+    const task = await program({source: `# agentmanager: resume
+import json, sys
+assert not json.load(sys.stdin)['resumed']
+print('published')`});
+    unfinishedRun(task.id, 'old', new Date(Date.now() - 1000).toISOString());
+    const latest = await task.run();
+    expect(latest.status).toBe('success');
+    try {
+      startScheduledTaskScheduler();
+      await vi.waitFor(() => expect(scheduleBusy(task.id)).toBe(false));
+      expect(await task.feed()).toMatchObject([
+        {id:latest.id, status:'success'}, {id:'old', status:'unknown', result:{interrupted:true}},
+      ]);
+      expect(getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id=?').get(task.id))
+        .toEqual({last_status:'success'});
     } finally {
       stopScheduledTaskScheduler();
     }
