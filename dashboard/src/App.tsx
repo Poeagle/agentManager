@@ -1156,8 +1156,17 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 const open = openSessionIds[tab.projectId];
                 const ids = new Set(open ?? saved?.terminalInstances?.map(({id}) => id));
                 const hidden = new Set(saved?.hiddenSessionIds);
-                const tabSessions = sessions.filter(session => session.project_id === tab.projectId && !session.tab_closed
-                  && (ids.has(session.id) || (!open && isActiveSessionStatus(session.status) && !hidden.has(session.id))));
+                // Global history contains only the latest ended sessions. An older
+                // open tab still contributes even when its project is collapsed.
+                if (!open) for (const id of hidden) ids.delete(id);
+                const tabSessions = sessions.filter(session => {
+                  if (session.project_id !== tab.projectId) return false;
+                  if (session.tab_closed) ids.delete(session.id);
+                  else if (!open && isActiveSessionStatus(session.status) && !hidden.has(session.id)) ids.add(session.id);
+                  return ids.has(session.id);
+                });
+                let unread = 0;
+                for (const id of ids) unread += notifications.data?.unread_by_session[id] ?? 0;
                 const project = projects.find((candidate) => candidate.id === tab.projectId);
 
                 return (
@@ -1239,7 +1248,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                           title="双击重命名"
                         >
                           <ProjectTabLabel label={label} sessions={tabSessions} fallbackAt={project?.updated_at ?? project?.created_at} />
-                          {!!notifications.data?.unread_by_project[tab.projectId]&&<span className="notification-tab-count" aria-label={`${notifications.data.unread_by_project[tab.projectId]} 条未读通知`}>{notifications.data.unread_by_project[tab.projectId]}</span>}
+                          {unread > 0&&<span className="notification-tab-count" aria-label={`${unread} 条未读通知`}>{unread}</span>}
                         </button>
                       )}
                       <button

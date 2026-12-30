@@ -661,6 +661,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
     tabs.forEach(({ id, label, parent }, index) => {
       insert.run(id, project.id, user.id, label, parent, `2026-01-01T00:00:0${index}.000Z`);
     });
+    insert.run('lineage-closed',project.id,user.id,'已关闭的清理任务',null,'2026-01-01T00:00:00.000Z');
     insert.run('lineage-flat',flatProject.id,user.id,'平级会话',null,'2026-01-01T00:00:00.000Z');
     db.prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run(childNativeId, 'lineage-child');
   } finally { db.close(); }
@@ -674,6 +675,12 @@ test('toggles nested agents after refresh and keeps children visible when the pa
 
   await page.request.put(`/api/user-state/project%3A${flatProject.id}`, {
     data:{value:{terminalInstances:[{id:'lineage-flat',label:'平级会话',customLabel:'平级会话'}]}},
+  });
+  // A result may remain unread after its agent has left the workspace.
+  await page.route('**/api/notifications',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),unread:3,
+      unread_by_project:{[project.id]:3},unread_by_session:{'lineage-closed':1,'lineage-parent':2}}});
   });
   await page.goto('/');
   const flatToggle = page.getByRole('button',{name:/^(?:展开|收起) Flat tabs 的 agent$/});
@@ -714,6 +721,9 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expectAligned(child, sibling);
   await expectAgentOrder(child);
 
+  const projectBadge=page.locator('.workspace-project-row').filter({hasText:'Agent lineage'}).locator('.notification-tab-count');
+  await expect(parent.locator('.notification-tab-count')).toHaveText('2');
+  await expect(projectBadge).toHaveText('2',{timeout:3000});
   const parentToggle = parent.getByRole('button', { name: /子会话/ });
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'true');
   const toggleBounds = (await parentToggle.boundingBox())!;
@@ -730,6 +740,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expect(usage.getByRole('button', { name: 'View context token details' })).toHaveText('Context 40K | 30%');
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(child).toHaveCount(0);
+  await expect(projectBadge).toHaveText('2');
   await parentToggle.focus();
   await page.keyboard.press('Enter');
   await expect(child).toBeVisible();
@@ -747,6 +758,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await parent.hover();
   await parent.getByRole('button', { name: '关闭并永久删除 委派者', exact: true }).click();
   await expect(parent).toHaveCount(0);
+  await expect(projectBadge).toHaveCount(0);
   await expect(child.getByTitle('由其他 agent 创建，上级当前未打开')).toBeVisible();
   await expect(grandchild).toBeVisible();
 

@@ -68,7 +68,13 @@ JSON
 
 写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
 
-## 程序结果已读
+## 站内通知与程序结果已读
+
+调用 `platform_api.call` 查询本人的站内通知。可按项目筛选列表，`unread_by_project` 和 `unread_by_session` 分别给出项目和 agent 的未读数。关闭 agent 后普通通知退出列表和计数，关闭不代表已读。删除失败时仍保留清理重试提醒。折叠或任务执行结束不算关闭。
+
+```json
+{"action":"call","resource":"notification","operation":"list","query":{"filter":"unread","project_id":"项目 ID"}}
+```
 
 用 `GET /api/notifications` 和 `query.filter=unread` 核对本人未读。定时程序通知的 `source_id` 为 `program:<运行 ID>`。运行 ID 也可从 `GET /api/scheduled-tasks/program-results` 返回的 `messages[].id` 获取。对话只显示连续同一任务的最新卡片，接口仍逐次返回。
 

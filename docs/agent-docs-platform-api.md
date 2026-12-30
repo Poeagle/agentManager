@@ -2,6 +2,8 @@
 
 ## 渠道后台回收
 
+7.47.0 起，`notification.list` 的普通通知与计数排除已明确关闭的 agent，保留清理失败提醒。见[站内通知](../server/src/data/agent-skills/agent-docs/references/api.md#站内通知与程序结果已读)。
+
 7.46.0 起，用户可在直接请求或创建后的任务、批次指令中授权回收。渠道项目 agent 用 `agents.reply` 提交结构化清理回执。仅当前关联回传可在原权限范围内验收并保留历史关闭。用「后台回收已授权的临时 agent」查询入口，见[授权、撤销和验收](../server/src/data/agent-skills/agent-docs/references/channels.md#后台回收临时-agent)。
 
 ## 账号排名

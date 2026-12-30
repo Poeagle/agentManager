@@ -1882,3 +1882,19 @@ it('issues a customer key only over private transport and revokes it as the curr
   expect((await invoke({...remove,request_id:'delete-revoked'})).json().result.data.ok).toBe(true);
   expect((await invoke(list)).json().data).toMatchObject({keys:[],internal_keys:inventory.internal_keys});
 });
+
+it('discovers unread notifications as the current user and excludes closed agents',async()=>{
+  const {putNotification,notificationSession}=await import('../src/services/notifications.js');
+  const {removeSessionTabs}=await import('../src/services/session-tabs.js');
+  const headers={authorization:'Bearer '+memberToken};
+  const search=await app.inject({url:'/api/agent-docs/apis',query:{q:'未读消息',method:'GET'},headers});
+  expect(search.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/notifications',invoke:true});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('ended','fixture','Retained','completed','session','claude',?)").run(member.id);
+  putNotification(notificationSession('ended')!,{kind:'result',state:'info',source_id:'program:done',title:'完成',body:'运行结果'});
+  const list=async()=>(await invocation({resource:'notification',operation:'list',query:{filter:'unread',project_id:'fixture'}})).json().data;
+  expect(await list()).toMatchObject({unread:1,notifications:[{session_id:'ended'}]});
+  const otherList=await app.inject({url:'/api/notifications?filter=unread',headers:{cookie:'agentmanager_session='+createSession(other.id)}});
+  expect(otherList.json()).toMatchObject({unread:0,notifications:[]});
+  removeSessionTabs('ended',{userId:member.id,projectId:'fixture'});
+  expect(await list()).toMatchObject({unread:0,notifications:[],unread_by_project:{}});
+});

@@ -2,6 +2,7 @@ import {getDb} from '../db/index.js';
 import {findUserById,sessionToolAccessLookup,userCanAccessSession,userCanUseSessionTool} from '../auth.js';
 import {userHasPermission} from './rbac.js';
 import {broadcastEphemeral} from './event-store.js';
+import {isSessionTabHidden} from './session-tabs.js';
 import {sessionPresenter} from './session-labels.js';
 import {nativeConversationId} from './session-identity.js';
 import {agentForSession} from './agents/index.js';
@@ -48,12 +49,28 @@ export function saveNotificationPreferences(userId:string,muted:string[]) {
   notificationChanged(userId);
 }
 
+// A move removes the source tab too. Only an explicit close in the
+// current project ends notices. Keep the identity to suppress replay, and
+// leave read_at alone because closing does not prove the user saw the result.
+export function retireClosedNotifications(target?:{sessionId:string;userId:string}) {
+  const now=new Date().toISOString();
+  const changed=getDb().prepare(`UPDATE notifications AS n SET dismissed_at=@now,updated_at=@now,state='resolved'
+    WHERE ${target?'n.session_id=@sessionId AND n.user_id=@userId AND ':''}n.dismissed_at IS NULL AND n.source_id<>@cleanup
+      AND n.state NOT IN ('resolved','submitted') AND EXISTS (
+        SELECT 1 FROM sessions s JOIN user_ui_state u ON u.user_id=n.user_id AND u.key='project:'||s.project_id
+        JOIN json_each(CASE WHEN json_valid(u.value) THEN u.value ELSE '{}' END,'$.hiddenSessionIds') h
+        WHERE s.id=n.session_id AND h.value=s.id AND h.type='text'
+      )`).run({now,...target,cleanup:tabDeletionNoticeSource});
+  if(target&&changed.changes)notificationChanged(target.userId,undefined,target.sessionId);
+}
+
 export function putNotification(session:NotificationSession,input:NotificationInput) {
   const cleanupNotice = input.source_id === tabDeletionNoticeSource;
   const userId = session.created_by_user_id;
   const programNotice = input.source_id.startsWith('program:');
   const native = cleanupNotice ? '' : nativeConversationId(session);
   if (!userId || (!cleanupNotice && (!native&&!programNotice || session.parent_session_id)) || !canReadNotifications(session, userId, cleanupNotice)) return;
+  if (!cleanupNotice && session.project_id && isSessionTabHidden(session.id,userId,session.project_id)) return;
   const now=new Date().toISOString();
   const result=getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,message_id,turn_id,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,session_id,native_id,kind,source_id) DO UPDATE SET
@@ -67,6 +84,8 @@ export function putNotification(session:NotificationSession,input:NotificationIn
   if(result.changes)notificationChanged(userId,undefined,session.id);
 }
 export function updateNotificationState(session:NotificationSession,kind:NotificationKind,sourceId:string,state:NotificationState) {
+  if (state==='pending' && session.project_id && session.created_by_user_id &&
+      isSessionTabHidden(session.id,session.created_by_user_id,session.project_id)) return;
   const result=getDb().prepare(`UPDATE notifications SET read_at=CASE WHEN ?='pending' AND state!='pending' THEN NULL ELSE read_at END,dismissed_at=CASE WHEN ?='pending' AND state IN ('submitted','recovering') THEN NULL ELSE dismissed_at END,state=?,updated_at=? WHERE session_id=? AND native_id=? AND kind=? AND source_id=? AND state!=?`)
     .run(state,state,state,new Date().toISOString(),session.id,nativeConversationId(session),kind,sourceId,state);
   if(result.changes&&session.created_by_user_id&&!session.parent_session_id)notificationChanged(session.created_by_user_id,undefined,session.id);

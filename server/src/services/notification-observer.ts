@@ -14,7 +14,7 @@ import {nativeConversationId} from './session-identity.js';
 import {captureTabConversationMemory} from './tab-conversation-memory.js';
 import {personalQuestionRuntime,ignoredQuestionIds} from './question-attention.js';
 import {
-  canReadNotifications,notificationSession,putNotification,updateNotificationState,pruneNotifications,
+  canReadNotifications,notificationSession,putNotification,updateNotificationState,pruneNotifications,retireClosedNotifications,
   notificationChanged,settleNotificationResults,type NotificationSession,type Notification,type NotificationInput,
 } from './notifications.js';
 
@@ -51,7 +51,16 @@ export class NotificationObserver {
     }
   }
   start() {
+    retireClosedNotifications();
     this.unsubscribe=subscribe(event=>{
+      if(event.type==='user.tab_state'&&event.session_id){
+        try {
+          const {action,targetUserId}=JSON.parse(event.data||'{}');
+          if(action==='delete'&&typeof targetUserId==='string')
+            retireClosedNotifications({sessionId:event.session_id,userId:targetUserId});
+        }catch(error){this.onError(error);}
+        return;
+      }
       if(event.type==='rbac.changed'){
         const rows=getDb().prepare("SELECT id FROM sessions WHERE status IN ('pending','launching','running','detached','released') ORDER BY updated_at DESC LIMIT ?").all(MAX_WATCHES) as {id:string}[];
         for(const id of this.watches.keys())this.pending.add(id);for(const row of rows)this.pending.add(row.id);

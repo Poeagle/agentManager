@@ -567,3 +567,47 @@ it('keeps the read boundary when the newest notifications are closed and reads o
     expect(stats.mock.calls.some(([sql])=>String(sql).includes("dismissed_at IS NULL") && String(sql).includes("state NOT IN"))).toBe(true);
   } finally {stats.mockRestore();}
 });
+
+it('retires closed agent notifications without losing other results or cleanup failures',async()=>{
+ const {removeSessionTabs}=await import('../src/services/session-tabs.js');
+ const {tabDeletionNoticeSource}=await import('../src/services/notifications.js');
+ const session=notificationSession('s')!,db=getDb();
+ const result={kind:'result',state:'info',source_id:'done',title:'完成',body:'清理完成'} as const;
+ putNotification(session,result);
+ putNotification(session,{kind:'question',state:'pending',source_id:'ask',title:'问题',body:'继续？'});
+ db.prepare("UPDATE sessions SET status='cancelled' WHERE id='s'").run();
+ expect(listNotifications(owner)).toMatchObject({unread:2,pending:1});
+ removeSessionTabs('s',{userId:owner,projectId:'p'});
+ putNotification(session,{...result,source_id:'late'});
+ const list=async(token:string)=>(await app.inject({url:'/api/notifications?filter=unread',headers:{cookie:token}})).json();
+ expect(await list(cookie)).toMatchObject({notifications:[],unread:0,pending:0,unread_by_session:{},unread_by_project:{}});
+ expect(stored('result')).toHaveLength(1);
+ db.prepare("DELETE FROM user_ui_state WHERE user_id=? AND key='project:p'").run(owner);
+ putNotification(session,result);
+ expect(listNotifications(owner).notifications).toEqual([]);
+ putNotification(session,{...result,source_id:'reopened'});
+ expect(listNotifications(owner)).toMatchObject({unread:1});
+ removeSessionTabs('s',{userId:owner,projectId:'p'});
+ putNotification(session,{kind:'error',state:'pending',source_id:tabDeletionNoticeSource,title:'清理失败',body:'重试'});
+ expect(await list(cookie)).toMatchObject({unread:1,pending:1,notifications:[{source_id:tabDeletionNoticeSource}],unread_by_project:{}});
+ expect(await list(otherCookie)).toMatchObject({unread:0,notifications:[]});
+});
+
+it('retires pre-existing notices of explicitly closed agents on restart',async()=>{
+ const session=notificationSession('s')!;
+ putNotification(session,{kind:'result',state:'info',source_id:'old',title:'完成',body:'旧结果'});
+ getDb().prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:p',?)").run(owner,JSON.stringify({hiddenSessionIds:['s']}));
+ await app.close();
+ app=Fastify();await app.register(notificationRoutes,{prefix:'/api'});await app.ready();
+ expect(listNotifications(owner)).toMatchObject({unread:0,notifications:[]});
+});
+
+it('keeps unread results when removing the old tab during a project move',async()=>{
+ const {removeSessionTabs}=await import('../src/services/session-tabs.js');
+ putNotification(notificationSession('s')!,{kind:'result',state:'info',source_id:'done',title:'完成',body:'结果'});
+ const db=getDb();
+ db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('new','新项目','/fixture/moved',?)").run(owner);
+ db.prepare("UPDATE sessions SET project_id='new' WHERE id='s'").run();
+ removeSessionTabs('s',{userId:owner,projectId:'p'});
+ expect(listNotifications(owner)).toMatchObject({unread:1,unread_by_project:{new:1},notifications:[{session_id:'s'}]});
+});

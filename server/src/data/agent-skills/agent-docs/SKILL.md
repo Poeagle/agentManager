@@ -26,6 +26,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 切换 Codex 账号或调整模型（含 openCode、dsh、Pi 或 Freehand） | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
 | 跨项目移动 agent | 查 `session.move_project`，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
 | 切换 Engine 或同引擎切换账号 | Codex、Claude Code、OpenCode、dsh、Pi、Freehand 查 `session.switch_engine`，按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
+| 查本人未读消息与项目角标 | [站内通知](references/api.md#站内通知与程序结果已读) | 用 `notification.list` 查未读和待处理项 |
 | 设置渠道通知、QQ 私聊、企微中途回复与通知续接 | [通知设置](references/notices.md) · [渠道发信与回执](references/channels.md) | superAgent 用 `agents.channel_update` 回复当前消息。项目 agent 无法主动直发 QQ，核对投递回执 |
 | 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[选择方式与检查配置](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [编排](references/workflow.md) · [核对运行及实时日志](references/run-results.md) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
 | 全文检索本 agent 对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |

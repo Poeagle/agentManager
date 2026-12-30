@@ -286,7 +286,7 @@ const entries = [
     ['PUT /api/settings/statusline', 'platform.set_statusline', '安装或卸载平台命令行状态栏', 'Body: installed (boolean)'],
     ['GET /api/notifications/tracking/:id','notification.tracking', '查看本人 agent 的任务跟踪与验收状态','Browser only. Agent id. Latest 50 assignments and 50 runs. Bodies expire in seven days. Both agents must belong to you.','user'],
     ['POST /api/notifications/tracking/:id','notification.accept', '本人验收委派回传','Browser only. Owner with write access. Body: task_id and result_id. Rechecks both agents, 409 if mismatched. Does not send messages.','user'],
-    ['GET /api/notifications', 'notification.list', '查看自己的平台通知列表', 'Query: filter=pending|unread|all, project_id?, before?'],
+    ['GET /api/notifications', 'notification.list', '查看自己的平台通知列表和未读消息', 'Query: filter=pending|unread|all, project_id?, before?. Closed agents no longer contribute notices or counts. Failed cleanup alerts remain actionable.'],
     ['POST /api/notifications/read', 'notification.mark_read', '标记指定平台通知已读', 'Body: ids[], through_id?, project_id?'],
     ['POST /api/notifications/read-visible', 'notification.read_visible', '标记当前可见平台通知已读，含定时任务程序结果已读', 'Body: session_id, native_id (current binding, null only for unbound program-only reads), message_ids[], question_ids[], optional program_run_ids[] for the visible card and collapsed runs. Up to 200 IDs per array. Owner only. Returns {ok:true}, 400 invalid input, 404 inaccessible or stale session.'],
     ['POST /api/notifications/dismiss', 'notification.dismiss', '忽略指定平台通知', 'Body: ids[], through_id?, project_id?'],
