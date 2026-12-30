@@ -42,6 +42,7 @@ it('protects channel writes from replay and keeps read-only discovery parallel',
   expect.soft(mutation('memory','dream',{dream_command:{action:'run'}})).toBe(true);
   expect(mutation('memory','dream')).toBe(false);
   expect(mutation('platform_api','discover')).toBe(false);
+  expect(mutation('platform_api','describe_tool',{tool:'memory',tool_action:'add'})).toBe(false);
   expect(mutation('platform_api','call',{endpoint_id:'GET /api/tasks'})).toBe(false);
   expect(mutation('platform_api','call',{endpoint_id:'PATCH /api/tasks/:id'})).toBe(true);
   for (const action of ['runs','create']) {

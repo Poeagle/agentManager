@@ -8,7 +8,19 @@
 
 ## 按需加载工具
 
-`feedback` 直接调用。`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
+任一平台工具都可以按动作查用法。已知参数直接调用。比如保存项目记忆前，向 `platform_api` 传入
+
+```json
+{"action":"describe_tool","tool":"memory","tool_action":"add"}
+```
+
+只缺调用写法时，加 `"select":["example","via"]`。只缺某个字段的格式时，可传 `"select":["inputSchema.properties.item_id"]`。一次查询即可，不需要先列工具。省略 `select` 获取完整定义。
+
+`inputSchema.required` 列出必填字段，`properties` 给出类型和格式，组合条件见 `allOf`。`example` 是目标工具的参数示例，替换其中的值再用。按 `via` 调用，`direct` 直接传给目标工具，`platform_api.invoke_tool` 则放入 `arguments`。备用命令为 `python3 scripts/platform_api.py describe-tool memory add`。
+
+参数错误时，按 `fields` 和 `usage.hints` 修正原参数，对照 `usage.example` 补缺。未知动作查 `usage.actions`。保留用户原意和真实目标，不照抄示例 ID。权限拒绝、写入结果未知时按[回执与恢复](#回执与恢复)处理。
+
+`feedback` 直接调用。仅 `history` 和 `scheduled_tasks` 通过 `invoke_tool` 调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
 
 ```jsonl
 {"action":"describe_tool","tool":"scheduled_tasks","tool_action":"runs"}

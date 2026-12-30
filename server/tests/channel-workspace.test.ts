@@ -670,6 +670,7 @@ describe('persistent channel workspace', () => {
     const {sessionPlatformSkills}=await import('../src/services/agents/session.js');
     const instructions=await sessionPlatformSkills(manager.getSession(session.id)!);
     expect(instructions).toContain('platform_api.discover');
+    expect(instructions).toMatch(/platform_api\.describe_tool.*tool_action.*usage/);
     expect(instructions).toContain('agents.channel_update');
     expect(instructions).toMatch(/先说结论|结论先行/);
     expect(instructions).toContain('只有用户通过渠道');

@@ -138,7 +138,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 
 受管 MCP 和渠道使用同一套工具说明。工具以 `action` 选择操作，每个动作的必填字段和可用字段在同一处定义，用于生成公开参数说明并校验 MCP、渠道与批量调用。字段说明标注 ID 的来源和取值条件。带批次或 `direct_reply=true` 创建 agent 必须提供首条消息，带这两项之一派工必须使用 `intent=task`。切换环境的模型和推理强度成对传入。反馈线索与完整记录使用互斥字段。动作分发复用路由的业务参数校验。工具参数校验失败时返回结构化的 `fields`。具体业务接口的 400 可能只有 `error`。通用读请求可传路径、查询参数与 select，结果在 `data`。写请求带独立 `request_id`，按 `result.status` 核对，创建待办成功后取 `result.data.task.id`。Skill 入口按用户任务索引动作，参考文件保存完整示例，Python 备用客户端复用同一个请求契约。
 
-常用平台工具直接声明，包括 `feedback`。归档和定时任务可用 `platform_api.describe_tool` 读取动作定义，再用 `invoke_tool` 传原工具名和参数。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
+7.39.0 起，所有平台工具都能用 `platform_api.describe_tool` 加 `tool` 和 `tool_action` 读取单个动作的参数定义、`example` 和调用方式 `via`。只查调用写法可用 `select:["example","via"]`，已知参数直接调用。省略动作仍返回完整工具定义。示例从动作必填项和静态样例值生成，回归测试逐项校验完整和单动作定义。字段错误附加 `usage`，含示例和相关字段提示，未知动作返回可选动作。示例使用虚构值，无需读取实际用户数据。常用平台工具直接声明，包括 `feedback`。只有归档和定时任务用 `invoke_tool` 传原工具名和参数。独立调用、按需调用和批量调用共用动作校验和业务权限。 [调用示例](../server/src/data/agent-skills/agent-docs/references/mcp.md#按需加载工具)
 
 | 场景 | 调用约定 |
 |---|---|

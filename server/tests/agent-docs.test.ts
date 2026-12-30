@@ -1020,6 +1020,8 @@ it('finds projects without agents and reads another accessible project’s publi
     const script = (file: string) => fileURLToPath(new URL('../src/data/agent-skills/' + file, import.meta.url));
     const python = async (file: string, ...args: string[]) =>
       JSON.parse((await promisify(execFile)('python3', [script(file), ...args], { env, timeout: 5000 })).stdout);
+    expect(await python('agent-docs/scripts/platform_api.py', 'describe-tool', 'memory', 'add'))
+      .toMatchObject({via:'direct',example:{action:'add'}, inputSchema:{required:expect.arrayContaining(['request_id','item_id'])}});
     expect(await python('agent-docs/scripts/platform_api.py', 'read-project', 'no-tab')).toMatchObject({ project: { id: 'no-tab' } });
     expect(await python('agent-docs/scripts/platform_api.py', 'find-knowledge', '--project-id', 'q', '--kind', 'memory'))
       .toMatchObject({ items: [{ id: 'remote-entry' }] });
@@ -1520,7 +1522,8 @@ it('returns actionable fields for invalid actions through MCP and the shared bat
     const calls = cases.map(({tool,arguments:args}) => ({tool,arguments:args}));
     for (const {tool,fields,arguments:args} of cases) {
       const result = await client.callTool({name:tool,arguments:args});
-      expect(result).toMatchObject({isError:true,structuredContent:{status_code:400,fields:expect.arrayContaining(fields)}});
+      expect(result).toMatchObject({isError:true,structuredContent:{status_code:400,fields:expect.arrayContaining(fields),
+        usage:{tool,example:{action:args.action}}}});
     }
     const badControl = { request_id: 'bad-control', execution: { unrelated: 1 } };
     const reply = await app.inject({ method: 'POST', url: base + '/tabs/dev-one/controls', headers: header('dev-one'), payload: badControl });
@@ -2427,6 +2430,7 @@ it.each([
   expect(capabilities.json()).toMatchObject({ source_tab_id: tabId, project_id: projectId });
   expect(identity && JSON.parse(identity)).toEqual({ source_tab_id: tabId, project_id: projectId });
   expect(context[instructions]).toContain('target_session_id');
+  expect(capabilities.json().operations).toContain('describe-tool');
   expect(context[instructions]).toContain('feedback.record');
   expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中');
   expect(capabilities.json().operations).toEqual(expect.arrayContaining(['record-feedback', 'list-feedback', 'read-feedback']));
@@ -4843,3 +4847,85 @@ it('reads monitor counts without collecting unrelated process or conversation de
   getDb().prepare("UPDATE sessions SET private_knowledge_state='used' WHERE created_by_user_id=?").run(other);
   expect((await read()).json()).toEqual({data:{active_sessions:4,active_users:1}});
 });
+
+it('rejects misleading revision, preference and execution examples in action help', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const validator = new AjvJsonSchemaValidator();
+    for (const [tool,tool_action,changes] of [
+      ['memory','add',{base_revision:1}], ['skill','create',{base_revision:1}],
+      ['memory','update',{base_revision:0}], ['skill','restore',{base_revision:0}],
+      ['memory','observe',{preference_signal:'clear'}],
+      ['agents','update_controls',{execution:{agent_id:'wrong'}}],
+      ['agents','update_controls',{execution:{}}],
+    ] as const) {
+      const detail = await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool,tool_action}});
+      const {inputSchema,example} = detail.structuredContent!;
+      const check = validator.getValidator(inputSchema as object);
+      expect.soft(check({...example as object,...changes}).valid,tool+'.'+tool_action).toBe(false);
+    }
+  } finally { await clients.close(); }
+});
+
+it('guides memory.add recovery without echoing user values or executing the example', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const args = {action:'add', scope:'project', title:'Preview', description:'Reading', content:'private-fixture-body', reason:'Verified'};
+    const response = await client.callTool({name:'memory', arguments:args});
+    expect(response).toMatchObject({isError:true, structuredContent:{
+      status_code:400, fields:['request_id','item_id'], usage:{
+        tool:'memory', example:{action:'add', item_id:expect.any(String), request_id:expect.any(String)},
+        hints:{item_id:expect.any(String),request_id:expect.any(String)},
+      },
+    }});
+    expect(JSON.stringify(response)).not.toContain(args.content);
+    const batch = await client.callTool({name:'platform_api',arguments:{action:'batch',calls:[{tool:'memory',arguments:args}]}});
+    expect(batch.structuredContent).toMatchObject({results:[{status:'rejected',result:response.structuredContent}]});
+    const brief = await client.callTool({name:'platform_api',arguments:{
+      action:'describe_tool',tool:'memory',tool_action:'add',select:['example','via'],
+    }});
+    expect(brief.structuredContent).toEqual({example:(response.structuredContent!.usage as {example:object}).example,via:'direct'});
+    const usage = response.structuredContent!.usage as {example:Record<string,unknown>};
+    const corrected = {...usage.example,...args, item_id:'preview-rule', request_id:'preview-add'};
+    const saved = await client.callTool({name:'memory',arguments:corrected});
+    expect(saved.structuredContent).toMatchObject({item:{revision:1}});
+    const bad = await client.callTool({name:'memory',arguments:{...corrected,item_id:'Bad ID'}});
+    expect(bad.structuredContent).toMatchObject({fields:['item_id'],usage:{hints:{item_id:expect.stringContaining('a-z')}}});
+    const nested = await client.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'history',arguments:{action:'read'}}});
+    expect(nested.structuredContent).toMatchObject({usage:{tool:'history',example:{action:'read',message_id:expect.any(String)}}});
+    const unknown = await client.callTool({name:'memory',arguments:{action:'__proto__'}});
+    expect(unknown.structuredContent).toMatchObject({usage:{actions:expect.arrayContaining(['add'])}});
+  } finally { await clients.close(); }
+});
+
+it('describes every platform tool action with a schema-valid example and keeps invocation restricted', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const api = (args:Record<string,unknown>) => client.callTool({name:'platform_api',arguments:args});
+    const tools = (await client.listTools()).tools;
+    const validator = new AjvJsonSchemaValidator();
+    for (const tool of [...tools.map(t=>t.name),'history','scheduled_tasks']) {
+      const full = await api({action:'describe_tool',tool});
+      expect(full.isError,tool).not.toBe(true);
+      const schema = full.structuredContent!.inputSchema as {properties:{action:{enum:string[]}}};
+      const check = validator.getValidator(schema);
+      for (const tool_action of schema.properties.action.enum) {
+        const detail = await api({action:'describe_tool',tool,tool_action});
+        const {example,inputSchema} = detail.structuredContent!;
+        const label = tool+'.'+tool_action;
+        expect(example,label).toMatchObject({action:tool_action});
+        expect(check(example).valid,label).toBe(true);
+        expect(validator.getValidator(inputSchema as object)(example).valid,label).toBe(true);
+        expect(detail.structuredContent!.via).toBe(['history','scheduled_tasks'].includes(tool) ? 'platform_api.invoke_tool' : 'direct');
+        expect((inputSchema as {properties:{action:object}}).properties.action).toEqual({type:'string',const:tool_action});
+      }
+    }
+    for (const {name:tool} of tools) {
+      expect((await api({action:'invoke_tool',tool,arguments:{action:'list'}})).isError,tool).toBe(true);
+    }
+    expect((await api({action:'describe_tool',tool:'memory',tool_action:'__proto__'})).isError).toBe(true);
+  } finally { await clients.close(); }
+}, 30000);

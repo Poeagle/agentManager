@@ -2,7 +2,7 @@
 
 先[查找并读回原条目](knowledge-use.md)。记忆用 `memory.add / update`，Skill 用 `skill.create / update`。提交完整正文。跨项目查询时，写入仍使用当前项目或平台范围。
 
-写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
+写入传 `item_id`、`request_id` 和 `reason`。新建时选新的小写条目 ID，每次新写入生成独立请求 ID。MCP 新建默认 `base_revision: 0`，备用命令显式填 0。用 [describe_tool](mcp.md#按需加载工具) 查当前动作示例。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
 
 写入回执的 `item.revision` 表示生效版本。若返回 `item.persistence`，`queued` 表示已可读、文件待写回，`retrying` 表示文件写回失败后自动重试，`synced` 表示该范围已同步。需要核对磁盘状态时用 `memory.read` 或 `skill.read` 传 `scope` 和 `item_id` 读最新版本。收到排队回执后无需重复写入。遇到 503 时沿用原请求 ID 和参数重试。
 

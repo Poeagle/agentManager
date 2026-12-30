@@ -263,7 +263,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '## 平台操作',
     '- **身份** source_tab_id 指当前 agent，project_id 指当前项目。定时任务默认留在发消息的 agent，仅用户另指定时设置 target_session_id。渠道程序用 program.execution_project_id 指定执行项目。',
     ...(artifactDirectory ? [`- **产物** 需要交付文件时，保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。` + (session.project_id ? '项目源码和配置在项目目录修改。' : '')] : []),
-    '- **工具** 优先用对应的 MCP 工具。反馈用独立 feedback 工具。history 和 scheduled_tasks 通过 platform_api.invoke_tool 调用。不熟悉的操作先查 describe_tool，备用方式见 agent-docs。遵守权限和参数校验要求。',
+    '- **工具** MCP 直接调用，反馈用独立 feedback。仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数不明用 platform_api.describe_tool 查示例，按 fields、usage 纠错。备用见 agent-docs。',
     `- **历史** ${CONVERSATION_HISTORY_HINT}`,
     '</agents_tab_identity>',
   ].join('\n');

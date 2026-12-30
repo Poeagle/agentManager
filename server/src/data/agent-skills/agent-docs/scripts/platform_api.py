@@ -38,6 +38,9 @@ def parse_args():
     search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
     describe = commands.add_parser("describe-api", help="Read one API definition by endpoint ID")
     describe.add_argument("endpoint_id")
+    tool = commands.add_parser("describe-tool", help="Read the live MCP schema and example for one action")
+    tool.add_argument("tool")
+    tool.add_argument("tool_action")
     for command in ("list-projects", "list-scheduled-tasks"):
         listing = commands.add_parser(command)
         listing.add_argument("--query", help="Filter by name")
@@ -234,6 +237,11 @@ def make_request(args):
         query = {"q": args.query, "limit": args.limit}
         if args.method:
             query["method"] = args.method
+    elif command == "describe-tool":
+        arguments = {"action": "describe_tool", "tool": args.tool, "tool_action": args.tool_action}
+        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "platform_api", "arguments": arguments}}
+        return "/mcp", "", json.dumps(payload).encode()
     elif command == "describe-api":
         route = "/apis"
         query = {"endpoint_id": args.endpoint_id}
@@ -420,7 +428,7 @@ def make_request(args):
     return route, urlencode(query), None
 
 
-def print_response(response, token):
+def print_response(response, token, *, tool_help=False):
     data = response.read(MAX_RESPONSE_BYTES + 1)
     if len(data) > MAX_RESPONSE_BYTES:
         raise ValueError("协作 API 响应过大")
@@ -428,12 +436,16 @@ def print_response(response, token):
         value = json.loads(data)
         if not isinstance(value, dict):
             raise ValueError()
+        if tool_help:
+            value = value["result"]["structuredContent"]
         result = json.dumps(value, ensure_ascii=False)
         if token in result:
             raise ValueError()
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, KeyError, TypeError):
         raise ValueError("协作 API 未返回可读取的 JSON 对象") from None
     print(result)
+    if tool_help and "inputSchema" not in value:
+        raise ValueError("请核对工具名和动作名")
 
 
 def open_request(opener, request):
@@ -558,7 +570,7 @@ def copy_transport_response(response, output, lines):
 def report_unconfirmed(command, body):
     if command in ("call-transport", "call-socket"):
         message = "传输结果待确认。请按接口说明核对目标状态。"
-    elif body is None:
+    elif body is None or command == "describe-tool":
         message = "平台 API 暂时无法连接，查询未完成。"
     elif command == "record-feedback":
         message = "提交结果待确认。请沿用同一来源和原参数重试。"
@@ -600,10 +612,12 @@ def main():
         headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
+        if args.command == "describe-tool":
+            headers["Accept"] = "application/json, text/event-stream"
         request = Request(url, data=body, headers=headers, method="PUT" if args.command == "set-knowledge-access" else None)
         opener = build_opener(ProxyHandler({}), NoRedirect())
         with open_request(opener, request) as response:
-            print_response(response, token)
+            print_response(response, token, tool_help=args.command == "describe-tool")
         return 0
     except HTTPError as error:
         try:

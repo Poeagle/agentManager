@@ -1029,6 +1029,34 @@ it('delivers socket events under the same user and closes when the source agent 
   }
 });
 
+it.each(agentDescriptors().map(agent=>agent.id))('exposes live tool help and validates memory arguments for %s', async agent => {
+  setProjectToolAccess({projectId:'fixture',userId:member.id,canSession:true,canTerminal:true,sessionClients:[agent],grantedBy:member.id});
+  getDb().prepare("UPDATE sessions SET agent_id=?,cli_type=? WHERE id='tab'").run(agent,agent);
+  const launch = agentDocsLaunch(getSession('tab')!)!;
+  expect(launch.instructions).toContain('platform_api.describe_tool');
+  memberToken = launch.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const client = new Client({name:'action-help',version:'1'});
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      {requestInit:{headers:{authorization:'Bearer '+memberToken}}}));
+    const tools = (await client.listTools()).tools;
+    expect(tools.find(t=>t.name==='memory')?.description).toContain('request_id, item_id');
+    expect(tools.find(t=>t.name==='platform_api')?.description).toContain('describe_tool');
+    const search = await client.callTool({name:'platform_api',arguments:{
+      action:'search',query_text:'查询 memory.add 必填参数',method:'POST',limit:1,
+    }});
+    expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id:'POST /api/agent-docs/mcp'}]});
+    const help = JSON.parse(await python(['describe-tool','memory','add'],{}));
+    expect(help.via).toBe('direct');
+    const {request_id,item_id,...incomplete} = help.example;
+    const failed = await client.callTool({name:'memory',arguments:incomplete});
+    expect(failed.structuredContent).toMatchObject({status_code:400, fields:['request_id','item_id'],usage:{example:help.example}});
+    const denied = await client.callTool({name:'memory',arguments:{...incomplete,scope:'platform',request_id,item_id}});
+    expect(denied.structuredContent).toMatchObject({status_code:403});
+    expect(denied.structuredContent).not.toHaveProperty('usage');
+  } finally { await client.close(); }
+});
+
 it.each(agentDescriptors().map(agent=>agent.id))('discovers diagram rendering and enforces ownership and live transfer permissions for %s', async agent => {
   setProjectToolAccess({projectId:'fixture',userId:member.id,canSession:true,canTerminal:true,sessionClients:[agent],grantedBy:member.id});
   getDb().prepare("UPDATE sessions SET agent_id=?,cli_type=? WHERE id='tab'").run(agent,agent);

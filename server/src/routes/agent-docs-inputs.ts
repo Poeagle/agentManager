@@ -257,6 +257,7 @@ export const knowledgeChangeFields = {
   message_id: memoryId.optional(),
 };
 export const preferenceSignal = z.enum(preferenceSignals);
+export const observationSignal = preferenceSignal.extract(['support','conflict']);
 export const memoryMergeSources = z.array(z.strictObject({
   item_id: knowledgeChangeFields.item_id, revision: positiveRevision,
 })).min(1).max(7);
@@ -267,7 +268,7 @@ export const memoryDeferFields = {
 };
 const keywordCount = 12;
 const keywordLength = 80;
-export const knowledgeKeywordHelp = `Up to ${keywordCount} tags of 1–${keywordLength} characters each after trimming. Omit to keep existing tags (none on creation), pass [] to clear or a list to replace.`;
+export const knowledgeKeywordHelp = `Up to ${keywordCount} tags, 1–${keywordLength} trimmed characters each. Omit to keep, [] to clear, list to replace.`;
 export function knowledgeKeywordHint(error: z.ZodError) {
   return error.issues.some(issue => issue.path.includes('keywords'))
     ? `。keywords 最多 ${keywordCount} 个关键词，每个去除首尾空白后为 1 至 ${keywordLength} 个字符` : '';

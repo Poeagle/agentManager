@@ -14,7 +14,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { batchCreation, dispatchIntent, environmentSelection, missingEnvironmentFields, apiLimit, apiMethod, apiName, apiOffset, archiveSelector, discoverySelector, archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeKeywordHelp, knowledgeKeywordHint, knowledgeWriteFields, preferenceSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeKeywordHelp, knowledgeKeywordHint, knowledgeWriteFields, preferenceSignal, observationSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 
 // Keep a flat input object per tool for both MCP and channel function calling.
@@ -62,6 +62,7 @@ const memoryPermission: Condition = {
   fields:['scope','project_id'], message:'按人授权需要个人作用域，project_id 仅用于 private-project',
 };
 
+const invocablePlatformTool = z.enum(['history', 'scheduled_tasks']);
 const actionContracts = {
   agents: {
     whoami: readAction(),
@@ -172,7 +173,10 @@ const actionContracts = {
     batch: writeAction(['calls']),
     describe_tool: readAction(['tool'], ['tool_action']),
     invoke_tool: actionFields(args => args.tool === 'scheduled_tasks' &&
-      capabilityWrites('scheduled_tasks', args.arguments as Fields))(['tool', 'arguments']),
+      capabilityWrites('scheduled_tasks', args.arguments as Fields))(['tool', 'arguments'], [], {
+        schema:z.looseObject({tool:invocablePlatformTool}), fields:['tool'],
+        message:'invoke_tool 仅支持 history 和 scheduled_tasks，其他工具请直接调用',
+      }),
   },
 } satisfies Record<string, Record<string, ActionFields>>;
 
@@ -183,19 +187,19 @@ function actionSchema<K extends keyof typeof actionContracts>(tool: K, descripti
 
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Search keyword. Omit to list recent items.'),
-  scope: knowledgeScope.optional().describe('Shared or private scope. Search defaults to all accessible scopes. Platform writes require settings write access.'),
+  scope: knowledgeScope.optional().describe('Search defaults to all accessible scopes. Platform writes require settings write.'),
   project_id: tabId.optional().describe('Accessible project ID for search or read.'),
-  owner_id: tabId.optional().describe('For granted items, read with owner_id from search or list.'),
-  recipient_id: tabId.optional().describe('For grant or revoke, use a user ID returned by access.'),
-  limit: knowledgePageSize.optional().describe('Defaults to 3 compact hits (scope, id, title, revision, owner_id if granted). Set limit for full summaries or select fields.'),
-  offset: z.number().int().nonnegative().optional().describe('Continue search with next_offset and unchanged filters.'),
-  item_id: knowledgeChangeFields.item_id.optional().describe('ID from search or a new ID for creation.'),
+  owner_id: tabId.optional().describe('Granted reads: owner_id from search/list.'),
+  recipient_id: tabId.optional().describe('Grant/revoke: user ID from access.'),
+  limit: knowledgePageSize.optional().describe('Default 3 compact hits. Set limit for summaries or select fields.'),
+  offset: z.number().int().nonnegative().optional().describe('Use next_offset with unchanged filters.'),
+  item_id: knowledgeChangeFields.item_id.optional().describe('Create a lowercase slug or use id from search.'),
   revision: positiveRevision.optional().describe('Restore the current archive or a retained edit. Use history=true to read past revisions.'),
   history: z.boolean().optional().describe('Include current metadata and retained edits. Requires write permission in the scope.'),
-  request_id: knowledgeChangeFields.request_id.optional().describe('Reuse ID and arguments for uncertain writes.'),
-  base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
-  reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
-  message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this agent’s archived conversation.'),
+  request_id: knowledgeChangeFields.request_id.optional().describe('Unique per write. Retry with unchanged ID and inputs.'),
+  base_revision: knowledgeChangeFields.base_revision.optional().describe('Current revision. Zero for creation.'),
+  reason: knowledgeChangeFields.reason.optional().describe('Writes require change and evidence.'),
+  message_id: knowledgeChangeFields.message_id.describe('Evidence from this agent’s archive.'),
   title: knowledgeWriteFields.title.optional().describe('Required for add, create and update.'),
   description: knowledgeWriteFields.description.optional().describe('Short summary. Required for add, create and update.'),
   keywords: knowledgeWriteFields.keywords.describe(knowledgeKeywordHelp),
@@ -203,13 +207,13 @@ const metadata = {
 };
 const memory = z.strictObject({
   select: readSelection,
-  dream_command: dreamCommand.optional().describe('For dream, omit to read. To change, pass base_revision from version and settings, run or undo. For run, set pendingOnly=true to resume changed or unfinished versions. Runs complete automatically. AI checks each memory, verifies edits separately and leaves unanswered items pending, using an authorized account if the platform model is disabled. suggest is preview only.'),
+  dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. pendingOnly=true resumes changed or unfinished versions. AI checks each memory and verifies edits separately. Unanswered items stay pending. Disabled platform model uses an authorized account. suggest previews only.'),
   action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
-  revision: positiveRevision.optional().describe('Restore archive or retained edit or pre-merge revision. Read retained revision with history=true.'),
-  history: z.boolean().optional().describe('Return current metadata and retained edits and pre-merge revision when available. Requires write permission in this scope.'),
+  revision: positiveRevision.optional().describe('Restore archive, edit or pre-merge version. Inspect with history=true.'),
+  history: z.boolean().optional().describe('Metadata, retained edits and pre-merge revision if available. Requires write access.'),
   keywords: metadata.keywords.describe('For add, update and merge. ' + knowledgeKeywordHelp + ' For search, pass query.'),
-  read_match: z.boolean().optional().describe('Search a full memory title in one scope. Return content only for a unique exact match.'),
+  read_match: z.boolean().optional().describe('Return body for one exact title in one scope.'),
   preference_signal: preferenceSignal.optional().describe('Private add/update. Title is default. observe adds support/conflict without body. explicit sets/corrects it, support adds evidence, conflict suspends inference, clear unsets. Skip temporary requests.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
@@ -250,12 +254,12 @@ const feedback = z.strictObject({
   happened: feedbackClueFields.happened.optional(),
   impact: feedbackClueFields.impact.optional(),
   evidence: feedbackClueFields.evidence.optional(),
-  request_id: feedbackWriteFields.request_id.describe('Optional for a clue. The platform handles identical retries when omitted. Use a fresh ID for a distinct occurrence with identical text. Required when creating a full entry.'),
+  request_id: feedbackWriteFields.request_id.describe('Required for new full entries. Clues deduplicate identical retries. Use a fresh ID for separate occurrences.'),
   base_revision: feedbackWriteFields.base_revision,
-  entry: feedbackWriteFields.entry.optional().describe('Use only for full records or to expand an existing clue. Include category, impact, observations, improvement and verification. For a new clue use happened, impact and evidence instead.'),
-  record_id: feedbackId.optional().describe('Use the saved ID to update, read or delete a record.'),
+  entry: feedbackWriteFields.entry.optional().describe('Full records or clue expansion only. Include category and impact. New clues use happened, impact and evidence.'),
+  record_id: feedbackId.optional().describe('Saved ID for read/update/delete.'),
   ...feedbackFilters,
-  limit: feedbackFilters.limit.describe('List only. Records per page, 1–20. Defaults to 12. Pass next_before for the next page.'),
+  limit: feedbackFilters.limit.describe('List 1–20, default 12. Continue with next_before.'),
 });
 
 const projects = z.strictObject({
@@ -284,35 +288,35 @@ const agents = z.strictObject({
   select: readSelection,
   action: actionSchema('agents', 'Use reply with reply_to for blockers. Get switch IDs from environments and channel_update message_id from channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
-  request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
+  request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Unique per write. Retry with original ID and inputs.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
   children: z.boolean().optional().describe('List only this agent’s direct children. Use before dispatching work.'),
   include_ended: z.boolean().optional().describe('Include ended agents in list.'),
-  include_latest: z.boolean().optional().describe('Only for a project-wide progress overview. Adds bounded user, progress and final excerpts per agent.'),
-  project_id: tabId.optional().describe('Project ID from projects.list. Filter list or choose the destination project for create.'),
-  project_name: searchText.optional().describe('Exact project name for list, as an alternative to project_id.'),
+  include_latest: z.boolean().optional().describe('Project overview only. Adds user, progress and final excerpts.'),
+  project_id: tabId.optional().describe('From projects.list. Filters list or targets create.'),
+  project_name: searchText.optional().describe('List by exact name instead of project_id.'),
   tab_id: tabId.optional().describe('Target agent ID from list, or source_tab_id for this agent. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
   execution: create.shape.execution.describe('Optional on create. update_controls requires at least one of model_id, reasoning_effort or service_tier and accepts only those fields.'),
-  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('For switch_environment, use an enabled target ID with can_control=true from environments. To read target models with environments, supply that same ID.'),
+  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Enabled ID with can_control=true from environments. Pass back for models or switch_environment.'),
   expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
-  model: switchTabEnvironment.shape.model.describe('For switch_environment, omit to keep the current model and effort, or provide both model and effort from the target catalog.'),
-  effort: switchTabEnvironment.shape.effort.describe('For switch_environment, provide only together with model to override the current model and effort.'),
-  provider: switchTabEnvironment.shape.provider.describe('Optional target model Provider when overriding both model and effort in switch_environment.'),
+  model: switchTabEnvironment.shape.model.describe('Omit both to keep current settings or use model and effort from target catalog.'),
+  effort: switchTabEnvironment.shape.effort.describe('Only with model in switch_environment.'),
+  provider: switchTabEnvironment.shape.provider.describe('Only with model and effort.'),
   name: create.shape.name.optional().describe('Required name for a new child agent.'),
-  initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
+  initial_message: create.shape.initial_message.describe('Required for batch or direct_reply creation.'),
   target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list.'),
-  reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID for a result. To continue a single outstanding assignment, reply with intent=note to the target’s later note, progress or blocker.'),
-  intent: send.shape.intent.describe('Use task for dispatch, note for information and result, blocker or progress for a reply. A batch dispatch requires task. Send one result per task. On result_already_reported check the original receipt. Use blocker for urgent corrections.'),
-  direct_reply: z.boolean().optional().describe('Channel tasks only. Set true only when the user explicitly wants the project agent to reply directly. Default: superAgent chooses the next action.'),
+  reply_to: send.shape.reply_to.describe('Reply to original task handoff message ID for results. For one outstanding assignment, intent=note can reply to later notes, progress or blockers.'),
+  intent: send.shape.intent.describe('Dispatch task (required for batches/direct_reply) or note. Reply with progress, blocker for urgent corrections, or one result per task. Check receipt on result_already_reported.'),
+  direct_reply: z.boolean().optional().describe('Channel only. Enable direct replies only on explicit request. Default routes via superAgent.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
-  after_current_turn: send.shape.after_current_turn.describe('Use with send only to queue after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
+  after_current_turn: send.shape.after_current_turn.describe('Use with send only. Queue after active turn if supported. Advisory reminders allow queuing. Automatic rules apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
-  message_id: tabId.optional().describe('For read_message, use the inbox ID. For channel_update or continue_channel_notice, use message_id returned by channel_notices.'),
-  native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
-  turn_id: stopChildTurn.shape.turn_id.optional().describe('For stop, use the turn ID from the blocker.'),
-  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent. Enabled schedules targeting the agent block closing.'),
+  message_id: tabId.optional().describe('From inbox for read_message, channel_notices for channel actions.'),
+  native_id: stopChildTurn.shape.native_id.optional().describe('Stop: native ID from blocker.'),
+  turn_id: stopChildTurn.shape.turn_id.optional().describe('Stop: turn ID from blocker.'),
+  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('Close: parent-reviewed result message ID. Enabled schedules block closing.'),
   batch_id: create.shape.batch_id.describe('ID returned by open_batch. Use for task dispatch, read_batch or seal_batch.'),
   timeout_seconds: batchTimeout.optional().describe('Deadline in seconds for open_batch. Defaults to 1800.'),
 });
@@ -527,8 +531,7 @@ const scheduleLookups = {
   operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
 } satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;
 
-const invocablePlatformTool = z.enum(['history', 'scheduled_tasks']);
-const platformToolInvocationHint = 'On-demand tools: history (conversation archive) and scheduled_tasks (schedules and run receipts). Use describe_tool with tool_action for one action schema and invoke_tool to call it. For run status request view=summary with a small limit.';
+const platformToolInvocationHint = 'Any tool: describe_tool + tool + tool_action for schema and example (select=["example","via"] for just usage). Only history (archive) and scheduled_tasks use invoke_tool. For runs use view=summary, small limit.';
 const platform = platformInvocation.partial().extend({
   action: actionSchema('platform_api', 'call: resource + operation OR endpoint_id. Writes require request_id. discover: browse names or get one contract.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
@@ -538,7 +541,7 @@ const platform = platformInvocation.partial().extend({
   offset: apiOffset.optional().describe('Continue discovery with next_offset and unchanged filters.'),
   method: apiMethod.optional().describe('Optional discovery filter. Keyword search defaults to GET.'),
   limit: apiLimit.optional(),
-  tool: invocablePlatformTool.optional(),
+  tool: z.enum(Object.keys(actionContracts) as (keyof typeof actionContracts)[]).optional(),
   tool_action: tabId.optional().describe('Optional specific action for describe_tool.'),
   arguments: z.record(z.string(), z.unknown()).optional().describe('For invoke_tool, include action and its arguments.'),
 });
@@ -561,17 +564,108 @@ function validateAction(contract: Record<string, ActionFields>, input: Fields) {
   }
 }
 
-function invokeCapability(tool: AgentCapability, raw: unknown) {
+// Values are illustrative only. The contract selects the fields, including newly
+// required ones. Tests validate each example against both published schemas.
+const samples: Fields = {
+  request_id:'example-write-01', item_id:'preview-zoom', reason:'Verified in a mobile preview',
+  title:'Preview zoom', description:'When checking pinch gestures', content:'Keep the point between the fingers fixed.',
+  base_revision:2, revision:1, scope:'private-project', preference_signal:'support',
+  merge_sources:[{item_id:'pinch-zoom',revision:1}], threshold:3, recipient_id:'USER_ID',
+  project_id:'PROJECT_ID', tab_id:'TAB_ID', target_tab_ids:['TAB_ID'], name:'Review', text:'Review the preview.',
+  native_id:'NATIVE_ID', turn_id:'TURN_ID', environment_id:'target', expected_native_id:'NATIVE_ID',
+  execution:{model_id:'MODEL_ID'}, reply_to:'MESSAGE_ID', message_id:'MESSAGE_ID', route_id:'ROUTE_ID',
+  batch_id:'BATCH_ID', task_id:'TASK_ID', record_id:'00000000-0000-4000-8000-000000000001',
+  query_text:'查项目待办', endpoint_id:'GET /api/projects', calls:[{tool:'projects',arguments:{action:'running'}}],
+};
+
+function actionExample(tool: AgentCapability, action: string): Fields {
+  const values = {...samples};
+  const extra: Fields = {};
+  switch (tool.name) {
+    case 'agents':
+      if (action === 'send') extra.intent = 'task';
+      if (action === 'reply') extra.intent = 'note';
+      break;
+    case 'memory':
+      if (action === 'search') extra.query = 'preview';
+      break;
+    case 'skill':
+      if (action === 'read') Object.assign(extra,{source:'builtin',skill_id:'agent-docs',file:'SKILL.md'});
+      if (['access','grant','revoke'].includes(action)) Object.assign(extra,{scope:'private-project',item_id:'preview-check'});
+      if (action === 'create' || action === 'update')
+        Object.assign(values,{item_id:'preview-check',title:'Check preview zoom',content:'Open a document. Pinch to zoom. Close it and verify the original scale.'});
+      break;
+    case 'feedback':
+      values.base_revision = 'a'.repeat(64);
+      if (action === 'record') Object.assign(extra,{happened:'Preview stayed zoomed',impact:'Reading position changed',evidence:'Mobile preview regression test'});
+      break;
+    case 'history':
+      values.message_id = '1-' + 'a'.repeat(32);
+      break;
+    case 'scheduled_tasks':
+      values.task = action === 'create'
+        ? {name:'Daily check',prompt:'Summarize open tasks.',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',enabled:false}
+        : {enabled:false};
+      if (action === 'runs') extra.view = 'summary';
+      break;
+    case 'platform_api':
+      if (action === 'call') Object.assign(extra,{resource:'project_task',operation:'list'});
+      if (action === 'describe_tool') extra.tool_action = 'add';
+      values.tool = action === 'invoke_tool' ? 'history' : 'memory';
+      values.arguments = {action:'search'};
+      break;
+  }
+  return {action,...Object.fromEntries(tool.contract[action].required.map(key=>[key,values[key]])),...extra};
+}
+
+function exampleNote(tool: AgentCapability, action: string) {
+  if (action === 'operation') return 'Use the original request_id from the operation being checked.';
+  return tool.contract[action].required.includes('request_id')
+    ? 'Replace sample values. Choose a new request_id per write. Reuse the original ID and arguments for an uncertain retry.'
+    : 'Replace sample values with your own inputs and IDs.';
+}
+
+function argumentHelp(tool: AgentCapability, action: string, fields: unknown) {
+  if (!Object.hasOwn(tool.contract,action)) return {tool:tool.name, actions:Object.keys(tool.contract)};
+  const schema = toolInputSchema(tool,action);
+  const properties = schema.properties ?? {};
+  const rules = (schema.allOf as {properties?:Record<string, Fields>}[] | undefined)?.[0]?.properties;
+  const hints: Record<string,string> = {};
+  for (const field of Array.isArray(fields) ? fields.slice(0,8) : []) {
+    if (typeof field !== 'string') continue;
+    const key = field.split('.')[0];
+    if (!Object.hasOwn(properties,key) || Object.hasOwn(hints,key)) continue;
+    const spec = {...properties[key] as Fields,...rules?.[key]};
+    const constraints = ['type','const','pattern','enum','format','minLength','maxLength','minimum','maximum','minItems','maxItems']
+      .filter(k=>spec[k] !== undefined).map(k=>k+'='+JSON.stringify(spec[k]));
+    const hint = [...constraints,spec.description].filter(Boolean).join(' ').slice(0,320);
+    if (hint) hints[key] = hint;
+  }
+  return {tool:tool.name, example:actionExample(tool,action), example_note:exampleNote(tool,action), hints,
+    ...(tool.inputSchema === platform && action === 'call' && {
+      lookup:'Check the target API with discover (resource and operation) or describe (endpoint_id) before correcting its arguments.',
+    })};
+}
+
+async function invokeCapability(tool: AgentCapability, raw: unknown): Promise<CallToolResult> {
   const parsed = tool.inputSchema.safeParse(raw);
-  if (parsed.success) return tool.invoke(parsed.data);
+  const response = parsed.success ? await tool.invoke(parsed.data) : invalidInput(tool, raw, parsed.error);
+  const data = response.structuredContent;
+  // Preserve nested tool guidance, permission denials and uncertain write receipts.
+  if (!response.isError || data?.status_code !== 400 || data.usage || !data.fields) return response;
+  const action = (raw as Fields | null)?.action;
+  return toolResult({...data,usage:argumentHelp(tool,typeof action==='string' ? action : '',data.fields)},true);
+}
+
+function invalidInput(tool: AgentCapability, raw: unknown, error: z.ZodError) {
   const input = raw as Fields | null;
   const action = typeof input?.action==='string' ? input.action : '';
   const missing = Object.hasOwn(tool.contract,action)
     ? tool.contract[action].required.filter(key=>input?.[key]===undefined) : [];
-  const fields = [...new Set([...missing,...inputErrorFields(parsed.error)])];
+  const fields = [...new Set([...missing,...inputErrorFields(error)])];
   const hint = tool.inputSchema===scheduledTasks && action==='runs' && fields.includes('view')
     ? '。查详情只传 task_id 和 run_id，列表 view 可选 summary 或 full' : '';
-  return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint+knowledgeKeywordHint(parsed.error),fields);
+  return invalid('平台工具参数缺失或无效：'+fields.join(', ')+hint+knowledgeKeywordHint(error),fields);
 }
 
 // An internal hint, scoped to this one validated list call, including in a batch.
@@ -586,7 +680,7 @@ function agentCapabilityRegistry(call: TabApi) {
     description: string; inputSchema: Schema; annotations: ToolAnnotations;
   }, invoke: (input: z.output<Schema>) => Promise<CallToolResult> | CallToolResult) => {
     const contract: Record<string, ActionFields> = actionContracts[name];
-    tools.set(name, { ...config, contract, invoke: async input => {
+    tools.set(name, { name, ...config, contract, invoke: async input => {
       const invalidAction = validateAction(contract,input as Fields);
       if (invalidAction) return invalidAction;
       // Generic calls project inside the authorized route, before the size cap.
@@ -616,17 +710,17 @@ function agentCapabilityRegistry(call: TabApi) {
     }});
   };
   register('agents', {
-    description: 'Use projects.running for live work. List authorized agents (include_latest=true only for excerpts), dispatch, reply or manage controls. Check has_unreturned_task before dispatch. Project notices and scheduled results allow user notification only. For uncertain writes use operation with the original request_id before retrying.',
+    description: 'Use projects.running for live work. List (include_latest=true for excerpts), dispatch, reply or manage agents. Check has_unreturned_task first. Project notices and schedule results allow notification only. Check uncertain writes via operation with original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Search before adding. Use read_match or read the selected item_id. Update matches in place. history=true previews revisions. For maintenance merge equivalents or defer. Keywords: ' + knowledgeKeywordHelp,
+    description: `Search before adding. Use read_match or read the selected item_id. Update matches in place. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. For maintenance merge equivalents or defer. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'List Skills then read by source and skill_id, or search published Skills then read by scope and item_id. Use history=true for revisions. If content is null use the download receipt or download.copy_command.',
+    description: 'Read list hits by source + skill_id, search hits by scope + item_id. history=true for revisions. Null content: use download receipt or download.copy_command.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
@@ -644,7 +738,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Call known JSON operations directly (resource=project_task, operation=list). For unknowns discover or search (GET by default). Batch independent calls. Check receipts before retrying writes. ' + platformToolInvocationHint,
+    description: 'Call known resource + operation directly. Otherwise discover or search (default GET). Batch independent calls. Check receipts before retrying writes. ' + platformToolInvocationHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
@@ -655,11 +749,16 @@ function agentCapabilityRegistry(call: TabApi) {
       if (!tool) return invalid('找不到按需加载的工具', ['tool']);
       if (input.action === 'invoke_tool') return invokeCapability(tool, input.arguments ?? {});
       const action = input.tool_action;
-      if (action && !Object.hasOwn(tool.contract, action)) return invalid('工具不支持此动作', ['tool_action']);
+      if (action && !Object.hasOwn(tool.contract, action)) return toolResult({
+        status_code:400, error:'工具不支持此动作', fields:['tool_action'],
+        usage:{tool:tool.name,actions:Object.keys(tool.contract)},
+      },true);
       const description = input.tool === 'scheduled_tasks' && action && Object.hasOwn(scheduleLookups,action)
         ? scheduleLookups[action as keyof typeof scheduleLookups]
         : tool.description;
-      return toolResult({name:input.tool, description, inputSchema:toolInputSchema(tool, action)});
+      return toolResult({name:input.tool, description, inputSchema:toolInputSchema(tool, action),
+        ...(action && {example:actionExample(tool,action), example_note:exampleNote(tool,action),
+          via:invocablePlatformTool.safeParse(input.tool).success ? 'platform_api.invoke_tool' : 'direct'})});
     }
     if (input.action === 'discover') return call('GET', root + '/apis', {
       resource:input.resource, operation:input.operation, method:input.method, limit:input.limit, offset:input.offset,
@@ -706,6 +805,7 @@ function agentCapabilityRegistry(call: TabApi) {
 }
 
 interface AgentCapability {
+  name: keyof typeof actionContracts;
   description: string;
   inputSchema: z.ZodObject;
   annotations: ToolAnnotations;
@@ -788,6 +888,9 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
         return {...receipt,status, truncated:true, result:{
           ...(tool==='platform_api' && args.action==='describe' && typeof args.endpoint_id==='string'
             && {endpoint_id:args.endpoint_id.slice(0,160),retry:'describe'}),
+          ...(tool==='platform_api' && args.action==='describe_tool' && typeof args.tool==='string'
+            && {tool:args.tool.slice(0,100),retry:'describe_tool',
+              ...(typeof args.tool_action==='string' && {tool_action:args.tool_action.slice(0,100)})}),
           ...(['pending', 'settled', 'not_started'].includes(String(result.state)) ? {state:result.state} : {}),
           ...(typeof result.code === 'string' && {code:result.code.slice(0,80)}),
           ...(typeof details.launch_status === 'string' && {launch_status:details.launch_status}),
@@ -855,6 +958,21 @@ function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSc
     if (condition) {
       const { $schema, ...rule } = z.toJSONSchema(condition.schema, {io:'input',target:'draft-7'});
       return rule;
+    }
+    if (schema === agents && name === 'update_controls') {
+      const { $schema, ...execution } = z.toJSONSchema(collaborationInputs.updateTabControls.shape.execution, {io:'input',target:'draft-7'});
+      return {properties:{execution:{...execution,minProperties:1}}};
+    }
+    if (schema === memory || schema === skill) {
+      const fields = tool.contract[name];
+      if (fields.required.includes('base_revision') || (fields.optional.includes('base_revision') && name !== 'dream')) {
+        const base_revision = fields.required.includes('base_revision') ? {minimum:1} : {const:0};
+        const preference = schema === memory && ['add','update','observe'].includes(name);
+        return {
+          properties:{base_revision,...(name==='observe' && {preference_signal:{enum:observationSignal.options}})},
+          ...(preference && {dependencies:{preference_signal:{required:['scope'],properties:{scope:{enum:personalScopes}}}}}),
+        };
+      }
     }
     if (tool.inputSchema === platform && name === 'call') return {
       oneOf:[

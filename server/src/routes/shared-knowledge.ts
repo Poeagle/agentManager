@@ -17,7 +17,7 @@ import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowl
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
-import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeKeywordHint, knowledgeWriteFields as writeFields, preferenceSignal, memoryDeferFields, memoryMergeSources,
+import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeKeywordHint, knowledgeWriteFields as writeFields, preferenceSignal, observationSignal, memoryDeferFields, memoryMergeSources,
   inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, workspaceProjects, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
@@ -47,7 +47,7 @@ const browserChange = z.discriminatedUnion('operation', [...change.options, purg
 const agentChange = z.discriminatedUnion('operation', [
   ...browserChange.options,
   z.strictObject({ ...changeBase, kind:z.literal('memory'), operation:z.literal('observe'),
-    preference_signal:z.enum(['support','conflict']) }),
+    preference_signal:observationSignal }),
   z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
   z.strictObject({ operation: z.literal('defer'), ...memoryDeferFields }),
 ]);
