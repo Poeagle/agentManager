@@ -132,8 +132,8 @@ export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,revis
      const agent=row.super_agent,name=agent&&names.get(agent.id);
      return agent&&name?{...row,super_agent:{...agent,name}}:row;
    });
-   return sortGroups(groupUsage(rows,hourly?'hour':'day')[0]?.children??[],sort);
- },[usage,obsolete,names,hourly,period.hour,sort]);
+   return sortGroups(groupUsage(rows,hourly?'hour':'day',undefined,parent.apiMode)[0]?.children??[],sort);
+ },[usage,obsolete,names,hourly,period.hour,sort,parent.apiMode]);
  const columnCount=parent.fields.length+1;
  if(result.isError)return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取项目明细失败</TableStateRow>;
  if(!usage||obsolete)return <TableStateRow columnCount={columnCount} loading>读取项目明细中…</TableStateRow>;

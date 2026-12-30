@@ -558,6 +558,35 @@ describe('Codex account environments and platform ACLs',()=>{
   }
   expect(read).not.toHaveBeenCalled();
  });
+ it('separates wallet reports by account on one upstream, including unnamed keys and identical balances',async()=>{
+  const accounts=['alice','alice','bob','', ''];
+  updateAgentManagement('codex',()=>({defaults:{},providers:accounts.map((account,i)=>({
+   id:'key'+i,name:'Key '+(i%2),kind:'responses',enabled:true,
+   fields:{models:['m'],account,baseUrl:'https://xindu.xyz'+(i%2?'/v1/':''),envKey:'WALLET_KEY_'+i}
+  }))}));
+  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(vi.fn(async()=>({account:{type:'apiKey'}})) as any));
+  vi.stubGlobal('fetch',vi.fn(async(_url,init)=>Response.json({balance:12,...(init.headers.Authorization==='Bearer demo3'?{account_name:'bob'}:{})})));
+  const headers={cookie:cookies.admin};
+  for(const i of accounts.keys()){
+   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:key'+i,sealAgentSecret('demo'+i,'codex-provider:key'+i));
+   vi.stubEnv('WALLET_KEY_'+i,'demo'+i);
+   await collectEngineBalance('provider:key'+i);
+  }
+  const rows=(await app.inject({url:'/api/codex/environments',headers})).json().environments;
+  const groups=accounts.map((_,i)=>rows.find((e:any)=>e.id==='provider:key'+i).balance_group);
+  expect(new Set(groups).size).toBe(3);
+  expect(groups[0]).toBe(groups[1]);
+  expect(groups[2]).toBe(groups[3]);
+  for(const i of accounts.keys()){
+   const balance=(await app.inject({url:'/api/codex/environments/provider:key'+i+'/balance',headers})).json();
+   expect(balance.groupKey).toBe(groups[i]);
+   expect(balance.accountName).toBe(accounts[i]||(i===3?'bob':undefined));
+   const url='/api/codex/balance-groups/'+groups[i]+'/insights';
+   expect((await app.inject({url,headers})).json().sources).toHaveLength(i===4?1:2);
+   expect((await app.inject({url,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
+  }
+ });
  it('restricts upstream group statistics to administrators and serves cached data',async()=>{
   updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Gateway',kind:'responses',enabled:true,fields:{models:['m'],baseUrl:'https://xindu.xyz/v1',envKey:'WALLET_GROUP_TEST'}}]}));
   process.env.WALLET_GROUP_TEST=randomUUID();

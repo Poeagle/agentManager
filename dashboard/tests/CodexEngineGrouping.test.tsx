@@ -1,5 +1,5 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {fireEvent, render, screen, within} from '@testing-library/react';
+import {fireEvent, render, screen} from '@testing-library/react';
 import {expect, it, vi} from 'vitest';
 import {CodexProviderDialog} from '../src/components/CodexProviderPages';
 import {sessionAgent} from '../src/lib/agents';
@@ -24,7 +24,7 @@ it('shows the shared wallet in the session header even if the active key cannot 
   client.setQueryData(['auth-status'], {user: {role:'admin'}});
   readBalance.mockClear().mockImplementation(async id => id === 'native'
     ? {status:'unavailable', error:'unauthorized'}
-    : {status:'available', amount:id === 'provider:x' ? 50.30 : 0, currency:'USD'});
+    : {status:'available', amount:id === 'provider:x' ? 50.30 : 0, currency:'USD', accountName:'shared-account'});
   const header = (id: string) => <QueryClientProvider client={client}>
     <ActiveSessionAccountStatus session={{cli_type:'codex',agent_environment_id:id} as Session} />
   </QueryClientProvider>;
@@ -40,7 +40,7 @@ it('shows the shared wallet in the session header even if the active key cannot 
   }
 });
 
-it('gives shared-wallet Engines individual tabs while preserving the upstream group', async () => {
+it('shows one tab per account with all its Keys and skips duplicates in keyboard navigation', async () => {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   const view = render(<QueryClientProvider client={client}>
     <CodexProviderDialog agent={sessionAgent({cli_type: 'codex'})} isAdmin onClose={() => {}} />
@@ -50,13 +50,30 @@ it('gives shared-wallet Engines individual tabs while preserving the upstream gr
   const first = screen.getByRole('tab', {name: 'Host'});
   first.focus();
   fireEvent.keyDown(first, {key: 'ArrowRight'});
-  const second = screen.getByRole('tab', {name: 'API X'});
-  expect(second).toHaveFocus();
-  expect(within(screen.getByRole('tabpanel', {name: 'API X'})).getByText('API X: Host, API X')).toBeVisible();
-
-  fireEvent.keyDown(second, {key: 'End'});
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(screen.queryByRole('tab', {name: 'API X'})).toBeNull();
   expect(screen.getByRole('tab', {name: 'API Y'})).toHaveFocus();
   expect(screen.getByRole('tabpanel', {name: 'API Y'})).toHaveTextContent('API Y: API Y');
   view.unmount();
   client.clear();
+});
+
+it('separates equal balances on the same host when an updated Key moves to a different account', async () => {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  readBalance.mockImplementation(async id => ({
+    status:'available', amount:42, origin:'https://example.test',
+    accountName:id==='provider:x'?'Ben':'Ada', groupKey:id==='provider:x'?'moved':'shared',
+  }));
+  const view=render(<QueryClientProvider client={client}>
+    <CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}} />
+  </QueryClientProvider>);
+  try {
+    const second=await screen.findByRole('tab',{name:'example.test · Ben (42.00)'});
+    expect(screen.getByRole('tab',{name:'example.test · Ada (42.00)'})).toBeVisible();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    fireEvent.click(second);
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('API X: API X');
+  } finally {
+    view.unmount();client.clear();readBalance.mockReset();
+  }
 });

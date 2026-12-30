@@ -102,7 +102,7 @@ export function accountUsageSources(account:string|ReturnType<typeof getCodexEnv
  const home=environment.kind==='account'?(environment.connection?.codexHome||'~/.codex'):usageHome(environment);
  return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usageCsvDirectory(id)};
 }
-const balanceGroup=(id:string)=>{try{return cachedEngineBalance(id).groupKey??null;}catch{return null;}};
+const balanceGroup=(id:string)=>{try{return cachedEngineBalance(id,'upstream').groupKey??null;}catch{return null;}};
 export const usageIdentity=(e:ReturnType<typeof getCodexEnvironment>)=>JSON.stringify(e.kind==='account'?[e.connection?.username,e.connection?.codexHome]:e.kind==='provider'?[e.kind,usageHome(e),balanceGroup(e.id)]:[e.kind,usageHome(e)]);
 function providerHistoryIsShared(id:string,home:string):boolean {
  const canonical=(path:string)=>{try{return realpathSync(path);}catch{return resolve(path);}};

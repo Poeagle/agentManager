@@ -89,7 +89,7 @@ function grokAllowanceOptions(id: string) {
 function GrokAllowancePage({provider, providers, isAdmin}: {
   provider: CodexEnvironment; providers: CodexEnvironment[]; isAdmin: boolean;
 }) {
-  const members = providers.filter(item => item.auth_mode === 'grok' && item.balance_group === provider.balance_group);
+  const members = providers.filter(item => item.auth_mode === 'grok' && provider.balance_group && item.balance_group === provider.balance_group);
   const selected = members.length ? members : [provider];
   const queries = useQueries({queries: selected.map(item => grokAllowanceOptions(item.id))});
   const value = (query: UseQueryResult<GrokAllowanceResponse>) => {
@@ -105,12 +105,12 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
 
 export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
   const {query, enabled} = useCodexProviderList(!engineIds || engineIds.size > 0, true);
-  const providers = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
-  const accounts = providers.filter(provider => provider.auth_mode === 'account');
-  const grokProviders = providers.filter(provider => provider.auth_mode === 'grok');
+  const visible = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
+  const accounts = visible.filter(provider => provider.auth_mode === 'account');
+  const grokProviders = visible.filter(provider => provider.auth_mode === 'grok');
   const grokQueries = useQueries({queries: grokProviders.map(({id}) => grokAllowanceOptions(id))});
   const grokAllowances = new Map(grokProviders.map(({id}, index) => [id, grokQueries[index]] as const));
-  const groups = new Set(providers.filter(provider => provider.auth_mode === 'api').map(provider => provider.balance_group));
+  const groups = new Set(visible.filter(provider => provider.auth_mode === 'api').map(provider => provider.balance_group));
   const apiProviders = isAdmin ? enabled.filter(provider => provider.auth_mode === 'api' &&
     (!engineIds || engineIds.has(provider.id) || (provider.balance_group && groups.has(provider.balance_group)))) : [];
   const quotaQueries = useQueries({queries: accounts.map(({id}) =>
@@ -118,15 +118,24 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
   )});
   const balanceQueries = useQueries({queries: apiProviders.map(({id}) => engineBalanceOptions(id))});
   const quotas = new Map(accounts.map(({id}, index) => [id, quotaQueries[index]] as const));
-  const wallets = new Map<string, UseQueryResult<CodexEngineBalance>>();
-  apiProviders.forEach(({balance_group}, index) => {
-    if (!balance_group) return;
-    const previous = wallets.get(balance_group);
-    const current = balanceQueries[index];
-    wallets.set(balance_group, previous ? preferredWallet(previous, current) : current);
+  const balances = new Map(apiProviders.map(({id}, index) => [id, balanceQueries[index]] as const));
+  // A refreshed balance can arrive before the environment list after an account change.
+  const providers = visible.map(provider => {
+    const group = balances.get(provider.id)?.data?.groupKey;
+    return group && group !== provider.balance_group ? {...provider, balance_group: group} : provider;
   });
-  const balances = new Map(apiProviders.map(({id, balance_group}, index) =>
-    [id, wallets.get(balance_group ?? '') ?? balanceQueries[index]] as const));
+  const wallets = new Map<string, UseQueryResult<CodexEngineBalance>>();
+  for (const provider of apiProviders) {
+    const current = balances.get(provider.id)!;
+    const group = current.data?.groupKey ?? provider.balance_group;
+    if (!group || !current.data?.accountName) continue;
+    const previous = wallets.get(group);
+    wallets.set(group, previous ? preferredWallet(previous, current) : current);
+  }
+  for (const provider of providers) {
+    const wallet = provider.auth_mode === 'api' && provider.balance_group && wallets.get(provider.balance_group);
+    if (wallet) balances.set(provider.id, wallet);
+  }
   return {query, providers, quotas, balances, grokAllowances};
 }
 
@@ -149,11 +158,29 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
   onClose: () => void;
 }) {
   const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin);
-  return <ProviderDialog agent={agent} providers={providers} query={query} onClose={onClose}
-    statusFor={provider => provider.auth_mode === 'grok'
+  const groups = new Map<string, CodexEnvironment[]>();
+  for (const provider of providers) {
+    const group = provider.auth_mode === 'api' && provider.balance_group;
+    const id = group ? 'wallet:' + group : provider.id;
+    const members = groups.get(id) ?? [];
+    members.push(provider);
+    groups.set(id, members);
+  }
+  const tabs = Array.from(groups, ([id, members]) => {
+    const provider = members[0];
+    const wallet = balances.get(provider.id)?.data;
+    const upstream = members.map(item => balances.get(item.id)?.data?.origin).find(Boolean);
+    const unassigned = members.length > 1 && !wallet?.accountName;
+    const name = [upstream?.replace(/^https?:\/\//, ''), wallet?.accountName].filter(Boolean).join(' · ') || provider.name;
+    return {id, name, provider, unassigned};
+  });
+  return <ProviderDialog agent={agent} providers={tabs} query={query} onClose={onClose}
+    statusFor={({provider, name, unassigned}) => unassigned
+      ? {title: name + ' · 账号未标注，按 Key 查看余额'}
+      : provider.auth_mode === 'grok'
       ? grokStatus(provider.name, grokAllowances.get(provider.id))
       : provider.auth_mode === 'gemini'
         ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
-        : codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id))}
-    renderPage={provider => <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
+        : codexProviderStatus(name, quotas.get(provider.id), balances.get(provider.id))}
+    renderPage={({provider}) => <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />} />;
 }

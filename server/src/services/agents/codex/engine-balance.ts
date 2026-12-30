@@ -1,3 +1,5 @@
+import {grokCredentialConfigured} from './grok-subscription.js';
+import {geminiCredentialConfigured} from './gemini-subscription.js';
 import {sealedApiSecret} from '../api-keys.js';
 import {loadEnvironmentModelCatalog} from './controls.js';
 import {createHash} from 'crypto';
@@ -19,8 +21,10 @@ type AuthMode='account'|'api';
 type Cached=WalletDetails & {auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};
 const pending=new Map<string,Promise<void>>();
 let timer:ReturnType<typeof setTimeout>|undefined,stopped=true;
-function sourceIdentity(id:string,e=getCodexEnvironment(id)):string {
- const p=e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
+function sourceProvider(e:ReturnType<typeof getCodexEnvironment>){
+ return e.kind==='provider'?runtimeProviders('codex').find(p=>p.id===e.provider):undefined;
+}
+function sourceIdentity(id:string,e=getCodexEnvironment(id),p=sourceProvider(e)):string {
  const sealed=e.provider?.startsWith('_claude_')?(getDb().prepare('SELECT value FROM settings WHERE key=?').get('agent_management_claude_provider_secret:'+e.provider.slice(8)) as {value:string}|undefined)?.value:e.provider?(getDb().prepare('SELECT value FROM settings WHERE key=?').get(`agent_management_codex_provider_secret:${e.provider}`) as {value:string}|undefined)?.value:'';
  const env=typeof p?.fields.envKey==='string'?process.env[p.fields.envKey]||'':'';
  const home=process.env.CODEX_HOME||join(homedir(),'.codex');
@@ -121,7 +125,7 @@ export async function collectEngineBalance(id:string):Promise<void>{
    if(storedConfig?.apiMode)auth='api';
   }
   if(auth!=='api'){
-   const current=cachedEngineBalance(id);
+   const current=cachedEngineBalance(id,'upstream');
    if(sourceIdentity(id)!==sourceKey)return;
    if(auth==='account')saveEngineBalance(id,sourceKey,{auth_mode:'account',status:'unsupported'});
    else saveEngineBalance(id,sourceKey,current.auth_mode?{...current,status:current.amount!==undefined?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'});
@@ -154,9 +158,13 @@ export async function collectEngineBalance(id:string):Promise<void>{
   if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)saveEngineBalance(id,identity,next);
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
-export function cachedEngineBalance(id:string):Cached{
+// Preserve the URL identity of collected history and pricing. Only wallet reports
+// partition an upstream by account. Never write the derived key into the cache.
+export function cachedEngineBalance(id:string,scope:'wallet'|'upstream'='wallet'):Cached{
+ const environment=getCodexEnvironment(id);
+ const provider=sourceProvider(environment);
  initEngineBalance();
- const row=getDb().prepare('SELECT data FROM codex_engine_balance WHERE id=? AND identity=?').get(id,sourceIdentity(id)) as {data:string}|undefined;
+ const row=getDb().prepare('SELECT data FROM codex_engine_balance WHERE id=? AND identity=?').get(id,sourceIdentity(id,environment,provider)) as {data:string}|undefined;
  if(!row){
   if(id==='native'){
    const native=nativeCodexConnectionConfig();
@@ -166,6 +174,13 @@ export function cachedEngineBalance(id:string):Cached{
   return {auth_mode:null,status:'unavailable',error:'auth_unknown'};
  }
  const data:Cached=JSON.parse(row.data);
+ if(scope==='wallet'&&data.auth_mode==='api'&&data.groupKey){
+  const account=provider?.fields.account;
+  if(typeof account==='string'&&account.trim())data.accountName=account.trim();
+  const subscription=provider&&(grokCredentialConfigured(provider.id)||geminiCredentialConfigured(provider.id));
+  const identity=subscription?['subscription',id]:['api',data.accountName||null];
+  data.groupKey=createHash('sha256').update(JSON.stringify([data.groupKey,...identity])).digest('hex');
+ }
  if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>600000)return {...data,status:'stale'};
  return data;
 }

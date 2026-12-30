@@ -21,11 +21,11 @@ export function sortGroups(groups:UsageGroup[],sort:{key:string;direction:'asc'|
  const result=groups.map(group=>({...group,children:sortGroups(group.children,sort)}));
  return result.map((group,index)=>({group,index})).sort((a,b)=>{const x=value(a.group,sort.key),y=value(b.group,sort.key);if(x==null)return y==null?a.index-b.index:1;if(y==null)return -1;const n=typeof x==='number'&&typeof y==='number'?x-y:collator.compare(String(x),String(y));return (sort.direction==='asc'?n:-n)||a.index-b.index;}).map(x=>x.group);
 }
-export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:UsageRow[]=rows,range?:UsageDateRange,buildGroups=true){
+export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:UsageRow[]=rows,range?:UsageDateRange,buildGroups=true,showModels=false){
  const groupRange=useMemo(()=>range??usageDateRange('','',dimension,referenceRows.map(row=>row.date)),[range,referenceRows,dimension]);
  const [sort,setSort]=useState<{key:string;direction:'asc'|'desc'}|null>(null);
  const leaves=useMemo(()=>rows.map(row=>row.models?.length
-  ?{...row,...aggregateMetrics(row.models),models:undefined}:row),[rows]);
+  ?{...row,...aggregateMetrics(row.models),models:showModels?row.models:undefined}:row),[rows,showModels]);
  const columns=useMemo<TableColumn<UsageRow>[]>(()=>[
   {key:'label',description:usageFieldDescriptions.label,title:dimension==='project'?'项目 ｜ 日期':`${dimension==='hour'?'小时':dimension==='week'?'周':dimension==='month'?'月':dimension==='total'?'总量':'日期'} ｜ 项目`,filterMode:'text',value:r=>`${r.date} ${r.hour||''} ${r.project_name||''} ${r.super_agent?.name||''}`},
   {key:'cwd',description:usageFieldDescriptions.cwd,title:'工作目录',filterMode:'text',value:r=>r.cwd},
@@ -47,7 +47,7 @@ export function useUsageTable(rows:UsageRow[],dimension:Dimension,referenceRows:
  const shareColumns=useMemo<TableColumn<UsageRow>[]>(()=>[{key:'share',description:usageFieldDescriptions.share,title:'占比',kind:'number',filterMode:'range',value:r=>{const denominator=denominators.get(periodKey(r,dimension));return denominator&&r.estimated_usd!=null?100*r.estimated_usd/denominator:null;}}],[denominators,dimension]);
  const share=useTableModel(base.rows,shareColumns);
  const selected:UsageRow[]=share.rows;
- const groups=useMemo(()=>buildGroups?sortGroups(groupUsage(selected,dimension,groupRange),sort):[],[selected,dimension,groupRange,sort,buildGroups]);
+ const groups=useMemo(()=>buildGroups?sortGroups(groupUsage(selected,dimension,groupRange,showModels),sort):[],[selected,dimension,groupRange,sort,buildGroups,showModels]);
  const table:TableModel<UsageRow>={...base,columns:[...columns,...shareColumns],sort,filters:{...base.filters,...share.filters},active:base.active||share.active||!!sort,
   toggleSort(key){setSort(current=>current?.key!==key?{key,direction:'asc'}:current.direction==='asc'?{key,direction:'desc'}:null);},
   setFilter(key,filter){(key==='share'?share:base).setFilter(key,filter);},options(key){return (key==='share'?share:base).options(key);},reset(){base.reset();share.reset();setSort(null);},rows:share.rows};

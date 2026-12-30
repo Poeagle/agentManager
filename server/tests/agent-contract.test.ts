@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.49.0');
+    expect(contract.version).toBe('7.50.0');
+    const wallet = contract.endpoints.find(e=>e.path==='/api/codex/balance-groups/:group/insights');
+    expect(wallet?.description).toContain('Unlabeled keys');
+    expect(wallet?.request?.group?.description).toContain('balance_group');
+    expect(wallet?.keywords).toContain('按上游账号查询用量');
     expect(contract.tips.join(' ')).toContain('key_group_id');
     expect(contract.tips.join(' ')).toContain('excludes notices from explicitly closed agents');
     expect(contract.authentication.customerModels).toContain('/chat/completions');

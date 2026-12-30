@@ -67,6 +67,10 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.routeWebSocket('**/api/stream', socket => {
     publish = type => socket.send(JSON.stringify({ type }));
   });
+  await page.route('**/api/codex/balance-groups/shared/insights**', route=>route.fulfill({
+    json:{usage:{initialized:true,timezone:'UTC',rows:[{date:'2026-12-30',cwd:'/demo',tokens:{total_tokens:100},
+      models:[{model:'model-a',tokens:{total_tokens:60}},{model:'model-b',tokens:{total_tokens:40}}]}]}},
+  }));
   const balanceRequests: string[] = [];
   await page.route('**/api/codex/environments', async route => {
     listRequests++;
@@ -81,6 +85,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     balanceRequests.push(id);
     if (id === 'provider:0') return route.fulfill({json: {auth_mode:'api',status:'unavailable',error:'unauthorized'}});
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
+      ...(['provider:1','provider:2'].includes(id) && {accountName:'xindu'}),
       amount: ['provider:1','provider:2'].includes(id) ? 63.17 : 24.68, currency: 'USD'}});
   });
   await page.route(/\/api\/codex\/environments\/[^/]+\/insights(?:\?.*)?$/, route => route.fulfill({
@@ -217,7 +222,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   const initialRailWidth = (await providers.boundingBox())!.width;
   await codex.click();
   const dialog = page.getByRole('dialog', { name: 'Codex' });
-  await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
+  await expect(dialog.getByRole('tab')).toHaveCount(names.length - 1);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
@@ -226,6 +231,16 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
   await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
+  const keyPicker = dialog.getByRole('combobox',{name:'按 Key 查看用量'});
+  await dialog.getByRole('button',{name:'展开 demo'}).click();
+  await expect(dialog.getByText('model-a',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('model-b',{exact:true})).toBeVisible();
+  await keyPicker.selectOption('provider:0');
+  await expect(dialog.getByText('model-a',{exact:true})).toHaveCount(0);
+  await expect(wallet).toContainText('没有余额查询权限');
+  await expect(wallet).not.toContainText('63.17');
+  await keyPicker.selectOption('');
+  await expect(wallet).toContainText('63.17');
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);
   await expect(codex).toHaveCount(1);
@@ -239,7 +254,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   const longProvider = tabs.getByRole('tab', {name: names.at(-1) + ' (24.68)', exact: true});
   const summary = dialog.getByRole('region', {name: '账号额度与用量'});
 
-  for (const width of [900, 390, 320]) {
+  // Simulate the space occupied by a non-overlay horizontal scrollbar.
+  await page.addStyleTag({content:'.ci-provider-tabs {padding-bottom: 12px !important}'});
+  for (const width of [1450, 900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     if (width < 768) {
       await expect(header.getByRole('button', { name: '工作区工具' })).toHaveAttribute('aria-expanded','true');
@@ -258,7 +275,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     const bounds = await dialog.boundingBox();
-    const headerCenters = await Promise.all([title, tabs, close].map(async element => {
+    const headerCenters = await Promise.all([title, first.locator('.ci-provider-tab-name'), first.locator('.ci-provider-tab-value'), close].map(async element => {
       const box = (await element.boundingBox())!;
       return box.y + box.height / 2;
     }));

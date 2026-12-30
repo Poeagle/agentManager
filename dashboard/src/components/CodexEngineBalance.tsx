@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions,useQuery,useQueries,type UseQueryResult} from '@tanstack/react-query';
@@ -93,26 +94,39 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
   group: string; provider: Provider; members: Provider[]; allowance?: string;
 }) {
   const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
-  const wallet = snapshots.reduce(preferredWallet);
+  const [selected, setSelected] = useState('');
+  const multiple = members.length > 1 && allowance === undefined;
+  const index = multiple ? members.findIndex(member => member.id === selected) : -1;
+  const key = members[index];
+  const wallet = key ? snapshots[index] : snapshots.reduce(preferredWallet);
+  const unassigned = multiple && !snapshots.some(query => query.data?.accountName);
+  const perKey = !key && unassigned;
+  const costs = new Set(snapshots.map(query => query.data?.todayActualCost).filter(value => value != null));
   const data = wallet.data;
-  const valid = snapshots.filter(query => walletPriority(query) === 3).length;
+  const valid = snapshots.filter(query => !query.isError && query.data?.status === 'available' && query.data.valid !== false).length;
   const details = snapshots.map((query, index) => {
     const status = query.isPending ? '读取中…' : query.isError ? '读取失败'
-      : query.data?.error ? balanceError(query.data.error) : query.data?.status === 'available' ? '有效' : '未确认';
-    return `${members[index].name} · ${status}`;
-  }).join('\n');
+      : query.data?.error ? balanceError(query.data.error) : query.data?.valid === false ? '无效'
+      : query.data?.status === 'available' ? '有效' : '未确认';
+    return {name:members[index].name, status};
+  });
+  const title = details.map(item => item.name + ' · ' + item.status).join('\n');
+  const selector = multiple ? <select className="ci-wallet-key" aria-label="按 Key 查看用量"
+    value={key?.id ?? ''} title={key?.name ?? title} onChange={event => setSelected(event.target.value)}>
+    <option value="">{unassigned ? '未标注账号' : '全部'} · {members.length} 个 Key</option>
+    {members.map((item, i) => <option key={item.id} value={item.id}>{item.name} · {details[i].status}</option>)}
+  </select> : members[0].name;
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <WalletOverview minWidth={960} fields={[
-      ['Provider',members.map(member => member.name).join('、')],
+      [multiple ? '统计范围' : 'Provider',selector,title],
       ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
-      ['Provider 数量',members.length],
-      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount,data.currency)
+      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount,data.currency)
         + (wallet.isError || data.status === 'stale' ? ' · 已过期' : ''))],
-      ['今日实际扣费',formatWalletBalance(data?.todayActualCost,data?.currency)],
+      ['今日实际扣费',perKey || (!key && costs.size > 1) ? '按 Key 查看' : formatWalletBalance(data?.todayActualCost,data?.currency)],
       ['今日预估费用',estimate],
-      ['Key 状态',valid === members.length ? '有效' : `${valid}/${members.length} 有效`,details],
+      ['Key 状态',key ? details[index].status : valid === members.length ? '有效' : `${valid}/${members.length} 有效`,title],
       ['读取时间',balanceTime(data)],
     ]}/>
   </section>;
-  return <CodexAccountInsights id={provider.id} name={provider.name} groupId={group} apiOverview={overview} />;
+  return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={key?.name ?? provider.name} groupId={key ? undefined : group} apiOverview={overview} />;
 }

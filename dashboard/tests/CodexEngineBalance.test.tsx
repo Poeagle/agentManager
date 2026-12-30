@@ -3,7 +3,7 @@ import {fireEvent,render,screen,within} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
 import {CodexEngineBalanceGroupPage,CodexEngineBalancePage} from '../src/components/CodexEngineBalance';
 import {fetchJSON} from '../src/lib/api';
-vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'stale',amount:url.includes('/rounded/')?12.5418:42,currency:'USD',todayActualCost:1.25,error:'timeout',checkedAt:'2026-01-01T00:00:00Z',origin:'https://api.example.invalid'}:{usage:{rows:[],partial:false,initialized:true,checked_at:null}})}));
+vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'stale',accountName:'Shared',amount:url.includes('/rounded/')?12.5418:42,currency:'USD',todayActualCost:1.25,error:'timeout',checkedAt:'2026-01-01T00:00:00Z',origin:'https://api.example.invalid'}:{usage:{rows:[],partial:false,initialized:true,checked_at:null}})}));
 it('rounds the wallet balance to two decimal places',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="rounded" name="Engine"/></QueryClientProvider>);
  expect(await screen.findByText('12.54')).toBeVisible();view.unmount();client.clear();
@@ -21,7 +21,8 @@ it('shows a shared upstream wallet with the common statistics view',async()=>{
  const dialog=view.container;await screen.findAllByText(/42\.00/);
  const table=within(dialog).getByRole('table',{name:'Provider 钱包与实际扣费'});
  expect(within(table).getAllByRole('row')).toHaveLength(2);
- expect(within(table).getByRole('row',{name:/Host.*API A/})).toHaveTextContent('42.00 · 已过期');
+ expect(within(table).getByRole('combobox')).toHaveTextContent(/Host.*API A/);
+ expect(table).toHaveTextContent('42.00 · 已过期');
  const link=within(table).getByRole('link',{name:'https://api.example.invalid'});
  expect(link).toHaveAttribute('href','https://api.example.invalid/');
  expect(link).toHaveAttribute('target','_blank');
@@ -30,7 +31,7 @@ it('shows a shared upstream wallet with the common statistics view',async()=>{
  expect(screen.queryByText('重置卡')).not.toBeInTheDocument();view.unmount();client.clear();
 });
 it('uses the latest successful upstream reading including a zero balance',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',...(url.includes('provider%3Aa')?{amount:18,checkedAt:'2026-01-01T00:00:00Z'}:{amount:0,checkedAt:'2026-01-02T00:00:00Z'}),currency:'USD'} as any:{usage:{rows:[],partial:false}} as any);
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',accountName:'Shared',...(url.includes('provider%3Aa')?{amount:18,checkedAt:'2026-01-01T00:00:00Z'}:{amount:0,checkedAt:'2026-01-02T00:00:00Z'}),currency:'USD'} as any:{usage:{rows:[],partial:false}} as any);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'provider:a',name:'API A'}} members={[{id:'native',name:'Host'},{id:'provider:a',name:'API A'}]}/></QueryClientProvider>);
  const dialog=view.container;expect(await within(dialog).findByText('0.00')).toBeVisible();expect(within(dialog).queryByText(/18\.00/)).toBeNull();view.unmount();client.clear();vi.restoreAllMocks();
 });
@@ -53,6 +54,9 @@ it('shows the Beijing daily estimate and coverage alongside the official wallet'
  const table=within(dialog).getByRole('table',{name:'用量统计'});
  expect(within(table).queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();
  expect(within(table).getAllByText(/2\.73\*/)).toHaveLength(2);
+ fireEvent.click(within(table).getByRole('button',{name:'展开 project'}));
+ expect(within(table).getByText('deepseek-flash')).toBeVisible();
+ expect(within(table).getAllByText(/2\.73\*/)).toHaveLength(3);
  view.unmount();client.clear();vi.restoreAllMocks();
 });
 
@@ -71,4 +75,27 @@ it('offers hourly analysis for API providers without a wallet group',async()=>{
   expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
   expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour&view=periods&include_rankings=true',expect.anything());
  } finally {view.unmount();client.clear();}
+});
+
+it('keeps unassigned wallet readings separate and switches both wallet and report when selecting a Key',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')
+   ? {auth_mode:'api',status:'available',amount:String(url).includes('/first/')?12:56,currency:'USD',todayActualCost:7} as any
+   : {usage:{rows:[],initialized:true,partial:false}} as any);
+ const members=[{id:'first',name:'Key A'},{id:'second',name:'Key B'}];
+ const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="unassigned" provider={members[0]} members={members}/></QueryClientProvider>);
+ try {
+  const table=screen.getByRole('table',{name:'Provider 钱包与实际扣费'});
+  const select=within(table).getByRole('combobox');
+  await within(table).findByText('有效');
+  expect(table).toHaveTextContent('未标注账号');
+  expect(table).not.toHaveTextContent(/12\.00|56\.00|7\.00/);
+  fireEvent.change(select,{target:{value:'second'}});
+  expect(await screen.findByText('56.00')).toBeVisible();
+  expect(screen.getByText('7.00')).toBeVisible();
+  expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>String(url).includes('/codex/environments/second/insights'))).toBe(true);
+  fireEvent.change(screen.getByRole('combobox',{name:'按 Key 查看用量'}),{target:{value:''}});
+  expect(screen.queryByText('56.00')).toBeNull();
+  expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>String(url).includes('/codex/balance-groups/unassigned/insights'))).toBe(true);
+ }finally{view.unmount();client.clear();}
 });

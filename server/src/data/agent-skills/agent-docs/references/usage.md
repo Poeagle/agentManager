@@ -94,6 +94,12 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 明细读取后台生成的内存报表。普通 HTTP 请求可通过 `Accept-Encoding: gzip` 协商压缩。MCP 查询大范围历史时继续按日期分页。首次生成时 `usage.report_pending` 为 `true`，空行表示报表尚未就绪。读取就绪报表时可用 `usage.report_generated_at` 核对各页属于同一代。API 钱包分组通过 `GET /api/codex/balance-groups/:group/insights` 读取，`path_params.group` 使用 Engine 列表的 `balance_group`，可传 `granularity=hour`。
 
+按上游账号查用量时，先读 `codex_account.list`，每个不同的 `balance_group` 只查一次。分组按上游地址和账号区分，优先使用 Key 设置中的账号，其次使用上游返回的账号名。账号未标注的 Key 在该上游单独汇总，不能据此推断共用钱包。用 `codex_account.balance` 逐个核对 Key 余额和扣费。切换账号或遇到 404 时重新读取列表。管理员需有 Agent API 读取权限和相应环境权限。
+
+```json
+{"action":"call","resource":"codex_account","operation":"group_insights","path_params":{"group":"<当前 balance_group>"},"query":{"view":"periods","granularity":"day"}}
+```
+
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
 {"endpoint_id":"GET /api/codex/environments/:id/insights","path_params":{"id":"native"},"query":{"granularity":"hour","from":"2026-11-27","to":"2026-11-30","limit":"100"}}

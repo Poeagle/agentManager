@@ -2,8 +2,8 @@ import {Bot,ChevronRight,Folder,UserRound} from 'lucide-react';
 import type {UsageGroup} from './codex-usage-groups';
 import './UsageTreeLabel.css';
 
-const icons={user:UserRound,agent:Bot,project:Folder,date:null};
-const names={project:'项目',agent:'agent',user:'用户',date:'日期'};
+const icons={user:UserRound,agent:Bot,project:Folder,date:null,model:null};
+const names={project:'项目',agent:'agent',user:'用户',date:'日期',model:'模型'};
 type Kind=UsageGroup['kind'];
 
 export function UsageTreeLabel({label,title,kind,childKind,size,depth,open,toggle,hideCount,countColor,badge}:{

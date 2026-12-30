@@ -107,7 +107,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.49.0',
+    version:'7.50.0',
     updatedAt:'2026-12-30',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -991,7 +991,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id', resource: 'operation', operations: ['read'],description:'Read settled or partial receipts for a request_id owned by the source agent.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments', resource: 'codex_account', operations: ['list'],
-        description: 'List Codex Engines available to the current account. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
+        description: 'List Codex Engines available to the current account. For API keys, use the current opaque balance_group for group_insights. Multiple keys can share a report. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
       },
       {
         category:'Agents', method:'GET', path:'/api/claude/environments/:id/insights', resource: 'claude_account', operations: ['insights'],
@@ -1040,10 +1040,10 @@ export function getAgentApiContract() {
       },
       {
         category: 'Agents', method: 'GET', path: '/api/codex/balance-groups/:group/insights', resource: 'codex_account', operations: ['group_insights'],
-        keywords: ['Codex 上游用量', 'Codex 余额分组报表', '余额分组渠道用量', 'Codex API provider group usage'],
-        description: 'Read the background-generated usage report for Codex API engines sharing an upstream. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected group.',
+        keywords: ['Codex 上游用量', '按上游账号查询用量', 'Codex 余额分组报表', '余额分组渠道用量', 'Codex API provider group usage'],
+        description: 'Read the background-generated usage report for Codex API engines sharing an upstream and account. Configured account labels take precedence over reported names. Unlabeled keys have a separate upstream report, which does not imply a shared wallet. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected group.',
         request: {
-          group: { type: 'string', required: true, description: 'Balance group identifier from the list of available Codex engines.' },
+          group: { type: 'string', required: true, description: 'Current balance_group from codex_account.list. Refresh the list after changes or a 404.' },
           from:{type:'YYYY-MM-DD',required:false},to:{type:'YYYY-MM-DD',required:false},
           version:{type:'string',required:false},offset:{type:'integer',required:false},limit:{type:'integer',required:false},
           include_rankings:{type:'boolean',required:false,description:'For periods, include compact usage.rankings on the first unfiltered page when available. Otherwise request view=rankings.'},

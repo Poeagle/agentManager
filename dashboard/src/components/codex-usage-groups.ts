@@ -8,12 +8,12 @@ export type ModelUsage=Metrics&{model:string|null};
 export type UsageRow=Metrics&{project_count?:number;date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目'};
-export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'user';metrics:Metrics;children:UsageGroup[];childCount?:number;childKind?:'date'|'project'};
+export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'user'|'model';metrics:Metrics;children:UsageGroup[];childCount?:number;childKind?:'date'|'project'};
 export {usageProjectKey};
 export function usageUserTitle(name:string,directoryRequests?:number){
  return directoryRequests?`${name} · ${directoryRequests} 笔按工作目录归属`:undefined;
 }
-type Leaf={agent?:UsageRow['super_agent'];projectKey:string;date:string;hour?:string|null;cwd:string;project:string;metrics:Metrics};
+type Leaf={models?:ModelUsage[];agent?:UsageRow['super_agent'];projectKey:string;date:string;hour?:string|null;cwd:string;project:string;metrics:Metrics};
 /** Keep counters and denominators consistent with the records visible in the UI. */
 export function estimatableUsageRows(rows:UsageRow[]):UsageRow[]{
  return rows.flatMap(row=>{
@@ -31,12 +31,12 @@ function period(date:string,dimension:Dimension){
 }
 /** Dates already belong to the report's local timezone. UTC arithmetic above
  * only walks date labels without DST shifts. Each counter contributes once. */
-export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateRange):UsageGroup[]{
+export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateRange,showModels=false):UsageGroup[]{
  const totalLabel=dimension==='total'?usageRangeLabel(range??usageDateRange('','','total',rows.map(row=>row.date))):'';
  const leaves:Leaf[]=rows.map(row=>({
   date:row.date,hour:row.hour,cwd:row.cwd,projectKey:usageProjectKey(row),agent:row.super_agent,
   project:row.project_name||row.cwd?.split('/').filter(Boolean).pop()||'Unassigned',
-  metrics:row.models?.length?aggregateMetrics(row.models):row
+  models:row.models,metrics:row.models?.length?aggregateMetrics(row.models):row
  }));
  type Kind=UsageGroup['kind'];
  const order:Kind[]=dimension==='project'?['project','date']:['date','project'];
@@ -48,7 +48,21 @@ export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateR
   return period(item.date,top?dimension:'day');
  }
  function build(items:Leaf[],levels:Kind[],parent:string):UsageGroup[]{
-  if(!levels.length)return [];
+  if(!levels.length){
+   if(!showModels||!items.some(item=>item.models?.length))return [];
+   const models=new Map<string|null, Metrics[]>();
+   for(const item of items){
+    for(const row of item.models?.length?item.models:[{...item.metrics,model:null}]){
+     const entries=models.get(row.model)??[];
+     entries.push(row);
+     models.set(row.model,entries);
+    }
+   }
+   return [...models].map(([model,entries])=>({
+    key:JSON.stringify([parent,'model',model]),kind:'model' as const,label:model||'未识别模型',
+    metrics:aggregateMetrics(entries),children:[],
+   }));
+  }
   const [kind,...rest]=levels,groups=new Map<string,Leaf[]>();
   for(const item of items){
    const id=groupKey(item,kind,levels===order);

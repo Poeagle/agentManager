@@ -71,6 +71,7 @@ export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
     if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
     return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
       fields: { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides,
+        ...(provider.fields.account ? {account:provider.fields.account} : {}),
         providerRateMultiplier: provider.fields.providerRateMultiplier,
         ...(source === 'claude' ? { contextWindow: provider.fields.contextWindow } : {}),
         protocol: source === 'claude' ? 'anthropic_messages' : provider.fields.protocol } }];

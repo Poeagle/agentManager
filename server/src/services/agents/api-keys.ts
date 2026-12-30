@@ -184,7 +184,9 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
   for (const choice of choices) {
     const canonical = byRoute.get(choice.api_key_id ?? '');
     if (!canonical) continue;
-    const name = JSON.stringify([canonical.url, canonical.record.name.trim()]);
+    const binding = allowed.get(canonical.route)!;
+    // Keep the same credential collapsed, without hiding another account's identically named key.
+    const name = JSON.stringify([canonical.url, canonical.record.name.trim(), 'balance_group' in binding ? binding.balance_group : null]);
     const prior = selected.get(name);
     if (!prior || (current && choice.id === current) ||
         ((!current || prior.id !== current) && prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);

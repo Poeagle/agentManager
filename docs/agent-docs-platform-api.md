@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 上游账号用量
+
+7.50.0 起，`codex_account.group_insights` 按上游和账号分组。使用 `codex_account.list` 最新返回的 `balance_group`，旧分组标识失效后请重查。未标注账号的 Key 单独汇总，余额逐 Key 核对。详见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。
+
 ## Engine 权限
 
 7.49.0 起，`user.codex_accounts` 为共享 API Key 返回展示分组、绑定来源和转发授权指向。权限页按相同上游和凭据合并计数，展开后可按绑定单独授权。详见[分层权限与分享](../server/src/data/agent-skills/agent-docs/references/access.md#分层权限与分享)。

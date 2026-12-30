@@ -175,7 +175,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   return term?named.filter(r=>`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(term)):named;
  },[data,datedRows,reportRange,search,apiMode,dimension,agentNames,period]);
  const calendar=data?.view==='periods';
- const local=useUsageTable(calendar?noRows:filteredRows,dimension,calendar?noRows:datedRows,reportRange,!analysis&&!calendar);
+ const local=useUsageTable(calendar?noRows:filteredRows,dimension,calendar?noRows:datedRows,reportRange,!analysis&&!calendar,apiMode&&!live&&!analysis);
  const {amountTotals}=local;
  const rows=calendar?datedRows:local.rows;
  // A brush narrows the ranking period without changing the trend axis.
