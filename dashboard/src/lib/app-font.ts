@@ -1,52 +1,46 @@
 export const DEFAULT_APP_FONT='"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif';
 export const bundledFonts = [
-  {id:'system', label:'阅读默认 · 宋体正文与黑体界面', family:'', stack:DEFAULT_APP_FONT},
-  {id:'sans', label:'内置黑体 · Noto Sans SC', family:'Noto Sans SC', stack:'"Inter Variable", "Noto Sans SC Variable", sans-serif'},
-  {id:'serif', label:'内置宋体 · Noto Serif SC', family:'Noto Serif SC', stack:'"Lora Variable", "Noto Serif SC Variable", serif'},
-  {id:'wenkai-screen', label:'霞鹜文楷 · 屏幕版', family:'LXGW WenKai Screen', stack:'"LXGW WenKai Screen", "Noto Serif SC Variable", serif'},
-  {id:'xiaowei', label:'站酷小薇体', family:'ZCOOL XiaoWei', stack:'"ZCOOL XiaoWei", "Noto Serif SC Variable", serif'},
-  {id:'source-sans', label:'Source Sans 3 · 搭配黑体', family:'Source Sans 3', stack:'"Source Sans 3 Variable", "Noto Sans SC Variable", sans-serif'},
-  {id:'source-serif', label:'Source Serif 4 · 搭配宋体', family:'Source Serif 4', stack:'"Source Serif 4 Variable", "Noto Serif SC Variable", serif'},
+  {label:'阅读默认 · 宋体正文与黑体界面', family:'', stack:DEFAULT_APP_FONT},
+  {label:'内置黑体 · Noto Sans SC', family:'Noto Sans SC', stack:'"Inter Variable", "Noto Sans SC Variable", sans-serif'},
+  {label:'内置宋体 · Noto Serif SC', family:'Noto Serif SC', stack:'"Lora Variable", "Noto Serif SC Variable", serif'},
+  {label:'霞鹜文楷 · 屏幕版', family:'LXGW WenKai Screen', stack:'"LXGW WenKai Screen", "Noto Serif SC Variable", serif'},
+  {label:'站酷小薇体', family:'ZCOOL XiaoWei', stack:'"ZCOOL XiaoWei", "Noto Serif SC Variable", serif'},
+  {label:'Source Sans 3 · 搭配黑体', family:'Source Sans 3', stack:'"Source Sans 3 Variable", "Noto Sans SC Variable", sans-serif'},
+  {label:'Source Serif 4 · 搭配宋体', family:'Source Serif 4', stack:'"Source Serif 4 Variable", "Noto Serif SC Variable", serif'},
 ];
 
-export const FONT_GROUPS = [
-  {title:'平台内置 · 无需安装', options:bundledFonts},
-  {title:'本机 · 中文黑体', options:[
-    {id:'yahei',label:'微软雅黑',family:'Microsoft YaHei'},
-    {id:'pingfang',label:'苹方',family:'PingFang SC'},
-    {id:'source-han',label:'思源黑体',family:'Source Han Sans SC'},
-    {id:'noto',label:'Noto Sans CJK',family:'Noto Sans CJK SC'},
-    {id:'harmony',label:'鸿蒙黑体',family:'HarmonyOS Sans SC'},
-    {id:'heiti',label:'黑体',family:'SimHei'},
-  ]},
-  {title:'本机 · 中文宋体与楷体', options:[
-    {id:'songti',label:'华文宋体 · Songti SC',family:'Songti SC'},
-    {id:'simsun',label:'宋体',family:'SimSun'},
-    {id:'source-han-serif',label:'思源宋体',family:'Source Han Serif SC'},
-    {id:'noto-serif',label:'Noto Serif CJK',family:'Noto Serif CJK SC'},
-    {id:'kai',label:'楷体',family:'KaiTi'},
-    {id:'kaiti-sc',label:'楷体 · Kaiti SC',family:'Kaiti SC'},
-    {id:'fangsong',label:'仿宋',family:'FangSong'},
-    {id:'wenkai',label:'霞鹜文楷 · 本机版',family:'LXGW WenKai'},
-  ]},
-  {title:'本机 · 西文字体', options:[
-    {id:'arial',label:'Arial',family:'Arial'},
-    {id:'georgia',label:'Georgia',family:'Georgia'},
-    {id:'helvetica',label:'Helvetica Neue',family:'Helvetica Neue'},
-    {id:'palatino',label:'Palatino',family:'Palatino'},
-    {id:'times',label:'Times New Roman',family:'Times New Roman'},
-    {id:'verdana',label:'Verdana',family:'Verdana'},
-  ]},
+export const APP_FONT_OPTIONS = [
+  ...bundledFonts,
+  {label:'微软雅黑',family:'Microsoft YaHei'},
+  {label:'苹方',family:'PingFang SC'},
+  {label:'思源黑体',family:'Source Han Sans SC'},
+  {label:'Noto Sans CJK',family:'Noto Sans CJK SC'},
+  {label:'鸿蒙黑体',family:'HarmonyOS Sans SC'},
+  {label:'黑体',family:'SimHei'},
+  {label:'华文宋体 · Songti SC',family:'Songti SC'},
+  {label:'宋体',family:'SimSun'},
+  {label:'思源宋体',family:'Source Han Serif SC'},
+  {label:'Noto Serif CJK',family:'Noto Serif CJK SC'},
+  {label:'楷体',family:'KaiTi'},
+  {label:'楷体 · Kaiti SC',family:'Kaiti SC'},
+  {label:'华文仿宋',family:'STFangsong'},
+  {label:'Fandol 仿宋',family:'FandolFang'},
+  {label:'仿宋',family:'FangSong'},
+  {label:'霞鹜文楷 · 本机版',family:'LXGW WenKai'},
+  {label:'Arial',family:'Arial'},
+  {label:'Georgia',family:'Georgia'},
+  {label:'Helvetica Neue',family:'Helvetica Neue'},
+  {label:'Palatino',family:'Palatino'},
+  {label:'Times New Roman',family:'Times New Roman'},
+  {label:'Verdana',family:'Verdana'},
 ];
-
-export const APP_FONT_OPTIONS = FONT_GROUPS.flatMap(group => group.options);
 
 export function bundledFont(name: string) {
   return bundledFonts.find(option => option.family === name);
 }
 
 export function validAppFont(value:string):boolean {
-  return /^[\p{L}\p{N} _.-]{0,100}$/u.test(value);
+  return /^[\p{L}\p{N}\p{M} _.()（）·&+'-]{0,100}$/u.test(value);
 }
 export function appFontStack(value:string|null|undefined):string {
   const name=value?.trim()||'';

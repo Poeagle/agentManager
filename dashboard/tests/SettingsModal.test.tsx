@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsModal } from '../src/components/SettingsModal';
+import {fontCatalog} from '../src/lib/font-catalog';
 import { api } from '../src/lib/api';
-import {appFontStack,applyAppFont,clientFont,saveClientFont} from '../src/lib/app-font';
+import {appFontStack,applyAppFont,clientFont,saveClientFont,validAppFont} from '../src/lib/app-font';
 
 vi.mock('../src/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/api')>();
@@ -57,13 +58,54 @@ describe('settings', () => {
     saveClientFont('alice', legacy);
     expect(clientFont('alice')).toEqual(legacy);
   });
+  it('accepts family names with parentheses and rejects CSS fragments', () => {
+    for (const family of ['朱雀仿宋 (预览测试版)', '朱雀仿宋（试用版）']) {
+      expect(validAppFont(family)).toBe(true);
+      expect(appFontStack(family)).toContain('"' + family + '"');
+      saveClientFont('alice',{family,size:'16'});
+      sessionStorage.clear();
+      expect(clientFont('alice').family).toBe(family);
+    }
+    for (const name of ['Bad", serif', 'a; color:red', 'x'.repeat(101), 'A\nB', 'A\\B']) {
+      expect(validAppFont(name)).toBe(false);
+    }
+  });
+  function chooseFont(name: RegExp) {
+    fireEvent.click(screen.getByLabelText('平台字体'));
+    fireEvent.click(screen.getByRole('button',{name}));
+  }
+  it('merges styles and bilingual aliases, and ranks installed families above unverified names', () => {
+    const catalog = fontCatalog([
+      {family: 'Zhuque Fangsong (Preview)', fullName: 'Zhuque Fangsong Regular'},
+      {family: 'Zhuque FangSong (Preview)', postscriptName: 'ZhuqueFangsong-Bold'},
+      {family: 'Noto Sans SC'}, {family: 'LXGW WenKai'}, {family: 'Example Serif'},
+      {family: 'Invalid;name'}, {family: ' '},
+    ]);
+    const installed = catalog.filter(font => font.installed);
+    expect(installed.map(font => font.style)).toEqual(['黑体','楷体','仿宋','宋体']);
+    const fang = installed.find(font => font.style === '仿宋')!;
+    expect(fang.search).toContain('朱雀仿宋');
+    expect(fang.search).toContain('zhuquefangsongbold');
+    expect(catalog.indexOf(fang)).toBeLessThan(catalog.findIndex(font => font.source === '待确认'));
+  });
+  it('keeps manual and built-in choices available without font enumeration', async () => {
+    vi.stubGlobal('queryLocalFonts', undefined);
+    await mount();
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
+    fireEvent.click(screen.getByLabelText('平台字体'));
+    expect(screen.getByText(/仍可手动输入字体名/)).toBeVisible();
+    expect(screen.getByRole('button',{name:/阅读默认/})).toBeEnabled();
+    fireEvent.click(screen.getByText('自定义字体'));
+    fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'朱雀仿宋（预览版）'}});
+    expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
+  });
   it('can save local fonts with read-only platform access', async () => {
     await mount(true);
     fireEvent.click(screen.getByRole('button',{name:'外观'}));
     expect(screen.getByLabelText('界面主题')).toBeDisabled();
     const options = screen.getByLabelText('平台字体');
     expect(options).toBeEnabled();
-    fireEvent.change(options,{target:{value:'wenkai-screen'}});
+    chooseFont(/霞鹜文楷 · 屏幕版/);
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
     expect(api.settings.update).not.toHaveBeenCalled();
@@ -73,7 +115,7 @@ describe('settings', () => {
     await mount();
     fireEvent.click(screen.getByRole('button',{name:'外观'}));
     fireEvent.change(screen.getByLabelText('界面主题'),{target:{value:'light'}});
-    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'xiaowei'}});
+    chooseFont(/站酷小薇体/);
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
     expect(api.settings.update).toHaveBeenCalledWith({app_theme:'light'});
@@ -82,17 +124,17 @@ describe('settings', () => {
   it('previews a custom font, saves it and restores the saved font after a later unsaved preview',async()=>{
     const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
     await screen.findByLabelText('平台字体');
-    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'custom'}});fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'测试字体'}});
+    fireEvent.click(screen.getByText('自定义字体'));fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'测试字体'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
     expect(api.settings.update).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'arial'}});view.unmount();expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));chooseFont(/Arial/);view.unmount();expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));
   });
 
   it('restores the persisted font if saving a preview fails',async()=>{
     saveClientFont('alice',{family:'Arial',size:'15'});applyAppFont('Arial');
-    const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveValue('arial'));
-    fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'yahei'}});
+    const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveTextContent('Arial'));
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));chooseFont(/微软雅黑/);
     fireEvent.change(screen.getByLabelText('应用字体大小'),{target:{value:'13'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-size')).toBe('13px');
     const write=vi.spyOn(Storage.prototype,'setItem').mockImplementationOnce(()=>{throw new Error('blocked');});

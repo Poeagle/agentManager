@@ -714,7 +714,8 @@ test('conversation controls share the project toolbar and rich content remains n
   const settings=page.getByRole('dialog',{name:'平台管理'});
   await settings.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
   await settings.getByRole('button',{name:'外观',exact:true}).click();
-  await settings.getByLabel('平台字体',{exact:true}).selectOption('arial');
+  await settings.getByRole('button',{name:'平台字体',exact:true}).click();
+  await settings.getByRole('button',{name:/Arial/}).click();
   await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
   for (const text of [prose, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor'), settings.getByLabel('字体预览')]) {

@@ -11,7 +11,8 @@ import { X, Settings, Check, Loader2, Zap, Type, Palette, Sparkles, PlugZap, Sea
 import { ClaudeIcon, CodexIcon } from './CliIcons';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {FontPreview} from './FontPreview';
-import {bundledFonts,FONT_GROUPS,APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,clientFont,saveClientFont,validAppFont,type ClientFont} from '../lib/app-font';
+import {FontPicker} from './FontPicker';
+import {APP_FONT_OPTIONS,applyAppFont,applyAppFontSize,clientFont,saveClientFont,validAppFont,type ClientFont} from '../lib/app-font';
 import './SettingsPanel.css';
 
 interface SettingsModalProps {
@@ -89,8 +90,8 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   const [sessionClaudeCmd, setSessionClaudeCmd] = useState('');
   const [sessionCodexCmd, setSessionCodexCmd] = useState('');
   const [appFontSize, setAppFontSize] = useState('16');
-  const [appFont,setAppFont]=useState('system');
-  const [customFont,setCustomFont]=useState('');
+  const [manualFont, setManualFont] = useState(false);
+  const [fontInput,setFontInput]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
   const [saved, setSaved] = useState(false);
   const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'guard' | 'auxiliary'>('session');
@@ -110,8 +111,8 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
       persistedSizeRef.current = font.size;
       persistedFontRef.current = font.family;
       setAppFontSize(font.size);
-      setAppFont(APP_FONT_OPTIONS.find(option=>option.family===font.family)?.id||'custom');
-      setCustomFont(font.family);
+      setManualFont(!APP_FONT_OPTIONS.some(option => option.family === font.family));
+      setFontInput(font.family);
       setTheme(s.app_theme || DEFAULT_THEME);
       persistedThemeRef.current = s.app_theme || DEFAULT_THEME;
     }
@@ -156,14 +157,16 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
     },
   });
 
-  function previewFont(id: string) {
+  function previewFont(family: string, manual = false) {
     setSaved(false);
-    setAppFont(id);
-    applyAppFont(id === 'custom' ? customFont : APP_FONT_OPTIONS.find(option => option.id === id)?.family);
+    setManualFont(manual);
+    setFontInput(family);
+    if (validAppFont(family.trim())) applyAppFont(family);
   }
 
-  const appFontFamily=appFont==='custom'?customFont.trim():APP_FONT_OPTIONS.find(option=>option.id===appFont)?.family||'';
-  const appFontError=appFont==='custom'&&!appFontFamily?'请输入字体名称。':!validAppFont(appFontFamily)?'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。':null;
+  const appFontFamily = fontInput.trim();
+  const appFontError = manualFont && !appFontFamily ? '请输入字体名称。'
+    : !validAppFont(appFontFamily) ? '字体名限 100 字，可使用中英文、数字、空格和括号等符号。' : null;
 
   function handleSave() {
     if (appFontError || !data) return;
@@ -307,29 +310,13 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
                     </div>}
 
                     <div className="space-y-2">
-                      <label htmlFor="app-font-family" className="text-xs font-medium">平台字体</label>
-                      <select id="app-font-family" value={appFont} onChange={event=>previewFont(event.target.value)} className="settings-panel-control">
-                        {FONT_GROUPS.map(group => <optgroup key={group.title} label={group.title}>
-                          {group.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-                        </optgroup>)}
-                        <option value="custom">自定义字体</option>
-                      </select>
-                      <details className="font-comparison">
-                        <summary>对比内置字体</summary>
-                        <div>
-                          {bundledFonts.map(option => (
-                            <button key={option.id} type="button" aria-pressed={appFont===option.id}
-                              onClick={()=>previewFont(option.id)}>
-                              <span>{option.label}</span>
-                              <span style={{fontFamily: option.id==='system' ? 'var(--default-prose-font)' : option.stack}}>
-                                阅读与排版 · OctoAlly 123
-                              </span>
-                              {appFont===option.id && <Check size={15} aria-hidden="true"/>}
-                            </button>
-                          ))}
-                        </div>
-                      </details>
-                      {appFont==='custom'&&<label className="settings-panel-field"><span>自定义字体名称</span><input className="settings-panel-control" value={customFont} maxLength={100} placeholder="例如：LXGW WenKai 或 思源宋体" onChange={event=>{setCustomFont(event.target.value);if(validAppFont(event.target.value))applyAppFont(event.target.value);}}/></label>}
+                      <FontPicker family={appFontFamily} onPick={family => previewFont(family)}
+                        onCustom={() => previewFont(appFontFamily, true)}/>
+                      {manualFont && <label className="settings-panel-field"><span>自定义字体名称</span>
+                        <input className="settings-panel-control" value={fontInput} maxLength={100}
+                          placeholder="例如 LXGW WenKai 或 朱雀仿宋（预览版）"
+                          onChange={event => previewFont(event.target.value, true)}/>
+                      </label>}
                       <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>阅读默认用宋体显示回答，界面用黑体。其他字体同时用于界面和对话，代码保留等宽。本机字体需在当前设备安装。</p>
                       {appFontError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{appFontError}</p>}
                       <FontPreview family={appFontError ? '' : appFontFamily} key={appFontFamily}/>

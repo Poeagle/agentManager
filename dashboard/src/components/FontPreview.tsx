@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react';
 
 // A CSS family name and FontFaceSet.check() can both report success when a
 // local face is missing. Compare the selected sample with two known fallbacks.
-// Keep pixels local, and never enumerate fonts on the device.
+// Check only this sample and keep the pixels local.
 async function checkSample(family: string, sample: string, sans: string, serif: string) {
   const canvas = document.createElement('canvas');
   canvas.width = 300;

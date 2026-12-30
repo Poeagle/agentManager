@@ -23,7 +23,12 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  page.on('request',r=>{if(r.method()==='PUT' && new URL(r.url()).pathname==='/api/settings') writes.push(r.url());});
  await open();
  await checkNavigation();
- await expect(dialog.getByLabel('平台字体',{exact:true})).toHaveValue('system');
+ const picker=dialog.getByRole('button',{name:'平台字体',exact:true});
+ const choose=async(name:RegExp)=>{
+   await picker.click();
+   await dialog.locator('.font-picker-list').getByRole('button',{name}).click();
+ };
+ await expect(picker).toContainText('阅读默认');
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','17px');
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-family',/Source Serif 4 Variable.*Noto Serif SC Variable/);
  const client = await page.context().newCDPSession(page);
@@ -32,7 +37,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  const {root} = await client.send('DOM.getDocument');
  for (const [option, family] of [['sans', 'Noto Sans SC'], ['serif', 'Noto Serif SC'],
    ['wenkai-screen', 'LXGW WenKai'], ['xiaowei', 'ZCOOL XiaoWei'], ['source-sans', 'Source Sans 3'], ['source-serif', 'Source Serif 4']]) {
-   await dialog.getByLabel('平台字体',{exact:true}).selectOption(option);
+   await choose(option === 'wenkai-screen' ? /霞鹜文楷 · 屏幕版/ : new RegExp(family));
    await expect(dialog.getByRole('status').filter({hasText:'内置字体'})).toBeVisible();
    await expect.poll(async () => {
      const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'[aria-label="字体预览"]'});
@@ -45,20 +50,23 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
    }
  }
  await client.detach();
- const comparison = dialog.locator('.font-comparison');
- await comparison.locator('summary').click();
- const wenkai = comparison.getByRole('button',{name:/霞鹜文楷/});
- await wenkai.click();
- await expect(wenkai).toHaveAttribute('aria-pressed','true');
- await expect(dialog.getByLabel('平台字体',{exact:true})).toHaveValue('wenkai-screen');
+ await choose(/霞鹜文楷 · 屏幕版/);
+ await expect(picker).toContainText('霞鹜文楷');
+ await page.setViewportSize({width:1280,height:900});
+ await picker.click();
+ await dialog.getByLabel('字体来源').selectOption({label:'内置'});
+ const comparison = dialog.locator('.font-picker-list');
+ await expect(comparison.getByRole('button')).toHaveCount(7);
+ await expect(comparison.getByRole('button',{name:/霞鹜文楷/})).toHaveAttribute('aria-pressed','true');
  await page.evaluate(()=>document.fonts.ready);
- await comparison.screenshot({path:testInfo.outputPath('font-comparison.png')});
- await comparison.locator('summary').click();
+ await dialog.locator('.font-picker').screenshot({path:testInfo.outputPath('font-comparison.png')});
+ await picker.click();
+ await page.setViewportSize({width:1280,height:720});
  const slider=dialog.getByRole('slider',{name:'应用字体大小'});
  const groupLabel = dialog.getByRole('navigation',{name:'平台管理分类'}).getByText('个人',{exact:true});
  const checkScale = async (size:number) => {
    await expect(groupLabel).toHaveCSS('font-size',11 * size / 16 + 'px',{timeout:1500});
-   await expect(comparison.locator('summary')).toHaveCSS('font-size',12 * size / 16 + 'px');
+   await expect(dialog.locator('.font-picker-heading')).toHaveCSS('font-size',12 * size / 16 + 'px');
    await expect(page.locator('.workspace-brand')).toHaveCSS('font-size',13 * size / 16 + 'px');
  };
  await checkScale(16);
@@ -67,10 +75,9 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await slider.fill('32');
  await checkScale(32);
  const chooser = dialog.getByLabel('平台字体',{exact:true});
- // Native selects can report a line-height of "normal". Compare against
- // the browser's intrinsic height for the same options and font.
+ // The trigger must fit its label even at the maximum font size.
  const heights = await chooser.evaluate(node => {
-   const probe = node.cloneNode(true) as HTMLSelectElement;
+   const probe = node.cloneNode(true) as HTMLButtonElement;
    probe.removeAttribute('id');
    probe.style.cssText = 'position:absolute; visibility:hidden; height:auto; min-height:0';
    node.after(probe);
@@ -82,14 +89,14 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await page.screenshot({path:testInfo.outputPath('font-largest.png')});
  await slider.fill('10');
  await expect(groupLabel).toHaveCSS('font-size','8px');
- await expect(comparison.locator('summary')).toHaveCSS('font-size','8px');
+ await expect(dialog.locator('.font-picker-heading')).toHaveCSS('font-size','8px');
  await slider.fill('13');
  await checkScale(13);
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','13px');
- await dialog.getByLabel('平台字体',{exact:true}).selectOption('yahei');await expect.poll(bodyFont).toMatch(/^"?Microsoft YaHei/);
+ await choose(/微软雅黑/);await expect.poll(bodyFont).toMatch(/^"?Microsoft YaHei/);
  await expect.poll(()=>dialog.locator('.settings-panel-shell').evaluate(node=>getComputedStyle(node).fontFamily)).toContain('Microsoft YaHei');
  await dialog.getByRole('button',{name:'关闭平台管理'}).click();await expect.poll(bodyFont).toBe(systemFont);await expect(page.locator('html')).toHaveCSS('font-size','16px');
- await open();await checkScale(16);await slider.fill('15');await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
+ await open();await checkScale(16);await slider.fill('15');await dialog.getByRole('button',{name:'自定义字体'}).click();await dialog.getByLabel('自定义字体名称',{exact:true}).fill('DejaVu Serif');await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(dialog.getByLabel('字体预览')).toContainText('项目、对话与任务进展');await page.screenshot({path:testInfo.outputPath('platform-font-preview.png')});
  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();
  expect(writes).toHaveLength(0);
@@ -107,7 +114,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await page.reload();await expect.poll(bodyFont).toContain('DejaVu Serif');
  await expect(page.locator('html')).toHaveCSS('font-size','15px');
  await open();await checkScale(15);await expect(slider).toHaveValue('15');await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
- await dialog.getByLabel('平台字体',{exact:true}).selectOption('custom');await dialog.getByLabel('自定义字体名称',{exact:true}).fill('MissingFontForFallback');
+ await dialog.getByRole('button',{name:'自定义字体'}).click();await dialog.getByLabel('自定义字体名称',{exact:true}).fill('MissingFontForFallback');
  await expect.poll(bodyFont).toContain('MissingFontForFallback');expect(await bodyFont()).toContain('sans-serif');
  await expect(dialog.getByRole('status').filter({hasText:'中文已回退'})).toContainText('英文已回退',{timeout:3000});
  await page.setViewportSize({width:390,height:844});await dialog.getByLabel('平台字体',{exact:true}).scrollIntoViewIfNeeded();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await checkNavigation();await page.screenshot({path:testInfo.outputPath('platform-font-mobile.png')});
@@ -115,7 +122,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await page.setViewportSize({width:1280,height:720});await open();
  await expect(slider).toHaveValue('15');
  await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
- await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'Noto Sans SC',app_font_size:'15'});
+ await slider.fill('16');await choose(/阅读默认/);await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'Noto Sans SC',app_font_size:'15'});
  await page.reload();await expect.poll(bodyFont).toBe(systemFont);expect(writes).toHaveLength(0);
 });
 
@@ -132,4 +139,80 @@ test('file preview fragment navigation stays in the sandbox', async ({page}) => 
   await frame.getByText('代码与公式').click();
   await expect(frame.locator('#code')).toBeInViewport();
   await expect(page).toHaveURL(/fragment-host$/);
+});
+
+test('local families are searchable, paged, previewed and saved without uploading the list', async ({page}, info) => {
+  const auth=await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',
+    {data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+  await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'queryLocalFonts', {configurable:true, value:async () => [
+      {family:'STFangsong', fullName:'华文仿宋'},
+      {family:'FandolFang', fullName:'Fandol 仿宋'},
+      {family:'朱雀仿宋（预览版）', postscriptName:'ZhuqueFangsong-Regular'},
+      {family:'朱雀仿宋（预览版）', postscriptName:'ZhuqueFangsong-Bold'},
+      ...Array.from({length:2650}, (_,i)=>({family:'Fixture Sans '+i})),
+    ]});
+  });
+  const leaks:string[]=[];
+  page.on('request',request=>{
+    if (/Fixture Sans|ZhuqueFangsong|朱雀仿宋/.test(request.url()+(request.postData()??''))) leaks.push(request.method());
+  });
+  await page.goto('/');
+  const dialog=page.getByRole('dialog',{name:'平台管理'});
+  const open=async()=>{
+    await page.getByTitle('My account').click();
+    await dialog.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
+    await dialog.getByRole('button',{name:'外观',exact:true}).click();
+    await dialog.getByRole('button',{name:'平台字体',exact:true}).click();
+  };
+  await open();
+  const list=dialog.locator('.font-picker-list');
+  await dialog.getByRole('button',{name:'读取本机字体'}).click();
+  await expect(dialog.getByText('2653 个字体家族')).toBeVisible();
+  await expect(list.getByRole('button')).toHaveCount(24);
+  await dialog.locator('.font-picker').screenshot({path:info.outputPath('local-families.png')});
+  await dialog.getByRole('button',{name:'下一页字体'}).click();
+  await expect(list.getByRole('button').first()).toContainText('Fixture Sans 21');
+  await dialog.getByLabel('字体分类').selectOption({label:'仿宋'});
+  await expect(list.getByRole('button')).toHaveCount(3);
+  await expect(list.getByRole('button',{name:/华文仿宋/}).locator('span').last()).toHaveCSS('font-family',/STFangsong/);
+  await dialog.locator('.font-picker').screenshot({path:info.outputPath('fangsong.png')});
+  const search=dialog.getByRole('searchbox',{name:'搜索字体'});
+  await search.fill('zhuque fangsong bold');
+  await expect(list.getByRole('button')).toHaveCount(1);
+  await search.fill('朱雀');
+  await list.getByRole('button',{name:/朱雀仿宋/}).click();
+  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-family',/朱雀仿宋（预览版）/);
+  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.locator('body')).toHaveCSS('font-family',/朱雀仿宋（预览版）/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'permissions', {value:{query: async () => ({state:'granted'})}});
+  });
+  await open();
+  await expect(dialog.getByRole('button',{name:'刷新本机字体'})).toBeVisible();
+  await expect(dialog.getByLabel('字体来源')).toHaveValue('');
+  await search.fill('朱雀');
+  await expect(list.getByRole('button',{name:/朱雀仿宋/})).toHaveAttribute('aria-pressed','true');
+  await dialog.getByRole('button',{name:'关闭平台管理'}).click();
+  await page.reload();
+  await page.evaluate(()=>Object.defineProperty(window,'queryLocalFonts',{value:async()=>{throw new DOMException('denied','NotAllowedError');}}));
+  await open();
+  await page.setViewportSize({width:390,height:844});
+  await dialog.getByRole('button',{name:'读取本机字体'}).click();
+  await expect(dialog.getByText(/未获本机字体权限/)).toBeVisible();
+  await expect(list.getByRole('button',{name:/阅读默认/})).toBeVisible();
+  await list.scrollIntoViewIfNeeded();
+  await expect(list.getByRole('button').first()).toBeInViewport();
+  expect(await list.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
+  await dialog.locator('.font-picker').screenshot({path:info.outputPath('font-picker-mobile.png')});
+  await search.press('Escape');
+  await expect(list).toBeHidden();
+  await dialog.getByRole('button',{name:'自定义字体',exact:true}).click();
+  await dialog.getByLabel('自定义字体名称').fill('Test (Regular)');
+  await expect(dialog.getByRole('button',{name:'保存设置',exact:true})).toBeEnabled();
+  expect(leaks).toEqual([]);
 });
