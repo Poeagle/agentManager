@@ -637,6 +637,37 @@ test('a six-step flow keeps labels readable without heavy outlines', async ({pag
   await svg.screenshot({path:info.outputPath('six-steps.png')});
 });
 
+test('architecture labels keep consistent weight across adapters, a colored hub and exits', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const source = `flowchart LR
+    A[Claude] --> B[Claude 适配器] --> G[平台中立契约]
+    C[Codex] --> D[Codex 适配器] --> G
+    E[其他 Agent] --> F[其他适配器] --> G
+    G --> H[网页界面]
+    G --> I[渠道]
+    G --> J[历史记录]
+    G --> K[自动化任务]
+    style G fill:#fff0cc,stroke:#e5a323,color:#754c10`;
+  const {tips, detached, lines} = await render(source);
+  expect(tips).toHaveLength(10);
+  expect(detached).toEqual([]);
+  expect(lines).toEqual(Array(11).fill(1));
+  const svg = page.locator('body > svg');
+  await page.locator('body').evaluate(body => body.style.background = '#fbfaf7');
+  await svg.screenshot({path:info.outputPath('architecture.png')});
+  const labels = await svg.locator('g.node .label tspan[font-weight="normal"]').evaluateAll(spans =>
+    spans.map(span => {
+      const {fontWeight, fontSize, fill, stroke} = getComputedStyle(span);
+      return {fontWeight, fontSize, fill, stroke};
+    }));
+  expect(labels.length).toBeGreaterThanOrEqual(11);
+  for (const label of labels) {
+    expect(label.fontWeight).toBe('415');
+    expect(label.fontSize).toBe('14px');
+    expect(label.stroke).toBe(label.fill);
+  }
+});
+
 test('flowchart nodes, group headers and secondary labels have distinct weights and colors', async ({page}, info) => {
   const render = await routeDiagram(page);
   const source = `flowchart TD
@@ -670,7 +701,7 @@ test('flowchart nodes, group headers and secondary labels have distinct weights 
     await expect(secondary).not.toHaveCSS('stroke-dasharray','none');
     await expect(svg.locator('g.edgeLabel text').filter({hasText:'正常访问'})).toHaveCSS('fill',accent);
     expect.soft(await fills('g.edgeLabel text')).toEqual(expect.arrayContaining([dark ? 'rgb(210, 203, 192)' : 'rgb(96, 97, 92)', accent]));
-    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','400');
+    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','415');
     await expect(svg.locator('.cluster-label tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','600');
     await svg.screenshot({path:info.outputPath(dark ? 'keepalived-dark.png' : 'keepalived-light.png')});
   }

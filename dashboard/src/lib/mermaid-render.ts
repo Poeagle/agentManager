@@ -1,5 +1,5 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
-import { emphasizeFlowchartArrows, flowchartStyles, styleFlowRoles, shadeFlowchartGroups, styleDiagram } from './mermaid-theme';
+import { emphasizeFlowchartArrows, flowchartStyles, flowNodeWeight, styleFlowRoles, shadeFlowchartGroups, strengthenFlowLabels, styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -194,7 +194,10 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string, dar
   }
   const graph = diagramType === 'flowchart-v2' ? readTrace(diagram) : undefined;
   if (graph) styleFlowRoles(diagram, graph, dark);
-  if (diagramType === 'flowchart-v2') emphasizeFlowchartArrows(diagram);
+  if (diagramType === 'flowchart-v2') {
+    strengthenFlowLabels(diagram);
+    emphasizeFlowchartArrows(diagram);
+  }
   const xml = new XMLSerializer().serializeToString(root);
   return {svg:xml, trace: graph && {...graph, svg:xml}};
 }
@@ -249,7 +252,7 @@ function initialWrap(source: string) {
   if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
-  ctx.font = '400 14px ' + flowFont;
+  ctx.font = `${flowNodeWeight} 14px ${flowFont}`;
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);

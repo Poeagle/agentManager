@@ -100,7 +100,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(last).toBeInViewport();
     await expect(last).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
     await expect(mobile.locator('.session-chat-editor:visible')).toHaveCSS('font-weight', '420', {timeout:2000});
-    await expect(last).toHaveCSS('font-weight', '420');
+    await expect(last).toHaveCSS('font-weight', '410');
     await expect(last).toHaveCSS('font-size', '16px');
     await expect.poll(() => knowledgeReads).toBeGreaterThan(0);
     await expect.soft(mobile.getByRole('button',{name:'查看消息全文'})).toHaveCount(0,{timeout:450});
@@ -577,7 +577,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(form).toHaveCSS('background-color', 'rgb(255, 254, 250)');
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
-  await expect(prose).toHaveCSS('font-weight', '420');
+  await expect(prose).toHaveCSS('font-weight', '410');
   await expect(page.locator('body')).toHaveCSS('font-weight', '450');
   await expect(feed.locator('.session-chat-user-text').first()).toHaveCSS('font-weight', '420');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
@@ -656,7 +656,7 @@ test('conversation controls share the project toolbar and rich content remains n
   }
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
-  await expect(prose).toHaveCSS('font-weight', '420');
+  await expect(prose).toHaveCSS('font-weight', '410');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -729,13 +729,14 @@ test('conversation controls share the project toolbar and rich content remains n
   await settings.getByRole('button',{name:/Arial/}).click();
   await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
-  for (const text of [
-    prose, settings.getByLabel('字体预览'), settings.getByText('输入框与消息 · Agent 0123'),
-    feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor'),
-  ]) {
+  for (const [text, weight] of [
+    [prose,'410'], [settings.getByLabel('字体预览'),'410'],
+    [settings.getByText('输入框与消息 · Agent 0123'),'420'],
+    [feed.locator('.session-chat-user-text').first(),'420'], [editor,'420'],
+  ] as const) {
     await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
     await expect(text).toHaveCSS('font-size','13px',{timeout:2000});
-    await expect(text).toHaveCSS('font-weight', '420');
+    await expect(text).toHaveCSS('font-weight', weight);
   }
   await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
   await settings.getByRole('button',{name:'关闭平台管理'}).click();

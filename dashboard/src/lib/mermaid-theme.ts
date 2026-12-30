@@ -60,6 +60,24 @@ export function styleFlowRoles(svg: SVGSVGElement, graph: Omit<FlowTrace, 'svg'>
   }
 }
 
+export const flowNodeWeight = 415;
+
+// Standalone SVGs often resolve 415 to the same local face as 400. A fine
+// stroke in the final label color adds a little ink without changing advances.
+export function strengthenFlowLabels(svg: SVGSVGElement) {
+  const spans = svg.querySelectorAll<SVGTSpanElement>('.node .label tspan[font-weight="normal"]');
+  const labels = Array.from(spans, span => {
+    const {fontWeight, fill, stroke} = getComputedStyle(span);
+    return {span, fontWeight, fill, stroke};
+  });
+  for (const {span, fontWeight, fill, stroke} of labels) {
+    if (fontWeight !== String(flowNodeWeight) || stroke !== 'none' || !fill.startsWith('rgb')) continue;
+    span.style.stroke = fill;
+    span.style.strokeWidth = '0.05px';
+    span.style.strokeLinejoin = 'round';
+  }
+}
+
 // Apply these rules during layout so label measurements match the exported SVG.
 export function flowchartStyles(dark: boolean) {
   const ink = dark ? '#f4efe5' : '#232421';
@@ -89,7 +107,7 @@ export function flowchartStyles(dark: boolean) {
     }
     .node.default .label text { fill: ${ink}; }
     .node.highlight .label text { fill: ${accent}; }
-    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: 400; }
+    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: ${flowNodeWeight}; }
     .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
     .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#60615c'}; }
     .flowchart-link { stroke: ${wire}; }
