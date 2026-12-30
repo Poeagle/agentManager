@@ -32,9 +32,9 @@
   padding: 0 0 0 16px;
   color: var(--text-secondary);
 }
-.session-chat .conversation-markdown > p {text-wrap: balance; margin-bottom: .75em;}
+.session-chat .conversation-markdown > p {margin-bottom: .75em;}
 .session-chat .conversation-markdown :is(strong,b) {font-weight: 670;}
-.session-chat .conversation-markdown > p.conversation-heading-line {margin-top: 1.05em; margin-bottom: .4em;}
+.session-chat .conversation-markdown > p.conversation-heading-line {margin-top: 1.05em; margin-bottom: .4em; text-wrap: balance;}
 .session-chat .conversation-markdown blockquote strong {color: var(--text-primary);}
 .session-chat .conversation-markdown blockquote > p {text-wrap: balance;}
 .session-chat .conversation-markdown blockquote > :last-child {margin-bottom: 0;}

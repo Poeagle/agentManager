@@ -12,7 +12,8 @@ test('progress badges and folding keep metadata separate from the message conten
  const msg=(id:string,text:string,phase='commentary',turn_id='turn')=>rec('response_item',{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}],internal_chat_message_metadata_passthrough:{turn_id}});
  const usage=(total:number,last:number)=>rec('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{total_tokens:last}}});
  const call=(id:string)=>rec('response_item',{type:'function_call',call_id:id,name:'exec',arguments:'{}'});
- const progressText = 'Second progress\n\n# 项目检查\n\n## 工作目录\n\n### 文件\n\n#### 配置\n\n##### 依赖\n\n###### 测试';
+ const paragraph = '明白。你调大或调小平台字体时，正文跟着变了，旁边的时间、标签、提示这些小字却保持原样，比例就不协调了。我会先确认哪些文字没跟随设置，再修复并对比桌面和手机上的效果。';
+ const progressText = paragraph + '\n\n# 项目检查\n\n## 工作目录\n\n### 文件\n\n#### 配置\n\n##### 依赖\n\n###### 测试';
  writeFileSync(join(logs,`rollout-${native}.jsonl`),rec('event_msg',{type:'task_started',turn_id:'turn'})+rec('event_msg',{type:'user_message',message:'Freehand 如何使用平台能力？能用一次日志分析举个例子吗？',turn_id:'turn'})+msg('one','First progress')+call('a')+usage(100,100)+msg('two',progressText)+call('b')+call('c')+usage(300,200)+msg('final','Finished','final_answer')+usage(600,300)+rec('event_msg',{type:'task_complete',turn_id:'turn',last_agent_message:'Finished'}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await seedConversation(page, project.id)).json();
@@ -183,6 +184,18 @@ test('progress badges and folding keep metadata separate from the message conten
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
   await page.setViewportSize({width:1320,height:940});
   await page.evaluate(() => document.fonts.ready);
+  // A full-width paragraph can still have two half-empty lines when balanced.
+  const progress = reply.getByText(paragraph, {exact:true});
+  const lines = await progress.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const width = node.getBoundingClientRect().width;
+    return Array.from(range.getClientRects(), rect => rect.width / width);
+  });
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toBeGreaterThan(.95);
+  await expect(final.locator('.conversation-markdown > p').first()).toHaveCSS('text-wrap-style','auto');
+  await expect(headings.first()).toHaveCSS('text-wrap-style','balance');
   const question = chat.locator('.conversation-user-card .session-chat-user-text').first();
   expect(await question.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.setViewportSize({width:390,height:844});await checkRows();
