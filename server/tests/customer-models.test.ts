@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import * as zlib from 'node:zlib';
+import WebSocket, { WebSocketServer } from 'ws';
+import * as transport from '../src/services/agents/codex/subscription-transport.js';
+import { turnStateScope } from '../src/services/agents/codex/subscription-request.js';
 import Fastify from 'fastify';
 import { authHook, createUser, createSession } from '../src/auth.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -416,6 +422,202 @@ async function subscriptionKey(model = 'm1') {
   const key = response.json();
   return key;
 }
+
+it('scopes subscription turn state to a key and session, without relaying client identity or upstream secrets', async () => {
+  const key = await subscriptionKey();
+  const second = (await issue((await list()).accounts[0].id)).json();
+  const state = 'x-codex-turn-state';
+  const sse =
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2}}}\n\n';
+  upstream.mockImplementation(
+    async () =>
+      new Response(sse, {
+        headers: { 'content-type': 'text/event-stream', [state]: 'private-state', 'set-cookie': 'private' },
+      }),
+  );
+  const invoke = (k: any, session: string, token: string) =>
+    send(k, question, {
+      session_id: session,
+      [state]: token,
+      'user-agent': 'untrusted',
+      originator: 'untrusted',
+    });
+  const first = await invoke(key, 'one', 'fake');
+  expect(first.statusCode).toBe(200);
+  const ticket = first.headers[state] as string;
+  expect(ticket).toBeTruthy();
+  expect(ticket).not.toContain('private-state');
+  expect(first.headers['set-cookie']).toBeUndefined();
+  await invoke(key, 'one', ticket);
+  await invoke(key, 'two', ticket);
+  await invoke(second, 'one', ticket);
+  await invoke(key, 'one', 'X' + ticket.slice(2));
+  const inferred = await send(key, question, { [state]: ticket });
+  expect(inferred.headers[state]).toBeUndefined();
+  expect(upstream.mock.calls.map(([, init]) => new Headers(init.headers).get(state))).toEqual([
+    null,
+    'private-state',
+    null,
+    null,
+    null,
+    null,
+  ]);
+  const headers = new Headers(upstream.mock.calls[0][1].headers);
+  expect(headers.get('user-agent')).toMatch(/^OctoAlly\/\d+\.\d+\.\d+/);
+  expect(headers.get('originator')).toBe('octoally');
+  expect(first.body).toBe(sse);
+  const calls = url + '/' + key.id + '/calls';
+  const page = await app.inject({ url: calls, headers: { cookie: admin } });
+  const detail = await app.inject({
+    url: calls + '/' + page.json().calls.at(-1).id,
+    headers: { cookie: admin },
+  });
+  for (const secret of [ticket, 'private-state']) {
+    expect(detail.body).not.toContain(secret);
+    expect(page.body).not.toContain(secret);
+  }
+});
+
+it('does not accept expired or malformed turn hints', () => {
+  const scope = turnStateScope('example', 'fake@example.invalid');
+  const ticket = scope.issue('opaque');
+  expect(scope.read(ticket)).toBe('opaque');
+  expect(scope.read(ticket + '!')).toBeUndefined();
+  expect(scope.issue('x'.repeat(2049))).toBeUndefined();
+  expect(scope.issue('a\nb')).toBeUndefined();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60000);
+  expect(scope.read(ticket)).toBeUndefined();
+});
+
+it.runIf(typeof zlib.zstdDecompressSync === 'function')(
+  'compresses only large subscription HTTP bodies when opted in',
+  async () => {
+    const key = await subscriptionKey();
+    const big = { ...question, input: 'hello '.repeat(5000) };
+    upstream.mockImplementation(
+      async () =>
+        new Response(
+          'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    );
+    await send(key, big);
+    vi.stubEnv('AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD', 'true');
+    await send(key, question);
+    await send(key, big);
+    const init = upstream.mock.calls.map(([, init]) => init);
+    expect(init.map((i) => new Headers(i.headers).get('content-encoding'))).toEqual([null, null, 'zstd']);
+    expect(init[2].body.length).toBeLessThan(init[0].body.length);
+    expect(zlib.zstdDecompressSync(init[2].body).toString()).toEqual(init[0].body);
+  },
+);
+
+it('negotiates subscription WebSockets, only falling back before submission on unsupported upgrades', async () => {
+  const key = await subscriptionKey();
+  const http = createServer();
+  const ws = new WebSocketServer({ noServer: true });
+  const sent: any[] = [];
+  const handshakes: any[] = [];
+  let rejectCode = 0;
+  const done = {
+    type: 'response.completed',
+    response: { id: 'fixture', usage: { input_tokens: 5, output_tokens: 2 } },
+  };
+  ws.on('headers', (headers) => headers.push('x-codex-turn-state: private-state'));
+  http.on('upgrade', (req, socket, head) => {
+    handshakes.push(req.headers);
+    if (rejectCode) {
+      socket.end('HTTP/1.1 ' + rejectCode + ' Rejected\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n');
+      rejectCode = 0;
+      return;
+    }
+    ws.handleUpgrade(req, socket, head, (client) => {
+      client.on('error', () => {});
+      client.on('message', (bytes) => {
+        sent.push(JSON.parse(bytes.toString()));
+        if (sent.length === 3) return client.terminate();
+        client.send(JSON.stringify(done));
+      });
+    });
+  });
+  http.listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  try {
+    vi.spyOn(transport, 'openSubscriptionSocket').mockImplementation(
+      (headers) => new WebSocket('ws://127.0.0.1:' + (http.address() as any).port, { headers }),
+    );
+    vi.stubEnv('AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT', 'websocket');
+    const first = await send(key, question, { session_id: 'one' });
+    expect(first.statusCode).toBe(200);
+    expect(first.body).toContain('response.completed');
+    expect(sent[0]).toMatchObject({
+      type: 'response.create',
+      model: 'm1',
+      store: false,
+      input: question.input,
+    });
+    expect(sent[0]).not.toHaveProperty('stream');
+    expect(handshakes[0]['openai-beta']).toContain('responses_websockets');
+    const state = 'x-codex-turn-state';
+    const next = await send(
+      key,
+      { ...question, stream: false },
+      { session_id: 'one', [state]: first.headers[state] as string },
+    );
+    expect(next.json()).toEqual(done.response);
+    expect(handshakes[1][state]).toBe('private-state');
+    const lost = await send(key, question);
+    expect(lost.body).toContain('response.failed');
+    const page = await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } });
+    expect(page.json().calls.map((c: any) => [c.http_status, c.status])).toEqual([
+      [101, 'failed'],
+      [101, 'success'],
+      [101, 'success'],
+    ]);
+    rejectCode = 429;
+    const limited = await send(key, question);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['retry-after']).toBe('30');
+    rejectCode = 401;
+    expect((await send(key, question)).body).toContain('response.completed');
+    expect(sent).toHaveLength(4);
+    expect(handshakes).toHaveLength(6);
+    expect(upstream).not.toHaveBeenCalled();
+    rejectCode = 426;
+    upstream.mockResolvedValueOnce(
+      new Response('data: ' + JSON.stringify(done) + '\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    );
+    expect((await send(key, question)).body).toContain('response.completed');
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(4);
+  } finally {
+    for (const client of ws.clients) client.terminate();
+    await Promise.all([
+      new Promise((resolve) => ws.close(resolve)),
+      new Promise((resolve) => http.close(resolve)),
+    ]);
+  }
+});
+
+it('returns only a valid retry delay for an upstream rate limit without replay', async () => {
+  const key = await subscriptionKey();
+  for (const value of ['42', 'private error']) {
+    upstream.mockResolvedValueOnce(
+      new Response('private reason', {
+        status: 429,
+        headers: { 'retry-after': value, 'set-cookie': 'private' },
+      }),
+    );
+    const answer = await send(key, question);
+    expect(answer.statusCode).toBe(429);
+    expect(answer.headers['retry-after']).toBe(value === '42' ? '42' : undefined);
+    expect(answer.headers['set-cookie']).toBeUndefined();
+    expect(answer.body).not.toContain('private');
+  }
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
 
 it('keeps reusable Astra developer instructions in the cached prefix across tool rounds and reconnects', async () => {
   const model = 'gpt-6.3-astra';

@@ -2,6 +2,7 @@ import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
 import {runtimeBinding,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError} from './model-gateway.js';
 import {modelAccounts} from './model-accounts.js';
+import {retryAfter} from './model-source.js';
 import {responseUsage} from './response-usage.js';
 import {providerApiUrl} from './codex/provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
@@ -95,6 +96,8 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         delete body.stream_options;
         response = await send();
       }
+      const delay = retryAfter(response);
+      if (delay) reply.header('retry-after',delay);
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
       if (runtime && response.body) {
         const meter=responseUsage(!!body.stream,tokens=>recordModelUsage('internal',runtime.account,tokens));

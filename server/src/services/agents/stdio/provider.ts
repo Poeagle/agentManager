@@ -1,6 +1,6 @@
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
-import { useChatCompletions, type ModelSource } from '../model-source.js';
+import { retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import { monitorModelUsage, type TurnUsage } from './usage.js';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -152,8 +152,10 @@ export async function openGateway(
       const requestedAt = new Date().toISOString();
       const signal = AbortSignal.any([cancelled, AbortSignal.timeout(600000)]);
       internalRequest(accountId);
+      const stateHeader = route.turnStateHeader;
       const result = route.send ? await route.send(context.session.created_by_user_id!,
-        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender}) : await fetch(url, {
+        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender},
+        { turnState: stateHeader ? req.headers[stateHeader] : undefined }) : await fetch(url, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + key,
@@ -170,12 +172,16 @@ export async function openGateway(
         events?.failed(result.status === 404
           ? 'Provider 请求失败（HTTP 404） · 请检查 ' + (chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用'
           : 'Provider 请求失败（HTTP ' + result.status + '）');
+        const delay = retryAfter(result);
+        if (delay) res.setHeader('retry-after', delay);
         await result.body?.cancel();
         res
           .writeHead(result.status, { 'content-type': 'application/json' })
           .end(JSON.stringify({ error: { message: 'Provider HTTP ' + result.status } }));
         return;
       }
+      const turnState = stateHeader && result.headers.get(stateHeader);
+      if (stateHeader && turnState) res.setHeader(stateHeader, turnState);
       res.writeHead(result.status, {
         'content-type': result.headers.get('content-type') || 'application/json',
       });

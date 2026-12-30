@@ -31,6 +31,10 @@ flowchart TB
 
 Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。仅明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
 
+Codex 订阅默认用 HTTP，客户端标识为 OctoAlly。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 且压缩后变小时才压缩至少 16 KiB 的 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+
+`ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
+
 手动 Key 的逐次调用由网关在受理后统一计时。直连和订阅适配器通过 `ModelRequestTiming` 在每次 HTTP 发送前和收到响应头时报告边界，包括订阅刷新后的重试。授权与网络等待分别累计，首个流事件和有效输出由同一条转发流观测。见[调用耗时口径](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
 跨引擎调用 Codex 订阅时按用户、账号、平台和原生会话、模型生成稳定缓存键，保留历史前缀、工具调用配对和加密推理内容。使用完整历史及 store=false，不接受依赖上游保留状态的续接。重连复用相同键，新开会话使用新键。不同引擎的系统提示和工具定义可不同，缓存命中以各上游实际回执为准。未报告缓存数保持未知，明确报告 0 才计为未命中。

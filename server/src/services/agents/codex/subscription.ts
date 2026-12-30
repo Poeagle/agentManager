@@ -1,6 +1,8 @@
 import { accountLabel } from '../api-keys.js';
-import { subscriptionDispatcher } from './subscription-transport.js';
-import { modelAccount, ModelSetupError, type AccountSource, type ModelRequestTiming } from '../model-source.js';
+import { subscriptionWebSocket } from './subscription-websocket.js';
+import { subscriptionDispatcher, subscriptionEndpoint } from './subscription-transport.js';
+import { modelAccount, ModelSetupError, retryAfter, type AccountSource, type ModelRequestOptions } from '../model-source.js';
+import { subscriptionBody, subscriptionClient, turnStateHeader, turnStateScope } from './subscription-request.js';
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
@@ -52,7 +54,6 @@ export function subscriptionAccounts(user?: string, only?: string) {
   });
 }
 
-const endpoint = 'https://chatgpt.com/backend-api/codex/responses';
 type Json = Record<string, any>;
 
 export function subscriptionProviders(): StoredProvider[] {
@@ -65,7 +66,7 @@ export function subscriptionProviders(): StoredProvider[] {
       models: catalog.models,
       defaultModel: catalog.defaultModel,
       protocol: 'responses',
-      baseUrl: endpoint,
+      baseUrl: subscriptionEndpoint,
     },
   }));
 }
@@ -182,7 +183,7 @@ export async function sendSubscription(
   payload: Json,
   signal: AbortSignal,
   usage?: {cwd: string; actor?: string; customerKeyId?: string},
-  timing?: ModelRequestTiming,
+  options?: ModelRequestOptions,
 ) {
   const { account, email } = check(alias, user, payload.model);
   if (
@@ -217,11 +218,10 @@ export async function sendSubscription(
         : undefined;
   const include = payload.include ?? ['reasoning.encrypted_content'];
   const needsReplay = payload.reasoning && Array.isArray(include) && !include.includes('reasoning.encrypted_content');
-  const body = JSON.stringify({
+  const request = {
     model: payload.model,
     instructions: instructions ?? payload.instructions ?? '',
     store: false,
-    stream: true,
     input: (instructions !== undefined ? input.slice(1) : input).map((item) =>
       item?.role === 'system' ? { ...item, role: 'developer' } : item,
     ),
@@ -232,13 +232,14 @@ export async function sendSubscription(
     text: payload.text,
     include: needsReplay ? [...include, 'reasoning.encrypted_content'] : include,
     prompt_cache_key: key,
-  });
-  const send = async (refresh: boolean) => {
+  };
+  const { timing } = options ?? {};
+  const scope = turnStateScope(key, email);
+  const state = scope.read(options?.turnState);
+  let websocket = process.env.AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT === 'websocket';
+  let encoded: Awaited<ReturnType<typeof subscriptionBody>> | undefined;
+  const checkAccess = () => {
     signal.throwIfAborted();
-    const headers = await authorization(account, email, refresh).catch((err) => {
-      const message = ['订阅登录已变化', '订阅登录不可用'].includes(err?.message) ? err.message : '订阅授权失败';
-      throw new ModelSetupError('authorization', 0, message);
-    });
     // Token rotation can change auth.json and invalidate the model snapshot.
     // Recheck the live grant after the RPC without requiring another catalog fetch.
     const current = allCodexEnvironments(true).find((e) => e.id === account);
@@ -249,23 +250,44 @@ export async function sendSubscription(
       cachedAccountStatus(account, current).account?.email !== email
     )
       throw new ModelSetupError('authorization', 0, '账号已变化');
+  };
+  const send = async (refresh: boolean) => {
+    signal.throwIfAborted();
+    const headers = await authorization(account, email, refresh).catch((err) => {
+      const message = ['订阅登录已变化', '订阅登录不可用'].includes(err?.message) ? err.message : '订阅授权失败';
+      throw new ModelSetupError('authorization', 0, message);
+    });
+    const common = {
+      ...subscriptionClient,
+      ...headers,
+      ...(state ? { [turnStateHeader]: state } : {}),
+      session_id: key,
+      conversation_id: key,
+    };
+    if (websocket) {
+      checkAccess();
+      const result = await subscriptionWebSocket(common, request, signal, checkAccess, timing);
+      if (result) return result;
+      websocket = false;
+    }
+    encoded ??= await subscriptionBody(JSON.stringify({ ...request, stream: true }));
+    checkAccess();
     const init: RequestInit & { dispatcher: typeof subscriptionDispatcher } = {
       dispatcher: subscriptionDispatcher,
       method: 'POST',
       redirect: 'error',
       signal,
-      body,
+      body: encoded,
       headers: {
-        ...headers,
+        ...common,
+        ...(typeof encoded === 'string' ? {} : { 'content-encoding': 'zstd' }),
         accept: 'text/event-stream',
         'content-type': 'application/json',
         'OpenAI-Beta': 'responses=experimental',
-        session_id: key,
-        conversation_id: key,
       },
     };
     timing?.sending();
-    const response = await fetch(endpoint, init);
+    const response = await fetch(subscriptionEndpoint, init);
     timing?.headers();
     return response;
   };
@@ -278,11 +300,16 @@ export async function sendSubscription(
   }
   if (!response.ok) {
     await response.body?.cancel();
-    return new Response(null, { status: response.status });
+    const delay = retryAfter(response);
+    return new Response(null, { status: response.status, headers: delay ? { 'retry-after': delay } : {} });
   }
+  const ticket = scope.issue(response.headers.get(turnStateHeader));
   if (payload.stream) response = subscriptionStream(response);
   if (usage) response = observeSubscription(response, account, payload.model, requestedAt, usage);
-  return payload.stream ? response : completed(response);
+  const result = payload.stream ? response : await completed(response);
+  const headers = new Headers({ 'content-type': result.headers.get('content-type')! });
+  if (ticket) headers.set(turnStateHeader, ticket);
+  return new Response(result.body, { status: result.status, headers });
 }
 
 // Only cross-engine inference goes through this adapter. A native Codex
@@ -303,6 +330,7 @@ export const codexAccounts: AccountSource = {
   route(binding) {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
+      turnStateHeader,
       send: (...args) => sendSubscription(binding.slice(9), ...args),
     };
   },

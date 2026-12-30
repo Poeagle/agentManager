@@ -6,6 +6,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.37.7 `customer_model.responses` 支持 Codex 订阅回合状态。Responses 和 Chat 的上游 429 可携带 `Retry-After`。`customer_key.calls` 的 101 表示上游 WebSocket 升级成功。生成入口继续限定客户凭据或平台管理的本机运行时，见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 7.37.6 `customer_key.calls` 增加受理校验、网关准备、等待上游响应头和首个流事件计时。管理员可查保留期内的摘要，正文权限不变。旧记录缺失值为 null，详见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
 7.37.5 `customer_model.responses` 和 `customer_model.chat` 请求体上限统一为 64 MiB，区分受理前超限、上游拒绝和并发容量不足，见[模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md)。

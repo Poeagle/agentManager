@@ -83,13 +83,16 @@ export function captureCustomerCall(
   // boundaries so the displayed intervals always sum to the recorded TTFT.
   let waited = 0;
   let sent = 0;
+  let upgrade: 101 | undefined;
   const timing = {
     sending() {
       sent = performance.now();
       gateway = Math.round(sent - start - waited);
       headers = null;
+      upgrade = undefined;
     },
-    headers() {
+    headers(status?: 101) {
+      upgrade = status;
       const now = performance.now();
       waited += now - sent;
       headers = Math.round(now - start) - gateway!;
@@ -143,6 +146,10 @@ export function captureCustomerCall(
     else if (typeof final.output_text === 'string') output = snapshot(final.output_text);
   }
   function finish(status: string, http: number | null, failureStage: string | null = null) {
+    if (upgrade) {
+      http = upgrade;
+      failureStage = null;
+    }
     const elapsed = Math.round(performance.now() - start);
     const n = tokens.output_tokens ?? 0;
     const speed =

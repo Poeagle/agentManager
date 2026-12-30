@@ -1,3 +1,4 @@
+import WebSocket from 'ws';
 import { Agent, buildConnector } from 'undici';
 import { ModelSetupError } from '../model-source.js';
 
@@ -51,3 +52,15 @@ export const subscriptionDispatcher = new Agent({
   keepAliveTimeout: 60000,
   keepAliveMaxTimeout: 60000,
 });
+
+export const subscriptionEndpoint = 'https://chatgpt.com/backend-api/codex/responses';
+
+export function openSubscriptionSocket(headers: Record<string, string>) {
+  return new WebSocket(subscriptionEndpoint.replace(/^https:/, 'wss:'), {
+    headers,
+    followRedirects: false,
+    handshakeTimeout: 7000,
+    maxPayload: 16 * 1024 * 1024,
+    perMessageDeflate: false,
+  });
+}

@@ -213,6 +213,11 @@ it.each(['pi', 'deepseek', 'opencode'])(
     expect(await launch(user, 'project', pick)).toMatchObject({ preference: { model, effort: 'high' } });
     expect(await launch(user, 'project', { ...pick, reasoning_effort: 'invalid' })).toHaveProperty('error');
     const source = managedProviders(agent, modelAccounts).source;
+    const state = 'x-codex-turn-state';
+    let ticket = '';
+    upstream.mockImplementation(async () => new Response('data: ' + JSON.stringify(completion) + '\n\n', {
+      headers: { 'content-type': 'text/event-stream', [state]: 'fixture-state' },
+    }));
     const request = async (nativeId: string, stream = true, revoked = false) => {
       const context = {
         ...agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user, agent_environment_id: binding }),
@@ -223,7 +228,7 @@ it.each(['pi', 'deepseek', 'opencode'])(
         if (revoked) deny();
         const r = await post(gateway.url + '/responses', {
           method: 'POST',
-          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json' },
+          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json', [state]: ticket },
           body: JSON.stringify({
             model,
             input: [{ role: 'user', content: 'hello' }],
@@ -235,7 +240,12 @@ it.each(['pi', 'deepseek', 'opencode'])(
         });
         expect(r.status).toBe(revoked ? 403 : 200);
         const text = await r.text();
-        if (!revoked) expect(text).toContain('1728');
+        if (!revoked) {
+          expect(text).toContain('1728');
+          ticket = r.headers.get(state) ?? '';
+          expect(ticket).toBeTruthy();
+          expect(ticket).not.toContain('fixture-state');
+        }
         expect(text).not.toContain('opaque-fixture');
       } finally {
         await gateway.close();
@@ -261,6 +271,8 @@ it.each(['pi', 'deepseek', 'opencode'])(
       expect(new Headers(init.headers).get('session_id')).toBe(body.prompt_cache_key);
       return body.prompt_cache_key;
     });
+    expect(upstream.mock.calls.map(([, init]) => new Headers(init.headers).get(state)))
+      .toEqual([null, 'fixture-state', null]);
     expect(calls[0]).toBeTruthy();
     expect(calls[0]).toBe(calls[1]);
     expect(calls[0]).not.toBe(calls[2]);

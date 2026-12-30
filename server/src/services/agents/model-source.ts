@@ -43,7 +43,21 @@ export class ModelSetupError extends Error {
 // Observe each HTTP attempt at the transport boundary, after any account setup.
 export interface ModelRequestTiming {
   sending(): void;
-  headers(): void;
+  headers(upgrade?: 101): void;
+}
+
+export type ModelRequestOptions = {
+  timing?: ModelRequestTiming;
+  turnState?: string | string[];
+};
+
+// Forward only a well-formed delay, never arbitrary upstream header text.
+export function retryAfter(response: Response) {
+  const value = response.headers.get('retry-after');
+  if (response.status !== 429 || !value) return;
+  if (/^\d{1,9}$/.test(value)) return value;
+  const date = new Date(value);
+  if (Number.isFinite(date.getTime()) && date.toUTCString() === value) return value;
 }
 
 export interface ModelSource {
@@ -57,13 +71,15 @@ export interface ModelSource {
   route(binding: string): {
     delegated?: boolean;
     promptCacheKey?: boolean;
+    // Only adapters that issue scoped, opaque continuation values opt in.
+    turnStateHeader?: string;
     send?: (
       user: string,
       conversation: string,
       payload: Record<string, unknown>,
       signal: AbortSignal,
       usage?: { cwd: string; actor?: string; customerKeyId?: string },
-      timing?: ModelRequestTiming,
+      options?: ModelRequestOptions,
     ) => Promise<Response>;
     baseUrl: string;
     chat: boolean;

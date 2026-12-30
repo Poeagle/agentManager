@@ -37,7 +37,7 @@ import {
 } from '../services/agents/customer-models.js';
 import { customerCalls, callContent, captureCustomerCall } from '../services/agents/customer-calls.js';
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
-import { ModelSetupError } from '../services/agents/model-source.js';
+import { ModelSetupError, retryAfter } from '../services/agents/model-source.js';
 import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
@@ -517,6 +517,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         const abort = () => controller.abort();
         reply.raw.once('close', abort);
         try {
+          const stateHeader = session.trim() ? source.route.turnStateHeader : undefined;
           const upstream = await forwardCustomerModel(
             source,
             key,
@@ -525,6 +526,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             group.affinity,
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
             log.timing,
+            stateHeader ? req.headers[stateHeader] : undefined,
           );
           http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
@@ -534,6 +536,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             !['application/json', 'text/event-stream'].includes(type ?? '')
           ) {
             await upstream.body?.cancel();
+            const delay = retryAfter(upstream);
+            if (delay) reply.header('retry-after', delay);
             if (upstream.status === 413)
               return fail(reply, 413, 'Upstream payload too large', 'upstream_payload_too_large');
             return fail(
@@ -543,6 +547,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             );
           }
           log.stream(type === 'text/event-stream');
+          const turnState = stateHeader && upstream.headers.get(stateHeader);
+          if (stateHeader && turnState) reply.raw.setHeader(stateHeader, turnState);
           reply.hijack();
           reply.raw.writeHead(200, {
             'content-type': type!,

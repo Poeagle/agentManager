@@ -1,6 +1,9 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createServer as tcpServer } from 'node:net';
+import WebSocket, { WebSocketServer } from 'ws';
+import * as transport from '../src/services/agents/codex/subscription-transport.js';
+import { subscriptionWebSocket } from '../src/services/agents/codex/subscription-websocket.js';
 import { Agent, buildConnector } from 'undici';
 import { expect, it, vi } from 'vitest';
 import { subscriptionConnector } from '../src/services/agents/codex/subscription-transport.js';
@@ -121,5 +124,33 @@ it('does not deliver a cancelled request when the next connection succeeds', asy
     await dispatcher.destroy();
     server.close();
     await once(server, 'close');
+  }
+});
+
+it('checks access again after the upgrade and releases stalled sockets on cancellation', async () => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await once(server, 'listening');
+  const address = server.address();
+  if (typeof address !== 'object' || !address) throw Error('Missing server port');
+  const connect = vi.spyOn(transport, 'openSubscriptionSocket').mockImplementation(
+    () => new WebSocket('ws://127.0.0.1:' + address.port),
+  );
+  const received = vi.fn();
+  server.on('connection', (client) => client.on('message', received));
+  try {
+    const abort = new AbortController();
+    await expect(subscriptionWebSocket({}, {}, abort.signal, () => { throw Error('revoked'); }))
+      .rejects.toThrow('revoked');
+    await vi.waitFor(() => expect(server.clients.size).toBe(0));
+    expect(received).not.toHaveBeenCalled();
+    const result = await subscriptionWebSocket({}, {}, abort.signal, () => {});
+    await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(1));
+    abort.abort();
+    await expect(result!.text()).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(server.clients.size).toBe(0));
+  } finally {
+    connect.mockRestore();
+    for (const client of server.clients) client.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
