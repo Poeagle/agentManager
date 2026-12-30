@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 账号排名
+
+7.45.0 起，管理员通过 `codex_account.insights` 查询「项目加速请求占比」。本轮和单日排名行可返回 `accelerated_requests`。分母是同一行的 `requests`，不跨层相加。参见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。
+
 ## 创建与切换引擎
 
 7.38.0 支持以 `cli_type=freehand` 新建受管会话。用 `project.list` 查授权的环境和模型，`session.create` 创建，`session.controls` 核对。跨引擎迁移与同引擎换号用 `session.switch_engine`。参见[Freehand 接入与限制](../server/src/data/agent-skills/agent-docs/references/sessions.md#创建-freehand)。

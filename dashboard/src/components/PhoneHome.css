@@ -416,7 +416,9 @@
   .ranking-toolbar .ranking-period button { padding-inline: 5px; font-size: 12px; }
   /* Keep the name out of the table's intrinsic width so only it can ellipsize. */
   .account-ranking .ci-group-label { --tree-indent: 10px; gap: 3px; width: 0; min-width: 100%; font-weight: 400; }
-  .account-ranking .ci-group-title { white-space: nowrap; }
+  .account-ranking .ci-group-title { white-space: nowrap; max-width: 100%; }
+  .account-ranking .ci-badged-name { flex-wrap: wrap; gap: 2px 4px; }
+  .account-ranking .ci-name-badge { font-size: 10px; padding: 0 2px; }
   .account-ranking .ci-model-toggle { width: 16px; }
   .account-ranking .ci-model-toggle-spacer { width: 16px; }
   .account-ranking .ci-count { font-size: 10px; }

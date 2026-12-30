@@ -178,6 +178,9 @@ fn accumulate(input: &V, rows: &V, groups: &mut Groups) -> Result<()> {
         let plan = &input["plans"][row["_rate"].as_u64().unwrap_or(0) as usize];
         let cost = price(row, plan);
         record_activity(&mut fact["metrics"], &row["at_ms"]);
+        if matches!(row["tier"].as_str(), Some("fast" | "priority" | "ultrafast")) {
+            add(&mut fact["metrics"]["accelerated_requests"], 1.);
+        }
         merge(
             &mut fact["metrics"],
             row,
@@ -415,6 +418,9 @@ fn rank(input: &V, levels: &[&str]) -> Result<V> {
                 return Ok(result);
             }
             record_activity(&mut node.row, &m["last_active_ms"]);
+            if let Some(n) = m["accelerated_requests"].as_f64() {
+                add(&mut node.row["accelerated_requests"], n);
+            }
             if daily && level == "project" && project["super_agent"].is_null() {
                 if let Some(path) = project["cwd"].as_str() {
                     node.paths.insert(path.into());

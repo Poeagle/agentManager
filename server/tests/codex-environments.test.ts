@@ -282,7 +282,7 @@ describe('Codex account environments and platform ACLs',()=>{
       .run(source,at(s),s<=60?reset:deadline,used);
   }
   publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[49,50].map(s=>
-    [day,at(0),'/data/test/work','gpt-6-astra',null,tokens,1,null,null,at(-660),at(s),String(s)])});
+    [day,at(0),'/data/test/work','gpt-6-astra',s===49?'priority':'default',tokens,1,null,null,at(-660),at(s),String(s)])});
   const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
   try{
    await usageReports.refreshUsageReports();
@@ -290,10 +290,11 @@ describe('Codex account environments and platform ACLs',()=>{
     const query=url+'&dimension='+dimension;
     const response=await app.inject({url:query,headers:{cookie:cookies.admin}});
     expect(response.statusCode).toBe(200);
-    expect(response.json().usage).toMatchObject({rows:[{requests:2,last_active_ms:Date.parse(at(50))}],quota_segments:[
-      {quota:19,rows:[{requests:1,actual_quota:19,last_active_ms:Date.parse(at(49))}]},
+    expect(response.json().usage).toMatchObject({rows:[{requests:2,accelerated_requests:1,last_active_ms:Date.parse(at(50)),children:[{accelerated_requests:1}]}],quota_segments:[
+      {quota:19,rows:[{requests:1,accelerated_requests:1,actual_quota:19,last_active_ms:Date.parse(at(49))}]},
       {start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1,last_active_ms:Date.parse(at(50))}]}
     ]});
+    expect(response.json().usage.quota_segments[1].rows[0].accelerated_requests).toBeUndefined();
     expect((await app.inject({url:query,headers:{cookie:cookies.other}})).statusCode).toBe(404);
    }
   }finally{await usageReports.stopUsageReports();}
@@ -379,11 +380,11 @@ describe('Codex account environments and platform ACLs',()=>{
   db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(identity);
   db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked);
   db.exec("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)");
-  const receipt=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,tokens)
-   VALUES('native',?,?,?,?,?,?,?)`);
+  const receipt=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,tier,tokens)
+   VALUES('native',?,?,?,?,?,?,?,?)`);
   const cwd='/tmp/fixture-project',model='gpt-6-astra',hour=at(-1830000);
   for(const [i,delta] of [-1,0,30000,86400000,4*86400000].entries()){
-    receipt.run(String(i),at(delta).slice(0,10),hour,at(delta),i===3?'/tmp/other':cwd,i===3?'unknown':model,
+    receipt.run(String(i),at(delta).slice(0,10),hour,at(delta),i===3?'/tmp/other':cwd,i===3?'unknown':model,['priority','fast','default','ultrafast','fast'][i],
      JSON.stringify({input_tokens:100,cached_input_tokens:50,output_tokens:20,total_tokens:120,reasoning_output_tokens:0}));
   }
   const interval=db.prepare("INSERT INTO codex_usage_intervals VALUES('native',?,?,?,?)");
@@ -414,12 +415,12 @@ describe('Codex account environments and platform ACLs',()=>{
    expect((await read('&dimension=model')).statusCode).toBe(400);
    expect((await read('&dimension=project&secondary=model')).statusCode).toBe(400);
    const nested=await read('&dimension=project&secondary=user');
-   expect(nested.json().usage.rows[0]).toMatchObject({name:'Project',last_active_ms:start+30000,children:[{name:'未归属',requests:2,actual_quota:41}]});
+   expect(nested.json().usage.rows[0]).toMatchObject({name:'Project',accelerated_requests:1,last_active_ms:start+30000,children:[{name:'未归属',requests:2,actual_quota:41}]});
    expect(nested.json().usage.rows[0].children[0]).not.toHaveProperty('children');
    expect(nested.json().usage.rows[0].children[0].last_active_ms).toBe(start+30000);
    expect(users.json().usage.rows[0].last_active_ms).toBe(start+86400000);
    expect(users.json().usage.rows[0].children).toMatchObject([
-    {name:'Project',last_active_ms:start+30000},{name:'other',last_active_ms:start+86400000}
+    {name:'Project',last_active_ms:start+30000},{name:'other',accelerated_requests:1,last_active_ms:start+86400000}
    ]);
    expect((await read('&dimension=user&secondary=project&version='+nested.json().usage.version)).statusCode).toBe(409);
    expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);

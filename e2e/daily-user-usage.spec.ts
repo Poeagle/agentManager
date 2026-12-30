@@ -700,16 +700,16 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     if(route.request().url().includes('dimension=user'))return route.fulfill({json:{usage:{dimension:'user',observed:1.5,
       checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',rows:[{name:'成员甲',last_active_ms:Date.parse(date+'T00:41:50+08:00'),estimated_usd:77.35,actual_quota:1.5,
       requests:33,tokens:{input_tokens:12500,total_tokens:13000},usd_coverage:{covered:33,total:33},
-      children:[{name:'reportstudy',last_active_ms:Date.parse(date+'T00:41:50+08:00'),requests:33,estimated_usd:77.35,
+      children:[{name:'reportstudy',accelerated_requests:2,last_active_ms:Date.parse(date+'T00:41:50+08:00'),requests:33,estimated_usd:77.35,
         actual_quota:1.5,tokens:{input_tokens:12500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}]}}});
     return route.fulfill({json:{usage:{dimension:'project',checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
       quota_segments:[{start:'00:00',end:'00:37',quota:1.5,rows:[
         {name:'今日工作台',last_active_ms:Date.parse(date+'T00:36:59+08:00'),requests:31,estimated_usd:75.35,actual_quota:1.5,usd_coverage:{covered:31,total:31},
           tokens:{input_tokens:12000,cached_input_tokens:200,output_tokens:450,total_tokens:12450}}]},
         {start:'00:37',end:'00:42',quota:0,rows:[
-        {name:'今日工作台',last_active_ms:Date.parse(date+'T00:41:50+08:00'),requests:2,estimated_usd:2,actual_quota:0,usd_coverage:{covered:2,total:2},
+        {name:'今日工作台',accelerated_requests:2,last_active_ms:Date.parse(date+'T00:41:50+08:00'),requests:2,estimated_usd:2,actual_quota:0,usd_coverage:{covered:2,total:2},
           tokens:{input_tokens:500,cached_input_tokens:0,output_tokens:50,total_tokens:550}}]}],
-      rows:[{date,requests:33,name:'今日工作台',last_active_ms:Date.parse(date+'T00:41:50+08:00'),estimated_usd:77.35,actual_quota:1.5,
+      rows:[{date,requests:33,accelerated_requests:2,name:'今日工作台',last_active_ms:Date.parse(date+'T00:41:50+08:00'),estimated_usd:77.35,actual_quota:1.5,
         tokens:{input_tokens:12500,cached_input_tokens:200,output_tokens:500,total_tokens:13000},usd_coverage:{covered:33,total:33}}]}}});
   });
   const at=(days:number)=>new Date((resetsAt+(days-4)*86400)*1000).toISOString();
@@ -824,7 +824,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       ]){
         await periods.getByRole('button',{name}).click();
         await expect(periods.getByRole('button',{name,pressed:true})).toBeVisible();
-        await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台');
+        await expect(ranking.getByRole('rowheader')).toHaveText('今日工作台'+(name==='总计'?'加速 6.1%':name==='重置后'?'加速':''));
+        if(name!=='重置前')await expect(ranking.locator('.ci-name-badge')).toBeInViewport({ratio:1});
         await expect(ranking.getByRole('cell',{name:calls,exact:true})).toBeVisible();
         await expect(ranking.locator('td.ranking-activity')).toHaveText(name==='重置前'?'00:36':'00:41');
         await expect(ranking.locator('tbody tr td:last-child')).toHaveText(share);
@@ -844,7 +845,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(users.locator('header')).toContainText('00:00 至 00:42');
       await expect(users.getByRole('cell',{name:'12.5K'})).toBeVisible({visible:width>=880});
       await users.getByRole('button',{name:'展开 成员甲'}).click();
-      await expect(users.getByRole('rowheader',{name:'reportstudy'})).toHaveText('reportstudy');
+      await expect(users.getByRole('rowheader',{name:'reportstudy'})).toHaveText('reportstudy加速 6.1%');
+      await expect(users.locator('.ci-name-badge')).toBeInViewport({ratio:1});
       await expect(users.getByRole('cell',{name:'33',exact:true})).toHaveCount(2);
       await expect(users.locator('td.ranking-activity')).toHaveText(['00:41','00:41']);
       await expect(users.locator('.ranking-activity time').last()).toBeInViewport({ratio:1});

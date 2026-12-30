@@ -18,6 +18,8 @@ import {usageReportPageSize} from './usage-blocks.js';
 
 export type RankingDay={date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
 export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:RankingDimension;secondary?:RankingDimension;day?:RankingDay};
+// Invalidate both the startup snapshot and saved closed-day totals when ranking fields change.
+export const rankingRulesVersion='shared-subscription-3';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
 // Account reports also cover CLI users who have no platform identity.
@@ -146,6 +148,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
     if(at_ms!=null)row.last_active_ms=Math.max(row.last_active_ms??at_ms,at_ms);
     const usd=receiptUsdEstimate(model,tier,tokens);
     row.requests++;
+    if(tier==='fast'||tier==='priority'||tier==='ultrafast')row.accelerated_requests=(row.accelerated_requests??0)+1;
     if(inferred)row.directory_requests=(row.directory_requests??0)+1;
     for(const k of counters){
       const value=tokens[k];
@@ -192,6 +195,7 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
       if(metrics.last_active_ms!=null)
         row.last_active_ms=Math.max(row.last_active_ms??metrics.last_active_ms,metrics.last_active_ms);
       row.requests+=metrics.requests;
+      if(metrics.accelerated_requests)row.accelerated_requests=(row.accelerated_requests??0)+metrics.accelerated_requests;
       if(level==='user'&&metrics.directory_requests)row.directory_requests=(row.directory_requests??0)+metrics.directory_requests;
       for(const k of counters){
         const value=metrics.tokens[k];
@@ -423,7 +427,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     ) GROUP BY day`);
   for(const row of revisions.iterate({account}) as Iterable<{day:number;n:number;requests:number;last:number}>)
     evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
-  const context=createHash('sha256').update(JSON.stringify([usageRateVersion(),csv?.timezone,
+  const context=createHash('sha256').update(JSON.stringify([rankingRulesVersion,usageRateVersion(),csv?.timezone,
     db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
     db.prepare('SELECT id,username FROM users ORDER BY id').all()])).digest('hex');
   // Preserve the full platform-session window even on small refreshes.

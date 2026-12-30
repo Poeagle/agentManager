@@ -1,7 +1,7 @@
 import {engine} from '../usage-native.js';
 import {getDb} from '../../../db/index.js';
 import {accountIndexState} from '../../../db/account-index.js';
-import {rankingPage,type RankingIndex,type CycleQuery} from './account-cycle.js';
+import {rankingPage,rankingRulesVersion,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
@@ -232,7 +232,7 @@ function discard(key: string) {
 // the manifest and report files, never the receipt index or agent adapters.
 export function reportRules(){
   const db=getDb(),zone=usageTimezone();
-  return {zone,inputs:['shared-subscription-2',usageDay(Date.now(),zone),usageRateVersion(),
+  return {zone,inputs:[rankingRulesVersion,usageDay(Date.now(),zone),usageRateVersion(),
     process.env.AGENTMANAGER_TAB_STORAGE_DIR,
     db.prepare("SELECT id,name FROM customer_model_keys WHERE binding GLOB 'provider:_sub_*' ORDER BY id").all(),
     db.prepare('SELECT id,name,path FROM projects ORDER BY id').all(),

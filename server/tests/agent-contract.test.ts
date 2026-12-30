@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.44.0');
+    expect(contract.version).toBe('7.45.0');
     expect(contract.authentication.customerModels).toContain('/chat/completions');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('freshInterestIntervalMs');
@@ -58,6 +58,7 @@ describe('Agent API contract', () => {
     expect(quota).toContain('/home/xlli/<project> belongs to xlli');
     expect(quota).toContain('directory_count');
     expect(quota).toContain('last_active_ms');
+    expect(quota).toContain('accelerated_requests');
     expect(quota).toContain('view=cycle');
     expect(quota).toContain('7 or 30 days');
     expect(quota).toContain('quota_basis=period');

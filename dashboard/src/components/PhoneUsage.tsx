@@ -340,6 +340,7 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
       <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
       <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
       <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
@@ -387,6 +388,14 @@ function RankingTokens({metrics}:{metrics:Metrics}){
   </>;
 }
 
+function accelerationBadge(row?:AccountRankingRow) {
+  const count=row?.accelerated_requests;
+  if(!row||!count||!Number.isSafeInteger(count)||!Number.isSafeInteger(row.requests)||count<1||count>row.requests)return;
+  const percent=100*count/row.requests;
+  const share=percent<0.1?'<0.1':percent>99.9?'>99.9':String(Number(percent.toFixed(1)));
+  return {text:count===row.requests?'加速':`加速 ${share}%`,description:`加速请求 ${exact(count)} / ${exact(row.requests)}`};
+}
+
 function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
@@ -395,7 +404,7 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
   return <>
     <tr data-depth={depth}>
       <th scope="row" aria-label={row.name}>
-        <UsageTreeLabel label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
+        <UsageTreeLabel badge={kind==='project'?accelerationBadge(row.details):undefined} label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
           kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
           countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>

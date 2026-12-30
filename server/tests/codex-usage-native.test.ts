@@ -87,13 +87,13 @@ describe.skipIf(!engine&&!nativeScanner&&process.env.npm_lifecycle_event!=='test
     rows:mixed.map((name,_rate)=>({...tokens,cwd:'/app',model:name,tier,_rate,_project:0,sender:'alice',allow_directory:0}))})));
   expect(grouped).toHaveLength(1);
   expect(grouped[0]).not.toHaveProperty('model');
-  expect(grouped[0].metrics).toMatchObject({requests:2,tokens:{total_tokens:224}});
+  expect(grouped[0].metrics).toMatchObject({requests:2,accelerated_requests:2,tokens:{total_tokens:224}});
   expect(grouped[0].metrics.estimated_usd).toBeCloseTo(mixed.reduce((sum,name)=>sum+receiptUsdEstimate(name,tier,tokens)!.amount,0),12);
   const orders=JSON.parse(engine!.accountRankingOrders(JSON.stringify({account:'test',day:{date:'2026-12-19',observed:5},facts})));
   expect(Object.keys(orders).sort()).toEqual(['projectuser','userproject']);
   for(const view of Object.values(orders) as any[]){
     expect(view.partial).toBe(true);
-    expect(view.rows[0]).toMatchObject({requests:1,actual_quota:5,children:[{requests:1,actual_quota:5}]});
+    expect(view.rows[0]).toMatchObject({requests:1,accelerated_requests:1,actual_quota:5,children:[{requests:1,accelerated_requests:1,actual_quota:5}]});
     expect(view.rows[0].children[0]).not.toHaveProperty('children');
   }
  });
