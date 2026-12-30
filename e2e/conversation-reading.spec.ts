@@ -99,7 +99,7 @@ test('conversation controls share the project toolbar and rich content remains n
     const last = mobile.getByText(latest,{exact:true});
     await expect(last).toBeInViewport();
     await expect(last).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
-    await expect(mobile.locator('.session-chat-editor:visible')).toHaveCSS('font-weight', '420', {timeout:2000});
+    await expect(mobile.locator('.session-chat-editor:visible')).toHaveCSS('font-weight', '410', {timeout:2000});
     await expect(last).toHaveCSS('font-weight', '410');
     await expect(last).toHaveCSS('font-size', '16px');
     await expect.poll(() => knowledgeReads).toBeGreaterThan(0);
@@ -605,7 +605,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(editor).toHaveCSS('font-family', /Inter Variable/);
   await expect(editor).toHaveCSS('font-kerning', 'normal');
   await expect(editor).toHaveCSS('font-size', '16px');
-  await expect(editor).toHaveCSS('font-weight', '420');
+  await expect(editor).toHaveCSS('font-weight', '410');
   await expect(form).toHaveCSS('border-radius','17px');
   await expect(form.locator('.session-chat-input-tools')).toHaveCSS('border-top-width','0px');
   const setFont = (font: string) => page.evaluate(async name => {
@@ -731,8 +731,8 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
   for (const [text, weight] of [
     [prose,'410'], [settings.getByLabel('字体预览'),'410'],
-    [settings.getByText('输入框与消息 · Agent 0123'),'420'],
-    [feed.locator('.session-chat-user-text').first(),'420'], [editor,'420'],
+    [settings.getByText('输入框 · Agent 0123'),'410'],
+    [feed.locator('.session-chat-user-text').first(),'420'], [editor,'410'],
   ] as const) {
     await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
     await expect(text).toHaveCSS('font-size','13px',{timeout:2000});
