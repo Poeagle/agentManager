@@ -290,7 +290,10 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(inactiveName).toHaveCSS('font-size','13px');
   await expect(activeName).toHaveCSS('font-weight','700');
   await expect(inactiveName).toHaveCSS('font-weight','700');
-  await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-weight','400');
+  for (const name of ['jira', 'UI', '并行任务 16']) {
+    await expect(sessions.getByText(name, {exact:true})).toHaveCSS('font-weight', '500', {timeout:1500});
+  }
+  await expect(scheduledRow.locator('.workspace-session-account')).toHaveCSS('font-weight', '400');
   await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
   const rootSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
   await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
@@ -854,6 +857,7 @@ test('sidebar shows the latest activity first and batches parallel runtime updat
   await expect.poll(() => !!emit).toBeTruthy();
   const plus = page.locator('.workspace-project-row .workspace-project-create svg').first();
   const age = nav.locator('.workspace-session-age').first();
+  await expect(age).toHaveCSS('font-weight', '400');
   await expect(age).toBeVisible();
   const iconEdge = await plus.evaluate(node => node.getBoundingClientRect().right);
   const timeEdge = await age.evaluate(node => node.getBoundingClientRect().right);

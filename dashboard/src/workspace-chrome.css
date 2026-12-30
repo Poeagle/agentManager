@@ -516,6 +516,7 @@
 .workspace-session-navigation-host .workspace-session-list { padding: 0; overflow: visible; }
 .workspace-session-navigation-host .workspace-session-list .workspace-tab { padding-left: 3px; gap: 3px; }
 .workspace-session-navigation-host .workspace-session-list .workspace-tab-button { font-size: var(--text-ui-12); gap: 3px; }
+.workspace-session-navigation-host .workspace-tab-button > .truncate { font-weight: 500; }
 :is(.workspace-project-row:has(> .workspace-project-history), .workspace-session-navigation-host .workspace-session-list) .workspace-tab-button > input {
   font: inherit;
   min-width: 0;
