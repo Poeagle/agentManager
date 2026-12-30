@@ -92,6 +92,8 @@
 
 ## 梦境检查
 
+7.51.0 支持按范围设置梦境整理模型。`memory.dream` 返回 `availableModels`，开启 AI 后可把选项写入 `settings.model`，省略时恢复自动选择。详见[设置示例](../server/src/data/agent-skills/agent-docs/references/knowledge.md#梦境)。
+
 7.31.0 支持 `dream_command: {"action":"run","pendingOnly":true}` 续查未完成或变化的版本，Skill 变化时仍全面检查。
 
 7.30.3 的 `memory.dream` 按逐条判断统计 AI 检查数。模型漏答的条目会补查，仍然缺少结果的版本计入 `inventory.pending`。可按“逐条精简记忆”发现操作。详见[梦境](tab-memory-and-knowledge.md#梦境)。

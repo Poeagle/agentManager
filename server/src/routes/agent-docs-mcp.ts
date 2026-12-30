@@ -207,7 +207,7 @@ const metadata = {
 };
 const memory = z.strictObject({
   select: readSelection,
-  dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. pendingOnly=true resumes changed or unfinished versions. AI checks each memory and verifies edits separately. Unanswered items stay pending. Disabled platform model uses an authorized account. suggest previews only.'),
+  dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. pendingOnly=true resumes changed or unfinished versions. AI checks each memory and verifies edits separately. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
   action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive, edit or pre-merge version. Inspect with history=true.'),

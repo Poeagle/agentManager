@@ -380,6 +380,63 @@ it('retains conflicting originals, rejects missing review and never applies a mo
   expect(call).toHaveBeenCalledTimes(6);
 });
 
+it('sends only authorized native models to the configured Responses endpoint and rechecks access',async()=>{
+  const {nativeBackgroundModels,runAccountModel}=await import('../src/services/agents/codex/background-model.js');
+  const management=await import('../src/services/agents/codex/management.js');
+  const access=await import('../src/services/agents/environment-access.js');
+  const allowed=vi.spyOn(access,'canUseEnvironment').mockReturnValue(true);
+  vi.spyOn(management,'nativeCodexConnectionConfig').mockReturnValue({apiMode:true,authMode:'api',
+    models:['picked'],defaultModel:null,providerId:'fixture',baseUrl:'https://example.invalid/v1',apiKeyConfigured:true,envKey:''});
+  vi.spyOn(management,'providerApiKey').mockReturnValue('test-only');
+  const request=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({status:'completed',output_text:'[]'}));
+  const invoke=(id:string)=>runAccountModel(scope.userId,[{role:'user',content:'note'}],AbortSignal.timeout(2000),id);
+  expect(nativeBackgroundModels(scope.userId)).toEqual(['picked']);
+  await expect(invoke('missing')).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  expect(await invoke('picked')).toEqual({model:'picked',content:'[]'});
+  const [url,init]=request.mock.calls[0];
+  expect(url).toBe('https://example.invalid/v1/responses');
+  expect(JSON.parse(String(init?.body))).toEqual({model:'picked',store:false,stream:true,max_output_tokens:8000,
+    input:[{type:'message',role:'user',content:'note'}]});
+  request.mockImplementationOnce(async()=>{
+    allowed.mockReturnValue(false);
+    return Response.json({status:'completed',output_text:'[]'});
+  });
+  await expect(invoke('picked')).rejects.toThrow();
+  expect(nativeBackgroundModels(scope.userId)).toEqual([]);
+  await expect(invoke('picked')).rejects.toThrow();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('pins a scope to an authorized background model for scheduled checks and fails closed on revocation',async()=>{
+  const choice={agentId:'test',modelId:'chosen'};
+  const models=vi.fn().mockResolvedValue(['chosen']);
+  const client=vi.fn().mockResolvedValue({...answer(keep('note')),model:'chosen'});
+  vi.spyOn(registry,'agentDescriptors').mockReturnValue([{id:'test'} as never]);
+  vi.spyOn(registry,'getAgent').mockReturnValue({backgroundModels:models,backgroundModel:client} as never);
+  const platform=vi.spyOn(model,'callModel').mockResolvedValue(answer(keep('note')));
+  await save('note','保留这项约定');
+  const initial=await read();
+  expect(initial.availableModels).toEqual([choice]);
+  const settings={...initial.settings,ai:true};
+  await act({action:'settings',settings});
+  await run();
+  expect(platform).toHaveBeenCalledTimes(1);
+  await act({action:'settings',settings:{...settings,model:choice}});
+  expect((await read()).inventory.pending).toBe(1);
+  await scheduledDream(scope,'daily',new Date(2026,11,2,3).getTime());
+  expect((await read()).runs[0]).toMatchObject({trigger:'daily',modelSource:'account',model:'chosen',reviewed:1});
+  expect(client).toHaveBeenCalledWith(scope.userId,expect.any(Array),expect.any(AbortSignal),'chosen');
+  models.mockResolvedValue([]);
+  await expect(act({action:'settings',settings:{...settings,model:choice}})).rejects.toMatchObject({statusCode:403});
+  expect(await run()).toMatchObject({reviewed:0,warning:expect.any(String)});
+  expect((await read()).inventory.pending).toBe(1);
+  expect(client).toHaveBeenCalledTimes(1);
+  expect(platform).toHaveBeenCalledTimes(1);
+  await act({action:'settings',settings});
+  expect((await run()).modelSource).toBe('platform');
+});
+
 it('falls back only when unconfigured, reports the account model and respects preview mode',async()=>{
   await complementary();
   vi.mocked(aiConfig.readAiConfig).mockReturnValue({enabled:false,model:'',api_key:'',endpoint:'',timeout_ms:1000});

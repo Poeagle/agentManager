@@ -72,6 +72,7 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
 }
 
 export const codexAdapter: AgentAdapter = {
+    backgroundModels: async userId => (await import('./background-model.js')).nativeBackgroundModels(userId),
     backgroundModel: async (...args) => (await import('./background-model.js')).runAccountModel(...args),
     nativeChildren: codexNativeChildren,
     descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },

@@ -4466,6 +4466,7 @@ it('reads and changes the dream schedule through the scoped memory tool',async()
     const schema=JSON.stringify(tools.tools.find(t=>t.name==='memory')!.inputSchema.properties!.dream_command);
     expect(schema).toContain('undo');
     expect(schema).toContain('pendingOnly');
+    expect(schema).toContain('modelId');
     expect(schema).not.toMatch(/verification|apply|dismiss/);
     expect((await call({base_revision:0})).isError).toBe(true);
     expect((await call({dream_command:{action:'run'}})).isError).toBe(true);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { memoryWritingRule } from '../shared/knowledge-dreams.js';
-import type { DreamDocument as Doc, DreamRun, DreamProposal, DreamTopic } from '../shared/knowledge-dreams.js';
+import type { DreamDocument as Doc, DreamModel, DreamRun, DreamProposal, DreamTopic } from '../shared/knowledge-dreams.js';
 
 // Compare exact paragraphs only outside Markdown lists, code, quotes and tables.
 function paragraphs(content: string) {
@@ -230,7 +230,7 @@ function missingDetails(before:Doc[], content:string) {
 }
 
 // The model sees only eligible memories. The platform resolves identities, verifies revisions and owns every write.
-export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void, history:DreamRun[]=[]) {
+export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void, history:DreamRun[]=[], selected?:DreamModel) {
   const { readAiConfig } = await import('./platform-ai/config.js');
   const { callModel, ModelRequestError } = await import('./platform-ai/model.js');
   const { z } = await import('zod');
@@ -264,8 +264,16 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const timedOut=(error:unknown)=>error instanceof Error && (error.name==='TimeoutError' ||
     ((error instanceof ModelRequestError || error instanceof AiClientUnavailableError) && error.message.includes('超时')));
   try {
-    const config = readAiConfig();
-    run.modelSource = config.enabled ? 'platform' : 'account';
+    const config = selected ? undefined : readAiConfig();
+    run.modelSource = config?.enabled ? 'platform' : 'account';
+    const {agentDescriptors,getAgent} = await import('./agents/registry.js');
+    if (selected) {
+      const adapter = getAgent(selected.agentId);
+      if (!(await adapter.backgroundModels?.(userId))?.includes(selected.modelId)) {
+        run.warning='所选整理模型不可用，请检查账号权限或重新选择模型。';
+        return pending;
+      }
+    }
     const ask = async (phase:string, instruction:string, data:unknown) => {
       stage=phase;
       const messages = [
@@ -275,14 +283,14 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       if (messages[1].content.length>64000) throw Error('scope limit');
       deadline.throwIfAborted();
       authorize?.();
-      if (config.enabled) {
+      if (config?.enabled) {
         run.model=config.model || undefined;
         const result=await callModel(config,messages,undefined,deadline,{maxTokens:8000,userId,toolChoice:'none',fastDraft:phase!=='独立复核'});
         return JSON.parse(result.content ?? '');
       }
-      const {agentDescriptors,getAgent} = await import('./agents/registry.js');
-      for (const {id} of agentDescriptors()) {
-        const result = await getAgent(id).backgroundModel?.(userId,messages,deadline);
+      for (const {id} of selected ? [{id:selected.agentId}] : agentDescriptors()) {
+        const result = await getAgent(id).backgroundModel?.(userId,messages,deadline,selected?.modelId);
+        if (selected && result?.model !== selected.modelId) throw Error('所选模型不可用');
         if (result) {
           run.model=result.model;
           return JSON.parse(result.content);
@@ -292,7 +300,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     };
     // Native clients have to start, read and emit a complete reply within
     // one request timeout. Keep the full catalogue for cross-topic matches.
-    const client=!config.enabled || isClientSource(config.source);
+    const client=!config?.enabled || isClientSource(config.source);
     // Leave room for an explicit decision and a complete rewrite for each ID.
     const bodyLimit=client ? 2100 : 7600;
     const itemLimit=client ? 4 : 10;

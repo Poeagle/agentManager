@@ -1149,6 +1149,9 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
   expect(detail.json().endpoint.request.command.description).toContain('without approval');
+  const modelSearch=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境整理模型',method:'POST'},headers});
+  expect(modelSearch.json().endpoints[0].endpoint_id).toBe('POST '+url);
+  expect(detail.json().endpoint.request.command.description).toContain('availableModels');
   const edit=await app.inject({url:'/api/agent-docs/apis',query:{q:'逐条精简记忆',method:'POST'},headers});
   expect(edit.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   expect(detail.json().endpoint.request.command.description).toContain('coverage per source');
@@ -1159,9 +1162,17 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   }
   const read=await app.inject({url,headers,query});
   expect(read.json()).toMatchObject({version:0,settings:{enabled:true,time:'03:00'}});
-  const payload={version:0,command:{action:'settings',settings:{...read.json().settings,time:'01:08'}}};
-  expect((await app.inject({method:'POST',url,query,payload,headers})).json()).toMatchObject({version:1,settings:{time:'01:08'}});
-  expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(409);
+  const {getAgent}=await import('../src/services/agents/registry.js');
+  const choices=vi.spyOn(getAgent('codex'),'backgroundModels').mockResolvedValue(['fixture-model']);
+  const model={agentId:'codex',modelId:'fixture-model'};
+  const payload={version:0,command:{action:'settings',settings:{...read.json().settings,time:'01:08',model}}};
+  try {
+    expect((await app.inject({url,headers,query})).json().availableModels).toContainEqual(model);
+    const denied={version:0,command:{action:'settings',settings:{...read.json().settings,model:{...model,modelId:'other'}}}};
+    expect((await app.inject({method:'POST',url,query,payload:denied,headers})).statusCode).toBe(403);
+    expect((await app.inject({method:'POST',url,query,payload,headers})).json()).toMatchObject({version:1,settings:{time:'01:08',model}});
+    expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(409);
+  } finally { choices.mockRestore(); }
   expect((await app.inject({url,query:{...query,project_id:'other'},headers})).statusCode).toBe(403);
   const list=await app.inject({url:'/api/agent-docs/apis',query:{q:'项目梦境总表',method:'GET'},headers});
   expect(list.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/knowledge/dreams',access:'user'});

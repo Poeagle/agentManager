@@ -1080,6 +1080,7 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   // Reproduce the upgrade state: unchanged last check, all 98 due for the first AI pass.
   const fixture = {
     version:3,settings:{enabled:true,time:'03:00',mode:'smart',ai:true,onChanges:false},
+    availableModels:[{agentId:'test',modelId:'fixture-background-model'}],
     timezone:'Asia/Taipei',next:'2026-12-27T19:00:00Z',checked:'2026-12-26T19:00:00Z',
     inventory:{memories:98,skills:1,pending:98,changedSkills:0},
     related:[['首次启用元数据','大快照传输'],['节点地址登记','节点变更验收']].map(pair=>pair.map(title=>({title,id:title,description:''}))),
@@ -1116,6 +1117,9 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await expect(dialog).toBeHidden();
   await settings.click();
   await expect(clock).toHaveValue('03:00');
+  const chooser=dialog.getByLabel('整理模型');
+  await chooser.selectOption({label:'test · fixture-background-model'});
+  expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await dialog.screenshot({path:testInfo.outputPath('dream-settings.png')});
   await dialog.getByLabel('仅预览，不修改记忆和 Skill').check();
   await expect(dialog.getByLabel('每天自动预览')).toBeChecked();

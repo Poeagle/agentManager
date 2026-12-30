@@ -311,3 +311,37 @@ it('keeps the latest dream actions visible when new memories await checking',asy
   expect(within(table).getByText('3')).toBeVisible();
   client.clear();
 });
+
+it('saves a scoped dream model together with the existing schedule and restores automatic selection',async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const model={agentId:'test',modelId:'chosen'};
+  const settings={enabled:true,ai:true,onChanges:true,time:'04:10',mode:'smart'};
+  const state={version:3,settings,availableModels:[model],runs:[],timezone:'Asia/Shanghai',next:null,inventory:{memories:3,pending:1}};
+  vi.mocked(fetchJSON).mockImplementation(async (url,init)=>{
+    if (!url.includes('/knowledge/dreams')) return {items:[],can_write:true};
+    if (init?.method==='POST') {
+      const body=JSON.parse(String(init.body));
+      state.settings=body.command.settings;
+      state.version++;
+    }
+    return {...state};
+  });
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  await user.click(await screen.findByRole('button',{name:'共享知识'}));
+  await user.click(await screen.findByRole('button',{name:'梦境'}));
+  await user.click((await screen.findAllByRole('button',{name:'查看详情'}))[0]);
+  const open=async()=>{
+    await user.click(await screen.findByRole('button',{name:'整理设置'}));
+    return screen.findByRole('combobox',{name:'整理模型'});
+  };
+  await user.selectOptions(await open(),'test · chosen');
+  await user.click(screen.getByRole('button',{name:'保存设置'}));
+  await waitFor(()=>expect(state.settings).toEqual({...settings,model}));
+  const select=await open();
+  expect(select).toHaveDisplayValue('test · chosen');
+  await user.selectOptions(select,'自动选择');
+  await user.click(screen.getByRole('button',{name:'保存设置'}));
+  await waitFor(()=>expect(state.settings).toEqual(settings));
+  client.clear();
+});

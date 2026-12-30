@@ -8,6 +8,7 @@ import { userHasPermission } from './rbac.js';
 import { localDateKey } from './scheduled-task-conditions.js';
 import { commitDream, dreamInventory, dreamSnapshot, knowledgeLocations, KnowledgeError, readDreamLog, watchKnowledgeWrites,
   type KnowledgeScope, type KnowledgeChange } from './shared-knowledge.js';
+import { agentDescriptors, getAgent } from './agents/registry.js';
 import { planDream, refineDream, relatedMemories } from './dream-planner.js';
 
 export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'checked'> & {
@@ -47,11 +48,21 @@ function view(scope:KnowledgeScope,log?: DreamLog): DreamState {
   return {settings,timezone:zone,next,checked:log?.checked,version:log?.version ?? 0,runs:log?.runs ?? []};
 }
 
+async function availableModels(userId:string) {
+  const choices = await Promise.all(agentDescriptors().map(async ({id}) => {
+    const adapter = getAgent(id);
+    if (!adapter.backgroundModel || !adapter.backgroundModels) return [];
+    const models = await adapter.backgroundModels(userId).catch(() => []);
+    return models.map(modelId => ({agentId:id,modelId}));
+  }));
+  return choices.flat();
+}
+
 export async function readDream(scope: KnowledgeScope, userId: string) {
   requireAccess(scope,userId);
   const {log,memories,inventory} = await dreamInventory(scope);
   if (log && !log.settings.ai && effective(scope,log).ai) inventory.pending=inventory.memories;
-  return {...view(scope,log),inventory,related:relatedMemories(memories)};
+  return {...view(scope,log),availableModels:await availableModels(userId),inventory,related:relatedMemories(memories)};
 }
 
 export async function readDreamSummary(scope: KnowledgeScope, userId: string): Promise<DreamSummary> {
@@ -136,6 +147,12 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
     let token: string | undefined;
     let seen: DreamLog['seen'] = {};
     const today = localDateKey(now,timezone());
+    if (cmd.action === 'settings' && cmd.settings.model) {
+      const choice = cmd.settings.model;
+      const models = await availableModels(userId);
+      if (!models.some(m => m.agentId === choice.agentId && m.modelId === choice.modelId))
+        throw new KnowledgeError(403,'无权使用该整理模型或模型已停用');
+    }
     if (cmd.action === 'run') {
       const snapshot = await dreamSnapshot(scope);
       const {docs,log} = snapshot;
@@ -161,7 +178,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         // Promote exact validated procedures before an AI rewrite breaks the evidence chain.
         planDream(docs,run,incremental,snapshot.validated,settings.ai);
         const pending = settings.ai && memories.length
-          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs)
+          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs,settings.model)
           : new Set<string>();
         for (const id of pending) delete seen['memory:'+id];
         run.reviewed = reviewed.length-pending.size;
@@ -172,7 +189,10 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
     const updated = await commitDream(scope,userId,version,authorize,async (previous,write) => {
       const log: DreamLog = previous ?? {version:0,settings:defaults,runs:[],seen:{}};
       if (cmd.action === 'settings') {
-        if (log.settings.ai !== cmd.settings.ai || log.settings.mode !== cmd.settings.mode) log.seen = {};
+        const previousModel = log.settings.model;
+        const nextModel = cmd.settings.model;
+        if (log.settings.ai !== cmd.settings.ai || log.settings.mode !== cmd.settings.mode ||
+          previousModel?.agentId !== nextModel?.agentId || previousModel?.modelId !== nextModel?.modelId) log.seen = {};
         log.settings = cmd.settings;
         log.actor = userId;
       } else if (cmd.action === 'run') {

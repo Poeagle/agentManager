@@ -982,12 +982,13 @@ export interface AgentIdentityPort {
 }
 /** Isolated, tool-free inference using an account authorized for the actor. */
 export interface AgentBackgroundModel {
-  (userId:string, messages:{role:'system'|'user';content:string}[], signal:AbortSignal):
+  (userId:string, messages:{role:'system'|'user';content:string}[], signal:AbortSignal, modelId?:string):
     Promise<{content:string; model?:string} | undefined>;
 }
 /** Resolved ports used by the platform. */
 export interface AgentAdapter {
   backgroundModel?: AgentBackgroundModel;
+  backgroundModels?(userId:string):Promise<string[]>;
   nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity: AgentIdentityPort;
@@ -1010,6 +1011,7 @@ export interface AgentAdapter {
  * they advertise. Managed providers need no CLI command or file codec. */
 export interface AgentDefinition {
   backgroundModel?: AgentBackgroundModel;
+  backgroundModels?(userId:string):Promise<string[]>;
   nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity?: AgentAdapter["identity"];

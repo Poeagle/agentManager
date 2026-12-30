@@ -3,7 +3,7 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, LoaderCircle, Moon, Play, RotateCcw, Settings2 } from 'lucide-react';
-import type { DreamCommand, DreamProposal, DreamRun, DreamSettings, DreamSummary, DreamTopic } from '../../../server/src/shared/knowledge-dreams';
+import type { DreamCommand, DreamModel, DreamProposal, DreamRun, DreamSettings, DreamSummary, DreamTopic } from '../../../server/src/shared/knowledge-dreams';
 import { knowledgeApi, type KnowledgeScope } from '../lib/shared-knowledge';
 
 import { Dialog } from './Dialog';
@@ -25,10 +25,12 @@ const time = (v:string)=>formatDisplayTimestamp(v).slice(5,16);
 const scheduled = (v:string)=>time(v).replace(/^(\d+)-(\d+)/,(_,m,d)=>Number(m)+' 月 '+Number(d)+' 日');
 type Send = (command:DreamCommand)=>void;
 
-function Settings({value,timezone,save,busy,close,error}: {
-  value:DreamSettings; timezone:string; save:Send; busy:boolean; close:()=>void; error?:string;
+function Settings({value,models=[],timezone,save,busy,close,error}: {
+  value:DreamSettings; models?:DreamModel[]; timezone:string; save:Send; busy:boolean; close:()=>void; error?:string;
 }) {
   const [draft,set] = useState(value);
+  const selected = models.findIndex(m=>m.agentId===draft.model?.agentId && m.modelId===draft.model.modelId);
+  const unavailable = draft.ai && !!draft.model && selected<0;
   const changed = JSON.stringify(draft)!==JSON.stringify(value);
   const [localMode,setLocalMode] = useState<'auto'|'smart'>(value.mode==='auto'?'auto':'smart');
   const preview = draft.mode==='suggest';
@@ -42,15 +44,25 @@ function Settings({value,timezone,save,busy,close,error}: {
                 const ai=e.target.value==='ai';
                 const local=e.target.value==='auto'?'auto':'smart';
                 if(!ai) setLocalMode(local);
-                set({...draft,ai,mode:preview?'suggest':ai?'smart':local});
+                set({...draft,ai,model:ai?draft.model:undefined,mode:preview?'suggest':ai?'smart':local});
               }}>
               <option value="ai">AI 按主题整理</option>
               <option value="smart">本地去重</option>
               {!preview && <option value="auto">本地深度去重</option>}
             </select>
           </label>
+          {draft.ai && (models.length>0 || draft.model) && <label className="mt-2 flex flex-wrap items-center justify-between gap-2 font-medium">整理模型
+            <select className={field+' min-w-0 max-w-full'} aria-label="整理模型" value={unavailable?'missing':selected}
+              onChange={e=>set({...draft,model:models[Number(e.target.value)]})}>
+              <option value={-1}>自动选择</option>
+              {unavailable && <option value="missing" disabled>{draft.model?.modelId}（不可用）</option>}
+              {models.map((m,i)=><option key={m.agentId+':'+m.modelId} value={i}>{m.agentId} · {m.modelId}</option>)}
+            </select>
+          </label>}
           <p className={'mt-1.5 text-xs leading-relaxed '+muted}>
-            {draft.ai?'由 AI 合并互补内容、归档过时记忆。优先使用平台辅助模型，未启用时使用已授权账号的默认模型。'
+            {unavailable?'请选择可用模型或切回自动选择。'
+              : draft.ai && draft.model?'手动和自动整理均使用所选模型。调用失败时，未完成的记忆留待下次检查。'
+              : draft.ai?'优先使用平台辅助模型，未启用时使用已授权账号的默认模型。'
               : draft.mode==='auto'?'合并重复记忆，并清理正文中的重复段落和多余空行。':'合并重复记忆，清理相邻的重复段落。'}
           </p>
         </div>
@@ -81,7 +93,7 @@ function Settings({value,timezone,save,busy,close,error}: {
         {error && <p role="alert" className="text-[var(--error)]">{error}</p>}
         <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-3">
           <button type="button" className={button+' px-3'} onClick={close}>取消</button>
-          <button type="submit" className={primary} disabled={!changed}>{busy?'保存中…':'保存设置'}</button>
+          <button type="submit" className={primary} disabled={!changed || unavailable}>{busy?'保存中…':'保存设置'}</button>
         </div>
       </fieldset>
     </form>
@@ -232,7 +244,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
         </>}
       </div>
     </section>
-    {settingsOpen && <Settings value={settings} timezone={data.timezone} save={send} busy={busy}
+    {settingsOpen && <Settings value={settings} models={data.availableModels} timezone={data.timezone} save={send} busy={busy}
       error={error || undefined} close={()=>{mutation.reset();setSettingsOpen(false);}}/>}
   </div>;
 }
