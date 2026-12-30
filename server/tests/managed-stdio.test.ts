@@ -14,6 +14,7 @@ import { tabStoragePath } from '../src/services/tab-storage.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
+import { freehand } from '../src/services/agents/freehand/driver.js';
 import { openCode } from '../src/services/agents/opencode/driver.js';
 import { providerStream } from '../src/services/agents/stdio/stream.js';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -39,7 +40,7 @@ const program =
   '\n' +
   readFileSync(new URL('./helpers/managed-engine.cjs', import.meta.url), 'utf8');
 
-describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => {
+describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions', (agent) => {
   let db: ReturnType<typeof createTestDatabase>, app: FastifyInstance, user: string, cookie: string;
   const engine = getAgent(agent);
   const binding = 'api:' + agent + ':fixture';
@@ -66,6 +67,15 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     vi.stubEnv('AGENTMANAGER_OPENCODE_BIN', binary);
     vi.stubEnv('AGENTMANAGER_DSH_BIN', binary);
     vi.stubEnv('AGENTMANAGER_PI_BIN', binary);
+    if (agent === 'freehand') {
+      vi.stubEnv('FIXTURE_FREEHAND', binary);
+      vi.spyOn(freehand, 'command').mockImplementation(() => process.env.FIXTURE_FREEHAND!);
+      vi.spyOn(freehand, 'program').mockImplementation(({gateway,env}) => ({
+        command: freehand.command!(), args: ['acp'],
+        env: {...env, FAKE_ACP_LOAD: JSON.stringify({model:gateway.model,baseURL:gateway.url,
+          headers:gateway.headers,apiKey:gateway.token})},
+      }));
+    }
     user = createUser({ username: 'fixture', password: 'password1' }).id;
     cookie = 'agentmanager_session=' + createSession(user);
     getDb()
@@ -135,10 +145,10 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
-  it('shows one account for four engine aliases and retains the current route', async () => {
+  it('shows one account for shared engine aliases and retains the current route', async () => {
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const {session} = (await create(binding)).json();
-    for (const id of ['codex', 'opencode', 'deepseek', 'pi']) {
+    for (const id of ['codex', 'opencode', 'deepseek', 'pi', 'freehand']) {
       if (id === agent) continue;
       const kind = id === 'codex' ? 'responses' : 'api';
       writeAgentManagement(id, {defaults:{},providers:[{
@@ -150,14 +160,14 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     const controls = async () => (await app.inject({url:'/api/sessions/'+session.id+'/controls',headers:{cookie}})).json();
     const current = await controls();
     expect(current.account_target).toEqual({current:binding,name:'127.0.0.1:1 · Fixture',environments:[]});
-    expect(current.engine_targets).toHaveLength(4);
+    expect(current.engine_targets).toHaveLength(5);
     for (const target of current.engine_targets)
       expect(target.environments.filter((e:any)=>e.name==='127.0.0.1:1 · Fixture'),target.id).toHaveLength(1);
     const listing = (await app.inject({url:'/api/agent-management/customer-keys',headers:write})).json();
     expect(listing.accounts.filter((a:any)=>a.name==='127.0.0.1:1 · Fixture')).toHaveLength(1);
     expect(listing.internal_keys).toHaveLength(1);
     const tokens = new Set<string>();
-    for (const id of ['opencode', 'deepseek', 'pi']) {
+    for (const id of ['opencode', 'deepseek', 'pi', 'freehand']) {
       const source = managedProviders(id,modelAccounts).source;
       const local = 'api:'+id+':fixture';
       const connection = await openGateway(source, {
@@ -440,6 +450,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     vi.stubEnv('AGENTMANAGER_OPENCODE_BIN', missing);
     vi.stubEnv('AGENTMANAGER_DSH_BIN', missing);
     vi.stubEnv('AGENTMANAGER_PI_BIN', missing);
+    vi.stubEnv('FIXTURE_FREEHAND', missing);
     const context = agentContext({
       id: 'no-engine',
       agent_id: agent,
@@ -535,8 +546,10 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       upstream.mockRestore();
     }
   });
-  if (agent === 'opencode') it('disables extra first-turn native title generation without disabling the main model', () => {
-    const program = openCode.program({
+  if (agent === 'opencode') it('disables extra first-turn native title generation without disabling the main model', async () => {
+    const program = await openCode.program({
+      events: { text: vi.fn(), activity: vi.fn(), ask: vi.fn(), cancelQuestion: vi.fn(), error: vi.fn() },
+      active: () => false,
       context: agentContext({ agent_id: agent }),
       env: { XDG_CONFIG_HOME: db.dir },
       home: db.dir,
@@ -1221,11 +1234,11 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       }, undefined, model);
     } finally { log.close(); }
     const controls = await engine.controls.read(c);
-    const capacity = agent === 'opencode' ? 1050000 : 128000;
+    const capacity = agent === 'opencode' || agent === 'freehand' ? 1050000 : 128000;
     expect(controls.models[0]).toMatchObject({ context_window: capacity, official_context_window: 1050000 });
     expect(controls.usage?.window).toBe(capacity);
     expect((await engine.telemetry.read(c)).usage?.window).toBe(capacity);
-    if (agent !== 'opencode') expect(controls.models[0].max_output_tokens).toBe(agent === 'pi' ? 16384 : 8192);
+    if (agent === 'pi' || agent === 'deepseek') expect(controls.models[0].max_output_tokens).toBe(agent === 'pi' ? 16384 : 8192);
   });
   it('shows the model catalog and respects provider-specific limits in controls', async () => {
     const model = 'gpt-6.2-sol';
@@ -1248,7 +1261,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
     expect(known.description).not.toContain('从下一轮');
     expect(unknown.api_pricing).toBeUndefined();
     expect(unknown.official_context_window).toBeUndefined();
-    expect(unknown.context_window).toBe(agent === 'opencode' ? undefined : 128000);
+    expect(unknown.context_window).toBe(agent === 'opencode' || agent === 'freehand' ? undefined : 128000);
     expect(unknown.input_modalities).toBeUndefined();
   });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
@@ -1617,7 +1630,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
         await watch.respond(frame!.interactions[0].id, { decision: 'decline' });
         await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('denied'));
       }
-      if (agent !== 'opencode') {
+      if (agent === 'pi' || agent === 'deepseek') {
         await engine.input.submit(c, 'ask');
         await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('question'));
         await watch.respond(frame!.interactions[0].id, { answers: { q: { answers: ['custom'] } } });
@@ -1628,7 +1641,7 @@ describe.each(['opencode', 'deepseek', 'pi'])('%s managed sessions', (agent) => 
       expect(await engine.lifecycle.stopTurn(c, 'wrong')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, frame!.turn_id!)).toBe(true);
       await vi.waitFor(() => expect(frame?.busy).toBe(false));
-      if (agent !== 'opencode') {
+      if (agent === 'pi' || agent === 'deepseek') {
         for (let i = 0; i < 2; i++)
           await expect(engine.input.submit(c, 'lost', 'unknown')).rejects.toMatchObject({
             submission: 'unknown',

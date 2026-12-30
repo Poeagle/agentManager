@@ -26,6 +26,7 @@ type Pending = { card: ConversationInteraction; interaction: Interaction; rpcId:
 export class Runtime implements Events {
   private rpc?: Rpc;
   private gateway?: Gateway;
+  private disposeProgram?: () => Promise<void>;
   private remote = '';
   private starting?: Promise<void>;
   private stopping?: Promise<void>;
@@ -252,15 +253,25 @@ export class Runtime implements Events {
       () => this.actor,
     ));
     try {
-      const setup = { context: this.context, home, env, gateway, remote: this.remote || undefined };
+      const setup = {
+        context: this.context, home, env, gateway, remote: this.remote || undefined,
+        events: this, active: () => !!this.turn && !this.interrupted && this.gateway === gateway,
+      };
       signal?.throwIfAborted();
-      const program = this.driver.program(setup);
-      if (this.retired) throw Error('会话已释放');
+      const program = await this.driver.program(setup);
+      if (this.retired || this.gateway !== gateway) {
+        await program.dispose?.();
+        throw Error('会话已释放');
+      }
+      this.disposeProgram = program.dispose;
+      signal?.throwIfAborted();
       const rpc = (this.rpc = new Rpc(
         program,
         this.context.projectPath!,
         (method, p, id) => {
           if (this.rpc !== rpc) return;
+          // ACP load may replay the whole transcript before the handshake completes.
+          if (this.starting && id === undefined) return;
           const handled = this.driver.receive(this, method, p, id, this.remote);
           if (!handled && id !== undefined)
             rpc.send({ id, error: { code: -32601, message: 'Unsupported request' } });
@@ -303,7 +314,9 @@ export class Runtime implements Events {
     this.rpc = undefined;
     this.gateway = undefined;
     clearTimeout(this.idleTimer);
-    this.stopping = Promise.all([rpc?.stop(), gateway?.close()]).then(() => {});
+    const dispose = this.disposeProgram;
+    this.disposeProgram = undefined;
+    this.stopping = Promise.all([rpc?.stop(), gateway?.close(), dispose?.()]).then(() => {});
     try {
       await this.stopping;
     } finally {
@@ -461,7 +474,8 @@ export class Runtime implements Events {
         /* No single-use approval option. */
       }
       if (result) {
-        this.rpc.send({ id: rpcId, result });
+        if (interaction.reply) interaction.reply(result);
+        else this.rpc.send({ id: rpcId, result });
         return;
       }
     }
@@ -482,7 +496,9 @@ export class Runtime implements Events {
     const pending = this.interactions.get(id);
     if (!pending || !this.rpc) throw Error('交互已结束');
     const answer = nativeInteractionAnswer(pending.card, {}, value);
-    this.rpc.send({ id: pending.rpcId, result: pending.interaction.answer(answer as Record<string, any>) });
+    const result = pending.interaction.answer(answer as Record<string, any>);
+    if (pending.interaction.reply) pending.interaction.reply(result);
+    else this.rpc.send({ id: pending.rpcId, result });
     this.interactions.delete(id);
     this.publish();
   }

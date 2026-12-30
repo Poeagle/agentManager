@@ -455,7 +455,7 @@ it('shows the remaining weekly Grok allowance instead of an API wallet', async (
   expect(screen.queryByText('钱包余额：')).toBeNull();
 });
 
-it.each(['opencode','deepseek','pi'])('edits a %s rate from the connection fields without sending model settings',async id=>{
+it.each(['opencode','deepseek','pi','freehand'])('edits a %s rate from the connection fields without sending model settings',async id=>{
  provider={...provider,kind:'api',fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:''}]};
  state={...state,agent:{...state.agent,id,label:id},providers:[provider],providerManagement:{...state.providerManagement,editor:'api'}};
  mount();

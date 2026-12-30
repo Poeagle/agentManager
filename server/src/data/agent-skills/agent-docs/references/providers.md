@@ -42,7 +42,7 @@
 
 ## 调整旧版 Provider 计费倍率
 
-Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。支持自动同步的网关允许手动覆盖。
+Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。支持自动同步的网关允许手动覆盖。
 
 有设置写权限时，创建可附 `fields.providerRateMultiplier`，仅修改倍率用以下请求。字符串必须为正数，整数最多 4 位，小数最多 6 位。空串清除倍率，恢复按参考原价估算。无效值或修改官方倍率返回 400，权限不足返回 403。
 
@@ -52,7 +52,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 从返回的 `state.providers` 核对目标配置，按需用 `provider.read` 复查。仅改倍率无需探测、重填密钥或重启。新费率用于后续请求，历史费用保持原值。
 
-## openCode、dsh 或 Pi
+## openCode、dsh、Pi 或 Freehand
 
 新建共享 Key 使用上方的 API 上游流程。以下接口兼容已有引擎独立配置。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
 
@@ -62,7 +62,7 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 {"action":"call","resource":"agent_config","operation":"list","select":["agents.agent.id","agents.state.providerManagement","agents.state.providers.id"]}
 ```
 
-`state.providerManagement.editor=api` 表示在目标引擎直接管理。对 `agentId=opencode`、`deepseek` 或 `pi`，用 `agent_config.detect_provider` 传已保存的 `providerId`，或通过安全客户端传 `endpoint` 和 `apiKey`。`provider.create` 接收 `id`、`name`、`kind=api`、`apiKey`、`fields`，其中包含 `baseUrl`、`protocol`（`responses` 或 `chat_completions`）、`models`，可附 `availableModels` 和已启用的 `defaultModel`。同一引擎内 ID 或名称重复返回 409，参数错误返回 400。
+`state.providerManagement.editor=api` 表示在目标引擎直接管理。对 `agentId=opencode`、`deepseek`、`pi` 或 `freehand`，用 `agent_config.detect_provider` 传已保存的 `providerId`，或通过安全客户端传 `endpoint` 和 `apiKey`。`provider.create` 接收 `id`、`name`、`kind=api`、`apiKey`、`fields`，其中包含 `baseUrl`、`protocol`（`responses` 或 `chat_completions`）、`models`，可附 `availableModels` 和已启用的 `defaultModel`。同一引擎内 ID 或名称重复返回 409，参数错误返回 400。
 
 ```json
 {"action":"call","resource":"provider","operation":"update","request_id":"rename-provider-1","path_params":{"agentId":"pi","providerId":"<实际 ID>"},"body":{"name":"Pi Provider"}}
@@ -85,11 +85,11 @@ Codex、Claude、openCode、dsh 和 Pi 共用此操作。按引擎和 ID 用 `pr
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。Freehand、Pi、OpenCode 和 DeepSeek Harness 共用账号地址和内部 Key，Claude Code 通过 Messages 桥使用同一内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
 
 管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。`network` 为 `local` 时仅限本机，`lan` 为可信局域网 HTTP 入口，`https` 为 HTTPS 代理。直接使用返回的完整 Base URL，不能把回环地址直接改为服务器 IP。模型探测报端口拒绝连接时，先核对监听地址和端口。
 
-用户明确要求签发并指定接收方式时，通过网页或[私密传输](files.md)使用 `customer_key.create`。必填账号、名称和至少一个可用模型。可选 `daily_limit` 为 1–1000000 次，默认每天 100 次，`concurrency_limit` 为 1–8，默认 4，`days` 为 1–365，默认 30 天。不要将 `secret` 放入对话、日志或项目文件。
+用户明确要求为模型网关创建外部 API Key 并指定接收方式时，通过网页或[私密传输](files.md)使用 `customer_key.create`。必填账号、名称和至少一个可用模型。可选 `daily_limit` 为 1–1000000 次，默认每天 100 次，`concurrency_limit` 为 1–8，默认 4，`days` 为 1–365，默认 30 天。不要将 `secret` 放入对话、日志或项目文件。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSON'

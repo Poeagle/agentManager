@@ -7,7 +7,7 @@ export interface RpcCodec {
   encode(request: Json): Json;
   decode(record: Json): Json | undefined;
 }
-export type Program = { command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec };
+export type Program = { command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec; dispose?(): Promise<void> };
 export class Rpc {
   private codec?: RpcCodec;
   private child: ChildProcessWithoutNullStreams;

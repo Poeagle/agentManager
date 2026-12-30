@@ -71,7 +71,7 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   const binding = 'provider:' + id;
   expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toBe('Gateway · dev · day · A');
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(2);
-  for (const agent of ['pi', 'opencode', 'deepseek']) {
+  for (const agent of ['pi', 'opencode', 'deepseek', 'freehand']) {
     expect(choices(agent).map((p) => p.id)).toContain(binding);
     expect(choices(agent).find((p) => p.id === binding)?.name).toBe('Gateway · dev · day · A');
     expect(managedProviders(agent, modelAccounts).source.route(binding).key === payload.apiKey).toBe(true);
@@ -82,7 +82,7 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
     .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
     .run(binding, user);
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(1);
-  for (const agent of ['pi', 'opencode', 'deepseek']) expect(choices(agent).map((p) => p.id)).not.toContain(binding);
+  for (const agent of ['pi', 'opencode', 'deepseek', 'freehand']) expect(choices(agent).map((p) => p.id)).not.toContain(binding);
   expect((await write({ ...payload, id, enabled: false })).statusCode).toBe(200);
   expect(modelAccounts.choices(admin).some((p) => p.id === binding)).toBe(false);
   expect((await write({ action: 'delete_key', id })).statusCode).toBe(200);

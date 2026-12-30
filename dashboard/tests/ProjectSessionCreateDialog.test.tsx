@@ -229,7 +229,7 @@ it.each(['codex','claude'])('creates a named phone %s agent after the keyboard c
 });
 
 describe('catalog-based managed launchers',()=>{
-  it.each(['opencode','deepseek','pi'])('submits the authorized provider and model on %s',async id=>{
+  it.each(['opencode','deepseek','pi','freehand'])('submits the authorized provider and model on %s',async id=>{
     const client=new QueryClient();
     const agent={...builtinAgentDescriptors()[0],id,label:id,idle_prepare:true,launch_providers:[
       {id:'provider:mock',name:'Mock',models:['one','two'],defaultModel:'one'},
@@ -307,7 +307,7 @@ describe('catalog-based managed launchers',()=>{
 });
 
 describe('foreground provider preparation', () => {
-  it.each(['pi','deepseek','opencode'])('only warms the current owner’s recent authorized %s default', async id => {
+  it.each(['pi','deepseek','opencode','freehand'])('only warms the current owner’s recent authorized %s default', async id => {
     const { foregroundProvider } = await import('../src/components/project-open-modes');
     const agent={...builtinAgentDescriptors()[0],id,idle_prepare:true,launch_providers:[
       {id:'default',name:'Default',models:['one'],defaultModel:'one'}]};

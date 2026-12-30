@@ -5,7 +5,7 @@ import type { Driver } from '../stdio/protocol.js';
 const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
 export const openCode: Driver = {
   command,
-  ...acp((id) => 'octo/' + id),
+  ...acp({modelId: (id) => 'octo/' + id, elicitation: true}),
   program({ env, gateway: { chat, model, url, token, headers } }) {
     // OpenCode also runs a background plugin install when default plugins
     // are disabled. Scope offline mode to its private config, never the project.

@@ -1085,7 +1085,7 @@ it.each(['Grok', 'Gemini'])(
         gateways.push(gateway);
         return gateway;
       };
-      for (const id of ['pi', 'opencode', 'deepseek']) await open(id);
+      for (const id of ['pi', 'opencode', 'deepseek', 'freehand']) await open(id);
       const request = async (g: Gateway, headers: Record<string, string> = g.headers) => {
         const res = await network(g.url + '/responses', {
           method: 'POST',
@@ -1100,21 +1100,21 @@ it.each(['Grok', 'Gemini'])(
       expect(await request(gateways[0], {})).toBe(401);
       const inventory = await list();
       expect(inventory.internal_keys).toHaveLength(1);
-      expect(inventory.internal_keys[0].agents).toHaveLength(3);
+      expect(inventory.internal_keys[0].agents).toHaveLength(4);
       expect(inventory.keys).toHaveLength(0);
       expect(JSON.stringify(inventory).includes(gateways[0].token)).toBe(false);
       for (const gateway of gateways) expect(await request(gateway)).toBe(200);
-      expect(calls).toEqual(Array(3).fill(new URL(grok ? grokCliBaseUrl : geminiCodeAssistBase).hostname));
+      expect(calls).toEqual(Array(4).fill(new URL(grok ? grokCliBaseUrl : geminiCodeAssistBase).hostname));
       expect((await list()).internal_keys[0]).toMatchObject({
-        requests: 3,
-        today: 3,
-        receipts: 3,
-        input_tokens: 21,
+        requests: 4,
+        today: 4,
+        receipts: 4,
+        input_tokens: 28,
       });
       await gateways[0].close();
       expect(await request(gateways[0])).toBe(401);
       expect(await request(gateways[1])).toBe(200);
-      expect((await list()).internal_keys[0].agents).toHaveLength(2);
+      expect((await list()).internal_keys[0].agents).toHaveLength(3);
       expect((await open('pi')).token === gateways[0].token).toBe(true);
       login('two@example.invalid');
       expect(await request(gateways[1])).toBe(403);

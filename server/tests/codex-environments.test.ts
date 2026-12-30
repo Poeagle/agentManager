@@ -310,7 +310,7 @@ describe('Codex account environments and platform ACLs',()=>{
   const time=await import('../src/services/agents/codex/usage-time.js');
   const day=time.usageDay(now);
   const tokens={input_tokens:100,cached_input_tokens:10,output_tokens:20,total_tokens:120,reasoning_output_tokens:5};
-  for(const agent of ['opencode','deepseek','pi']){
+  for(const agent of ['opencode','deepseek','pi', 'freehand']){
    const id=randomUUID(),env='provider:_sub_native';
    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
       VALUES(?,'p','test','released','session',?,?,?,?,?)`).run(id,agent,agent,id,owner.id,env);

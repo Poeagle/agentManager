@@ -7,6 +7,8 @@ export interface Interaction {
   card: Omit<ConversationInteraction, 'turn_id' | 'id' | 'blocking' | 'submitted'>;
   answer: (value: Record<string, any>) => Json;
   requestId?: string;
+  /** Native hooks can answer on their own transport instead of stdio. */
+  reply?(result: Json): void;
 }
 export interface ToolUpdate {
   name?: string;
@@ -34,6 +36,8 @@ export type Setup = {
   env: Record<string, string>;
   gateway: Gateway;
   remote?: string;
+  events: Events;
+  active(): boolean;
 };
 export interface Driver {
   command?():string;
@@ -41,7 +45,10 @@ export interface Driver {
   readonly modelLimits?: { contextWindow: number; maxTokens: number };
   /** The driver sends complete public messages only, with no native deltas. */
   completedMessagesOnly?: boolean;
-  program(setup: Setup): Program;
+  /** Only MCP is reachable inside a filesystem-isolated runtime. */
+  mcpOnlySkills?: string;
+  supportsQuestions?: boolean;
+  program(setup: Setup): Program | Promise<Program>;
   start(rpc: Rpc, setup: Setup): Promise<string>;
   receive(
     events: Events,

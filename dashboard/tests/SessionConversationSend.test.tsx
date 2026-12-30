@@ -162,7 +162,7 @@ describe('conversation send transaction', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['deepseek','opencode','pi'])('fills the %s brief without a separate statistics ledger',async agent=>{
+  it.each(['deepseek','opencode','pi','freehand'])('fills the %s brief without a separate statistics ledger',async agent=>{
     vi.spyOn(api.agent,'previousConversations').mockResolvedValue({
       state:'ready',before:null,rows:[{id:'end-1',kind:'brief',timestamp:null,before_tokens:45658}],
     });
@@ -1290,7 +1290,7 @@ describe('conversation send transaction', () => {
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{...progress,step:{...step,after_message_id:'wrong-boundary',tokens:{total_tokens:999999}}}}));
     expect(bubble.querySelector('.session-chat-message-statistics')).not.toHaveTextContent('1M');
   });
-  it.each(['codex','claude','opencode','deepseek','pi'])('keeps recorded progress visible while the final reply streams after a tool in %s', async cli_type => {
+  it.each(['codex','claude','opencode','deepseek','pi','freehand'])('keeps recorded progress visible while the final reply streams after a tool in %s', async cli_type => {
     const descriptor=sessionAgent({cli_type});
     const agent={...descriptor,sessionHost:'managed' as const,
       capabilities:{...descriptor.capabilities,history:true,stream:true,usage:true}};
@@ -1718,7 +1718,7 @@ it.each(['claude','codex'] as const)('shows the current %s phone context separat
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });
 
-it.each(['claude','codex','opencode','deepseek','pi'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
+it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
   const phone = vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   const read = vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[

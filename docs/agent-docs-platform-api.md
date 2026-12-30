@@ -1,10 +1,16 @@
 # `agent-docs` 全平台能力设计
 
+## 创建与切换引擎
+
+7.38.0 支持以 `cli_type=freehand` 新建受管会话。用 `project.list` 查授权的环境和模型，`session.create` 创建，`session.controls` 核对。跨引擎迁移与同引擎换号用 `session.switch_engine`。参见[Freehand 接入与限制](../server/src/data/agent-skills/agent-docs/references/sessions.md#创建-freehand)。
+
 ## 会话输入
 
 7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-运行中插话)。
 
 ## 客户 Key 的流式响应与调用状态
+
+7.38.0 支持按“创建外部 API Key”或“签发模型 Key”查找 `customer_key.create`。签发仍限管理员通过私密渠道操作。
 
 7.37.8 `customer_model.responses` 的 Codex 订阅支持输出上限、旧版函数声明和工具结果转换。上游明确拒绝可选加密推理时可省略后重试一次。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 

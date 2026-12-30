@@ -936,6 +936,8 @@ export interface AgentLaunchPort {
   /** Catalog agents persist supplied platformSkillInstructions in prepareFresh.
    * Activation of that same fresh thread need not inject them a second time. */
   platformSkillDiscovery?: 'catalog' | 'directories';
+  /** Supply MCP invocation guidance when the runtime cannot access host Skill paths. */
+  mcpOnlySkills?: string;
   /** Runtimes where developer input can continue an active turn must wait for idle. */
   knowledgeDelivery?: 'idle';
   /** Deliver changed entries to the native runtime without rebuilding its discovery catalog. */

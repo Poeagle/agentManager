@@ -25,37 +25,49 @@ function form(params: Json): Interaction | undefined {
     };
 }
 
-export function acp(modelId: (id: string) => string): Omit<Driver, 'program'> {
+type AcpProfile = {
+  modelId?: (id: string) => string;
+  load?: boolean;
+  name?: string;
+  cwd?: (path: string) => string;
+  mcpUrl?: string;
+  elicitation?: boolean;
+};
+export function acp({modelId, load, name, mcpUrl, elicitation, cwd}: AcpProfile): Omit<Driver, 'program'> {
   return {
     async start(rpc, { context, remote, gateway }) {
       const hello = await rpc.call('initialize', {
         protocolVersion: 1,
-        clientCapabilities: { elicitation: { form: {} } },
+        clientCapabilities: elicitation ? { elicitation: { form: {} } } : {},
       });
-      if (hello.protocolVersion !== 1 || !hello.agentCapabilities?.sessionCapabilities?.resume)
+      if (name && hello.agentInfo?.name !== name) throw Error('ACP 引擎身份不匹配');
+      const canResume = load
+        ? hello.agentCapabilities?.loadSession
+        : hello.agentCapabilities?.sessionCapabilities?.resume;
+      if (hello.protocolVersion !== 1 || !canResume)
         throw Error('当前 ACP 版本缺少会话续接能力');
       const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
       if (mcp && !hello.agentCapabilities.mcpCapabilities?.http) throw Error('Agent 不支持平台 HTTP MCP');
       const params = {
-        cwd: context.projectPath,
+        cwd: cwd ? cwd(context.projectPath!) : context.projectPath,
         mcpServers: mcp
           ? [
               {
                 type: 'http',
                 name: 'agent_manager',
-                url: mcp.url,
-                headers: Object.entries(mcp.headers).map(([name, value]) => ({ name, value })),
+                url: mcpUrl ?? mcp.url,
+                headers: mcpUrl ? [] : Object.entries(mcp.headers).map(([name, value]) => ({ name, value })),
               },
             ]
           : [],
       };
       const result = remote
-        ? await rpc.call('session/resume', { ...params, sessionId: remote })
+        ? await rpc.call(load ? 'session/load' : 'session/resume', { ...params, sessionId: remote })
         : await rpc.call('session/new', params);
       const id = remote ?? result.sessionId;
       if (typeof id !== 'string' || !id || id.length > 2048) throw Error('ACP 未返回会话标识');
       const model = result.configOptions?.find((option: Json) => option.id === 'model');
-      if (model && model.currentValue !== modelId(gateway.model))
+      if (modelId && model && model.currentValue !== modelId(gateway.model))
         await rpc.call('session/set_config_option', {
           sessionId: id,
           configId: 'model',
@@ -75,7 +87,7 @@ export function acp(modelId: (id: string) => string): Omit<Driver, 'program'> {
             : [];
           const output = u.rawOutput;
           events.activity(u.toolCallId, {
-            name: u.title,
+            name: u.kind === 'execute' && typeof u.rawInput?.command === 'string' ? 'bash' : u.title,
             input: u.rawInput ?? undefined,
             status: u.status === 'completed' || u.status === 'failed' ? u.status : 'running',
             result: toolText(blocks) ?? (typeof output === 'string' ? output : output?.error ?? output?.output),
@@ -105,7 +117,7 @@ export function acp(modelId: (id: string) => string): Omit<Driver, 'program'> {
         });
         return true;
       }
-      if (id !== undefined && method === 'elicitation/create') {
+      if (elicitation && id !== undefined && method === 'elicitation/create') {
         const question = form(p);
         if (!question) return false;
         events.ask(id, question);

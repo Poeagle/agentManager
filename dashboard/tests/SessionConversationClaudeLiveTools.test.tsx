@@ -34,7 +34,7 @@ beforeEach(()=>{
   vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,matched:false,enabled:true,context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,native_id:'native',checked_at:new Date().toISOString(),can_compact:false,can_new:false,token:''});
 });
 
-it.each(['codex','claude','pi','deepseek','opencode'])('shows a single live tool slot without duplicate waiting status on %s', async id=>{
+it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows a single live tool slot without duplicate waiting status on %s', async id=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><SessionConversation session={{...session,agent_id:id,native_session_id:'native',agent:{...sessionAgent(session),id,label:id,presentation:{icon:id,color:'#123456'}}}} active onRaw={()=>{}}/></QueryClientProvider>);
   await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());

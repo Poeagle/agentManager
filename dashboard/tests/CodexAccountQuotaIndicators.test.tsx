@@ -326,7 +326,7 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   expect(header.container.textContent).not.toContain('余额');
 });
 
-it.each(['pi','deepseek','opencode'])('follows the actual subscription across %s launches and permission changes',async agent_id=>{
+it.each(['pi','deepseek','opencode','freehand'])('follows the actual subscription across %s launches and permission changes',async agent_id=>{
   client.setQueryData(['auth-status'], {user:{id:'owner',role:'admin'}});
   client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
   const id='opaque-launch';

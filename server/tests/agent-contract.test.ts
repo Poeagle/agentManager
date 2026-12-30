@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.37.8');
+    expect(contract.version).toBe('7.38.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('freshInterestIntervalMs');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.keywords).toContain('dsh');
@@ -24,16 +24,16 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls'&&e.method==='GET')?.description)
       .toContain('fields.providerRateMultiplier');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.startup_context)
-      .toContain('openCode, dsh and Pi');
+      .toContain('openCode, dsh, Pi and Freehand');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/controls'&&e.method==='POST')?.description)
-      .toContain('openCode, dsh and Pi send model_id or an advertised reasoning_effort');
+      .toContain('openCode, dsh, Pi and Freehand send model_id or an advertised reasoning_effort');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description)
       .toContain('progress_label');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.response?.messages).toContain('client_id');
     const create = contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST');
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
-    expect(create?.keywords).toContain('Pi Coding Agent');
-    expect(create?.request?.environment_id?.description).toContain('opencode, deepseek, pi');
+    expect(create?.keywords).toEqual(expect.arrayContaining(['Pi Coding Agent', 'Freehand ACP']));
+    expect(create?.request?.environment_id?.description).toContain('opencode, deepseek, pi, freehand');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');
     for (const method of ['POST','PATCH','DELETE']) {
       const endpoint = contract.endpoints.find(e => e.method === method && e.path === (method === 'POST' ? '/api/projects' : '/api/projects/:id'));
@@ -89,7 +89,7 @@ describe('Agent API contract', () => {
     }
     for (const path of ['/api/sessions/:id/controls','/api/sessions/:id/conversation/stream']) {
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('last.total_tokens');
-      expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('openCode, dsh and Pi');
+      expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('openCode, dsh, Pi and Freehand');
     }
     expect(contract.endpoints.find(e=>e.method==='PUT'&&e.path==='/api/sessions/:id/access/:userId')?.request).toHaveProperty('shared_history');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/resume')?.request).toHaveProperty('initial_input');
@@ -234,7 +234,7 @@ describe('Agent API contract', () => {
     expect(prepare?.description).toContain('Browser only');
     expect(prepare?.keywords).toContain('批量准备备用线程');
     expect(prepare?.description).toContain('idle_prepare');
-    expect(prepare?.request?.count?.description).toContain('OpenCode, dsh and Pi');
+    expect(prepare?.request?.count?.description).toContain('OpenCode, dsh, Pi and Freehand');
     expect(prepare?.request).toHaveProperty('count');
     expect(contract.endpoints.find(e=>e.method==='POST'&&e.path==='/api/sessions')?.request).toHaveProperty('require_prepared');
     const inputCheck=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input-check');

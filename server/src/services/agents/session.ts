@@ -80,7 +80,8 @@ export async function trySessionHandoffTargets<T>(
 async function platformSkillContext(session:AgentSession,tabInstructions:string,userId:string|undefined,canMaintain:boolean,localEntries=false) {
     const channelRole=channelRoleContext(session);
     const [skills,memory]=await Promise.all([
-        platformSkillCatalog(session.created_by_user_id!,localEntries,session.project_id,{allowed:!!userId,tabId:session.id}),
+        platformSkillCatalog(session.created_by_user_id!,localEntries,session.project_id,
+            {allowed:!!userId,tabId:session.id},agentForSession(session).launch.mcpOnlySkills),
         !channelRole||userId ? knowledgeMemoryContext(session.project_id,userId,session.id,canMaintain) : '',
     ]);
     return [skills,tabInstructions,...(channelRole?[channelRole]:[])].join('\n\n')+memory;

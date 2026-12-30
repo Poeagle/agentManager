@@ -1,11 +1,11 @@
-import { Bot } from 'lucide-react';
+import { Bot, Feather } from 'lucide-react';
 import { ClaudeIcon, CodexIcon, DeepSeekIcon, OpenCodeIcon, PiIcon } from './CliIcons';
 import { sessionAgent } from '../lib/agents';
 import type { Session } from '../lib/api';
 
-const icons = new Map<string, typeof CodexIcon>([
+const icons = new Map<string, typeof CodexIcon | typeof Feather>([
   ['codex', CodexIcon], ['claude', ClaudeIcon], ['pi', PiIcon],
-  ['deepseek', DeepSeekIcon], ['opencode', OpenCodeIcon],
+  ['deepseek', DeepSeekIcon], ['opencode', OpenCodeIcon], ['freehand', Feather],
 ]);
 
 export function AgentIcon({ session, className }: { session: Partial<Session>; className?: string }) {

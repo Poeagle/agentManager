@@ -1,0 +1,223 @@
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
+import { redactText } from '../../conversation-activity.js';
+import { tabArtifactDirectory, tabFileDirectory } from '../../tab-storage.js';
+import { dispatchAgentRequest } from '../model-gateway.js';
+import { acp } from '../stdio/acp.js';
+import { decision, type Driver, type Setup } from '../stdio/protocol.js';
+
+const root = () =>
+  process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), '.local/share/octoally/freehand-0.2.1');
+const command = () => join(root(), 'bin/freehand');
+const origin = 'http://127.0.0.1:8123';
+
+async function approve({ events, active }: Setup, req: IncomingMessage, res: ServerResponse) {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    if ((size += chunk.length) > 128 * 1024) return res.writeHead(413).end();
+    chunks.push(chunk);
+  }
+  const { command } = JSON.parse(Buffer.concat(chunks).toString());
+  if (!active() || typeof command !== 'string' || !command || command.length > 32000)
+    return res.writeHead(403).end();
+  const id = randomUUID();
+  const timer = setTimeout(() => res.writeHead(403).end(), 110000).unref();
+  res.once('close', () => {
+    clearTimeout(timer);
+    if (!res.writableFinished || res.statusCode === 403) events.cancelQuestion(id);
+  });
+  events.ask(id, {
+    requestId: id,
+    card: { kind: 'command', title: '请求执行命令', detail: redactText(command) },
+    answer: (value) => ({ approved: decision(value) === 'accept' }),
+    reply: (result) => {
+      res.writeHead(result.approved ? 204 : 403).end();
+    },
+  });
+}
+
+// The isolated process can reach only its own model and the authenticated
+// tab MCP endpoint. Neither the account key nor the tab token enters its namespace.
+async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
+  if (!setup.active() || req.method !== 'POST') return res.writeHead(403).end();
+  const { gateway, context } = setup;
+  const protocol = gateway.chat ? 'chat/completions' : 'responses';
+  if (req.url === '/v1/' + protocol) {
+    req.headers = { ...gateway.headers };
+    return dispatchAgentRequest(gateway.token, protocol, req, res);
+  }
+  if (req.url === '/approve') return approve(setup, req, res);
+  const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
+  if (req.url !== '/mcp' || !mcp) return res.writeHead(403).end();
+  const upstream = request(
+    mcp.url,
+    {
+      method: 'POST',
+      headers: {
+        ...mcp.headers,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      timeout: 120000,
+    },
+    (response) => {
+      res.writeHead(response.statusCode ?? 502, {
+        'content-type': response.headers['content-type'] || 'application/json',
+      });
+      response.on('error', () => res.destroy()).pipe(res);
+    },
+  );
+  upstream.on('timeout', () => upstream.destroy());
+  upstream.on('error', () => res.destroy());
+  res.on('close', () => upstream.destroy());
+  req.on('error', () => upstream.destroy()).pipe(upstream);
+}
+
+export const freehand: Driver = {
+  command,
+  mcpOnlySkills:
+    "Use freehand mcp tools agent_manager to list tools and freehand mcp call agent_manager <tool> '<JSON>' to call them. For skill.read use tool skill with action read. Direct network access is disabled.",
+  supportsQuestions: false,
+  ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),
+  async program(setup) {
+    const { home, context, gateway, remote } = setup;
+    if (process.platform !== 'linux' || !existsSync('/usr/bin/bwrap') || !existsSync(command()))
+      throw Error('Freehand 需要 Linux、bubblewrap 和独立的 freehand-ai 0.2.1 环境');
+    const project = realpathSync(context.projectPath!);
+    const venv = realpathSync(root());
+    if (
+      project === '/' ||
+      project === '/tmp' ||
+      /^\/(?:usr|proc|dev(?!\/shm\/)|run|profile)(?:\/|$)/.test(project) ||
+      [realpathSync(home), venv].some(
+        (path) => path === project || path.startsWith(project + '/') || project.startsWith(path + '/'),
+      )
+    )
+      throw Error('工作目录不能包含平台数据或 Freehand 运行环境');
+    const sessions = join(home, 'sessions');
+    mkdirSync(sessions, { recursive: true, mode: 0o700 });
+    const tab = context.session.id!;
+    const artifacts = tabArtifactDirectory(tab, true);
+    const attachments = tabFileDirectory(tab, 'attachments');
+    const dir = mkdtempSync('/tmp/octo-fh-');
+    const server = createServer((req, res) => {
+      void route(setup, req, res).catch(() => res.destroy());
+    });
+    server.maxConnections = 16;
+    server.requestTimeout = 30000;
+    const dispose = async () => {
+      if (server.listening) {
+        const closed = once(server, 'close');
+        server.close();
+        server.closeAllConnections();
+        await closed;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    };
+    try {
+      writeFileSync(
+        join(dir, 'config.json'),
+        JSON.stringify({
+          hooks: { pre_bash: [{ command: '/usr/bin/python3 -I /run/agent.py approve', timeout_s: 120 }] },
+          projects: { [project]: 'trusted' },
+        }),
+        { mode: 0o600 },
+      );
+      server.listen(join(dir, 'api.sock'));
+      await once(server, 'listening');
+      const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
+      const args = [
+        '--die-with-parent',
+        '--new-session',
+        '--unshare-all',
+        '--cap-drop',
+        'ALL',
+        '--ro-bind',
+        '/usr',
+        '/usr',
+        '--symlink',
+        'usr/bin',
+        '/bin',
+        '--symlink',
+        'usr/lib',
+        '/lib',
+        '--symlink',
+        'usr/lib64',
+        '/lib64',
+        '--dev',
+        '/dev',
+        '--proc',
+        '/proc',
+        '--tmpfs',
+        '/tmp',
+        '--ro-bind',
+        venv,
+        venv,
+        '--ro-bind',
+        script,
+        '/run/agent.py',
+        '--ro-bind',
+        dir,
+        '/run/octo',
+        '--dir',
+        '/profile',
+        '--ro-bind',
+        join(dir, 'config.json'),
+        '/profile/config.json',
+        '--bind',
+        sessions,
+        '/profile/sessions',
+        '--bind',
+        project,
+        project,
+        ...(artifacts ? ['--bind', artifacts, artifacts] : []),
+        ...(existsSync(attachments) && realpathSync(attachments) === attachments
+          ? ['--ro-bind', attachments, attachments]
+          : []),
+        '--chdir',
+        project,
+        '--',
+        join(venv, 'bin/python3'),
+        '-I',
+        '-B',
+        '/run/agent.py',
+        remote ?? '',
+        JSON.stringify({
+          api_base: origin + '/v1',
+          model: gateway.model,
+          auth: 'none',
+          provider: gateway.chat ? 'openai-chat' : 'openai-responses',
+          request_max_retries: 0,
+          stream_max_retries: 0,
+          retry_budget_s: 0,
+          next_question: false,
+          request_user_input: false,
+        }),
+      ];
+      return {
+        command: '/usr/bin/bwrap',
+        args,
+        dispose,
+        env: {
+          HOME: '/tmp',
+          FREEHAND_HOME: '/profile',
+          PATH: join(venv, 'bin') + ':/usr/local/bin:/usr/bin:/bin',
+          SHELL: '/bin/bash',
+          LANG: 'C.UTF-8',
+          USER: 'agent',
+          LOGNAME: 'agent',
+        },
+      };
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  },
+};

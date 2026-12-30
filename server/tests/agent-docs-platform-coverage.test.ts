@@ -215,10 +215,19 @@ it('discovers visible reasoning summaries through authorized conversation histor
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/sessions/:id/conversation',invoke:true});
 });
 
+it('finds external gateway keys separately from agent creation and personal platform keys', async () => {
+  const headers = {authorization:'Bearer '+memberToken};
+  for (const q of ['创建外部 API Key', '创建客户 Key', '签发模型 Key', '新建 Freehand']) {
+    const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST'},headers});
+    const path = q === '新建 Freehand' ? '/api/sessions' : '/api/agent-management/customer-keys';
+    expect(catalog.json().endpoints[0]?.endpoint_id, q).toBe('POST ' + path);
+  }
+});
+
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';
-  for (const q of ['切换 Engine','同引擎切换账号','dsh 切换账号','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 dsh','切换到 OpenCode']) {
+  for (const q of ['切换 Engine','同引擎切换账号','dsh 切换账号','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 Freehand','切换到 dsh','切换到 OpenCode']) {
     const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST'},headers});
     expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
   }

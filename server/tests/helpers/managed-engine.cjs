@@ -1,3 +1,4 @@
+const load = process.env.FAKE_ACP_LOAD && JSON.parse(process.env.FAKE_ACP_LOAD);
 const pi = process.argv.includes('rpc');
 const piConfig = pi && JSON.parse(require('node:fs').readFileSync(process.env.PI_CODING_AGENT_DIR + '/models.json')).providers.octo;
 const piEvent = event => console.log(JSON.stringify(event));
@@ -64,7 +65,8 @@ require('node:readline')
     if (method === 'initialize')
       return send({
         id,
-        result: sdk
+        result: load ? {protocolVersion: 1, agentInfo:{name:'freehand'},
+          agentCapabilities: {loadSession:true, mcpCapabilities:{http:true}}} : sdk
           ? { serverInfo: { name: 'deepseek-harness-sdk-runtime' } }
           : {
               protocolVersion: 1,
@@ -77,6 +79,14 @@ require('node:readline')
           ? 'approved'
           : result.content?.q || result.answers?.[0].custom || 'denied',
       );
+    if (load && method === 'session/resume') process.exit(4);
+    if (load && method === 'session/load') {
+      if (p.sessionId !== 'opaque/remote:1' || p.mcpServers.some(s=>s.headers.length)) process.exit(4);
+      sessionId = p.sessionId;
+      output('replayed text must stay private');
+      update({sessionUpdate:'tool_call',toolCallId:'replayed',title:'replayed tool',rawInput:{}});
+      return send({id,result:{}});
+    }
     if (method === 'session/new') return send({ id, result: { sessionId: 'opaque/remote:1' } });
     if (method === 'session/resume' && !sdk && p.sessionId !== 'opaque/remote:1') process.exit(4);
     if (method === 'session/cancel') return send({ id: turn, result: { stopReason: 'cancelled' } });
@@ -156,12 +166,12 @@ require('node:readline')
             ? 'fresh answer'
             : undefined;
     if (mode === 'shell-meter' || mode === 'meter' || ['model', 'stream', 'reject'].includes(mode) || ordinary) {
-      const target = pi ? piConfig : sdk
+      const target = load || (pi ? piConfig : sdk
         ? JSON.parse(require('node:fs').readFileSync(process.env.DSH_HOME + '/cordis.patch.yml'))
             .find((entry) => entry.id === 'llm-pi-ai').config.providers.octo
-        : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.octo.options;
+        : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).provider.octo.options);
       const key = sdk ? process.env.OCTO_KEY : target.apiKey;
-      const model = sdk || pi
+      const model = load ? load.model : sdk || pi
         ? target.models[0].id
         : JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).model.slice(5);
       if (mode === 'model') return finish(model);

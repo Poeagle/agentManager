@@ -139,7 +139,7 @@ it('only includes visible shared receipts once, even after late and out-of-order
   expect([...next.receipts('2026-12-30')]).toMatchObject([{requests:1,sender:'reader',metrics:{tokens:{total_tokens:2003}}}]);
 });
 
-it.each(['opencode', 'deepseek', 'pi'])(
+it.each(['opencode', 'deepseek', 'pi', 'freehand'])(
   'restores %s with native defaults without leaving a pending subscription preference',
   async (agent) => {
     const engine = getAgent(agent);
@@ -193,7 +193,7 @@ it.each(['opencode', 'deepseek', 'pi'])(
 it.each([
   ['codex', 'native'],
   ['claude', 'claude-provider:_codex__sub_native'],
-  ...['opencode', 'deepseek', 'pi'].map(agent => [agent, binding]),
+  ...['opencode', 'deepseek', 'pi', 'freehand'].map(agent => [agent, binding]),
 ])('uses just the configured account name for %s session labels', (agent, environment) => {
   writeAgentManagement('codex', { defaults: { nativeDisplayName: 'ym' }, providers: [] });
   const session = { agent_environment_id: environment, created_by_user_id: user, agent_id: agent };
@@ -201,7 +201,7 @@ it.each([
   expect(modelAccounts.choices(user).find(p => p.id === binding)?.name).toBe('Codex · ym');
 });
 
-it.each(['pi', 'deepseek', 'opencode'])(
+it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
   'binds %s to an authorized subscription and preserves the cache across reconnects',
   async (agent) => {
     const engine = getAgent(agent);
@@ -447,7 +447,7 @@ it('distinguishes unknown cache counts, explicit misses and DeepSeek cache recei
       ?.cached_tokens,
   ).toBeUndefined();
 });
-it.each(['pi', 'opencode', 'deepseek'])(
+it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
   'routes %s Grok and Gemini subscriptions to the existing authenticated bridge',
   async (agent) => {
     const { saveGrokCredential, grokCliBaseUrl } =

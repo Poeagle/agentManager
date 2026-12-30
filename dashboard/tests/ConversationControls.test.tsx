@@ -23,7 +23,7 @@ describe('compact conversation controls',()=>{
   expect(screen.getByRole('option',{name:'Codex · 示例'})).toHaveValue('official');
   expect(screen.getByRole('option',{name:'Other · gpt'})).toHaveValue('other');
  });
- it.each(['pi','deepseek','opencode'])('shows the bound %s account even when no alternative is authorized',async id=>{
+ it.each(['pi','deepseek','opencode','freehand'])('shows the bound %s account even when no alternative is authorized',async id=>{
   data.agent={...data.agent!,id,label:id,environmentSelector:undefined};
   data.provider='Codex · 示例';
   data.native_id='native-1';
@@ -319,7 +319,7 @@ describe('compact conversation controls',()=>{
   expect(tooltip).toHaveTextContent('输入 2.4 · 缓存命中 0.12 · 输出 12');
  });
 
- it.each(['codex','claude','pi','deepseek','opencode'])('keeps the %s API binding out of model labels even without authentication metadata',async agent=>{
+ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('keeps the %s API binding out of model labels even without authentication metadata',async agent=>{
   const provider='_key_0123456789abcdef01234567';
   data={...data,agent:sessionAgent({cli_type:agent}),provider,model:'gpt-6.3-astra',
    models:[{...data.models[0],provider,model:'gpt-6.3-astra',name:'GPT 6.3 Astral'},{...data.models[1],provider}]};

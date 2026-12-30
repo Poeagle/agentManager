@@ -60,7 +60,7 @@ for (const phone of [false, true]) {
       }
       const dialog=page.getByRole('dialog').last();
       await expect(dialog.locator('option[value="deepseek-harness"]')).toHaveCount(0);
-      for(const cli_type of ['opencode','deepseek','pi']){
+      for(const cli_type of ['opencode','deepseek','pi','freehand']){
         await dialog.getByLabel(phone?'类型':'选择打开方式').selectOption(cli_type);
         await expect(dialog.getByLabel(phone?'账号':'账号 / API Key',{exact:true})).toHaveValue('provider:mock');
         await dialog.getByLabel('模型',{exact:true}).selectOption('alternative');
@@ -126,7 +126,7 @@ test('creates one upstream and selects its API key across managed project dialog
   await page.getByRole('button',{name:'项目列表',exact:true}).click();
   await page.getByRole('button',{name:'打开项目 '+projectName}).click();
   const project=page.getByRole('dialog').last();
-  for(const cli of ['opencode','deepseek','pi','claude','codex']){
+  for(const cli of ['opencode','deepseek','pi','freehand','claude','codex']){
     await project.getByLabel('选择打开方式').selectOption(cli);
     const provider=project.getByLabel(/^(账号 \/ API Key|新会话 Claude Provider|新 agent Codex 环境)$/);
     if(cli==='opencode')await provider.selectOption({label:'Test gateway · review · A'});
