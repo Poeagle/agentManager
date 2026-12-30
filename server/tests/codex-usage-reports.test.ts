@@ -480,3 +480,20 @@ it('notifies once when all accounts are readable without waiting for restart-cac
   unsubscribe();create.mockRestore();await stopUsageReports();vi.unstubAllEnvs();fixture.cleanup();
  }
 });
+
+it('identifies a generation timeout and terminates the stalled worker before retrying',async()=>{
+ const fixture=createTestDatabase();
+ vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+ vi.useFakeTimers();
+ const child=Object.assign(new EventEmitter(),{terminate:vi.fn(async()=>0)});
+ const create=vi.spyOn(workers,'createCodexWorker').mockReturnValue(child as unknown as Worker);
+ try{
+  const result=refreshUsageReports().catch(error=>error);
+  await vi.advanceTimersByTimeAsync(240_000);
+  expect(await result).toMatchObject({code:'USAGE_REPORT_TIMEOUT'});
+  expect(child.terminate).toHaveBeenCalledTimes(1);
+  expect(create).toHaveBeenCalledTimes(1);
+ }finally{
+  await stopUsageReports();create.mockRestore();vi.useRealTimers();vi.unstubAllEnvs();fixture.cleanup();
+ }
+});

@@ -132,7 +132,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string, narrow=false,li
       r.inherited,${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
       FROM today t CROSS JOIN ${schema}.statistics_receipts r USING(source)
       ${priceFilter?`CROSS JOIN ${schema}.statistics_templates price ON price.id=r.template AND ${priceFilter}`:''}
-      WHERE r.inherited IS NOT 1 AND r.at_ms>=${narrow?'@receiptStart':'@start'} AND r.at_ms<@end`).join(' UNION ALL ')}
+      WHERE r.inherited IS NOT 1 AND r.at_ms>=${narrow?'@receiptStart':'@start'} AND r.at_ms<${narrow?'@receiptEnd':'@end'}`).join(' UNION ALL ')}
   )`;
   const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
   if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return bindings+', '+empty;

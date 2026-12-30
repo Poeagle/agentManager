@@ -84,7 +84,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
       ) AND NOT EXISTS (
         SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id
       ) THEN 1 ELSE 0 END allow_directory,l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
-    FROM codex_usage_records l
+    FROM ${day&&accountIndex(db.name)?'usage_dated':'codex_usage_records'} l
     LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
     WHERE l.account=@account AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
       AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
@@ -292,7 +292,7 @@ function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,di
 
 // Resolve identities once per batch, independently of display order. Platform
 // sessions without proof of the sender must never fall back to path ownership.
-function attribution(account:string,start:number,end:number,receiptStart:number,scope?:{date:string;rows:unknown[][]}){
+function attribution(account:string,start:number,end:number,receiptStart:number,scope?:{date:string;rows:unknown[][]},receiptEnd=end){
   const db=getDb();
   // The canonical receipt key and native session are both required by
   // ledgerMatch. Unrelated sessions cannot supply an actor for these rows.
@@ -305,7 +305,7 @@ function attribution(account:string,start:number,end:number,receiptStart:number,
     UNION ALL SELECT 'platform',native_id,NULL,NULL FROM platform_sessions
     UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL,NULL FROM codex_usage_conflicts WHERE account=@account`;
   const lookup=new Map<string,string|null>(),platform=new Set<string>();
-  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart,sessions}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
+  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart,receiptEnd,sessions}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
     if(row.kind==='platform')platform.add(row.id);
     else lookup.set(row.id,row.username);
   }
@@ -451,7 +451,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     LEFT JOIN sessions t ON t.native_session_id=s.native_id AND t.agent_id=s.agent
       AND coalesce(t.agent_environment_id,'native')=s.environment ORDER BY 1,2`);
   if(timings)timings.historyMs=performance.now()-historyStart;
-  let history:ReturnType<typeof attribution>|undefined,low=0,high=0;
+  let low=0,high=0;
   let useLedger=!csv,cache:SenderCache|undefined;
   for(const day of days){
     const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
@@ -492,7 +492,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     if(rows?.length&&rows.every(row=>row.length===12)){
       const senderStart=performance.now();
       const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
-      let sender:ReturnType<typeof attribution>|undefined;
+      let sender:ReturnType<typeof attribution>;
       let fold:Fold|undefined,offset=0,closed=0;
       if(scope&&csv?.preview&&date===openDate&&accountIndex(db.name)&&
          !db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(account)){
@@ -521,16 +521,22 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         }
         if(!fold?.parents)offset=0;
         sender=resolved;
-      }else sender=recent?attribution(account,midnight-7*86400000,last,first-1,scope):history;
-      if(!sender||(!recent&&(midnight-86400000<low||midnight+2*86400000>high))){
-        low=midnight-7*86400000;
-        high=midnight+2*86400000;
-        history=sender=attribution(account,low,high,low);
+      }else if(recent){
+        sender=attribution(account,midnight-7*86400000,last,first-1,scope);
+      }else{
+        // Keep the historical session evidence window, but probe the ledger
+        // only for this day. Interleaved sessions otherwise evict and decode
+        // the same partitions repeatedly during a cold rebuild.
+        if(!low||midnight-86400000<low||midnight+2*86400000>high){
+          low=midnight-7*86400000;
+          high=midnight+2*86400000;
+        }
+        sender=attribution(account,low,high,first-1,scope,last);
       }
       const foldStart=performance.now();
       if(timings)timings.senderMs+=foldStart-senderStart;
       const calculate=(skip:number,state?:Fold)=>{
-        const receipts=minuteReceipts(rows,sender!,Date.parse(day.checked_at),skip,closed,state);
+        const receipts=minuteReceipts(rows,sender,Date.parse(day.checked_at),skip,closed,state);
         const daily=dailyOrders(account,day,receipts,directory,state,extra);
         orders=daily.orders;
         if(!inCycle)return;
