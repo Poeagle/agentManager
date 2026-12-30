@@ -48,7 +48,7 @@ test('restores the brief-history card and current request after a reload',async(
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const card=chat.locator('[data-context-kind="brief_compaction"] button');
   const summary = chat.locator('.conversation-user-card .session-chat-user-text');
-  await expect(summary).toHaveCSS('font-weight','420');
+  await expect(summary).toHaveCSS('font-weight','400');
   await expect(card).toBeVisible();await expect(card).toHaveText('简要压缩');
   await expect(card.locator('.conversation-card-icon svg')).toBeVisible();
   await expect(card.locator('.conversation-card-chevron')).toBeVisible();
