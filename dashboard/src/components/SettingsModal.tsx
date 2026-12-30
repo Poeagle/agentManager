@@ -106,7 +106,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
       // Query data is the external source that hydrates this editable form.
       setSessionClaudeCmd(s.session_claude_command || '');
       setSessionCodexCmd(s.session_codex_command || '');
-      const font = clientFont(userId, s);
+      const font = clientFont(userId);
       persistedSizeRef.current = font.size;
       persistedFontRef.current = font.family;
       setAppFontSize(font.size);

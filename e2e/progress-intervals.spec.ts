@@ -13,7 +13,7 @@ test('progress badges and folding keep metadata separate from the message conten
  const usage=(total:number,last:number)=>rec('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{total_tokens:last}}});
  const call=(id:string)=>rec('response_item',{type:'function_call',call_id:id,name:'exec',arguments:'{}'});
  const progressText = 'Second progress\n\n# 项目检查\n\n## 工作目录\n\n### 文件\n\n#### 配置\n\n##### 依赖\n\n###### 测试';
- writeFileSync(join(logs,`rollout-${native}.jsonl`),rec('event_msg',{type:'task_started',turn_id:'turn'})+rec('event_msg',{type:'user_message',message:'Check interval usage',turn_id:'turn'})+msg('one','First progress')+call('a')+usage(100,100)+msg('two',progressText)+call('b')+call('c')+usage(300,200)+msg('final','Finished','final_answer')+usage(600,300)+rec('event_msg',{type:'task_complete',turn_id:'turn',last_agent_message:'Finished'}));
+ writeFileSync(join(logs,`rollout-${native}.jsonl`),rec('event_msg',{type:'task_started',turn_id:'turn'})+rec('event_msg',{type:'user_message',message:'Freehand 如何使用平台能力？能用一次日志分析举个例子吗？',turn_id:'turn'})+msg('one','First progress')+call('a')+usage(100,100)+msg('two',progressText)+call('b')+call('c')+usage(300,200)+msg('final','Finished','final_answer')+usage(600,300)+rec('event_msg',{type:'task_complete',turn_id:'turn',last_agent_message:'Finished'}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await seedConversation(page, project.id)).json();
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
@@ -45,7 +45,7 @@ test('progress badges and folding keep metadata separate from the message conten
     };
   });
   expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
-    toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'6px 10px 6px 14px'});
+    toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'10px 12px 10px 16px'});
   await expect(header).toHaveCSS('background-color','rgb(251, 250, 247)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
   await expect(brand).toHaveText('Agents');
@@ -69,7 +69,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.locator('.session-chat-message.user time')).toHaveCount(0);
   await expect(chat.locator('.session-chat-message.user').first().getByRole('button',{name:'引用这条消息'})).toBeVisible();
   await page.screenshot({path:info.outputPath('workspace-light.png')});
-  await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','20px');
+  await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','46px');
   await header.screenshot({path:info.outputPath('compact-header.png')});
   await page.screenshot({path:info.outputPath('brand.png'), clip:{x:0, y:0, width:87, height:32}});
   const composer = chat.locator('.session-chat-input-tools');
@@ -83,7 +83,13 @@ test('progress badges and folding keep metadata separate from the message conten
   const modeBox = (await sendMode.boundingBox())!;
   expect(Math.abs(actionsBox.y + actionsBox.height / 2 - modeBox.y - modeBox.height / 2)).toBeLessThan(3);
   expect(toolsBox.x + toolsBox.width - actionsBox.x - actionsBox.width).toBeLessThan(2);
-  const toggle=chat.getByLabel('展开进展（3 条）');await expect(toggle).toBeVisible();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await toggle.click();
+  const toggle=chat.getByLabel('展开进展（3 条）');
+  await expect(toggle).toBeVisible();
+  await expect(toggle.locator('.session-chat-progress-count')).toHaveCSS('font-size','14px');
+  const arrow=toggle.locator('.session-chat-progress-chevron');
+  const countBox=(await toggle.locator('.session-chat-progress-count').boundingBox())!;
+  expect((await arrow.boundingBox())!.x-countBox.x-countBox.width).toBeLessThan(12);
+  await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await toggle.click();
   await expect(chat.getByText('记录不完整 · 100 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 1 call',{exact:true})).toBeVisible();
   await expect(chat.getByText('记录不完整 · 200 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 2 calls',{exact:true})).toBeVisible();
   const reply=chat.getByRole('region',{name:/^codex 进展$/i});
@@ -106,14 +112,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  const sizes = ['24.8px','20px','17.2px','14px','14px','14px'];
+  const sizes = ['26px','23px','19px','14px','14px','14px'];
   for (const [index,heading] of (await headings.all()).entries()) {
     await expect(heading).toHaveCSS('font-size',sizes[index]);
-    await expect(heading).toHaveCSS('font-weight','600');
+    await expect(heading).toHaveCSS('font-weight', ['675','675','650'][index] ?? '600');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','16px');
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','28.8px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','17px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','30.26px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');
@@ -167,6 +173,10 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
+  await page.setViewportSize({width:1320,height:940});
+  await page.evaluate(() => document.fonts.ready);
+  const question = chat.locator('.conversation-user-card .session-chat-user-text').first();
+  expect(await question.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await page.setViewportSize({width:390,height:844});await checkRows();
   await expect.poll(()=>reply.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
   await expect.poll(()=>chat.locator('.session-chat-scroll').evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);

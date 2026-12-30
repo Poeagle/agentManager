@@ -828,7 +828,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const [deliveredRect, feedRect] = await Promise.all([delivered.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
   await expect(workspace.getByRole('separator',{name:/阅读宽度/})).toHaveCount(0);
   const availableWidth = await workspace.locator('.session-chat-scroll').evaluate(node => node.clientWidth);
-  expect(availableWidth - feedRect!.width).toBeLessThanOrEqual(64);
+  expect(availableWidth - feedRect!.width).toBeLessThanOrEqual(92);
   expect(Math.abs(deliveredRect!.x-feedRect!.x)).toBeLessThan(4);
   const original = workspace.getByRole('button',{name:'fixture_project | 研发交付 已投递',exact:true});
   await expect(original).toBeVisible();

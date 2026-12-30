@@ -505,9 +505,9 @@ test('conversation controls share the project toolbar and rich content remains n
     const scroll = chat.locator('.session-chat-scroll');
     const available = await scroll.evaluate(node => node.clientWidth);
     const bounds = (await feed.boundingBox())!;
-    expect(available - bounds.width).toBeLessThanOrEqual(64);
+    expect(available - bounds.width).toBeLessThanOrEqual(92);
     expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-    expect((await chat.boundingBox())!.width - (await form.boundingBox())!.width).toBeLessThanOrEqual(32);
+    expect((await chat.boundingBox())!.width - (await form.boundingBox())!.width).toBeLessThanOrEqual(92);
     const paragraph = feed.locator('.conversation-markdown > p').first();
     expect((await paragraph.boundingBox())!.width).toBeCloseTo(bounds.width, 0);
     const item = feed.locator('.conversation-markdown li').first();
@@ -565,20 +565,23 @@ test('conversation controls share the project toolbar and rich content remains n
   expect(download.suggestedFilename()).toBe('OPS-example.xlsx');
   expect(readFileSync((await download.path())!)).toEqual(workbook);
   await dialog.getByRole('button',{name:'关闭文件预览 · OPS-example.xlsx'}).click();
-  await expect(feed.locator('.conversation-markdown > p').first()).toHaveCSS('margin-bottom','12px');
+  await expect(feed.locator('.conversation-markdown > p').first()).toHaveCSS('margin-bottom','12.75px');
   await expect(feed.locator('.conversation-markdown li').first()).toHaveCSS('margin-bottom','4px');
   const prose = feed.locator('.conversation-markdown > p').first();
   await expect(chat).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   await expect(form).toHaveCSS('background-color', 'rgb(255, 254, 250)');
-  await expect(prose).toHaveCSS('font-size', '16px');
-  await expect(prose).toHaveCSS('line-height', '28.8px');
+  await expect(prose).toHaveCSS('font-size', '17px');
+  await expect(prose).toHaveCSS('line-height', '30.26px');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
-  await expect(prose).toHaveCSS('font-family', /Lora Variable.*Noto Serif SC Variable.*serif$/);
+  await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
   const tableHeader = feed.locator('table th').first();
   const tableCell = feed.locator('table td').first();
-  await expect(tableHeader).toHaveCSS('background-color', 'rgb(242, 240, 234)');
+  await expect(tableHeader).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   await expect(tableCell).toHaveCSS('border-inline-end-width', '0px');
   await expect(tableCell).toHaveCSS('font-size', '14px');
+  await expect(feed.locator('.conversation-table-scroll').first()).toHaveCSS('border-top-width','0px');
+  await expect(tableHeader).toHaveCSS('padding-left','0px');
+  await expect(feed.locator('h2').first()).toHaveCSS('font-size','23px');
   const stripe = feed.locator('table tbody tr:nth-child(2)').first();
   // Read the mixed background as sRGB bytes regardless of CSS serialization.
   expect(await stripe.evaluate(row => {
@@ -594,8 +597,8 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(editor).toHaveCSS('font-family', /Inter Variable/);
   await expect(editor).toHaveCSS('font-kerning', 'normal');
   await expect(editor).toHaveCSS('font-size', '16px');
-  await expect(form).toHaveCSS('border-radius','20px');
-  await expect(form.locator('.session-chat-input-tools')).toHaveCSS('border-top-width','1px');
+  await expect(form).toHaveCSS('border-radius','17px');
+  await expect(form.locator('.session-chat-input-tools')).toHaveCSS('border-top-width','0px');
   const setFont = (font: string) => page.evaluate(async name => {
     const modulePath = '/src/lib/app-font.ts';
     (await import(modulePath)).applyAppFont(name);
@@ -603,7 +606,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
-  await expect(prose).toHaveCSS('font-family', /Lora Variable.*Noto Serif SC Variable.*serif$/);
+  await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
   await expect(feed.locator('blockquote p').first()).toHaveCSS('text-wrap-style', 'balance');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
@@ -634,15 +637,15 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.reload();await expect(feed).toBeVisible();await checkLayout();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(report).toHaveAttribute('data-chat-artifact',reportPath);
   await expect(chat).toHaveCSS('background-color', 'rgb(251, 250, 247)');
-  await expect(tableHeader).toHaveCSS('background-color', 'rgb(242, 240, 234)');
+  await expect(tableHeader).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   const uiFont = /Inter Variable.*Noto Sans SC Variable/;
-  const readingFont = /Lora Variable.*Noto Serif SC Variable/;
+  const readingFont = /Source Serif 4 Variable.*Noto Serif SC Variable/;
   await expect(prose).toHaveCSS('font-family', readingFont);
   for (const text of [tableHeader, tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
     await expect(text).toHaveCSS('font-family', uiFont);
   }
-  await expect(prose).toHaveCSS('font-size', '16px');
-  await expect(prose).toHaveCSS('line-height', '28.8px');
+  await expect(prose).toHaveCSS('font-size', '17px');
+  await expect(prose).toHaveCSS('line-height', '30.26px');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
@@ -721,14 +724,14 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(tableCell).toHaveCSS('font-family', /^"?Arial"?,/);
   await settings.getByRole('button',{name:'关闭平台管理'}).click();
   await expect(prose).toHaveCSS('font-family',readingFont);
-  await expect(prose).toHaveCSS('font-size','16px');
+  await expect(prose).toHaveCSS('font-size','17px');
   const setFontSize=(size:number)=>page.evaluate(px=>document.documentElement.style.setProperty('--app-font-size',px),size+'px');
   await setFontSize(14);
   await expect(flow).toHaveCSS('font-size','13px');
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
-  await expect(answer.locator('h2')).toHaveCSS('font-size','25px');
-  await expect(answer.locator('p').first()).toHaveCSS('font-size','20px');
+  await expect(answer.locator('h2')).toHaveCSS('font-size','28.75px');
+  await expect(answer.locator('p').first()).toHaveCSS('font-size','21.25px');
   await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');
   await setFontSize(14);

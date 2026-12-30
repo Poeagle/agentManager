@@ -44,11 +44,18 @@ describe('settings', () => {
     const saved = {family:'LXGW WenKai Screen', size:'17'};
     saveClientFont('alice', saved);
     sessionStorage.clear();
-    expect(clientFont('bob', {})).toEqual({family:'',size:'16'});
-    expect(clientFont('alice', {})).toEqual(saved);
+    expect(clientFont('bob')).toEqual({family:'',size:'16'});
+    expect(clientFont('alice')).toEqual(saved);
     sessionStorage.setItem('agents:font:alice', '{');
     localStorage.setItem('agents:font:alice', JSON.stringify({...saved,size:'500'}));
-    expect(clientFont('alice',{app_font_family:'Arial'})).toEqual({family:'Arial',size:'16'});
+    expect(clientFont('alice')).toEqual({family:'',size:'16'});
+  });
+  it('uses the reading default for inherited fonts but preserves the same font when explicitly saved', () => {
+    const legacy = {family:'Noto Sans SC', size:'15'};
+    sessionStorage.setItem('agents:font:alice', JSON.stringify(legacy));
+    expect(clientFont('alice')).toEqual({family:'', size:'16'});
+    saveClientFont('alice', legacy);
+    expect(clientFont('alice')).toEqual(legacy);
   });
   it('can save local fonts with read-only platform access', async () => {
     await mount(true);
@@ -60,7 +67,7 @@ describe('settings', () => {
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
     expect(api.settings.update).not.toHaveBeenCalled();
-    expect(clientFont('alice',{}).family).toBe('LXGW WenKai Screen');
+    expect(clientFont('alice').family).toBe('LXGW WenKai Screen');
   });
   it('only submits shared fields when changing a font and theme together', async () => {
     await mount();
@@ -70,7 +77,7 @@ describe('settings', () => {
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
     expect(api.settings.update).toHaveBeenCalledWith({app_theme:'light'});
-    expect(clientFont('alice',{}).family).toBe('ZCOOL XiaoWei');
+    expect(clientFont('alice').family).toBe('ZCOOL XiaoWei');
   });
   it('previews a custom font, saves it and restores the saved font after a later unsaved preview',async()=>{
     const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
@@ -83,7 +90,7 @@ describe('settings', () => {
   });
 
   it('restores the persisted font if saving a preview fails',async()=>{
-    vi.mocked(api.settings.get).mockResolvedValue({settings:{app_font_family:'Arial',app_font_size:'15'}});applyAppFont('Arial');
+    saveClientFont('alice',{family:'Arial',size:'15'});applyAppFont('Arial');
     const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);await waitFor(()=>expect(screen.getByLabelText('平台字体')).toHaveValue('arial'));
     fireEvent.change(screen.getByLabelText('平台字体'),{target:{value:'yahei'}});
     fireEvent.change(screen.getByLabelText('应用字体大小'),{target:{value:'13'}});

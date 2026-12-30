@@ -614,7 +614,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       await page.getByRole('list', { name: project.name + '的 agent' }).getByRole('button', { name: project.name + ' · 知识卡片', exact: true }).tap();
       await expect(page.getByText(input.text, { exact: true })).toBeVisible();
     };
-    const desktopSize = (await (await page.request.get('/api/settings')).json()).settings.app_font_size;
+    const sharedSize = (await (await page.request.get('/api/settings')).json()).settings.app_font_size;
     await page.goto('/');
     const tabs = page.getByRole('navigation', { name: '手机主导航' });
     await tabs.getByRole('button', { name: '我的' }).tap();
@@ -755,12 +755,12 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
     for (const button of buttons) await expect(button).toHaveCount(0);
     await device.detach();
     // The same account and browser should immediately revert to the desktop preference.
-    expect((await (await page.request.get('/api/settings')).json()).settings.app_font_size).toBe(desktopSize);
+    expect((await (await page.request.get('/api/settings')).json()).settings.app_font_size).toBe(sharedSize);
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(tabs).toBeHidden();
     for (const button of buttons) await expect(button).toBeVisible();
-    await expect(page.locator('html')).toHaveCSS('font-size', desktopSize + 'px');
-    await expect(feed.getByText('已保存手机项目列表约定和验收步骤。', { exact: true })).toHaveCSS('font-size', desktopSize + 'px');
+    await expect(page.locator('html')).toHaveCSS('font-size', '16px');
+    await expect(feed.getByText('已保存手机项目列表约定和验收步骤。', { exact: true })).toHaveCSS('font-size', '17px');
     return;
   }
   const queried = page.waitForResponse(response => new URL(response.url()).pathname === changePath);

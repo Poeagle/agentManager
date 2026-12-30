@@ -292,14 +292,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   });
   const phoneAppearance=usePhoneAppearance(handset,authUser.id,appSettings?.settings?.app_theme);
   useEffect(() => {
-    const font = appSettings && clientFont(authUser.id, appSettings.settings);
-    applyAppFontSize(font?.size);
-    applyAppFont(font?.family);
+    const font = clientFont(authUser.id);
+    applyAppFontSize(font.size);
+    applyAppFont(font.family);
     return () => {
       applyAppFontSize();
       applyAppFont('');
     };
-  }, [authUser.id, appSettings]);
+  }, [authUser.id]);
 
   const queryClient = useQueryClient();
 

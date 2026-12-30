@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 test('platform font previews, reverts, persists and falls back',async({page},testInfo)=>{
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
- await page.request.put('/api/settings',{data:{settings:{app_font_family:'',app_font_size:'16',app_theme:'light',statusline_prompted:'true'}}});await page.goto('/');
+ await page.request.put('/api/settings',{data:{settings:{app_font_family:'Noto Sans SC',app_font_size:'15',app_theme:'light',statusline_prompted:'true'}}});await page.goto('/');
  const dialog=page.getByRole('dialog',{name:'平台管理'});
  const open=async()=>{await page.getByTitle('My account').click();await dialog.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();await dialog.getByRole('button',{name:'外观',exact:true}).click();};
  const checkNavigation = async () => {
@@ -23,6 +23,9 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  page.on('request',r=>{if(r.method()==='PUT' && new URL(r.url()).pathname==='/api/settings') writes.push(r.url());});
  await open();
  await checkNavigation();
+ await expect(dialog.getByLabel('平台字体',{exact:true})).toHaveValue('system');
+ await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','17px');
+ await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-family',/Source Serif 4 Variable.*Noto Serif SC Variable/);
  const client = await page.context().newCDPSession(page);
  await client.send('DOM.enable');
  await client.send('CSS.enable');
@@ -61,7 +64,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await expect(dialog.getByLabel('字体预览')).toContainText('项目、对话与任务进展');await page.screenshot({path:testInfo.outputPath('platform-font-preview.png')});
  await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();
  expect(writes).toHaveLength(0);
- expect((await(await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'',app_font_size:'16'});
+ expect((await(await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'Noto Sans SC',app_font_size:'15'});
  await other.reload();
  await expect(other.getByTitle('My account')).toBeVisible();
  await expect(other.locator('body')).toHaveCSS('font-family',systemFont);
@@ -83,7 +86,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await page.setViewportSize({width:1280,height:720});await open();
  await expect(slider).toHaveValue('15');
  await expect(dialog.getByLabel('自定义字体名称',{exact:true})).toHaveValue('DejaVu Serif');
- await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'',app_font_size:'16'});
+ await slider.fill('16');await dialog.getByLabel('平台字体',{exact:true}).selectOption('system');await dialog.getByRole('button',{name:'保存设置',exact:true}).click();await expect(dialog.getByRole('button',{name:'已保存',exact:true})).toBeVisible();expect((await (await page.request.get('/api/settings')).json()).settings).toMatchObject({app_font_family:'Noto Sans SC',app_font_size:'15'});
  await page.reload();await expect.poll(bodyFont).toBe(systemFont);expect(writes).toHaveLength(0);
 });
 

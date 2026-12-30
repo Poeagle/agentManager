@@ -59,8 +59,8 @@ export function applyAppFont(value:string|null|undefined):void {
   const font = appFontStack(value);
   style.setProperty('--app-font-family', font);
   // A user-selected font also takes precedence over platform-specific reading defaults.
-  if (font === DEFAULT_APP_FONT) style.removeProperty('--custom-app-font');
-  else style.setProperty('--custom-app-font', font);
+  if (font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
+  else style.setProperty('--prose-text', '1rem/1.78 var(--app-font-family)');
 }
 
 export function applyAppFontSize(value?:string) {
@@ -85,13 +85,14 @@ function readFont(storage: 'sessionStorage' | 'localStorage', key: string): Clie
   }
 }
 
-export function clientFont(userId: string, settings: Record<string, string>): ClientFont {
+export function clientFont(userId: string): ClientFont {
   const key = fontKey(userId);
+  // A session-only snapshot may have inherited the old platform font.
+  // Explicit choices always have a per-account localStorage record.
+  const saved = readFont('localStorage', key);
   const current = readFont('sessionStorage', key);
-  if (current) return current;
-  const initial = readFont('localStorage', key) ?? {
-    family: settings.app_font_family || '', size: settings.app_font_size || '16',
-  };
+  if (saved && current) return current;
+  const initial = saved ?? {family: '', size: '16'};
   // Snapshot the starting choice. A save in another tab must not affect a reload here.
   try { sessionStorage.setItem(key, JSON.stringify(initial)); } catch { /* read-only storage */ }
   return initial;
