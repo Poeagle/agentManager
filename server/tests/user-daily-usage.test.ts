@@ -1633,7 +1633,7 @@ it('limits the sharded sender check to active account sessions and tracks late b
  }
  refreshDailyStatistics(db);
  splitStatistics(db,4);
- const bind={account:'native',start:now-86400000,end:now+86400000,receiptStart:now-1000,
+ const bind={account:'native',start:now-86400000,end:now+86400000,receiptStart:now-1000,receiptEnd:now+86400000,
   sessions:JSON.stringify(['first','old','first',null])};
  const query=accountSenderVersions(db);
  const versions=()=>db.prepare(query).all(bind) as {id:string;version:string}[];
@@ -1698,3 +1698,53 @@ it('serves personal usage across workers when only the server has subscription m
     await app.close();
   }
 },15000);
+
+it('rebuilds historical rankings without reopening daily partitions for interleaved sessions',async()=>{
+ const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {buildRankingIndex,rankingPage,accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
+ const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+ const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const csv=await import('../src/services/agents/codex/usage-csv.js');
+ vi.stubEnv('TZ','Asia/Taipei');
+ vi.useFakeTimers({toFake:['Date']});
+ const checked_at='2026-12-24T04:00:00.000Z',account='native',timezone='Asia/Taipei';
+ vi.setSystemTime(new Date(checked_at));
+ const days=Array.from({length:8},(_,i)=>({date:'2026-12-'+(18-i),checked_at,timezone,observed:4,partial:false}));
+ try{
+  initAccountUsage();
+  const db=getDb();
+  db.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(account,usageIdentity(getCodexEnvironment(account)));
+  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,checked_at);
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,'2026-12-24',timezone);
+  const insert=db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?)');
+  for(let i=0;i<12;i++){
+   const session='multi-'+i,key=source('codex',session);
+   tab(session,session,i%2?owner:other);
+   for(const {date} of days){
+    const id=session+date,at=new Date(date+(i%2?'T00:00:00':'T23:59:59')+'+08:00').toISOString();
+    receipt(key,at,id);
+    const tokens={_session:session,_timezone:timezone,input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+    insert.run(account,usageRequestKey(id),date,'/data/alice/shared','gpt-6-sol',JSON.stringify(tokens),at,at);
+   }
+  }
+  refreshDailyStatistics(db);
+  const expected=days.map(day=>accountCycle({account,day,dimension:'user'}).rows);
+  expect(expected[0]).toMatchObject([{requests:6},{requests:6}]);
+  startUsageArchive();
+  const reads=vi.spyOn(csv,'readPart');
+  try{
+   const index=buildRankingIndex(account,days);
+   for(const [i,day] of days.entries()){
+    expect(rankingPage(index,{account,day,dimension:'user'},false).rows).toEqual(expected[i]);
+    expect(rankingPage(index,{account,day,dimension:'project'},false).rows).toMatchObject([{requests:12}]);
+   }
+   const files=reads.mock.calls.map(([,file])=>file).filter(file=>file.startsWith('usage-'));
+   expect(files.length).toBeGreaterThan(0);
+   expect(files.length).toBe(new Set(files).size);
+   reads.mockClear();
+   expect(accountCycle({account,day:days[0],dimension:'user'}).rows).toEqual(expected[0]);
+   expect(reads.mock.calls.filter(([,file])=>file.startsWith('usage-')).length).toBeLessThanOrEqual(3);
+  }finally{reads.mockRestore();}
+ }finally{vi.useRealTimers();}
+});

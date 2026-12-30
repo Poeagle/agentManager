@@ -284,7 +284,7 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   let detach: (()=>void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 240000).unref();
+      timeout = setTimeout(() => reject(Object.assign(new Error('Usage report generation timed out'), {code:'USAGE_REPORT_TIMEOUT'})), 240000).unref();
       const receive = (result: PublishedReport | { key: string } | {done:true} | {ready:true}) => {
         if('ready' in result){
           if(first?.persist)void first.remaining.then(first.persist).then(()=>{
