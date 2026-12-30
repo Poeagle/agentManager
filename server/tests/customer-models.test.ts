@@ -2022,6 +2022,60 @@ const responseStream = (...events: object[]) =>
     headers: { 'content-type': 'text/event-stream' },
   });
 
+const probeImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const ping = { ...chatBody, stream: false, max_tokens: 1, messages: [{ role: 'user', content: 'ping' }] };
+
+it.each([false, true])('forwards a one-token Chat ping once to a subscription (image=%s)', async (image) => {
+  const key = await subscriptionKey();
+  upstream.mockImplementation(async (_, init) => {
+    if (JSON.parse(init.body).max_output_tokens < 16)
+      return Response.json(
+        { error: { code: 'integer_below_min_value', param: 'max_output_tokens' } },
+        { status: 400 },
+      );
+    return responseStream({ type: 'response.completed', response: chatAnswer });
+  });
+  const content = image
+    ? [{ type: 'text', text: 'ping' }, { type: 'image_url', image_url: { url: probeImage } }]
+    : 'ping';
+  const body = { ...ping, messages: [{ role: 'user', content }] };
+  const result = await send(key, body, {}, chatPath);
+  expect(result.statusCode).toBe(200);
+  expect(result.json().usage.completion_tokens).toBe(3);
+  expect(upstream).toHaveBeenCalledOnce();
+  const request = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(request.max_output_tokens).toBe(16);
+  expect(request.input[0].content).toEqual(image
+    ? [{ type: 'input_text', text: 'ping' }, { type: 'input_image', image_url: probeImage }]
+    : 'ping');
+  expect((await list()).keys[0]).toMatchObject({ requests: 1, receipts: 1 });
+});
+
+it('preserves explicit limits outside legacy subscription Chat pings', async () => {
+  const key = await subscriptionKey();
+  upstream.mockImplementation(async () => Response.json({}, { status: 400 }));
+  for (const body of [
+    { ...ping, messages: chatBody.messages },
+    { ...ping, stream: true },
+    { ...ping, max_completion_tokens: 1 },
+    { ...ping, response_format: { type: 'json_object' } },
+    { ...ping, messages: [...chatBody.messages, ...ping.messages] },
+    { ...ping, max_tokens: 32 },
+  ]) {
+    expect((await send(key, body, {}, chatPath)).statusCode).toBe(400);
+    expect(JSON.parse(upstream.mock.calls.at(-1)![1].body).max_output_tokens).toBe(body.max_tokens);
+  }
+  await send(key, { model: 'm1', input: 'ping', max_output_tokens: 1 });
+  expect(JSON.parse(upstream.mock.calls.at(-1)![1].body).max_output_tokens).toBe(1);
+});
+
+it('preserves one-token Chat pings for API providers', async () => {
+  const { key } = await setup();
+  upstream.mockResolvedValueOnce(Response.json(chatAnswer));
+  expect((await send(key, ping, {}, chatPath)).statusCode).toBe(200);
+  expect(JSON.parse(upstream.mock.calls[0][1].body).max_output_tokens).toBe(1);
+});
+
 it.each(['api', 'subscription'])(
   'bridges Chat Completions to %s Responses with one receipt',
   async (kind) => {

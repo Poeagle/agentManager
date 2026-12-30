@@ -14,6 +14,8 @@
 
 ## 客户 Key 的流式响应与调用状态
 
+7.45.1 起，`customer_model.chat` 对直连 Codex 订阅的旧版单条 `ping` 连接和图片能力检测兼容 `max_tokens: 1`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
+
 7.44.0 新增账号常驻预热选项 `prewarm` 与实例状态 `accounts[].sdk.state`。7.43.0 起，管理员可通过 `customer_key.list` 发现支持 Codex SDK 的账号。签发或编辑手动 Key 时可指定 `forwarding`，编辑内部共享 Key 时还能设置该账号的 SDK 资源上限。详见[转发方式与资源限制](../server/src/data/agent-skills/agent-docs/references/providers.md#codex-sdk-转发方式)。
 
 7.42.0 起，手动 Key 可对 Responses 模型调用 `customer_model.chat`。网关转换请求、普通回复与 SSE，沿用模型授权、限额和用量回执。模型列表的 `protocol` 保留原生协议，平台身份不能代替客户凭据。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。

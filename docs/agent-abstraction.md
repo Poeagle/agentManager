@@ -46,7 +46,7 @@ SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核�
 
 直连方式下 Codex 订阅默认用 HTTP。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
 
-`ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。旧版函数和嵌套函数转成客户端工具，保留调用 ID。不同 Key、登录身份和会话继续隔离。
+`ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。Chat 转换后，适配器可只读查看原始 Chat 参数。直连 Codex 订阅仅对旧客户端的非流式单条 `ping` 检测（纯文本或文本后带一张内嵌图，`max_tokens: 1`）将上游输出上限设为 16。保留原请求快照，按上游回执计量。旧版函数和嵌套函数转成客户端工具，保留调用 ID。不同 Key、登录身份和会话继续隔离。
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
 

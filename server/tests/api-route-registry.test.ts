@@ -181,7 +181,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     expect(responses?.invoke).toBeUndefined();
     expect(catalog.search('客户调用 Responses 模型',grants,1,'POST')).toMatchObject([
       {endpoint_id:'POST /api/v1/responses',transport:'user'}]);
-    for (const query of ['客户调用 Chat Completions 模型', 'Chat Completions 转 Responses', 'OpenAI 兼容调用'])
+    for (const query of ['客户调用 Chat Completions 模型', 'Chat Completions 转 Responses', 'OpenAI 兼容调用', '图片能力检测'])
       expect(catalog.search(query,grants,1,'POST'),query).toMatchObject([
         {endpoint_id:'POST /api/v1/chat/completions',transport:'user'}]);
     const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';

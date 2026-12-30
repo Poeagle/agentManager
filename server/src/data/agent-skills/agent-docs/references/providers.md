@@ -139,6 +139,14 @@ curl -fsS "$BASE_URL/models" -H "Authorization: Bearer $CUSTOMER_KEY"
 
 非流式取 `choices[0].message`。流式逐段读取 `choices[0].delta`，请求用量时末尾可收到空 `choices` 的用量块，成功以 `[DONE]` 结束。遇到 `error` 或缺少结束标记先查调用记录。转换支持客户端函数工具及结果、用户消息的内嵌 `image_url`、`response_format`、`reasoning_effort` 和 `max_completion_tokens`（兼容 `max_tokens`）。非空 `stop` 序列无法转换，受理前返回 400。
 
+用直连 Codex 订阅做连接或图片能力检测时，输出上限至少填 16。下面的 `POST /chat/completions` 示例需要替换模型和图片数据。纯文本检测把 `content` 换成字符串 `"ping"` 即可。
+
+```json
+{"model":"<模型 ID>","messages":[{"role":"user","content":[{"type":"text","text":"ping"},{"type":"image_url","image_url":{"url":"data:image/png;base64,<图片的 Base64>"}}]}],"max_tokens":16,"stream":false}
+```
+
+旧客户端固定发送 `max_tokens: 1` 时，网关仅对上述两种单条、非流式检测请求将上游上限调整为 16，允许省略 `stream`。按实际用量计费。普通对话、显式 `max_completion_tokens`、原生 Responses 和其他来源保留原限制，过小的上限可能导致上游返回 400。
+
 用户发起生成时，Responses 请求体示例如下。将模型名换成列表中支持该协议的 ID。生成受理后计一次，单纯查模型时无需发送。
 
 ```json

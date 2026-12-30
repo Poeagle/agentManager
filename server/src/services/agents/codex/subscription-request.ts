@@ -62,9 +62,27 @@ function hasName(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+// Some Chat clients test connectivity or vision with a one-token ping.
+// Restrict the subscription minimum to that probe, never ordinary completions.
+function isLegacyPing(chat: Readonly<Json>) {
+  if (chat.max_tokens !== 1 || chat.stream || chat.messages?.length !== 1) return false;
+  if (Object.keys(chat).some((key) => !['model', 'messages', 'stream', 'max_tokens'].includes(key))) return false;
+  const { role, content } = chat.messages[0];
+  if (role !== 'user') return false;
+  return (
+    content === 'ping' ||
+    (Array.isArray(content) &&
+      content.length === 2 &&
+      content[0].type === 'text' &&
+      content[0].text === 'ping' &&
+      content[1].type === 'image_url')
+  );
+}
+
 // Only translate local function declarations. Invalid legacy fields are left
 // in place so the customer gateway rejects them before admitting a request.
-export function normalizeSubscriptionResponses(payload: Json) {
+export function normalizeSubscriptionResponses(payload: Json, originalChat?: Readonly<Json>) {
+  if (originalChat && isLegacyPing(originalChat)) payload.max_output_tokens = 16;
   if ('max_tokens' in payload) {
     payload.max_output_tokens ??= payload.max_tokens;
     delete payload.max_tokens;

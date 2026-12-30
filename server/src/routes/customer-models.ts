@@ -545,7 +545,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         if (!bridge && selected.protocol !== path)
           return fail(reply, 400, 'Use /' + selected.protocol + ' for this model');
         const payload = bridge?.payload ?? body;
-        if (bridge) source.route.normalizeResponses?.(payload);
+        if (bridge) source.route.normalizeResponses?.(payload, body);
         const session = modelSessionHeader(req.headers) ?? body.prompt_cache_key ?? '';
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');

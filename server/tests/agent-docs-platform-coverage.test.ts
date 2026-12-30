@@ -222,6 +222,7 @@ it('finds the manual Chat bridge without granting model access to the agent cred
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,transport:'user'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(JSON.stringify(detail.json().endpoint)).toContain('stream_options.include_usage');
+  expect(detail.json().endpoint.parameters).toContain('max_tokens=16');
   expect((await invocation({endpoint_id})).statusCode).toBe(422);
 });
 
