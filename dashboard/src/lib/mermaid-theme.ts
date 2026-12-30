@@ -14,7 +14,7 @@ export function flowchartStyles(dark: boolean) {
       fill: ${dark ? '#484238' : '#faf9f5'};
       stroke: ${dark ? '#686052' : '#d0c9bd'};
     }
-    .cluster .cluster-label text { fill: ${ink}; }
+    .cluster .cluster-label text { fill: ${dark ? ink : '#000'}; }
     .node.default[data-look="neo"] > .label-container {
       fill: ${dark ? '#24231f' : '#ffffff'};
       stroke: ${dark ? '#83796b' : '#c8c2b7'};
@@ -25,10 +25,10 @@ export function flowchartStyles(dark: boolean) {
       stroke: ${accent};
       stroke-width: 2.5px;
     }
-    .node.default .label text, .node.highlight .label text { fill: ${accent}; }
+    .node.default .label text, .node.highlight .label text { fill: ${dark ? accent : '#000'}; }
     .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"],
     .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
-    .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#655f56'}; }
+    .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#000'}; }
     .flowchart-link { stroke: ${ink}; }
     .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.4px; }
     .flowchart-link.edge-thickness-thick { stroke: ${accent}; stroke-width: 2.5px; }

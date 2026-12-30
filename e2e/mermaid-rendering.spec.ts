@@ -590,6 +590,32 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   return files;
 }
 
+test('flowchart labels use black on light backgrounds and stay readable in dark mode', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const source = `flowchart TD
+    Client[客户端] --> VIP[虚拟 IP]
+    subgraph A[服务器 A]
+      KA[Keepalived] -->|健康检查| DA[DolphinDB]
+    end
+    subgraph B[服务器 B]
+      KB[Keepalived] -->|健康检查| DB[DolphinDB]
+    end
+    VIP -->|正常访问| DA
+    VIP -.故障切换.-> DB
+    KA <-->|VRRP 心跳| KB`;
+  for (const dark of [false, true]) {
+    await render(source, dark, 1, dark ? 375 : 900);
+    const svg = page.locator('body > svg');
+    const fills = (selector: string) => svg.locator(selector).evaluateAll(labels =>
+      [...new Set(labels.map(label => getComputedStyle(label).fill))]);
+    const black = 'rgb(0, 0, 0)';
+    expect.soft(await fills('g.node text')).toEqual([dark ? 'rgb(255, 173, 112)' : black]);
+    expect.soft(await fills('g.cluster-label text')).toEqual([dark ? 'rgb(244, 239, 229)' : black]);
+    expect.soft(await fills('g.edgeLabel text')).toEqual([dark ? 'rgb(210, 203, 192)' : black]);
+    await svg.screenshot({path:info.outputPath(dark ? 'keepalived-dark.png' : 'keepalived-light.png')});
+  }
+});
+
 test('flowchart emphasis follows explicit arrows in both themes and preserves author colors', async ({page}) => {
   const render = await routeDiagram(page);
   const source = `flowchart LR
@@ -608,8 +634,10 @@ test('flowchart emphasis follows explicit arrows in both themes and preserves au
     }));
     const orange = dark ? 'rgb(255, 173, 112)' : 'rgb(182, 75, 6)';
     const ink = dark ? 'rgb(244, 239, 229)' : 'rgb(35, 36, 33)';
-    const focus = page.locator('g.node').filter({hasText:'运行'}).locator('rect.label-container');
+    const highlighted = page.locator('g.node').filter({hasText:'运行'});
+    const focus = highlighted.locator('rect.label-container');
     await expect(focus).toHaveCSS('stroke', orange);
+    await expect(highlighted.locator('text')).toHaveCSS('fill', dark ? orange : 'rgb(0, 0, 0)');
     await expect(focus).toHaveCSS('fill', dark ? 'rgb(74, 44, 28)' : 'rgb(255, 234, 219)');
     expect(edges).toEqual(expect.arrayContaining([
       ['L_A_B_0', orange, '2.5px', orange],
@@ -710,7 +738,7 @@ test('Mermaid renders warm groups and honors explicit group styles', async ({pag
        getComputedStyle(rect.parentElement!.querySelector('.cluster-label text')!).fill]));
     const group = dark
       ? ['rgb(53, 49, 43)', 'rgb(81, 75, 66)', 'rgb(244, 239, 229)']
-      : ['rgb(239, 237, 230)', 'rgb(227, 223, 214)', 'rgb(35, 36, 33)'];
+      : ['rgb(239, 237, 230)', 'rgb(227, 223, 214)', 'rgb(0, 0, 0)'];
     const nested = dark
       ? ['rgb(72, 66, 56)', 'rgb(104, 96, 82)', group[2]]
       : ['rgb(250, 249, 245)', 'rgb(208, 201, 189)', group[2]];
