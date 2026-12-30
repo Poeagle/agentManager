@@ -90,7 +90,7 @@ function check(alias: string, user: string, model: string) {
 async function authorization(account: string, email: string, refresh: boolean) {
   const engine = await engineForEnvironment(account);
   return runInCodexEngine(engine, () =>
-    withCodexConnection(async (request) => {
+    withCodexConnection(async (request, server) => {
       const [auth, runtime] = await Promise.all([request('account/read', {}), request('config/read', {})]);
       if (auth.account?.email !== email || !officialSubscription(auth.account.type, runtime?.config))
         throw Error('订阅登录已变化');
@@ -107,6 +107,7 @@ async function authorization(account: string, email: string, refresh: boolean) {
         /* opaque token */
       }
       return {
+        ...subscriptionClient(server.userAgent),
         authorization: 'Bearer ' + token,
         ...(typeof workspace === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(workspace)
           ? { 'ChatGPT-Account-Id': workspace }
@@ -267,7 +268,6 @@ export async function sendSubscription(
       throw new ModelSetupError('authorization', 0, message);
     });
     const common = {
-      ...subscriptionClient,
       ...headers,
       ...(state ? { [turnStateHeader]: state } : {}),
       session_id: key,

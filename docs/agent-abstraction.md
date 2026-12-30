@@ -31,9 +31,11 @@ flowchart TB
 
 Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
 
-Codex 订阅默认用 HTTP，客户端标识为 OctoAlly。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+Codex 订阅转发从本次授权所用账号引擎的 `initialize.userAgent` 提取已知产品名和版本。`User-Agent` 保留该产品和 OctoAlly 网关标识，`originator` 和 `version` 使用同一产品名和版本。握手信息缺失、产品未知或格式异常时，三项均回退到 OctoAlly 和平台包版本。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
 
-`ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。旧版函数和嵌套函数转成客户端工具，保留调用 ID。HTTP 和 WebSocket 共用 OctoAlly 的名称和包版本，不信任客户端自报的版本、来源和设备信息。不同 Key、登录身份和会话继续隔离。
+Codex 订阅默认用 HTTP。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+
+`ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。旧版函数和嵌套函数转成客户端工具，保留调用 ID。不同 Key、登录身份和会话继续隔离。
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
 

@@ -2,12 +2,20 @@ import { createRequire } from 'node:module';
 import * as zlib from 'node:zlib';
 import { openAgentSecret, sealAgentSecret } from '../management-store.js';
 
-const { version } = createRequire(import.meta.url)('../../../../package.json');
-export const subscriptionClient = {
-  'user-agent': 'OctoAlly/' + version,
-  originator: 'octoally',
-  version: String(version),
-};
+const { version: gatewayVersion } = createRequire(import.meta.url)('../../../../package.json');
+const gateway = 'OctoAlly/' + gatewayVersion;
+const engineProduct =
+  /^(codex_cli_rs|octoally-(?:terminal|conversation|engine-health|account-preflight))\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?= |$)/;
+
+// Only the account engine's leading product is relevant. Its OS, terminal and
+// editor suffixes can contain unrelated versions and private host information.
+export function subscriptionClient(userAgent: string | null): Record<string, string> {
+  const product =
+    userAgent && userAgent.length <= 512 && !/[\r\n]/.test(userAgent) ? engineProduct.exec(userAgent) : null;
+  if (!product) return { 'user-agent': gateway, originator: 'octoally', version: String(gatewayVersion) };
+  const [productId, originator, version] = product;
+  return { 'user-agent': `${productId} ${gateway}`, originator, version };
+}
 
 export const turnStateHeader = 'x-codex-turn-state';
 const ttl = 15 * 60_000;

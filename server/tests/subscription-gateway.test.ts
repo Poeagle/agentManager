@@ -58,6 +58,8 @@ beforeEach(async () => {
   user = createUser({ username: 'reader', password: 'fixture-only' }).id;
   rpc.mockImplementation(async (method: string) => {
     switch (method) {
+      case 'initialize':
+        return { userAgent: 'octoally-terminal/0.167.0-alpha.2 (fixture OS; arm64) private-editor' };
       case 'config/read':
         return { config: { model } };
       case 'account/read':
@@ -80,7 +82,9 @@ beforeEach(async () => {
         return {};
     }
   });
-  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) => callback(rpc));
+  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) =>
+    callback(rpc, { userAgent: null, closed: Promise.resolve() }),
+  );
   await collectAccountStatus('native');
   vi.spyOn(balance, 'cachedEngineModelCatalog').mockReturnValue({
     state: 'ready',
@@ -369,6 +373,10 @@ it('uses the selected local account socket and rechecks access while authorizati
         new AbortController().signal,
       );
     expect((await send()).ok).toBe(true);
+    const headers = new Headers(upstream.mock.calls[0][1].headers);
+    expect(headers.get('user-agent')).toMatch(/^octoally-terminal\/0\.167\.0-alpha\.2 OctoAlly\/\d+\.\d+\.\d+$/);
+    expect(headers.get('originator')).toBe('octoally-terminal');
+    expect(headers.get('version')).toBe('0.167.0-alpha.2');
     expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
       instructions: 'instructions',
       input: [{ role: 'user', content: 'hi' }],

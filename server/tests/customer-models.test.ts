@@ -383,7 +383,9 @@ it('issues directly on the Grok bridge and rejects replacement logins', async ()
   expect((await send(key, input)).statusCode).toBe(403);
 });
 
-async function subscriptionKey(model = 'm1') {
+const engineAgent = 'codex_cli_rs/0.166.0 (fixture OS; arm64) private-terminal (editor; 1.2.3)';
+
+async function subscriptionKey(model = 'm1', userAgent: string | null = engineAgent) {
   initAccountStatus();
   const rpc = vi.fn(
     async (method: string) =>
@@ -393,7 +395,9 @@ async function subscriptionKey(model = 'm1') {
         getAuthStatus: { authMethod: 'chatgpt', authToken: 'opaque-fixture' },
       })[method] ?? {},
   );
-  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) => callback(rpc));
+  vi.spyOn(stream, 'withCodexConnection').mockImplementation(async (callback) =>
+    callback(rpc, { userAgent, closed: Promise.resolve() }),
+  );
   await collectAccountStatus('native');
   vi.spyOn(balance, 'cachedEngineModelCatalog').mockReturnValue({
     state: 'ready',
@@ -441,6 +445,9 @@ it('scopes subscription turn state to a key and session, without relaying client
       [state]: token,
       'user-agent': 'untrusted',
       originator: 'untrusted',
+      version: '99.99.99',
+      'x-client-version': 'untrusted',
+      'x-stainless-os': 'untrusted',
     });
   const first = await invoke(key, 'one', 'fake');
   expect(first.statusCode).toBe(200);
@@ -462,9 +469,14 @@ it('scopes subscription turn state to a key and session, without relaying client
     null,
     null,
   ]);
-  const headers = new Headers(upstream.mock.calls[0][1].headers);
-  expect(headers.get('user-agent')).toMatch(/^OctoAlly\/\d+\.\d+\.\d+/);
-  expect(headers.get('originator')).toBe('octoally');
+  for (const [, init] of upstream.mock.calls) {
+    const headers = new Headers(init.headers);
+    expect(headers.get('user-agent')).toMatch(/^codex_cli_rs\/0\.166\.0 OctoAlly\/\d+\.\d+\.\d+$/);
+    expect(headers.get('originator')).toBe('codex_cli_rs');
+    expect(headers.get('version')).toBe('0.166.0');
+    expect(headers.has('x-client-version')).toBe(false);
+    expect(headers.has('x-stainless-os')).toBe(false);
+  }
   expect(first.body).toBe(sse);
   const calls = url + '/' + key.id + '/calls';
   const page = await app.inject({ url: calls, headers: { cookie: admin } });
@@ -580,6 +592,23 @@ it('repairs rejected optional reasoning once without replaying accepted or unrel
   expect(upstream).toHaveBeenCalledTimes(9);
 });
 
+it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_rs/0.123.4\r\nx: test'])(
+  'uses the gateway identity when the engine identity is absent or invalid (%s)',
+  async (userAgent) => {
+    const key = await subscriptionKey('m1', userAgent);
+    upstream.mockResolvedValueOnce(
+      new Response('data: {"type":"response.completed","response":{}}\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    );
+    expect((await send(key, question, { version: '9.9.9', originator: 'untrusted' })).statusCode).toBe(200);
+    const headers = new Headers(upstream.mock.calls[0][1].headers);
+    expect(headers.get('user-agent')).toMatch(/^OctoAlly\/\d+\.\d+\.\d+$/);
+    expect(headers.get('originator')).toBe('octoally');
+    expect(headers.get('user-agent')).toBe('OctoAlly/' + headers.get('version'));
+  },
+);
+
 it('does not accept expired or malformed turn hints', () => {
   const scope = turnStateScope('example', 'fake@example.invalid');
   const ticket = scope.issue('opaque');
@@ -617,7 +646,13 @@ it.runIf(typeof zlib.zstdDecompressSync === 'function')(
 
 it('negotiates subscription WebSockets, only falling back before submission on unsupported upgrades', async () => {
   const key = await subscriptionKey();
-  const http = createServer();
+  let fallback: Headers | undefined;
+  const http = createServer((req, res) => {
+    fallback = new Headers(req.headers as Record<string, string>);
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
+    res.end('data: ' + JSON.stringify(done) + '\n\n');
+  });
   const ws = new WebSocketServer({ noServer: true });
   const sent: any[] = [];
   const handshakes: any[] = [];
@@ -693,20 +728,19 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(handshakes).toHaveLength(6);
     expect(upstream).not.toHaveBeenCalled();
     rejectCode = 426;
-    upstream.mockResolvedValueOnce(
-      new Response('data: ' + JSON.stringify(done) + '\n\n', {
-        headers: { 'content-type': 'text/event-stream' },
-      }),
+    upstream.mockImplementationOnce((_url, init) =>
+      network('http://127.0.0.1:' + (http.address() as any).port, init),
     );
     expect((await send(key, question)).body).toContain('response.completed');
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(4);
-    const httpHeaders = new Headers(upstream.mock.calls[0][1].headers);
-    expect(httpHeaders.get('version')).toMatch(/^\d+\.\d+\.\d+/);
-    for (const headers of handshakes) {
-      expect(headers.originator).toBe('octoally');
-      expect(headers.version).toBe(httpHeaders.get('version'));
-      expect(headers['user-agent']).toBe('OctoAlly/' + headers.version);
+    expect(fallback).toBeDefined();
+    for (const handshake of handshakes) {
+      expect(handshake.originator).toBe('codex_cli_rs');
+      expect(handshake.version).toBe('0.166.0');
+      for (const name of ['user-agent', 'originator', 'version']) {
+        expect(handshake[name]).toBe(fallback!.get(name));
+      }
     }
     expect(handshakes[0].session_id).toBe(handshakes[1].session_id);
     expect(handshakes[0].session_id).not.toBe(handshakes[2].session_id);
