@@ -1,4 +1,6 @@
-.mermaid-diagram {max-width:100%;min-width:0;margin:12px 0;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg-primary);}
+.mermaid-diagram {max-width:100%;min-width:0;margin:16px 0;border:1px solid var(--reading-rule,var(--border));border-radius:14px;overflow:hidden;background:var(--bg-primary);}
+/* Match the white SVG canvas even when the conversation has a warmer background. */
+:root[data-theme="light"] .mermaid-diagram {background:#fff;}
 .mermaid-diagram[data-chart] {border:0;}
 :root:not([data-theme="light"]) .mermaid-diagram[data-chart] {background:#121212;}
 .mermaid-diagram-body {position:relative;min-height:56px;}

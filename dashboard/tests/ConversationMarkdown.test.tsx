@@ -11,6 +11,11 @@ vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{
   <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
+  it('keeps inline emphasis in ordinary prose and groups standalone bold lines with the next paragraph',()=>{
+    render(<ConversationMarkdown {...props} content={'这是 **行内重点** 的例子。\n\n**分段标题**\n\n正文'}/>);
+    expect(screen.getByText('行内重点').closest('p')).not.toHaveClass('conversation-heading-line');
+    expect(screen.getByText('分段标题').closest('p')).toHaveClass('conversation-heading-line');
+  });
   it.each([false,true])('opens an ordinary Markdown image in the shared preview (provider %s)', (withProvider)=>{
     const document=<MarkdownDocument content={'![交付图片](/test.png)\n\n[![链接图片](/linked.png)](https://example.com/)'}/>;
     render(withProvider?<ConversationImagePreviewRoot>{document}</ConversationImagePreviewRoot>:document);

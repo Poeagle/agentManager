@@ -45,7 +45,7 @@ test('progress badges and folding keep metadata separate from the message conten
     };
   });
   expect(geometry).toEqual({header:32, sidebar:232, project:26, session:24, label:'',
-    toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'4px 0px'});
+    toolWidths:[28], toolGap:2, mode:26, messageGap:'16px', userPadding:'6px 10px 6px 14px'});
   await expect(header).toHaveCSS('background-color','rgb(255, 255, 255)');
   const brand = header.getByRole('heading', {name: 'Agents', exact: true});
   await expect(brand).toHaveText('Agents');
@@ -53,9 +53,9 @@ test('progress badges and folding keep metadata separate from the message conten
     [part.textContent, getComputedStyle(part).color]
   ))).toEqual([['Agent', 'rgb(239, 68, 68)'], ['s', 'rgb(0, 0, 0)']]);
   const conversationBackground = await chat.evaluate(node => getComputedStyle(node).backgroundColor);
-  expect(conversationBackground).toBe('rgb(255, 255, 255)');
-  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', conversationBackground);
-  await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', conversationBackground);
+  expect(conversationBackground).toBe('rgb(251, 250, 247)');
+  await expect(page.locator('.workspace-navigation')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.workspace-session-sidebar:visible').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(page.locator('.workspace-session-list .workspace-tab[data-active=true]').first()).toHaveCSS('background-color','rgb(243, 244, 247)');
   await expect(activeChat).toHaveCSS('color','rgb(37, 99, 235)');
   const fontSizes = await header.evaluate(el => {
@@ -104,14 +104,14 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  const sizes = ['24px','20px','17px','14px','14px','14px'];
+  const sizes = ['24.8px','20px','17.2px','14px','14px','14px'];
   for (const [index,heading] of (await headings.all()).entries()) {
     await expect(heading).toHaveCSS('font-size',sizes[index]);
     await expect(heading).toHaveCSS('font-weight','600');
   }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','16px');
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','26.4px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','28.8px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');

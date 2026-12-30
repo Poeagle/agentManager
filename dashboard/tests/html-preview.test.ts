@@ -33,3 +33,9 @@ it('isolates a self-contained reply while keeping stylesheet rules and local SVG
  expect(doc.querySelector('style')?.textContent).toContain('animation:pulse');
  expect(preview.srcDoc).not.toContain('/unsafe');
 });
+
+it('keeps fragment links in a sandboxed file preview', async () => {
+ const result = await buildHtmlPreview('<a href="#code">代码与公式</a><h2 id="code">Python</h2>', '/project/index.html', '/project', files, new AbortController().signal);
+ const doc = new DOMParser().parseFromString(result.html, 'text/html');
+ expect(doc.querySelector('a')?.getAttribute('href')).toBe('about:srcdoc#code');
+});

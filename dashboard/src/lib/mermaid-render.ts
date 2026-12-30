@@ -244,7 +244,7 @@ function initialWrap(source: string) {
   if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
-  ctx.font = '600 14px Arial, sans-serif';
+  ctx.font = '500 14px Arial, sans-serif';
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);

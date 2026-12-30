@@ -29,10 +29,11 @@ function FooterParagraph({children,node,className,...props}:any){
   const trailing=useContext(Trailing),show=!!trailing&&['paragraph','blockquote','list'].includes(trailing.kind||'')&&node?.position?.end.offset===trailing.end;
   const {root,projectId}=useContext(ImagePaths);
   const parts=node?.children||[];
+  const headingLine=parts.length===1&&parts[0].tagName==='strong';
   const imageOnly=parts.some((part:any)=>part.type==='element')&&parts.every((part:any)=>
     part.type==='text'?!part.value.trim():part.type==='element'&&(part.tagName==='img'||part.tagName==='a'&&part.children?.length===1&&part.children[0].tagName==='img'));
   const images=linkedImages(parts);
-  return <><p {...props} className={[className,imageOnly?'conversation-image-paragraph':'',show?'conversation-footer-line':''].filter(Boolean).join(' ')}>{show?<span>{children}</span>:children}{show&&<span className="conversation-inline-meta">{trailing!.content}</span>}</p><LinkedImagePreviews images={images} root={root} projectId={projectId}/></>;
+  return <><p {...props} className={[className,headingLine?'conversation-heading-line':'',imageOnly?'conversation-image-paragraph':'',show?'conversation-footer-line':''].filter(Boolean).join(' ')}>{show?<span>{children}</span>:children}{show&&<span className="conversation-inline-meta">{trailing!.content}</span>}</p><LinkedImagePreviews images={images} root={root} projectId={projectId}/></>;
 }
 function FooterListItem({children,node,className,...props}:any){
   const trailing=useContext(Trailing),show=!!trailing&&trailing.kind==='list'&&node?.position?.end.offset===trailing.end&&!node.children?.some((child:any)=>['ul','ol'].includes(child.tagName)||child.tagName==='p'&&child.position?.end.offset===trailing.end);

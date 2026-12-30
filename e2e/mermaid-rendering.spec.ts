@@ -159,7 +159,7 @@ flowchart LR
 \`\`\``;
  const content='# 数据流程\n\n```mermaid\nflowchart TD\n A[客户端业务对象 / DataFrame / Vector] --> B[类型校验、批处理、序列化]\n B --> C[接收数据]\n C --> D[按分区拆分本批数据]\n D --> E[查找分区位置和副本]\n E --> F[向数据副本执行写入]\n F --> G[事务日志与缓存]\n G --> H[事务提交与版本确认]\n H --> I[向客户端返回成功]\n H --> J[后台排序、合并缓存]\n J --> K[写入 Level File]\n K --> L[更新引擎元数据]\n L --> M[后台合并]\n```\n\n```js\nconst n = 42;\n```';
  writeFileSync(join(dir,'mermaid-harness.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';import {MarkdownDocument} from '../../src/components/MarkdownContent';import {MarkdownVisualEditor} from '../../src/components/MarkdownVisualEditor';import '../../src/index.css';import '../../src/components/SessionConversation.css';const content=${JSON.stringify(content)};window.changes=[];Object.assign(window,{createElement:React.createElement,createRoot});createRoot(document.getElementById('root')!).render(<><section id="chat" className="session-chat-message session-chat-message-final"><ConversationMarkdown content={content} messageId="proof" projectId={null} onNavigate={()=>{}}/></section><section id="branches"><ConversationMarkdown content={${JSON.stringify(branches)}} messageId="branches" projectId={null} onNavigate={()=>{}}/></section><section id="sequence"><ConversationMarkdown content={${JSON.stringify(sequence)}} messageId="sequence" projectId={null} onNavigate={()=>{}}/></section><section id="platform" className="manager-ui-host"><div className="manager-ui"><MarkdownDocument content={content}/></div></section><section id="editor"><MarkdownVisualEditor value={content} onChange={v=>window.changes.push(v)} filesApi={{}} resolveLocalPath={()=>null} onOpenFile={()=>{}}/></section></>);`);
- await page.route('**/mermaid-proof',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="light"><head><style>body{font-family:Arial;--border:#ddd;--bg-primary:white;--accent:#2563eb;--text-secondary:#555}section{max-width:900px;margin:20px auto}</style></head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><body><div id="root"></div><script type="module" src="/@fs'+join(dir,'mermaid-harness.tsx')+'"></script></body></html>'}));
+ await page.route('**/mermaid-proof',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="light"><head><style>body{font-family:Arial;--border:#ddd;--bg-primary:#fbfaf7;--accent:#2563eb;--text-secondary:#555}section{max-width:900px;margin:20px auto}</style></head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><body><div id="root"></div><script type="module" src="/@fs'+join(dir,'mermaid-harness.tsx')+'"></script></body></html>'}));
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/mermaid-proof');
  for(const id of ['chat','platform','editor']){const section=page.locator(`#${id}`);await expect(section.getByRole('img',{name:'Mermaid 图表'})).toBeVisible();expect(await section.getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(50);await expect(section.locator('pre').filter({hasText:'const n = 42;'})).toBeVisible();}
  const typography = (id: string) => page.locator('#' + id).evaluate(section =>
@@ -170,16 +170,17 @@ flowchart LR
  expect(await typography('platform')).toEqual(await typography('chat'));
  for (const id of ['chat', 'platform', 'editor']) {
   const image = page.locator(`#${id}`).getByRole('img', { name: 'Mermaid 图表' });
+  await expect(page.locator('#' + id + ' .mermaid-diagram').first()).toHaveCSS('background-color','rgb(255, 255, 255)');
   const appearance = await diagramAppearance(image);
   expect.soft(appearance).toMatchObject({
     fill: 'rgb(255, 255, 255)',
-    border: 'rgb(200, 194, 183)',
-    borderWidth: '1.2px',
+    border: 'rgb(213, 212, 206)',
+    borderWidth: '1px',
     corners: ['6px', '6px'],
-    edge: 'rgb(35, 36, 33)',
-    edgeWidth: '1.4px',
+    edge: 'rgb(119, 121, 117)',
+    edgeWidth: '1.2px',
   });
-  expect.soft(appearance.shadow).toContain('-drop-shadow');
+  expect.soft(appearance.shadow).toBe('none');
  }
  const chatImage = page.locator('#chat').getByRole('img', { name: 'Mermaid 图表' });
  await expect(page.locator('#chat').getByRole('button',{name:'放大 Mermaid 图表'})).toBeVisible();
@@ -228,8 +229,8 @@ flowchart LR
  expect.soft(await diagramAppearance(chatImage)).toMatchObject({
    fill: 'rgb(36, 35, 31)',
    border: 'rgb(131, 121, 107)',
-   borderWidth: '1.2px',
-   edgeWidth: '1.4px',
+   borderWidth: '1px',
+   edgeWidth: '1.2px',
    corners: ['6px', '6px'],
  });
  await expect(sequenceImage).not.toHaveAttribute('src', lightSequenceSource!);
@@ -590,15 +591,30 @@ async function checkChartExports(page: Page, source: string, name: string, outpu
   return files;
 }
 
-test('flowchart labels use black on light backgrounds and stay readable in dark mode', async ({page}, info) => {
+test('a six-step flow keeps labels readable without heavy outlines', async ({page}, info) => {
+  const render = await routeDiagram(page);
+  const {tips, detached} = await render(`flowchart LR
+    A[申请动态公钥] --> B[创建公私钥文件] --> C[写入并关闭文件] --> D[重新打开私钥文件] --> E[读取公钥] --> F[清理临时密钥文件]`);
+  expect(tips).toHaveLength(5);
+  expect(detached).toHaveLength(0);
+  const svg = page.locator('body > svg');
+  await expect(svg.locator('g.node text')).toHaveCount(6);
+  await expect(svg.locator('.node.default .label-container').first()).toHaveCSS('stroke-width','1px');
+  await expect(svg.locator('.node.default .label-container').first()).toHaveCSS('filter','none');
+  await svg.screenshot({path:info.outputPath('six-steps.png')});
+});
+
+test('flowchart nodes, group headers and secondary labels have distinct weights and colors', async ({page}, info) => {
   const render = await routeDiagram(page);
   const source = `flowchart TD
     Client[客户端] --> VIP[虚拟 IP]
     subgraph A[服务器 A]
-      KA[Keepalived] -->|健康检查| DA[DolphinDB]
+      SA[systemd] -->|进程管理及自动重启| DA[DolphinDB]
+      KA[Keepalived] -->|健康检查| DA
     end
     subgraph B[服务器 B]
       KB[Keepalived] -->|健康检查| DB[DolphinDB]
+      SB[systemd] -->|进程管理及自动重启| DB
     end
     VIP -->|正常访问| DA
     VIP -.故障切换.-> DB
@@ -608,10 +624,12 @@ test('flowchart labels use black on light backgrounds and stay readable in dark 
     const svg = page.locator('body > svg');
     const fills = (selector: string) => svg.locator(selector).evaluateAll(labels =>
       [...new Set(labels.map(label => getComputedStyle(label).fill))]);
-    const black = 'rgb(0, 0, 0)';
-    expect.soft(await fills('g.node text')).toEqual([dark ? 'rgb(255, 173, 112)' : black]);
-    expect.soft(await fills('g.cluster-label text')).toEqual([dark ? 'rgb(244, 239, 229)' : black]);
-    expect.soft(await fills('g.edgeLabel text')).toEqual([dark ? 'rgb(210, 203, 192)' : black]);
+    const ink = dark ? 'rgb(244, 239, 229)' : 'rgb(35, 36, 33)';
+    expect.soft(await fills('g.node text')).toEqual([ink]);
+    expect.soft(await fills('g.cluster-label text')).toEqual([ink]);
+    expect.soft(await fills('g.edgeLabel text')).toEqual([dark ? 'rgb(210, 203, 192)' : 'rgb(96, 97, 92)']);
+    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','500');
+    await expect(svg.locator('.cluster-label tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','600');
     await svg.screenshot({path:info.outputPath(dark ? 'keepalived-dark.png' : 'keepalived-light.png')});
   }
 });
@@ -633,15 +651,15 @@ test('flowchart emphasis follows explicit arrows in both themes and preserves au
       return [edge.getAttribute('data-id'), stroke, strokeWidth, getComputedStyle(tip).fill];
     }));
     const orange = dark ? 'rgb(255, 173, 112)' : 'rgb(182, 75, 6)';
-    const ink = dark ? 'rgb(244, 239, 229)' : 'rgb(35, 36, 33)';
+    const ink = dark ? 'rgb(168, 169, 166)' : 'rgb(119, 121, 117)';
     const highlighted = page.locator('g.node').filter({hasText:'运行'});
     const focus = highlighted.locator('rect.label-container');
     await expect(focus).toHaveCSS('stroke', orange);
-    await expect(highlighted.locator('text')).toHaveCSS('fill', dark ? orange : 'rgb(0, 0, 0)');
+    await expect(highlighted.locator('text')).toHaveCSS('fill', orange);
     await expect(focus).toHaveCSS('fill', dark ? 'rgb(74, 44, 28)' : 'rgb(255, 234, 219)');
     expect(edges).toEqual(expect.arrayContaining([
       ['L_A_B_0', orange, '2.5px', orange],
-      ['L_B_C_0', ink, '1.4px', ink],
+      ['L_B_C_0', ink, '1.2px', ink],
       ['L_B_D_0', 'rgb(102, 51, 153)', '2.5px', 'rgb(102, 51, 153)'],
     ]));
     await expect(page.locator('g.node').filter({hasText:'事件'}).locator('text')).toHaveCSS('fill', 'rgb(125, 48, 0)');
@@ -738,7 +756,7 @@ test('Mermaid renders warm groups and honors explicit group styles', async ({pag
        getComputedStyle(rect.parentElement!.querySelector('.cluster-label text')!).fill]));
     const group = dark
       ? ['rgb(53, 49, 43)', 'rgb(81, 75, 66)', 'rgb(244, 239, 229)']
-      : ['rgb(239, 237, 230)', 'rgb(227, 223, 214)', 'rgb(0, 0, 0)'];
+      : ['rgb(244, 243, 239)', 'rgb(230, 228, 221)', 'rgb(35, 36, 33)'];
     const nested = dark
       ? ['rgb(72, 66, 56)', 'rgb(104, 96, 82)', group[2]]
       : ['rgb(250, 249, 245)', 'rgb(208, 201, 189)', group[2]];

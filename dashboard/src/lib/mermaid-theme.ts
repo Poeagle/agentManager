@@ -3,36 +3,39 @@ import { chartTheme } from './mermaid-charts';
 // Apply these rules during layout so label measurements match the exported SVG.
 export function flowchartStyles(dark: boolean) {
   const ink = dark ? '#f4efe5' : '#232421';
+  const wire = dark ? '#a8a9a6' : '#777975';
   const accent = dark ? '#ffad70' : '#b64b06';
   return `
     .cluster[data-look="neo"] > rect {
-      fill: ${dark ? '#35312b' : '#efede6'};
-      stroke: ${dark ? '#514b42' : '#e3dfd6'};
+      fill: ${dark ? '#35312b' : '#f4f3ef'};
+      stroke: ${dark ? '#514b42' : '#e6e4dd'};
       filter: none;
     }
     .cluster[data-look="neo"] > rect[data-alternate] {
       fill: ${dark ? '#484238' : '#faf9f5'};
       stroke: ${dark ? '#686052' : '#d0c9bd'};
     }
-    .cluster .cluster-label text { fill: ${dark ? ink : '#000'}; }
+    .cluster .cluster-label text { fill: ${ink}; }
     .node.default[data-look="neo"] > .label-container {
       fill: ${dark ? '#24231f' : '#ffffff'};
-      stroke: ${dark ? '#83796b' : '#c8c2b7'};
-      stroke-width: 1.2px;
+      stroke: ${dark ? '#83796b' : '#d5d4ce'};
+      stroke-width: 1px;
+      filter: none;
     }
     .node.highlight[data-look="neo"] > .label-container {
       fill: ${dark ? '#4a2c1c' : '#ffeadb'};
       stroke: ${accent};
       stroke-width: 2.5px;
     }
-    .node.default .label text, .node.highlight .label text { fill: ${dark ? accent : '#000'}; }
-    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"],
+    .node.default .label text { fill: ${ink}; }
+    .node.highlight .label text { fill: ${accent}; }
+    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: 500; }
     .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
-    .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#000'}; }
-    .flowchart-link { stroke: ${ink}; }
-    .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.4px; }
+    .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#60615c'}; }
+    .flowchart-link { stroke: ${wire}; }
+    .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.2px; }
     .flowchart-link.edge-thickness-thick { stroke: ${accent}; stroke-width: 2.5px; }
-    .marker.flowchart-v2 { stroke: ${ink}; fill: ${ink}; }
+    .marker.flowchart-v2 { stroke: ${wire}; fill: ${wire}; }
     .marker.flowchart-v2.emphasis { stroke: ${accent}; fill: ${accent}; }`;
 }
 

@@ -613,6 +613,18 @@
   border-inline-start: 1px solid var(--border);
   padding-inline-start: 5px;
 }
+@media (max-width: 359px) {
+  .phone-usage-footer { column-gap: 2px; }
+  .phone-usage-footer > :not(.phone-account-slot:empty) + :is(.phone-context-usage, .phone-agent-usage) {
+    padding-inline-start: 2px;
+  }
+}
+/* Let the account name truncate before breaking a short daily total. */
+.phone-agent-usage {
+  flex-shrink: 0;
+  max-width: 40%;
+  text-wrap: balance;
+}
 .phone-agent-usage strong {
   color: var(--accent-ink);
 }
@@ -804,7 +816,7 @@
   border-radius: 23px;
   padding: 8px 8px 2px;
   gap: 0;
-  background: var(--bg-secondary);
+  background: color-mix(in srgb, var(--bg-secondary) 60%, var(--bg-primary));
   box-shadow: none;
 }
 .workspace-root[data-handset='true'] .session-chat .session-chat-composer > form > .session-chat-editor {
@@ -816,6 +828,8 @@
   overflow-y: auto;
 }
 .workspace-root[data-handset='true'] .session-chat-input-tools {
+  border-top: none;
+  padding-top: 0;
   margin: 0;
   gap: 4px;
   flex-wrap: nowrap;
