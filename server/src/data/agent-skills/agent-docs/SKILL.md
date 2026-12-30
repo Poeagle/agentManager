@@ -32,7 +32,7 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 全文检索本 agent 对话或核对旧交付 | [归档](references/memory.md)用 `history.search / read`。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
 | 记忆和 Skill | 查平台级 Skill 用 `skill.list` 按来源区分内置和平台共享。仅搜共享会漏掉内置。[查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
-| 权限与分享 | 查 `user.features` 或 `agent.grant`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
+| 权限与分享 | 查 `user.features` 或 `agent.grant`，Engine 权限和共享 Key 绑定查 `user.codex_accounts`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 手机切换用户 | [本机登录](references/usage.md#本机登录) | 仅用户在网页操作 |
 | 余额、额度和用量 | [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Claude 钱包与项目、平台用户、模型 API 转发、工作目录归属、项目占比和加速请求占比（分钟快照）](references/usage.md) | 核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |

@@ -103,9 +103,12 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     projects.push(project);
   }
   await page.route(`**/api/users/${user.id}/codex-environments`, route=>route.fulfill({json:{administrator:false,
-    environments:['Studio','Development','Production','DeepSeek','Anthropic'].map((name,i)=>({id:String(i),name,
+    environments:[...['Studio','Development','Production','DeepSeek','Anthropic'].map((name,i)=>({id:String(i),name,
       agent_id:i<3?'codex':'claude',kind:i===0?'native':'provider',enabled:true,access:['inherit','allow','deny','use','inherit'][i],
-      effective:i!==2,can_control:i===1}))}}));
+      effective:i!==2,can_control:i===1})),
+      ...['codex','opencode','deepseek','pi'].map(source=>({id:'provider:'+source,agent_id:'codex',source_agent_id:source,
+        key_group_id:'provider:codex',name:'one.invalid · gpt',kind:'provider',enabled:true,access:'inherit',effective:true,can_control:true})),
+    ]}}));
   await page.goto('/');
   await page.getByTitle('My account').click();
   const panel = page.getByRole('dialog',{name:'平台管理'});
@@ -153,8 +156,8 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     await page.setViewportSize({width,height:900});
     await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
     await expect(first.getByLabel('Codex')).toBeChecked();
-    // Earlier specs can add projects above Console in the shared test database.
-    await first.scrollIntoViewIfNeeded();
+    // The tools can span more than one phone viewport. Scroll to the actual target.
+    await first.getByLabel('执行程序').scrollIntoViewIfNeeded();
     await expect(first.getByLabel('执行程序')).toBeInViewport();
     if (width === 1440) {
       expect((await first.boundingBox())!.height).toBeLessThanOrEqual(36);
@@ -180,7 +183,15 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     const engines = panel.getByRole('table',{name:'Engine 权限'});
     await expect(engines.getByRole('combobox')).toHaveCount(5);
     await expect(engines.getByRole('combobox').first()).toBeInViewport();
+    await expect(engines.locator('tbody > tr')).toHaveCount(6);
+    await expect(engines.getByText('one.invalid · gpt',{exact:true})).toHaveCount(1);
     await page.screenshot({path:testInfo.outputPath(`permission-engines-${width}.png`)});
+    await engines.getByRole('button',{name:/展开one.invalid · gpt/}).click();
+    const pi = engines.getByRole('combobox',{name:'one.invalid · gpt · pi Engine 权限'});
+    await pi.scrollIntoViewIfNeeded();
+    await expect(pi).toBeInViewport();
+    expect(await engines.evaluate(node=>node.parentElement!.scrollWidth<=node.parentElement!.clientWidth)).toBe(true);
+    await engines.getByRole('button',{name:/收起one.invalid · gpt/}).click();
   }
   await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
   await panel.getByRole('button',{name:'保存项目权限'}).click();

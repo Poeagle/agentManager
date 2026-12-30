@@ -33,6 +33,37 @@ describe('Codex account environments and platform ACLs',()=>{
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it('groups shared Engine grants by upstream and credential while preserving each binding',async()=>{
+  for(const [agent,id,secret,host] of [
+   ['codex','first','fixture-a','one'],['opencode','oc','fixture-a','one'],
+   ['deepseek','ds','fixture-a','one'],['pi','p','fixture-a','one'],
+   ['claude','second','fixture-b','one'],['freehand','third','fixture-a','two'],
+  ]){
+   updateAgentManagement(agent,state=>({...state,providers:[{
+    id,name:'gpt',kind:'api',enabled:true,fields:{baseUrl:'https://'+host+'.invalid/v1',models:['m']},
+   }]}));
+   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_'+agent+'_provider_secret:'+id,sealAgentSecret(secret,agent+'-provider:'+id));
+  }
+  const url=`/api/users/${other.id}/codex-environments`;
+  expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(403);
+  const read=async()=>{
+   const response=await app.inject({url,headers:{cookie:cookies.admin}});
+   expect(response.statusCode).toBe(200);
+   expect(response.body).not.toContain('fixture-');
+   return response.json().environments as Array<{id:string;key_group_id?:string;source_agent_id?:string;access:string}>;
+  };
+  const before=await read();
+  const shared=before.filter(row=>row.key_group_id==='provider:first');
+  expect(shared.map(row=>row.source_agent_id).sort()).toEqual(['codex','deepseek','opencode','pi']);
+  expect(shared).toEqual(Array(4).fill(expect.objectContaining({name:'one.invalid · gpt',access:'inherit'})));
+  expect(new Set(before.map(row=>row.key_group_id).filter(Boolean)).size).toBe(3);
+  expect(before.find(row=>row.id==='provider:_claude_second')).toMatchObject({grant_id:'claude-provider:second'});
+  const id=shared.find(row=>row.source_agent_id==='pi')!.id;
+  const result=await app.inject({method:'PUT',url,headers:{cookie:cookies.admin},payload:{entries:[{id,access:'deny'}]}});
+  expect(result.statusCode).toBe(200);
+  expect((await read()).filter(row=>row.access!=='inherit')).toEqual([expect.objectContaining({id,access:'deny',effective:false})]);
+ });
  it.each(['codex','claude'])('keeps a non-primary current %s binding once in the account menu',async(cli)=>{
   const ids=['first','current'];
   updateAgentManagement('codex',state=>({...state,providers:ids.map(id=>({

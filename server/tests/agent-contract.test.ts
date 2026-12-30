@@ -13,7 +13,8 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.48.0');
+    expect(contract.version).toBe('7.49.0');
+    expect(contract.tips.join(' ')).toContain('key_group_id');
     expect(contract.tips.join(' ')).toContain('excludes notices from explicitly closed agents');
     expect(contract.authentication.customerModels).toContain('/chat/completions');
     expect(contract.authentication.customerModels).toContain('max_tokens=16');

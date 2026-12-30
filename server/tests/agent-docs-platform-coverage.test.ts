@@ -226,6 +226,19 @@ it('finds the manual Chat bridge without granting model access to the agent cred
   expect((await invocation({endpoint_id})).statusCode).toBe(422);
 });
 
+it('discovers shared Key bindings and checks user Engine permissions as the calling agent', async () => {
+  const headers = {authorization:'Bearer '+memberToken};
+  const endpoint_id = 'GET /api/users/:id/codex-environments';
+  const read = () => invocation({endpoint_id,path_params:{id:other.id}});
+  expect((await read()).statusCode).toBe(403);
+  setUserRoles(member.id,['admin']);
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'共享 Key 绑定与来源',method:'GET'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('key_group_id');
+  expect((await read()).json().data.environments).toContainEqual(expect.objectContaining({id:'native',access:'inherit'}));
+});
+
 it('finds external gateway keys separately from agent creation and personal platform keys', async () => {
   const headers = {authorization:'Bearer '+memberToken};
   for (const q of ['创建外部 API Key', '创建客户 Key', '签发模型 Key', '新建 Freehand']) {

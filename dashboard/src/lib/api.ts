@@ -150,7 +150,7 @@ function uploadWithProgress<T>(url: string, file: File, onProgress?: (fraction: 
   });
 }
 
-export interface UserEngineAccess { id:string;agent_id?:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'use'|'allow'|'deny';effective:boolean;can_control:boolean }
+export interface UserEngineAccess { id:string;agent_id?:string;key_group_id?:string;source_agent_id?:string;grant_id?:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'use'|'allow'|'deny';effective:boolean;can_control:boolean }
 export interface AuthUser { id: string; username: string; display_name: string; role: 'admin' | 'member'; role_ids?: string[]; disabled?: number; max_tabs?: number; can_create_projects?: number; created_at?: string; }
 export type PermissionLevel = 'read' | 'write' | 'delete';
 export type PermissionGrants = Record<string, PermissionLevel>;

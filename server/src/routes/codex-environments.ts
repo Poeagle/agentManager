@@ -1,5 +1,5 @@
 import {subscriptionAlias} from '../services/agents/codex/environments.js';
-import {uniqueKeyChoices,keyInventory} from '../services/agents/api-keys.js';
+import {uniqueKeyChoices,keyInventory,library} from '../services/agents/api-keys.js';
 import {rankingDimensions} from '../shared/account-metrics.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
@@ -144,6 +144,27 @@ function managedEnvironments() {
   return [...codex,...claude];
 }
 
+// Group for display only. Grants still belong to the original environment IDs.
+function engineAccessBindings() {
+ const environments=managedEnvironments();
+ const ids=new Set(environments.map(env=>env.id));
+ const {all,labels}=keyInventory();
+ const keys=new Map<string,{key_group_id:string;source_agent_id?:string;grant_id?:string}>();
+ for(const members of all){
+  const key_group_id='provider:'+members[0].route;
+  for(const {route,agent,local} of members){
+   const source={key_group_id,...(agent!==library&&{source_agent_id:agent})};
+   // A forwarded environment with its own managed source delegates access to that source.
+   const grant_id=local&&ids.has(local)?local:undefined;
+   keys.set('provider:'+route,{...source,grant_id});
+   if(grant_id)keys.set(grant_id,source);
+  }
+ }
+ return environments.map(env=>({
+  ...env,...keys.get(env.id),name:labels.get(env.id)??env.name,
+ }));
+}
+
 type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
 
 export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
@@ -240,7 +261,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'users','read')||!requirePermission(req,reply,'settings','read'))return;
   const user=getDb().prepare('SELECT id,role,disabled FROM users WHERE id=?').get(req.params.id) as {id:string;role:string;disabled:number}|undefined;
   if(!user)return reply.code(404).send({error:'用户不存在'});
-  return {environments:managedEnvironments().map(e=>({...e,access:environmentGrant(e.id,user.id),
+  return {environments:engineAccessBindings().map(e=>({...e,access:environmentGrant(e.grant_id??e.id,user.id),
     effective:!user.disabled&&e.enabled&&canUseEnvironment(e.agent_id,e.id,user.id),
     can_control:!user.disabled&&e.enabled&&canControlEnvironment(e.id,user.id,e.agent_id),
   })),administrator:user.role==='admin'};

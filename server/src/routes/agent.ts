@@ -107,7 +107,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.48.0',
+    version:'7.49.0',
     updatedAt:'2026-12-30',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1099,6 +1099,7 @@ export function getAgentApiContract() {
       },
     ],
     tips: [
+      'Engine permissions: use user.codex_accounts with path_params.id. Display shared API Keys once per key_group_id. Edit each binding by grant_id when present, otherwise id.',
       'Reviewed sharing: GET /api/sessions/:id/access. For requires_review=true, confirm the excerpt with the creator, then PUT /api/sessions/:id/access/:userId with '+JSON.stringify({level:'read',shared_history:'Approved excerpt'})+'. The recipient opens shared_session_id.',
       'Agent Docs lookup: a launched agent can discover the exact contract with GET /api/agent-docs/apis?resource=scheduled_task&operation=runs. Use the credential stated for the selected operation.',
       'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',

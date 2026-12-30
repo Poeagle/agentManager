@@ -52,9 +52,9 @@ beforeEach(() => {
     {id:'provider',agent_id:'claude',name:'Second Engine',kind:'provider',enabled:true,access:'allow',effective:true,can_control:true},
   ]});
   vi.mocked(api.users.setEngineAccess).mockResolvedValue({ok:true});
-  vi.mocked(api.projects.list).mockResolvedValue({projects:[{id:'p',name:'Project',path:'/tmp/p'} as any]});
+  vi.mocked(api.projects.list).mockResolvedValue({projects:[{id:'p',name:'Project',path:'/tmp/p',description:null,color:'blue',created_at:'2026-01-01'}]});
   vi.mocked(api.projects.access).mockResolvedValue({access:[],clients:[{id:'codex',label:'codex'}],users:[]});
-  vi.mocked(api.projects.setAccess).mockResolvedValue({ok:true,access:{user_id:'member',can_session:true,can_terminal:false,session_clients:['codex']} as any});
+  vi.mocked(api.projects.setAccess).mockResolvedValue({ok:true,access:{user_id:'member',username:'member',display_name:'普通成员',role:'member',can_session:true,can_terminal:false,session_clients:['codex']}});
 });
 
 async function show(permissions = fullPermissions) {
@@ -212,6 +212,47 @@ it('reports mutation failures and leaves the account unchanged', async () => {
   expect(button('禁用')).toBeEnabled();
 });
 
+it('keeps distinct same-name credentials separate and counts a forwarded grant only once', async () => {
+  const base = {name:'one.invalid · gpt', kind:'provider' as const, enabled:true, effective:true,
+    can_control:true, access:'inherit' as const};
+  vi.mocked(api.users.engineAccess).mockResolvedValue({administrator:true, environments:[
+    {...base, id:'a', agent_id:'codex', key_group_id:'a'},
+    {...base, id:'b', agent_id:'claude', key_group_id:'b'},
+    {...base, id:'alias', agent_id:'codex', key_group_id:'b', grant_id:'b'},
+  ]});
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions,settings:'write'}});
+  await user.click(button('ymchen'));
+  await user.click(button('Engine'));
+  const table = within(await screen.findByRole('table',{name:'Engine 权限'}));
+  expect(table.getAllByRole('row')).toHaveLength(3);
+  expect(table.getAllByText(base.name)).toHaveLength(2);
+  expect(table.queryByRole('button',{name:/展开/})).toBeNull();
+  expect(table.queryByRole('combobox')).toBeNull();
+});
+
+it('counts one shared Key once and edits only the selected binding when policies differ', async () => {
+  const shared = ['codex','opencode','deepseek','pi'].map((source, index) => ({
+    id: 'binding-' + source, name: 'one.invalid · gpt', kind: 'provider' as const, agent_id: 'codex',
+    source_agent_id: source, key_group_id: 'binding-codex', enabled: true, effective: index !== 3,
+    can_control: false, access: index === 3 ? 'deny' as const : 'inherit' as const,
+  }));
+  vi.mocked(api.users.engineAccess).mockResolvedValue({administrator:false, environments:[
+    ...shared, {...shared[0], id:'other', key_group_id:'other', name:'two.invalid · gpt'},
+  ]});
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions,settings:'write'}});
+  await user.click(button('编辑'));
+  await user.click(button('Engine'));
+  const table = within(await screen.findByRole('table',{name:'Engine 权限'}));
+  expect(table.getAllByRole('row')).toHaveLength(3);
+  expect(table.getByText('one.invalid · gpt')).toBeVisible();
+  expect(table.getByText('部分可使用')).toBeVisible();
+  expect(table.getByText('策略不同')).toBeVisible();
+  await user.click(table.getByRole('button',{name:/展开one.invalid · gpt/}));
+  await user.selectOptions(table.getByRole('combobox',{name:'one.invalid · gpt · pi Engine 权限'}),'use');
+  await user.click(button('保存 Engine 权限'));
+  await waitFor(()=>expect(api.users.setEngineAccess).toHaveBeenCalledWith('member',[{id:'binding-pi',access:'use'}]));
+});
+
 it('edits a user project and Engine access together without changing another user',async()=>{
  const permissions={...fullPermissions,permissions:{...fullPermissions.permissions,settings:'write' as const,project_access:'write' as const}};
  const user=await show(permissions);
@@ -251,8 +292,8 @@ it('loads the administrator project matrix with all tools enabled and locked', a
 
 it('shows no effective project tools for a disabled account with a saved grant', async () => {
   vi.mocked(api.projects.access).mockResolvedValue({users:[],clients:[{id:'codex',label:'codex'}],access:[{
-    user_id:'disabled',access_level:'write',can_session:true,can_terminal:true,session_clients:['codex'],
-  } as any]});
+    user_id:'disabled',username:'disabled',display_name:'已禁用成员',role:'member',access_level:'write',can_session:true,can_terminal:true,session_clients:['codex'],
+  }]});
   const user = await show({...fullPermissions,permissions:{...fullPermissions.permissions,project_access:'write'}});
   await user.click(button('disabled'));
   await user.click(button('项目与工具'));

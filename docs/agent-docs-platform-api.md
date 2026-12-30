@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## Engine 权限
+
+7.49.0 起，`user.codex_accounts` 为共享 API Key 返回展示分组、绑定来源和转发授权指向。权限页按相同上游和凭据合并计数，展开后可按绑定单独授权。详见[分层权限与分享](../server/src/data/agent-skills/agent-docs/references/access.md#分层权限与分享)。
+
 ## 会话附件
 
 7.48.0 起，`session.input` 支持 OpenCode、dsh 和 Pi 的图片和文件附件。用「会话发送附件」查询入口，见[发送图片和文件附件](../server/src/data/agent-skills/agent-docs/references/sessions.md#发送图片和文件附件)。
