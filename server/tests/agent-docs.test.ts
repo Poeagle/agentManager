@@ -3674,18 +3674,18 @@ it.each(['claude', 'codex'].flatMap(agent => [
   const check = await app.inject({ method: 'POST', url: path + '/input-check', headers, payload: { input: payload.input } });
   expect(check.statusCode).toBe(200);
   expect(check.json()).toMatchObject({
-    native_id: native, context_percent: 85, needs_confirmation: action === 'brief',
-    required_action: action === 'brief' ? 'brief' : null, cache_miss_estimate: null,
+    native_id: native, context_percent: 85, needs_confirmation: false,
+    required_action: null, cache_miss_estimate: null,
   });
   const direct = await app.inject({ method: 'POST', url: path + '/input', headers,
     payload: { ...payload, expected_native_id: native } });
-  if (status === 'rejected') {
+  if (after_current_turn && action === 'brief') {
     expect(direct.statusCode).toBe(409);
     expect(direct.json()).toMatchObject({ submission: 'rejected', send_guard: { native_id: native, required_action: 'brief' } });
     expect(submit).not.toHaveBeenCalled();
   } else {
     expect(direct.statusCode).toBe(202);
-    expect(direct.json()).toMatchObject({ status });
+    expect(direct.json()).toMatchObject({ status: after_current_turn ? 'queued' : 'submitted' });
     expect(submit.mock.lastCall?.slice(0,3)).toEqual([expect.objectContaining({nativeId:native}), payload.input, payload.client_id]);
     const page = { cache_drops:[], statistics:[], metadata:null, available:true, has_more:false, reset:false, generation:'fixture' };
     const read = vi.spyOn(history, 'readConversation').mockResolvedValue({...page, messages:[]});

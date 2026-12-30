@@ -889,6 +889,20 @@ describe('conversation send transaction', () => {
     expect(label).toHaveAttribute('title',expect.stringContaining('Total 2,420'));
     expect(label).toHaveTextContent('1 round | 0 calls');
   });
+  it('keeps a draft editable after a rejected automatic brief without retrying it',async()=>{
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked({required_action:'brief',native_id:'native',can_new:false}));
+    await mount();
+    const editor=input('保留这条补充');
+    const send=screen.getByRole('button',{name:'发送消息'});
+    fireEvent.click(send);
+    expect(await screen.findByText(/自动简要压缩未执行/)).toBeVisible();
+    expect(editor).toHaveTextContent('保留这条补充');
+    expect(editor).toHaveAttribute('contenteditable','true');
+    expect(send).toBeEnabled();
+    input('改过的补充');
+    expect(loadComposer(composerKey('local',session.id)).draft).toBe('改过的补充');
+    expect(submit).toHaveBeenCalledOnce();
+  });
   it('closes the guard modal on compact-and-send and keeps a cancellable inline status',async()=>{
     const guard={needs_confirmation:true,matched:true,token:'confirmed',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,observed_at:null,can_compact:true,can_new:false};
     const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard));await mount();input('preserved while compacting');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));expect(screen.queryByRole('dialog',{name:'发送前检查'})).not.toBeInTheDocument();expect(screen.getByText('正在压缩，确认完成后自动发送。')).toBeVisible();expect(submit).toHaveBeenCalledOnce();expect(loadComposer(composerKey('local',session.id)).draft).toBe('preserved while compacting');

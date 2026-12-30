@@ -228,7 +228,7 @@ it.each(['codex', 'claude'])('sends questions to the live %s conversation only',
   expect(submit).not.toHaveBeenCalled();
   expect((await ask({ guard_token: 'advisory' })).statusCode).toBe(202);
   expect(readGuard).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'tab' }), owner.id,
-    expect.objectContaining({ input: 'A shared question' }), 'advisory', true);
+    expect.objectContaining({ input: 'A shared question' }), 'advisory', {queued:true});
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeId: 'bound-thread' }),
     'A shared question', expect.any(String), [], { immediate:true });
   expect((await ask()).statusCode).toBe(429);

@@ -50,7 +50,7 @@
 
 ## Pi 运行中插话
 
-同一发送者可用 `session.input` 补充当前任务。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。如需立即停止，使用下表中的停止操作。
+同一发送者可用 `session.input` 补充当前任务。仅登录网页在运行中立即追加时跳过自动操作。Agent API 和显式轮后投递仍检查自动规则，遇到 `409` 且 `submission=rejected` 时核对 `send_guard.required_action`。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。如需立即停止，使用下表中的停止操作。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"pi-steer-example-01","body":{"source":"conversation","client_id":"pi-steer-message-01","expected_native_id":"<原生会话 ID>","input":"先汇报已查到的资料"}}

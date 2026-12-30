@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.52.0');
+    expect(contract.version).toBe('7.52.1');
     const wallet = contract.endpoints.find(e=>e.path==='/api/codex/balance-groups/:group/insights');
     expect(wallet?.description).toContain('Unlabeled keys');
     expect(wallet?.request?.group?.description).toContain('balance_group');
@@ -183,6 +183,7 @@ describe('Agent API contract', () => {
       expect(input?.request?.attachments?.description).toContain('native images and file references');
     }
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
+    expect(sendDescription).toContain('Immediate browser input');
     expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
     expect(sendDescription).toContain('including at zero displayed quota');
     expect(sendDescription).toContain('Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model');

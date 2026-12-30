@@ -37,7 +37,7 @@ export function validGuardToken(token:unknown,session:AgentSession,userId:string
  if(typeof token!=='string'||token.length>1000)return false;try{const parts=token.split('.');if(parts.length!==2)return false;const [body,signature]=parts;const actual=Buffer.from(signature||'','base64url'),expected=createHmac('sha256',secret).update(body).digest();if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return false;const data=JSON.parse(Buffer.from(body,'base64url').toString());return Number.isFinite(data.expires)&&data.expires>now&&data.expires<=now+TTL&&data.scope===scope(session,userId,payload,policy);}catch{return false;}
 }
 /** Read neutral telemetry and runtime without changing the session. */
-export async function inspectSendGuard(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy()){
+export async function inspectSendGuard(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy(),browserInput=false){
  const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId});
  let usage:Awaited<ReturnType<typeof adapter.telemetry.read>>|null=null,runtime:Awaited<ReturnType<typeof adapter.runtime.read>>|null=null;
  if(policy.enabled&&context.nativeId){
@@ -63,7 +63,10 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const reminders=skipReminder?[]:applicable.filter(rule=>rule.action==='remind');
  const automatic=applicable.filter((rule):rule is SendGuardRule&{action:SendGuardAction}=>rule.action!=='remind');
  const values={context_percent:percent,context_tokens:tokens,idle_minutes:runtime&&['running','waiting_for_input'].includes(runtime.state)?0:idleMinutes};
- const rule=automatic.find(rule=>evaluateSendGuard(rule.conditions,values)===true);
+ // A live browser correction belongs to the current turn. Recheck the runtime
+ // inside the submission queue in case that turn ended after preflight.
+ const rule=browserInput&&runtime?.state==='running'?undefined:
+   automatic.find(rule=>evaluateSendGuard(rule.conditions,values)===true);
  const requiredAction=rule?.action??null;
  const matched=requiredAction?true:evaluateSendGuard({operator:'or',conditions:reminders.map(rule=>rule.conditions)},values);
  const canTransform=isAdmin(userId)&&session.created_by_user_id===userId;
@@ -90,7 +93,7 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
 
 /** Confirmation can waive a reminder, even after usage changes. Automatic
  * rules are evaluated again inside the submission queue before dispatch. */
-export async function checkSendGuardSubmission(session:AgentSession,userId:string,payload:unknown,token:unknown,queued=false){
+export async function checkSendGuardSubmission(session:AgentSession,userId:string,payload:unknown,token:unknown,{queued=false,browserInput=false}={}){
  const policy=sendGuardPolicy();
  if(!policy.enabled&&token===undefined)return null;
  const valid=validGuardToken(token,session,userId,payload,Date.now(),policy);
@@ -100,7 +103,7 @@ export async function checkSendGuardSubmission(session:AgentSession,userId:strin
   const hasAutomaticRule=policy.rules.some(rule=>rule.action!=='remind'&&appliesToProvider(rule,provider));
   if(!hasAutomaticRule)return null;
  }
- const check=await inspectSendGuard(session,userId,payload,policy);
+ const check=await inspectSendGuard(session,userId,payload,policy,browserInput);
  const policyChanged=JSON.stringify(policy)!==JSON.stringify(sendGuardPolicy());
  if(check.required_action||policyChanged)return check;
  return !valid&&(check.needs_confirmation||token!==undefined)?check:null;

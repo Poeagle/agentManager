@@ -7,7 +7,7 @@ import {getDb} from '../src/db/index.js';
 import {settingsRoutes} from '../src/routes/settings.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
-import {getAgent} from '../src/services/agents/index.js';
+import {agentDescriptors,getAgent} from '../src/services/agents/index.js';
 const codexAdapter=getAgent('codex');
 import {DEFAULT_SEND_GUARD,SEND_GUARD_KEY} from '../src/services/send-guard-policy.js';
 import {validGuardToken,guardToken,inspectSendGuard} from '../src/services/conversation-send-guard.js';
@@ -99,6 +99,32 @@ it('shows the effective defaults and confirms an input that matches a combined b
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  expect(response.json()).toMatchObject({needs_confirmation:true,context_percent:30});
 });
+it.each(agentDescriptors().map(agent=>agent.id))('allows one live browser correction on %s and checks brief again when idle',async id=>{
+ const adapter=getAgent(id);
+ getDb().prepare("UPDATE sessions SET cli_type=?,agent_id=?,mode='session',native_session_id='native',codex_session_id=?,claude_session_id=? WHERE id='s'").run(id,id,id==='codex'?'native':null,id==='claude'?'native':null);
+ setProjectToolAccess({projectId:'p',userId,canSession:true,canTerminal:true,sessionClients:[id],grantedBy:userId});
+ const conditions={operator:'and',conditions:[{type:'context_percent',value:80}]};
+ const policy={enabled:true,rules:[{action:'brief',conditions}]};
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
+ const now=new Date().toISOString();
+ const runtime={source:'fixture',session_id:'native',observed_at:now,last_activity_at:now,reason:'fixture'};
+ if(adapter.telemetry.indexedGuard)vi.spyOn(adapter.telemetry,'indexedGuard').mockResolvedValue(undefined);
+ vi.spyOn(adapter.telemetry,'read').mockResolvedValue({usage:{total:{},last:{total_tokens:860},window:1000},observed_at:now});
+ const state=vi.spyOn(adapter.runtime,'read').mockResolvedValue({...runtime,state:'running'});
+ const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+ const send=(payload:object)=>app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload});
+ const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:input.input}});
+ expect(check.json()).toMatchObject({context_percent:86,can_new:false,needs_confirmation:false,required_action:null,token:expect.any(String)});
+ const sent=await send(input);
+ expect(sent.statusCode,sent.body).toBe(202);
+ expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'native'}),input.input,input.client_id,[],undefined);
+ state.mockResolvedValue({...runtime,state:'idle',last_turn_ended_at:now});
+ const idle=await send({...input,client_id:'idle',guard_token:check.json().token});
+ expect(idle.statusCode).toBe(409);
+ expect(idle.json()).toMatchObject({submission:'rejected',send_guard:{required_action:'brief',can_new:true}});
+ expect(submit).toHaveBeenCalledOnce();
+});
+
 it('does not fabricate idle time while a turn is running',async()=>{
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({source:'fixture',session_id:'native',state:'running',last_activity_at:new Date(Date.now()-99999999).toISOString(),observed_at:new Date().toISOString(),reason:'fixture'});
  const result=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(result.json()).toMatchObject({idle_minutes:null,can_compact:false,can_new:false});

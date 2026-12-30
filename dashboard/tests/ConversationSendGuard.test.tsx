@@ -7,14 +7,14 @@ import {api,ApiError,type SendGuardCheck} from '../src/lib/api';
 import type {CompactionPresentation} from '../src/lib/use-conversation-compaction';
 import {parseBriefContext} from '../src/lib/conversation-brief-context';
 const check:SendGuardCheck={needs_confirmation:true,required_action:null,matched:true,enabled:true,context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,native_id:'native',checked_at:'',can_compact:true,can_new:true,token:'original'};
-const done=vi.fn(),start=vi.fn(),newSession=vi.fn();
+const failed=vi.fn(),done=vi.fn(),start=vi.fn(),newSession=vi.fn();
 let client:QueryClient;
 function render(child:React.ReactElement) {
  return renderView(child,{wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>});
 }
-function Harness({state=null,active=true,sessionId='s'}:{state?:CompactionPresentation|null;active?:boolean;sessionId?:string}){const guard=useConversationSendGuard(sessionId,active,{state,start},newSession);return <><output aria-label="后台等待">{String(guard.background)}</output><button onClick={()=>void guard.confirm({input:'draft'}).then(result=>done(result?.token??null))}>发送</button>{guard.dialog}{guard.notice}</>;}
+function Harness({state=null,active=true,sessionId='s'}:{state?:CompactionPresentation|null;active?:boolean;sessionId?:string}){const guard=useConversationSendGuard(sessionId,active,{state,start},newSession);return <><output aria-label="后台等待">{String(guard.background)}</output><button onClick={()=>void guard.confirm({input:'draft'}).then(result=>done(result?.token??null),failed)}>发送</button>{guard.dialog}{guard.notice}</>;}
 beforeEach(()=>{mockBriefRead();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.spyOn(api.agent,'checkSend').mockResolvedValue(check);start.mockResolvedValue(undefined);newSession.mockResolvedValue('fresh');});
-afterEach(async()=>{cleanup();client.clear();await act(async()=>{});vi.restoreAllMocks();done.mockReset();start.mockReset();newSession.mockReset();});
+afterEach(async()=>{cleanup();client.clear();await act(async()=>{});vi.restoreAllMocks();expect(failed).not.toHaveBeenCalled();done.mockReset();start.mockReset();newSession.mockReset();});
 it('only submits after compaction completion, using a newly checked token',async()=>{
  const view=render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));await waitFor(()=>expect(start).toHaveBeenCalledOnce());expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getByText('正在压缩，确认完成后自动发送。')).toBeVisible();expect(done).not.toHaveBeenCalled();
  vi.mocked(api.agent.checkSend).mockResolvedValue({...check,token:'after-compact'});
@@ -175,12 +175,12 @@ it('preserves the draft and offers no override when the required action is unava
  vi.mocked(api.agent.checkSend).mockResolvedValue({...check,required_action:'new',can_new:false,token:null});
  render(<Harness/>);
  fireEvent.click(screen.getByRole('button',{name:'发送'}));
- expect(await screen.findByRole('alert')).toHaveTextContent('自动新开');
+ await waitFor(()=>expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:expect.stringContaining('自动新开')})));
  expect(screen.queryByRole('button',{name:'原样发送'})).toBeNull();
  expect(done).not.toHaveBeenCalled();
  expect(newSession).not.toHaveBeenCalled();
- fireEvent.click(screen.getByRole('button',{name:'关闭提示'}));
- await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith(null));
+ failed.mockClear();
+ expect(screen.queryByRole('button',{name:'关闭提示'})).toBeNull();
 });
 
 it.each([

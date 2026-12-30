@@ -95,6 +95,12 @@ const updatingControls = new Set<string>();
 
 const programApiHelp = 'Prefer platform_api:"read" for read-only reporting GET endpoints. Set platform_api:true only on a trusted standalone program or individual program step (default off). Run python3 "$AGENT_MANAGER_PLATFORM_API" call-api with JSON on stdin. The sandbox receives AGENT_MANAGER_COLLABORATION_URL and AGENT_MANAGER_COLLABORATION_SESSION for GET /apis and POST /invoke (Bearer, invoke=true JSON only). Each call checks current task owner permissions. Writes require request_id. Expires on step exit or stop. External API keys cannot delegate owner identity. ';
 
+function isBrowserInput(req: import('fastify').FastifyRequest) {
+  return !platformInvocationRoute.getStore() && !req.headers.authorization && !req.apiKeyGrants && !managedTabTransport(req) &&
+    !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND session_kind='browser' AND user_id=?")
+      .get(readSessionCookie(req),req.user!.id);
+}
+
 /**
  * The single source of truth for the supported external Agent API surface.
  * The dashboard guide and its copyable prompt both render this response.
@@ -107,7 +113,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.52.0',
+    version:'7.52.1',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -494,7 +500,7 @@ export function getAgentApiContract() {
         method: 'POST',
         path: '/api/sessions/:id/input', resource: 'session', operations: ['input'],
         keywords: ['会话发送附件', 'dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Pi 运行中插话', 'Pi 立即发送追问', '渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
-        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. Submit immediately, including while busy. Pi accepts same-writer steering during an active run before the next model call, after current tools finish. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. Submit immediately, including while busy. Pi accepts same-writer steering during an active run before the next model call, after current tools finish. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Immediate browser input during a running turn continues that turn without automatic transformations. Queued follow-ups and agent API calls still enforce automatic rules. The runtime is checked again at dispatch. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue. A busy target without queue capacity rejects the input.'},
@@ -523,7 +529,7 @@ export function getAgentApiContract() {
         path: '/api/context', resource: 'agent', operations: ['context'],
         description: 'Return a concise, low-token summary of the logged-in user\'s active sessions.',
       },
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/input-check', resource: 'session', operations: ['check_input'],keywords:['发送提醒', '发送前检查', '缓存提醒'],description:'Optional read-only check of context and idle rules. Accepts input, attachments and batch. Rules apply to all Providers or the selected Provider identities for the session. Automatic rules take precedence over reminders. While the Agent is running, advisory context reminders and their cost estimates are suppressed. The check does not read account quota. Submit regular messages directly to /input. To bind a confirmed input to the checked conversation, pass its native_id as expected_native_id.',
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/input-check', resource: 'session', operations: ['check_input'],keywords:['发送提醒', '发送前检查', '缓存提醒'],description:'Optional read-only check of context and idle rules. Accepts input, attachments and batch. Rules apply to all Providers or the selected Provider identities for the session. Automatic rules take precedence over reminders. While the Agent is running, advisory context reminders and their cost estimates are suppressed. For immediate browser input only, running turns also skip automatic actions. The next idle send evaluates all rules again. The check does not read account quota. Submit regular messages directly to /input. To bind a confirmed input to the checked conversation, pass its native_id as expected_native_id.',
         response:{needs_confirmation:'Whether a reminder or an automatic rule matched',required_action:'new | brief | compact | null. A non-null action requires resolving the matched rule before input can be sent.',token:'Short-lived confirmation token, or null when an automatic rule matches',cache_miss_estimate:'Reminder-only scenario for the next request. {tokens, cost: {amount, unit} | null} compares charging the previous cached input at the ordinary input rate with retaining its cache hits, using recorded rates. Null if no positive cache count can be estimated.',can_compact:'Whether native compaction is currently available',can_new:'Whether a fresh conversation can currently be created',context_percent:'Latest observed context occupancy or null',idle_minutes:'Minutes since the last completed turn or null'}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/compact', resource: 'session', operations: ['compact'],keywords:['原会话内压缩', '保留原生会话压缩'],description:'Request native compaction in the same conversation. Requires an administrator who owns the session and has agent write permission. Await native completion and check the target send policy again before sending new input.',
         request:{expected_native_id:{type:'string',required:false,description:'Native conversation identity from input-check. If it changed, the compaction request is rejected.'}}},
@@ -1710,7 +1716,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(session.parent_session_id)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
     if(!requirePermission(req,reply,'agent_api','write'))return;
     if(typeof req.body?.input!=='string'||Buffer.byteLength(req.body.input)>MAX_INPUT_BYTES)return reply.code(400).send({error:'Invalid input'});
-    try{const attachments=await validateConversationAttachments(session.id,req.body.attachments);validateBatch(req.body.batch,req.body.input,attachments);return reply.header('Cache-Control','private, no-store').send(await inspectSendGuard(session,req.user!.id,{input:req.body.input,attachments,batch:req.body.batch??null}));}
+    try{const attachments=await validateConversationAttachments(session.id,req.body.attachments);validateBatch(req.body.batch,req.body.input,attachments);return reply.header('Cache-Control','private, no-store').send(await inspectSendGuard(session,req.user!.id,{input:req.body.input,attachments,batch:req.body.batch??null},undefined,isBrowserInput(req)));}
     catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'发送检查失败'});}
   });
 
@@ -1744,8 +1750,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const guarded=req.body?.source==='conversation'&&!conversationQuestionReply(input);
     const guardPayload={input,attachments,batch:req.body?.batch??null};
     const guardToken=req.body?.guard_token;
+    const browserInput=!handoff&&isBrowserInput(req);
+    const guardOptions={browserInput:browserInput&&!afterCurrentTurn};
     if(target&&guarded){
-      const check=await checkSendGuardSubmission(target,req.user!.id,guardPayload,guardToken);
+      const check=await checkSendGuardSubmission(target,req.user!.id,guardPayload,guardToken,guardOptions);
       if(check)
         return reply.code(409).send({error:check.required_action?'当前会话命中发送保护自动规则，处理后才能发送':'请确认当前会话上下文用量后再发送',submission:'rejected',send_guard:check});
     }
@@ -1795,7 +1803,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         }
       };
       if(session&&guarded){
-        const check=await checkSendGuardSubmission(session,req.user!.id,guardPayload,guardToken,true);
+        const check=await checkSendGuardSubmission(session,req.user!.id,guardPayload,guardToken,{...guardOptions,queued:true});
         const nativeId=nativeConversationId(session);
         const latest=getSession(id);
         if(check||
@@ -1829,10 +1837,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             }
             if(message_id)bindInputSourceMessage(id,handoff.clientId,message_id);
           }
-          const browserInput = !bound.project_id && !handoff && !platformInvocationRoute.getStore() &&
-            !req.headers.authorization && !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND session_kind='browser' AND user_id=?")
-              .get(readSessionCookie(req),req.user!.id);
-          const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input, browserInput) : undefined;
+          const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input, !bound.project_id && browserInput) : undefined;
           let native;
           try {
             native=await adapter.input.submit(context,text,identity,files,afterCurrentTurn?{afterCurrentTurn}:handoff?{immediate:true}:undefined);

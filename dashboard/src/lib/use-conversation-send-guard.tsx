@@ -46,10 +46,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
      p.phase='choice';
      const canRun=p.automatic==='compact'?check.can_compact:check.can_new&&!!onNew;
      if(!canRun||!check.native_id){
-      p.phase='unknown';
-      p.error=`自动${SEND_GUARD_ACTION_LABELS[p.automatic]}未执行，当前会话暂不能执行该操作，草稿已保留。`;
-      publish(p);
-      return;
+      throw Error(`自动${SEND_GUARD_ACTION_LABELS[p.automatic]}未执行，消息未发送。草稿已保留，可继续编辑。`);
      }
      void choose(p.automatic,preparing,startedAt);
      return;

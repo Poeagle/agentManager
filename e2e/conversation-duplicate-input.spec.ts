@@ -13,7 +13,7 @@ test('terminal input reconciles pasted line endings once and preserves two inten
  frame.method==='thread/turns/list'?{data:activeTurn?[{id:activeTurn,status:'inProgress',items:[]}]:[]}:
  frame.method==='turn/steer'?{turnId:activeTurn}:{}}));}));
  await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
- let sessionId:string|undefined;
+ let sessionId:string|undefined,previousGuard:string|undefined;
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();
   const login=await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}});
@@ -38,11 +38,21 @@ test('terminal input reconciles pasted line endings once and preserves two inten
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}),text='网络地址说明\r\n  interface: eno3\r\n  inet 192.168.1.31\r\n';await expect(chat.getByText('等待输入。',{exact:true})).toBeVisible();
   const obsolete = chat.getByRole('status',{name:'发送结果待确认'});
   await expect(obsolete).toBeVisible();
+  previousGuard=(await (await page.request.get('/api/settings')).json()).settings.conversation_send_guard;
+  const policy={enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[{type:'context_percent',value:80}]}}]};
+  expect((await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:JSON.stringify(policy)}}})).ok()).toBe(true);
   for(let index=1;index<=2;index++){
+   if(index===2)await page.setViewportSize({width:393,height:852});
    // This fixture exercises inputs to a legacy engine that is still busy.
    activeTurn=`turn-${index}`;
    for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:activeTurn}}}));
-   appendFileSync(log,row('event_msg',{type:'task_started',turn_id:activeTurn}));
+   appendFileSync(log,row('event_msg',{type:'task_started',turn_id:activeTurn})+
+    row('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:8600},total_token_usage:{total_tokens:10000},model_context_window:10000}}));
+   await expect.poll(async()=>{
+    const check=await page.request.post(`/api/sessions/${session.id}/input-check`,{data:{input:text}});
+    const {context_percent,required_action,can_new}=await check.json();
+    return {context_percent,required_action,can_new};
+   }).toEqual({context_percent:86,required_action:null,can_new:false});
    await editor.evaluate((node,text)=>{const data=new DataTransfer();data.setData('text/plain',text);node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));},text);
    await expect(editor).toContainText('inet 192.168.1.31');
    const accepted=page.waitForResponse(response=>response.url().endsWith(`/sessions/${session.id}/input`)&&response.request().method()==='POST');await chat.getByRole('button',{name:'发送消息',exact:true}).click();expect((await accepted).status()).toBe(202);await expect(editor).toHaveText('');
@@ -60,5 +70,7 @@ test('terminal input reconciles pasted line endings once and preserves two inten
   }
   expect(requests).toBe(2);expect(new Set(clients).size).toBe(2);
   await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await page.reload();await expect(chat.locator('.session-chat-user-text').filter({hasText:'网络地址说明'})).toHaveCount(2);await expect(obsolete).toHaveCount(0);await page.screenshot({path:info.outputPath('terminal-input-correlated-once.png')});
- }finally{if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
+ }finally{
+  if(previousGuard)await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:previousGuard}}}).catch(()=>{});
+  if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

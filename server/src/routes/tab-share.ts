@@ -155,7 +155,7 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
         if (!current) return reply.code(404).send(unavailable);
         if (!current.canAsk || current.binding !== binding) return reply.code(409).send(conversationChanged);
         const guard = await checkSendGuardSubmission(current.session, link.created_by,
-          { input, attachments: [], batch: null, share_link_id: link.id }, guard_token, true);
+          { input, attachments: [], batch: null, share_link_id: link.id }, guard_token, {queued:true});
         const latest = resolveTabShareLink(authorization);
         if (!latest) return reply.code(404).send(unavailable);
         if (!latest.canAsk || latest.binding !== binding) return reply.code(409).send(conversationChanged);
