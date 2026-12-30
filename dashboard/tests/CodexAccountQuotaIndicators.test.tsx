@@ -359,10 +359,35 @@ it.each(['pi','deepseek','opencode','freehand'])('follows the actual subscriptio
   await waitFor(()=>expect(view.container.textContent).toBe('same'));
 });
 
-function codexHeader(id: string) {
+function codexHeader(id: string, phone=false) {
   const session = {cli_type:'codex', agent_environment_id:id, agent_account_label:id} as Session;
-  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} phone={phone} /></QueryClientProvider>;
 }
+
+it('shows the cycle USD per point beside the phone quota only while authorized and current', async () => {
+  client.setQueryData(['auth-status'], {user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  const resetsAt = Math.floor(Date.now()/1000)+86400;
+  const weekly = {...quota(96).quota, resetsAt};
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:weekly});
+  const cycle = {reset_at:new Date(resetsAt*1000).toISOString(),used_percent:4};
+  vi.mocked(fetchJSON).mockResolvedValue({usage:{cycle,rows:[{estimated_usd:90.24,actual_quota:4}]}});
+  render(codexHeader('a',true));
+  const button = await screen.findByRole('button', {name:/96%.*本轮每点额度预估 22\.56 USD/});
+  expect(button.textContent).toBe('96% (22.56)');
+  expect(vi.mocked(fetchJSON).mock.calls.map(([url])=>url)).toEqual(['/codex/environments/a/insights?view=cycle&limit=1']);
+  const key = ['agent-weekly-quota','codex','a'];
+  await act(async()=>{client.setQueryData(key,{quota:{...weekly,stale:true}});});
+  await waitFor(()=>expect(button.textContent).toBe('96%'));
+  await act(async()=>{client.setQueryData(key,{quota:weekly});});
+  expect(await screen.findByText('96% (22.56)')).toBeVisible();
+  await act(async()=>{client.setQueryData(['auth-status'],{user:{id:'member',role:'member'}});});
+  expect(await screen.findByText('96%')).toBeVisible();
+  expect(screen.getByRole('button')).not.toHaveAccessibleName(/本轮每点额度/);
+  expect(fetchJSON).toHaveBeenCalledTimes(1);
+  vi.mocked(fetchJSON).mockReset();
+});
 
 it('shows USD per point from the matching Codex cycle only and clears it on reset, switch or permission loss', async () => {
   client.setQueryData(['auth-status'], {user:{id:'admin',role:'admin'}});

@@ -992,8 +992,9 @@ test.describe('mobile workspace', () => {
     await page.route('**/api/codex/environments', route => route.fulfill({json:{
       environments:[{id:'native',name:'测试账号',enabled:true,auth_mode:'account',kind:'account'}],
     }}));
+    const resetsAt=Math.floor(Date.now()/1000)+4*86400;
     await page.route('**/api/codex/environments/native/quota', route => route.fulfill({json:{
-      quota:{remainingPercent:59,usedPercent:41,checkedAt:new Date().toISOString()},
+      quota:{remainingPercent:59,usedPercent:41,resetsAt,checkedAt:new Date().toISOString()},
     }}));
     await page.route(url => url.pathname === '/api/sessions', async route => {
       const response = await route.fetch();
@@ -1020,9 +1021,10 @@ test.describe('mobile workspace', () => {
       const users=params.get('dimension')==='user';
       if(params.get('view')==='cycle'){
         const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
-        const cycle={start_at:at(-3),checked_at:at(0),reset_at:at(4),quota_checked_at:at(0),used_percent:41,remaining_percent:59};
+        const cycle={start_at:at(-3),checked_at:at(0),reset_at:new Date(resetsAt*1000).toISOString(),quota_checked_at:at(0),used_percent:41,remaining_percent:59};
         const row=(name:string,actual_quota:number|null)=>({name,requests:1623,estimated_usd:552.65,actual_quota,
           tokens:{total_tokens:892600000},usd_coverage:{covered:1623,total:1623}});
+        if(params.get('limit')==='1')return route.fulfill({json:{usage:{cycle,rows:[row('研发工作台',23.72)]}}});
         if(users)return route.fulfill({json:{usage:{cycle,dimension:'user',rows:[row('测试成员',41)]}}});
         return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[row('资料整理',null),row('研发工作台',23.72),row('数据平台与服务监控',12.1),
           ...Array.from({length:9},(_,i)=>row('示例项目'+(i+1),0))]}}});
@@ -1204,6 +1206,7 @@ test.describe('mobile workspace', () => {
     incoming = true;
     notify!();
     await expect(notices).toHaveText('3');
+    const remaining = page.locator('.session-chat-composer:visible').getByText('59% (23.30)',{exact:true});
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(superAgent).toBeHidden({timeout:1500});
@@ -1221,7 +1224,6 @@ test.describe('mobile workspace', () => {
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
       const daily = header.getByRole('group',{name:'当前用户今日用量'});
-      const remaining = page.locator('.session-chat-composer:visible').getByText('59%',{exact:true});
       await expect(header).not.toContainText('59%');
       const tokens = daily.locator('.phone-token-counts');
       await expect(tokens).toHaveText('447.3M (92%)');
@@ -1245,7 +1247,7 @@ test.describe('mobile workspace', () => {
       expect((await tokens.boundingBox())!.y).toBeLessThan((await amount.boundingBox())!.y);
       expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     }
-    await page.locator('.session-chat-composer:visible').getByText('59%',{exact:true}).tap();
+    await remaining.tap();
     const accountRanking=page.getByRole('dialog',{name:'账号项目排名'});
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','数据平台与服务监控',
       ...Array.from({length:9},(_,i)=>'示例项目'+(i+1)),'资料整理']);
@@ -1274,6 +1276,7 @@ test.describe('mobile workspace', () => {
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（4）');
     await expect(accountRanking).toContainText(/00:00 至 00:42/);
     await expect(accountRanking).toContainText('今日耗用 4.00%');
+    await expect(remaining).toBeAttached();
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
     await expect(accountRanking.locator('tbody tr td:last-child')).toHaveText(['1.89%','1.25%','0.61%','0.25%']);
     await accountRanking.screenshot({path:info.outputPath('account-projects.png')});
@@ -1338,7 +1341,9 @@ test.describe('mobile workspace', () => {
       expect(await myRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     }
     await myRanking.screenshot({path:info.outputPath('my-projects.png')});
-    await myRanking.getByRole('rowheader').first().tap();
+    await myRanking.getByRole('button',{name:'展开 数据平台与服务监控'}).tap();
+    await expect(myRanking.getByRole('group',{name:'数据平台与服务监控用量明细'})).toBeVisible();
+    await myRanking.getByRole('button',{name:/关闭/}).tap();
     await expect(myRanking).toBeHidden();
     await notices.tap();
     const alerts = page.getByRole('dialog',{name:'消息通知'});

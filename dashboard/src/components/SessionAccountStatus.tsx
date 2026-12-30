@@ -32,7 +32,7 @@ function CodexAccount({session, phone, user, id}: {id:string; session:Session; p
   const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
   const quota = quotas.get(id);
-  const details = !phone && isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
+  const details = isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
     !query.isError && provider?.auth_mode === 'account' && provider.kind !== 'provider';
   const pointAmount = useCyclePointAmount(id, details && !quota?.isError ? user.id : undefined, quota?.data?.quota);
   if (!provider) return <SessionAccountStatus session={session} phone={phone} />;
@@ -53,7 +53,7 @@ function CodexAccount({session, phone, user, id}: {id:string; session:Session; p
   }} status={{
     ...status, value, pointAmount, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
-    {details && <SubscriptionCredits id={id} />}
+    {!phone && details && <SubscriptionCredits id={id} />}
   </SessionAccountStatus>;
 }
 
@@ -81,7 +81,9 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
     <AccountQuotaTime checkedAt={status?.checkedAt} />
   </span>;
   if (restricted || !name || !report || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
-  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} amount={pointLabel ? amount+'，'+pointLabel : amount} color={status?.color}
+  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} color={status?.color}
+    amount={status?.pointAmount ? `${amount} (${status.pointAmount})` : amount}
+    amountLabel={pointLabel ? amount+'，'+pointLabel : amount}
     account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
 }
 

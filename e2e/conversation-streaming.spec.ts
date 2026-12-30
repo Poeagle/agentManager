@@ -43,8 +43,14 @@ test('renders each native delta before the item completes and keeps one progress
   ];
   await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:accounts}}));
   await page.route(`**/api/sessions/${session.id}/environments`,route=>route.fulfill({json:{current:'native',environments:accounts}}));
+  const resetsAt=Math.floor(Date.now()/1000)+86400;
   await page.route('**/api/codex/environments/*/quota',route=>route.fulfill({json:{quota:{
-    remainingPercent:route.request().url().includes('native')?73:45, checkedAt:new Date().toISOString(),
+    ...(route.request().url().includes('native')?{remainingPercent:73,usedPercent:27,resetsAt}:{remainingPercent:45}),
+    checkedAt:new Date().toISOString(),
+  }}}));
+  await page.route('**/api/codex/environments/native/insights?view=cycle&limit=1',route=>route.fulfill({json:{usage:{
+    cycle:{reset_at:new Date(resetsAt*1000).toISOString(),used_percent:27},
+    rows:[{estimated_usd:609.12,actual_quota:27}],
   }}}));
   let connections=0;
   page.on('websocket',socket=>{
@@ -189,7 +195,7 @@ test('renders each native delta before the item completes and keeps one progress
   const accountName = chat.locator('.phone-account-choice > span');
   await expect(accountName).toHaveText('研发账号');
   await expect(accountName).toBeVisible();
-  await expect(remaining).toHaveText('73%');
+  await expect(remaining).toHaveText('73% (22.56)');
   await expect(chat.locator('.phone-account-choice select')).toHaveValue('native');
   await expect(bar).not.toContainText('研发账号');
   await expect(remaining).not.toContainText('无关账号');
@@ -197,7 +203,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(accountName).toHaveCSS('font-weight', '400');
   expect(await today.locator('strong,b,em').evaluateAll(items => items.map(el => getComputedStyle(el).fontWeight))).toEqual(['400','400','400']);
   await page.setViewportSize({ width: 320, height: 844 });
-  await expect(remaining.getByText('73%')).toBeInViewport({ratio:1});
+  await expect(remaining.getByText('73% (22.56)')).toBeInViewport({ratio:1});
   expect(await today.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
   await expect(context).toBeInViewport({ratio:1});
   expect((await today.boundingBox())!.height).toBeLessThanOrEqual(20);

@@ -258,8 +258,8 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     quota={account.quota} onPeriod={subscription?setCycle:undefined} onClose={onClose}/>;
 }
 
-export function AccountRankingButton({account,userId,isAdmin,amount,color,name,children}:{
-  account:AccountReport;userId:string;isAdmin:boolean;amount:string;color?:string;name:string;children?:ReactNode;
+export function AccountRankingButton({account,userId,isAdmin,amount,amountLabel=amount,color,name,children}:{
+  account:AccountReport;userId:string;isAdmin:boolean;amount:string;amountLabel?:string;color?:string;name:string;children?:ReactNode;
 }) {
   const [open,setOpen]=useState(false);
   const onClose=()=>setOpen(false);
@@ -267,7 +267,7 @@ export function AccountRankingButton({account,userId,isAdmin,amount,color,name,c
   return <>
     {!children && <span className="phone-account-name" title={name}>{name}</span>}
     <button type="button" className={children?'desktop-account':'phone-account'}
-      aria-label={`${name} 当前会话剩余额度或余额 ${amount}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'和用户排名':''}`} style={children?undefined:{color}}
+      aria-label={`${name} 当前会话剩余额度或余额 ${amountLabel}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'和用户排名':''}`} style={children?undefined:{color}}
       aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
       {children || <span>{amount==='暂不可用'?'—':amount}</span>}
     </button>
