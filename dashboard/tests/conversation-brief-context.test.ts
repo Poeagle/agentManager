@@ -52,19 +52,27 @@ it('packs only the five newest rounds and adds the history lookup guide before t
     ['需求 3', '答复 3'], ['需求 4', '答复 4'], ['需求 5', '答复 5'], ['需求 6', '答复 6'], ['需求 7', '答复 7'],
   ]);
   expect(parsed.context).toMatchObject({older_omitted: true, omitted_turns: 2});
-  expect(result.input).toContain(`</agentmanager_brief_context>\n\n${CONVERSATION_HISTORY_HINT}\n\n当前需求：`);
+  expect(result.input).toContain('</agentmanager_brief_context>\n\n当前需求：\n下一项需求');
+  expect(parsed.context).toMatchObject({history_hint: CONVERSATION_HISTORY_HINT});
   expect(parsed.input).toBe('下一项需求');
   expect(result.input).toContain('tool=history');
   expect(result.input).toContain('arguments.action=global');
   expect(result.input).toContain('arguments.action=search');
   expect(result.input).toContain('arguments.action=read 按 message_id');
+  const {history_hint, ...stored} = parsed.context;
+  const revised = result.input.replace(JSON.stringify(parsed.context), JSON.stringify({
+    ...stored, history_hint:'查看归档。\n\n当前需求：\n仍是提示内容。',
+  }));
+  expect(parseBriefContext(revised)?.input).toBe('下一项需求');
   for (const savedGuide of [
+    history_hint,
     '用 history 查阅其他 agent。',
     '查更早对话时用 platform_api.invoke_tool 调用 history.search。',
     '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。',
   ]) {
-    const saved = result.input.replace(CONVERSATION_HISTORY_HINT, savedGuide);
-    expect(parseBriefContext(saved)).toMatchObject({context:parsed.context,input:parsed.input});
+    const saved = result.input.replace(JSON.stringify(parsed.context), JSON.stringify(stored))
+      .replace('</agentmanager_brief_context>', `</agentmanager_brief_context>\n\n${savedGuide}`);
+    expect(parseBriefContext(saved)).toMatchObject({context:stored,input:parsed.input});
   }
 });
 

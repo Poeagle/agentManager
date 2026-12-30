@@ -27,6 +27,7 @@ export interface BriefTurn {
 }
 export interface BriefContext {
   version: 1;
+  history_hint?: string;
   turns: BriefTurn[];
   truncated: boolean;
   older_omitted: boolean;
@@ -38,10 +39,9 @@ export const BRIEF_TURN_LIMIT = 5;
 export const CONVERSATION_HISTORY_HINT = '用 platform_api（action=invoke_tool, tool=history），arguments.action=global 传 query 跨项目查本人的 agent、对话、记忆和制品，context 打开命中。arguments.action=search 查归档，默认本 agent，可传 tab_id。arguments.action=read 按 message_id 读正文。';
 const CLOSE = '\n</agentmanager_brief_context>';
 const REQUEST = '\n\n当前需求：\n';
-export const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
+export const BRIEF_END = CLOSE + REQUEST;
 export {START as BRIEF_START};
-// History stores immutable native input. Parse the envelope independently of
-// the wording of the optional, single-line history hint.
+// Immutable native inputs may have a single-line history hint after the JSON.
 export const BRIEF_BOUNDARY = `${CLOSE}(?:\\n\\n[^\\r\\n]{0,512}history[^\\r\\n]{0,512})?${REQUEST}`;
 const boundary = new RegExp('^' + BRIEF_BOUNDARY);
 const MAX_CONTEXT_BYTES = 32 * 1024;
@@ -55,6 +55,12 @@ const MAX_PROGRESS_CHARS = 320;
 const MAX_PROMPT_KEYS_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).byteLength;
+
+// Dashboards can stay open across deployments. Keep changing prose inside
+// the JSON so that every reader sees the same end of the prefix.
+function renderBriefPrefix(context: BriefContext): string {
+  return START + JSON.stringify({...context, history_hint: CONVERSATION_HISTORY_HINT}) + BRIEF_END;
+}
 
 function excerpt(value: string, limit: number): string {
   if (value.length <= limit) return value;
@@ -76,6 +82,7 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
     if (!value || typeof value !== 'object') return null;
     const context = value as BriefContext;
     if (context.version !== 1 || !Array.isArray(context.turns) || context.turns.length > MAX_PARSED_TURNS ||
+        (context.history_hint !== undefined && typeof context.history_hint !== 'string') ||
         typeof context.truncated !== 'boolean' || typeof context.older_omitted !== 'boolean' ||
         !Number.isSafeInteger(context.omitted_turns) || context.omitted_turns < 0 ||
         context.turns.some((turn, index) => !turn || typeof turn.input !== 'string' ||
@@ -137,7 +144,7 @@ function selectBrief(payload: BriefPayload, context: BriefContext, original: str
       // Keep the questions and result excerpts as cues for archive lookups.
       const compact = turns.map(turn => ({...turn, conclusion:excerpt(turn.conclusion!, 240)}));
       if (!compact.some((t,i)=>t.conclusion !== turns[i].conclusion)) return original;
-      const preview = START + JSON.stringify({...context,turns:compact,truncated:true}) + GUIDED_END;
+      const preview = renderBriefPrefix({...context,turns:compact,truncated:true});
       return bytes(preview) < bytes(original) ? preview : original;
     } else return original;
   }
@@ -151,7 +158,7 @@ function selectBrief(payload: BriefPayload, context: BriefContext, original: str
     kept[0] = {...kept[0], conclusion};
   }
   const result: BriefContext = {...context, turns: kept, omitted_turns: context.omitted_turns + start, truncated: clipped};
-  const selected = START + JSON.stringify(result) + GUIDED_END;
+  const selected = renderBriefPrefix(result);
   return bytes(selected) < bytes(original) ? selected : original;
 }
 
@@ -262,7 +269,7 @@ function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderO
         ...(progress ? {progress} : {}), ...(conclusion ? {conclusion} : {}), ...(attachments?.length ? {attachments} : {})};
     });
     const context: BriefContext = {version: 1, turns: selected, truncated, older_omitted: olderOmitted, omitted_turns: omitted};
-    return START + JSON.stringify(context) + GUIDED_END;
+    return renderBriefPrefix(context);
   };
   const full = render(MAX_FIELD_CHARS);
   if (bytes(full) <= budget) return full;

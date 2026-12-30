@@ -113,7 +113,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.52.1',
+    version:'7.52.2',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -328,7 +328,7 @@ export function getAgentApiContract() {
           expected_native_id: { type: 'string', required: true, description: 'Current native conversation ID from session details.' },
           draft_bytes: { type: 'integer', required: true, description: 'UTF-8 length of the draft, from 0 to 65536 bytes. The server does not need the draft itself.' },
         },
-        response: { prefix: 'The prepared brief context prefix. The caller can append the current draft and shift attachment offsets by the prefix length.' },
+        response: { prefix: 'Append the draft verbatim and shift attachment offsets by the prefix length. The JSON includes history_hint. The fixed boundary after the JSON is independent of the hint wording.' },
         errors: { 400: 'Invalid parameters', 404: 'Session not found or not accessible', 409: 'History unavailable or native binding changed' },
       },
       {

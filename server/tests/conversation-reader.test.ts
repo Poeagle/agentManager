@@ -196,7 +196,10 @@ describe('public conversation pages',()=>{
     const request = () => app.inject({ url: `/api/sessions/chat/conversation/brief?draft_bytes=7&expected_native_id=${id}`, headers: { cookie } });
     const response = await request();
     expect(response.statusCode, response.body).toBe(200);
-    expect(parseBriefContext(response.json().prefix)?.context.turns).toEqual([{ input: 'previous input', conclusion: 'previous answer' }]);
+    const {prefix} = response.json();
+    // An already open dashboard recognizes this fixed boundary across server updates.
+    expect(prefix.endsWith('\n</agentmanager_brief_context>\n\n当前需求：\n')).toBe(true);
+    expect(parseBriefContext(prefix)?.context.turns).toEqual([{ input: 'previous input', conclusion: 'previous answer' }]);
     getDb().prepare('INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset) VALUES(?,?,?,?,0)')
       .run('chat', id, 'later-input', 'hash');
     expect((await request()).statusCode).toBe(409);

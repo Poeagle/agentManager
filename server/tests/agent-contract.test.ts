@@ -13,7 +13,8 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.52.1');
+    expect(contract.version).toBe('7.52.2');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/brief')?.response?.prefix).toContain('history_hint');
     const wallet = contract.endpoints.find(e=>e.path==='/api/codex/balance-groups/:group/insights');
     expect(wallet?.description).toContain('Unlabeled keys');
     expect(wallet?.request?.group?.description).toContain('balance_group');

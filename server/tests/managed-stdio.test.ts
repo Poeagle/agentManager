@@ -1062,6 +1062,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(blocked.json().send_guard).toMatchObject({required_action:'brief',native_id:c.nativeId,can_new:true});
       const brief = await app.inject({url:url+'/conversation/brief?expected_native_id='+c.nativeId+'&draft_bytes=6',headers:{cookie}});
       expect(brief.json().prefix).toContain('111');
+      expect(brief.json().prefix.endsWith('\n</agentmanager_brief_context>\n\n当前需求：\n')).toBe(true);
       const input = brief.json().prefix + draft.input;
       const switched = await post('new-conversation',{expected_native_id:c.nativeId,brief:true,brief_check_input:input});
       expect(switched.json()).toMatchObject({ok:true,send_guard:{native_id:ready,required_action:null}});

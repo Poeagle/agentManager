@@ -179,10 +179,10 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       const dialog=page.getByRole('dialog');
       await expect(dialog).toContainText('1 个 agent');
       await dialog.getByText('取消').click();
-      await rows.first().locator('.workspace-tab-button').click({modifiers:['Control']});
+      await rows.first().locator('.workspace-tab-button').click({modifiers:['ControlOrMeta']});
       await expect(source.locator('[data-move-selected=true]')).toHaveCount(1);
       await rows.last().locator('.workspace-tab-button').click({modifiers:['Shift']});
-      await rows.nth(1).locator('.workspace-tab-button').click({modifiers:['Control']});
+      await rows.nth(1).locator('.workspace-tab-button').click({modifiers:['ControlOrMeta']});
       await expect(source.locator('[data-move-selected=true]')).toHaveCount(2);
       await rows.nth(1).locator('.workspace-tab-button').click({modifiers:['Meta']});
       await expect(source.locator('[data-move-selected=true]')).toHaveCount(3);
@@ -288,6 +288,8 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       await expect(composer).toHaveText('新会话里的草稿');
       await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);
+      expect(sent[0].input[0].text).toContain('归档前的回答 24');
+      expect(sent[0].input[0].text).toContain('</agentmanager_brief_context>\n\n当前需求：\n新会话里的草稿');
       await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
       await expect(chat.locator('.session-chat-feed').getByText('新会话里的草稿',{exact:true})).toBeInViewport({timeout:5000});
       await expect(chat.getByText('Event stream connected')).toBeVisible();
