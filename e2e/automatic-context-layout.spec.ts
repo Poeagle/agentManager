@@ -195,6 +195,8 @@ Platform agent identity: {}
     await update.click();
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
     await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();
+    await expect.soft(changeDetails.getByText('新版本', { exact: true })).toHaveCSS('font-weight', '400', { timeout: 1000 });
+    await expect.soft(editor).toHaveCSS('font-weight', '400', { timeout: 1000 });
     await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeHidden();
     await expect(changeDetails.getByLabel('文件路径')).toHaveCount(0);
     await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');

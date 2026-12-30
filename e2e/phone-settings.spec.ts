@@ -64,7 +64,7 @@ for (const shell of [false, true]) {
       const themes = nav.getByRole('button', { name: '外观', exact: true });
       const account = nav.getByRole('button', { name: '我的账户', exact: true });
       const appearance = dialog.getByRole('group', { name: '手机外观' });
-      await expect(nav.getByRole('button')).toHaveText(['我的账户','Provider','外观','字体大小','刷新应用'], {timeout:1800});
+      await expect(nav.getByRole('button')).toHaveText(['我的账户','Provider','外观','字体与字号','刷新应用'], {timeout:1800});
       await expect(appearance).toBeHidden();
       await expect(change).toHaveCount(0);
       await expect(dialog.getByRole('heading', { name: '我的' })).toHaveCount(0);
@@ -83,16 +83,26 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'midnight');
       await checkStatusSurface('#1e1d1b', 'rgb(30, 29, 27)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
-      const fonts = nav.getByRole('button', { name: '字体大小', exact: true });
+      const fonts = nav.getByRole('button', { name: '字体与字号', exact: true });
       await fonts.tap();
       const sizes = dialog.getByRole('group', { name: '正文字号' });
       const preview = dialog.getByRole('group', { name: '字体预览' }).locator('p').last();
       const question = dialog.getByRole('group', { name: '字体预览' }).locator('p').first();
-      await expect(question).toHaveCSS('font-family', /Inter Variable/, { timeout: 1500 });
+      const family = dialog.getByRole('combobox', { name: '字体', exact: true });
+      await expect(family).toHaveValue('Microsoft YaHei');
+      await expect(question).toHaveCSS('font-family', /^"Microsoft YaHei",/, { timeout: 1500 });
+      await expect(dialog.locator('.phone-font-family [role=status]')).toContainText(/中文.*英文/);
+      await page.screenshot({ path: info.outputPath('phone-font-default.png') });
       await expect(question).toHaveCSS('font-weight', '400');
-      await expect(preview).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
+      await expect(preview).toHaveCSS('font-family', await question.evaluate(el => getComputedStyle(el).fontFamily));
       await expect(preview).toHaveCSS('font-weight', '400');
       await expect(preview).toHaveCSS('font-size', '16px');
+      await family.selectOption('Noto Serif SC');
+      await expect(preview).toHaveCSS('font-family', /Noto Serif SC Variable/);
+      await expect(question).toHaveCSS('font-family', await preview.evaluate(el => getComputedStyle(el).fontFamily));
+      await family.selectOption('Noto Sans SC');
+      await expect(preview).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
+      await expect(dialog.locator('.phone-font-family [role=status]')).toHaveText('内置字体 · 无需安装');
       for (const size of [14, 18, 20, 22]) {
         const button = sizes.getByRole('button', { name: String(size), exact: true });
         await button.tap();
@@ -135,7 +145,7 @@ for (const shell of [false, true]) {
       await expect(html).toHaveAttribute('data-theme', 'light');
       await checkStatusSurface('#fbfaf7', 'rgb(251, 250, 247)');
       await dialog.getByRole('button',{name:'返回管理分类'}).tap();
-      for (const name of ['我的账户', 'Provider', '外观', '字体大小']) {
+      for (const name of ['我的账户', 'Provider', '外观', '字体与字号']) {
         await nav.getByRole('button', { name, exact: true }).tap();
         await expect(dialog.locator('.manager-navigation')).toBeHidden();
         const content = dialog.locator('.manager-content');
@@ -216,7 +226,10 @@ for (const shell of [false, true]) {
             expect(await shortcut.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
             if (width !== 844) await page.screenshot({path:info.outputPath('phone-providers-'+width+'.png')});
           }
-          if (name === '字体大小') {
+          if (name === '字体与字号') {
+            await expect(family).toHaveValue('Noto Sans SC');
+            await expect(preview).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
+            expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
             await expect(sizes.getByRole('button', { name: '22' })).toHaveAttribute('aria-pressed', 'true');
             for (const button of await sizes.getByRole('button').all()) {
               expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
@@ -227,9 +240,11 @@ for (const shell of [false, true]) {
             await page.screenshot({ path: info.outputPath('settings.png') });
         }
         await page.setViewportSize({ width: 390, height: 844 });
-        if (name === '字体大小') {
+        if (name === '字体与字号') {
           await dialog.getByRole('button', { name: '恢复默认' }).tap();
           await expect(preview).toHaveCSS('font-size', '16px');
+          await expect(family).toHaveValue('Microsoft YaHei');
+          await expect(preview).toHaveCSS('font-family', /^"Microsoft YaHei",/);
         }
         const finger = touchScreen(page);
         try {
@@ -319,13 +334,16 @@ test.describe('mobile account sessions',()=>{
     const dialog=page.getByRole('dialog',{name:'平台管理'});
     async function accounts(username:string, expectedSize: number, newSize?: number){
       await me.tap();
-      const fontMenu = dialog.getByRole('button', { name: '字体大小', exact: true });
+      const fontMenu = dialog.getByRole('button', { name: '字体与字号', exact: true });
       await expect(fontMenu).toHaveCSS('font-size', expectedSize + 'px');
+      await fontMenu.tap();
+      const family = dialog.getByRole('combobox', { name: '字体', exact: true });
+      await expect(family).toHaveValue(newSize ? 'Microsoft YaHei' : 'Noto Sans SC');
       if (newSize) {
-        await fontMenu.tap();
+        await family.selectOption(username === other.username ? 'Noto Serif SC' : 'Noto Sans SC');
         await dialog.getByRole('group', { name: '正文字号' }).getByRole('button', { name: String(newSize) }).tap();
-        await dialog.getByRole('button', { name: '返回管理分类' }).tap();
       }
+      await dialog.getByRole('button', { name: '返回管理分类' }).tap();
       if (username === other.username) {
         await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
         await expect(dialog.getByRole('button',{name:/新增上游|添加 Key|Anthropic Messages/})).toHaveCount(0);

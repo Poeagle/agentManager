@@ -30,7 +30,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  };
  await expect(picker).toContainText('阅读默认');
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-size','17px');
- await expect(dialog.getByText('输入框 · Agent 0123')).toHaveCSS('font-weight','410',{timeout:1500});
+ await expect(dialog.getByText('输入框 · Agent 0123')).toHaveCSS('font-weight','400',{timeout:1500});
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-weight','400',{timeout:1200});
  await expect(dialog.getByLabel('字体预览')).toHaveCSS('font-family',/Source Serif 4 Variable.*Noto Serif SC Variable/);
  const client = await page.context().newCDPSession(page);

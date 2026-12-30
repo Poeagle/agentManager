@@ -122,7 +122,7 @@ export function FontPicker({family, onPick, onCustom}: {
             <span>{font.label}<small>{font.source}{font.family && !font.label.includes(font.family) && ' · ' + font.family}</small></span>
             <span style={{
               fontFamily: font.family ? appFontStack(font.family) : 'var(--default-prose-font)',
-              fontWeight: 'var(--prose-weight)',
+              fontWeight: 'var(--app-font-weight)',
             }}>
               阅读与排版 · Agents 123
             </span>

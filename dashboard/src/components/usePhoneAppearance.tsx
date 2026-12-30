@@ -1,4 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
+import { APP_FONT_OPTIONS } from '../lib/app-font';
+import { FontStatus } from './FontPreview';
 import { applyTheme } from '../lib/themes';
 
 const options = [
@@ -8,6 +10,8 @@ const options = [
 ] as const;
 const fontSizes = [14, 16, 18, 20, 22];
 const defaultSize = 16;
+const defaultFamily = 'Microsoft YaHei';
+const families = APP_FONT_OPTIONS.map(option => option.family);
 
 function usePhoneChoice<T extends string | number>(key: string, values: readonly T[], tabDefault?: T) {
   const [choice, setChoice] = useState(() => {
@@ -37,12 +41,18 @@ function usePhoneChoice<T extends string | number>(key: string, values: readonly
 export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?: string) {
   const [choice, setChoice] = usePhoneChoice('agents:phone-appearance:' + user, options.map(([value]) => value));
   const [size, setSize] = usePhoneChoice('agents:phone-font-size:' + user, fontSizes, defaultSize);
+  const [font, setFont] = usePhoneChoice('agents:phone-font-family:' + user, families, defaultFamily);
+  const family = font ?? defaultFamily;
   const fontSize = size ?? defaultSize;
   useLayoutEffect(() => {
     if (!handset) return;
     const style = document.documentElement.style;
     style.setProperty('--phone-font-size', fontSize + 'px');
-    return () => { style.removeProperty('--phone-font-size'); };
+    style.setProperty('--default-prose-font', 'var(--app-font-family)');
+    return () => {
+      style.removeProperty('--phone-font-size');
+      style.removeProperty('--default-prose-font');
+    };
   }, [handset, fontSize]);
 
   const mode = choice ?? (desktopTheme === 'light' ? 'light' : 'midnight');
@@ -63,6 +73,7 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
   }, [handset, mode, desktopTheme]);
   if (!handset) return undefined;
   return {
+    family,
     theme: (
       <section className="phone-appearance" role="group" aria-label="手机外观">
         {options.map(([value, label]) => (
@@ -75,9 +86,21 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
     fontSize: (
       <section className="phone-font-settings">
         <div className="phone-font-label">
-          <span>正文字号（px）</span>
-          <button type="button" disabled={fontSize === defaultSize} onClick={() => setSize(defaultSize)}>恢复默认</button>
+          <label htmlFor="phone-font-family">字体</label>
+          <button type="button" disabled={fontSize === defaultSize && family === defaultFamily}
+            onClick={() => { setFont(defaultFamily); setSize(defaultSize); }}>恢复默认</button>
         </div>
+        <div className="phone-font-family">
+          <select id="phone-font-family" value={family} onChange={event => setFont(event.target.value)}>
+            {APP_FONT_OPTIONS.map(option => (
+              <option key={option.family} value={option.family}>
+                {option.family ? option.label : '系统默认'}
+              </option>
+            ))}
+          </select>
+          <FontStatus key={family} family={family} />
+        </div>
+        <div className="phone-font-label">正文字号（px）</div>
         <div className="phone-appearance" role="group" aria-label="正文字号">
           {fontSizes.map(value => (
             <button type="button" key={value} aria-pressed={fontSize === value} onClick={() => setSize(value)}>
@@ -88,7 +111,7 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
         <p className="phone-font-note">仅在本机当前账号生效，不影响电脑端。</p>
         <div className="phone-font-preview" role="group" aria-label="字体预览">
           <p>今天有哪些安排？</p>
-          <p>上午整理项目资料，下午 3 点开会。会后我会把讨论结果发给你。</p>
+          <p>上午整理 Agent 项目资料，下午 3 点开会。会后我会把讨论结果发给你。</p>
         </div>
       </section>
     ),

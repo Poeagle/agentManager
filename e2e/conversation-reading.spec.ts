@@ -98,8 +98,8 @@ test('conversation controls share the project toolbar and rich content remains n
     await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').first().tap();
     const last = mobile.getByText(latest,{exact:true});
     await expect(last).toBeInViewport();
-    await expect(last).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
-    await expect(mobile.locator('.session-chat-editor:visible')).toHaveCSS('font-weight', '410', {timeout:2000});
+    await expect(last).toHaveCSS('font-family', /^"Microsoft YaHei", .*sans-serif$/);
+    await expect(mobile.locator('.session-chat-editor:visible')).toHaveCSS('font-weight', '400', {timeout:2000});
     await expect(last).toHaveCSS('font-weight', '400');
     await expect(last).toHaveCSS('font-size', '16px');
     await expect.poll(() => knowledgeReads).toBeGreaterThan(0);
@@ -428,7 +428,7 @@ test('conversation controls share the project toolbar and rich content remains n
     for (const [kind,text] of [
       ['list','- 已完成第一步\n- 第二步需要检查项目列表的切换和网络重连情况。'],
       ['code','```js\nconsole.log("hello world");\n```'],
-      ['table','| 名称 | 状态 |\n| --- | --- |\n| 第一项 | 完成 |'],
+      ['table','本次检查覆盖了手机端的常用操作。\n\n> 重新连接后，页面应保留原来的阅读位置。\n\n## 检查结果\n\n| 名称 | 状态 |\n| --- | --- |\n| 图片预览 | 完成 |\n| 网络重连 | 待检查 |'],
     ]) {
       const id='phone-'+kind;
       deliver!(JSON.stringify({type:'history',busy:false,messages:[{...more,id,text}]}));
@@ -442,6 +442,16 @@ test('conversation controls share the project toolbar and rich content remains n
       expect(button.y+button.height/2).toBeLessThan(block.y+block.height);
       samples.push({row,text});
     }
+    const report = area.locator('[data-chat-message-id="phone-table"]');
+    const tableFont = await report.locator('td').first().evaluate(el => getComputedStyle(el).fontFamily);
+    for (const text of [
+      report.locator('p').first(), report.locator('blockquote p'), report.locator('h2'),
+      area.locator('[data-chat-message-id="phone-list"] li').first(),
+      mine.locator('.session-chat-user-text'), editor.locator('.session-chat-editor'),
+    ]) {
+      await expect(text).toHaveCSS('font-family', tableFont);
+    }
+    await expect(area.locator('[data-chat-message-id="phone-code"] code').first()).toHaveCSS('font-family', /monospace/);
     await mobile.screenshot({path:testInfo.outputPath('copy-rich.png')});
     for(const {row,text} of samples){
       await row.getByRole('button',{name:'复制Agent 回复'}).tap();
@@ -578,7 +588,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('font-size', '17px');
   await expect(prose).toHaveCSS('line-height', '30.26px');
   await expect(prose).toHaveCSS('font-weight', '400');
-  await expect(page.locator('body')).toHaveCSS('font-weight', '450');
+  await expect(page.locator('body')).toHaveCSS('font-weight', '400');
   await expect(feed.locator('.session-chat-user-text').first()).toHaveCSS('font-weight', '400');
   await expect(prose).toHaveCSS('color', 'rgb(35, 36, 33)');
   await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
@@ -605,7 +615,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(editor).toHaveCSS('font-family', /Inter Variable/);
   await expect(editor).toHaveCSS('font-kerning', 'normal');
   await expect(editor).toHaveCSS('font-size', '16px');
-  await expect(editor).toHaveCSS('font-weight', '410');
+  await expect(editor).toHaveCSS('font-weight', '400');
   await expect(form).toHaveCSS('border-radius','17px');
   await expect(form.locator('.session-chat-input-tools')).toHaveCSS('border-top-width','0px');
   const setFont = (font: string) => page.evaluate(async name => {
@@ -731,8 +741,8 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
   for (const [text, weight] of [
     [prose,'400'], [settings.getByLabel('字体预览'),'400'],
-    [settings.getByText('输入框 · Agent 0123'),'410'],
-    [feed.locator('.session-chat-user-text').first(),'400'], [editor,'410'],
+    [settings.getByText('输入框 · Agent 0123'),'400'],
+    [feed.locator('.session-chat-user-text').first(),'400'], [editor,'400'],
   ] as const) {
     await expect(text).toHaveCSS('font-family', /^"?Arial"?,/);
     await expect(text).toHaveCSS('font-size','13px',{timeout:2000});

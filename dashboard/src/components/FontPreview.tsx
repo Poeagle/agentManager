@@ -26,7 +26,7 @@ async function checkSample(family: string, sample: string, sans: string, serif: 
   return same(a, first) && same(b, second) ? '已回退' : '部分回退';
 }
 
-export function FontPreview({family}: {family: string}) {
+export function FontStatus({family}: {family: string}) {
   const bundled = bundledFont(family);
   const [status, setStatus] = useState('');
   useEffect(() => {
@@ -46,12 +46,16 @@ export function FontPreview({family}: {family: string}) {
     return () => { current = false; clearTimeout(timer); };
   }, [family, bundled]);
 
+  return <div role="status" className="mb-2 text-xs" style={{color:status.includes('回退')?'var(--accent-ink)':'var(--text-secondary)'}}>
+    {!family ? '默认字体 · 无需安装' : bundled ? '内置字体 · 无需安装' : status || (document.fonts ? '正在检查本机字形…' : '请对照预览')}
+    {status.includes('回退') && '，可改选内置字体'}
+  </div>;
+}
+
+export function FontPreview({family}: {family: string}) {
   return <div className="rounded-xl border p-3" style={{overflowWrap:'anywhere', borderColor:'var(--border)',background:'var(--bg-secondary)'}}>
-    <div role="status" className="mb-2 text-xs" style={{color:status.includes('回退')?'var(--accent-ink)':'var(--text-secondary)'}}>
-      {bundled ? '内置字体 · 无需安装' : status || (document.fonts ? '正在检查本机字形…' : '请对照预览')}
-      {status.includes('回退') && '，可改选内置字体'}
-    </div>
+    <FontStatus key={family} family={family} />
     <div aria-label="字体预览" style={{font:'var(--prose-text)'}}>项目、对话与任务进展 · Agent 0123</div>
-    <div style={{font:'var(--composer-text)'}}>输入框 · Agent 0123</div>
+    <div style={{font:'var(--user-message-text)'}}>输入框 · Agent 0123</div>
   </div>;
 }

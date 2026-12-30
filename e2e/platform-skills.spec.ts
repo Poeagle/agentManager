@@ -618,7 +618,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
     await page.goto('/');
     const tabs = page.getByRole('navigation', { name: '手机主导航' });
     await tabs.getByRole('button', { name: '我的' }).tap();
-    await page.getByRole('button', { name: '字体大小', exact: true }).tap();
+    await page.getByRole('button', { name: '字体与字号', exact: true }).tap();
+    await page.getByRole('combobox', { name: '字体', exact: true }).selectOption('Noto Sans SC');
     await page.getByRole('group', { name: '正文字号' }).getByRole('button', { name: '22' }).tap();
     await page.getByRole('button', { name: '返回管理分类' }).tap();
     await tabs.getByRole('button', { name: 'Agent', exact: true }).tap();
@@ -646,6 +647,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
       const answer = feed.getByText('已保存手机项目列表约定和验收步骤。', { exact: true });
       await expect(answer).toBeVisible();
       await expect(answer).toHaveCSS('font-size', '22px');
+      await expect(answer).toHaveCSS('font-family', /^"Inter Variable", "Noto Sans SC Variable", sans-serif$/);
+      await expect(page.getByRole('textbox', { name: '发送给当前 Agent 的消息' })).toHaveCSS('font-weight', '400');
       await expect(feed.getByText(input.text, { exact: true })).toHaveCSS('font-size', '22px');
       await expect(page.getByRole('textbox', { name: '发送给当前 Agent 的消息' })).toHaveCSS('font-size', '22px');
       let previousBottom = await answer.evaluate(el => el.getBoundingClientRect().bottom);

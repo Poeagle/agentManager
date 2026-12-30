@@ -9,7 +9,7 @@ import {phoneLayout, useTouchPhone, usePhoneWorkspace, type PhonePanel} from './
 import {WorkspaceSearch} from './lib/reading-index';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
-import { Activity, lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Activity, lazy, Suspense, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
 import { api, type AuthUser, type Project, type Session } from './lib/api';
@@ -291,15 +291,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     staleTime: 30_000,
   });
   const phoneAppearance=usePhoneAppearance(handset,authUser.id,appSettings?.settings?.app_theme);
-  useEffect(() => {
+  const phoneFont = phoneAppearance?.family;
+  useLayoutEffect(() => {
     const font = clientFont(authUser.id);
     applyAppFontSize(font.size);
-    applyAppFont(font.family);
+    applyAppFont(phoneFont ?? font.family);
     return () => {
       applyAppFontSize();
       applyAppFont('');
     };
-  }, [authUser.id]);
+  }, [authUser.id, phoneFont]);
 
   const queryClient = useQueryClient();
 

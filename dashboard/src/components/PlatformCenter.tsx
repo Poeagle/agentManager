@@ -63,7 +63,7 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
   const configReadOnly = !hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write');
   const current = showProviders && selected === 'providers' ? {id:'providers', label:'Provider'} :
     phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :
-    phoneMenu && selected === 'fontSize' ? {id:'fontSize', label:'字体大小'} :
+    phoneMenu && selected === 'fontSize' ? {id:'fontSize', label:'字体与字号'} :
     allowed.find((section) => section.id === selected) ?? allowed[0];
   const displayName = currentUser.display_name?.trim();
   function accountToolbar(createButton?: ReactNode, multiple=false) {
@@ -126,7 +126,7 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
                   <Sun size={19} />外观<ChevronRight className="ml-auto" size={16} />
                 </button>
                 <button type="button" onClick={() => { setSelected('fontSize'); setDetail(true); }}>
-                  <Type size={19} />字体大小<ChevronRight className="ml-auto" size={16} />
+                  <Type size={19} />字体与字号<ChevronRight className="ml-auto" size={16} />
                 </button>
                 <button type="button" onClick={() => window.location.reload()}>
                   <RefreshCw size={19} />刷新应用

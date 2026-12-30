@@ -1183,6 +1183,23 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
 }
+.phone-font-family {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 16px;
+  gap: 6px;
+}
+.phone-font-family select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: max(16px, 1rem);
+}
 .phone-font-label {
   display: flex;
   align-items: center;
