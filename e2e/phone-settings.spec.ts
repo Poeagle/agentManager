@@ -89,9 +89,9 @@ for (const shell of [false, true]) {
       const preview = dialog.getByRole('group', { name: '字体预览' }).locator('p').last();
       const question = dialog.getByRole('group', { name: '字体预览' }).locator('p').first();
       await expect(question).toHaveCSS('font-family', /Inter Variable/, { timeout: 1500 });
-      await expect(question).toHaveCSS('font-weight', '450');
+      await expect(question).toHaveCSS('font-weight', '420');
       await expect(preview).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
-      await expect(preview).toHaveCSS('font-weight', '450');
+      await expect(preview).toHaveCSS('font-weight', '420');
       await expect(preview).toHaveCSS('font-size', '16px');
       for (const size of [14, 18, 20, 22]) {
         const button = sizes.getByRole('button', { name: String(size), exact: true });

@@ -54,7 +54,7 @@ export function applyAppFont(value:string|null|undefined):void {
   style.setProperty('--app-font-family', font);
   // A user-selected font also takes precedence over platform-specific reading defaults.
   if (font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
-  else style.setProperty('--prose-text', 'var(--custom-prose-weight) 1rem/1.78 var(--app-font-family)');
+  else style.setProperty('--prose-text', 'var(--chat-font-weight) 1rem/1.78 var(--app-font-family)');
 }
 
 export function applyAppFontSize(value?:string) {
