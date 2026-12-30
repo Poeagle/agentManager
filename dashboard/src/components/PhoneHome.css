@@ -1177,6 +1177,7 @@
   color: var(--text-primary);
 }
 .phone-font-preview p:first-child {
+  font: var(--user-message-text);
   justify-self: end;
   padding: 8px 11px;
   border-radius: 12px;

@@ -13,7 +13,7 @@
 
 .session-chat .session-chat-message.user :is(.session-chat-user-text, .conversation-card-title),
 .session-chat :is(.session-chat-editor, .session-chat-composer textarea) {
-  font: var(--app-font-weight) 1rem/1.65 var(--app-font-family);
+  font: var(--user-message-text);
   font-kerning: normal;
 }
 .session-chat .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
