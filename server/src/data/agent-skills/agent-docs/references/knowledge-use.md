@@ -76,3 +76,10 @@ UTF-8 文本预览直接返回 `content`。二进制文件或超过 256 KiB 的�
 旧版 `skill.read` 若只返回 `content:null`，仍可使用已加载的 `platform_skills.py copy`。脚本路径见当前会话的 Skill 目录。传入 `copy private-platform document-guide ./skill-copy`，获授权时补上 `--owner-id=VALUE`，读取指定项目时补上 `--project-id=VALUE`。
 
 若启动目录已节选，用 `memory.search` 或 `skill.search` 按主题补查。提示范围暂不可用时稍后重试。记忆搜索优先匹配标题、摘要和关键词，也查当前正文索引。旧条目尚未建索引时，每个范围最多补读 48 条正文。`body_search_limited` 表示正文检查不完整，可换用标题或条目标识。查询不会计作任务验证。
+
+## 工作笔记和使用结果
+
+- `memory.working` 读当前 revision 和 notes，可选本人其他 `tab_id` 只读。更新本 agent 用 `{"action":"replace_working","request_id":"notes-1","base_revision":0,"notes":"已定位锁竞争，待复验重启"}`。整份覆盖，最多 4000 字符，空字符串清空，版本冲突重新读取。笔记随 agent 跨会话接续。压缩或移出细节后仍可按需回查归档。
+- `memory.search` 支持中文问句、空格组合和 `推送|发布` 候选词。`match` 说明命中字段和词。本人拥有且可写的其他项目可在 `read` 时带 `history:true` 查看保留版本。
+- 采用经验后可用 `{"action":"use","scope":"project","item_id":"deploy","base_revision":3,"outcome":"passed","reason":"重启后验收通过","request_id":"use-01"}`。结果可选 `adopted`、`passed`、`failed`、`obsolete`、`corrected`、`irrelevant`、`missed`。检索遗漏时写明查询词和适用情境。依据须适合所在范围的读者。
+- 可传 `message_id` 引用本 agent 归档，或用已验收的 `result_message_id` 引用批次结果，accepted 对应 passed，rework 或 rejected 对应 failed。省略时尝试定位当前用户请求。同源委派只计一次，来源无法确认时只记录信号。核对 `feedback.independent_passes`。备用命令 `read-working`、`replace-working` 和 `write-knowledge --scope project`，后者传 `kind: "memory"`、`operation: "use"`。

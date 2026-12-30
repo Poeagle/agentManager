@@ -53,13 +53,17 @@ const privateKnowledgeTabCondition = `id = ? AND created_by_user_id = ? AND priv
   AND NOT EXISTS (SELECT 1 FROM session_user_access WHERE session_id = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM session_share_links WHERE session_id = sessions.id AND expires_at > ?)`;
 
+export function canUsePrivateKnowledgeTab(tabId:string,userId:string) {
+  return !!getDb().prepare(`SELECT 1 FROM sessions WHERE ${privateKnowledgeTabCondition}`).get(tabId,userId,Date.now());
+}
+
 export function claimPrivateKnowledgeTab(tabId: string, userId: string) {
   return getDb().prepare(`UPDATE sessions SET private_knowledge_state = 'used' WHERE ${privateKnowledgeTabCondition}`)
     .run(tabId, userId, Date.now()).changes === 1;
 }
 
 export type KnowledgeKind = 'memory' | 'skill';
-export type KnowledgeSource = { request_message_id?:string; user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
+export type KnowledgeSource = { task_key?:string; request_message_id?:string; user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 type Summary = { preference?: Preference; title: string; description: string; keywords: string[]; startup: boolean };
 type Body = { reference?: string };
 export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
@@ -77,7 +81,9 @@ type Revision = Summary & Body & {
   source: KnowledgeSource; published_by: string; published_at: string;
 };
 type BodySnapshot = { revision:number; sealed:string; recipients?:string[] };
-type Item = { searchText?:string; edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
+export type UseOutcome = 'adopted' | 'passed' | 'failed' | 'obsolete' | 'corrected' | 'irrelevant' | 'missed';
+type UseRecord = { key:string; fingerprint:string; revision:number; outcome:UseOutcome; reason:string; task?:string; at:string };
+type Item = { uses?:UseRecord[]; searchText?:string; edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
   beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
   ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords?: string[]; startup?: boolean; content: string }
@@ -639,8 +645,13 @@ async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => 
     const pendingPath = join(path, '.pending-write.json');
     const pending = await readJson<PendingWrite>(pendingPath);
     if (pending) await finishWrite(scope, pendingPath, pending);
-    const data = await readCatalog(join(path, 'index.json')) ?? { layout: 2, items: [] };
+    const data: Catalog = await readCatalog(join(path, 'index.json')) ?? { layout: 2, items: [] };
     if (data.layout === undefined) await migrateCatalog(scope, data);
+    if (data.dreams && data.dreams.format !== 2) {
+      const migrated = {...data, dreams: migrateDreamLog(data.dreams)};
+      await atomicWrite(join(path, 'index.json'), JSON.stringify(migrated) + '\n');
+      return action(migrated);
+    }
     return action(data);
   });
   mutations.set(path, running);
@@ -1165,13 +1176,12 @@ export async function* knowledgeLocations(): AsyncGenerator<KnowledgeScope> {
   }
 }
 
-// Retire unaccepted drafts without executing them. Shift the version because undo
-// indexes may move. Reads are side-effect free; the next mutation stores the result.
-function currentDreamLog(log?: DreamLog): DreamLog | undefined {
-  // Older AI passes marked an entire batch seen even when only one ID was returned.
-  if (log?.settings.ai && !log.individualReview) log={...log,seen:{}};
-  if (!log || !log.runs.some(r => r.proposals.some(p => ['pending','dismissed'].includes(p.status)))) return log;
-  const seen = {...log.seen};
+// Migrate once under the catalog lock. Invalidating shifted undo indexes keeps
+// an old client from undoing the wrong proposal after a draft is retired.
+function migrateDreamLog({individualReview,...log}: DreamLog & {individualReview?: boolean}): DreamLog {
+  const seen = log.settings.ai && !individualReview ? {} : {...log.seen};
+  const current = {...log, format: 2 as const, seen};
+  if (!log.runs.some(r => r.proposals.some(p => ['pending','dismissed'].includes(p.status)))) return current;
   const runs = log.runs.map(run => {
     const proposals = run.proposals.filter(p => {
       if (String(p.status) === 'pending') {
@@ -1185,29 +1195,50 @@ function currentDreamLog(log?: DreamLog): DreamLog | undefined {
     const skipped = run.count - proposals.reduce((n,p) => n+p.before.filter(d=>d.kind==='memory').length,0);
     return {...run,proposals,skipped};
   });
-  return {...log,runs,seen,version:log.version+1};
+  return {...current,runs,version:log.version+1};
 }
 
 export function readDreamLog(scope: KnowledgeScope) {
-  return withCatalog(scope, async data => currentDreamLog(data.dreams));
+  return withCatalog(scope, async data => data.dreams);
 }
 
-// Only the latest comparison retains a body diff. Require two separate
-// successful reports about that same text, never two reads or a dream rewrite.
-function hasRepeatedValidation(item: Item) {
-  const [prior,current] = item.versions.slice(-2);
-  if (!prior || !current || item.marks?.body.length !== 0 || prior.title !== current.title ||
-      prior.description !== current.description || prior.archived) return false;
-  const independent = prior.source.tab_id !== current.source.tab_id ||
-    (prior.source.request_message_id && current.source.request_message_id
-      ? prior.source.request_message_id !== current.source.request_message_id
-      : prior.conversation_started_at && current.conversation_started_at &&
-        prior.conversation_started_at !== current.conversation_started_at);
-  const report = (v: Revision) => v.reason.replace(/\s+/g,'');
-  return !!independent && report(prior) !== report(current) &&
-    [prior,current].every(v=>v.operation === 'write' && v.source.tab_id &&
-      !/未通过|未验证|待验证|失败|未完成|不通过|未复验|failed|pending/i.test(report(v)) &&
-      /(?:实测|验收|复验|验证|回归|演练)(?:已)?通过|tests?passed/i.test(report(v)));
+// Only current-version, independently attributable outcomes can qualify a
+// workflow. Feedback never rewrites the memory or changes its public history.
+function useSummary(item:Item) {
+  const revision=item.versions.at(-1)?.revision;
+  const records=(item.uses ?? []).filter(r=>r.revision===revision);
+  const tasks=new Set<string>();
+  let value=0;
+  for (const r of records) {
+    if (['failed','corrected','obsolete'].includes(r.outcome)) {tasks.clear();value=-2;}
+    if (r.outcome==='passed' && r.task) {tasks.add(r.task);value=tasks.size;}
+  }
+  return {value,passed:tasks.size,signals:records.slice(-6).map(({outcome,reason,at})=>({outcome,reason,at}))};
+}
+
+export async function recordMemoryUse(scope: KnowledgeScope, input: {
+  item_id:string; base_revision:number; request_id:string; outcome:UseOutcome; reason:string; message_id?:string;
+}, source:KnowledgeSource) {
+  const key=createHash('sha256').update(JSON.stringify([source.user_id,input.request_id])).digest('hex').slice(0,32);
+  const fingerprint=createHash('sha256').update(JSON.stringify([source.user_id,source.tab_id,input])).digest('hex');
+  const receipt=await mutate(scope,async data=>{
+    if ('userId' in scope && source.user_id!==scope.userId) throw new KnowledgeError(403,'只能反馈自己的个人记忆');
+    const item=itemFor(data,'memory',input.item_id);
+    const v=item?.versions.at(-1);
+    if (!item || !v || v.archived) throw new KnowledgeError(404,'找不到当前记忆');
+    const previous=item.uses?.find(r=>r.key===key);
+    if (previous && previous.fingerprint!==fingerprint) throw new KnowledgeError(409,'请求 ID 对应另一项反馈');
+    if (!previous) {
+      if (v.revision!==input.base_revision) throw new KnowledgeError(409,'记忆已更新，请核对使用的版本');
+      const task=source.task_key;
+      item.uses=[...(item.uses ?? []).slice(-31),{key,fingerprint,task,revision:v.revision,outcome:input.outcome,
+        reason:input.reason,at:new Date().toISOString()}];
+      if (data.dreams) delete data.dreams.seen['memory:'+item.id];
+    }
+    return {item_id:item.id,revision:input.base_revision,outcome:input.outcome,independent_passes:useSummary(item).passed};
+  });
+  onMemoryWritten?.(scope);
+  return receipt;
 }
 
 // Planning runs outside the write lock. Verify the same catalog and recipient set again before commit.
@@ -1219,17 +1250,22 @@ function dreamEntries(scope: KnowledgeScope, data: Catalog) {
       scope:scope.scope, kind:item.kind, itemId:item.id, projectId:'projectId' in scope ? scope.projectId : undefined,
     }).length) return [];
     const {title,description,keywords,startup,revision} = v;
-    return [{id:item.id,kind:item.kind,title,description,keywords,startup,revision}];
+    return [{id:item.id,kind:item.kind,title,description,keywords,startup,revision,
+      signal:item.uses?.at(-1)?.key}];
   });
 }
 
 // Project lists need only metadata. Never open the bodies or send undo snapshots for a summary.
-export function dreamInventory(scope: KnowledgeScope) {
+export function needsDreamCheck(log:DreamLog|undefined,key:string,revision:number,now:number) {
+  return log?.seen[key]!==revision || (log.nextCheck?.[key] ?? Infinity)<=now;
+}
+
+export function dreamInventory(scope: KnowledgeScope,now=Date.now()) {
   return withCatalog(scope, async data => {
     const entries = dreamEntries(scope,data);
-    const log = currentDreamLog(data.dreams);
+    const log = data.dreams;
     const memories = entries.filter(d => d.kind==='memory');
-    const changed = entries.filter(d => log?.seen[d.kind+':'+d.id] !== d.revision);
+    const changed = entries.filter(d => needsDreamCheck(log,d.kind+':'+d.id,d.revision,now));
     const pending = changed.filter(d => d.kind==='memory').length;
     return {log, memories, inventory:{memories:memories.length, skills:entries.length-memories.length,
       pending, changedSkills:changed.length-pending}};
@@ -1242,28 +1278,44 @@ export function dreamSnapshot(scope: KnowledgeScope) {
     if (entries.length > 2000) throw new KnowledgeError(413,'当前范围超过 2000 条，请先分批整理');
     const docs = [];
     let bytes = 0;
-    for (const entry of entries) {
+    for (const {signal,...entry} of entries) {
       const content = (await readText(await bodyPath(scope,entry.kind,entry.id))).trim();
       bytes += Buffer.byteLength(content);
       if (bytes > 8*1024*1024) throw new KnowledgeError(413,'整理正文超过 8 MiB');
       docs.push({...entry,content});
     }
     const eligible = new Set(entries.filter(d=>d.kind==='memory').map(d=>d.id));
-    const validated = new Set(data.items.filter(item => item.kind === 'memory' && eligible.has(item.id) &&
-      hasRepeatedValidation(item)).map(item => item.id));
-    return {docs, validated, token: JSON.stringify(entries), log:currentDreamLog(data.dreams)};
+    const validated = new Set<string>();
+    const evidence=new Map<string,ReturnType<typeof useSummary>>();
+    for (const item of data.items) if (item.kind==='memory' && eligible.has(item.id) && item.uses?.length) {
+      const summary=useSummary(item);
+      evidence.set(item.id,summary);
+      if (summary.passed>=2) validated.add(item.id);
+    }
+    return {docs, validated, evidence, token: JSON.stringify(entries), log:data.dreams};
   });
 }
 
 export async function commitDream(scope: KnowledgeScope, userId: string, version: number, authorize: () => void,
-  update: (log: DreamLog | undefined, write: (input: KnowledgeChange | {operation:'verify';kind:KnowledgeKind;item_id:string;base_revision:number}) => Promise<void>) => Promise<DreamLog>,
+  update: (log: DreamLog | undefined, write: (input: KnowledgeChange | {operation:'verify';kind:KnowledgeKind;item_id:string;base_revision:number}) => Promise<void>, stale:Set<string>) => Promise<DreamLog>,
   token?: string) {
   const notices: KnowledgeNoticeInput[] = [];
   const log = await mutate(scope, async (data, stage) => {
     authorize();
-    data.dreams = currentDreamLog(data.dreams);
-    if ((data.dreams?.version ?? 0) !== version || (token && JSON.stringify(dreamEntries(scope,data)) !== token))
+    if ((data.dreams?.version ?? 0) !== version)
       throw new KnowledgeError(409,'知识或梦境已更新，请刷新重试');
+    const stale=new Set<string>();
+    if (token) {
+      const current=dreamEntries(scope,data);
+      const previous=JSON.parse(token) as typeof current;
+      const live=new Map(current.map(d=>[d.kind+':'+d.id,JSON.stringify(d)]));
+      for (const doc of previous) {
+        const key=doc.kind+':'+doc.id;
+        if (live.get(key)!==JSON.stringify(doc)) stale.add(key);
+        live.delete(key);
+      }
+      for (const key of live.keys()) stale.add(key);
+    }
     const bodies: CurrentBody[] = [];
     data.dreams = await update(data.dreams, async input => {
       const item = itemFor(data,input.kind,input.item_id);
@@ -1275,7 +1327,7 @@ export async function commitDream(scope: KnowledgeScope, userId: string, version
         return;
       }
       await stageKnowledge(scope,data,change => bodies.push(change.body),notices,input,{user_id:userId},undefined,false,true);
-    });
+    },stale);
     authorize();
     if (bodies.length) stage({bodies});
     return data.dreams;
@@ -1334,17 +1386,34 @@ export function knowledgeTitleKey(title: string) {
   return title.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function knowledgeScore(query?: string) {
-  const words = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  const queryTitle = words.join(' ');
-  return (id: string, version: Summary) => {
-    if (!words.length) return 0;
-    const fields = [id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
-    const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
-    if (scores.some(score => !score)) return -1;
-    const exactTitleBonus = knowledgeTitleKey(fields[1]) === queryTitle ? words.length * 2 : 0;
-    return exactTitleBonus + scores.reduce((sum, score) => sum + score, 0);
+// Spaces remain conjunctive. A pipe gives explicit alternatives. Only a
+// single natural-language question can fall back to segmented matches.
+function knowledgeQuery(query = '') {
+  const normalized = knowledgeTitleKey(query);
+  const alternatives = normalized.split('|').map(part=>part.trim().split(/\s+/).filter(Boolean)).filter(words=>words.length);
+  const segments = alternatives.length===1 && alternatives[0].length===1 && /^[\p{Script=Han}]{5,}[？?]?$/u.test(normalized)
+    ? [...new Intl.Segmenter('zh',{granularity:'word'}).segment(normalized)].filter(s=>s.isWordLike && s.segment.length>=2).map(s=>s.segment) : [];
+  return (fields:string[]) => {
+    if (!alternatives.length) return {score:0,terms:[]};
+    let score=-1, terms:string[]=[];
+    for (const words of alternatives) {
+      const values=words.map(word=>fields.reduce((best,f)=>Math.max(best,f===word?2:f.includes(word)?1:0),0));
+      if (values.includes(0)) continue;
+      const rank=2+values.reduce((sum,v)=>sum+v,0)/words.length;
+      if (rank>score) {score=rank;terms=words;}
+    }
+    if (score<0 && segments.length) {
+      terms=segments.filter(word=>fields.some(f=>f.includes(word)));
+      if (terms.length) score=terms.length/segments.length;
+    }
+    if (fields[1] && knowledgeTitleKey(fields[1])===normalized) return {score:5,terms:[normalized]};
+    return {score,terms};
   };
+}
+
+function knowledgeScore(query?:string) {
+  const match=knowledgeQuery(query);
+  return (id:string,v:Summary)=>match([id,v.title,v.description,...v.keywords].map(s=>s.toLowerCase())).score;
 }
 
 // Only pre-existing entries need a file walk. Warm on catalog use, never
@@ -1385,7 +1454,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
   const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
   const misses: {id:string; version:Revision}[]=[];
-  const words=filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  const match=knowledgeQuery(filter.q);
   const candidates = items.flatMap(item => {
     if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
     const version = item.versions.at(-1);
@@ -1396,7 +1465,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
       if (options.bodyBudget && item.kind==='memory' && !version.archived) {
         const text=item.searchText ?? memoryTexts.get(items)?.get(item.id);
         if (text === undefined) misses.push({id:item.id,version});
-        else if (words.every(word => text.includes(word)))
+        else if (match([text]).score>=0)
           return [{score:0,item:{scope:scope.scope,kind:item.kind,id:item.id,...publicRevision(version)}}];
       }
       return [];
@@ -1416,7 +1485,7 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
       await Promise.all(misses.slice(i,Math.min(i+4,count)).map(async ({id,version})=>{
         try {
           const body=await memorySearchText(scope,items,id);
-          if(words.every(w=>body.includes(w)))candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
+          if(match([body]).score>=0)candidates.push({score:0,item:{scope:scope.scope,kind:'memory',id,...publicRevision(version)}});
         } catch { budget.limited=true; }
       }));
     }
@@ -1424,9 +1493,12 @@ async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, f
   const count = ranking ?? (options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0);
   const priority = (value: Summary) => !value.preference ? 0 : value.preference.status === 'explicit' ? 2
     : confirmedPreference(value.preference) ? 1 : -1;
+  const values = new Map(items.filter(i=>i.uses?.length).map(i=>[i.kind+':'+i.id, useSummary(i).value]));
+  const value = (item:{kind:string;id:string})=>values.get(item.kind+':'+item.id) ?? 0;
   const matches = candidates.sort((a, b) => b.score - a.score
     || priority(b.item) - priority(a.item)
-    || count(b.item.kind, b.item.id) - count(a.item.kind, a.item.id)
+    || value(b.item) - value(a.item)
+    || Math.min(3,count(b.item.kind,b.item.id)) - Math.min(3,count(a.item.kind,a.item.id))
     || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
     .slice(offset, offset + filter.limit);
   if (!options.includePreview) return matches.map(({ item }) => item);
@@ -1495,8 +1567,12 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
     return [...withKnowledgeReadCounts(scope, items), ...granted];
   }));
   // Stable sorting keeps the scope and ownership priority for equally relevant matches.
-  const scoreOf = knowledgeScore(filter.q);
-  const ranked = groups.flat().map(item => ({ item, score: scoreOf(item.id, item) }))
+  const match = knowledgeQuery(filter.q);
+  const ranked = groups.flat().map(item => {
+    const {score,terms}=match([item.id,item.title,item.description,...item.keywords].map(f=>f.toLowerCase()));
+    const basis=score<0 ? {field:'body'} : {field:'metadata',terms};
+    return {item:filter.q ? {...item,match:basis} : item,score};
+  })
     .sort((a, b) => b.score - a.score);
   return { ...(limited ? {body_search_limited:true} : {}), items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
 }

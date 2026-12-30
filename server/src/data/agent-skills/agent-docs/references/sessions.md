@@ -134,3 +134,11 @@ OpenCode、dsh、Pi 和 Freehand 在长时间闲置后，服务端可能已为�
 浏览器以当前用户身份调用 `POST /api/sessions/prepare`，例如 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"codex","environment_id":"native","count":1}`。可带与创建相同的 `launch_preference`。项目目录中 `idle_prepare:true` 表示支持网页预备。Codex 一次可准备 1 至 50 条。OpenCode、dsh、Pi 和 Freehand 一次准备一条，示例为 `{"project_id":"项目ID","project_path":"项目登记路径","cli_type":"pi","environment_id":"获授权的 Provider ID","launch_preference":{"model_id":"已启用的模型"}}`。收到 `ready:true` 只表示预备完成。随后同一账号通过 `POST /api/sessions` 逐个领取，使用相同选项，去掉 `count` 并添加 `require_prepared:true`。缺少匹配预留返回 409，先刷新准备状态。禁止重复提交结果未知的创建请求。
 
 这两个预热入口仅限浏览器登录身份。预备身份只允许 MCP 握手、存活检查和发现工具，不能调用工具。预读的共享目录在领取时复核版本和权限，预备线程不含个人知识或历史。受管 agent 直接调用普通创建接口，等待 `running` 和原生 ID 后再发送。兼容的 `background_start:true` 返回 202 时尚未就绪。
+
+## 跟进项目会话
+
+从渠道直发给已有项目会话时先确认目标 `session_id`、写权限和当前原生 ID。通过 `platform_api.call` 调用 `POST /api/sessions/:id/input`。正文例如 `{"input":"复验后回传结果","source":"conversation","client_id":"review-01","expected_native_id":"opaque-native-id","after_current_turn":true}`。外层另传本次调用的 `request_id`。仅在要等本轮结束时传 `after_current_turn:true`，给子 agent 派工用 `agents.send`。
+
+目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 传 `brief:true` 在同一 agent 接续，新会话有自己的原生 ID。Codex 启动可以复用对应 Engine 已读取的模型目录，目录刷新在后台执行。模型未在快照中确认可用时，平台会向对应 Engine 核验。新开触发 Codex 自动换号时用回执 `account_handoff.native_id` 和 `account_handoff.environment_id` 核对后续接收。需要保留原生 ID 时具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
+
+`202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id` 以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。

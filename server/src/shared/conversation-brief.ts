@@ -35,20 +35,20 @@ export interface BriefContext {
 
 const START = '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n';
 export const BRIEF_TURN_LIMIT = 5;
-export const CONVERSATION_HISTORY_HINT = '按需回查本 agent 的对话归档。用 platform_api（action=invoke_tool, tool=history），arguments.action=search 浏览或搜索，arguments.action=read 按 message_id 读正文。';
+export const CONVERSATION_HISTORY_HINT = '用 platform_api（action=invoke_tool, tool=history），arguments.action=global 传 query 跨项目查本人的 agent、对话、记忆和制品，context 打开命中。arguments.action=search 查归档，默认本 agent，可传 tab_id。arguments.action=read 按 message_id 读正文。';
 const CLOSE = '\n</agentmanager_brief_context>';
 const REQUEST = '\n\n当前需求：\n';
-const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
-const PREVIOUS_GUIDED_END = `${CLOSE}\n\n查更早对话时用 platform_api.invoke_tool 调用 history.search。${REQUEST}`;
-const DIRECT_TOOL_END = `${CLOSE}\n\n如需查看更早的对话，请调用平台 MCP 的 \`history\` 工具。${REQUEST}`;
-const LEGACY_END = CLOSE + REQUEST;
+export const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
 export {START as BRIEF_START};
-export const BRIEF_ENDINGS = [GUIDED_END, PREVIOUS_GUIDED_END, DIRECT_TOOL_END, LEGACY_END] as const;
+// History stores immutable native input. Parse the envelope independently of
+// the wording of the optional, single-line history hint.
+export const BRIEF_BOUNDARY = `${CLOSE}(?:\\n\\n[^\\r\\n]{0,512}history[^\\r\\n]{0,512})?${REQUEST}`;
+const boundary = new RegExp('^' + BRIEF_BOUNDARY);
 const MAX_CONTEXT_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_HISTORY_ATTEMPTS = 3;
 const MAX_PAGES = 12;
-const LEGACY_MAX_TURNS = 1000;
+const MAX_PARSED_TURNS = 1000;
 const MAX_EMPTY_PAGES = 12;
 const MAX_FIELD_CHARS = 8192;
 const MAX_PROGRESS_CHARS = 320;
@@ -69,13 +69,13 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
   if (!text.startsWith(START)) return null;
   const end = text.indexOf(CLOSE, START.length);
   if (end < 0 || bytes(text.slice(0, end)) > MAX_CONTEXT_BYTES) return null;
-  const ending = BRIEF_ENDINGS.find(candidate => text.startsWith(candidate, end));
+  const ending = boundary.exec(text.slice(end, end + 1200))?.[0];
   if (!ending) return null;
   try {
     const value: unknown = JSON.parse(text.slice(START.length, end));
     if (!value || typeof value !== 'object') return null;
     const context = value as BriefContext;
-    if (context.version !== 1 || !Array.isArray(context.turns) || context.turns.length > LEGACY_MAX_TURNS ||
+    if (context.version !== 1 || !Array.isArray(context.turns) || context.turns.length > MAX_PARSED_TURNS ||
         typeof context.truncated !== 'boolean' || typeof context.older_omitted !== 'boolean' ||
         !Number.isSafeInteger(context.omitted_turns) || context.omitted_turns < 0 ||
         context.turns.some((turn, index) => !turn || typeof turn.input !== 'string' ||

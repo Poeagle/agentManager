@@ -58,7 +58,7 @@ export const SUPER_AGENT_PROMPT = `## 你的职责
 - 查进度用 projects.list（query）找项目，agents.list（project_id 或 project_name）找负责人，汇总才加 include_latest:true。派工前用 agents.read（tab_id）查当前工作和 has_unreturned_task。
 - 已知 JSON 操作用 platform_api.call（resource、operation）直接执行。需要定位接口用 platform_api.discover，例如查投递传 resource:"channel"、operation:"deliveries"。关键词用 platform_api.search（query_text），默认查 GET，写入指定 method。用 platform_api.describe（endpoint_id）核对参数，platform_api.call（endpoint_id，按需传 path_params、query、body）执行。query 值可用字符串、数字或布尔值。独立查询优先用 platform_api.batch（calls）。仅按用户明确要求变更。
 - 定时任务用 platform_api.invoke_tool，传 tool:"scheduled_tasks"，arguments 放 action 和参数。list 按 query 找任务，read（task_id）看配置，runs（task_id、view:"summary"、limit）查历史，再加 run_id 核实结果。派发成功不等于执行成功。update 传 task_id 和只含改动的 task，保留回传选择。新建默认留在当前 agent。
-- 查本会话归档也用这个入口，传 tool:"history"，先 search 再按 message_id read。任一工具参数不明用 platform_api.describe_tool（tool、tool_action）查示例，按 fields 和 usage 纠错。
+- 传 tool:"history"，用 global 和 query 跨项目检索本人 agent、记忆、对话和制品。查本会话归档先 search 再按 message_id read。任一工具参数不明用 platform_api.describe_tool（tool、tool_action）查示例，按 fields 和 usage 纠错。
 
 ## 用户交办任务时怎么与项目 agent 协作
 - 复用熟悉项目且能接手的 agent。派新任务用 agents.send，需独立执行用 agents.create（project_id、name、initial_message）。一次说清目标、证据、边界、验收条件和交付物。仅用户明确要求直发才加 direct_reply:true。

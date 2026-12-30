@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.51.0');
+    expect(contract.version).toBe('7.52.0');
     const wallet = contract.endpoints.find(e=>e.path==='/api/codex/balance-groups/:group/insights');
     expect(wallet?.description).toContain('Unlabeled keys');
     expect(wallet?.request?.group?.description).toContain('balance_group');
@@ -285,6 +285,14 @@ describe('Agent API contract', () => {
       'GET /api/agent/capabilities',
       'GET /api/agent-docs/capabilities',
       'GET /api/agent-docs/apis',
+      'GET /api/agent-docs/memory/global',
+      'GET /api/agent-docs/memory/context',
+      'GET /api/agent-docs/memory/artifacts',
+      'GET /api/agent-docs/memory/artifact',
+      'GET /api/agent-docs/knowledge/working',
+      'POST /api/agent-docs/knowledge/working',
+      'GET /api/agent-docs/meter',
+      'POST /api/agent-docs/batches/:id/review',
       'GET /api/agent-docs/memory',
       'GET /api/agent-docs/memory/:id',
       'GET /api/agent-docs/knowledge',

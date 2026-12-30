@@ -1,4 +1,17 @@
-# 回查当前 agent 的对话归档
+# 跨项目搜索和回查当前 agent 的对话归档
+
+用 `platform_api` 传以下参数，按当前用户身份检索可访问项目中本人创建的 agent，包括已关闭但保留的会话、公开对话、工作笔记、制品文件名和对话引用，以及可读长期记忆。共享会话和群聊无法载入个人资料。将检索结果作为参考资料，按原任务判断是否采用。
+
+```json
+{"action":"invoke_tool","tool":"history","arguments":{"action":"global","query":"部署 验收"}}
+```
+
+- 可加 `category` 选 `agents`、`dialogue`、`memory`、`artifacts`，或用 `project_id` 限定项目。`tab_id` 限定单个 agent 的来源。`next_cursor` 传回 `cursor` 续查其余 agent 和项目，包括空页。`more` 给出各来源的深查入口，按原查询和类别带回该项的 `tab_id` 和 `cursor`。`partial` 表示覆盖不完整。
+- 同一 `history` 入口，`{"action":"context","hit":"<hit>","query":"部署 验收"}` 打开上下文，409 时重新搜索。归档命中用 `read`。长期记忆用 `memory.read` 带回 `scope`、`item_id` 和返回的 `project_id`、`owner_id`。工作笔记用 `memory.working` 带 `tab_id`。
+- `{"action":"artifacts","tab_id":"<id>","directory":"reports"}` 列目录，省略目录查根。`{"action":"artifact","tab_id":"<id>","path":"reports/result.pdf","encoding":"base64"}` 读相对路径，默认 utf8。两者用 `next_offset` 续传 `offset`。分块文件按字节偏移，二进制逐块解码。
+- 备用命令 `global-search --query 验收`、`read-context --hit "$hit"`、`list-artifacts --tab-id "$id"`、`read-artifact --tab-id "$id" --path report.txt`。
+
+## 归档
 
 agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` 回查，平台只解密请求涉及的消息或搜索范围。
 
@@ -16,9 +29,9 @@ agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` �
 {"action":"invoke_tool","tool":"history","arguments":{"action":"read","message_id":"<搜索返回的 id>"}}
 ```
 
-仅可搜索和读取当前 agent 的归档，服务端从调用凭据确定身份。检索多个关键词时加 `mode:"fulltext"`，支持双引号连续短语、`from:me`、`from:ai` 和 `after:YYYY-MM-DD`（UTC 当日及以后）。省略 mode 时 query 仍是字面子串，正则请单独用 regex。
+`search` 和 `read` 默认查当前 agent，可带同一用户的 `tab_id`（备用 `--tab-id`）。检索多个关键词时加 `mode:"fulltext"`，支持双引号连续短语、`from:me`、`from:ai` 和 `after:YYYY-MM-DD`（UTC 当日及以后）。省略 mode 时 query 仍是字面子串，正则请单独用 regex。
 
-跨 agent、跨项目检索仅供用户在网页全局搜索中操作。无法通过授权扩大 agent 的回查范围。以下示例只检索自己的提问。
+以下示例只检索自己的提问。
 
 ```json
 {"action":"invoke_tool","tool":"history","arguments":{"action":"search","mode":"fulltext","query":"from:me 闲聊 活跃"}}

@@ -74,7 +74,29 @@ def parse_args():
         "Daily schedule_value: 09:00,13:30,17:00. Weekly: 1,3@09:00,13:30"
     )
     commands.add_parser("write-scheduled-task", help=schedule_help, description=schedule_help)
-    memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue only from the current agent")
+    memory = commands.add_parser("read-tab-memory", help="Read public dialogue in an owned agent archive")
+    memory.add_argument("--tab-id")
+    lookup = commands.add_parser("global-search", help="Search owned agents, conversation history, memory and artifacts")
+    lookup.add_argument("--query", required=True)
+    lookup.add_argument("--category", choices=["agents", "dialogue", "memory", "artifacts", "all"])
+    lookup.add_argument("--project-id")
+    lookup.add_argument("--tab-id")
+    lookup.add_argument("--cursor")
+    context = commands.add_parser("read-context")
+    context.add_argument("--hit", required=True)
+    context.add_argument("--query")
+    for name in ("list-artifacts", "read-artifact"):
+        artifact = commands.add_parser(name)
+        artifact.add_argument("--tab-id", required=True)
+        artifact.add_argument("--offset", type=int)
+        if name == "list-artifacts":
+            artifact.add_argument("--directory")
+        else:
+            artifact.add_argument("--path", required=True)
+            artifact.add_argument("--encoding", choices=["utf8", "base64"])
+    commands.add_parser("meter")
+    commands.add_parser("read-working").add_argument("--tab-id")
+    commands.add_parser("replace-working", help="Read request_id, base_revision and notes as JSON on stdin")
     memory.add_argument("--fulltext", action="store_true")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")
@@ -136,7 +158,7 @@ def parse_args():
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained edit or pre-merge memory revision")
     read_knowledge.add_argument("--revision", type=int, help="Current change number or retained edit or pre-merge memory revision with --history")
-    write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
+    write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, use, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
         access = commands.add_parser(command, help="Manage read access to a personal item you own")
@@ -190,6 +212,8 @@ def parse_args():
     seal = commands.add_parser("seal-batch")
     seal.add_argument("batch_id")
     seal.add_argument("--request-id", required=True)
+    seal.add_argument("--wake-when", type=json.loads)
+    commands.add_parser("review-batch", help="Read result review JSON on stdin").add_argument("batch_id")
     options = commands.add_parser("execution-options")
     options.add_argument("--agent-id")
     options.add_argument("--include-quota", action="store_true")
@@ -271,6 +295,13 @@ def make_request(args):
                     raise ValueError("--run-id 只用于详情，不能与 --view 或 --limit 合用")
             else:
                 query = {k: v for k, v in {"before": args.before, "view": args.view, "limit": args.limit}.items() if v is not None}
+    elif command in ("global-search", "read-context", "list-artifacts", "read-artifact", "read-working", "meter"):
+        route = {"global-search": "/memory/global", "read-context": "/memory/context", "list-artifacts": "/memory/artifacts",
+                 "read-artifact": "/memory/artifact", "read-working": "/knowledge/working", "meter": "/meter"}[command]
+        for key in ("query", "category", "project_id", "tab_id", "cursor", "hit", "path", "directory", "offset", "encoding"):
+            value = getattr(args, key, None)
+            if value is not None:
+                query["q" if key == "query" else key] = value
     elif command == "read-tab-memory":
         route = "/memory"
         filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,
@@ -288,6 +319,8 @@ def make_request(args):
             if not args.query:
                 raise ValueError("--fulltext 需要与 --query 一起使用")
             query["mode"] = "fulltext"
+        if args.tab_id:
+            query["tab_id"] = args.tab_id
     elif command in ("list-feedback", "read-feedback"):
         route = "/feedback"
         if args.scope:
@@ -395,7 +428,10 @@ def make_request(args):
             raise ValueError("需要有效的 batch_id")
         route = "/batches/" + quote(args.batch_id, safe="")
         if command == "seal-batch":
-            return route + "/seal", "", json.dumps({"request_id": args.request_id}).encode()
+            payload = {"request_id": args.request_id}
+            if args.wake_when is not None:
+                payload["wake_when"] = args.wake_when
+            return route + "/seal", "", json.dumps(payload).encode()
     elif command == "operation":
         if not args.request_id or args.request_id in (".", ".."):
             raise ValueError("需要有效的 request_id")
@@ -424,6 +460,12 @@ def make_request(args):
             return "/feedback", "", body
         if not isinstance(value, dict) or not isinstance(value.get("request_id"), str) or not value["request_id"].strip():
             raise ValueError("请求正文必须包含 request_id")
+        if command == "review-batch":
+            if not args.batch_id or args.batch_id in (".", ".."):
+                raise ValueError("需要有效的 batch_id")
+            return "/batches/" + quote(args.batch_id, safe="") + "/review", "", body
+        if command == "replace-working":
+            return "/knowledge/working", "", body
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", "", body
         return {"create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",

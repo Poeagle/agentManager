@@ -1,3 +1,6 @@
+import { workingMemory } from '../agent-working-memory.js';
+import {claimPrivateKnowledgeTab} from '../shared-knowledge.js';
+import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../archive-encryption.js';
 import { channelConversationForSession, superAgentPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
 import { ensureSuperAgentWorkspace } from '../tab-storage.js';
@@ -94,17 +97,21 @@ function knowledgeNotice(heading: string, data: unknown) {
 
 export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string, canMaintainProject = false) {
     const { titlesByScope, preferences, projectMaintenance, truncated, unavailable } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
+    const saved=userId && tabId && !deniedFeature(featureLimits(userId),['knowledge'],'read')
+      ? workingMemory(tabId,userId,projectId) : undefined;
+    const working=saved?.notes && claimPrivateKnowledgeTab(tabId!,userId!) ? saved : undefined;
     const hasProfile = Object.keys(preferences).length > 0;
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
         ...(unavailable ? ['部分记忆暂不可用，请按需重试。'] : []),
         ...(truncated ? ['目录已节选，更多记忆请按主题搜索。'] : []),
         'For relevant titles use memory.search(scope, query=title, read_match=true) before proceeding. If content is absent, then read the matching item_id, scope and owner_id if returned. Search other topics by keyword.',
-        ...(hasProfile ? ['preferences 是本人偏好摘要，仅作默认参考。以当前要求为准，项目偏好优先，冲突时按 scope 和 id 读取最新版。'] : []),
+        ...(hasProfile ? ['preferences 是本人偏好摘要，按当前任务情境选择适用项，仅作默认参考。以当前要求为准，项目偏好优先，冲突时按 scope 和 id 读取最新版。'] : []),
         ...(canMaintainProject && projectMaintenance ? [
-            `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。请在当前任务按 agent-docs 的 references/knowledge.md 检查同项目的重复项。没有可安全合并的条目时，用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,
+            `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。常规维护由梦境处理。手动整理后没有可安全合并的条目时，可用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,
         ] : []),
-    ].join('\n'), hasProfile ? {...titlesByScope, preferences} : titlesByScope);
+        ...(working ? ['working 是当前 agent 的工作笔记，按需用 memory.replace_working 更新，原文可从 history 恢复。'] : []),
+    ].join('\n'), {...titlesByScope,...(hasProfile && {preferences}),...(working && {working})});
 }
 
 export function saveManagedKnowledgeContext(context: AgentContext, nativeId: string) {

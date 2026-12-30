@@ -2,7 +2,7 @@
 
 受管 agent 自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用 agent 身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
 
-网页和渠道 superAgent 使用各自原生会话的 MCP。`agents.whoami` 核对当前身份。`history` 查询当前 agent 的归档，旧网页记录见[渠道历史](channels.md)。
+网页和渠道 superAgent 使用各自原生会话的 MCP。`agents.whoami` 核对当前身份。`history.global` 跨项目查本人 agent，旧网页记录见[渠道历史](channels.md)。
 
 通过 `platform.settings` 读取公开平台设置。有设置写权限时，用 `platform.update_settings` 的 `body.settings` 只提交要修改的键和字符串值。未支持的键会被忽略，按返回的 `settings` 核对结果。
 
@@ -37,7 +37,7 @@
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。预览为 `null` 时按回执[下载原文件](knowledge-use.md#下载-skill-资源)。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。例如 `{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}`。未知接口用 [discover](api.md) 传资源和动作。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
 | `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
-| `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。仅查本 agent，全文检索见[回查](memory.md)。 | `read` 传返回的 `id`（作为 `message_id`）。 |
+| `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。跨项目用 `global` 加 `query`，见[回查](memory.md)。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 传 `task_id` 和 `view:"summary"`。用 `tasks[].id` 作为 `task_id`，取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
 
@@ -73,7 +73,7 @@
 
 ## 核对已有交付
 
-当前 agent 用 `history.search` 和 `history.read` 核对自己的需求和交付。其他 agent 只提供协作摘要，可用 `agents.read` 核对进展，按协作回执查看已交付的文件。跨 agent 的历史正文由用户在网页按权限检索。
+当前 agent 用 `history.search` 和 `history.read` 核对自己的需求和交付。同用户跨项目用 `history.global` 查找线索，`history.context` 查看上下文，`history.artifacts` 列目录，`history.artifact` 分块读取制品。
 
 从原消息取得附件引用或当时交付的文件链接。项目文件先用 `GET /api/files/stat` 核实 `path` 和 `project_id`，再按 `GET /api/files/preview` 的 HTTP 传输入口预览或下载。用文件大小、页数或完整性核对实际交付。`404`、`403`、归档待处理或找不到文件时记录具体缺项，按已有授权继续查证。
 
@@ -81,7 +81,7 @@
 
 ## history
 
-`search` 查当前 agent 归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
+`search` 查当前 agent 归档的用户消息、进展和最终答复。`search` 和 `read` 都可用 `tab_id` 指定本人其他 agent。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
 
 ## 相关流程
 

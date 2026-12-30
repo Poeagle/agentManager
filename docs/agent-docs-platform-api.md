@@ -90,6 +90,14 @@
 
 7.32.0 为 openCode、dsh 和 Pi 的回答统计和实时进度补充 `first_input_tokens`、`last_total_tokens`。网页归档沿用所有者权限和分隔线字段。可选的 `freshInterestIntervalMs` 指定用户交互后前台页面的续期间隔。见[会话分隔线](agent-abstraction.md#会话分隔线)。
 
+## 同用户检索、工作记忆和协作验收
+
+7.52.0 新增 Agent Docs 入口，参数与示例见[检索](../server/src/data/agent-skills/agent-docs/references/memory.md)、[工作笔记和使用结果](../server/src/data/agent-skills/agent-docs/references/knowledge-use.md#工作笔记和使用结果)和[批次](../server/src/data/agent-skills/agent-docs/references/batches.md#提前唤醒与验收)。
+
+- `GET /api/agent-docs/memory/global` 按 `q`、`category` 和可选项目或 agent 检索。`context` 用 `hit` 定位，`artifacts` 和 `artifact` 用 `tab_id` 加目录或文件相对路径分页读取。`history.search/read` 新增可选 `tab_id`。跨 agent 查阅要求本人身份、来源可使用个人知识、目标仍可访问，文件另查文件权限。游标只定位，访问时重新授权。
+- `GET/POST /api/agent-docs/knowledge/working` 读取和按版本替换工作笔记。`memory.use` 经 revisions 写入 outcome，附可选归档或验收回执。正文版本独立。`memory.search` 可传候选词，响应包含 match。
+- `GET /api/agent-docs/meter` 按用量权限返回上下文、子树用量和近期验收。`seal_batch.wake_when` 设置提前唤醒，`read_batch` 返回独立的最终通知和任务区间。`reply.delivery` 保存结构化证据，`POST /api/agent-docs/batches/:id/review` 对本批次已存结果一次验收，按 `request_id` 查回执。
+
 ## 梦境检查
 
 7.51.0 支持按范围设置梦境整理模型。`memory.dream` 返回 `availableModels`，开启 AI 后可把选项写入 `settings.model`，省略时恢复自动选择。详见[设置示例](../server/src/data/agent-skills/agent-docs/references/knowledge.md#梦境)。
@@ -204,11 +212,11 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 | 项目待办 | 读取、创建、更新状态 | `platform_api` 调用 `GET /api/tasks`、`POST /api/tasks` 和 `PATCH /api/tasks/:id`。读写分别核对平台和项目权限，创建必须指定项目。 [调用示例](../server/src/data/agent-skills/agent-docs/references/api.md#项目任务) |
 | 定时任务查询 | 查看设置、下次执行时间、最近运行记录 | `scheduled_tasks.list`、`read` 和 `runs` 读取本人在授权项目和渠道会话中的任务。 |
 | 定时任务管理 | 创建、调整、启停和手动运行 | 复用定时任务接口。同一会话可关联多个任务，发送请求按会话串行提交。MCP 和 Python 共用按 `request_id` 查询的操作回执。 |
-| 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。跨项目入口仅访问已发布内容。 |
+| 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。本人对目标项目有写权限时可按 `history` 回查保留版本。 |
 
-用户在网页按权限跨项目和 agent 搜索。agent 端的 `history` 只回查自身归档，不能指定其他 agent。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
+用户在网页按权限跨项目和 agent 搜索。agent 通过 `history.global` 查本人各项目及 agent，按返回的标识读取。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
 
-agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、当前 agent 归档已有 MCP 工具。账号配置、权限变更、浏览器布局、文件等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
+agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、同用户对话及制品已有 MCP 工具。账号配置、权限变更、浏览器布局、文件等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
 
 `agents.list` 和 `agents.read` 用 `state` 表示当前执行状态，用 `session_status` 表示会话生命周期。执行状态由原生引擎提供。缺少执行证据时返回 `unknown`。在网页 API 中，`GET /api/sessions?view=full` 提供 `agent_runtime.state`，`GET /api/sessions/:id/conversation` 提供 `runtime.state`。两者用同一规则验证原生执行进程。
 
@@ -246,7 +254,7 @@ MCP 的 `history.search`、`memory.search` 和 `skill.search` 默认每页返回
 
 `POST /api/agent-docs/knowledge/:scope/revisions` 的个人记忆 write 可选 `preference_signal`。操作 observe 只需现有偏好的 item_id、kind、base_revision、request_id、reason、support 或 conflict 信号及可选 message_id，不改正文。MCP 入口为 `memory.observe`，等价重试沿用请求 ID。共享范围不接受偏好信号，版本或证据冲突返回 409。[个人偏好](tab-memory-and-knowledge.md#个人偏好如何生效)
 
-`memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。Agent 在当前任务内核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
+`memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。常规维护由梦境处理，手动整理时核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
 
 受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)
 

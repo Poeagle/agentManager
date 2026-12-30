@@ -883,7 +883,8 @@ describe('fresh conversation in the same agent',()=>{
    expect(regex.json().messages).toEqual([expect.objectContaining({entry_number:3,text:'已完成焦点回归。'})]);
    expect((await memory('?regex=%5B')).statusCode).toBe(422);
    expect((await memory('/'+regex.json().messages[0].id)).json()).toMatchObject({text:'已完成焦点回归。',next_offset:null});
-   expect((await memory('?tab_id=unrelated')).statusCode).toBe(400);
+   expect((await memory('?tab_id=unrelated')).statusCode).toBe(404);
+   expect((await memory('?target_tab_id=unrelated')).statusCode).toBe(400);
    expect((await app.inject({url:'/api/agent-docs/memory'})).statusCode).toBe(401);
    const historyTool=async(args:Record<string,unknown>)=>(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
     headers:{authorization:'Bearer '+credentials,accept:'application/json, text/event-stream'},

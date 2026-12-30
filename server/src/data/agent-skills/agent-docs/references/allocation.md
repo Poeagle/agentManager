@@ -1,9 +1,9 @@
 # 在同一 Provider 内选择执行配置
 
-## 派工上限
+## 资源分配
 
-- Codex 子 agent 的模型上限是 `gpt-6.2-sol`，`gpt-6.2-astra` 超出上限。推理强度最高 `high`，其中 `gpt-6-luna` 在当前 Provider 支持时可以用到 `max`。简单任务选择够用的较低档模型或强度。模型档次无法确认时选择已知符合上限的模型。
-- 子 agent 以标准速度执行。提供速度档位时显式使用 `service_tier: "default"` 关闭 Fast。创建者的模型、推理强度或速度设置超出派工上限时显式指定合规配置。
+- 按用户授权、时间和费用预算，从当前账号实际可用的目录选择模型、推理强度和速度。按需查看 `agents.meter` 最近的验收结果、用量与上下文，考虑任务风险、返工代价和剩余预算。
+- 下方 `gpt-6.2-sol` 配 `high` 或 `gpt-6-luna` 配 `max` 是组合示例。按实际目录核对，`service_tier: "default"` 表示标准速度。
 - 尽量复用已有子 agent。新建和复用都在派工前核对配置。同一 Provider 或账号找不到确认符合要求的配置时报告受阻。
 
 ## 修改已有 agent 的模型
@@ -23,13 +23,13 @@ openCode、dsh、Pi 或 Freehand 从当前 Provider 返回的目录选择 `model
 ```sh
 python3 scripts/platform_api.py list-tabs
 python3 scripts/platform_api.py tab-controls -- "$target_tab_id"
-# 确认目标目录支持此组合后，按派工上限原地更新。
+# 确认目标目录支持此组合后，按资源分配原地更新。
 python3 scripts/platform_api.py update-tab-controls --request-id="$request_id" \
   --model-id gpt-6.2-sol --reasoning-effort high --service-tier default -- "$target_tab_id"
 ```
 
-- `--model-id`、`--reasoning-effort`、`--service-tier` 可单独或组合提交。复用时发现当前配置或将应用的配置超出上限先调整，再用 `tab-controls` 核对生效的设置后派工。
-- 省略参数时沿用原设置。换模型时在 Agent 支持的字段中显式指定合规的推理强度和标准速度档位，避免新模型的默认设置超出上限。Agent 类型、账号、Provider、agent ID、原生会话和历史都保留。
+- `--model-id`、`--reasoning-effort`、`--service-tier` 可单独或组合提交，再用 `tab-controls` 核对生效设置。
+- 省略参数时沿用原设置。变更时按目标模型支持的选项指定配置。
 - `applied` 表示运行时已接受设置，后续模型请求使用新设置，已发出的模型请求继续运行。Claude Harness 在下一次 SDK 查询启动时使用新模型。`saved` 表示等待恢复时应用，`submitted` 表示等待原生确认。用 `tab-controls` 查看最新设置。`unsupported` 表示该 Agent 无此能力，`rejected` 带具体原因，`unknown` 时查询原操作和当前设置。结果待确认时保留原会话，也保留原请求 ID。
 - 一次修改多个 agent 时逐个查询，每个目标使用独立请求 ID，并汇总实际回执。先核对设置再按用户要求继续派单。
 
@@ -59,7 +59,7 @@ python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id
 
 ## 新建子 agent
 
-**子 agent 沿用创建者的 Agent 类型、Provider 和账号。** 新建 Codex 子 agent 时显式填写 `execution`，指定合规的模型、推理强度与标准速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。
+**子 agent 沿用创建者的 Agent 类型、Provider 和账号。** 新建 Codex 子 agent 时显式填写 `execution`，按预算选择模型、推理强度与速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。
 
 先调用 `agents.execution_options` 核对可用配置，需要额度时加 `include_quota: true`。响应的 `source_execution` 报告当前 agent 的 `agent_id` 和 `environment_id`，`environments` 只包含该环境可用的选项。每个模型列出 `model_id`、`reasoning_efforts` 和 `service_tiers`。
 
@@ -71,7 +71,7 @@ python3 scripts/platform_api.py execution-options --include-quota
 - 额度影响派发时查看该账号的 `status`、`observed_at`、`windows` 中的 `remaining_percent` 和 `resets_at`。额度读数未知且预算要求明确时报告缺少的读数。
 - 发送创建请求后用回执的 `applied_execution` 核对绑定、模型、推理强度和速度。只有配置确认符合要求后才继续派工。
 
-例如复杂的 Codex 排查任务可在确认当前 Provider 支持后使用上限配置。较简单的任务按可用选项下调模型或推理强度。
+例如复杂的 Codex 排查任务可在确认当前 Provider 支持后使用以下配置。较简单的任务按可用选项下调模型或推理强度。
 
 ```sh
 : "${request_id:?先生成并记录本次请求 ID}"

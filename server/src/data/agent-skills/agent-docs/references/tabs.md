@@ -49,7 +49,7 @@ python3 scripts/platform_api.py read-tab -- "$target_tab_id"
 
 `cleanup_review` 包含父 agent 发出的 `task_message_id` 和收到的 `result_message_id`，表示在近期可核对的派工记录中已有结果且无待回传任务。也会提示仍显示在项目中的已结束的 agent。用 `read-message` 核对结果；需要确认是否仍在做其他工作时用 `read-tab`。核查后按用途处理：
 
-- **沿用。** 按[派工上限](allocation.md#派工上限)核对匹配的 agent 的设置后派工，它是本次目标，无须另行列为保留。
+- **沿用。** 按[资源分配](allocation.md#资源分配)核对匹配的 agent 的设置后派工，它是本次目标，无须另行列为保留。
 - **关闭。** 已验收、无后续工作且具备权限时，用默认的 `delete-tab` 关闭并保留历史。
 - **保留。** 仍需待命、承担其他职责，或状态有待核实的 agent 继续保留。在本次派工或创建 JSON 的 `retain_child_tab_ids` 中填写已核查且需保留的 ID。
 

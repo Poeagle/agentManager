@@ -86,7 +86,13 @@ const stopChildTurn = z.object({
   turn_id: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
 }).strict();
 const channelUpdate = z.strictObject({request_id:tabId, message_id:tabId, text:z.string().trim().min(1).max(600)});
+const detail=z.string().trim().min(1).max(400);
+const delivery=z.strictObject({
+  status:z.enum(['ready','partial','completed','blocked','failed']),
+  evidence:detail,version:detail.optional(),gaps:detail.optional(),dependency:detail.optional(),
+});
 const send = z.object({
+  delivery:delivery.optional(),
   request_id: tabId,
   target_tab_ids: z.array(tabId).min(1).max(LIMITS.targets).refine(items => new Set(items).size === items.length).optional(),
   reply_to: tabId.optional(),
@@ -98,6 +104,7 @@ const send = z.object({
   direct_reply: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
 }).strict()
+  .refine(input=>!input.delivery || !!input.reply_to && (input.intent==='progress' || input.intent==='result'),{path:['delivery']})
   .refine(input => !input.cleanup_completed || !!input.reply_to && input.intent==='result', {path:['cleanup_completed']})
   .refine(input => !!input.target_tab_ids !== !!input.reply_to, {path:['target_tab_ids']})
   .refine(input => !input.after_current_turn || !!input.target_tab_ids, {path:['after_current_turn']})
@@ -107,9 +114,15 @@ const openBatch = z.object({
   request_id: tabId,
   timeout_seconds: batchTimeout.default(LIMITS.batch_timeout_default),
 }).strict();
-const sealBatch = z.object({ request_id: tabId }).strict();
+const wakeWhen=z.strictObject({
+  event:z.enum(['any','dependencies','evidence','budget']),
+  message_ids:z.array(tabId).min(1).max(LIMITS.batch_tasks).refine(ids=>new Set(ids).size===ids.length).optional(),
+  remaining_seconds:batchTimeout.optional(),
+}).refine(rule=>(rule.event==='dependencies')===!!rule.message_ids && (rule.event==='budget')===!!rule.remaining_seconds);
+const sealBatch = z.object({ request_id: tabId,wake_when:wakeWhen.optional() }).strict();
+const reviewBatch = z.strictObject({request_id:tabId,message_id:tabId,verdict:z.enum(['accepted','rework','rejected']),evidence:detail});
 
-export const collaborationInputs = { channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
+export const collaborationInputs = { channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, reviewBatch, batchTimeout };
 
 export const apiMethod = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']);
 export const apiName = z.string().max(64).regex(/^[a-z][a-z0-9_]*$/);
@@ -258,6 +271,8 @@ export const knowledgeChangeFields = {
   reason: z.string().trim().min(1).max(600),
   message_id: memoryId.optional(),
 };
+export const useOutcome=z.enum(['adopted','passed','failed','obsolete','corrected','irrelevant','missed']);
+export const workingNotes=z.string().trim().max(4000);
 export const preferenceSignal = z.enum(preferenceSignals);
 export const observationSignal = preferenceSignal.extract(['support','conflict']);
 export const memoryMergeSources = z.array(z.strictObject({

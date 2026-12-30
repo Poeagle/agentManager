@@ -65,12 +65,6 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 3. superAgent 在关联的单项或批次回传中用 `agents.read_message` 核对原委派、`cleanup_completed` 和完成证据。查 `agents.list` 确认目标空闲且 `can_delete=true`。验收后调用 `{"action":"close","tab_id":"<tab_id>","reviewed_result_id":"<cleanup_review.result_message_id>","request_id":"close-01"}`。只保留历史，确认 `closed` 和 `history_status=retained`。
 4. 有后续工作、队列、待答、活动后代或已启用的定时任务时保留目标。授权失效或 403 时停止。结果未知先查原操作回执，重试沿用原请求 ID 和参数。
 
-## 跟进项目会话
-
-从渠道直发给已有项目会话时先确认目标 `session_id`、写权限和当前原生 ID。通过 `platform_api.call` 调用 `POST /api/sessions/:id/input`。正文例如 `{"input":"复验后回传结果","source":"conversation","client_id":"review-01","expected_native_id":"opaque-native-id","after_current_turn":true}`。外层另传本次调用的 `request_id`。仅在要等本轮结束时传 `after_current_turn:true`，给子 agent 派工用 `agents.send`。
-
-目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 传 `brief:true` 在同一 agent 接续，新会话有自己的原生 ID。Codex 启动可以复用对应 Engine 已读取的模型目录，目录刷新在后台执行。模型未在快照中确认可用时，平台会向对应 Engine 核验。新开触发 Codex 自动换号时用回执 `account_handoff.native_id` 和 `account_handoff.environment_id` 核对后续接收。需要保留原生 ID 时具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
-
-`202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id` 以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。
+[跟进项目会话与发送保护](sessions.md#跟进项目会话)
 
 [按项目、agent 或定时任务设置通知](notices.md)

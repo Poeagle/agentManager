@@ -1,3 +1,6 @@
+import {recordMemoryUse} from '../services/shared-knowledge.js';
+import {taskKey,reviewedTask} from '../services/agent-working-memory.js';
+import {useOutcome,tabId} from './agent-docs-inputs.js';
 import { changeDream, readDream, readDreamSummary } from '../services/knowledge-dreams.js';
 import { dreamCommand } from './dream-inputs.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -46,6 +49,7 @@ const purge = z.strictObject({ ...knowledgeChangeFields, kind: z.literal('memory
 const browserChange = z.discriminatedUnion('operation', [...change.options, purge]);
 const agentChange = z.discriminatedUnion('operation', [
   ...browserChange.options,
+  z.strictObject({...changeBase,kind:z.literal('memory'),operation:z.literal('use'),outcome:useOutcome,result_message_id:tabId.optional()}),
   z.strictObject({ ...changeBase, kind:z.literal('memory'), operation:z.literal('observe'),
     preference_signal:observationSignal }),
   z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
@@ -377,13 +381,22 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const source = scopeFor(req);
     const projectId = knowledgeReadProject(source, query.project_id, params.scope);
     const history = query.history === '1';
-    if ((history || query.revision !== undefined) && (query.owner_id || projectId !== (source.projectId ?? undefined) ||
-      !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
-      throw new KnowledgeError(403, '缺少按变更编号读取的权限');
+    function checkRead() {
+      knowledgeReadProject(source, query.project_id, params.scope);
+      if (!history && query.revision === undefined) return;
+      const permission = params.scope === 'platform' ? 'settings' : 'agent_api';
+      if (query.owner_id || !userHasPermission(source.userId, permission, 'write'))
+        throw new KnowledgeError(403, '缺少按变更编号读取的权限');
+      if (projectId && projectId !== source.projectId &&
+          (!userHasProjectLevel(source.userId, projectId, 'write') || !source.source ||
+           source.privateKnowledgeAllowed === false || !claimPrivateKnowledgeTab(source.source.id, source.userId)))
+        throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
+    checkRead();
     const scope = await readableKnowledgeScope(params.scope, params.kind, params.id, projectId,
       source.privateKnowledgeAllowed === false ? undefined : source.userId, query.owner_id);
     const result = scope && await getKnowledge(scope, params.kind, params.id, { history, revision: query.revision });
+    checkRead();
     if (!scope || !result || ('userId' in scope && source.source && !claimPrivateKnowledgeTab(source.source.id, source.userId))) {
       throw new KnowledgeError(404, '找不到当前的知识条目');
     }
@@ -413,6 +426,19 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       return permanentlyDeleteMemory(target, parsed, userId);
     }
     if (parsed.operation === 'defer') return { threshold_change: await deferMemoryMaintenance(target, userId, parsed) };
+    if (parsed.operation==='use') {
+      let task_key:string|undefined;
+      if (parsed.result_message_id) {
+        if (!source || messageId) throw new KnowledgeError(400,'验收回执和归档消息只能选一个');
+        const review=reviewedTask(source.id,userId,parsed.result_message_id);
+        if (!review) throw new KnowledgeError(404,'找不到已验收的任务');
+        if (parsed.outcome!==(review.verdict==='accepted'?'passed':'failed')) throw new KnowledgeError(409,'反馈与验收结果不一致');
+        task_key=review.task_key ?? undefined;
+      } else if (source && (!messageId || requestMessage)) {
+        task_key=await taskKey(source.id,requestMessage ?? undefined).catch(()=>undefined);
+      }
+      return {feedback:await recordMemoryUse(target,parsed,{user_id:userId,tab_id:source?.id,task_key})};
+    }
     const { message_id, ...input } = parsed;
     const { memory_maintenance, ...item } = await writeKnowledge(target, input satisfies KnowledgeChange, {
       user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id,...(requestMessage && {request_message_id:requestMessage}) } : {}),

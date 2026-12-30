@@ -22,7 +22,7 @@ import { automaticConversationContext } from '../shared/conversation-context.js'
 import { tabArtifactDirectory } from '../services/tab-storage.js';
 
 const binding = z.string().min(1).max(2048).nullable();
-const cursor = z.strictObject({
+export const historyCursor = z.strictObject({
   native: binding,
   generation: binding,
   archive: z.boolean(),
@@ -34,14 +34,14 @@ const cursor = z.strictObject({
 const request = z.union([
   z.strictObject({
     query: z.string().trim().min(1).max(160),
-    cursor: cursor.optional(),
+    cursor: historyCursor.optional(),
     files: z.boolean().optional(),
   }),
   z.strictObject({
     around: z.string().regex(/^(?:archive-\d+-)?[a-f0-9]{32}$/),
     native: binding,
     query: z.string().max(160).optional(),
-    cursor: cursor.optional(),
+    cursor: historyCursor.optional(),
   }),
 ]);
 function browser(req: FastifyRequest) {
@@ -86,7 +86,7 @@ function publicRow(m: ConversationMessage): SearchRow | undefined {
 type Present = (id: string, native: string | null, messages: ConversationMessage[]) => ConversationMessage[];
 type SearchRequest = Extract<z.infer<typeof request>, { query: string }>;
 type AroundRequest = Extract<z.infer<typeof request>, { around: string }>;
-async function search(
+export async function search(
   session: Session,
   archive: boolean,
   body: SearchRequest,
@@ -165,7 +165,7 @@ async function nativePage(session: Session, present: Present, cursor?: SearchReq
   return { ...page, partial };
 }
 
-async function contextWindow(session: Session, archive: boolean, body: AroundRequest, present: Present) {
+export async function contextWindow(session: Session, archive: boolean, body: AroundRequest, present: Present) {
   if (!body.native || body.native !== nativeConversationId(session)) return null;
   let rows: SearchRow[] | null;
   if (body.around.startsWith('archive-')) {

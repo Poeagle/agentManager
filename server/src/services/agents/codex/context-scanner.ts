@@ -1,4 +1,4 @@
-import {BRIEF_START, BRIEF_ENDINGS} from '../../../shared/conversation-brief.js';
+import {BRIEF_START, BRIEF_BOUNDARY} from '../../../shared/conversation-brief.js';
 import {EXPORT_HISTORY_BUNDLE} from './history-bundle.js';
 // Reuse the native lineage reader: it validates roots, inherited prefix bounds,
 // cycles and conflicting duplicate ancestors. No history body leaves this helper.
@@ -91,12 +91,11 @@ def user_message(text):
   try:
    brief,offset=json.JSONDecoder().raw_decode(text,len(start))
    if isinstance(brief,dict) and brief.get('version')==1 and isinstance(brief.get('turns'),list):
-    for ending in ${JSON.stringify(BRIEF_ENDINGS)}:
-     if text.startswith(ending,offset):
-      boundary=offset+len(ending)
-      add('summary',text[:boundary],'历史前缀')
-      text=text[boundary:]
-      break
+    ending=re.compile(${JSON.stringify(BRIEF_BOUNDARY)}).match(text,offset)
+    if ending:
+     boundary=ending.end()
+     add('summary',text[:boundary],'历史前缀')
+     text=text[boundary:]
   except ValueError:pass
  add('user',text)
 def item(p):

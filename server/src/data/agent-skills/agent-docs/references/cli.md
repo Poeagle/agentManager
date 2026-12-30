@@ -4,6 +4,11 @@
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
+| `global-search`、`read-context` | `GET /memory/global`、`GET /memory/context` | [跨项目查历史、记忆和制品](memory.md)，按命中定位原文。 |
+| `list-artifacts`、`read-artifact` | `GET /memory/artifacts`、`GET /memory/artifact` | [列目录、分块读文件](memory.md)。 |
+| `read-working`、`replace-working` | `GET /knowledge/working`、`POST /knowledge/working` | [按版本读取和更新工作笔记](knowledge-use.md#工作笔记和使用结果)。 |
+| `write-knowledge` | `POST /knowledge/{scope}/revisions` | [写入知识或反馈使用效果](knowledge-use.md#工作笔记和使用结果)。 |
+| `meter` | `GET /meter` | [上下文余量、用量与验收记录](batches.md#提前唤醒与验收)。 |
 | `running-projects` | `GET /tabs?view=running` | [跨项目查实时执行状态](tabs.md)，传 `--project-id` 限定项目，传 `--cursor` 续页。 |
 | `list-projects`、`read-project` | `GET /projects`、`GET /projects/{id}` | 用名称筛选后按 ID 查详情。 |
 | `list-scheduled-tasks`、`read-scheduled-task`、`scheduled-task-runs` | `GET /scheduled-tasks`、`GET /scheduled-tasks/{id}`、`GET /scheduled-tasks/{id}/runs` | [先看最新状态，再按需查执行证据](run-results.md)。 |
@@ -26,6 +31,7 @@
 | `stop-child-turn` | `POST /tabs/{tab_id}/stop` | 按已确认的原生会话和轮次停止直属子 agent 执行。 |
 | `send-message` | `POST /messages` | 向同一用户在有权访问的项目中的 agent 投递工作、问题或结果。 |
 | `open-batch` | `POST /batches` | 开启本轮并行任务的回传批次。 |
-| `seal-batch` | `POST /batches/{batch_id}/seal` | 结束登记，等待本轮结果。 |
+| `seal-batch` | `POST /batches/{batch_id}/seal` | 结束登记，按需设置[提前唤醒](batches.md#提前唤醒与验收)。 |
 | `read-batch` | `GET /batches/{batch_id}` | 原派发 agent 核对任务、结果和唤醒状态。 |
+| `review-batch` | `POST /batches/{batch_id}/review` | [验收结果并记录依据](batches.md#提前唤醒与验收)。 |
 | `operation` | `GET /operations/{request_id}` | 查询已有操作和逐目标回执。 |

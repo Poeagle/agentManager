@@ -1,5 +1,6 @@
+import {listArtifacts} from '../services/agent-artifacts.js';
 import { FastifyPluginAsync, type FastifyRequest } from 'fastify';
-import { opendir,readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
+import { readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
 import { createHash } from 'node:crypto';
 import { type Stats, constants, createReadStream, realpathSync } from 'fs';
 import { Readable } from 'node:stream';
@@ -7,7 +8,7 @@ import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } 
 import { execFile } from 'child_process';
 import { userOwnsFilesystemPath, userOwnsProject, userHasProjectLevel, userProjectIds, userCanUseSessionTool,userCanReadArchivedOwnedSession } from '../auth.js';
 import { getSession } from '../services/session-manager.js';
-import { tabArtifactDirectory,tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
+import { tabFileAlias, tabFileAliasOwners, tabStorageRoot, tabUserFile, tabUserFileLocation } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
 import { isProjectAttachment, isProjectUploadPath, projectUploadDirectory } from '../services/attachment-storage.js';
 import { privateResourceLookup, privateResourcePath } from '../services/shared-resources/path-guard.js';
@@ -232,41 +233,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(id),user=req.user!.id;
     if(!session||session.created_by_user_id!==user||(!userCanUseSessionTool(user,id,session.agent_id||session.cli_type||'claude',
         session.mode==='terminal'?'terminal':'session')&&!userCanReadArchivedOwnedSession(user,id)))return reply.code(403).send({error:'无权查看该 agent 的交付物'});
-    const root=tabArtifactDirectory(id);
-    if(!root)return reply.code(403).send({error:'交付物目录不可用'});
-    const path=join(root,directory);
-    const files:{name:string;path:string;size:number;modified:string}[]=[],directories:string[]=[];
-    let index=0;
-    const entries:import('node:fs').Dirent[]=[];
-    try{
-      if(await realpath(path)!==path)return reply.code(403).send({error:'目录不可访问'});
-      for await(const entry of await opendir(path)){
-        if(req.raw.destroyed)break;
-        if(index++<Number(offset))continue;
-        if(index>Number(offset)+256)break;
-        if(!entry.name.startsWith('.')&&!entry.isSymbolicLink())entries.push(entry);
-      }
-      // Only direct entries from the validated agent directory. Check every
-      // component for links, and keep filesystem concurrency and ordering bounded.
-      for(let start=0;start<entries.length && !req.raw.destroyed;start+=16){
-        const batch=await Promise.all(entries.slice(start,start+16).map(async entry=>{
-          const file=join(path,entry.name);
-          if(await realpath(file).catch(()=>null)!==file)return;
-          if(entry.isDirectory())return relative(root,file).split(sep).join('/');
-          if(!entry.isFile())return;
-          const info=await lstat(file).catch(()=>undefined);
-          if(info?.isFile())return {path:file,name:entry.name,modified:info.mtime.toISOString(),size:info.size};
-        }));
-        for(const item of batch) {
-          if(typeof item==='string')directories.push(item);
-          else if(item)files.push(item);
-        }
-      }
-      if(index>Number(offset)+256)return {files,directories,next_offset:index-1};
-    }catch(error){
-      if((error as NodeJS.ErrnoException).code!=='ENOENT')return reply.code(403).send({error:'无法读取交付物目录'});
-    }
-    return {files,directories};
+    return listArtifacts(id,directory,Number(offset),()=>req.raw.destroyed);
   });
 
   async function uploadDirectory(req: FastifyRequest, directory: string): Promise<string> {

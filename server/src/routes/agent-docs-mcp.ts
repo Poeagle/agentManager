@@ -1,3 +1,4 @@
+import {workingNotes,useOutcome} from './agent-docs-inputs.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { selectResult } from '../services/agent-docs-selection.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
@@ -66,6 +67,7 @@ const invocablePlatformTool = z.enum(['history', 'scheduled_tasks']);
 const actionContracts = {
   agents: {
     whoami: readAction(),
+    meter:readAction(),
     list: readAction([], ['cursor', 'children', 'include_ended', 'include_latest', 'project_id', 'project_name'], {
       schema:z.union([z.looseObject({project_id:absent}),z.looseObject({project_name:absent})]),
       fields:['project_id','project_name'],message:'project_id 和 project_name 只能提供一个',
@@ -84,7 +86,7 @@ const actionContracts = {
     send: writeAction(['request_id', 'target_tab_ids', 'text'], ['intent', 'batch_id', 'direct_reply', 'after_current_turn', 'retain_child_tab_ids'], {
       schema:dispatchIntent, fields:['intent'], message:'Batch dispatch or direct reply requires task. For a blocker use reply.',
     }),
-    reply: writeAction(['request_id', 'reply_to', 'text'], ['intent','cleanup_completed']),
+    reply: writeAction(['request_id', 'reply_to', 'text'], ['intent','cleanup_completed','delivery']),
     channel_notices: readAction(),
     channel_update: writeAction(['request_id','message_id','text'], [], {
       schema:z.looseObject({text:collaborationInputs.channelUpdate.shape.text}), fields:['text'],
@@ -98,7 +100,8 @@ const actionContracts = {
     operation: readAction(['request_id']),
     open_batch: writeAction(['request_id'], ['timeout_seconds']),
     read_batch: readAction(['batch_id']),
-    seal_batch: writeAction(['batch_id', 'request_id']),
+    seal_batch: writeAction(['batch_id', 'request_id'],['wake_when']),
+    review_batch: writeAction(['batch_id','request_id','message_id','verdict','evidence']),
   },
   memory: {
     dream: actionFields(args => args.dream_command !== undefined)(['scope'], ['dream_command','base_revision'], {
@@ -111,6 +114,9 @@ const actionContracts = {
     read: readAction(['item_id'], knowledgeRead),
     add: writeAction([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'preference_signal']),
     update: writeAction([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'preference_signal']),
+    working: readAction([],['tab_id']),
+    replace_working: writeAction(['request_id','base_revision','notes']),
+    use: writeAction([...knowledgeExisting,'scope','outcome'],['message_id','result_message_id']),
     observe: writeAction([...knowledgeExisting, 'scope', 'preference_signal'], ['message_id']),
     delete: writeAction(knowledgeExisting, ['scope', 'message_id']),
     purge: writeAction([...knowledgeExisting, 'scope']),
@@ -134,10 +140,14 @@ const actionContracts = {
     revoke: writeAction(['recipient_id'], skillAccess),
   },
   history: {
-    search: readAction([], ['mode','query', 'regex', 'before', 'limit', 'from', 'to', 'from_entry', 'to_entry'], {
+    global:readAction(['query'],['tab_id','project_id','category','cursor']),
+    context:readAction(['hit'],['query']),
+    artifacts:readAction(['tab_id'],['directory','offset']),
+    artifact:readAction(['tab_id','path'],['encoding','offset']),
+    search: readAction([], ['tab_id','mode','query', 'regex', 'before', 'limit', 'from', 'to', 'from_entry', 'to_entry'], {
       schema:archiveSelector, fields:['query','regex'], message:'query 和 regex 只能提供一个',
     }),
-    read: readAction(['message_id'], ['offset']),
+    read: readAction(['message_id'], ['offset','tab_id']),
   },
   feedback: {
     record: writeAction([], ['happened', 'impact', 'evidence', 'request_id', 'entry', 'record_id', 'base_revision'], {
@@ -207,6 +217,10 @@ const metadata = {
 };
 const memory = z.strictObject({
   select: readSelection,
+  tab_id:tabId.optional().describe('working only: another agent owned by the same user.'),
+  notes:workingNotes.optional().describe('Entire working memory for this agent, up to 4000 characters. Empty clears it.'),
+  result_message_id:tabId.optional().describe('use: reviewed batch result instead of archive message_id. Report passed for accepted or failed for rework/rejection.'),
+  outcome:useOutcome.optional().describe('use: result for this memory revision. Add archive message_id for independent verification.'),
   dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. pendingOnly=true resumes changed or unfinished versions. AI checks each memory and verifies edits separately. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
   action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
@@ -233,10 +247,14 @@ const skill = z.strictObject({
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
   select: readSelection,
-  action: actionSchema('history', 'search returns previews for the current conversation. read returns the selected message in chunks.'),
+  action: actionSchema('history', 'global searches owned agents across projects. context opens a hit. search/read browse one archive. artifacts lists files and artifact reads a relative path in chunks.'),
   ...archiveFields,
+  tab_id:tabId.optional().describe('Owned agent in any accessible project. Defaults to current for search/read.'),
+  project_id:tabId.optional(),category:z.enum(['all','agents','dialogue','artifacts','memory']).optional(),
+  cursor:z.string().max(16384).optional(),hit:z.string().max(16384).optional(),
+  directory:z.string().max(2048).optional(),path:z.string().max(2048).optional(),encoding:z.enum(['utf8','base64']).optional(),
   mode: archiveFields.mode.describe('Search only. fulltext enables multi-word search, quoted phrases, from:me, from:ai and after:YYYY-MM-DD.'),
-  query: archiveQuery.describe('Search only. Literal keyword. Omit or leave blank to browse recent entries.'),
+  query: archiveQuery.describe('Global query or archive search keyword. Omit or leave blank to browse recent entries.'),
   regex: archiveFields.regex.describe('Search only. Use instead of a literal query.'),
   from: archiveFields.from.describe('Inclusive start date or ISO timestamp. A date uses UTC.'),
   to: archiveFields.to.describe('Exclusive end date or ISO timestamp. A date uses UTC.'),
@@ -245,7 +263,7 @@ const history = z.strictObject({
   before: archiveFields.before.describe('Pass next_before from the previous page.'),
   limit: archiveFields.limit.describe(`Search only. Previews per page, 1–${tabMemoryLimits.page_size}. Defaults to 3 compact hits. Set limit for full metadata.`),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
-  offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
+  offset: z.number().int().min(0).max(999999999999999).optional().describe('Pass next_offset from a partial message, directory or artifact read.'),
 });
 
 const feedback = z.strictObject({
@@ -319,6 +337,10 @@ const agents = z.strictObject({
   turn_id: stopChildTurn.shape.turn_id.optional().describe('Stop: turn ID from blocker.'),
   reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('Close: reviewed result message ID. Channel reports require can_delete and a user-authorized cleanup result. Enabled schedules block closing.'),
   batch_id: create.shape.batch_id.describe('ID returned by open_batch. Use for task dispatch, read_batch or seal_batch.'),
+  wake_when:collaborationInputs.sealBatch.shape.wake_when.describe('Optional one-shot early wake in addition to the final report.'),
+  delivery:send.shape.delivery.describe('Structured evidence for progress or result.'),
+  verdict:collaborationInputs.reviewBatch.shape.verdict.optional(),
+  evidence:collaborationInputs.reviewBatch.shape.evidence.optional(),
   timeout_seconds: batchTimeout.optional().describe('Deadline in seconds for open_batch. Defaults to 1800.'),
 });
 
@@ -365,6 +387,8 @@ function tabApi(app: FastifyInstance, authorization?: string): TabApi {
 function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<typeof memory> | z.infer<typeof skill>) {
   const { action, item_id, project_id, owner_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
   const root = `${agentDocsApiPath}/knowledge`;
+  if (action==='working') return call('GET',root+'/working',{tab_id:'tab_id' in input?input.tab_id:undefined});
+  if (action==='replace_working' && 'notes' in input) return call('POST',root+'/working',undefined,{request_id,base_revision,notes:input.notes});
   if (action === 'dream' && 'dream_command' in input && input.dream_command) {
     if (base_revision === undefined) return invalid('请提供梦境版本',['base_revision']);
     return call('POST',root+'/dreams',{scope:input.scope},{version:base_revision,command:input.dream_command});
@@ -399,6 +423,8 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (creating ? (base_revision ?? 0) !== 0 : !base_revision) {
     return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
   }
+  if (action==='use' && 'outcome' in input)
+    return call('POST',path,undefined,{request_id,item_id,kind,base_revision,reason,message_id,operation:'use',outcome:input.outcome,result_message_id:input.result_message_id});
   if (action === 'observe' && 'preference_signal' in input) {
     return call('POST', path, undefined, { request_id, item_id, kind, base_revision, reason, message_id,
       operation:'observe', preference_signal:input.preference_signal });
@@ -458,13 +484,18 @@ function skillAction(call: TabApi, input: z.infer<typeof skill>) {
 function historyAction(call: TabApi, input: z.infer<typeof history>) {
   const { action, query, message_id, offset, regex, before, limit, from, to, from_entry, to_entry } = input;
   const path = `${agentDocsApiPath}/memory`;
+  const {tab_id,project_id,category,cursor,hit,directory,encoding}=input;
+  if (action==='global') return call('GET',path+'/global',{q:query,tab_id,project_id,category,cursor});
+  if (action==='context') return call('GET',path+'/context',{hit,q:query});
+  if (action==='artifacts') return call('GET',path+'/artifacts',{tab_id,directory,offset});
+  if (action==='artifact') return call('GET',path+'/artifact',{tab_id,path:input.path,offset,encoding});
   if (action === 'search') {
     const search = {mode:input.mode,q: query, regex, before, limit, from, to, from_entry, to_entry};
     const conflict = archiveSearchConflict(search);
-    return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, {...search,limit:limit ?? 3});
+    return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, {...search,tab_id,limit:limit ?? 3});
   }
   if (!message_id) return invalid('需要 message_id', ['message_id']);
-  return call('GET', `${path}/${message_id}`, { offset });
+  return call('GET', `${path}/${message_id}`, { offset,tab_id });
 }
 
 function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
@@ -477,6 +508,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   };
   const tabRequired = () => invalid('需要 tab_id', ['tab_id']);
   switch (action) {
+    case 'meter': return read('/meter');
     case 'whoami': return read('/capabilities');
     case 'list':
       return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
@@ -503,7 +535,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'reply':
       if (!input.reply_to || input.target_tab_ids) return invalid('回传需要原始 reply_to',
         [...(!input.reply_to ? ['reply_to'] : []), ...(input.target_tab_ids ? ['target_tab_ids'] : [])]);
-      return write('/messages', send, { reply_to: input.reply_to, text: input.text, intent: input.intent, cleanup_completed:input.cleanup_completed });
+      return write('/messages', send, { reply_to: input.reply_to, text: input.text, intent: input.intent, cleanup_completed:input.cleanup_completed,delivery:input.delivery });
     case 'inbox': return read('/inbox', { cursor });
     case 'read_message': return input.message_id ? read(`/inbox/${input.message_id}`) : invalid('需要 message_id', ['message_id']);
     case 'stop': return tab_id ? write(`/tabs/${tab_id}/stop`, stopChildTurn, { native_id: input.native_id, turn_id: input.turn_id }) : tabRequired();
@@ -511,7 +543,9 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'operation': return request_id ? read(`/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
     case 'open_batch': return write('/batches', collaborationInputs.openBatch, { timeout_seconds: input.timeout_seconds });
     case 'read_batch': return batch_id ? read(`/batches/${batch_id}`) : invalid('需要 batch_id', ['batch_id']);
-    case 'seal_batch': return batch_id ? write(`/batches/${batch_id}/seal`, collaborationInputs.sealBatch) : invalid('需要 batch_id', ['batch_id']);
+    case 'review_batch':return batch_id ? write(`/batches/${batch_id}/review`,collaborationInputs.reviewBatch,
+      {message_id:input.message_id,verdict:input.verdict,evidence:input.evidence}) : invalid('需要 batch_id',['batch_id']);
+    case 'seal_batch': return batch_id ? write(`/batches/${batch_id}/seal`, collaborationInputs.sealBatch,{wake_when:input.wake_when}) : invalid('需要 batch_id', ['batch_id']);
   }
 }
 
@@ -532,7 +566,7 @@ const scheduleLookups = {
   operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
 } satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;
 
-const platformToolInvocationHint = 'Any tool: describe_tool + tool + tool_action for schema and example (select=["example","via"] for just usage). Only history (archive) and scheduled_tasks use invoke_tool. For runs use view=summary, small limit.';
+const platformToolInvocationHint = 'Any tool: describe_tool + tool + tool_action for schema and example (select=["example","via"] for just usage). Only history (global search, archives and artifacts) and scheduled_tasks use invoke_tool. For runs use view=summary, small limit.';
 const platform = platformInvocation.partial().extend({
   action: actionSchema('platform_api', 'call: resource + operation OR endpoint_id. Writes require request_id. discover: browse names or get one contract.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
@@ -569,6 +603,7 @@ function validateAction(contract: Record<string, ActionFields>, input: Fields) {
 // required ones. Tests validate each example against both published schemas.
 const samples: Fields = {
   request_id:'example-write-01', item_id:'preview-zoom', reason:'Verified in a mobile preview',
+  notes:'Pending acceptance',outcome:'passed',verdict:'accepted',evidence:'Checks passed',path:'report.txt',hit:'HIT',query:'preview',
   title:'Preview zoom', description:'When checking pinch gestures', content:'Keep the point between the fingers fixed.',
   base_revision:2, revision:1, scope:'private-project', preference_signal:'support',
   merge_sources:[{item_id:'pinch-zoom',revision:1}], threshold:3, recipient_id:'USER_ID',
@@ -695,7 +730,7 @@ function agentCapabilityRegistry(call: TabApi) {
         const rows=data[field];
         if (!Array.isArray(rows))return response;
         const fields=name==='history'?['id','role','text','text_offset','next_offset']
-          :['scope','kind','id','title','revision','agent_read_count','owner_id','owner_name','preference'];
+          :['scope','kind','id','title','revision','agent_read_count','match','owner_id','owner_name','preference'];
         return toolResult({...data,[field]:rows.map(row=>Object.fromEntries(
           fields.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])))});
       }
@@ -716,7 +751,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: `Search before adding. Use read_match or read the selected item_id. Update matches in place. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. For maintenance merge equivalents or defer. Keywords: ` + knowledgeKeywordHelp,
+    description: `Search before adding. Use read_match or read the selected item_id. Update matches in place. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
@@ -770,7 +805,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, invocation);
   });
   register('history', {
-    description: 'Browse or search archived messages for the calling agent only. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
+    description: 'Search across owned agents with global, open a hit with context, list artifacts and read files with artifact. Search or browse one public archive with optional tab_id. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));

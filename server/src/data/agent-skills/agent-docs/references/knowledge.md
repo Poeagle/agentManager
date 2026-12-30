@@ -1,10 +1,10 @@
 # 知识整理与恢复
 
-收到 `memory_maintenance` 时先在返回的作用域查找可合并项。[查询与授权](knowledge-use.md) · [写入与更新](knowledge-write.md)
+常规维护交给梦境，按需手动整理。[查询与授权](knowledge-use.md) · [写入与更新](knowledge-write.md)
 
 ## 自动精简同主题记忆
 
-记忆写入回执出现 `memory_maintenance` 时在当前任务内检查这个作用域。它返回 `scope`、`active_count` 和 `threshold`。初始整理阈值是每个作用域 40 条已发布记忆，达到后仍可保存条目。具备写权限的 Agent 在启动目录看到项目待整理提醒时同样按提醒中的作用域和阈值处理。
+`memory_maintenance` 是作用域维护提醒。它返回 `scope`、`active_count` 和 `threshold`。初始整理阈值是每个作用域 40 条已发布记忆，达到后仍可保存条目。手动整理时按提示中的范围和阈值处理。
 
 1. 用 `memory.search` 搜写入条目的主题和相近关键词，或从启动目录挑出主题相近的项目记忆。限定提示中的作用域只读取相关条目。个人作用域跳过带其他人 `owner_id` 的结果。
 2. 只有同主题、同用途的记忆才合并。候选、争议或过期的个人偏好先按[偏好证据](knowledge-write.md#长期偏好与纠正)核实，不把重复条目当独立证据。保留适用条件、已验证依据和会影响判断的例外。发现冲突时先核实。个人记忆可用 `memory.access` 核对授权对象，授权不同则分别保留。
@@ -50,7 +50,7 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 更换梦境整理模型时，从返回的 `availableModels` 选择一项，沿用当前设置并保存 `ai:true` 和 `model`。例如 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"03:00","mode":"smart","ai":true,"onChanges":false,"model":{"agentId":"codex","modelId":"所选模型 ID"}}}}`。以实际版本和列表项替换示例值。手动和定时执行均核验执行者权限。不可选时保存返回 403，运行中失效则未完成项保留待查。切换模型会重新检查存量。读取 `settings.model` 核对选择，执行后核对 `runs[0].model`、`reviewed` 和 `warning`。省略 `model` 恢复自动选择。
 
-保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择时使用平台辅助模型，未启用时交给执行者已授权的账号模型。AI 分批阅读正文，精简单条冗长记忆（simplify）、仅合并复核确认用途相同的互补信息、归档过时条目。按[记忆写法](knowledge-write.md)复核短文和长文。超过 100 字的单条通常至少缩短一成，单段改成步骤清单可少删。保留原有分点和执行条件，不能无损精简则保留原文。每条需要明确判断，漏答和可修正的遗漏补查一次。改写和归档须独立复核，合并要逐条核对来源。未答或复核缺失不计入 reviewed，留在 pending。仅核实跨任务验证的流程可优先升级为 Skill。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。runs[].modelSource 为 platform 或 account，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 解释冲突或复核缺项。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择时使用平台辅助模型，未启用时交给执行者已授权的账号模型。AI 分批阅读正文，精简单条冗长记忆（simplify）、仅合并复核确认用途相同的互补信息、归档过时条目。按[记忆写法](knowledge-write.md)复核短文和长文。根据[使用结果](knowledge-use.md#工作笔记和使用结果)和原文按需增补条件、调整检索别名或保留。可按收益暂停或延后，指定 1 至 30 天后在计划中重查，新版本或新反馈可提前唤起。每条需要明确判断，漏答和可修正的遗漏补查一次。改写和归档须独立复核，合并要逐条核对来源。未答或复核缺失不计入 reviewed，留在 pending。同版本至少两个独立任务通过后由模型判断升级价值并单独复核。流程步数和编号由内容决定。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。runs[].modelSource 为 platform 或 account，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 解释冲突或复核缺项。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
 
 立即全量整理用 `{"action":"run"}` 作为 dream_command。仅续查未完成和有变化的版本用 `{"action":"dream","scope":"project","base_revision":15,"dream_command":{"action":"run","pendingOnly":true}}`，替换为最新版本。Skill 变化仍会触发全量检查。大项目可能超过 MCP 等待上限，先查版本和最近运行，执行中不要重发。已知需要长时间等待时可直接使用下方 Python 入口。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
 

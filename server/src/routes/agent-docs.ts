@@ -1,3 +1,8 @@
+import {resourceMeter,batchMeter,captureBatchMeter,canMeasure,recentReviews} from '../services/agent-resource-meter.js';
+import {registerAgentRetrieval,retrievalTarget,stillReadable} from './agent-retrieval.js';
+import {initWorkingMemory,workingMemory,replaceWorkingMemory,taskKey} from '../services/agent-working-memory.js';
+import {workingNotes,knowledgeChangeFields} from './agent-docs-inputs.js';
+import {claimPrivateKnowledgeTab} from '../services/shared-knowledge.js';
 import {hasPendingConversationInput} from '../services/conversation-input-queue.js';
 import {observedSessionRuntime} from '../services/session-runtime-watch.js';
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
@@ -64,16 +69,17 @@ const operationLookup = z.strictObject({
   offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(apiOffset).default(0),
 }).refine(input => discoverySelector.safeParse(input).success, {path:['resource']});
 const memoryQuery = z.strictObject({
+  tab_id:tabId.optional(),
   ...archiveSearchFields,
   from_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   to_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(archivePageSize).default(12),
 });
-const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
+const memoryOffset = z.strictObject({ tab_id:tabId.optional(),offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { cleanupCompleted?:boolean; backgroundClose?:boolean; channelRequestId?:string; programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean }
+interface Scope { rootTask?:Promise<string|undefined>; delivery?:z.infer<typeof send>['delivery']; cleanupCompleted?:boolean; backgroundClose?:boolean; channelRequestId?:string; programReadOnly?:boolean; source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
 type Json = Record<string, unknown>;
@@ -422,7 +428,7 @@ async function mutate(scope: Scope, kind: string, input: { request_id: string },
   db.transaction(()=>{
     db.prepare(`DELETE FROM agent_docs_handoffs WHERE created_at<datetime('now','-7 days')
       AND (intent NOT IN ('task','result') OR created_at<datetime('now','-90 days'))`).run();
-    db.prepare("UPDATE agent_docs_handoffs SET content='',source_label='' WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')").run();
+    db.prepare("UPDATE agent_docs_handoffs SET content='',source_label='',delivery=NULL,review_evidence=NULL WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')").run();
     db.prepare(`DELETE FROM agent_docs_operations AS o WHERE created_at<datetime('now','-7 days')
       AND (created_at<datetime('now','-90 days') OR (batch_id IS NULL AND NOT EXISTS
         (SELECT 1 FROM agent_docs_handoffs h WHERE h.source_tab_id=o.tab_id AND h.request_id=o.request_id AND h.intent IN ('task','result'))))`).run();
@@ -528,17 +534,17 @@ function handoffText(sourceId: string, messageId: string, text: string, replyTo?
 }
 
 function insertHandoff(sourceId: string, label: string, targetId: string, requestId: string,
-  status: 'stored' | 'unknown', text: string, intent = 'note', replyTo?: string, batchId?: string) {
+  status: 'stored' | 'unknown', text: string, intent = 'note', replyTo?: string, batchId?: string,delivery?:Scope['delivery']) {
   const messageId = randomUUID();
   // Reserve a result in the insert itself, including while native delivery is uncertain.
   const inserted = getDb().prepare(`INSERT INTO agent_docs_handoffs
-    (id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
-    SELECT @messageId,@targetId,@sourceId,@label,@requestId,@replyTo,@status,@text,@intent,@batchId
+    (id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id,delivery)
+    SELECT @messageId,@targetId,@sourceId,@label,@requestId,@replyTo,@status,@text,@intent,@batchId,@delivery
     WHERE @intent <> 'result' OR @replyTo IS NULL OR NOT EXISTS (
       SELECT 1 FROM agent_docs_handoffs WHERE reply_to=@replyTo AND source_tab_id=@sourceId
         AND target_tab_id=@targetId AND intent='result' AND status<>'rejected'
     )`).run({ messageId, targetId, sourceId, label, requestId, replyTo: replyTo ?? null,
-      status, text, intent, batchId: batchId ?? null });
+      status, text, intent, batchId: batchId ?? null,delivery:delivery?JSON.stringify(delivery):null });
   return inserted.changes ? messageId : undefined;
 }
 
@@ -548,7 +554,7 @@ function duplicateResult(tab_id: string) {
 }
 
 function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<typeof channelConversationForSession>>,
-  id: string, replyTo: string, requestId: string, intent: string | undefined, text: string, batchId?: string, cleanupCompleted = false) {
+  id: string, replyTo: string, requestId: string, intent: string | undefined, text: string, batchId?: string, cleanupCompleted = false,delivery?:Scope['delivery']) {
   const db = getDb();
   const original = db.prepare(`SELECT intent,channel_direct FROM agent_docs_handoffs WHERE id=? AND source_tab_id=? AND target_tab_id=?
     AND reply_to IS NULL AND status<>'rejected'`).get(replyTo, id, source.id) as {intent:string;channel_direct:number}|undefined;
@@ -561,7 +567,7 @@ function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<
   const notice = intent === 'blocker' ? 'channel-handoff-blocker' : intent === 'progress' ? 'channel-handoff-progress'
     : intent === 'result' && (!batchId || late) ? 'channel-handoff' : null;
   const messageId = db.transaction(() => {
-    const messageId = insertHandoff(source.id, label.tab_name, id, requestId, 'stored', text, intent, replyTo, batchId);
+    const messageId = insertHandoff(source.id, label.tab_name, id, requestId, 'stored', text, intent, replyTo, batchId,delivery);
     if (!messageId) return;
     if (cleanupCompleted && intent==='result')
       db.prepare("UPDATE agent_docs_handoffs SET cleanup_state='reported',cleanup_native_id=? WHERE id=?")
@@ -584,7 +590,7 @@ function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<
   return {tab_id:id,message_id:messageId,status:'stored',...(batchId && {batch_id:batchId})};
 }
 
-function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline') {
+function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline' | 'milestone') {
   const channel = channelConversationForSession(batch.tab_id);
   if (!channel) return;
   const target = getSession(batch.tab_id);
@@ -598,10 +604,11 @@ function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typ
   const results = snapshot.tasks.flatMap(task => task.result_message_id ? [task.result_message_id] : []);
   const pending = snapshot.tasks.filter(task => task.state === 'pending').length;
   const unavailable = snapshot.task_count - results.length - pending;
-  const text = `协作批次 ${batch.id}${reason === 'complete' ? '已收齐' : '已到等待时限'}。结果 ${results.length} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。`;
+  const text = `协作批次 ${batch.id}${reason==='milestone' ? '已满足提前通知条件' : reason === 'complete' ? '已收齐' : '已到等待时限'}。结果 ${results.length} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。`;
   const direct = !!results.length && !getDb().prepare(`SELECT 1 FROM agent_docs_handoffs WHERE batch_id=?
     AND source_tab_id=? AND intent='task' AND channel_direct=0 LIMIT 1`).get(batch.id,batch.tab_id);
-  enqueueNotice(channel.id, 'channel-handoff-batch:' + batch.id, text, {batch_result_ids:results,direct});
+  if (reason==='milestone') enqueueNotice(channel.id,'channel-handoff-progress:'+batch.milestone_id,text,{direct:false});
+  else enqueueNotice(channel.id, 'channel-handoff-batch:' + batch.id, text, {batch_result_ids:results,direct});
   return { status:'queued' as const };
 }
 
@@ -713,13 +720,16 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const target = accessibleOwnedTab(scope.userId, id, false, 'write');
   if (!source || !collaborationStillAllowed(scope,source)) return rejected('来源 agent 权限或原渠道请求已变化');
   const channel = channelConversationForSession(id);
-  if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId,scope.cleanupCompleted);
+  if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId,scope.cleanupCompleted,scope.delivery);
   const blocked = id === source.id ? '目标 agent 不可投递' : deliveryBlocked(target, id);
   if (blocked || !target) return rejected(blocked || '目标 agent 不可投递');
   const db = getDb();
   const label = sessionPresenter(scope.userId)(source).tab_name;
-  const messageId = insertHandoff(source.id, label, id, requestId, 'unknown', text, intent, replyTo, batchId);
+  const rootTask=intent==='task' ? await (scope.rootTask ??= taskKey(source.id).catch(()=>undefined)) : undefined;
+  const messageId = insertHandoff(source.id, label, id, requestId, 'unknown', text, intent, replyTo, batchId,scope.delivery);
   if (!messageId) return duplicateResult(id);
+  if (batchId && intent==='task') await captureBatchMeter(messageId,target,scope.userId).catch(()=>undefined);
+  if (rootTask) db.prepare('UPDATE agent_docs_handoffs SET task_key=? WHERE id=?').run(rootTask,messageId);
   const closesChildTask = intent === 'result' && !!replyTo && source.parent_session_id === id
     && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
       .get(source.id, replyTo, id);
@@ -777,9 +787,9 @@ async function deliverBatchReply(app: Parameters<typeof platformApi>[0], scope: 
   if (!source || !collaborationStillAllowed(scope,source) || !target)
     return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标 agent 权限已变化' };
   const channel = channelConversationForSession(batch.tab_id);
-  if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id,input.cleanup_completed);
+  if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id,input.cleanup_completed,input.delivery);
   const label = sessionPresenter(scope.userId)(source).tab_name;
-  const messageId = insertHandoff(source.id, label, batch.tab_id, input.request_id, 'stored', input.text, input.intent, replyTo, batch.id);
+  const messageId = insertHandoff(source.id, label, batch.tab_id, input.request_id, 'stored', input.text, input.intent, replyTo, batch.id,input.delivery);
   if (!messageId) return duplicateResult(batch.tab_id);
   const stored = { tab_id: batch.tab_id, message_id: messageId, status: 'stored', batch_id: batch.id };
   if (input.intent !== 'blocker') return stored;
@@ -826,8 +836,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     CREATE INDEX IF NOT EXISTS agent_docs_child_tabs ON sessions(parent_session_id,created_by_user_id,project_id);
   `);
   initAgentDocsBatches();
+  initWorkingMemory();
   const batches = agentDocsBatchScheduler(
-    (batch, text) => wakeBatchParent(app, batch, batch.id, '协作结果', text),
+    (batch, text,eventId) => wakeBatchParent(app, batch, eventId, '协作结果', text),
     error => app.log.warn({ err: error }, 'Agent Docs batch wake could not be confirmed'),
     queueChannelBatchReport,
   );
@@ -848,7 +859,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       AND child.mode = 'session' AND parent.mode = 'session'
   `);
   app.register(async scoped => {
-    const collaborationRoutes = new Set(['/messages','/tabs','/batches','/batches/:id/seal']
+    const collaborationRoutes = new Set(['/messages','/tabs','/batches','/batches/:id/seal','/batches/:id/review']
       .map(path => agentDocsApiPath + path));
     const scopes = new WeakMap<FastifyRequest, Scope>();
     const preparing = new WeakSet<FastifyRequest>();
@@ -899,6 +910,28 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     const readActor = (req: FastifyRequest) => scopes.get(req)!;
     const readScope = readActor;
     registerAgentKnowledgeRoutes(scoped, readActor);
+    registerAgentRetrieval(scoped,readActor);
+    scoped.get('/knowledge/working',async (req,reply)=>{
+      const actor=readScope(req);
+      const query=z.strictObject({tab_id:tabId.optional()}).safeParse(req.query);
+      if (!query.success) return reply.code(400).send({error:'工作记忆参数无效'});
+      const {source,userId,privateKnowledgeAllowed}=actor;
+      const target=query.data.tab_id ? retrievalTarget(actor,query.data.tab_id) : source;
+      if (!target) return reply.code(404).send({error:'找不到 agent'});
+      if (privateKnowledgeAllowed===false) return reply.code(403).send({error:'当前 agent 无权使用工作记忆'});
+      const current=workingMemory(target.id,userId,target.project_id);
+      if (current?.notes && !claimPrivateKnowledgeTab(source.id,userId)) return reply.code(403).send({error:'共享会话无法读取工作记忆'});
+      return current ?? {revision:0,notes:''};
+    });
+    scoped.post('/knowledge/working',async (req,reply)=>{
+      const scope=readScope(req);
+      const parsed=z.strictObject({request_id:tabId,base_revision:knowledgeChangeFields.base_revision,notes:workingNotes}).safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({error:'工作记忆参数无效',fields:inputErrorFields(parsed.error)});
+      if (scope.privateKnowledgeAllowed===false || !claimPrivateKnowledgeTab(scope.source.id,scope.userId))
+        return reply.code(403).send({error:'共享会话无法写入工作记忆'});
+      const input=parsed.data;
+      return mutate(scope,'working',input,async ()=>replaceWorkingMemory(scope.source.id,scope.userId,scope.projectId ?? null,input.base_revision,input.notes));
+    });
     registerAgentFeedbackRoutes(scoped, readActor);
     registerAgentDocsMcp(scoped);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
@@ -1164,8 +1197,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (conflict) return reply.code(400).send(conflict);
       try {
         const actor = readActor(req);
-        const result = await listTabConversationMemory(actor.source.id, query.data);
-        const archiveState = actor.source && sessionRecordArchiveState(actor.source.id);
+        const target=query.data.tab_id ? retrievalTarget(actor,query.data.tab_id) : actor.source;
+        if (!target) return reply.code(404).send({error:'找不到 agent'});
+        const result = await listTabConversationMemory(target.id, query.data);
+        if (query.data.tab_id && !stillReadable(actor,target)) return reply.code(404).send({error:'找不到 agent'});
+        const archiveState = sessionRecordArchiveState(target.id);
         if (!result) return reply.code(404).send({ error: '找不到归档分页位置' });
         return archiveState ? { ...result, archive_state: archiveState } : result;
       } catch (error) {
@@ -1180,7 +1216,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数',
         fields:[...(!id.success?['message_id']:[]),...(!query.success?inputErrorFields(query.error):[])] });
       const actor = readActor(req);
-      const result = await readTabConversationMemory(actor.source.id, id.data, query.data.offset);
+      const target=query.data.tab_id ? retrievalTarget(actor,query.data.tab_id) : actor.source;
+      if (!target) return reply.code(404).send({error:'找不到 agent'});
+      const result = await readTabConversationMemory(target.id, id.data, query.data.offset);
+      if (query.data.tab_id && !stillReadable(actor,target)) return reply.code(404).send({error:'找不到 agent'});
       return result ?? reply.code(404).send({ error: '找不到归档消息' });
     });
 
@@ -1188,9 +1227,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'describe-tool', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'running-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      if (scope.privateKnowledgeAllowed && !routeDenial('GET',agentDocsApiPath+'/memory/global',scope.userId,true)) {
+        operations.push('global-search','read-context','read-working');
+        if (!routeDenial('GET',agentDocsApiPath+'/memory/artifacts',scope.userId,true)) operations.push('list-artifacts','read-artifact');
+        if (agentDocsAllowed(scope.source,'write') && !routeDenial('POST',agentDocsApiPath+'/knowledge/working',scope.userId,true)) operations.push('replace-working');
+      }
+      if (canMeasure(scope.userId)) operations.push('meter');
       if (agentDocsAllowed(scope.source, 'write')) operations.push('update-tab-controls', 'switch-tab-environment', 'delete-tab', 'stop-child-turn', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       else if ((await availableBackgroundCloses(scope)).size) operations.push('delete-tab');
-      if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch');
+      if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch','review-batch');
       if (channelConversationForSession(scope.source.id)?.channel_id && agentDocsAllowed(scope.source,'notify'))
         operations.push('channel-update');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
@@ -1199,6 +1244,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 
+    scoped.get('/meter',async (req,reply)=>{
+      const {source,userId}=readScope(req);
+      if (!canMeasure(userId)) return reply.code(403).send({error:'无权读取用量'});
+      const meter=await resourceMeter(source);
+      const current=getSession(source.id);
+      if (!current || !sameTabBinding(source,current) || !agentDocsTabAccessible(current) || !canMeasure(userId))
+        return reply.code(403).send({error:'会话或权限已变化'});
+      const recent=recentReviews(source,userId,id=>accessibleOwnedTab(userId,id,true));
+      return {...meter,recent};
+    });
     scoped.post('/batches', async (req, reply) => {
       const parsed = openBatch.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '无效的协作批次请求', fields: inputErrorFields(parsed.error) });
@@ -1215,8 +1270,28 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
 
     scoped.get<{ Params: { id: string } }>('/batches/:id', async (req, reply) => {
-      const batch = getAgentDocsBatch(req.params.id, readScope(req).source.id);
-      return batch ? agentDocsBatchSnapshot(batch) : reply.code(404).send({ error: '找不到协作批次' });
+      const {source,userId}=readScope(req);
+      const batch = getAgentDocsBatch(req.params.id, source.id);
+      if (!batch) return reply.code(404).send({error:'找不到协作批次'});
+      const measurements=await batchMeter(batch,userId,id=>accessibleOwnedTab(userId,id,true));
+      const current=getAgentDocsBatch(req.params.id,source.id);
+      if (!current || !scopeFor(req)) return reply.code(404).send({error:'找不到协作批次'});
+      const snapshot=agentDocsBatchSnapshot(current);
+      return {...snapshot,tasks:snapshot.tasks.map(t=>({...t,meter:t.message_id && measurements?.[t.message_id] || null}))};
+    });
+
+    scoped.post<{Params:{id:string}}>('/batches/:id/review',async(req,reply)=>{
+      const parsed=collaborationInputs.reviewBatch.safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({error:'验收参数无效',fields:inputErrorFields(parsed.error)});
+      const scope=readScope(req),input={...parsed.data,batch_id:req.params.id};
+      if (!getAgentDocsBatch(input.batch_id,scope.source.id)) return reply.code(404).send({error:'找不到协作批次'});
+      return mutate(scope,'review-batch',input,async()=>{
+        const result=getDb().prepare(`UPDATE agent_docs_handoffs SET verdict=?,review_evidence=?
+          WHERE id=? AND target_tab_id=? AND batch_id=? AND intent='result' AND status='stored'
+          AND created_at>=datetime('now','-7 days') AND verdict IS NULL`)
+          .run(input.verdict,input.evidence,input.message_id,scope.source.id,input.batch_id);
+        return result.changes ? {status:'saved',verdict:input.verdict} : {status:'rejected',reason:'结果不可用或已经验收'};
+      });
     });
 
     scoped.post<{ Params: { id: string } }>('/batches/:id/seal', async (req, reply) => {
@@ -1226,7 +1301,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!getAgentDocsBatch(id, scope.source.id)) return reply.code(404).send({ error: '找不到协作批次' });
       const input = { ...parsed.data, batch_id: id };
       const result = await mutate(scope, 'seal-batch', input, async () => {
-        sealAgentDocsBatch(id, scope.source.id);
+        if (!sealAgentDocsBatch(id,scope.source.id,input.wake_when)) return {status:'rejected',reason:'批次已结束、正在通知或依赖无效'};
         return { batch_id: id, sealed: !!getAgentDocsBatch(id, scope.source.id)?.sealed };
       });
       await batches.check(id, scope.source.id);
@@ -1530,11 +1605,12 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get<{ Params: { id: string } }>('/inbox/:id', async (req, reply) => {
       const scope = readScope(req);
-      const row = getDb().prepare(`SELECT id AS message_id,source_tab_id,source_label,reply_to,batch_id,status,intent,content,created_at,cleanup_state
+      const row = getDb().prepare(`SELECT id AS message_id,source_tab_id,source_label,reply_to,batch_id,status,intent,content,created_at,cleanup_state,delivery
         FROM agent_docs_handoffs WHERE id=? AND target_tab_id=? AND status IN ('queued','submitted','stored')
         AND created_at>=datetime('now','-7 days')`).get(req.params.id, scope.source.id);
       if (!row) return reply.code(404).send({error:'找不到已接收的消息'});
-      const {cleanup_state,...message}=row as Record<string,unknown>;
+      const {cleanup_state,delivery,...message}=row as Record<string,unknown>;
+      if (typeof delivery==='string') message.delivery=JSON.parse(delivery);
       return {message:cleanup_state ? {...message,cleanup_completed:true} : message};
     });
 
@@ -1587,6 +1663,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const dispatch = input.batch_id && input.target_tab_ids ? { batchId: input.batch_id, size: input.target_tab_ids.length } : undefined;
       const action = await mutate(scope, 'send', input, async () => {
         scope.cleanupCompleted=input.cleanup_completed;
+        scope.delivery=input.delivery;
         // Persist per-target progress so a process restart never replays an uncertain delivery.
         let targets = input.target_tab_ids || [];
         if (input.reply_to) {
@@ -1600,7 +1677,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           if (original.batch_id) {
             receivedBatch = getAgentDocsBatch(original.batch_id, original.source_tab_id);
             if (!receivedBatch) return { results: [], status: 'rejected', reason: '找不到原任务的协作批次' };
-            return { results: [await deliverBatchReply(app, scope, receivedBatch, input.reply_to, input)] };
+            const receipt=await deliverBatchReply(app, scope, receivedBatch, input.reply_to, input);
+            if (input.intent==='result' && 'message_id' in receipt && receipt.message_id)
+              await captureBatchMeter(receipt.message_id,scope.source,scope.userId).catch(()=>undefined);
+            return {results:[receipt]};
           }
           targets = [original.source_tab_id];
         }

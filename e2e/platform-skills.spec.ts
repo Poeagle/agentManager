@@ -1,5 +1,5 @@
 import { touchScreen } from './phone-touch';
-import { BRIEF_START, BRIEF_ENDINGS } from '../server/src/shared/conversation-brief';
+import { BRIEF_START, GUIDED_END } from '../server/src/shared/conversation-brief';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -603,7 +603,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex', phone
   if (phone) {
     const context = {version:1, turns:[{input:'上轮简要压缩内容'}], truncated:false, older_omitted:false, omitted_turns:0};
     const summary = { ...reply, id: 'compact', text: '上下文压缩内容', presentation: 'compaction_summary' };
-    conversationMessages = [summary, { ...input, text: BRIEF_START + JSON.stringify(context) + BRIEF_ENDINGS[0] + input.text },
+    conversationMessages = [summary, { ...input, text: BRIEF_START + JSON.stringify(context) + GUIDED_END + input.text },
       { ...reply, text: '已保存手机项目列表约定和验收步骤。' }];
     await page.route(url => url.pathname === `/api/sessions/${tabId}/feedback`, route =>
       route.fulfill({ json: new URL(route.request().url()).searchParams.has('record_id')

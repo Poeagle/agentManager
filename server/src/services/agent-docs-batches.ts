@@ -5,7 +5,14 @@ export const agentDocsBatchLimits = {
   batch_tasks: 32, active_batches: 8, batch_timeout_default: 1800, batch_timeout_max: 86400,
 };
 
+type WakeWhen={event:'any'|'dependencies'|'budget'|'evidence';message_ids?:string[];remaining_seconds?:number};
 export interface AgentDocsBatch {
+  started_at:number|null;
+  milestone_id:string|null;
+  milestone_status:string|null;
+  milestone_error:string|null;
+  milestone_at:number|null;
+  wake_when:string|null;
   id: string;
   tab_id: string;
   native_id: string;
@@ -66,6 +73,10 @@ export function initAgentDocsBatches() {
     }
     add('agent_docs_operations', 'batch_id', 'TEXT');
     add('agent_docs_operations', 'batch_size', 'INTEGER');
+    for (const column of ['milestone_id','milestone_status','milestone_error','wake_when']) add('agent_docs_batches',column,'TEXT');
+    add('agent_docs_batches','milestone_at','INTEGER');
+    add('agent_docs_batches','started_at','INTEGER');
+    for (const column of ['task_key','delivery','verdict','review_evidence','meter']) add('agent_docs_handoffs',column,'TEXT');
     add('agent_docs_handoffs', 'batch_id', 'TEXT');
     add('agent_docs_handoffs', 'channel_direct', 'INTEGER NOT NULL DEFAULT 0');
     add('agent_docs_handoffs', 'channel_request_id', 'TEXT');
@@ -73,11 +84,12 @@ export function initAgentDocsBatches() {
     add('agent_docs_handoffs', 'cleanup_native_id', 'TEXT');
     add('agent_docs_handoffs', 'reviewed_at', 'TEXT');
     add('agent_docs_handoffs', 'reviewed_by', 'TEXT');
-    db.exec("UPDATE agent_docs_handoffs SET content='',source_label='' WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')");
+    db.exec("UPDATE agent_docs_handoffs SET content='',source_label='',delivery=NULL,review_evidence=NULL WHERE created_at<datetime('now','-7 days') AND (content<>'' OR source_label<>'')");
     db.exec(`
       CREATE INDEX IF NOT EXISTS agent_docs_sender_request ON agent_docs_handoffs(source_tab_id,request_id);
       CREATE INDEX IF NOT EXISTS agent_docs_operation_batch ON agent_docs_operations(batch_id);
       CREATE INDEX IF NOT EXISTS agent_docs_handoff_batch ON agent_docs_handoffs(batch_id,source_tab_id,request_id);
+      UPDATE agent_docs_batches SET milestone_status='unknown',milestone_at=NULL WHERE milestone_status='submitting';
       UPDATE agent_docs_batches SET wake_status='unknown' WHERE wake_status='submitting';
     `);
   })();
@@ -86,9 +98,9 @@ export function initAgentDocsBatches() {
 export function openAgentDocsBatch(tabId: string, nativeId: string, environmentId: string, seconds: number) {
   const db = getDb();
   const id = randomUUID(), deadline = Date.now() + seconds * 1000;
-  const insert = db.prepare(`INSERT INTO agent_docs_batches(id,tab_id,native_id,environment_id,deadline)
-    SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM agent_docs_batches WHERE tab_id=? AND wake_status='waiting') < ?`)
-    .run(id, tabId, nativeId, environmentId, deadline, tabId, agentDocsBatchLimits.active_batches);
+  const insert = db.prepare(`INSERT INTO agent_docs_batches(id,tab_id,native_id,environment_id,deadline,started_at)
+    SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM agent_docs_batches WHERE tab_id=? AND wake_status='waiting') < ?`)
+    .run(id, tabId, nativeId, environmentId, deadline, Date.now(), tabId, agentDocsBatchLimits.active_batches);
   return insert.changes ? { batch_id: id, deadline_at: new Date(deadline).toISOString() } : undefined;
 }
 
@@ -110,9 +122,26 @@ export function reserveAgentDocsBatch(id: string, tabId: string, count: number) 
     .run(count, id, tabId, Date.now(), count, agentDocsBatchLimits.batch_tasks).changes > 0;
 }
 
-export function sealAgentDocsBatch(id: string, tabId: string) {
-  getDb().prepare("UPDATE agent_docs_batches SET sealed=1 WHERE id=? AND tab_id=? AND wake_status='waiting' AND deadline>?")
-    .run(id, tabId, Date.now());
+export function sealAgentDocsBatch(id:string,tabId:string,rule?:WakeWhen) {
+  const db=getDb();
+  const batch=getAgentDocsBatch(id,tabId);
+  if (!batch || batch.wake_status!=='waiting' || batch.deadline<=Date.now()) return false;
+  if (!rule) {
+    db.prepare('UPDATE agent_docs_batches SET sealed=1 WHERE id=? AND tab_id=?').run(id,tabId);
+    return true;
+  }
+  if (batch.milestone_status==='submitting') return false;
+  if (rule.message_ids) {
+    const dependencies = [...new Set(rule.message_ids)].sort();
+    const tasks=agentDocsBatchSnapshot(batch).tasks;
+    if (dependencies.some(id=>!tasks.some(t=>t.message_id===id && t.state!=='unavailable'))) return false;
+    rule = {...rule,message_ids:dependencies};
+  }
+  if (batch.wake_when===JSON.stringify(rule)) return true;
+  db.prepare(`UPDATE agent_docs_batches SET sealed=1,wake_when=?,milestone_id=?,milestone_status='waiting',
+    milestone_error=NULL,milestone_at=? WHERE id=? AND tab_id=?`)
+    .run(JSON.stringify(rule),randomUUID(),rule.remaining_seconds ? batch.deadline-rule.remaining_seconds*1000 : null,id,tabId);
+  return true;
 }
 
 export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
@@ -121,15 +150,23 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
     WHERE batch_id=? AND tab_id=? ORDER BY rowid`).all(batch.id, batch.tab_id) as
     Array<{ request_id: string; state: string; result: string | null; batch_size: number }>;
   // Load the bounded batch once. No per-assignment SQL and no message bodies.
-  const latestResult=new Map<string,{id:string;source_tab_id:string;source_label:string}>();
+  const latestResult=new Map<string,{id:string;source_tab_id:string;source_label:string;delivery:string|null;verdict:string|null;review_evidence:string|null}>();
+  const progress=new Map<string,{message_id:string;delivery:unknown}>();
+  const updates=db.prepare(`SELECT id,reply_to,delivery,max(rowid) FROM agent_docs_handoffs
+    WHERE batch_id=? AND target_tab_id=? AND intent='progress' AND status='stored' AND delivery IS NOT NULL
+    AND created_at>=datetime('now','-7 days') GROUP BY reply_to`)
+    .all(batch.id,batch.tab_id) as {id:string;reply_to:string;delivery:string}[];
+  for (const row of updates) progress.set(row.reply_to,{message_id:row.id,delivery:JSON.parse(row.delivery)});
   const outgoing=new Map<string,Map<string,Delivery>>();
-  const receipts=db.prepare(`SELECT id,source_tab_id,target_tab_id,request_id,status,reply_to,
+  const receipts=db.prepare(`SELECT id,source_tab_id,target_tab_id,request_id,status,reply_to,verdict,
+    CASE WHEN created_at>=datetime('now','-7 days') THEN delivery END delivery,
+    CASE WHEN created_at>=datetime('now','-7 days') THEN review_evidence END review_evidence,
     CASE WHEN created_at>=datetime('now','-7 days') THEN source_label ELSE '' END source_label
     FROM agent_docs_handoffs WHERE batch_id=@batch AND (
       (source_tab_id=@parent AND intent='task' AND reply_to IS NULL)
       OR (target_tab_id=@parent AND intent='result' AND status='stored' AND reply_to IS NOT NULL)
     ) ORDER BY rowid`).all({batch:batch.id,parent:batch.tab_id}) as Array<{
-      id:string;source_tab_id:string;target_tab_id:string;request_id:string;status:string;reply_to:string|null;source_label:string;
+      id:string;source_tab_id:string;target_tab_id:string;request_id:string;status:string;reply_to:string|null;source_label:string;delivery:string|null;verdict:string|null;review_evidence:string|null;
     }>;
   for(const row of receipts){
     if(row.reply_to){latestResult.set(row.reply_to,row);continue;}
@@ -155,11 +192,17 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
       const response=reply?.source_tab_id===receipt?.tab_id ? reply : undefined;
       return { request_id: operation.request_id, tab_id: receipt?.tab_id ?? null, message_id: messageId ?? null,
         state: response ? 'result' : status === 'rejected' ? 'unavailable' : 'pending',
+        ...(messageId && progress.has(messageId) && {progress:progress.get(messageId)}),
+        ...(response && {delivery:response.delivery ? JSON.parse(response.delivery) : null,
+          acceptance:response.verdict ?? 'pending',review_evidence:response.review_evidence}),
         delivery_status: status ?? 'unknown', reason: receipt?.reason ?? null,
         result_message_id: response?.id ?? null, source_tab_id: response?.source_tab_id ?? null, source_label: response?.source_label ?? null };
     });
   });
   return {
+    ...(batch.wake_when && {wake_when:JSON.parse(batch.wake_when),milestone_status:batch.milestone_status,milestone_error:batch.milestone_error}),
+    elapsed_ms:batch.started_at===null ? null : Math.max(0,Date.now()-batch.started_at),
+    remaining_ms:Math.max(0,batch.deadline-Date.now()),
     batch_id: batch.id, deadline_at: new Date(batch.deadline).toISOString(), sealed: !!batch.sealed,
     wake_status: batch.wake_status, wake_reason: batch.wake_reason, wake_error: batch.wake_error,
     dispatching: operations.some(operation => operation.state === 'pending'),
@@ -167,8 +210,8 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
   };
 }
 
-type Wake = (batch: AgentDocsBatch, text: string) => Promise<{ status: string; reason?: string }>;
-type QueueWake = (batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline') =>
+type Wake = (batch: AgentDocsBatch, text: string, eventId:string) => Promise<{ status: string; reason?: string }>;
+type QueueWake = (batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline' | 'milestone') =>
   { status: 'queued' | 'rejected'; reason?: string } | undefined;
 
 /** One deadline timer per server. Reply/seal events handle ready batches without polling. */
@@ -184,16 +227,35 @@ export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) =
     const deadlineReached = batch.deadline <= Date.now();
     const ready = batch.sealed && snapshot.tasks.length === batch.task_count
       && snapshot.tasks.every(task => task.state !== 'pending');
-    if (!deadlineReached && !ready) return;
-    const reason = ready ? 'complete' : 'deadline';
-    const status = batch.task_count ? 'submitting' : 'skipped';
-    const submit = db.transaction(() => {
-      if (!db.prepare(`UPDATE agent_docs_batches SET wake_status=?,wake_reason=? WHERE id=? AND wake_status='waiting'`)
-        .run(status, reason, batch.id).changes || status === 'skipped') return false;
-      const queued = queueWake?.(batch, snapshot, reason);
+    const early=!deadlineReached && !ready;
+    if (early) {
+      if (batch.milestone_status!=='waiting' || !batch.wake_when || !batch.sealed) return;
+      const rule:WakeWhen=JSON.parse(batch.wake_when);
+      const received=new Set(snapshot.tasks.filter(t=>t.state==='result').map(t=>t.message_id));
+      if (rule.event==='any' && !received.size) return;
+      if (rule.event==='dependencies' && !rule.message_ids?.every(id=>received.has(id))) return;
+      if (rule.event==='budget' && (!batch.milestone_at || batch.milestone_at>Date.now())) return;
+      if (rule.event==='evidence' && !db.prepare(`SELECT 1 FROM agent_docs_handoffs WHERE batch_id=? AND target_tab_id=?
+          AND intent IN ('progress','result') AND status='stored' AND delivery IS NOT NULL LIMIT 1`).get(batch.id,batch.tab_id)) return;
+    }
+    const reason=early ? 'milestone' : ready ? 'complete' : 'deadline';
+    const status=batch.task_count ? 'submitting' : 'skipped';
+    const finish=(state:string,error?:string)=>{
+      if (early) db.prepare(`UPDATE agent_docs_batches SET milestone_status=?,milestone_error=?
+        WHERE id=? AND milestone_id=? AND milestone_status='submitting'`).run(state,error ?? null,batch.id,batch.milestone_id);
+      else db.prepare(`UPDATE agent_docs_batches SET wake_status=?,wake_error=? WHERE id=? AND wake_status='submitting'`)
+        .run(state,error ?? null,batch.id);
+    };
+    const submit=db.transaction(()=>{
+      const claim=early ? db.prepare(`UPDATE agent_docs_batches SET milestone_status=?,milestone_at=NULL
+        WHERE id=? AND milestone_id=? AND milestone_status='waiting' AND wake_status='waiting'`).run(status,batch.id,batch.milestone_id)
+        : db.prepare(`UPDATE agent_docs_batches SET wake_status=?,wake_reason=?,milestone_at=NULL,
+          milestone_status=CASE WHEN milestone_status='waiting' THEN 'skipped' ELSE milestone_status END
+          WHERE id=? AND wake_status='waiting'`).run(status,reason,batch.id);
+      if (!claim.changes || status==='skipped') return false;
+      const queued=queueWake?.(batch,snapshot,reason);
       if (!queued) return true;
-      db.prepare('UPDATE agent_docs_batches SET wake_status=?,wake_error=? WHERE id=?')
-        .run(queued.status, queued.reason ?? null, batch.id);
+      finish(queued.status,queued.reason);
       return false;
     })();
     if (!submit) return;
@@ -201,14 +263,13 @@ export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) =
     const resultCount = snapshot.tasks.filter(task => task.state === 'result').length;
     const unavailable = snapshot.tasks.filter(task => task.state === 'unavailable').length;
     const pending = batch.task_count - resultCount - unavailable;
-    const text = `协作批次 ${batch.id}${ready ? '已收齐' : '已到等待时限'}。结果 ${resultCount} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。\n`
+    const text = `协作批次 ${batch.id}${early ? '已满足提前通知条件，请核对依赖和证据' : ready ? '已收齐' : '已到等待时限'}。结果 ${resultCount} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。\n`
       + `用 agents 的 read_batch 查询 batch_id=${batch.id} 核对结果，MCP 未加载时用 agent-docs 的 read-batch。验收后立即关闭已空闲且无后续工作的子 agent，保留历史，再汇总。`;
-    const receipt = await wake(batch, text).catch(error => {
+    const receipt = await wake(batch, text,early ? batch.milestone_id! : batch.id).catch(error => {
       logError(error);
       return { status: 'unknown', reason: undefined };
     });
-    db.prepare("UPDATE agent_docs_batches SET wake_status=?,wake_error=? WHERE id=? AND wake_status='submitting'")
-      .run(receipt.status, receipt.reason ?? null, batch.id);
+    finish(receipt.status,receipt.reason);
   }
 
   function check(batch: AgentDocsBatch) {
@@ -222,12 +283,12 @@ export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) =
   function schedule() {
     if (timer) clearTimeout(timer);
     if (stopped) return;
-    const next = getDb().prepare("SELECT deadline FROM agent_docs_batches WHERE wake_status='waiting' ORDER BY deadline LIMIT 1")
+    const next = getDb().prepare("SELECT COALESCE(milestone_at,deadline) deadline FROM agent_docs_batches WHERE wake_status='waiting' ORDER BY 1 LIMIT 1")
       .get() as { deadline: number } | undefined;
     if (!next) return;
     timer = setTimeout(() => {
       try {
-        const due = getDb().prepare("SELECT * FROM agent_docs_batches WHERE wake_status='waiting' AND deadline<=? ORDER BY deadline LIMIT 16")
+        const due = getDb().prepare("SELECT * FROM agent_docs_batches WHERE wake_status='waiting' AND COALESCE(milestone_at,deadline)<=? ORDER BY deadline LIMIT 16")
           .all(Date.now()) as AgentDocsBatch[];
         void Promise.all(due.map(check)).then(schedule).catch(logError);
       } catch (error) { logError(error); }

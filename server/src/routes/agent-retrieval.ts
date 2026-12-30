@@ -1,0 +1,385 @@
+import { createHash } from 'node:crypto';
+import { sessionPresenter } from '../services/session-labels.js';
+import { z } from 'zod';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { userCanReadArchivedOwnedSession, userProjectIds } from '../auth.js';
+import { getDb } from '../db/index.js';
+import { agentDocsTabAccessible } from '../services/agent-docs.js';
+import { workingMemory } from '../services/agent-working-memory.js';
+import { listArtifacts, readArtifact } from '../services/agent-artifacts.js';
+import { routeDenial } from '../services/feature-permissions.js';
+import { getSession, type Session } from '../services/session-manager.js';
+import { sessionReadBinding } from '../services/session-identity.js';
+import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
+import {
+  canUsePrivateKnowledgeTab,
+  claimPrivateKnowledgeTab,
+  searchTabKnowledge,
+} from '../services/shared-knowledge.js';
+import { listTabConversationMemory } from '../services/tab-conversation-memory.js';
+import {
+  canReadChannelConversation,
+  channelConversationForSession,
+  privateKnowledgeAllowedForTab,
+} from '../services/platform-ai/channel-tabs.js';
+import { parseSearch, readingMatch } from '../shared/history-search.js';
+import { presentConversationMessages } from './agent.js';
+import { tabId } from './agent-docs-inputs.js';
+import { contextWindow, historyCursor, search } from './history-search.js';
+
+type Actor = { source: Session; userId: string; privateKnowledgeAllowed?: boolean };
+function canRetrieve(actor: Actor) {
+  const current = getSession(actor.source.id);
+  return (
+    actor.privateKnowledgeAllowed !== false &&
+    current?.created_by_user_id === actor.userId &&
+    sessionReadBinding(current) === sessionReadBinding(actor.source) &&
+    privateKnowledgeAllowedForTab(current) &&
+    !routeDenial('GET', '/api/agent-docs/memory/global', actor.userId, true) &&
+    agentDocsTabAccessible(current) &&
+    canUsePrivateKnowledgeTab(current.id, actor.userId)
+  );
+}
+
+// IDs and continuations are hints, never capabilities. Check both ends again
+// after any asynchronous index, archive or file work.
+export function retrievalTarget(actor: Actor, id: string) {
+  const target = getSession(id);
+  if (
+    !target ||
+    target.created_by_user_id !== actor.userId ||
+    target.mode !== 'session' ||
+    sessionRecordDeletionState(id) === 'pending'
+  )
+    return;
+  if (!target.project_id) {
+    const channel = channelConversationForSession(id);
+    if (!channel || !canReadChannelConversation(channel, actor.userId)) return;
+  }
+  if (!agentDocsTabAccessible(target) && !userCanReadArchivedOwnedSession(actor.userId, id)) return;
+  if (id !== actor.source.id && !canRetrieve(actor)) return;
+  return target;
+}
+export function stillReadable(actor: Actor, prior: Session) {
+  const current = retrievalTarget(actor, prior.id);
+  return (
+    !!current &&
+    current.project_id === prior.project_id &&
+    sessionReadBinding(prior) === sessionReadBinding(current) &&
+    (prior.id === actor.source.id || claimPrivateKnowledgeTab(actor.source.id, actor.userId))
+  );
+}
+const pathPart = z
+  .string()
+  .max(2048)
+  .refine((path) => !path || path.split('/').every((p) => p && !p.startsWith('.') && !/[\\\0]/.test(p)));
+const offset = z
+  .string()
+  .regex(/^\d{1,15}$/)
+  .transform(Number)
+  .default(0);
+const area = z.enum(['all', 'agents', 'dialogue', 'artifacts', 'memory']);
+const query = z.string().trim().min(1).max(160);
+const page = z.strictObject({
+  q: query,
+  tab_id: tabId.optional(),
+  project_id: tabId.optional(),
+  category: area.default('all'),
+  cursor: z.string().max(16384).optional(),
+});
+const continuation = z.strictObject({
+  filter: z.string(),
+  before: z.number().int().positive(),
+  project: z.number().int().nonnegative(),
+  tab: tabId.optional(),
+  page: historyCursor.optional(),
+  directory: pathPart.optional(),
+  offset: z.number().int().min(0).max(999999).optional(),
+  skip: z.number().int().nonnegative().optional(),
+});
+const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString('base64url');
+function decode(value: string) {
+  try {
+    return JSON.parse(Buffer.from(value, 'base64url').toString()) as unknown;
+  } catch {
+    return null;
+  }
+}
+const around = z.strictObject({
+  tab_id: tabId,
+  id: z.string().regex(/^(?:archive-\d+-)?[a-f0-9]{32}$/),
+  native: z.string().min(1).max(2048),
+  cursor: historyCursor.optional(),
+});
+const fileAllowed = (actor: Actor) => !routeDenial('GET', '/api/files/artifacts', actor.userId, true);
+
+export function registerAgentRetrieval(app: FastifyInstance, scope: (req: FastifyRequest) => Actor) {
+  app.get('/memory/artifacts', async (req, reply) => {
+    const parsed = z.strictObject({ tab_id: tabId, directory: pathPart.default(''), offset }).safeParse(req.query);
+    if (!parsed.success || parsed.data.offset > 999999) return reply.code(400).send({ error: '交付物目录参数无效' });
+    const actor = scope(req),
+      input = parsed.data;
+    const target = retrievalTarget(actor, input.tab_id);
+    if (!target || !fileAllowed(actor)) return reply.code(404).send({ error: '找不到交付物目录' });
+    const result = await listArtifacts(target.id, input.directory, input.offset, () => reply.raw.destroyed);
+    if (!stillReadable(actor, target) || !fileAllowed(actor))
+      return reply.code(404).send({ error: '找不到交付物目录' });
+    return {
+      ...result,
+      tab_id: target.id,
+      files: result.files.map((file) => ({ ...file, path: [input.directory, file.name].filter(Boolean).join('/') })),
+    };
+  });
+  app.get('/memory/artifact', async (req, reply) => {
+    const parsed = z
+      .strictObject({
+        tab_id: tabId,
+        path: pathPart.min(1),
+        offset,
+        encoding: z.enum(['utf8', 'base64']).default('utf8'),
+      })
+      .safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: '交付物参数无效' });
+    const actor = scope(req),
+      input = parsed.data;
+    const target = retrievalTarget(actor, input.tab_id);
+    if (!target || !fileAllowed(actor)) return reply.code(404).send({ error: '找不到交付物' });
+    const data = await readArtifact(target.id, input.path, input.offset, input.encoding);
+    if (!data || !stillReadable(actor, target) || !fileAllowed(actor))
+      return reply.code(404).send({ error: '找不到交付物' });
+    return { ...data, tab_id: target.id };
+  });
+  app.get('/memory/context', async (req, reply) => {
+    const input = z.strictObject({ hit: z.string().max(16384), q: query.optional() }).safeParse(req.query);
+    const hit = around.safeParse(input.success ? decode(input.data.hit) : null);
+    if (!input.success || !hit.success) return reply.code(400).send({ error: '命中位置无效' });
+    const actor = scope(req),
+      { tab_id, id, native, cursor } = hit.data;
+    const target = retrievalTarget(actor, tab_id);
+    if (!target) return reply.code(404).send({ error: '找不到对话' });
+    const result = await contextWindow(
+      target,
+      true,
+      { around: id, native, cursor, query: input.data.q },
+      presentConversationMessages,
+    );
+    if (!stillReadable(actor, target)) return reply.code(404).send({ error: '找不到对话' });
+    if (!result) return reply.code(409).send({ error: '对话已变化，请重新搜索' });
+    return { tab_id, project_id: target.project_id, ...result };
+  });
+  app.get('/memory/global', async (req, reply) => {
+    const parsed = page.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: '全局检索参数无效' });
+    const { q, tab_id, project_id, category, cursor } = parsed.data;
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([q, category, project_id]))
+      .digest('base64url');
+    const next = (data: object) => encode({ ...data, filter: fingerprint });
+    const state = continuation.safeParse(
+      cursor ? decode(cursor) : { filter: fingerprint, before: Number.MAX_SAFE_INTEGER, project: 0 },
+    );
+    if (!state.success || state.data.filter !== fingerprint || (cursor && state.data.tab !== tab_id))
+      return reply.code(400).send({ error: '请沿用原检索范围与游标' });
+    const mark = state.data;
+    const actor = scope(req);
+    if (!canRetrieve(actor)) return reply.code(403).send({ error: '当前会话无法读取个人历史' });
+    const projects = [...userProjectIds(actor.userId)].sort();
+    if (project_id && !projects.includes(project_id)) return reply.code(404).send({ error: '找不到项目' });
+    const targets = tab_id
+      ? [{ id: tab_id, position: 1 }]
+      : (getDb()
+          .prepare(
+            `SELECT id,rowid position FROM sessions
+      WHERE created_by_user_id=? AND mode='session' AND rowid<? AND (? IS NULL OR project_id=?) ORDER BY rowid DESC LIMIT 25`,
+          )
+          .all(actor.userId, mark.before, project_id ?? null, project_id ?? null) as {
+          id: string;
+          position: number;
+        }[]);
+    const filter = parseSearch(q),
+      include = (kind: string) => category === 'all' || category === kind;
+    const match = (text: string) => readingMatch(text, filter.terms, filter.quoted);
+    const files = include('artifacts') && fileAllowed(actor) && !filter.role && filter.after === undefined;
+    const history = include('dialogue');
+    const results: Record<string, unknown>[] = [];
+    const present = sessionPresenter(actor.userId);
+    const scanned: Session[] = [];
+    const more: Record<string, unknown>[] = [];
+    const started = Date.now();
+    let before = mark.before,
+      position = 0;
+    async function inspect(id: string) {
+      const target = retrievalTarget(actor, id);
+      if (!target || (project_id && target.project_id !== project_id)) return;
+      scanned.push(target);
+      const label = { tab_id: id, project_id: target.project_id, name: present(target).tab_name };
+      if (!mark.page && !mark.skip && mark.directory === undefined) {
+        if (include('agents') && !filter.role && filter.after === undefined && match(label.name))
+          results.push({ ...label, kind: 'agent' });
+        if (
+          include('memory') &&
+          !filter.role &&
+          filter.after === undefined &&
+          target.private_knowledge_state === 'used'
+        ) {
+          const saved = workingMemory(id, actor.userId, target.project_id);
+          const hit = saved && match(saved.notes);
+          if (hit && saved)
+            results.push({
+              ...label,
+              kind: 'working',
+              text: saved.notes.slice(Math.max(0, hit.start - 48), hit.start + 180),
+            });
+        }
+      }
+      if (files && !mark.page && (!mark.skip || mark.directory !== undefined)) {
+        const folders = [{ directory: mark.directory ?? '', offset: mark.offset ?? 0, skip: mark.skip ?? 0 }];
+        const deferred = (directory: string, offset: number, skip = 0) =>
+          more.push({
+            tab_id: id,
+            action: 'global',
+            cursor: next({ before: 1, project: 0, tab: id, directory, offset, skip }),
+          });
+        let found = 0;
+        // Bound both directory visits and the continuation list. A directory
+        // listing can always be paged directly for unusually wide trees.
+        for (let step = 0; step < 5 && folders.length && !reply.raw.destroyed; step++) {
+          const { directory, offset, skip } = folders.shift()!;
+          const list = await listArtifacts(id, directory, offset, () => reply.raw.destroyed).catch(() => null);
+          if (!list) {
+            more.push({ tab_id: id, action: 'artifacts', directory, partial: '目录不可用' });
+            continue;
+          }
+          const matches = list.files
+            .map((file) => ({ path: [directory, file.name].filter(Boolean).join('/'), size: file.size }))
+            .filter((file) => match(file.path));
+          const end = skip + 6 - found;
+          for (const file of matches.slice(skip, end)) {
+            results.push({ ...label, kind: 'artifact', ...file });
+            found++;
+          }
+          if (matches.length > end) {
+            deferred(directory, offset, end);
+            break;
+          }
+          if (list.next_offset) folders.push({ directory, offset: list.next_offset, skip: 0 });
+          if (list.directories.length + folders.length > 12)
+            more.push({ tab_id: id, action: 'artifacts', directory, offset, partial: '请分页查看子目录' });
+          for (const sub of list.directories.slice(0, Math.max(0, 12 - folders.length)))
+            folders.push({ directory: sub, offset: 0, skip: 0 });
+          if (found === 6) break;
+        }
+        for (const item of folders) deferred(item.directory, item.offset);
+      }
+      if ((!history && !files) || mark.directory !== undefined) return;
+      let cursor = mark.page,
+        skip = mark.skip ?? 0,
+        remaining = 6;
+      for (let step = 0; step < 5 && !reply.raw.destroyed; step++) {
+        const page = await search(target, true, { query: q, files, cursor }, presentConversationMessages).catch(
+          () => undefined,
+        );
+        if (page === undefined || (page && (!page.native || (page.partial && !cursor?.archive && !page.rows.length)))) {
+          if (history) {
+            const archive = await listTabConversationMemory(id, { mode: 'fulltext', q, limit: 5 });
+            for (const message of archive?.messages ?? [])
+              results.push({ ...label, kind: 'archive', message_id: message.id, text: message.text });
+            if (archive?.next_before)
+              more.push({ tab_id: id, action: 'search', mode: 'fulltext', before: archive.next_before });
+          }
+          if (!page || page.partial) more.push({ tab_id: id, partial: page?.partial ?? '部分对话暂不可读' });
+          return;
+        }
+        if (!page) {
+          more.push({ tab_id: id, partial: '对话已变化，请重新检索' });
+          return;
+        }
+        if (page.partial) more.push({ tab_id: id, action: 'search', mode: 'fulltext', partial: page.partial });
+        const hits: Record<string, unknown>[] = [];
+        if (history)
+          for (const row of page.rows)
+            hits.push({
+              ...label,
+              kind: row.kind,
+              text: row.text,
+              timestamp: row.timestamp,
+              hit: encode({ tab_id: id, id: row.id, native: page.native, cursor }),
+            });
+        for (const path of new Set(page.links)) hits.push({ ...label, kind: 'link', path });
+        const selected = hits.slice(skip, skip + remaining);
+        results.push(...selected);
+        remaining -= selected.length;
+        skip += selected.length;
+        if (skip < hits.length) break;
+        if (!page.next) return;
+        cursor = page.next;
+        skip = 0;
+        if (!remaining || Date.now() - started > 800) break;
+      }
+      more.push({ tab_id: id, action: 'global', cursor: next({ before: 1, project: 0, tab: id, page: cursor, skip }) });
+    }
+    for (; position < Math.min(24, targets.length) && !reply.raw.destroyed; position += 4) {
+      const group = targets.slice(position, Math.min(position + 4, 24));
+      const reports = await Promise.allSettled(group.map((t) => inspect(t.id)));
+      reports.forEach((result, i) => {
+        if (result.status === 'rejected' && scanned.some((s) => s.id === group[i].id))
+          more.push({ tab_id: group[i].id, partial: '检索未完成' });
+      });
+      before = group.at(-1)!.position;
+      if (results.length >= 16 || Date.now() - started > 800) {
+        position += group.length;
+        break;
+      }
+    }
+    if (tab_id && !scanned.length) return reply.code(404).send({ error: '找不到 agent' });
+    const scopes =
+      tab_id || !include('memory') || filter.role || filter.after !== undefined
+        ? []
+        : project_id
+          ? [project_id]
+          : [undefined, ...projects];
+    const end = Math.min(scopes.length, mark.project + 6);
+    const searched = scopes.slice(mark.project, end);
+    for (const project of searched) {
+      const data = await searchTabKnowledge(
+        project,
+        { kind: 'memory', q, limit: 4, projectOnly: !!project },
+        actor.userId,
+        actor.source.id,
+      );
+      for (const item of data.items) results.push({ ...item, project_id: project });
+      if (data.next_offset || data.body_search_limited)
+        more.push({
+          action: 'memory.search',
+          project_id: project,
+          offset: data.next_offset,
+          partial: data.body_search_limited,
+        });
+    }
+    const current = userProjectIds(actor.userId);
+    if (
+      !canRetrieve(actor) ||
+      (files && !fileAllowed(actor)) ||
+      scanned.some((s) => {
+        const now = retrievalTarget(actor, s.id);
+        return !now || sessionReadBinding(now) !== sessionReadBinding(s);
+      }) ||
+      searched.some((id) => id && !current.has(id))
+    )
+      return reply.code(403).send({ error: '检索期间权限或会话已变化，请重新查询' });
+    if ((results.length || more.length) && !claimPrivateKnowledgeTab(actor.source.id, actor.userId))
+      return reply.code(403).send({ error: '会话权限已变化' });
+    const order = new Map(targets.map((target, index) => [target.id, index]));
+    const compare = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      (order.get(String(a.tab_id)) ?? -1) - (order.get(String(b.tab_id)) ?? -1);
+    results.sort(compare);
+    more.sort(compare);
+    return {
+      results,
+      more,
+      scanned: scanned.length,
+      next_cursor:
+        !tab_id && (position < targets.length || end < scopes.length) ? next({ before, project: end }) : null,
+    };
+  });
+}

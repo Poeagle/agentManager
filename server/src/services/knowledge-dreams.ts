@@ -1,3 +1,4 @@
+import {needsDreamCheck} from './shared-knowledge.js';
 import { randomUUID } from 'node:crypto';
 import { findUserById, userOwnsProject } from '../auth.js';
 import { getDb } from '../db/index.js';
@@ -14,7 +15,8 @@ import { planDream, refineDream, relatedMemories } from './dream-planner.js';
 export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'checked'> & {
   actor?: string;
   daily?: string;
-  individualReview?: boolean;
+  format: 2;
+  nextCheck?: Record<string,number>;
   seen: Record<string, number>;
 };
 const defaults: DreamSettings = { enabled:true, time:'03:00', mode:'smart', ai:false, onChanges:false };
@@ -145,6 +147,8 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
   try {
     let run: DreamRun | undefined;
     let token: string | undefined;
+    let nextCheck:Record<string,number>={};
+    const checked = new Map<string,boolean>();
     let seen: DreamLog['seen'] = {};
     const today = localDateKey(now,timezone());
     if (cmd.action === 'settings' && cmd.settings.model) {
@@ -154,17 +158,29 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         throw new KnowledgeError(403,'无权使用该整理模型或模型已停用');
     }
     if (cmd.action === 'run') {
+      if (trigger!=='manual' || cmd.pendingOnly) {
+        const {log,inventory}=await dreamInventory(scope,now);
+        if ((log?.version ?? 0)!==version) throw stale();
+        const settings=effective(scope,log);
+        if (trigger!=='manual' && (!settings.enabled || (trigger==='daily' && log?.daily===today))) return view(scope,log);
+        if (!inventory.pending && !inventory.changedSkills && !(settings.ai && log && !log.settings.ai)) {
+          if (trigger==='changes' || trigger==='daily' && !log) return view(scope,log);
+          return view(scope,await commitDream(scope,userId,version,authorize,async previous=>({
+            ...(previous ?? {format:2 as const,settings,seen:{},runs:[]}),...(trigger==='daily' && {daily:today}),checked:new Date(now).toISOString(),version:version+1,
+          })));
+        }
+      }
       const snapshot = await dreamSnapshot(scope);
       const {docs,log} = snapshot;
       if ((log?.version ?? 0) !== version) throw stale();
       token = snapshot.token;
       const settings = effective(scope,log);
       const initialReview = settings.ai && log && !log.settings.ai;
-      const changed = docs.filter(d => initialReview || log?.seen[key(d)] !== d.revision);
+      const changed = docs.filter(d => initialReview || needsDreamCheck(log,key(d),d.revision,now));
       const memories = docs.filter(d => d.kind === 'memory');
       if (trigger !== 'manual' && (!settings.enabled || (trigger === 'daily' && log?.daily === today) ||
         (trigger === 'changes' && (!settings.onChanges || (changed.length < 10 &&
-          !changed.some(d => d.kind === 'memory' && d.content.length > 1000) &&
+          !changed.some(d => d.kind === 'memory' && (d.content.length > 1000 || snapshot.evidence.has(d.id))) &&
           !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(scope,log);
       if (!memories.length && trigger !== 'manual' && !log) return view(scope);
       seen = Object.fromEntries(docs.map(d => [key(d),d.revision]));
@@ -174,33 +190,54 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         const incremental = !full && !changed.some(d=>d.kind==='skill')
           ? new Set(changed.map(d => d.id)) : undefined;
         const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
+        nextCheck={...log?.nextCheck};
+        for (const d of reviewed) delete nextCheck[key(d)];
         run.incremental = !!incremental && reviewed.length < memories.length;
-        // Promote exact validated procedures before an AI rewrite breaks the evidence chain.
+        // Exact duplicates of verified Skills need no model rewrite.
         planDream(docs,run,incremental,snapshot.validated,settings.ai);
         const pending = settings.ai && memories.length
-          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs,settings.model)
+          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs,settings.model,snapshot.evidence,nextCheck)
           : new Set<string>();
         for (const id of pending) delete seen['memory:'+id];
-        run.reviewed = reviewed.length-pending.size;
-        run.validated = reviewed.filter(d=>!pending.has(d.id) && snapshot.validated.has(d.id)).length;
+        for (const d of reviewed) if (!pending.has(d.id)) checked.set(key(d), snapshot.validated.has(d.id));
         run.skipped = memories.length - run.proposals.filter(p=>p.status!=='retained').reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
       }
     }
-    const updated = await commitDream(scope,userId,version,authorize,async (previous,write) => {
-      const log: DreamLog = previous ?? {version:0,settings:defaults,runs:[],seen:{}};
+    const updated = await commitDream(scope,userId,version,authorize,async (previous,write,changedKeys) => {
+      const log: DreamLog = previous ?? {format:2,version:0,settings:defaults,runs:[],seen:{}};
       if (cmd.action === 'settings') {
         const previousModel = log.settings.model;
         const nextModel = cmd.settings.model;
-        if (log.settings.ai !== cmd.settings.ai || log.settings.mode !== cmd.settings.mode ||
-          previousModel?.agentId !== nextModel?.agentId || previousModel?.modelId !== nextModel?.modelId) log.seen = {};
+        if (log.settings.ai !== cmd.settings.ai || (log.actor && log.actor!==userId) ||
+          previousModel?.agentId !== nextModel?.agentId || previousModel?.modelId !== nextModel?.modelId) {log.seen = {};delete log.nextCheck;}
+        // A preview decision to keep remains valid. Revisit unapplied edits
+        // only, including previews from earlier incremental runs.
+        else if (log.settings.mode==='suggest' && cmd.settings.mode!=='suggest') {
+          for (const r of log.runs) for (const p of r.proposals) if (p.status==='preview') {
+            for (const d of p.before) if (log.seen[key(d)]===d.revision) delete log.seen[key(d)];
+          }
+        }
         log.settings = cmd.settings;
         log.actor = userId;
       } else if (cmd.action === 'run') {
         log.settings = effective(scope,previous);
-        log.individualReview = log.settings.ai;
         log.checked = new Date(now).toISOString();
         if (trigger === 'daily') log.daily = today;
         if (run) {
+          if (changedKeys.size) {
+            const skillsChanged=[...changedKeys].some(k=>k.startsWith('skill:'));
+            for (const k of changedKeys) delete seen[k];
+            run.proposals=run.proposals.filter(p=>{
+              if (!p.before.some(d=>changedKeys.has(key(d))) && !(skillsChanged && p.action==='skill')) return true;
+              for (const d of p.before) delete seen[key(d)];
+              return false;
+            });
+            run.warning='整理期间部分条目或授权已变化，相关组留待下次检查。'+(run.warning ?? '');
+            run.skipped=run.count-run.proposals.filter(p=>p.status!=='retained').reduce((n,p)=>n+p.before.filter(d=>d.kind==='memory').length,0);
+          }
+          for (const k of checked.keys()) if (seen[k]===undefined) checked.delete(k);
+          run.reviewed = checked.size;
+          run.validated = [...checked.values()].filter(Boolean).length;
           for (const p of run.proposals) if (p.status === 'applied') {
             await apply(p,write);
             for (const d of p.before) delete seen[key(d)];
@@ -212,6 +249,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           }
           log.runs.unshift(run);
         }
+        log.nextCheck=Object.fromEntries(Object.entries(nextCheck).filter(([key])=>seen[key]!==undefined));
         log.seen = run?.warning && !run.modelSource ? {} : seen;
       } else if (cmd.action === 'undo') await undoRun(log,cmd,write);
       else throw new KnowledgeError(400,'不支持此梦境操作');
@@ -232,14 +270,14 @@ function defaultActor(scope: KnowledgeScope) {
   return (row as {id:string}|undefined)?.id;
 }
 
-export async function scheduledDream(scope: KnowledgeScope, trigger:'daily'|'changes', at: number) {
+export async function scheduledDream(scope: KnowledgeScope, trigger:'daily'|'changes', at: number,catchUp=false) {
   const current = await readDreamLog(scope);
   const settings = effective(scope,current);
   if (!settings.enabled || (trigger === 'changes' && !settings.onChanges)) return;
   if (trigger === 'daily') {
     const local = new Date(at);
     const time = [local.getHours(),local.getMinutes()].map(v=>String(v).padStart(2,'0')).join(':');
-    if (settings.time !== time || current?.daily === localDateKey(at,timezone())) return;
+    if ((catchUp ? settings.time > time : settings.time !== time) || current?.daily === localDateKey(at,timezone())) return;
   }
   const actor = current?.actor ?? defaultActor(scope);
   if (actor) await changeDream(scope,actor,current?.version ?? 0,{action:'run'},trigger,at);
@@ -254,9 +292,20 @@ export function startDreamScheduler() {
   const pending = new Map<string,NodeJS.Timeout>();
   const identity = (s:KnowledgeScope) => [s.scope,'projectId' in s ? s.projectId : '','userId' in s ? s.userId : ''].join(':');
   let stopped = false;
-  let queue = Promise.resolve();
-  function enqueue(fn:()=>Promise<void>) {
-    queue = queue.then(() => { if (!stopped) return fn(); }).catch(() => console.warn('梦境整理失败，请在共享知识中检查设置与权限'));
+  // Two workers bound concurrent background calls. Discovery applies backpressure.
+  const active=new Set<Promise<void>>();
+  async function enqueue(fn:()=>Promise<void>) {
+    while (active.size>=2) await Promise.race(active);
+    if (stopped) return;
+    const job=fn().catch(()=>console.warn('梦境整理失败，请在共享知识中检查设置与权限'));
+    active.add(job);
+    void job.finally(()=>active.delete(job));
+  }
+  const scans=new Set<Promise<void>>();
+  function scan(fn:()=>Promise<void>) {
+    const job=fn().catch(()=>console.warn('无法加载梦境设置'));
+    scans.add(job);
+    void job.finally(()=>scans.delete(job));
   }
   function alarm(time:string) {
     if (stopped || alarms.has(time)) return;
@@ -264,9 +313,9 @@ export function startDreamScheduler() {
     alarms.set(time,setTimeout(() => {
       alarms.delete(time);
       if (time === defaults.time || [...overrides.values()].some(o => o.settings.enabled && o.settings.time === time)) alarm(time);
-      enqueue(async () => {
+      scan(async () => {
         async function visit(scope:KnowledgeScope) {
-          try { await scheduledDream(scope,'daily',at); }
+          try { await enqueue(()=>scheduledDream(scope,'daily',at)); }
           catch { console.warn('梦境计划未能执行，请检查知识状态与授权'); }
         }
         if (time === defaults.time) {
@@ -282,12 +331,16 @@ export function startDreamScheduler() {
     if (settings.enabled) alarm(settings.time);
   };
   alarm(defaults.time);
-  enqueue(async () => {
+  scan(async () => {
     for await (const scope of knowledgeLocations()) {
       if (stopped) break;
       try {
         const log = await readDreamLog(scope);
         if (log?.actor && !overrides.has(identity(scope))) reschedule?.(scope,log.settings);
+        const settings=effective(scope,log);
+        const now=Date.now();
+        if (settings.enabled && log?.daily!==localDateKey(now,timezone()) && new Date(now).toTimeString().slice(0,5)>=settings.time)
+          await enqueue(()=>scheduledDream(scope,'daily',now,true));
       } catch { console.warn('无法加载梦境设置'); }
     }
   });
@@ -305,6 +358,7 @@ export function startDreamScheduler() {
     watchKnowledgeWrites(undefined);
     reschedule = undefined;
     for (const timer of [...alarms.values(),...pending.values()]) clearTimeout(timer);
-    await queue;
+    await Promise.all(scans);
+    await Promise.all(active);
   };
 }

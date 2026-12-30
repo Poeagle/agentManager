@@ -2,7 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {createTestDatabase} from './helpers/database.js';
 import {createUser} from '../src/auth.js';
-import {searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
+import {recordMemoryUse,searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
 import {changeDream,scheduledDream,readDream,startDreamScheduler} from '../src/services/knowledge-dreams.js';
 import * as aiConfig from '../src/services/platform-ai/config.js';
 import * as registry from '../src/services/agents/registry.js';
@@ -95,12 +95,26 @@ const report=(revision:number,task:string,reason:string,content=workflow)=>write
   content,title:'多环境配置发布',description:'批量发布配置',keywords:[],
 },{user_id:scope.userId,tab_id:task});
 
-it('requires repeated successful use, concrete benefits and a complete workflow, then upgrades and undoes atomically',async()=>{
+const use=(task_key:string,outcome:'passed'|'failed'='passed',base_revision=1,request_id=randomUUID())=>
+  recordMemoryUse(scope,{item_id:'deploy',base_revision,outcome,request_id,reason:'Verified '+task_key},{user_id:scope.userId,task_key});
+
+it('counts independent outcomes on unchanged text, requires separate review and undoes the promotion',async()=>{
   await report(0,'a','实例 A 验收通过');
-  expect((await run()).proposals).toEqual([]);
-  await report(1,'a','实例 B 复验通过');
-  expect((await run()).proposals).toEqual([]);
-  await report(2,'b','实例 C 验收通过');
+  const key=randomUUID();
+  expect((await use('root','passed',1,key)).independent_passes).toBe(1);
+  expect((await use('root','passed',1,key)).independent_passes).toBe(1);
+  expect((await use('root')).independent_passes).toBe(1);
+  await expect(use('root','failed',1,key)).rejects.toMatchObject({statusCode:409});
+  await expect(use('other','passed',2)).rejects.toMatchObject({statusCode:409});
+  expect((await use('other','failed')).independent_passes).toBe(0);
+  await enableAi();
+  const propose={action:'skill',ids:['deploy'],reason:'减少发布错误'};
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(propose));
+  expect((await run()).proposals).toMatchObject([{action:'review',status:'retained'}]);
+  await use('third');
+  expect((await use('fourth')).independent_passes).toBe(2);
+  expect((await read()).inventory.pending).toBe(1);
+  call.mockResolvedValueOnce(answer(propose)).mockResolvedValueOnce(answer({...approved,ids:['deploy'],reusable:true}));
   const first=await run();
   expect(first.proposals).toMatchObject([{action:'skill',status:'applied'}]);
   expect(await get('deploy')).toBeNull();
@@ -196,6 +210,8 @@ it('excludes granted memories and refuses to undo after a new grant',async()=>{
 it('archives a validated exact Skill duplicate and restores only its source',async()=>{
   await report(0,'a','实例 A 验收通过');
   await report(1,'b','实例 B 复验通过');
+  await use('root','passed',2);
+  await use('other','passed',2);
   const skill=(base_revision:number,content:string)=>writeKnowledge(scope,{
     operation:'write',kind:'skill',title:'多环境配置发布',description:'批量发布配置',item_id:'publish',base_revision,
     reason:'示例',request_id:randomUUID(),content,keywords:[],startup:false,
@@ -217,12 +233,14 @@ it('retires old pending drafts without applying them, rechecks sources and prote
   const first=await run();
   const state=await read();
   await commitDream(scope,scope.userId,state.version,()=>{},async log=>{
+    Reflect.deleteProperty(log!,'format');
     const {proposals}=log!.runs[0];
     const original={...proposals[0].before[0],id:'b',content:'其他'};
     proposals.unshift({action:'skill',reason:'旧建议',before:[original],after:[],status:'pending' as never});
     return log!;
   });
   const migrated=await read();
+  expect((await read()).version).toBe(migrated.version);
   expect(migrated.runs[0]).toMatchObject({skipped:1,proposals:[{action:'simplify'}]});
   await expect(changeDream(scope,scope.userId,state.version,{action:'undo',run:first.id,index:0})).rejects.toMatchObject({statusCode:409});
   await act({action:'undo',run:first.id,index:0});
@@ -722,14 +740,19 @@ it('does not let a blanket approval collapse different rules without per-source 
   expect((await get('recover'))?.item.revision).toBe(1);
 });
 
-it('preserves independently validated workflows for Skill promotion before rewriting',async()=>{
-  await report(0,'a','实例 A 验收通过');
-  await report(1,'b','实例 B 验收通过');
+it('never counts two agent writes on the same task and accepts reviewed unnumbered short workflows',async()=>{
+  await report(0,'parent','实例 A 验收通过');
+  await report(1,'child','实例 B 验收通过');
+  expect((await run()).proposals).toEqual([]);
+  const content='发布前备份并校验版本，失败时从备份回滚，复核版本和错误率。';
+  await report(2,'parent','简短流程',content);
+  await use('one','passed',3);
+  await use('two','passed',3);
   await enableAi();
-  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({...edit,ids:['deploy']}))
-    .mockResolvedValueOnce(answer({...approved,ids:['deploy']}));
-  expect((await run()).proposals).toMatchObject([{action:'skill',status:'applied',after:[{content:workflow}]}]);
-  expect(call).not.toHaveBeenCalled();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({action:'skill',ids:['deploy'],reason:'复用收益'}))
+    .mockResolvedValueOnce(answer({...approved,ids:['deploy'],reusable:true}));
+  expect((await run()).proposals).toMatchObject([{action:'skill',status:'applied',after:[{content}]}]);
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it('rechecks legacy batch-level AI marks once and respects an explicitly undone merge on a full run',async()=>{
@@ -739,7 +762,7 @@ it('rechecks legacy batch-level AI marks once and respects an explicitly undone 
   await run();
   const state=await read();
   await commitDream(scope,scope.userId,state.version,()=>{},async log=>{
-    Reflect.deleteProperty(log!,'individualReview');
+    Reflect.deleteProperty(log!,'format');
     return log!;
   });
   expect((await read()).inventory?.pending).toBe(2);
@@ -837,4 +860,66 @@ it('accepts readable sections even when restructuring a dense procedure saves le
   const content=lines.join('\n- ');
   vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({...edit,content})).mockResolvedValueOnce(answer(approved));
   expect((await run()).proposals).toMatchObject([{status:'applied',after:[{content}]}]);
+});
+
+it('finds Chinese questions and explicit alternatives without treating a partial title as an exact read',async()=>{
+  await save('git','部署后核对远端。','Git 推送与核验');
+  await save('clean','清理旧会话。','新开和压缩后清理旧会话');
+  const search=(q:string)=>searchTabKnowledge(undefined,{kind:'memory',scope:'private-platform',limit:5,q},scope.userId);
+  expect((await search('提交推送了吗')).items).toMatchObject([{id:'git',match:{terms:['推送']}}]);
+  expect((await search('压缩后旧会话还在')).items[0].id).toBe('clean');
+  expect((await search('push|推送')).items[0].id).toBe('git');
+  expect((await search('推送 不相关')).items).toEqual([]);
+});
+
+it('allows independently reviewed clarification and preserves checked decisions when leaving preview',async()=>{
+  await save('rule','发布前备份，预览除外。');
+  await save('other','保留');
+  await act({action:'settings',settings:{...(await read()).settings,ai:true,mode:'suggest'}});
+  const content='发布前先完成备份。\n- 正式发布必须先备份。\n- 预览除外。';
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({...edit,content},keep('other'))).mockResolvedValueOnce(answer(approved));
+  expect((await run()).proposals).toMatchObject([{status:'preview',after:[{content}]}]);
+  expect(call.mock.calls[0][1][1].content).not.toContain('targetChars');
+  await act({action:'settings',settings:{...(await read()).settings,mode:'smart'}});
+  expect((await read()).inventory?.pending).toBe(1);
+  call.mockResolvedValueOnce(answer({...edit,content})).mockResolvedValueOnce(answer(approved));
+  await act({action:'run',pendingOnly:true});
+  expect((await get('rule'))?.content.trim()).toBe(content);
+});
+
+it('checks a missed day once and leaves only a concurrently edited source pending',async()=>{
+  await save('one','准备发布服务，备份服务配置。');
+  await save('two','准备发布文档，备份文档配置。');
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockImplementationOnce(async()=>{
+    await save('one','改用新方案。','one',1);
+    return answer(...['one','two'].map(id=>({action:'simplify',ids:[id],reason:'澄清',title:id,description:'用例',content:id==='one'?'发布服务前备份服务配置。':'发布文档前备份文档配置。'})));
+  }).mockResolvedValueOnce(answer(...['one','two'].map(id=>({...approved,ids:[id]}))));
+  const now=new Date(2026,11,28,6,30).getTime();
+  await scheduledDream(scope,'daily',now);
+  expect(call).not.toHaveBeenCalled();
+  await scheduledDream(scope,'daily',now,true);
+  await scheduledDream(scope,'daily',now,true);
+  expect(call).toHaveBeenCalledTimes(2);
+  expect((await get('one'))?.content.trim()).toBe('改用新方案。');
+  expect((await get('two'))?.content.trim()).toBe('发布文档前备份文档配置。');
+  expect((await read()).inventory.pending).toBe(1);
+});
+
+it('lets the model defer a low-value check until a later schedule, with edits overriding deferral',async()=>{
+  await save('one','发布前先备份配置。');
+  await save('two','失败时恢复快照。');
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(...['one','two'].map(id=>({action:'defer',ids:[id],reason:'等待后续验收',days:3}))))
+    .mockResolvedValueOnce(answer(keep('one'))).mockResolvedValueOnce(answer(keep('two')));
+  const tick=(day:number)=>scheduledDream(scope,'daily',new Date(2026,11,day,3).getTime());
+  await tick(1);
+  await tick(2);
+  expect(call).toHaveBeenCalledTimes(1);
+  await save('one','发布前复核配置和备份。','one',1);
+  await tick(3);
+  expect(call).toHaveBeenCalledTimes(2);
+  await tick(4);
+  expect(call).toHaveBeenCalledTimes(3);
+  expect((await read()).inventory.pending).toBe(0);
 });

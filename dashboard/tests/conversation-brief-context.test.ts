@@ -55,9 +55,11 @@ it('packs only the five newest rounds and adds the history lookup guide before t
   expect(result.input).toContain(`</agentmanager_brief_context>\n\n${CONVERSATION_HISTORY_HINT}\n\n当前需求：`);
   expect(parsed.input).toBe('下一项需求');
   expect(result.input).toContain('tool=history');
+  expect(result.input).toContain('arguments.action=global');
   expect(result.input).toContain('arguments.action=search');
   expect(result.input).toContain('arguments.action=read 按 message_id');
   for (const savedGuide of [
+    '用 history 查阅其他 agent。',
     '查更早对话时用 platform_api.invoke_tool 调用 history.search。',
     '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。',
   ]) {

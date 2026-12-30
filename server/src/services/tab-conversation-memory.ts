@@ -987,6 +987,30 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   };
 }
 
+// Match live requests with future archive entries using the same source and
+// message digest. A previous conversation must never anchor a new assignment.
+export async function taskRequest(context:AgentContext,request?:string) {
+  const {session,nativeId,projectPath}=context;
+  if (!session.id) return;
+  if (request) {
+    const index=await readIndex(tabPath(session.id));
+    const source=index.sources.find(s=>s.number===parseInt(request,10));
+    const entry=source && await readTabConversationMemory(session.id,request,0);
+    if (entry?.message.role==='user') return {source:source!.key,digest:request.split('-')[1],text:entry.text};
+    return;
+  }
+  if (!nativeId) return;
+  const page=await readConversation({...session,project_path:projectPath,cli_type:session.cli_type ?? null,
+    native_session_id:nativeId,claude_session_id:session.claude_session_id ?? null,codex_session_id:session.codex_session_id ?? null},
+    {limit:40,plainText:true});
+  if (!page.available) return;
+  for (const message of [...page.messages].reverse()) {
+    if (message.role!=='user' || message.queued) continue;
+    const entry=publicText(message);
+    if (entry) return {source:sourceKey(context),digest:archiveMessageId(0,message.id).slice(2),text:entry.text};
+  }
+}
+
 export async function archivedRequestId(tabId:string,id:string) {
   const archive=await readIndex(tabPath(tabId));
   const {entries}=archive;

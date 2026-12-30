@@ -1009,7 +1009,7 @@ it('finds projects without agents and reads another accessible project’s publi
         structuredContent: { content: expect.stringContaining('Published in the selected project.') },
       });
       expect(await call(kind, 'read', { project_id: 'q', item_id: 'remote-entry', history: true }))
-        .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+        .toMatchObject({structuredContent:{history:expect.any(Array)}});
       expect(await call(kind, 'delete', { project_id: 'q', item_id: 'remote-entry', request_id: kind, base_revision: 1, reason: 'fixture' }))
         .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
     }
@@ -1022,6 +1022,8 @@ it('finds projects without agents and reads another accessible project’s publi
       JSON.parse((await promisify(execFile)('python3', [script(file), ...args], { env, timeout: 5000 })).stdout);
     expect(await python('agent-docs/scripts/platform_api.py', 'describe-tool', 'memory', 'add'))
       .toMatchObject({via:'direct',example:{action:'add'}, inputSchema:{required:expect.arrayContaining(['request_id','item_id'])}});
+    expect(await python('agent-docs/scripts/platform_api.py','global-search','--query','Remote entry','--category','memory','--project-id','q'))
+      .toMatchObject({results:[{id:'remote-entry',project_id:'q'}]});
     expect(await python('agent-docs/scripts/platform_api.py', 'read-project', 'no-tab')).toMatchObject({ project: { id: 'no-tab' } });
     expect(await python('agent-docs/scripts/platform_api.py', 'find-knowledge', '--project-id', 'q', '--kind', 'memory'))
       .toMatchObject({ items: [{ id: 'remote-entry' }] });
@@ -1385,7 +1387,8 @@ it('uses the same search results and live project permissions through MCP', asyn
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
     expect(expected.json().items).toEqual([expect.objectContaining({ id: 'fixture-rule' })]);
-    expect((await first.callTool(search)).structuredContent).toEqual(overview.structuredContent);
+    expect((await first.callTool(search)).structuredContent).toMatchObject(overview.structuredContent!);
+    expect((await first.callTool(search)).structuredContent).toMatchObject({items:[{match:{terms:['推送']}}]});
     expect((await first.callTool({...search,arguments:{...search.arguments,limit:5}})).structuredContent).toEqual(expected.json());
     expect((await first.callTool({...search,arguments:{...search.arguments,select:['items.description']}})).structuredContent)
       .toEqual({items:[{description:expected.json().items[0].description}]});
@@ -2578,7 +2581,7 @@ it('publishes independent completion, escalation and both delivery modes in the 
   const collaboration = await read('references/collaboration.md');
   expect(collaboration).toMatch(/自主完成.*一次回传/);
   expect(collaboration).toMatch(/无法自行解除阻塞.*向父 Agent/);
-  expect(collaboration).toMatch(/需要对方立即介入.*才.*联系其他子 Agent/);
+  expect(collaboration).toMatch(/按实际依赖直接联系其他 agent.*证据.*同步/);
   expect(collaboration).toMatch(/先继续.*独立完成/);
 
   const messages = await read('references/messages.md');
@@ -2598,15 +2601,16 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(mcp).toMatch(/## history\s+`search` 查当前 agent 归档/);
 });
 
-it('publishes the Codex child dispatch ceiling and standard speed in the built-in skill', async () => {
+it('publishes budget-aware child allocation and supported examples in the built-in skill', async () => {
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   const url = '/api/integrations/agent-docs';
   const collaboration = await app.inject({ url, query: { file: 'references/collaboration.md' }, headers: { cookie } });
   expect(collaboration.statusCode).toBe(200);
-  expect(collaboration.json().content).toContain('(allocation.md#派工上限)');
+  expect(collaboration.json().content).toContain('(allocation.md#资源分配)');
   const reference = await app.inject({ url, query: { file: 'references/allocation.md' }, headers: { cookie } });
   expect(reference.statusCode).toBe(200);
   const guidance = reference.json().content;
+  expect(guidance).toMatch(/用户授权.*预算.*agents\.meter/);
   expect(guidance).toMatch(/`gpt-6\.2-sol`.*`high`/);
   expect(guidance).toMatch(/`gpt-6-luna`.*`max`/);
   expect(guidance).toContain('--reasoning-effort high --service-tier default');
@@ -3516,7 +3520,7 @@ it.each(['claude', 'codex'].flatMap(agent => ([
     return;
   }
   expect(parseBriefContext(visible.text)).toMatchObject({ input: '复验窄屏', context: { turns: [{ input: '检查候选版本', conclusion: '已有验收证据' }] } });
-  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls.map(([session])=>session.id)).toEqual(child ? [parent,target] : [target]);
   expect((await request()).json()).toEqual(result.json());
   expect(submit).toHaveBeenCalledTimes(1);
 });
@@ -4931,3 +4935,179 @@ it('describes every platform tool action with a schema-valid example and keeps i
     expect((await api({action:'describe_tool',tool:'memory',tool_action:'__proto__'})).isError).toBe(true);
   } finally { await clients.close(); }
 }, 30000);
+
+it('discovers and searches owned agents, archives, notes and nested artifacts across projects via MCP',async()=>{
+  const {captureTabConversationMemory}=await import('../src/services/tab-conversation-memory.js');
+  const {tabArtifactDirectory}=await import('../src/services/tab-storage.js');
+  getDb().prepare("UPDATE projects SET path=path||'/repo'").run();
+  const tab_id='different-project';
+  const target=manager.getSession(tab_id)!;
+  const dir=tabArtifactDirectory(tab_id,true)!;
+  await mkdir(join(dir,'reports'));
+  await writeFile(join(dir,'reports','atlas.bin'),Buffer.from([0,255]));
+  await symlink(config.dbPath,join(dir,'link'));
+  const dialogue=vi.spyOn(history,'readConversation').mockImplementation(async session=>({
+    available:true,generation:'fixture',has_more:false,reset:false,statistics:[],metadata:null,cache_drops:[],
+    messages:[{id:'a'.repeat(32),role:'user',text:`atlas ${session.id}`,timestamp:null}],
+  }));
+  await captureTabConversationMemory(sessionAgentContext(target));
+  getDb().prepare("UPDATE sessions SET native_session_id='new-conversation' WHERE id=?").run(tab_id);
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const source=await clients.connect('dev-two');
+    const peer=await clients.connect(tab_id);
+    const request=async(args:object)=>(await source.callTool({name:'platform_api',arguments:{action:'invoke_tool',tool:'history',arguments:args}})).structuredContent as any;
+    const describe=await source.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'history',tool_action:'global'}});
+    expect(describe.structuredContent?.example).toMatchObject({action:'global',query:expect.any(String)});
+    const replace=async(request_id:string,base_revision:number,notes:string)=>(await peer.callTool({name:'memory',arguments:{action:'replace_working',request_id,base_revision,notes}})).structuredContent;
+    const catalog=await app.inject({url:base+'/apis',headers:header('dev-two'),query:{q:'全局搜索'}});
+    expect(catalog.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id:'GET '+base+'/memory/global'}));
+    const instructions=async()=>JSON.stringify(await sessionPlatformTools(manager.getSession(tab_id)!));
+    const saved=await replace('save',0,'atlas notes');
+    expect(await instructions()).toContain('atlas notes');
+    expect(saved).toMatchObject({result:{revision:1,status:'saved'}});
+    expect(await replace('save',0,'atlas notes')).toEqual(saved);
+    expect(await replace('stale',0,'outdated')).toMatchObject({result:{status:'rejected'}});
+    expect((await source.callTool({name:'memory',arguments:{action:'working',tab_id}})).structuredContent).toEqual({revision:1,notes:'atlas notes'});
+    const added=await peer.callTool({name:'memory',arguments:{action:'add',scope:'private-project',request_id:'atlas',item_id:'atlas',title:'atlas',description:'test',content:'atlas content',reason:'test'}});
+    expect(added.isError).toBeFalsy();
+    const result=await request({action:'global',query:'atlas'});
+    expect(result.results).toEqual(expect.arrayContaining(['user','working','artifact'].map(kind=>expect.objectContaining({kind,tab_id}))));
+    expect(result.results).toContainEqual(expect.objectContaining({scope:'private-project',project_id:'q',id:'atlas'}));
+    expect(JSON.stringify(result)).not.toContain('different-owner');
+    expect(dialogue.mock.calls.map(([s])=>s.id)).not.toContain('different-owner');
+    const hit=result.results.find((r:any)=>r.tab_id===tab_id && r.kind==='user').hit;
+    expect(await request({action:'context',hit})).toMatchObject({rows:[{text:'atlas different-project'}]});
+    const archive=await request({action:'search',query:'atlas',tab_id});
+    expect(await request({action:'read',tab_id,message_id:archive.messages[0].id})).toMatchObject({text:'atlas different-project'});
+    expect(await request({action:'artifacts',tab_id,directory:'reports'})).toMatchObject({files:[{path:'reports/atlas.bin'}]});
+    expect(await request({action:'artifact',tab_id,path:'reports/atlas.bin',encoding:'base64'})).toMatchObject({content:'AP8=',next_offset:null});
+    expect(await request({action:'artifact',tab_id,path:'../link'})).toMatchObject({status_code:400});
+    expect(await request({action:'artifact',tab_id,path:'link'})).toMatchObject({status_code:404});
+    for (const args of [{action:'artifacts'},{action:'search'},{action:'global',query:'atlas'}])
+      expect(await request({...args,tab_id:'different-owner'})).toMatchObject({status_code:404});
+    dialogue.mockRejectedValueOnce(new Error('native unavailable'));
+    expect(await request({action:'global',query:'atlas',category:'dialogue',tab_id})).toMatchObject({
+      results:[{kind:'archive',message_id:archive.messages[0].id}],more:[{partial:expect.any(String)}]});
+    expect(await replace('clear',1,'')).toMatchObject({result:{revision:2}});
+    expect(await instructions()).not.toContain('atlas notes');
+    getDb().prepare("UPDATE sessions SET private_knowledge_state='isolated' WHERE id='dev-two'").run();
+    await expect(request({action:'global',query:'atlas'})).rejects.toThrow(/凭据无效/);
+    expect(agentDocsLaunch(manager.getSession('dev-two')!)).toBeUndefined();
+  } finally {await clients.close();}
+});
+
+it('wakes on structured progress and a chosen dependency, then records a single final wake and review',async()=>{
+  const submit=vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
+  vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+  const post=async(id:string,path:string,payload:object)=>(await app.inject({method:'POST',url:base+path,headers:header(id),payload})).json().result;
+  vi.spyOn(history,'readConversation').mockResolvedValue({available:true,generation:'fixture',has_more:false,reset:false,
+    statistics:[],metadata:null,cache_drops:[],messages:[{id:'b'.repeat(32),role:'user',text:'Please validate',timestamp:null}]});
+  const {batch_id}=await post('test','/batches',{request_id:'open'});
+  const path='/batches/'+batch_id;
+  const read=async()=>(await app.inject({url:base+path,headers:header('test')})).json();
+  const {results}=await post('test','/messages',{batch_id,request_id:'assign',target_tab_ids:['dev-one','dev-two'],intent:'task',text:'Verify'});
+  submit.mockClear();
+  const seal=(request_id:string,wake_when:object)=>post('test',path+'/seal',{request_id,wake_when});
+  expect(await seal('invalid',{event:'dependencies',message_ids:['foreign']})).toMatchObject({status:'rejected'});
+  await seal('partial',{event:'evidence'});
+  const delivery={status:'ready',version:'v2',evidence:'42 passed'};
+  const reply=(i:number,intent:string)=>post(results[i].tab_id,'/messages',{request_id:intent+i,reply_to:results[i].message_id,intent,text:'verified',delivery});
+  await reply(0,'progress');
+  expect(await read()).toMatchObject({milestone_status:'submitted',wake_status:'waiting',tasks:[{progress:{delivery}},{}]});
+  await seal('same-evidence',{event:'evidence'});
+  expect(submit).toHaveBeenCalledTimes(1);
+  await seal('deps',{event:'dependencies',message_ids:[results[0].message_id]});
+  const first=await reply(0,'result');
+  await reply(0,'result');
+  expect(submit).toHaveBeenCalledTimes(2);
+  await reply(1,'result');
+  expect(submit).toHaveBeenCalledTimes(3);
+  const review={request_id:'review',message_id:first.results[0].message_id,verdict:'accepted',evidence:'independent check'};
+  expect(await post('test',path+'/review',review)).toMatchObject({status:'saved'});
+  expect(await post('test',path+'/review',{...review,request_id:'again'})).toMatchObject({status:'rejected'});
+  expect(await read()).toMatchObject({wake_reason:'complete',tasks:[{delivery,acceptance:'accepted',meter:{elapsed_ms:expect.any(Number)}},{}]});
+  expect((await app.inject({url:base+'/meter',headers:header('test')})).json()).toMatchObject({recent:[{verdict:'accepted'}]});
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('test');
+    const feedback=(args:object)=>client.callTool({name:'memory',arguments:{scope:'project',item_id:'rule',reason:'checked',...args}});
+    expect((await feedback({action:'add',title:'check',description:'verification',content:'verify',request_id:'write'})).isError).toBeFalsy();
+    const use={action:'use',outcome:'passed',base_revision:1,request_id:'parent'};
+    expect((await feedback(use)).structuredContent).toMatchObject({feedback:{independent_passes:1}});
+    const result={...use,request_id:'child',result_message_id:review.message_id};
+    expect((await feedback(result)).structuredContent).toMatchObject({feedback:{independent_passes:1}});
+    expect((await feedback({...result,request_id:'bad',outcome:'failed'})).structuredContent).toMatchObject({status_code:409});
+  } finally {await clients.close();}
+});
+
+it('continues a global scan across empty pages and opens public matches on every registered session engine',async()=>{
+  const {agentDescriptors}=await import('../src/services/agents/registry.js');
+  const engines=agentDescriptors().map(({id})=>id);
+  for (const agent of engines) tab('lookup-'+agent,owner,'q',agent);
+  for (let i=0;i<25;i++) tab('empty-'+i,owner,'q');
+  const headers=header('dev-one');
+  const get=async(path:string,query:Record<string,string>)=>app.inject({url:base+'/memory/'+path,headers,query});
+  const named={q:'lookup',category:'agents',project_id:'q'};
+  const first=(await get('global',named)).json();
+  expect(first).toMatchObject({results:[],next_cursor:expect.any(String)});
+  const next=(await get('global',{...named,cursor:first.next_cursor})).json();
+  expect(next.results.map((r:{tab_id:string})=>r.tab_id).sort()).toEqual(engines.map(id=>'lookup-'+id).sort());
+  expect((await get('global',{...named,q:'changed',cursor:first.next_cursor})).statusCode).toBe(400);
+  vi.spyOn(history,'readConversation').mockResolvedValue({available:true,generation:'fixture',has_more:false,reset:false,
+    statistics:[],metadata:null,cache_drops:[],messages:Array.from({length:8},(_,i)=>({id:String(i).repeat(32),role:'user' as const,text:`lookup ${i}`,timestamp:null}))});
+  for (const engine of engines) {
+    const args={q:'lookup',category:'dialogue',tab_id:'lookup-'+engine};
+    const part=(await get('global',args)).json();
+    expect(part.results,engine).toHaveLength(6);
+    const rest=(await get('global',{...args,cursor:part.more[0].cursor})).json();
+    const rows=[...part.results,...rest.results];
+    expect(new Set(rows.map(row=>row.text)).size,engine).toBe(8);
+    expect((await get('context',{hit:rows[7].hit})).json().rows,engine).toContainEqual(expect.objectContaining({text:rows[7].text}));
+  }
+});
+
+it('blocks files and meter independently and discards results after ownership changes during retrieval',async()=>{
+  const member=createUser({username:'limited-meter',password:'isolated-password'}).id;
+  setProjectToolAccess({projectId:'p',userId:member,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+  tab('limited',member);
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='test'").run(member);
+  const headers=header('limited');
+  const get=(path:string)=>app.inject({url:base+path,headers});
+  saveFeatureLimits('user_id',member,{usage:'none',files:'none'});
+  expect((await get('/meter')).statusCode).toBe(403);
+  expect((await get('/memory/artifacts?tab_id=test')).statusCode).toBe(403);
+  vi.spyOn(history,'readConversation').mockImplementation(async()=>{
+    getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='test'").run(other);
+    return {available:true,generation:'fixture',has_more:false,reset:false,statistics:[],metadata:null,cache_drops:[],
+      messages:[{id:'c'.repeat(32),role:'user',text:'fixture contents',timestamp:null}]};
+  });
+  const response=await get('/memory/global?tab_id=test&q=fixture&category=dialogue');
+  expect(response.statusCode).toBe(403);
+  expect(response.body).not.toContain('fixture contents');
+});
+
+it('recovers budget notifications after restart without replaying an uncertain delivery',async()=>{
+  const submit=vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
+  vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+  const post=async(path:string,payload:object)=>(await app.inject({method:'POST',url:base+path,headers:header('test'),payload})).json().result;
+  const {batch_id}=await post('/batches',{request_id:'open',timeout_seconds:120});
+  const path='/batches/'+batch_id;
+  const read=async()=>(await app.inject({url:base+path,headers:header('test')})).json();
+  await post('/messages',{batch_id,request_id:'assign',target_tab_ids:['dev-two'],intent:'task',text:'Verify'});
+  await post(path+'/seal',{request_id:'seal',wake_when:{event:'budget',remaining_seconds:20}});
+  expect(await read()).toMatchObject({milestone_status:'waiting'});
+  submit.mockClear();
+  await app.close();
+  getDb().prepare('UPDATE agent_docs_batches SET milestone_at=? WHERE id=?').run(Date.now()-10,batch_id);
+  app=await testApp();
+  await expect.poll(async()=>(await read()).milestone_status).toBe('submitted');
+  expect(submit).toHaveBeenCalledTimes(1);
+  await app.close();
+  getDb().prepare("UPDATE agent_docs_batches SET milestone_status='submitting' WHERE id=?").run(batch_id);
+  app=await testApp();
+  expect(await read()).toMatchObject({milestone_status:'unknown',wake_status:'waiting'});
+  await post(path+'/seal',{request_id:'recheck',wake_when:{event:'budget',remaining_seconds:20}});
+  expect(await read()).toMatchObject({milestone_status:'unknown'});
+  expect(submit).toHaveBeenCalledTimes(1);
+});

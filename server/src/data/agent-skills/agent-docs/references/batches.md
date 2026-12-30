@@ -36,3 +36,11 @@ python3 scripts/platform_api.py read-message -- "$result_message_id"
 `read-batch` 返回每项的委派 `message_id`、目标、状态和可用的 `result_message_id`。读取结果正文可核对来源及证据。若批次到期按读到的状态汇报。若唤醒被拒绝或结果不明用 `wake_status`、`wake_error` 及收件箱核对，避免重复派发。渠道唤醒会分别提示访问权限变化、账号环境切换或原生会话切换。已入箱的结果仍按原批次核对，平台不会向切换后的会话补发旧汇总。父 agent 核对每项结果在汇总前[关闭已验收且无后续工作的空闲直属子 agent](lifecycle.md#验收后关闭)。待回传或待复验的 agent 继续保留。
 
 批次汇总截止时间和回传期限独立。正文过期后只沿原委派 ID 核对关联与状态，详见[消息和回传](messages.md)。
+
+## 提前唤醒与验收
+
+`agents.seal_batch` 可在最终通知之外设置一次提前通知。例 `{"action":"seal_batch","request_id":"seal-1","batch_id":"<id>","wake_when":{"event":"dependencies","message_ids":["<任务消息 ID>"]}}`。其他事件有首个结果 `any`、结构化进展或结果 `evidence` 和 `{"event":"budget","remaining_seconds":90}`。等待期间可用新请求号重新指定条件。`read_batch` 查 `milestone_status`、`wake_status`、`remaining_ms`、任务进展和结果。通知未知先核对回执。
+
+`agents.reply` 在 progress 或 result 可加 `delivery`，例如 `{"status":"ready","version":"r12","evidence":"42 项通过","gaps":"待测重启","dependency":"迁移"}`。status 可用 ready、partial、completed、blocked、failed。父 agent 按任务独立验收，七天内对每个结果调用一次 `{"action":"review_batch","request_id":"review-1","batch_id":"<id>","message_id":"<结果消息 ID>","verdict":"accepted","evidence":"复测通过"}`。返工用 rework，拒绝用 rejected。可据此提交 `memory.use`。
+
+`agents.meter` 返回上下文余量、累计用量和最近 12 条验收，附可核实的派工模型、推理强度、时长、Token 和费用。`read_batch` 中各 `meter` 为任务期间的子树计数差，可能包含并行活动，重叠区间不能相加。缺测为 null 或 complete=false。结合剩余时间、用户预算和历史验收调整分工。备用命令 `meter`、`seal-batch <id> --request-id seal-1 --wake-when '{"event":"any"}'`、`review-batch <id>`（JSON 标准输入）。

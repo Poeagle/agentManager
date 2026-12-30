@@ -9,7 +9,7 @@ import type { SessionMetadata } from './agents/session-facts.js';
 import type { AgentCostEstimate, AgentSession } from './agents/types.js';
 import { broadcastEphemeral } from './event-store.js';
 
-interface TabUsage {
+export interface TabUsage {
   total_tokens: number | null;
   costs: AgentCostEstimate[];
   complete: boolean;

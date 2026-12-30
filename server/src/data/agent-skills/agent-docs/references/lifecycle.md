@@ -19,7 +19,7 @@ python3 scripts/platform_api.py stop-child-turn --request-id="$request_id" \
 
 ## 创建并交付任务
 
-`POST /tabs` 对应 `create-tab`。新 agent 继承创建者的 Agent 类型、Provider 和账号。先按[派工前核查](tabs.md#派工前核查)确认暂无合适的现有 agent，再按[派工上限](allocation.md#派工上限)在同一 Provider 内选配置。用有辨识度的任务或角色命名，例如 Jira 工单号。
+`POST /tabs` 对应 `create-tab`。新 agent 继承创建者的 Agent 类型、Provider 和账号。先按[派工前核查](tabs.md#派工前核查)确认暂无合适的现有 agent，再按[资源分配](allocation.md#资源分配)在同一 Provider 内选配置。用有辨识度的任务或角色命名，例如 Jira 工单号。
 
 ```sh
 # Codex 示例。先确认当前 Provider 支持所列配置。
@@ -36,7 +36,7 @@ JSON
 
 - `request_id` 和 `name` 必填。`initial_message` 可省略，省略时创建空白 agent。首条任务附有平台生成的 `message_id` 与发起方 `source_tab_id`。接收方用原 `message_id` 作为 `reply_to`。
 - 首条任务属于 [并行协作批次](batches.md)时，同时提交 `initial_message` 和 `batch_id`。
-- 创建 Codex 子 agent 时通过 `execution` 显式填写符合派工上限的 `model_id`、`reasoning_effort` 和 `service_tier`。其他 Agent 按当前 Provider 提供的能力填写。若请求仍带 `agent_id` 或 `environment_id`，其值与创建者匹配，平台会拒绝跨 Provider 或跨账号的创建。
+- 创建 Codex 子 agent 时通过 `execution` 显式填写按预算选择的 `model_id`、`reasoning_effort` 和 `service_tier`。其他 Agent 按当前 Provider 提供的能力填写。若请求仍带 `agent_id` 或 `environment_id`，其值与创建者匹配，平台会拒绝跨 Provider 或跨账号的创建。
 - 用响应 `result` 里的 `tab_id`、`launch_status`、`applied_execution` 和 `initial_message_status` 分别核对 agent、启动、配置和首条任务。返回的 `parent_tab_id` 为本次创建者。启动状态可为 `ready`、`starting`、`rejected` 或 `unknown`。未提交首条任务时其状态为 `null`。已进入投递流程的首条任务带有 `initial_message_id`。投递状态见 [消息投递](messages.md)。
 - 已有 `tab_id` 且首条任务明确被拒绝时，解决原因后向这个 agent 补发。明确拒绝的启动按错误类型处理，例如权限不足、配置不可用、达到 agent 上限。启动或首条任务结果待确认时用原请求 ID 查询。
 
