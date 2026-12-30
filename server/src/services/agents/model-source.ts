@@ -46,7 +46,10 @@ export interface ModelRequestTiming {
   headers(upgrade?: 101): void;
 }
 
+export type SdkLimits = { concurrency: number; instances: number; idle_seconds: number };
+export type SdkRoute = { account: string; key: string; resume: boolean; limits: SdkLimits };
 export type ModelRequestOptions = {
+  sdk?: SdkRoute;
   timing?: ModelRequestTiming;
   turnState?: string | string[];
 };
@@ -70,6 +73,8 @@ export interface ModelSource {
   removed(binding: string): boolean;
   route(binding: string): {
     delegated?: boolean;
+    // SDK requests must be representable without losing client controls.
+    acceptsSdk?: (payload: Record<string, unknown>) => boolean;
     promptCacheKey?: boolean;
     // Translate supported aliases before the gateway validates inline tools and groups the request.
     normalizeResponses?: (payload: Record<string, unknown>) => void;

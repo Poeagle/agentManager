@@ -173,6 +173,12 @@ export function recordModelUsage(
     );
 }
 
+export function sdkSettings(account: string) {
+  return getDb().prepare('SELECT forwarding,concurrency,instances,idle_seconds FROM model_sdk_settings WHERE account=?')
+    .get(account) as (import('./model-source.js').SdkLimits & {forwarding: 'direct' | 'sdk'}) | undefined ??
+    { forwarding: 'direct' as const, concurrency: 4, instances: 1, idle_seconds: 120 };
+}
+
 export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {
   const members = new Map<string,string[]>();
   for (const [alias, id] of aliases) {
@@ -202,6 +208,7 @@ export function internalKeys(user: string, accounts: { id: string; models: { mod
   return accounts.map(({ id, models }) => ({
     id: 'internal-' + id,
     account: id,
+    forwarding: sdkSettings(id).forwarding,
     base_url: modelBaseUrl(),
     agents: (members.get(id) ?? [id]).flatMap(member => links.get(member) ?? []),
     models: models.map((m) => m.model),

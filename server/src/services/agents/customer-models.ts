@@ -3,7 +3,7 @@ import { isIPv4 } from 'node:net';
 import { config } from '../../config.js';
 import { deriveAgentSecret, openAgentSecret, sealAgentSecret } from './management-store.js';
 import { getDb, mainWrite } from '../../db/index.js';
-import { issueModelSecret, keyDigest as digest, modelBaseUrl } from './model-gateway.js';
+import { issueModelSecret, keyDigest as digest, modelBaseUrl, sdkSettings } from './model-gateway.js';
 import { modelAccounts } from './index.js';
 import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
@@ -59,6 +59,7 @@ export function customerSources(
         models,
         enabled: models.length > 0,
         base_url: modelBaseUrl(customerOrigin()),
+        ...(route.acceptsSdk ? { sdk: sdkSettings(id) } : {}),
       };
       return [{ info, binding: choice.id, route }];
     } catch {
@@ -179,7 +180,7 @@ export function settleCustomerRequest(
 export function keyList(user: string) {
   return getDb()
     .prepare(
-      `SELECT id,account,name,binding,issuer=? AND revoked_at IS NULL AS can_edit,CASE WHEN issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AND key_suffix IS NOT NULL THEN 'sk-octo-••••••••'||key_suffix END AS masked_key,
+      `SELECT id,account,name,forwarding,binding,issuer=? AND revoked_at IS NULL AS can_edit,CASE WHEN issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AND key_suffix IS NOT NULL THEN 'sk-octo-••••••••'||key_suffix END AS masked_key,
     issuer=? AND sealed_secret IS NULL AND revoked_at IS NULL AND expires_at>? AS can_restore,issuer=? AND sealed_secret IS NOT NULL AND revoked_at IS NULL AND expires_at>? AS can_reveal,created_at,expires_at,revoked_at,last_used_at,
     NULLIF(daily_limit,0) AS daily_limit,daily_token_limit,daily_usd_limit,concurrency_limit,${dayFields},
     requests,receipts,CASE WHEN receipts>0 THEN input_tokens END AS input_tokens,
@@ -216,6 +217,7 @@ export function issueCustomerKey(
     daily_token_limit?: number | null;
     daily_usd_limit?: number | null;
     concurrency_limit: number;
+    forwarding?: 'direct' | 'sdk';
   },
 ) {
   const db = getDb();
@@ -232,8 +234,8 @@ export function issueCustomerKey(
   const now = Date.now();
   db.prepare(
     `INSERT INTO customer_model_keys
-    (id,issuer,account,binding,token_hash,sealed_secret,key_suffix,name,models,created_at,expires_at,daily_limit,concurrency_limit,daily_token_limit,daily_usd_limit)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    (id,issuer,account,binding,token_hash,sealed_secret,key_suffix,name,models,created_at,expires_at,daily_limit,concurrency_limit,daily_token_limit,daily_usd_limit,forwarding)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     issuer,
@@ -250,6 +252,7 @@ export function issueCustomerKey(
     input.concurrency_limit,
     input.daily_token_limit ?? null,
     input.daily_usd_limit ?? null,
+    input.forwarding ?? 'direct',
   );
   return { id, secret, base_url: source.info.base_url };
 }
@@ -264,6 +267,7 @@ export function editCustomerKey(
     daily_token_limit?: number | null;
     daily_usd_limit?: number | null;
     concurrency_limit?: number;
+    forwarding?: 'direct' | 'sdk';
     expires_at?: number;
   },
 ) {
@@ -288,6 +292,7 @@ export function editCustomerKey(
   if (row.revoked_at !== null) return { status: 409, error: '已作废的 Key 不可编辑' };
   const source = customerSources(user, row.binding).find((s) => s.info.id === row.account && s.info.enabled);
   if (!source) return { status: 403, error: '上游账号不可用' };
+  if (patch.forwarding === 'sdk' && !source.route.acceptsSdk) return { status: 400, error: '账号不支持 SDK' };
   const models = patch.models ?? (JSON.parse(row.models) as string[]);
   if (models.some((m) => !source.info.models.some((o) => o.model === m)))
     return { status: 400, error: '包含未启用的模型' };
@@ -314,7 +319,7 @@ export function editCustomerKey(
     if (patch.name !== undefined) fields.name = patch.name;
     if (patch.models) fields.models = JSON.stringify(patch.models);
     if (patch.daily_limit !== undefined) fields.daily_limit = patch.daily_limit ?? 0;
-    for (const name of ['concurrency_limit', 'daily_token_limit', 'daily_usd_limit', 'expires_at'] as const)
+    for (const name of ['forwarding', 'concurrency_limit', 'daily_token_limit', 'daily_usd_limit', 'expires_at'] as const)
       if (patch[name] !== undefined) fields[name] = patch[name];
     const assignments = Object.keys(fields)
       .map((k) => k + '=?')
@@ -333,7 +338,7 @@ export function lookupCustomerKey(token: string) {
   if (!/^sk-octo-[A-Za-z0-9_-]{43}$/.test(token)) return;
   return getDb()
     .prepare(
-      `SELECT k.id,k.issuer,k.account,k.binding,k.models,k.concurrency_limit FROM customer_model_keys k
+      `SELECT k.id,k.issuer,k.account,k.binding,k.models,k.forwarding,k.concurrency_limit FROM customer_model_keys k
     JOIN users u ON u.id=k.issuer WHERE token_hash=? AND revoked_at IS NULL
     AND expires_at>? AND u.role='admin' AND u.disabled=0`,
     )
@@ -344,6 +349,7 @@ export function lookupCustomerKey(token: string) {
         account: string;
         binding: string;
         models: string;
+        forwarding: 'direct' | 'sdk';
         concurrency_limit: number;
       }
     | undefined;
@@ -542,6 +548,7 @@ export async function forwardCustomerModel(
   signal: AbortSignal,
   timing: ModelRequestTiming,
   turnState?: string | string[],
+  sdk?: import('./model-source.js').SdkRoute,
 ) {
   const { route } = source;
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
@@ -549,7 +556,7 @@ export async function forwardCustomerModel(
   else if (payload.stream) payload.stream_options = { include_usage: true };
   // Attribute the receipt by key without charging the issuer as the sender.
   if (route.send)
-    return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id }, { timing, turnState });
+    return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id }, { timing, turnState, sdk });
   const url = providerApiUrl(route.baseUrl, path);
   const init = {
     method: 'POST',

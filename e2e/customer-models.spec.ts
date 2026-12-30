@@ -101,6 +101,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const form = page.getByRole('dialog', { name: '创建 API Key' });
     const label = await form.getByRole('option', { name: /Routing fixture/ }).textContent();
     await form.getByLabel('上游账号').selectOption({ label: label! });
+    await expect(form.getByLabel('转发方式')).toHaveCount(0);
     await form.getByText('使用限制').click();
     await form.getByLabel('并发上限').fill('2');
     await form.getByLabel('Key 名称').fill('integration customer');
@@ -610,4 +611,68 @@ test.describe('phone call preview', () => {
       expect(await detail.evaluate(el => el.lastElementChild!.scrollWidth <= el.lastElementChild!.clientWidth + 1)).toBe(true);
     }
   });
+});
+
+test('admin can select SDK forwarding and limit a subscription from desktop and mobile',async({page})=>{
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data:{username:'e2e-admin',password:'test-password'},
+  })).ok()).toBeTruthy();
+  const id='0123456789abcdef01234567';
+  const model='fixture-model';
+  let sdk={ forwarding:'direct',concurrency:4,instances:1,idle_seconds:120 };
+  let manual='direct';
+  const writes: Record<string,unknown>[]=[];
+  await page.route('**/api/agent-management/customer-keys**',async route=>{
+    const request=route.request();
+    if(request.method()!=='GET'){
+      const input=request.postDataJSON();
+      writes.push(input);
+      if(request.url().endsWith('internal-'+id))sdk=input;
+      else manual=input.forwarding;
+      return route.fulfill({json:{ok:true,secret:'fixture-only'}});
+    }
+    const usage={account:id,models:[model],today:0,requests:0,receipts:0,input_tokens:null,output_tokens:null,cached_tokens:null};
+    return route.fulfill({json:{
+      accounts:[{id,name:'Codex · fixture',kind:'Codex',enabled:true,base_url:'http://localhost/api/v1',models:[{model,protocol:'responses'}],sdk}],
+      internal_keys:[{...usage,id:'internal-'+id,agents:[],forwarding:sdk.forwarding}],
+      keys:[{...usage,id:'manual',name:'Test SDK',forwarding:manual,can_edit:true,concurrency_limit:4,
+        daily_limit:100,expires_at:Date.now()+86400000,revoked_at:null}],local_only:true,network:'local',
+    }});
+  });
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button',{name:'Agent 配置'}).click();
+  await page.getByRole('tab',{name:'模型 API'}).click();
+  const panel=page.getByRole('region',{name:'模型 API 服务'});
+  await panel.getByRole('button',{name:'创建 API Key'}).click();
+  const form=page.getByRole('dialog',{name:'创建 API Key'});
+  await expect(form.getByLabel('转发方式')).toHaveValue('direct');
+  await form.getByLabel('转发方式').selectOption('sdk');
+  await expect(form.getByText(/原生 JSONL/)).toBeVisible();
+  await form.getByLabel('Key 名称').fill('Test SDK');
+  await form.getByRole('button',{name:'创建',exact:true}).click();
+  await page.getByRole('dialog',{name:'API Key 已创建'}).getByRole('button',{name:'完成'}).click();
+  expect(writes[0]).toMatchObject({account:id,forwarding:'sdk'});
+  const manualRow=panel.locator('tr').filter({hasText:'Test SDK'});
+  await expect(manualRow.getByText('Codex SDK')).toBeVisible();
+  await manualRow.getByRole('button',{name:'编辑'}).click();
+  const edit=page.getByRole('dialog',{name:'编辑 API Key'});
+  await edit.getByLabel('转发方式').selectOption('direct');
+  await edit.getByRole('button',{name:'保存'}).click();
+  await expect(manualRow.getByText('直连')).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  const row=panel.locator('tr').filter({hasText:'内部共享'});
+  await row.getByRole('button',{name:'编辑'}).click();
+  const dialog=page.getByRole('dialog',{name:/内部共享 Key/});
+  await expectCentered(dialog);
+  await dialog.getByLabel('转发方式').selectOption('sdk');
+  await dialog.getByLabel('账号 SDK 实例上限').fill('5');
+  await dialog.getByRole('button',{name:'保存'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('不能超过');
+  await dialog.getByLabel('账号 SDK 总并发').fill('6');
+  await dialog.getByLabel('空闲回收').fill('60');
+  await dialog.getByRole('button',{name:'保存'}).click();
+  await expect(row.getByText('Codex SDK')).toBeVisible();
+  expect(writes[2]).toEqual({forwarding:'sdk',instances:5,concurrency:6,idle_seconds:60});
 });

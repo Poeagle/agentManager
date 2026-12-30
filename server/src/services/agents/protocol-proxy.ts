@@ -1,6 +1,6 @@
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
-import {runtimeBinding,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError} from './model-gateway.js';
+import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError} from './model-gateway.js';
 import {modelAccounts} from './model-accounts.js';
 import {retryAfter} from './model-source.js';
 import {responseUsage} from './response-usage.js';
@@ -91,7 +91,10 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
-      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal,ticket) : await send();
+      const limits = ticket && runtime && sdkSettings(runtime.account);
+      const sdk = runtime && limits?.forwarding === 'sdk'
+        ? { account: runtime.account, key: 'internal-' + runtime.account, resume: true, limits } : undefined;
+      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal,ticket,{sdk}) : await send();
       if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
         delete body.stream_options;
         response = await send();

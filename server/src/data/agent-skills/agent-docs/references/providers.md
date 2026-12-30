@@ -97,6 +97,22 @@ python3 scripts/platform_api.py call-transport --output "$PRIVATE_OUTPUT" <<'JSO
 JSON
 ```
 
+### Codex SDK 转发方式
+
+在 `customer_key.list` 中查 `accounts[].sdk`。只有返回该字段的订阅账号可选 SDK。创建手动 Key 可加 `"forwarding":"sdk"`，旧 Key 和未指定时均为 `direct`。编辑手动 Key 用签发管理员身份，保留原密钥。账号管理员用 `internal_keys[].id` 一次提交内部共享 Key 的方式和全账号 SDK 限制。并发 1–32，实例 1–8 且不超过并发，空闲回收 1–1800 秒。默认值分别为 4、1、120。修改后读回核对，已发出的请求继续执行。
+
+```json
+{"resource":"customer_key","operation":"update","path_params":{"id":"<手动 Key ID>"},"body":{"forwarding":"sdk"},"request_id":"<本次唯一 ID>"}
+```
+
+```json
+{"resource":"customer_key","operation":"update","path_params":{"id":"<内部共享 Key ID>"},"body":{"forwarding":"direct","concurrency":4,"instances":1,"idle_seconds":120},"request_id":"<另一个唯一 ID>"}
+```
+
+SDK 会在服务器持久保存原生 JSONL，工作目录按 Key 隔离，撤销或删除手动 Key 后历史文件仍保留。仅用于文本对话，最多 512 条消息、文本合计 512 KiB，以 user 结束。继续使用相同 Base URL，发送稳定且不同用户不共享的 `session-id` 与完整历史，历史吻合时复用原生线程。没有标识时独立执行。需要工具、图片、结构化输出或输出上限时选直连。收到 400 `unsupported_sdk_input` 先核对输入，429 检查并发和会话占用，断流后先核对调用记录。不会自动改走直连。
+
+### 手动 Key 的限制
+
 签发管理员用 `customer_key.update` 编辑 `can_edit=true` 的手动 Key。例如通过 `platform_api.call` 提交以下参数。
 
 ```json

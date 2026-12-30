@@ -1,3 +1,5 @@
+import { sdkInput, sdkSubscription } from './subscription-sdk.js';
+import { accessCredentials } from './background-model.js';
 import { accountLabel } from '../api-keys.js';
 import { subscriptionWebSocket } from './subscription-websocket.js';
 import { subscriptionDispatcher, subscriptionEndpoint } from './subscription-transport.js';
@@ -14,7 +16,7 @@ import {
 import { observeSubscription } from './subscription-usage.js';
 import { createHash } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
-import { allCodexEnvironments, engineForEnvironment, subscriptionAlias } from './environments.js';
+import { allCodexEnvironments, engineForEnvironment, getCodexEnvironment, subscriptionAlias } from './environments.js';
 import { runInCodexEngine } from './engine-context.js';
 import { withCodexConnection } from './stream.js';
 import { providerRemoved, type StoredProvider } from '../management-store.js';
@@ -261,6 +263,27 @@ export async function sendSubscription(
     )
       throw new ModelSetupError('authorization', 0, '账号已变化');
   };
+  if (options?.sdk) {
+    const input = sdkInput(payload);
+    if (!input) return new Response(null, { status: 400 });
+    const at = Date.now();
+    // Revalidate the exact login even on a hot lease. Only the account's
+    // managed engine may rotate its refresh token.
+    const auth = await authorization(account, email, false).catch(() => {
+      throw new ModelSetupError('authorization', 0, '订阅授权失败');
+    });
+    const fingerprint = createHash('sha256').update(auth.authorization).digest('hex');
+    let response = await sdkSubscription(input, options.sdk, key, email, async () => {
+      checkAccess();
+      const credentials = await accessCredentials(getCodexEnvironment(account), user, 10000);
+      const tokens = credentials.tokens as { access_token: string };
+      if ('Bearer ' + tokens.access_token !== auth.authorization) throw Error('账号已变化');
+      return { ...credentials, last_refresh: new Date().toISOString() };
+    }, checkAccess, signal, timing, fingerprint);
+    if (!response.ok) return response;
+    if (usage) response = observeSubscription(response, account, payload.model, at, usage);
+    return payload.stream ? response : completed(response);
+  }
   const send = async (refresh: boolean) => {
     signal.throwIfAborted();
     const headers = await authorization(account, email, refresh).catch((err) => {
@@ -348,6 +371,7 @@ export const codexAccounts: AccountSource = {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
       normalizeResponses: normalizeSubscriptionResponses,
+      acceptsSdk: payload => !!sdkInput(payload),
       turnStateHeader,
       send: (...args) => sendSubscription(binding.slice(9), ...args),
     };

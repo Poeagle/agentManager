@@ -360,6 +360,15 @@ function createCurrentSchema(): void {
       last_heartbeat_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS model_sdk_settings (
+      account TEXT PRIMARY KEY, forwarding TEXT NOT NULL, concurrency INTEGER NOT NULL,
+      instances INTEGER NOT NULL, idle_seconds INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS model_sdk_threads (
+      scope TEXT PRIMARY KEY, history TEXT NOT NULL, thread TEXT NOT NULL, updated INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS model_sdk_threads_age ON model_sdk_threads(updated);
+
     CREATE TABLE IF NOT EXISTS internal_model_usage (
       id TEXT PRIMARY KEY, day TEXT NOT NULL, day_requests INTEGER NOT NULL DEFAULT 0,
       last_used_at INTEGER, requests INTEGER NOT NULL DEFAULT 0, receipts INTEGER NOT NULL DEFAULT 0,
@@ -660,6 +669,7 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
        (plan.data!==undefined && db.pragma('data_version',{simple:true})!==plan.data))
       throw Error('Database changed during migration preparation');
     createCurrentSchema();
+    addColumn('customer_model_keys','forwarding',"TEXT NOT NULL DEFAULT 'direct'");
     addColumn('customer_model_keys','sealed_secret','TEXT');
     addColumn('customer_model_keys','key_suffix','TEXT');
     addColumn('customer_model_keys','concurrency_limit','INTEGER NOT NULL DEFAULT 4');

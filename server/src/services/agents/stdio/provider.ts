@@ -1,5 +1,5 @@
 import { providerStream, type ProviderEvents } from './stream.js';
-import { bindModelGateway, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
+import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import { monitorModelUsage, type TurnUsage } from './usage.js';
 import { createHash } from 'node:crypto';
@@ -152,11 +152,21 @@ export async function openGateway(
       }
       const requestedAt = new Date().toISOString();
       const signal = AbortSignal.any([cancelled, AbortSignal.timeout(600000)]);
+      const limits = route.acceptsSdk && sdkSettings(accountId);
+      const sdk = limits && limits.forwarding === 'sdk'
+        ? { account: accountId, key: 'internal-' + accountId, resume: !!context.nativeId, limits } : undefined;
+      if (sdk && !route.acceptsSdk?.(payload)) {
+        events?.failed('SDK 通道仅支持文本消息，无法转发工具或输出上限');
+        res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+          error: { code: 'unsupported_sdk_input', message: 'SDK requires inline text without tools or output limits' },
+        }));
+        return;
+      }
       internalRequest(accountId);
       const stateHeader = route.turnStateHeader;
       const result = route.send ? await route.send(context.session.created_by_user_id!,
         JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender},
-        { turnState: stateHeader ? req.headers[stateHeader] : undefined }) : await fetch(url, {
+        { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined }) : await fetch(url, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + key,

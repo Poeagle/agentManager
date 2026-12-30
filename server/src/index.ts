@@ -24,6 +24,7 @@ import fastifyStatic from '@fastify/static';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
 import {runRequestedSplit} from './db/maintenance.js';
+import {stopSdkPool} from './services/agents/codex/sdk-runtime.js';
 import {closeDb,initDb,getDb} from './db/index.js';
 import {startHistoryReads} from './services/prompt-context.js';
 import {startUsageQueries} from './services/usage-queries.js';
@@ -288,6 +289,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   const closeServer = server?.close().catch((error) => recordFailure('server close', error));
   try { await serverResourceSampler.stop(); } catch (error) { recordFailure('resource sampler stop', error); }
   try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]); } catch (error) { recordFailure('scheduler stop', error); }
+  try { await stopSdkPool(); } catch (error) { recordFailure('SDK shutdown', error); }
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   phase = 'server connections and close hooks';
   if (closeServer) await closeServer;

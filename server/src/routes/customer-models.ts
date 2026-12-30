@@ -44,7 +44,15 @@ import { monitorModelUsage } from '../services/agents/stdio/usage.js';
 
 const management = '/agent-management/customer-keys';
 const base = '/v1';
+const forwarding = z.enum(['direct', 'sdk']);
+const internal = z.strictObject({
+  forwarding,
+  concurrency: z.number().int().min(1).max(32),
+  instances: z.number().int().min(1).max(8),
+  idle_seconds: z.number().int().min(1).max(1800),
+}).refine(v => v.instances <= v.concurrency);
 const settings = {
+  forwarding: forwarding.optional(),
   name: z.string().trim().min(1).max(80),
   models: z.array(z.string().min(1).max(160)).min(1).max(256),
   daily_token_limit: z.number().int().min(1).max(1e12).nullable().optional(),
@@ -331,6 +339,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     const input = parsed.data;
     const source = customerSources(req.user!.id).find((s) => s.info.id === input.account);
     if (!source?.info.enabled) return reply.code(403).send({ error: '上游账号不可用' });
+    if (input.forwarding === 'sdk' && !source.route.acceptsSdk)
+      return reply.code(400).send({ error: '账号不支持 SDK' });
     if (input.models.some((m) => !source.info.models.some((o) => o.model === m)))
       return reply.code(400).send({ error: '包含未启用的模型' });
     if (input.daily_usd_limit != null && !supportsBudget(source.route, input.models))
@@ -340,6 +350,17 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     return issued;
   });
   app.patch<{ Params: { id: string } }>(management + '/:id', { onRequest: admin }, async (req, reply) => {
+    if (req.params.id.startsWith('internal-')) {
+      const account = req.params.id.slice('internal-'.length);
+      const source = customerSources(req.user!.id).find(s => s.info.id === account);
+      if (!source?.info.enabled) return reply.code(403).send({ error: '上游账号不可用' });
+      const parsed = internal.safeParse(req.body);
+      if (!parsed.success || !source.route.acceptsSdk)
+        return reply.code(400).send({ error: '请检查 SDK 支持、并发、实例上限及回收时间' });
+      getDb().prepare(`INSERT OR REPLACE INTO model_sdk_settings(account,forwarding,concurrency,instances,idle_seconds)
+        VALUES(@account,@forwarding,@concurrency,@instances,@idle_seconds)`).run({account,...parsed.data});
+      return { ok: true };
+    }
     const parsed = edit.safeParse(req.body);
     if (!parsed.success)
       return reply.code(400).send({ error: '请检查名称、模型、使用限制和到期时间（未来 365 天内）' });
@@ -510,6 +531,10 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         const session = modelSessionHeader(req.headers) ?? body.prompt_cache_key ?? '';
         if (typeof session !== 'string' || session.length > 512)
           return fail(reply, 400, 'Invalid session identifier');
+        const sdk = key.forwarding === 'sdk' && source.info.sdk
+          ? { account: key.account, key: key.id, resume: !!session.trim(), limits: source.info.sdk } : undefined;
+        if (key.forwarding === 'sdk' && (!sdk || !source.route.acceptsSdk?.(payload)))
+          return fail(reply, 400, 'SDK requires inline text ending with a user message, without tools or output limits', 'unsupported_sdk_input');
         const count = active.get(key.id) ?? 0;
         if (count >= key.concurrency_limit || total >= 64) return fail(reply, 429, 'Request limit reached');
         const group = customerCacheGroup(source, key.id, payload, session);
@@ -554,6 +579,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             AbortSignal.any([controller.signal, AbortSignal.timeout(600000)]),
             log.timing,
             stateHeader ? req.headers[stateHeader] : undefined,
+            sdk,
           );
           http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();

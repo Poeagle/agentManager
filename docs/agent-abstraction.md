@@ -34,7 +34,15 @@ Codex 官方订阅从已有的账号采样和模型快照生成临时选项，�
 
 Codex 订阅转发从本次授权所用账号引擎的 `initialize.userAgent` 提取已知产品名和版本。`User-Agent` 保留该产品和 OctoAlly 网关标识，`originator` 和 `version` 使用同一产品名和版本。握手信息缺失、产品未知或格式异常时，三项均回退到 OctoAlly 和平台包版本。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
 
-Codex 订阅默认用 HTTP。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
+Codex 订阅支持按 Key 选择直连或 SDK。旧 Key 继续直连。共享网关先按原规则校验账号授权、模型、Key 和限额，只有声明 `acceptsSdk` 的适配器可以启用 SDK。SDK 仅接受以用户消息结束的完整文本历史，支持 instructions、reasoning.effort、Responses 和 Chat 的 JSON 或 SSE 输出。图片、工具调用、输出上限、结构化输出等不兼容参数在手动 Key 计次前返回 400。需要这些能力的客户端请使用直连。SDK 会加入原生上下文，计费 Token 和请求延迟可能发生变化。
+
+SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核验的登录，禁用 shell、插件、联网搜索、协作和环境访问。按账号限制并发、实例数和空闲时间，全平台最多 16 个实例。实例最多接收新请求 15 分钟，账号凭据变更时旧实例停止接收新请求。超过容量或同一会话正忙时返回 429。断流和取消不会切换到直连重发。
+
+服务器数据根下 `workspaces/api/<账号 ID>/<Key ID>/` 是只读空工作目录。原生 JSONL 持久化在 `workspaces/api/.sessions/<账号 ID>/`，作为隔离环境的 `CODEX_HOME/sessions` 挂载，包含请求和回复，须按私密会话数据保护。与普通账号的 sessions 分开，沿用 subscription_receipts 单次入账和现有项目、手动 Key 归属。撤销 Key 禁用后续访问，删除 Key 记录不会删除原生 JSONL。
+
+按账号、Key、会话、模型和指令隔离。收到稳定会话标识且完整历史与已完成的对话一致时，优先复用热线程，冷线程由原生 thread/resume 恢复。缺少标识或历史分叉时新开线程。提交前移除旧关联，成功后才保存新的历史摘要和线程 ID，最多保留最近一万条关联。回收实例和过期关联不删除 JSONL。
+
+直连方式下 Codex 订阅默认用 HTTP。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_ZSTD=true` 后，运行时支持 zstd 时压缩最终的非空 HTTP 请求体。设置 `AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT=websocket` 后，每次请求单独连接同一订阅端点，最多同时占用 32 条 WebSocket。无空位或握手明确返回 404、405、426 时走 HTTP。提交后不因断线重发。客户端继续使用 HTTP，适配器将上游事件转换为 Responses 流，再按需聚合为 JSON。101 仅表示升级成功，断流按失败处理。
 
 `ModelSource.route.normalizeResponses` 在校验与缓存分组前转换旧版参数。Codex 订阅把 `max_tokens` 转成 `max_output_tokens`，已有非空值优先。旧版函数和嵌套函数转成客户端工具，保留调用 ID。不同 Key、登录身份和会话继续隔离。
 

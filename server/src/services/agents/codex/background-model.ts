@@ -11,7 +11,7 @@ import type { AgentBackgroundModel } from '../types.js';
 import { loadEnvironmentModelCatalog } from './controls.js';
 const authLimit = 128 * 1024;
 
-async function accessCredentials(account: CodexEnvironment, userId: string, timeout: number): Promise<Record<string, unknown>> {
+export async function accessCredentials(account: CodexEnvironment, userId: string, timeout: number): Promise<Record<string, unknown>> {
   assertEnvironmentUse('codex', account.id, userId);
   const raw = account.kind === 'account'
     ? await accountCommand(environmentConnection(account), `

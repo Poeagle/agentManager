@@ -2329,3 +2329,53 @@ it('delivers Chat deltas over HTTP before completion and cancels the upstream on
   });
   expect(upstream).toHaveBeenCalledTimes(1);
 });
+
+it('sets SDK forwarding per key, validates account limits and meters each response once', async () => {
+  const sdk = await import('../src/services/agents/codex/subscription-sdk.js');
+  const call = vi.spyOn(sdk, 'sdkSubscription').mockImplementation(async () => new Response(
+    'data: '+JSON.stringify({type:'response.completed',response:{id:'test-sdk',status:'completed',
+      output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'answer'}]}],
+      usage:{input_tokens:17,output_tokens:3}}})+'\n\n', {headers:{'content-type':'text/event-stream'}}));
+  const first = await subscriptionKey();
+  const data = await list();
+  const account = data.accounts[0];
+  expect(account.sdk).toMatchObject({ concurrency:4,instances:1,idle_seconds:120 });
+  expect(data.keys[0].forwarding).toBe('direct');
+  const patch = (id:string, payload:object,cookie=admin) => app.inject({
+    url:url+'/'+id, method:'PATCH', headers:{cookie},payload,
+  });
+  const internal = data.internal_keys[0].id;
+  const settings = {forwarding:'sdk',instances:2,concurrency:3,idle_seconds:15};
+  expect((await patch(internal,settings,reader)).statusCode).toBe(403);
+  expect((await patch(internal,{...settings,instances:4})).statusCode).toBe(400);
+  expect((await patch(internal,settings)).statusCode).toBe(200);
+  expect((await list()).internal_keys[0].forwarding).toBe('sdk');
+  expect((await patch(first.id,{forwarding:'sdk'},reader)).statusCode).toBe(403);
+  const second = (await issue(account.id,{forwarding:'sdk'})).json();
+  expect((await send(second,question)).json().error.code).toBe('unsupported_sdk_input');
+  expect(call).not.toHaveBeenCalled();
+  const reply = await send(second,{model:'m1',messages:[{role:'user',content:'hello'}]},
+    {'session-id':'a'},'chat/completions');
+  expect(reply.statusCode,reply.body).toBe(200);
+  expect(reply.json().choices[0].message.content).toBe('answer');
+  expect(call.mock.calls[0][1]).toMatchObject({account:account.id,key:second.id,limits:settings,resume:true});
+  expect((await list()).keys.find((k:any)=>k.id===second.id)).toMatchObject({forwarding:'sdk',requests:1,receipts:1,input_tokens:17});
+  expect(getDb().prepare('SELECT count(*) FROM subscription_receipts WHERE customer_key_id=?').pluck().get(second.id)).toBe(1);
+  expect((await patch(first.id,{forwarding:'sdk'})).statusCode).toBe(200);
+  call.mockRejectedValueOnce(Error('private'));
+  expect((await send(first,input)).statusCode).toBe(502);
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await patch(first.id,{forwarding:'direct'})).statusCode).toBe(200);
+  upstream.mockResolvedValueOnce(new Response('data: {"type":"response.completed","response":{"output":[]}}\n\n'));
+  expect((await send(first,input)).statusCode).toBe(200);
+  expect(upstream).toHaveBeenCalledOnce();
+},30000);
+
+it('refuses SDK for ordinary API sources on creation, editing and internal configuration',async()=>{
+  const {one,key}=await setup();
+  expect((await issue(one.id,{forwarding:'sdk'})).statusCode).toBe(400);
+  for(const id of [key.id,'internal-'+one.id]) {
+    const payload=id===key.id?{forwarding:'sdk'}:{forwarding:'sdk',instances:1,concurrency:1,idle_seconds:1};
+    expect((await app.inject({url:url+'/'+id,method:'PATCH',headers:{cookie:admin},payload})).statusCode).toBe(400);
+  }
+});

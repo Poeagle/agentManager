@@ -27,7 +27,9 @@ import { TableFrame, TableSpanningCell } from './table/DataTable';
 import { CustomerCalls } from './CustomerCalls';
 import { cacheRate } from './CustomerCallTable';
 const path = '/agent-management/customer-keys';
+type Forwarding = 'direct' | 'sdk';
 type Account = {
+  sdk?: { forwarding: Forwarding; concurrency: number; instances: number; idle_seconds: number };
   id: string;
   name: string;
   kind: string;
@@ -36,6 +38,7 @@ type Account = {
   models: { model: string; protocol: string }[];
 };
 type Key = {
+  forwarding?: Forwarding;
   id: string;
   name: string;
   account: string;
@@ -579,6 +582,38 @@ function ModelPicker({ models, initial }: { models: Account['models']; initial?:
   );
 }
 
+function ForwardingFields({ account, item }: { account: Account; item?: Key }) {
+  const [mode, setMode] = useState(item?.forwarding ?? 'direct');
+  const limits = account.sdk;
+  if (!limits) return null;
+  return (
+    <>
+      <div className="ck-fields">
+        <label>
+          转发方式
+          <select name="forwarding" value={mode} onChange={e => setMode(e.target.value as Forwarding)}>
+            <option value="direct">直连上游</option>
+            <option value="sdk">Codex SDK</option>
+          </select>
+        </label>
+        {item?.agents && <>
+          <label>账号 SDK 总并发
+            <input type="number" name="concurrency" defaultValue={limits.concurrency} min={1} max={32} required />
+          </label>
+          <label>账号 SDK 实例上限
+            <input type="number" name="instances" defaultValue={limits.instances} min={1} max={8} required />
+          </label>
+          <label>空闲回收（秒）
+            <input type="number" name="idle_seconds" defaultValue={limits.idle_seconds} min={1} max={1800} required />
+          </label>
+        </>}
+      </div>
+      {item?.agents && <p className="ck-muted">转发方式仅对内部共享 Key 生效。资源限制由该账号下所有 SDK Key 共享，实例数不能超过总并发。</p>}
+      {mode === 'sdk' && <p className="ck-muted">SDK 会在服务器保存原生 JSONL，额外上下文会增加输入 Token，冷启动较慢。仅支持文本对话，工具、图片和输出上限会被拒绝。失败时不会自动直连。</p>}
+    </>
+  );
+}
+
 function KeyLimits({ item }: { item?: Key }) {
   const [daily, setDaily] = useState(item ? String(item.daily_limit ?? '') : '100');
   const [concurrency, setConcurrency] = useState(String(item?.concurrency_limit ?? 4));
@@ -787,7 +822,7 @@ export function CustomerKeys() {
     e.preventDefault();
     if (!create || busy) return;
     const form = new FormData(e.currentTarget);
-    if (!form.has('model')) {
+    if (!editing?.agents && !form.has('model')) {
       setError('请至少选择一个模型');
       return;
     }
@@ -796,6 +831,7 @@ export function CustomerKeys() {
     try {
       const limit = (field: string) => (form.get(field) ? Number(form.get(field)) : null);
       const settings = {
+        forwarding: form.get('forwarding') ?? undefined,
         name: form.get('name'),
         models: form.getAll('model'),
         daily_limit: limit('limit'),
@@ -803,7 +839,16 @@ export function CustomerKeys() {
         daily_usd_limit: limit('budget'),
         concurrency_limit: Number(form.get('configuredConcurrency')),
       };
-      if (editing) {
+      if (editing?.agents) {
+        const concurrency = Number(form.get('concurrency'));
+        const instances = Number(form.get('instances'));
+        if (instances > concurrency) throw Error('实例上限不能超过账号 SDK 总并发');
+        await fetchJSON(path + '/' + editing.id, {
+          method: 'PATCH',
+          body: JSON.stringify({ forwarding: settings.forwarding, concurrency, instances, idle_seconds: Number(form.get('idle_seconds')) }),
+        });
+        close();
+      } else if (editing) {
         const expires = String(form.get('expires'));
         const expires_at =
           expires === beijingDateTimeInput(editing.expires_at!) ? undefined : parseBeijingDateTime(expires);
@@ -983,7 +1028,7 @@ export function CustomerKeys() {
               <>
                 <th>Key 名称 / agent</th>
                 <th>上游账号 / 模型</th>
-                <th>状态</th>
+                <th>状态 / 转发</th>
                 <th>今日用量 / 日限</th>
                 <th>Token 用量</th>
                 <th>到期时间</th>
@@ -1023,6 +1068,7 @@ export function CustomerKeys() {
                     <span className="ck-state" data-state={status(k)}>
                       {status(k)}
                     </span>
+                    <small>{k.forwarding === 'sdk' ? 'Codex SDK' : '直连'}</small>
                   </td>
                   <td>
                     <span className="ck-caption">今日请求 </span>
@@ -1074,7 +1120,7 @@ export function CustomerKeys() {
                       <button className="ck-link" onClick={() => setDetail(k.id)}>
                         详情
                       </button>
-                      {k.can_edit && a?.enabled && !k.agents && !k.revoked_at && (
+                      {a?.enabled && (k.agents ? a.sdk : k.can_edit) && !k.revoked_at && (
                         <button
                           className="ck-link"
                           onClick={() => {
@@ -1150,7 +1196,7 @@ export function CustomerKeys() {
           size="lg"
           width={secret ? 740 : 592}
           initialFocus={nameInput}
-          title={secret ? 'API Key 已创建' : editing ? '编辑 API Key' : '创建 API Key'}
+          title={secret ? 'API Key 已创建' : editing?.agents ? '内部共享 Key · ' + create.name : editing ? '编辑 API Key' : '创建 API Key'}
           busy={busy}
           onClose={close}
         >
@@ -1166,7 +1212,7 @@ export function CustomerKeys() {
           ) : (
             <form className="ck-create text-sm" onSubmit={submit} onChange={() => setError('')}>
               <fieldset disabled={busy} className="grid min-w-0 gap-3">
-                <div className="ck-fields">
+                {!editing?.agents && <div className="ck-fields">
                   <label>
                     上游账号
                     <select
@@ -1192,9 +1238,10 @@ export function CustomerKeys() {
                       placeholder="例如项目联调"
                     />
                   </label>
-                </div>
-                <ModelPicker initial={editing?.models} key={create.id} models={create.models} />
-                <KeyLimits item={editing} />
+                </div>}
+                <ForwardingFields key={'channel-' + create.id} account={create} item={editing} />
+                {!editing?.agents && <ModelPicker initial={editing?.models} key={create.id} models={create.models} />}
+                {!editing?.agents && <KeyLimits item={editing} />}
                 <p className="ck-muted">
                   {editing
                     ? '保存后新请求立即生效。密钥、上游账号、已用额度及调用记录保持不变。'

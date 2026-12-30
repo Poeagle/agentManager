@@ -490,3 +490,37 @@ it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
     }
   },
 );
+
+it.each(['pi','opencode','deepseek','freehand'])('applies internal forwarding edits to a running %s without altering its login', async agent => {
+  const sdk=await import('../src/services/agents/codex/subscription-sdk.js');
+  const send=vi.spyOn(sdk,'sdkSubscription').mockImplementation(async()=>new Response(
+    'data: '+JSON.stringify(completion)+'\n\n',{headers:{'content-type':'text/event-stream'}}));
+  const account=modelAccounts.account(user,binding).id;
+  const gateway=await openGateway(managedProviders(agent,modelAccounts).source,{
+    ...agentContext({id:'tab',agent_id:agent,created_by_user_id:user,agent_environment_id:binding}),nativeId:'fixture',
+  },model);
+  const call=async (extra:object={})=>post(gateway.url+'/responses',{
+    method:'POST',headers:{...gateway.headers,authorization:'Bearer '+gateway.token,'content-type':'application/json'},
+    body:JSON.stringify({model,input:'hello',...extra}),
+  });
+  try {
+    const first=await call();
+    expect(first.status).toBe(200);
+    await first.text();
+    expect(upstream).toHaveBeenCalledOnce();
+    getDb().prepare("INSERT INTO model_sdk_settings VALUES(?,'sdk',4,1,120)").run(account);
+    const second=await call();
+    expect(second.status).toBe(200);
+    expect(await second.text()).toContain('hello');
+    expect(send.mock.calls[0][1]).toMatchObject({account,key:'internal-'+account,resume:true});
+    const rejected=await call({tools:[{type:'function',name:'run'}]});
+    expect(rejected.status).toBe(400);
+    expect(await rejected.text()).toContain('unsupported_sdk_input');
+    deny();
+    const denied=await call();
+    expect(denied.status).toBe(403);
+    await denied.text();
+    expect(send).toHaveBeenCalledOnce();
+    expect(upstream).toHaveBeenCalledOnce();
+  } finally { await gateway.close(); }
+},30000);

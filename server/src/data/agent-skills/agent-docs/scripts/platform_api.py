@@ -105,6 +105,7 @@ def parse_args():
     api_help = ("Call an invoke=true API with JSON from stdin. Supply resource and operation or endpoint_id. Omit action. For GET, select up to 16 data paths, e.g. [\"tasks.id\"]. Writes require request_id. For GET /api/tasks pass data.next_before "
                 "as query.before. GET /api/scheduled-tasks defaults to summary. Use view=full with limit "
                 "for settings. Continue with data.next_offset as query.offset until null. "
+                "For customer_key.update use forwarding=direct or sdk on eligible subscriptions. Internal IDs require concurrency, instances and idle_seconds too. "
                 "For customer_key.calls select calls.id and calls.client_agent to identify clients. "
                 "For customer_key.call_content use path_params.id (manual key ID) and path_params.call (call ID as a string).")
     commands.add_parser("call-api", help=api_help, description=api_help)

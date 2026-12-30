@@ -41,6 +41,20 @@ export function superAgentWorkspaceRoot(): string {
   return join(realpathSync(dirname(resolve(config.dbPath))), 'workspaces');
 }
 
+// SDK rollouts are private platform data. The ordinary account scanner must
+// not import them a second time alongside the gateway's subscription receipts.
+export function sdkWorkspace(account: string, key: string) {
+  const root = superAgentWorkspaceRoot();
+  const api = join(root, 'api');
+  const workspace = join(api, tabPathComponent(account));
+  const cwd = join(workspace, tabPathComponent(key));
+  const logs = join(api, '.sessions');
+  const sessions = join(logs, account);
+  ensureChildDirectory(root, 0o710);
+  for (const path of [api, workspace, cwd, logs, sessions]) ensureChildDirectory(path, 0o700);
+  return { workspace, cwd, sessions };
+}
+
 export function ensureSuperAgentWorkspace(id: string): string {
   const root = superAgentWorkspaceRoot();
   const path = join(root, tabPathComponent(id));

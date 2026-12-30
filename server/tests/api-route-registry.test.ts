@@ -132,6 +132,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       {endpoint_id:'DELETE /api/agent-management/customer-keys/:id/record',invoke:true}]);
     expect(catalog.search('缓存会话',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
+    expect(catalog.search('Codex SDK 转发方式',{settings:'write'},1,'PATCH')).toMatchObject([
+      {endpoint_id:'PATCH /api/agent-management/customer-keys/:id',invoke:true}]);
+    expect(catalog.describe('PATCH /api/agent-management/customer-keys/:id',{settings:'write'})?.parameters)
+      .toContain('idle_seconds');
     expect(catalog.search('旧版函数调用',{settings:'write'},1,'POST')).toMatchObject([
       {endpoint_id:'POST /api/v1/responses'}]);
     expect(catalog.describe('POST /api/v1/responses',{settings:'write'})?.parameters)
