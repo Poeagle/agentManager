@@ -107,39 +107,82 @@
   cursor: default;
 }
 .ck-transcript {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
-.ck-transcript header {
-  font-size: 12px;
+.ck-transcript header,
+.ck-call-extra,
+.ck-call-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   color: var(--text-secondary);
-  gap: 4px 14px;
+  font-size: 12px;
 }
 .ck-transcript header strong {
   font-size: 14px;
   color: var(--text-primary);
 }
-.ck-transcript h3 {
+.ck-transcript header .ck-state {
+  margin-left: auto;
+  white-space: normal;
+}
+.ck-call-extra {
+  margin: 3px 0 8px;
+}
+.ck-call-section + .ck-call-section,
+.ck-call-section + .ck-timing,
+.ck-timing + .ck-call-section {
+  border-top: 1px solid var(--ops-border);
+}
+.ck-call-section > h3,
+.ck-message > h4,
+.ck-call-stats h3 {
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--ops-border);
+  color: var(--text-primary);
 }
-.ck-timing {
-  font-variant-numeric: tabular-nums;
-}
-.ck-timing h3 {
+.ck-transcript button[aria-expanded] {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 16px;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  width: 100%;
+  min-height: 38px;
+  padding-block: 5px;
+  cursor: pointer;
 }
-.ck-timing h3 span {
-  font-size: 13px;
+.ck-transcript button[aria-expanded] svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.ck-transcript button[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.ck-transcript button[aria-expanded]:hover {
+  color: var(--accent);
+}
+.ck-call-stats {
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-block: 5px;
+}
+.ck-call-stats b {
+  display: block;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.ck-call-stats h3 {
+  font-size: 12px;
+  color: var(--accent);
+}
+.ck-breakdown {
+  padding-bottom: 10px;
 }
 .ck-timing dl {
   display: grid;
@@ -148,7 +191,8 @@
   margin: 8px 0;
 }
 .ck-timing dt,
-.ck-timing p {
+.ck-timing p,
+.ck-clipped {
   color: var(--text-secondary);
   font-size: 12px;
 }
@@ -156,13 +200,25 @@
   margin: 0;
   font-weight: 600;
 }
-.ck-transcript section > div,
-.ck-transcript details {
-  margin-top: 10px;
+.ck-clipped {
+  padding: 5px 9px;
+  background: var(--bg-secondary);
+  border-radius: 5px;
 }
-.ck-transcript small {
-  margin-bottom: 4px;
-  font-size: 12px;
+.ck-message > h4 {
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.ck-message > h4 button[aria-expanded] {
+  padding-inline: 8px;
+  background: var(--bg-secondary);
+  min-height: 34px;
+  border-radius: 6px;
+}
+.ck-message,
+.ck-call-section .conversation-markdown {
+  margin-bottom: 8px;
 }
 .ck-transcript pre {
   font:
@@ -179,6 +235,11 @@
 .ck-transcript .conversation-markdown {
   min-width: 0;
   overflow: auto;
+  padding: 6px 3px;
+}
+.ck-transcript .conversation-markdown :is(h1, h2, h3, h4) {
+  font-size: 1.08em;
+  line-height: 1.45;
 }
 @container model-keys (max-width:1060px) {
   .ck-call-frame thead {

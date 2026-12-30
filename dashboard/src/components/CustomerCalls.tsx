@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
+import { parseCallSnapshot } from '../lib/call-snapshot';
 import { Dialog } from './Dialog';
 import { MarkdownContent } from './MarkdownContent';
 import { TableFrame, TableHeaders } from './table/DataTable';
@@ -27,21 +28,31 @@ const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
 const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s';
 const role: Record<string, string> = {
-  user: '用户',
-  assistant: '模型',
-  system: '系统',
-  developer: '开发者',
-  tool: '工具',
+  user: '用户消息',
+  assistant: '模型回复',
+  system: '系统指令',
+  developer: '开发者指令',
+  tool: '工具结果',
   function_call: '工具调用',
   function_call_output: '工具结果',
+  custom_tool_call: '工具调用',
+  custom_tool_call_output: '工具结果',
+  reasoning: '推理摘要',
 };
-const parse = (s: string) => {
-  try {
-    return JSON.parse(s);
-  } catch {
-    return s;
-  }
+
+const sections: Record<string, string> = {
+  skills_instructions: '技能说明',
+  'permissions instructions': '权限说明',
+  tools: '可用工具',
+  multi_agent_role: '协作角色',
+  multi_agent_mode: '协作模式',
+  environment_context: '运行环境',
+  agents_platform_skills: '平台技能',
+  agents_tab_identity: '当前 agent',
+  agents_knowledge: '共享知识',
+  agentmanager_brief_context: '历史摘要',
 };
+
 function TextBlock({ text }: { text: string }) {
   return (
     <div className="markdown-preview conversation-markdown">
@@ -58,68 +69,137 @@ function TextBlock({ text }: { text: string }) {
     </div>
   );
 }
-function Rendered({ source, request = false, raw }: { source: string; request?: boolean; raw: boolean }) {
-  const data = parse(source);
-  if (raw) return <pre>{typeof data === 'string' ? source : JSON.stringify(data, null, 2)}</pre>;
+function CallSection({
+  title,
+  fold = false,
+  message = false,
+  children,
+}: {
+  title: string;
+  fold?: boolean;
+  message?: boolean;
+  children: ReactNode;
+}) {
+  const Heading = message ? 'h4' : 'h3';
+  const [open, setOpen] = useState(!fold);
+  return (
+    <section className={message ? 'ck-message' : 'ck-call-section'}>
+      <Heading>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronDown size={14} />
+          {title}
+        </button>
+      </Heading>
+      {message ? open && children : <div hidden={!open}>{children}</div>}
+    </section>
+  );
+}
+
+function Rendered({
+  source,
+  request,
+  raw,
+  truncated,
+}: {
+  source: string;
+  request: boolean;
+  raw: boolean;
+  truncated: boolean;
+}) {
+  if (raw && truncated) return <pre>{source}</pre>;
+  const data = parseCallSnapshot(source, truncated);
+  if (raw || data === undefined) {
+    return (
+      <pre>{data === undefined || typeof data === 'string' ? source : JSON.stringify(data, null, 2)}</pre>
+    );
+  }
   const input = request ? (data?.messages ?? data?.input ?? data) : data;
   const messages = Array.isArray(input) ? input : [input];
   const instructions = request && typeof data?.instructions === 'string' ? data.instructions : '';
   return (
     <>
       {instructions && (
-        <div>
-          <small>指令</small>
+        <CallSection message title="系统指令" fold={instructions.length > 500 && messages.length > 0}>
           <TextBlock text={instructions} />
-        </div>
+        </CallSection>
       )}
       {!messages.length && <span className="ck-muted">未收到输出内容</span>}
       {messages.map((m, i) => {
         const msg = m?.message ?? m;
-        const parts = Array.isArray(msg?.content) ? msg.content : [msg?.content ?? msg?.output ?? msg];
         const who = msg?.role ?? msg?.type;
+        const label =
+          typeof who === 'string' && Object.hasOwn(role, who) ? role[who] : request ? '用户消息' : '模型回复';
+        const isTool = [
+          'tool',
+          'function_call',
+          'function_call_output',
+          'custom_tool_call',
+          'custom_tool_call_output',
+        ].includes(who);
+        const content =
+          msg?.content ?? msg?.output ?? msg?.arguments ?? msg?.summary ?? (msg?.tool_calls ? null : msg);
+        const parts = content == null ? [] : Array.isArray(content) ? content : [content];
+        const name = typeof msg?.name === 'string' ? msg.name : '';
         return (
           <div key={i}>
-            {typeof who === 'string' && (request || who !== 'assistant') && (
-              <small>{Object.hasOwn(role, who) ? role[who] : String(who)}</small>
-            )}
             {parts.map((p: unknown, j: number) => {
               const item = p as { text?: string; refusal?: string } | null;
               const text = typeof p === 'string' ? p : (item?.text ?? item?.refusal);
-              return typeof text === 'string' ? (
-                text ? (
-                  <TextBlock key={j} text={text} />
-                ) : (
-                  !msg?.tool_calls && (
-                    <span key={j} className="ck-muted">
-                      未收到输出内容
-                    </span>
-                  )
-                )
-              ) : (
-                <pre key={j}>{JSON.stringify(p, null, 2)}</pre>
+              const body = typeof text === 'string' ? text : '';
+              const tag = !isTool && request ? /^<([a-z_ ]+)>\s*/.exec(body) : null;
+              const section = tag && Object.hasOwn(sections, tag[1]) ? sections[tag[1]] : null;
+              const project = request && body.startsWith('# AGENTS.md instructions');
+              const subtitle = section ?? (project ? '项目规范' : name);
+              const title = subtitle ? label + ' · ' + subtitle : label;
+              const fold =
+                isTool ||
+                !!section ||
+                project ||
+                ((who === 'developer' || who === 'system') && body.length > 500);
+              const value =
+                section && tag && body.trimEnd().endsWith('</' + tag[1] + '>')
+                  ? body.trimEnd().slice(tag[0].length, -tag[1].length - 3)
+                  : body;
+              if (!request && messages.length === 1 && parts.length === 1 && !isTool && value) {
+                return <TextBlock key={j} text={value} />;
+              }
+              return (
+                <CallSection message key={j} title={title} fold={fold}>
+                  {typeof text !== 'string' ? (
+                    <pre>{JSON.stringify(p, null, 2)}</pre>
+                  ) : isTool ? (
+                    <pre>{body}</pre>
+                  ) : value ? (
+                    <TextBlock text={value} />
+                  ) : (
+                    !msg?.tool_calls && <span className="ck-muted">未收到输出内容</span>
+                  )}
+                </CallSection>
               );
             })}
-            {!!msg?.tool_calls && msg.content != null && (
-              <pre>
-                {typeof msg.tool_calls === 'string'
-                  ? msg.tool_calls
-                  : JSON.stringify(msg.tool_calls, null, 2)}
-              </pre>
+            {!!msg?.tool_calls && (
+              <CallSection message title="工具调用" fold>
+                <pre>
+                  {typeof msg.tool_calls === 'string'
+                    ? msg.tool_calls
+                    : JSON.stringify(msg.tool_calls, null, 2)}
+                </pre>
+              </CallSection>
             )}
           </div>
         );
       })}
       {request && Array.isArray(data?.tools) && (
-        <details>
-          <summary>工具定义 · {data.tools.length}</summary>
+        <CallSection message title={'工具定义 · ' + data.tools.length} fold>
           <pre>{JSON.stringify(data.tools, null, 2)}</pre>
-        </details>
+        </CallSection>
       )}
     </>
   );
 }
 
-function CallTiming({ row }: { row: Call }) {
+function CallTiming({ row, expanded }: { row: Call; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
   const {
     gateway_ms: gateway,
     upstream_headers_ms: wait,
@@ -139,30 +219,50 @@ function CallTiming({ row }: { row: Call }) {
   ] as const;
   return (
     <section className="ck-timing" aria-label="分段耗时">
-      <h3>
-        分段耗时
-        {row.stream && <span>首字 {duration(first)}</span>}
-        {first != null && gateway != null && <span>转发至首字 {duration(first - gateway)}</span>}
-        <span>总耗时 {duration(row.duration_ms)}</span>
-      </h3>
-      {row.admission_ms == null ? (
-        <p>此记录未采集分段耗时。</p>
-      ) : (
-        <>
-          <dl>
-            {stages.map(([label, ms]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{duration(ms)}</dd>
-              </div>
-            ))}
-          </dl>
-          <p>
-            受理前校验 {duration(row.admission_ms)}
-            ，另计。网关准备含订阅授权，等待响应头含网络传输和上游处理。
-            {row.stream && '首个事件可能只含状态，首字按正文或工具调用等有效输出计。'}
-          </p>
-        </>
+      <div className="ck-call-stats">
+        {row.stream && (
+          <span>
+            首字 <b>{duration(first)}</b>
+          </span>
+        )}
+        <span>
+          总耗时 <b>{duration(row.duration_ms)}</b>
+        </span>
+        <span>
+          缓存率 <b>{cacheRate(row)}</b>
+        </span>
+        <h3>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <ChevronDown size={14} />
+            分段耗时
+          </button>
+        </h3>
+      </div>
+      {open && (
+        <div className="ck-breakdown">
+          <div className="ck-call-extra">
+            {first != null && gateway != null && <span>转发至首字 {duration(first - gateway)}</span>}
+          </div>
+          {row.admission_ms == null ? (
+            <p>此记录未采集分段耗时。</p>
+          ) : (
+            <>
+              <dl>
+                {stages.map(([label, ms]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{duration(ms)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>
+                受理前校验 {duration(row.admission_ms)}
+                ，另计。网关准备含订阅授权，等待响应头含网络传输和上游处理。
+                {row.stream && '首个事件可能只含状态，首字按正文或工具调用等有效输出计。'}
+              </p>
+            </>
+          )}
+        </div>
       )}
     </section>
   );
@@ -196,22 +296,28 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
       }
     >
       <div className="ck-transcript">
-        <header>
-          <strong>{row.model}</strong>
-          <span>Agent {clientAgent(row)}</span>
-          <span>{formatDisplayTimestamp(row.started_at)}</span>
-          <span>{row.ip}</span>
-          <span>
-            缓存会话 {row.cache_session ?? '未记录'} {row.cache_session && '· ' + sessionSource(row)}
-          </span>
-          <span>{row.protocol}</span>
-          <span>
-            {labels[row.status]} {upstreamResult(row) && '· ' + upstreamResult(row)}
-          </span>
-          <span>缓存率 {cacheRate(row)}</span>
-          <span>推理 Token {number(row.reasoning_tokens)}</span>
-        </header>
-        <CallTiming row={row} />
+        <CallSection title="调用概览">
+          <header>
+            <strong>{row.model}</strong>
+            <span>Agent {clientAgent(row)}</span>
+            <span
+              className="ck-state"
+              data-state={row.status === 'success' ? '有效' : row.status === 'failed' ? '已撤销' : ''}
+            >
+              {labels[row.status]} {upstreamResult(row) && '· ' + upstreamResult(row)}
+            </span>
+          </header>
+          <div className="ck-call-extra">
+            <span>{formatDisplayTimestamp(row.started_at)}</span>
+            <span>{row.ip}</span>
+            <span>{protocolLabel(row)}</span>
+            <span>
+              缓存会话 {row.cache_session ?? '未记录'} {row.cache_session && '· ' + sessionSource(row)}
+            </span>
+            <span>推理 Token {number(row.reasoning_tokens)}</span>
+          </div>
+        </CallSection>
+        <CallTiming row={row} expanded={!url} />
         {!url ? null : result.isPending ? (
           <p role="status">正在读取…</p>
         ) : result.isError ? (
@@ -223,15 +329,22 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
           </p>
         ) : (
           <>
-            {result.data.truncated && <p role="status">内容超出保存上限，仅展示已记录的部分。</p>}
-            <section>
-              <h3>原始请求</h3>
-              <Rendered request source={result.data.request} raw={raw} />
-            </section>
-            <section>
-              <h3>模型输出</h3>
-              <Rendered source={result.data.response} raw={raw} />
-            </section>
+            {result.data.truncated && (
+              <p className="ck-clipped" role="status">
+                记录已截断，仅显示已保存的内容。
+              </p>
+            )}
+            <CallSection title="原始请求">
+              <Rendered request source={result.data.request} raw={raw} truncated={result.data.truncated} />
+            </CallSection>
+            <CallSection title="模型输出">
+              <Rendered
+                request={false}
+                source={result.data.response}
+                raw={raw}
+                truncated={result.data.truncated}
+              />
+            </CallSection>
           </>
         )}
       </div>
@@ -370,7 +483,8 @@ function Records({ url }: { url: string }) {
         )}
       </div>
       <p className="ck-muted">
-        Agent 由客户端标识或开场指令推断。点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
+        Agent
+        由客户端标识或开场指令推断。点击会话标识可筛选。客户端未提供会话标识时按前缀分组，相同开场可能同组。仅统计推理请求。生成速度根据流式输出估算，无法测量时显示
         —。每把 Key 最多保留 1,000 条记录及 100 条正文。
       </p>
       {selected && (

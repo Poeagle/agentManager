@@ -1,11 +1,14 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
+import { parseCallSnapshot } from '../src/lib/call-snapshot';
 import { CustomerCalls } from '../src/components/CustomerCalls';
 import { fetchJSON } from '../src/lib/api';
 
 vi.mock('../src/lib/api', () => ({ fetchJSON: vi.fn() }));
-vi.mock('../src/components/MarkdownContent', () => ({ MarkdownContent: () => null }));
+vi.mock('../src/components/MarkdownContent', () => ({
+  MarkdownContent: ({ children }: { children: string }) => <p>{children}</p>,
+}));
 
 it('labels upstream HTTP 200 separately from failed delivery and avoids guessing old stream modes', async () => {
   const client = new QueryClient();
@@ -284,4 +287,85 @@ it('shows individual wait intervals without fetching restricted or expired bodie
     view.unmount();
     client.clear();
   }
+});
+
+it('renders a saved message prefix and preserves the exact clipped JSON in raw mode', async () => {
+  const client = new QueryClient();
+  const request =
+    JSON.stringify({
+      model: 'example',
+      input: [
+        { role: 'system', content: 'Long instruction '.repeat(40) },
+        { role: 'developer', content: '<permissions instructions>只读</permissions instructions>' },
+        { type: 'function_call', name: 'list_files', arguments: '{}' },
+        {
+          role: 'developer',
+          content: [{ type: 'input_text', text: 'First line\n\n## Next "step" \\ done' }],
+        },
+      ],
+    }).slice(0, -6) + '\\u00';
+  vi.mocked(fetchJSON)
+    .mockResolvedValueOnce({
+      can_view_content: true,
+      calls: [
+        {
+          id: 1,
+          model: 'example',
+          started_at: 123,
+          status: 'success',
+          protocol: 'responses',
+          has_content: true,
+        },
+      ],
+    })
+    .mockResolvedValueOnce({ request, response: '{"role":"assistant","content":"模型回复', truncated: true });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <CustomerCalls name="fixture" url="/preview" onClose={() => {}}>
+        {null}
+      </CustomerCalls>
+    </QueryClientProvider>,
+  );
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+    const dialog = within(screen.getByRole('dialog', { name: '调用详情' }));
+    expect(await dialog.findByText('开发者指令')).toBeVisible();
+    for (const name of ['系统指令', '工具调用 · list_files', '开发者指令 · 权限说明']) {
+      expect(dialog.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false');
+    }
+    fireEvent.click(dialog.getByRole('button', { name: '开发者指令 · 权限说明' }));
+    expect(dialog.getByText('只读')).toBeVisible();
+    const overview = dialog.getByRole('button', { name: '调用概览' });
+    fireEvent.click(overview);
+    expect(overview).toHaveAttribute('aria-expanded', 'false');
+    expect(dialog.getByText('只读')).toBeVisible();
+    expect(dialog.getByText(/First line/).textContent).toBe('First line\n\n## Next "step" \\ done');
+    fireEvent.click(dialog.getByRole('button', { name: '查看原文' }));
+    expect(dialog.getByText(/input_text/).textContent).toBe(request);
+    fireEvent.click(dialog.getByRole('button', { name: '渲染预览' }));
+    const output = dialog.getByRole('button', { name: '模型输出' });
+    fireEvent.click(output);
+    expect(dialog.getByText('模型回复')).not.toBeVisible();
+    fireEvent.click(output);
+    expect(dialog.getByText('模型回复')).toBeVisible();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it('recovers only the saved prefix and does not guess missing keys, scalar values or invalid JSON', () => {
+  const body = JSON.stringify({
+    messages: [{ role: 'user', content: 'a "quote" \\ [ { \n正文' }],
+    stream: true,
+  });
+  for (let i = 1; i < body.length; i++) {
+    expect(parseCallSnapshot(body.slice(0, i), true)).toBeDefined();
+  }
+  expect(parseCallSnapshot('{"messages":["one"],"unfinished', true)).toEqual({ messages: ['one'] });
+  expect(parseCallSnapshot('{"messages":["one"],"count":12', true)).toEqual({ messages: ['one'] });
+  expect(parseCallSnapshot('{"input":"partial\\', true)).toEqual({ input: 'partial' });
+  expect(parseCallSnapshot('{"input":"partial', false)).toBeUndefined();
+  expect(parseCallSnapshot('{"input":[}', true)).toBeUndefined();
+  expect(parseCallSnapshot(body, true)).toEqual(JSON.parse(body));
 });

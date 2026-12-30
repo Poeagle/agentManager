@@ -193,6 +193,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
       await expect(dialog).toContainText('Agent Codex');
       await expect(dialog).toContainText('缓存率 42.86%');
       const timing = dialog.getByRole('region', { name: '分段耗时' });
+      await timing.getByRole('button', { name: '分段耗时' }).click();
       await expect(timing).toContainText('转发至首字');
       await expect(timing.locator('dd')).toHaveCount(4);
       await expect(timing).not.toContainText('—');
@@ -541,4 +542,72 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(panel.getByRole('button', { name: '复制地址' }).first()).toBeVisible();
   await search.fill('OpenCode');
   await expect(panel.locator('tbody tr')).toHaveCount(1);
+});
+
+test.describe('phone call preview', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 393, height: 852 } });
+
+  test('opens a clipped transcript through My → Provider and reads Markdown and the original separately', async ({ page }, info) => {
+    const auth = await (await page.request.get('/api/auth/status')).json();
+    expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+      data: { username: 'e2e-admin', password: 'test-password' },
+    })).ok()).toBeTruthy();
+    await page.request.put('/api/settings', { data: { settings: { app_theme: 'light', statusline_prompted: 'true' } } });
+    const model = 'demo-model';
+    const calls = {
+      id: 1, model, ip: '192.0.2.10', started_at: Date.UTC(2026, 11, 30, 0, 19, 33),
+      client_agent: 'Codex', cache_session: 'S-123456abcdef', status: 'success', http_status: 200,
+      protocol: 'responses', stream: true, admission_ms: 1, gateway_ms: 8, upstream_headers_ms: 1220,
+      first_event_ms: 1267, first_token_ms: 1331, duration_ms: 21580,
+      input_tokens: 24300, cached_tokens: 24015, output_tokens: 1106, reasoning_tokens: 0, has_content: true,
+    };
+    const path = '**/api/agent-management/customer-keys';
+    await page.route(path, r => r.fulfill({ json: {
+      accounts: [{ id: 'account', name: '测试上游', kind: 'API', enabled: true, models: [{ model, protocol: 'responses' }] }],
+      internal_keys: [], local_only: true,
+      keys: [{ id: 'demo', name: '测试应用', models: [model], account: 'account', daily_limit: 100,
+        today: 1, requests: 1, receipts: 1, expires_at: Date.now() + 86400000 }],
+    }}));
+    await page.route(path + '/demo/calls?*', r => r.fulfill({ json: { calls: [calls], can_view_content: true } }));
+    const request = JSON.stringify({ model, stream: true, input: [
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: '请使用中文回答，重点说明**缓存率**与首字耗时。' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: '## 调用分析\n\n请核对这次请求的两项指标。\n\n- 输入 24,300 个 Token\n- 缓存命中 24,015 个 Token\n\n请用表格列出计算结果。' }] },
+      { type: 'function_call_output', output: '长工具结果'.repeat(15000) },
+    ] }).slice(0, 65536);
+    await page.route(path + '/demo/calls/1', r => r.fulfill({ json: { request, truncated: true,
+      response: JSON.stringify({ role: 'assistant', content: '**缓存命中率为 98.83%**，首字耗时 1.33 秒。' }),
+    }}));
+    await page.goto('/');
+    await page.getByRole('navigation', { name: '手机主导航' }).getByRole('button', { name: '我的', exact: true }).tap();
+    await page.getByRole('navigation', { name: '平台管理分类' }).getByRole('button', { name: 'Provider' }).tap();
+    await page.getByRole('tab', { name: '模型 API' }).tap();
+    await page.getByRole('region', { name: '模型 API 服务' }).getByRole('button', { name: '调用记录' }).tap();
+    await page.getByRole('dialog', { name: /调用记录/ }).getByRole('button', { name: '详情' }).tap();
+    const detail = page.getByRole('dialog', { name: '调用详情' });
+    await expect(detail.getByRole('status')).toContainText('截断');
+    await page.screenshot({ path: info.outputPath('phone-call.png') });
+    await expect(detail.getByRole('heading', { name: '调用分析' })).toBeInViewport();
+    await expect(detail.getByText('开发者指令', { exact: true })).toBeVisible();
+    await expect(detail.locator('strong').filter({ hasText: '缓存率' })).toBeVisible();
+    await expect(detail).not.toContainText('input_text');
+    const toggle = (name: string) => detail.getByRole('button', { name, exact: true }).tap();
+    await toggle('用户消息');
+    await expect(detail.getByRole('heading', { name: '调用分析' })).toBeHidden();
+    await toggle('用户消息');
+    await toggle('原始请求');
+    await expect(detail.getByText('缓存命中率为 98.83%', { exact: true })).toBeInViewport();
+    await toggle('模型输出');
+    await expect(detail.getByText('缓存命中率为 98.83%', { exact: true })).toBeHidden();
+    await toggle('模型输出');
+    await toggle('原始请求');
+    await detail.getByRole('button', { name: '查看原文' }).tap();
+    expect(await detail.locator('pre').first().textContent()).toBe(request);
+    await detail.getByRole('button', { name: '渲染预览' }).tap();
+    await detail.getByText('分段耗时', { exact: true }).tap();
+    await expect(detail.getByText('等待上游响应头')).toBeVisible();
+    for (const width of [393, 320]) {
+      await page.setViewportSize({ width, height: 852 });
+      expect(await detail.evaluate(el => el.lastElementChild!.scrollWidth <= el.lastElementChild!.clientWidth + 1)).toBe(true);
+    }
+  });
 });
