@@ -1253,6 +1253,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const code=cause&&typeof cause==='object'&&'code' in cause?cause.code:undefined;
       const message=error instanceof Error?error.message:'';
       const hint=code==='ECONNREFUSED'?'无法连接上游，端口拒绝连接。请核对服务监听地址和端口，跨机器请使用局域网或 HTTPS 地址。'
+        :code==='UND_ERR_SOCKET'?'探测时连接中断，请检查上游服务、环境代理和 NO_PROXY 设置。若需直连局域网网关，请确认 NO_PROXY 包含网关主机名或 IP。'
         :code==='ENOTFOUND'?'无法解析上游域名，请核对地址。'
         :code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT'||(error instanceof Error&&error.name==='TimeoutError')?'连接上游超时，请检查网络和端口。'
         :message.startsWith('模型探测失败 (401')?'模型列表认证失败（401），请核对 API Key、所属地址和有效期。'

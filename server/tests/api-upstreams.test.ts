@@ -340,6 +340,7 @@ it('counts one name per URL without replacing conflicting credentials or leaking
 it('reports refused ports and failed authentication separately without exposing upstream text',async()=>{
   const probe=vi.spyOn(getAgent('codex').management.apiKeyProbe!,'detect');
   for(const [failure,hint] of [
+    [new TypeError('fixture-only',{cause:{code:'UND_ERR_SOCKET'}}),'环境代理和 NO_PROXY'],
     [new Error('fixture-only',{cause:{code:'ECONNREFUSED'}}),'端口拒绝连接'],
     [new Error('模型探测失败 (401: fixture-only)'),'认证失败'],
     [new Error('模型探测失败 (403: fixture-only)'),'访问被拒绝'],
