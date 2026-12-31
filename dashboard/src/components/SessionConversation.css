@@ -29,7 +29,6 @@
 .session-chat .conversation-markdown blockquote {
   border-inline-start: 2px solid var(--accent-ink);
   padding: 0 0 0 16px;
-  color: var(--text-secondary);
 }
 .session-chat .conversation-markdown > p {margin-bottom: .75em;}
 .session-chat .conversation-markdown :is(strong,b) {font-weight: 670;}
@@ -772,7 +771,8 @@
 .conversation-markdown ul,.conversation-markdown ol {padding-left:1.6em;margin:8px 0;}
 .conversation-markdown li,.conversation-markdown li>p {margin:4px 0;}
 .conversation-markdown ul.contains-task-list {list-style:none;padding-left:0;}
-.conversation-markdown blockquote {border-left:3px solid color-mix(in srgb,var(--accent) 40%,var(--border));padding:2px 0 2px 14px;margin:14px 0;color:var(--text-secondary);}
+.conversation-markdown blockquote {border-left:3px solid color-mix(in srgb,var(--accent) 40%,var(--border));padding:2px 0 2px 14px;margin:14px 0;color:#93c5fd;}
+:root[data-theme="light"] .conversation-markdown blockquote {color:#185ea5;}
 .conversation-markdown hr {margin:14px 0;opacity:.7;}
 .conversation-markdown img {max-width:min(100%,320px);max-height:220px;object-fit:contain;border-radius:8px;}
 /* A percentage on the image refers to its shrink-to-fit button. During

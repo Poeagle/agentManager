@@ -240,17 +240,29 @@ flowchart LR
  const darkSource = await chatImage.getAttribute('src');
  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
  await expect(chatImage).not.toHaveAttribute('src', darkSource!);
- // The full diagram scales to both the preview width and viewport height.
- // Keep aspect ratio and adapt again when the browser window changes.
- for(const id of ['chat','platform','editor']){
-  const image=page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'});
-  const size=await image.evaluate(async(img:HTMLImageElement)=>{const svg=new DOMParser().parseFromString(await(await fetch(img.src)).text(),'image/svg+xml').documentElement;const box=svg.getAttribute('viewBox')!.split(/[ ,]+/).map(Number);return {width:img.width,height:img.height,naturalWidth:img.naturalWidth,viewWidth:box[2],viewportHeight:img.parentElement!.clientHeight,scrollHeight:img.parentElement!.scrollHeight};});
-  expect(size.naturalWidth).toBeCloseTo(Math.ceil(size.viewWidth),0);expect(size.width).toBeLessThanOrEqual(size.naturalWidth+1);expect(size.height).toBeLessThanOrEqual(page.viewportSize()!.height*.55+1);expect(size.scrollHeight).toBeLessThanOrEqual(size.viewportHeight+1);
- }
- await page.setViewportSize({width:640,height:480});
- for(const id of ['chat','platform','editor']){
-  const size=await page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,ratio:img.naturalWidth/img.naturalHeight,available:img.closest('.mermaid-diagram-image')!.clientWidth-38,overlay:img.closest('.mermaid-trace-image')?.getBoundingClientRect().width}));
-  expect(size.height).toBeLessThanOrEqual(480*.55+1);expect(size.width).toBeLessThanOrEqual(size.available+1);if(size.overlay)expect(size.width).toBeCloseTo(size.overlay,1);expect(size.width/size.height).toBeCloseTo(size.ratio,2);
+ // Tall diagrams keep their natural scale until the reading column runs out of width.
+ for (const viewport of [{width:1280,height:720}, {width:640,height:480}, {width:320,height:640}]) {
+  await page.setViewportSize(viewport);
+  for (const id of ['chat','platform','editor']) {
+   const image = page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'});
+   const size = await image.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const svg = new DOMParser().parseFromString(await (await fetch(img.src)).text(),'image/svg+xml').documentElement;
+    const rect = img.getBoundingClientRect();
+    const area = img.closest('.mermaid-diagram-image')!.getBoundingClientRect();
+    return {
+      naturalWidth: img.naturalWidth, viewWidth: Number(svg.getAttribute('viewBox')!.split(/[ ,]+/)[2]),
+      width: rect.width, height: rect.height, ratio: img.naturalWidth / img.naturalHeight,
+      available: area.width - 38, offset: rect.left + rect.width / 2 - (area.left + area.width / 2),
+      overlay: img.closest('.mermaid-trace-image')?.getBoundingClientRect().width,
+    };
+   });
+   expect(size.naturalWidth).toBe(Math.ceil(size.viewWidth));
+   expect(size.width).toBeCloseTo(Math.min(size.naturalWidth, size.available), 0);
+   if (size.available - size.width >= 22) expect(size.offset).toBeCloseTo(0, 0);
+   if (size.overlay) expect(size.width).toBeCloseTo(size.overlay, 1);
+   expect(size.width / size.height).toBeCloseTo(size.ratio, 2);
+  }
  }
  await page.setViewportSize({width:1280,height:720});
  expect(await page.evaluate(()=>(window as any).changes)).toEqual([]);
@@ -2057,6 +2069,12 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
             return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth;
           });
         }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`}).toEqual([]);
+        if (width === 1280) {
+          const sample = images.nth(diagramExamples.findIndex(item => item.name === '资源感知与工作记忆'));
+          const {sourcePx, displayedPx} = await nodeFontSizes(sample);
+          await sample.screenshot({path: info.outputPath(theme + '-agent.png')});
+          expect(displayedPx).toBeCloseTo(sourcePx, 1);
+        }
         if (width === 390) await checkMobileFlowcharts(page, images, info.outputPath(theme + '-390-fonts.json'));
         await page.locator('#root').screenshot({path: info.outputPath(`${theme}-${width}.png`)});
       }

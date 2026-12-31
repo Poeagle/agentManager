@@ -443,6 +443,7 @@ test('conversation controls share the project toolbar and rich content remains n
       samples.push({row,text});
     }
     const report = area.locator('[data-chat-message-id="phone-table"]');
+    await expect(report.locator('blockquote p')).toHaveCSS('color', 'rgb(24, 94, 165)');
     const tableFont = await report.locator('td').first().evaluate(el => getComputedStyle(el).fontFamily);
     for (const text of [
       report.locator('p').first(), report.locator('blockquote p'), report.locator('h2'),
@@ -562,6 +563,8 @@ test('conversation controls share the project toolbar and rich content remains n
   const clip = {x:top.x-8, y:top.y-8, width:top.width+16, height:bottom.y+bottom.height-top.y+16};
   await page.screenshot({path:testInfo.outputPath('markdown-code.png'), clip});
   await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
+  const quote = feed.locator('blockquote p').first();
+  await expect(quote).toHaveCSS('color', 'rgb(147, 197, 253)');
   await expect(value).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({path:testInfo.outputPath('markdown-code-dark.png'), clip});
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
@@ -626,7 +629,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
   await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
-  await expect(feed.locator('blockquote p').first()).toHaveCSS('text-wrap-style', 'balance');
+  await expect(quote).toHaveCSS('text-wrap-style', 'balance');
+  await expect(quote).toHaveCSS('color', 'rgb(24, 94, 165)');
+  await expect(quote).toHaveCSS('font-weight', '400');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
   expect((await feed.locator('.conversation-code').first().boundingBox())!.width).toBeCloseTo(initial, 0);

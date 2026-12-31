@@ -546,6 +546,17 @@ export const usageFork = `flowchart TD
   E --> H[趋势分析与异常监控]`;
 
 export const diagramExamples = [
+  { name: '资源感知与工作记忆', nodes: 7, edges: 'AB CB BD DB BE EB BF DG', source: `flowchart TD
+    A[用户目标] --> B
+    subgraph Agent["Freehand Agent"]
+      C["Meter<br/>资源感知"] -->|Token、成本、耗时| B["大语言模型<br/>自主决策"]
+      B -->|执行命令| D["Shell<br/>行动能力"]
+      D -->|执行结果| B
+      B -->|自主整理| E["Context<br/>工作记忆"]
+      E -->|下一轮上下文| B
+    end
+    B --> F[最终交付]
+    D --> G[文件系统、程序、API、MCP]` },
   { name: '用量分支中线', nodes: 8, edges: 'AE BE CE DE EF EG EH', source: usageFork },
   { name: '左侧退回与并行通知', nodes: 7, edges: 'AB BC CD DB DE AF FG', source: `flowchart TD
 A[开始] --> B[接收任务]
