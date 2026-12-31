@@ -1,6 +1,7 @@
 import type {VerifiedExecutionInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
+import {assertProgramAvailable, withProgramUse} from './agents/program-usage.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors,defaultProjectAgent} from './agents/index.js';
 import {checkProjectMove, finishProjectMove, type ProjectMove} from './project-move.js';
@@ -94,13 +95,17 @@ function runSessionLifecycle<T>(
   sessionId: string,
   operation: () => Promise<T>,
   afterExisting: () => T,
+  targetAgentId?: string,
 ): Promise<T> {
   if (isSessionRecordDeleting(sessionId)) return Promise.resolve(afterExisting());
   const existing = sessionLifecyclePromises.get(sessionId);
   if (existing) return existing.then(afterExisting);
 
   cancelledSessionLifecycles.delete(sessionId);
-  const promise = Promise.resolve().then(operation);
+  const binding = getDb().prepare('SELECT COALESCE(agent_id,cli_type) AS agent FROM sessions WHERE id=?')
+    .get(sessionId) as {agent: string} | undefined;
+  const start = () => targetAgentId ? withProgramUse(targetAgentId, operation) : operation();
+  const promise = Promise.resolve().then(() => binding ? withProgramUse(binding.agent, start) : start());
   sessionLifecyclePromises.set(sessionId, promise);
   return promise.finally(() => {
     if (sessionLifecyclePromises.get(sessionId) === promise) {
@@ -131,6 +136,7 @@ export function createSession(
   parentSessionId?: string,
   id = nanoid(12),
 ): Session {
+  assertProgramAvailable(cliType || defaultProjectAgent);
   const db = getDb();
 
   db.prepare(`
@@ -918,7 +924,7 @@ export function newSessionConversation(
     } catch {/* Leave the old record available if enqueueing failed. */}
     return {ok:true,previous_conversation_deletion:'failed',history_id:history,...handoffReceipt,
       warning:'新会话已打开，未能安排旧会话删除，请在项目会话记录中重试。'};
-  },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
+  },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}), options?.transfer?.agent_id);
 }
 
 /** Reattach a managed binding without resuming an ended conversation. */
@@ -933,7 +939,8 @@ export async function recoverSessionOnAttach(sessionId:string):Promise<boolean>{
 /** Import an existing native conversation as a platform session. No prompt is submitted. */
 export async function resumeAgentConversation(projectPath:string,projectId:string|null,agentId:string,nativeId:string,task:string,createdByUserId?:string):Promise<Session>{
  const adapter=getAgent(agentId);if(!adapter.descriptor.capabilities.resume)throw Error('Agent does not support resume');
- const context={session:{agent_id:agentId,cli_type:agentId},nativeId,projectPath};await adapter.lifecycle.preflight(context);
+ const context={session:{agent_id:agentId,cli_type:agentId},nativeId,projectPath};await withProgramUse(agentId, () => adapter.lifecycle.preflight(context));
+ assertProgramAvailable(agentId);
  const db=getDb(),id=nanoid(12);
  const privateSource = db.prepare(`
    SELECT created_by_user_id,private_knowledge_state FROM sessions WHERE project_id IS ? AND private_knowledge_state IN ('used','isolated')

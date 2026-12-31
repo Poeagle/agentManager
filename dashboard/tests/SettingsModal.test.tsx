@@ -46,6 +46,7 @@ describe('settings', () => {
       if (url === '/api/settings/agent-programs/pi/install') {
         attempts++;
         if (attempts === 1) return Response.json({ error: '安装失败' }, { status: 502 });
+        Object.assign(row, { status: 'installed', version: '1.12.0', scope: 'managed' });
         return Response.json({ status: 'installed', version: '1.12.0' });
       }
       return Response.json(url === '/api/settings/agent-programs' ? { programs: [row] } : { clients: [] });
@@ -68,6 +69,25 @@ describe('settings', () => {
     expect(screen.getAllByText('1.12.0')).toHaveLength(2);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(attempts).toBe(2);
+  });
+
+  it('keeps actions visible with all programs installed and checks availability before offering uninstall', async () => {
+    const programs = [
+      { id: 'pi', label: 'Pi', inUse: false, canUpdate: false },
+      { id: 'codex', label: 'Codex', inUse: true, canUpdate: true },
+    ].map(({ id, label, inUse, canUpdate }) => ({
+      agent: { id, label, presentation: { icon: id, color: '#666' } },
+      status: 'installed', version: '1.9.0', latestVersion: canUpdate ? '1.10.0' : '1.9.0', scope: 'managed', inUse, canUpdate,
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/settings/agent-programs' ? { programs } : { clients: [] })));
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
+    await screen.findByText('已安装 2 / 2');
+    expect(screen.getByRole('columnheader', { name: '操作' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '更新 Pi' })).toBeNull();
+    expect(screen.getByRole('button', { name: '更新 Codex' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '卸载 Codex' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '卸载 Pi' })).toBeEnabled();
   });
 
   it('pairs only through an administrator action, shows the complete invitation by default and revokes after confirmation',async()=>{

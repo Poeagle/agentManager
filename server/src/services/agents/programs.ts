@@ -1,13 +1,20 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { lt, valid } from 'semver';
+import { programsInUse, withUnusedProgram } from './program-usage.js';
 import { agentDescriptors, getAgent } from './registry.js';
 import { findExecutable, managedBin, probeCliVersion } from './management-cli.js';
 import { shellSingleQuote } from './shell.js';
 import type { AgentDescriptor, AgentProgram } from './types.js';
 
 type Release = { latestVersion: string | null; publishedAt: string | null };
+type Source =
+  | { scope: 'managed'; dir: string; link: string }
+  | { scope: 'global' | 'local' | 'environment'; dir: string };
+type ProgramAction = 'install' | 'update' | 'uninstall';
 type Installation = {
+  source?: Source;
   status: 'installed' | 'missing' | 'error' | 'unsupported';
   version: string | null;
   detail?: string;
@@ -54,13 +61,66 @@ function installTarget(program: AgentProgram) {
   return program.registry === 'npm' ? join(managedBin(), program.binary) : program.environment();
 }
 
+function conflict(message: string): never {
+  throw Object.assign(Error(message), { statusCode: 409 });
+}
+
+async function pythonEnvironment(dir: string) {
+  return (await lstat(join(dir, 'pyvenv.cfg')).catch(() => null))?.isFile() &&
+    !!await findExecutable(join(dir, 'bin/python3'));
+}
+
+// Match the original installer layout exactly. Never derive a recursive deletion
+// path from the resolved executable, which can point anywhere on the host.
+async function managedSource(program: AgentProgram, target: string): Promise<Source | undefined> {
+  const link = await readlink(target).catch(() => null);
+  if (!link) return;
+  const parent = program.registry === 'pypi' ? dirname(target) : dirname(managedBin());
+  let dir = link;
+  if (program.registry === 'npm') {
+    const suffix = program.nodeMajor ? program.binary : join('node_modules', '.bin', program.binary);
+    if (!link.endsWith('/' + suffix)) return;
+    dir = link.slice(0, -suffix.length - 1);
+  }
+  if (dirname(dir) === parent && /^program-[a-zA-Z0-9]{6}$/.test(basename(dir)) &&
+      (await lstat(dir)).isDirectory()) return { scope: 'managed', dir, link };
+}
+
+async function sourceOf(program: AgentProgram, executable: string): Promise<Source | undefined> {
+  const target = installTarget(program);
+  if (program.registry === 'pypi' || executable === target) {
+    const managed = await managedSource(program, target);
+    if (managed) return managed;
+  }
+  if (program.registry === 'pypi') {
+    return await pythonEnvironment(target) ? { scope: 'environment', dir: target } : undefined;
+  }
+  if (program.command() !== program.binary || basename(dirname(executable)) !== 'bin') return;
+  const local = executable === target;
+  const dir = dirname(dirname(executable));
+  const root = join(dir, local ? 'node_modules' : 'lib/node_modules', program.packageName);
+  const manifest = join(root, 'package.json');
+  if (!(await lstat(executable)).isSymbolicLink() || !(await lstat(root)).isDirectory() ||
+      (await lstat(manifest)).size > 256 * 1024) return;
+  const pkg = JSON.parse(await readFile(manifest, 'utf8'));
+  const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.[program.binary];
+  if (pkg.name !== program.packageName || typeof bin !== 'string' || !resolve(root, bin).startsWith(root + '/')) return;
+  if (await realpath(executable) !== await realpath(join(root, bin))) return;
+  return { scope: local ? 'local' : 'global', dir };
+}
+
+function newer(version: string | null, latest: string | null) {
+  return !!(version && latest && valid(version) && valid(latest) && lt(version, latest));
+}
+
 async function inspect(program: AgentProgram): Promise<Installation> {
   const command = program.command();
   const executable = await findExecutable(command);
   if (executable) {
     const probe = await probeCliVersion(executable, ['--version'], true);
     if (!probe.ok) return { status: 'error', version: null, detail: '程序存在，版本检测失败' };
-    return { status: 'installed', version: probe.version };
+    const source = await sourceOf(program, executable).catch(() => undefined);
+    return { status: 'installed', version: probe.version, source };
   }
   if (program.registry === 'npm' && command !== program.binary) {
     return { status: 'error', version: null, detail: '请检查自定义启动路径' };
@@ -69,27 +129,37 @@ async function inspect(program: AgentProgram): Promise<Installation> {
   const occupied = await lstat(target).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
+  if (occupied && program.registry === 'pypi' && await pythonEnvironment(target)) {
+    return { status: 'missing', version: null, source: { scope: 'environment', dir: target } };
+  }
   if (occupied) return { status: 'error', version: null, detail: '安装目录或入口已存在，请检查程序权限和完整性' };
   return { status: 'missing', version: null };
 }
 
 async function describe(agent: AgentDescriptor) {
   const program = getAgent(agent.id).management.program;
-  if (!program) return { agent, status: 'unsupported', version: null, ...unknownRelease };
+  if (!program) return { agent, status: 'unsupported', version: null, scope: null, canUpdate: false, ...unknownRelease };
   const [local, latest] = await Promise.all([
-    inspect(program).catch(() => ({ status: 'error', version: null, detail: '无法检测本机程序' })),
+    inspect(program).catch((): Installation => ({ status: 'error', version: null, detail: '无法检测本机程序' })),
     release(program).catch(() => unknownRelease),
   ]);
-  return { agent, ...local, ...latest, installVersion: program.registry === 'pypi' ? program.version : null };
+  const { source, ...state } = local;
+  return { agent, ...state, ...latest, scope: source?.scope ?? null,
+    canUpdate: !!source && newer(state.version, latest.latestVersion),
+    installVersion: program.registry === 'pypi' ? program.version : null };
 }
 
 let reading: Promise<Awaited<ReturnType<typeof describe>>[]> | undefined;
-export function listAgentPrograms() {
+export async function listAgentPrograms() {
   if (!reading) {
-    const request = Promise.all(agentDescriptors().map(describe));
-    reading = request.finally(() => { reading = undefined; });
+    const request = Promise.all(agentDescriptors().map(describe)).finally(() => {
+      if (reading === request) reading = undefined;
+    });
+    reading = request;
   }
-  return reading;
+  const rows = await reading;
+  const inUse = programsInUse();
+  return rows.map(row => ({ ...row, inUse: inUse.has(row.agent.id) }));
 }
 
 // Keep package lifecycle scripts away from the service's credentials and working directory.
@@ -120,10 +190,10 @@ function runInstaller(command: string, args: string[], cwd: string, signal: Abor
   });
 }
 
-async function prepare(program: AgentProgram, dir: string, signal: AbortSignal) {
+async function prepare(program: AgentProgram, dir: string, signal: AbortSignal, version: string | null) {
   const run = (command: string, args: string[]) => runInstaller(command, args, dir, signal);
   if (program.registry === 'pypi') {
-    const spec = `${program.packageName}==${program.version}`;
+    const spec = `${program.packageName}==${version}`;
     const python = join(dir, 'bin/python3');
     const uv = await findExecutable('uv');
     if (uv) {
@@ -135,7 +205,7 @@ async function prepare(program: AgentProgram, dir: string, signal: AbortSignal) 
     }
     return join(dir, 'bin', basename(program.command()));
   }
-  const packages = [`${program.packageName}@latest`];
+  const packages = [`${program.packageName}@${version ?? 'latest'}`];
   if (program.nodeMajor) packages.push(`node@${program.nodeMajor}`);
   await run('npm', ['install', '--prefix', dir, '--no-save', '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org', ...packages]);
   const bin = join(dir, 'node_modules', '.bin');
@@ -146,36 +216,100 @@ async function prepare(program: AgentProgram, dir: string, signal: AbortSignal) 
   return wrapper;
 }
 
-async function install(program: AgentProgram, signal: AbortSignal) {
-  const current = await inspect(program);
-  if (current.status === 'installed') return current;
-  if (current.status !== 'missing') throw Object.assign(Error(current.detail), { statusCode: 409 });
+async function publish(program: AgentProgram, signal: AbortSignal, version: string | null,
+  previous?: Extract<Source, { scope: 'managed' }>) {
   const target = installTarget(program);
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const parent = program.registry === 'npm' ? dirname(managedBin()) : dirname(target);
   const dir = await mkdtemp(join(parent, 'program-'));
+  let installedVersion: string;
   try {
-    const executable = await prepare(program, dir, signal);
+    const executable = await prepare(program, dir, signal, version);
     const result = await probeCliVersion(executable, ['--version'], true);
-    if (!result.ok || !result.version) throw Error('Installed program failed verification');
-    if (program.registry === 'pypi' && result.version !== program.version) throw Error('Unexpected package version');
+    if (!result.ok || !result.version || (version && result.version !== version)) throw Error('Unexpected package version');
     signal.throwIfAborted();
-    // Publish only a verified entry. A concurrent external installation wins without being overwritten.
-    await symlink(program.registry === 'npm' ? executable : dir, target);
-    return { status: 'installed', version: result.version };
+    const link = program.registry === 'npm' ? executable : dir;
+    if (previous) {
+      const replacement = join(dir, '.publish');
+      await symlink(link, replacement);
+      if (await readlink(target) !== previous.link) conflict('程序入口已变更，请刷新');
+      await rename(replacement, target);
+    } else {
+      await symlink(link, target);
+    }
+    installedVersion = result.version;
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
+  if (previous) await rm(previous.dir, { recursive: true, force: true });
+  return { status: 'installed', version: installedVersion };
 }
 
-const installing = new Map<string, ReturnType<typeof install>>();
-export function installAgentProgram(id: string, signal: AbortSignal) {
-  const pending = installing.get(id);
-  if (pending) return pending;
+async function changePackage(program: AgentProgram, source: Source, version: string | null, signal: AbortSignal) {
+  if (source.scope === 'managed') {
+    if (version) return publish(program, signal, version, source);
+    const target = installTarget(program);
+    if (await readlink(target) !== source.link) conflict('程序入口已变更，请刷新');
+    await unlink(target);
+    await rm(source.dir, { recursive: true, force: true });
+  } else if (source.scope === 'environment') {
+    const python = join(source.dir, 'bin/python3');
+    const uv = await findExecutable('uv');
+    const args = uv ? ['pip', version ? 'install' : 'uninstall', '--python', python]
+      : ['-m', 'pip', ...(version ? ['install', '--no-input'] : ['uninstall', '-y'])];
+    args.push(version ? `${program.packageName}==${version}` : program.packageName);
+    await runInstaller(uv ?? python, args, source.dir, signal);
+  } else {
+    const args = [version ? 'install' : 'uninstall'];
+    if (source.scope === 'global') args.push('--global');
+    args.push('--prefix', source.dir, '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org',
+      version ? `${program.packageName}@${version}` : program.packageName);
+    await runInstaller('npm', args, source.dir, signal);
+    if (!version && source.scope === 'local') {
+      const target = installTarget(program);
+      if (!await findExecutable(target)) await unlink(target);
+    }
+  }
+  const result = await inspect(program);
+  const expectedStatus = version ? 'installed' : 'missing';
+  if (result.status !== expectedStatus || result.version !== version) throw Error('Package verification failed');
+  return { status: result.status, version: result.version };
+}
+
+async function change(id: string, program: AgentProgram, action: ProgramAction, scope: string | undefined, signal: AbortSignal) {
+  const latest = action === 'update' ? await release(program).catch(() => unknownRelease) : null;
+  const current = await inspect(program);
+  const source = current.source;
+  if (action === 'install') {
+    if (current.status === 'installed') return { status: current.status, version: current.version };
+    if (current.status !== 'missing') conflict(current.detail ?? '安装路径冲突');
+    const version = program.registry === 'pypi' ? program.version : null;
+    return source ? changePackage(program, source, version, signal) : publish(program, signal, version);
+  }
+  if (current.status !== 'installed' || !source || scope !== source.scope) conflict('安装来源无法确认或已变更，请刷新');
+  if (action === 'uninstall') {
+    signal.throwIfAborted();
+    return withUnusedProgram(id, () => changePackage(program, source, null, signal));
+  }
+  const latestVersion = latest?.latestVersion;
+  if (!latestVersion || !newer(current.version, latestVersion)) conflict('没有可确认的更高版本，请刷新');
+  return changePackage(program, source, latestVersion, signal);
+}
+
+const pending = new Map<string, { action: ProgramAction; scope?: string; task: ReturnType<typeof change> }>();
+export function changeAgentProgram(id: string, action: ProgramAction, scope: string | undefined, signal: AbortSignal) {
+  const existing = pending.get(id);
+  if (existing) {
+    if (existing.action !== action || scope !== existing.scope) conflict('此程序正在执行其他操作，请稍后刷新');
+    return existing.task;
+  }
   const program = getAgent(id).management.program;
-  if (!program) throw Object.assign(Error('此 Agent 不支持安装'), { statusCode: 409 });
-  const task = install(program, signal).finally(() => installing.delete(id));
-  installing.set(id, task);
+  if (!program) conflict('此 Agent 不支持程序管理');
+  const task = change(id, program, action, scope, signal).finally(() => {
+    pending.delete(id);
+    reading = undefined;
+  });
+  pending.set(id, { action, scope, task });
   return task;
 }

@@ -2412,6 +2412,7 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
   };
   const entry = await read('SKILL.md');
   const tasks = [
+    ['Agent 程序', 'agent-programs', '占用状态', 'canUpdate'],
     ['汇总进展', 'tabs', '待验收', 'state_observed_at'],
     ['切换 Codex 账号', 'allocation', '历史连续性', 'expected_native_id'],
     ['定时任务', 'scheduled-tasks', '最终答复', 'input_source'],

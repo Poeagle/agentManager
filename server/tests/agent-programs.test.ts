@@ -1,8 +1,10 @@
 import Fastify from 'fastify';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser } from '../src/auth.js';
+import { getDb } from '../src/db/index.js';
+import { createSession as createAgent } from '../src/services/session-manager.js';
 import { settingsRoutes } from '../src/routes/settings.js';
 import { agentDescriptors } from '../src/services/agents/index.js';
 import { managedBin } from '../src/services/agents/management-cli.js';
@@ -17,6 +19,14 @@ const executable = (path: string, script: string) => writeFile(path, `#!/bin/sh\
 const install = (id: string, headers = admin, payload = {}) => app.inject({
   method: 'POST', url: `${url}/${id}/install`, headers, payload,
 });
+
+const change = (id: string, action: 'update' | 'uninstall', scope = 'managed', headers = admin) => app.inject({
+  method: 'POST', url: `${url}/${id}/${action}`, headers, payload: { scope },
+});
+async function program(id: string) {
+  const response = await app.inject({ url, headers: admin });
+  return response.json().programs.find((row: any) => row.agent.id === id);
+}
 
 beforeEach(async () => {
   fixture = createTestDatabase();
@@ -74,6 +84,12 @@ it('reads installed, missing and failed programs independently of login and rele
   expect((await app.inject({ url })).statusCode).toBe(401);
   expect((await install('invalid')).statusCode).toBe(400);
   expect((await install('pi', admin, { command: 'other' })).statusCode).toBe(400);
+  expect((await change('pi', 'uninstall')).statusCode).toBe(409);
+  expect((await change('opencode', 'update', 'global')).statusCode).toBe(409);
+  for (const action of ['update', 'uninstall'] as const) {
+    const payload = { scope: 'managed', path: '/other' };
+    expect((await app.inject({ method: 'POST', url: `${url}/pi/${action}`, headers: admin, payload })).statusCode).toBe(400);
+  }
 });
 
 it('publishes only verified installations, merges concurrent requests and retries failed installs safely', async () => {
@@ -106,7 +122,11 @@ it('publishes only verified installations, merges concurrent requests and retrie
   expect((await install('pi')).statusCode).toBe(200);
   expect((await readFile(join(fixture.dir, 'calls'), 'utf8')).trim().split('\n')).toHaveLength(5);
   const { programs } = (await app.inject({ url, headers: member })).json();
-  expect(programs.slice(0, 5).every((row: any) => row.status === 'installed' && row.version === '2.0.1')).toBe(true);
+  for (const row of programs.slice(0, 5)) {
+    expect(row).toMatchObject({ status: 'installed', version: '2.0.1', scope: 'managed', canUpdate: false });
+    expect((await change(row.agent.id, 'uninstall')).json()).toEqual({ status: 'missing', version: null });
+  }
+  expect(await readdir(join(fixture.dir, 'managed-tools'))).toEqual(['bin']);
 });
 
 it('installs the supported Python release in an independent environment and preserves configured paths', async () => {
@@ -114,13 +134,20 @@ it('installs the supported Python release in an independent environment and pres
   expect((await install('pi')).statusCode).toBe(409);
   await executable(join(fixture.dir, 'uv'), `
     if [ "$1" = venv ]; then /bin/mkdir bin; exit 0; fi
+    if [ "$5" = 'freehand-ai==0.2.2' ]; then
+      printf '#!/bin/sh\\necho freehand 0.2.2\\n' > bin/freehand
+      /bin/chmod +x bin/freehand
+      exit 0
+    fi
     [ "$5" = 'freehand-ai==0.2.1' ]
     printf '#!/bin/sh\\necho freehand 0.2.1\\n' > bin/freehand
     /bin/chmod +x bin/freehand
   `);
   expect((await install('freehand')).json()).toEqual({ status: 'installed', version: '0.2.1' });
   const { programs } = (await app.inject({ url, headers: member })).json();
-  expect(programs.find((item: any) => item.agent.id === 'freehand')).toMatchObject({ status: 'installed', version: '0.2.1' });
+  expect(programs.find((item: any) => item.agent.id === 'freehand')).toMatchObject({ status: 'installed', version: '0.2.1', canUpdate: true });
+  expect((await change('freehand', 'update')).json()).toEqual({ status: 'installed', version: '0.2.2' });
+  expect((await change('freehand', 'uninstall')).json()).toEqual({ status: 'missing', version: null });
 });
 
 it('closes the installer process group before cleaning an interrupted installation', async () => {
@@ -134,4 +161,117 @@ exec /bin/sleep 20`);
   expect(await request).toBe(502);
   expect(() => process.kill(pid, 0)).toThrow();
   expect(await readdir(join(fixture.dir, 'managed-tools'))).toEqual(['bin']);
+});
+
+it('updates only to a higher verified version, protects live bindings and cleans up managed programs', async () => {
+  const npm = join(fixture.dir, 'npm');
+  const publish = (version: string) => executable(npm, `
+    /bin/mkdir -p node_modules/.bin
+    printf '#!/bin/sh\\necho ${version}\\n' > node_modules/.bin/pi
+    /bin/chmod +x node_modules/.bin/pi
+  `);
+  await publish('2.0.1-rc.10');
+  await install('pi');
+  expect(await program('pi')).toMatchObject({ scope: 'managed', canUpdate: true, inUse: false });
+  for (const action of ['update', 'uninstall'] as const) {
+    expect((await change('pi', action, 'managed', member)).statusCode).toBe(403);
+    expect((await change('pi', action, 'global')).statusCode).toBe(409);
+  }
+  const session = createAgent('', 'test', undefined, 'pi');
+  expect(await program('pi')).toMatchObject({ inUse: true, canUpdate: true });
+  expect((await change('pi', 'uninstall')).statusCode).toBe(409);
+  await publish('2.0.0');
+  expect((await change('pi', 'update')).statusCode).toBe(502);
+  expect(await program('pi')).toMatchObject({ version: '2.0.1-rc.10' });
+  await publish('2.0.1');
+  expect((await change('pi', 'update')).json()).toMatchObject({ status: 'installed', version: '2.0.1' });
+  expect(await program('pi')).toMatchObject({ canUpdate: false });
+  expect((await change('pi', 'update')).statusCode).toBe(409);
+  getDb().prepare("UPDATE sessions SET status='completed' WHERE id=?").run(session.id);
+  getDb().prepare(`INSERT INTO platform_ai_conversations(id, user_id, external_user_id, external_chat_id, session_id)
+    VALUES('chat', ?, 'external', 'chat', ?)`).run(memberId, session.id);
+  expect((await change('pi', 'uninstall')).statusCode).toBe(409);
+  getDb().prepare('DELETE FROM platform_ai_conversations WHERE id=?').run('chat');
+  getDb().prepare(`INSERT INTO user_ui_state(user_id,key,value) VALUES(?, 'project:fixture', ?)`)
+    .run(memberId, JSON.stringify({ terminalInstances: [{ id: session.id }] }));
+  expect((await change('pi', 'uninstall')).statusCode).toBe(409);
+  getDb().prepare(`DELETE FROM user_ui_state WHERE user_id=? AND key='project:fixture'`).run(memberId);
+  expect((await change('pi', 'uninstall')).json()).toMatchObject({ status: 'missing', version: null });
+  expect(await readdir(join(fixture.dir, 'managed-tools'))).toEqual(['bin']);
+});
+
+it('recognizes a global npm package, checks numeric rc ordering and blocks competing launches during uninstall', async () => {
+  const prefix = join(fixture.dir, 'global');
+  const dir = join(prefix, 'lib/node_modules/@deepseek-ai/dsh');
+  await mkdir(dir, { recursive: true });
+  await mkdir(join(prefix, 'bin'));
+  vi.stubEnv('PATH', `${prefix}/bin:${fixture.dir}`);
+  await symlink(join(dir, 'cli'), join(prefix, 'bin/dsh'));
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', bin: { dsh: 'cli' } }));
+  vi.stubGlobal('fetch', async () => Response.json({ objects: [{ package: { name: '@deepseek-ai/dsh', version: '0.4.0-rc.10' } }] }));
+  await executable(join(dir, 'cli'), 'echo 0.4.0-rc.11');
+  expect(await program('deepseek')).toMatchObject({ canUpdate: false });
+  expect((await change('deepseek', 'update', 'global')).statusCode).toBe(409);
+  await executable(join(dir, 'cli'), 'echo 0.4.0-rc.2');
+  expect(await program('deepseek')).toMatchObject({ scope: 'global', canUpdate: true });
+  await executable(join(fixture.dir, 'npm'), `
+    case "$*" in
+      *'--global'*'--prefix ${prefix}'*'@deepseek-ai/dsh@0.4.0-rc.10') printf '#!/bin/sh\\necho 0.4.0-rc.10\\n' > '${dir}/cli' ;;
+      uninstall*'--global'*'--prefix ${prefix}'*'@deepseek-ai/dsh')
+        echo yes > '${fixture.dir}/started'
+        /bin/sleep 0.4
+        /bin/rm '${prefix}/bin/dsh' ;;
+      *) exit 2 ;;
+    esac`);
+  expect((await change('deepseek', 'update', 'global')).json()).toMatchObject({ version: '0.4.0-rc.10' });
+  const request = change('deepseek', 'uninstall', 'global').then(r => r.statusCode);
+  await vi.waitFor(async () => expect(await readFile(join(fixture.dir, 'started'), 'utf8')).toContain('yes'));
+  expect(() => createAgent('', 'test', undefined, 'deepseek')).toThrow(/卸载/);
+  expect((await change('deepseek', 'update', 'global')).statusCode).toBe(409);
+  expect(await request).toBe(200);
+  expect(await program('deepseek')).toMatchObject({ status: 'missing' });
+});
+
+it('updates and removes only the requested package in a pre-existing Python environment and permits reinstall', async () => {
+  const dir = join(fixture.dir, 'venv');
+  await mkdir(join(dir, 'bin'), { recursive: true });
+  await writeFile(join(dir, 'pyvenv.cfg'), 'venv');
+  await executable(join(dir, 'bin/python3'), 'exit 1');
+  await executable(join(dir, 'bin/freehand'), 'echo 0.2.1');
+  await executable(join(fixture.dir, 'uv'), `
+    [ "$4" = '${dir}/bin/python3' ]
+    if [ "$2" = uninstall ]; then
+      [ "$5" = freehand-ai ]
+      /bin/rm bin/freehand
+      exit 0
+    fi
+    printf '#!/bin/sh\\necho %s\\n' "\${5#freehand-ai==}" > bin/freehand
+    /bin/chmod +x bin/freehand
+  `);
+  expect(await program('freehand')).toMatchObject({ scope: 'environment', canUpdate: true });
+  expect((await change('freehand', 'update', 'environment')).json()).toMatchObject({ version: '0.2.2' });
+  expect((await change('freehand', 'uninstall', 'environment')).json()).toMatchObject({ status: 'missing' });
+  expect(await readFile(join(dir, 'pyvenv.cfg'), 'utf8')).toBe('venv');
+  expect((await install('freehand')).json()).toMatchObject({ version: '0.2.1' });
+});
+
+it('removes a legacy local package and its dangling bin link, preserving adjacent packages', async () => {
+  const dir = join(fixture.dir, 'managed-tools');
+  const pkg = join(dir, 'node_modules/@earendil-works/pi-coding-agent');
+  await mkdir(pkg, { recursive: true });
+  await mkdir(managedBin());
+  await mkdir(join(dir, 'node_modules/.bin'));
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent', bin: { pi: 'cli' } }));
+  await executable(join(pkg, 'cli'), 'echo 1.9.0');
+  await symlink(join(pkg, 'cli'), join(dir, 'node_modules/.bin/pi'));
+  await symlink('../node_modules/.bin/pi', join(managedBin(), 'pi'));
+  await executable(join(managedBin(), 'other'), 'echo 1');
+  await executable(join(fixture.dir, 'npm'), `
+    [ "$1" = uninstall ]
+    [ "$3" = '${dir}' ]
+    /bin/rm node_modules/.bin/pi
+  `);
+  expect(await program('pi')).toMatchObject({ scope: 'local', canUpdate: true });
+  expect((await change('pi', 'uninstall', 'local')).json()).toMatchObject({ status: 'missing' });
+  expect(await readdir(managedBin())).toEqual(['other']);
 });

@@ -11,6 +11,7 @@ function fileEndpoint(url: string, projectId?: string): string {
   return projectId ? `${url}${url.includes('?') ? '&' : '?'}project_id=${encodeURIComponent(projectId)}` : url;
 }
 
+export type AgentProgramAction = 'install' | 'update' | 'uninstall';
 export interface AgentProgram {
   agent: AgentDescriptor;
   status: 'installed' | 'missing' | 'error' | 'unsupported';
@@ -18,6 +19,9 @@ export interface AgentProgram {
   latestVersion: string | null;
   publishedAt: string | null;
   installVersion?: string | null;
+  scope: 'managed' | 'global' | 'environment' | 'local' | null;
+  inUse: boolean;
+  canUpdate: boolean;
   detail?: string;
 }
 
@@ -855,9 +859,11 @@ export const api = {
   },
   settings: {
     agentPrograms: () => fetchJSON<{ programs: AgentProgram[] }>('/settings/agent-programs'),
-    installAgentProgram: (id: string) => fetchJSON<{ status: 'installed'; version: string | null }>(
-      `/settings/agent-programs/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' },
-    ),
+    changeAgentProgram: ({ row, action }: { row: AgentProgram; action: AgentProgramAction }) =>
+      fetchJSON<Pick<AgentProgram, 'status' | 'version'>>(
+        `/settings/agent-programs/${encodeURIComponent(row.agent.id)}/${action}`,
+        { method: 'POST', body: JSON.stringify(action === 'install' ? {} : { scope: row.scope }) },
+      ),
     get: async () => {
       const started=performance.now();
       const result=await fetchJSON<{ settings: Record<string, string>;server_time?:number }>('/settings');

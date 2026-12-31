@@ -264,7 +264,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
               平台设置只读，仍可在外观中调整本机字体。
             </div>
           )}
-          {activePage === 'programs' && <AgentPrograms userId={userId} canInstall={administrator && !readOnly} />}
+          {activePage === 'programs' && <AgentPrograms userId={userId} canManage={administrator && !readOnly} />}
           {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
           {activePage==='remote'&&administrator&&!readOnly&&<RemoteInstances userId={userId}/>}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}

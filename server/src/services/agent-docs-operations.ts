@@ -26,8 +26,10 @@ const entries = [
     ['WS /api/remote-instances/socket','remote.connect','实例间认证长连接',undefined,'internal'],
   ]),
   ...operations('Agent 程序管理', [
-    ['GET /api/settings/agent-programs', 'agent_program.list', '列出支持的 Agent 程序、检查 Agent 安装状态、已装版本、最新版本和发布时间', 'Settings read. Returns programs with agent, status (installed, missing, error, unsupported), version, latestVersion, publishedAt (latest release ISO timestamp), optional installVersion (pinned version) and detail. Unknown values are null.'],
+    ['GET /api/settings/agent-programs', 'agent_program.list', '列出支持的 Agent 程序、检查 Agent 安装状态、已装版本、最新版本、发布时间、可更新和使用状态', 'Settings read. Returns programs with agent, status (installed, missing, error, unsupported), version, latestVersion, publishedAt (latest release ISO timestamp), scope (managed, local, global, environment or null), inUse, canUpdate, optional installVersion (initial pinned version) and detail. Unknown values are null.'],
     ['POST /api/settings/agent-programs/:agentId/install', 'agent_program.install', '一键安装 Agent 程序', 'Browser administrator with settings write. Path agentId from programs[].agent.id, body {}. Returns status and verified version. 400 invalid, 403 forbidden, 409 unsupported or conflicting path, 502 installation or verification failed.', 'user'],
+    ['POST /api/settings/agent-programs/:agentId/update', 'agent_program.update', '更新 Agent 程序到最新版本', 'Browser administrator with settings write. Path agentId from programs[].agent.id, body {scope} from that row. Requires canUpdate. Returns status and verified version. 400 invalid, 403 forbidden, 409 source changed or no newer release, 502 update or verification failed.', 'user'],
+    ['POST /api/settings/agent-programs/:agentId/uninstall', 'agent_program.uninstall', '卸载无人使用的 Agent 程序', 'Browser administrator with settings write. Path agentId from programs[].agent.id, body {scope} from that row. Confirm removal with inUse=false and known scope. Returns missing status and null version. 400 invalid, 403 forbidden, 409 in use or conflicting source, 502 removal or verification failed.', 'user'],
   ]),
   ...operations('平台版本', [
     ['GET /api/version-check','platform.version', '检查平台版本更新','Query: channel? (stable, beta or canary). Compare current and latest only when unavailable is absent.'],

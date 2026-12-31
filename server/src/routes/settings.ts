@@ -1,5 +1,5 @@
 import { isAdmin, isBrowserInput } from '../auth.js';
-import { installAgentProgram, listAgentPrograms } from '../services/agents/programs.js';
+import { changeAgentProgram, listAgentPrograms } from '../services/agents/programs.js';
 import {DEFAULT_SEND_GUARD,SEND_GUARD_KEY,validateSendGuard} from '../services/send-guard-policy.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { getDb } from '../db/index.js';
@@ -55,23 +55,29 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     return { programs: await listAgentPrograms() };
   });
 
-  app.post<{ Params: { agentId: string } }>('/settings/agent-programs/:agentId/install', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
-      return reply.code(403).send({ error: '仅管理员可在网页安装 Agent 程序' });
-    }
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length) {
-      return reply.code(400).send({ error: '安装请求只接受空对象' });
-    }
-    try {
-      return await installAgentProgram(req.params.agentId, closing.signal);
-    } catch (error) {
-      const status = (error as { statusCode?: number }).statusCode;
-      if (status === 400) return reply.code(400).send({ error: '未知的 Agent 类型' });
-      if (status === 409) return reply.code(409).send({ error: (error as Error).message });
-      return reply.code(502).send({ error: '安装或版本验证失败，请检查服务器网络、安装工具和目录权限后重试' });
-    }
-  });
+  const actions = { install: '安装', update: '更新', uninstall: '卸载' } as const;
+  for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
+    app.post<{ Params: { agentId: string }; Body: { scope?: string } }>(`/settings/agent-programs/:agentId/${action}`, async (req, reply) => {
+      if (!requirePermission(req, reply, 'settings', 'write')) return;
+      if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
+        return reply.code(403).send({ error: '仅管理员可在网页管理 Agent 程序' });
+      }
+      const body = req.body;
+      if (!body || typeof body !== 'object' || Array.isArray(body) || (action === 'install'
+        ? Object.keys(body).length !== 0
+        : Object.keys(body).length !== 1 || !['managed', 'local', 'global', 'environment'].includes(body.scope ?? ''))) {
+        return reply.code(400).send({ error: '程序操作参数无效' });
+      }
+      try {
+        return await changeAgentProgram(req.params.agentId, action, body.scope, closing.signal);
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status === 400) return reply.code(400).send({ error: '未知的 Agent 类型' });
+        if (status === 409) return reply.code(409).send({ error: (error as Error).message });
+        return reply.code(502).send({ error: `${actions[action]}或验证失败，请刷新并检查网络、安装工具和目录权限` });
+      }
+    });
+  }
 
   // Get all settings
   app.get('/settings', async () => {

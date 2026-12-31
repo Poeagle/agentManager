@@ -1,6 +1,6 @@
 # `agent-docs` 全平台能力设计
 
-7.81.0 起，可用 `agent_program.list` 查询服务器支持的 Agent、程序安装状态、已装版本与最新发布时间。`agent_program.install` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/api.md#agent-程序管理)。
+7.82.0 起，`agent_program.list` 同时提供安装来源、占用和可更新状态。`agent_program.install`、`agent_program.update` 和 `agent_program.uninstall` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/agent-programs.md)。
 
 ## 知识与梦境的目标项目
 
