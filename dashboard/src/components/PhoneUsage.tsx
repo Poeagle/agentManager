@@ -11,8 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import {UsageActivityTime} from './UsageActivityTime';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
-import { dailyBreakdown, useBeijingDay, useDailyUsageScope } from '../lib/use-daily-user-usage';
-import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
+import { dailyBreakdown, useBeijingDay, useDailyAgentUsage, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
@@ -768,15 +767,7 @@ function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneCo
 }
 
 export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {
-  const day=useBeijingDay();
-  const date=formatDisplayTimestamp(day).slice(0,10);
-  const {data,isError}=useQuery({
-    queryKey:[...DAILY_USAGE_QUERY_KEY,userId,displayTimeZone,day,'agent',sessionId,nativeId],
-    queryFn:({signal})=>api.agent.conversationUsageReport(sessionId,{view:'total',timezone:displayTimeZone,from:date,to:date},signal),
-    retry:false,staleTime:15_000,
-  });
-  const usage=isError?null:data?.report?.rows[0]?.usage;
-  const empty=!isError && data?.report?.rows.length===0;
+  const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
   return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
     <strong title="Token 用量">{empty?'0':tokens(total(usage))}</strong> · <b title="预估金额">{empty?'0.00':amountText(usage)||'—'}</b> · <em>{empty?0:usage?.requests??'—'}</em> 次
   </div>;

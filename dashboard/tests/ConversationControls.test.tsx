@@ -446,17 +446,46 @@ describe('compact conversation controls',()=>{
  it('applies model and effort immediately and shows the confirmed current settings',async()=>{
   mount();const model=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.change(model,{target:{value:'model-b'}});await waitFor(()=>expect(api.agent.setControls).toHaveBeenCalledWith('s',{model:'model-b',effort:'low'}));expect(await screen.findByText('已应用')).toBeVisible();expect(screen.getByRole('combobox',{name:'选择推理强度'})).toHaveValue('low');expect(screen.queryByText('下轮生效')).not.toBeInTheDocument();fireEvent.change(screen.getByRole('combobox',{name:'选择推理强度'}),{target:{value:'medium'}});await waitFor(()=>expect(api.agent.setControls).toHaveBeenLastCalledWith('s',{model:'model-b',effort:'medium'}));expect(model).toHaveValue('model-b');
  });
+ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the Beijing daily estimate for the active %s agent only',async id=>{
+  data.agent={...data.agent!,id};
+  const report=vi.mocked(api.agent.conversationUsageReport);
+  report.mockClear().mockResolvedValueOnce({report:{next_offset:null,rows:[{
+    id:'today',kind:'group',at:null,expandable:false,
+    usage:{tokens:{total_tokens:12345},requests:4,complete:true,shared_messages:0,tool_calls:0,tool_rounds:0,
+      costs:[{unit:'credits',amount:25,complete:true},{unit:'CNY',amount:2,complete:false}]},
+  }]}}).mockResolvedValueOnce({report:null}).mockResolvedValueOnce({report:{rows:[],next_offset:null}});
+  const show=(sessionId:string,active=true)=><QueryClientProvider client={client}>
+    <ConversationControls sessionId={sessionId} active={active} dailyScope={{userId:'viewer',nativeId:'native'}}/>
+  </QueryClientProvider>;
+  const view=render(show('s',false));
+  expect(report).not.toHaveBeenCalled();
+  view.rerender(show('s'));
+  const today=()=>screen.getByLabelText('当前 agent 今日用量');
+  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 1.00 USD 等值 · 2.00* CNY'));
+  expect(today()).toHaveAttribute('title',expect.stringMatching(/北京时间.*12,345 tokens.*4 次请求/));
+  const [session,query]=report.mock.calls[0];
+  expect(session).toBe('s');
+  expect(query).toEqual({view:'total',timezone:'Asia/Shanghai',from:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),to:query.from});
+  view.rerender(show('other'));
+  expect(screen.queryByText(/1.00 USD 等值/)).toBeNull();
+  await waitFor(()=>expect(report).toHaveBeenCalledTimes(2));
+  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 —'));
+  view.rerender(show('empty'));
+  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 0.00'));
+ });
  it('places lifetime usage beside the current estimate and removes the extra status fields',async()=>{
   const cost={unit:'credits',amount:22.5,complete:true};
   const totals={tokens:{total_tokens:4000000},requests:1,tool_rounds:0,tool_calls:0,cost};
   const metadata:SessionMetadata={native_id:'native',revision:1,observed_at:null,status:'complete',reasons:[],
     totals,latest:null,user_inputs:1,completed_turns:1,cache_drop_count:0};
   vi.mocked(api.agent.tabUsage).mockResolvedValueOnce({usage:{total_tokens:8000000,costs:[{...cost,amount:45}],complete:true}});
-  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata}/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata} dailyScope={{userId:'viewer',nativeId:'native'}}/></QueryClientProvider>);
   const label=await screen.findByLabelText('agent 累计用量');
   expect(label).toHaveTextContent('agent 累计 1.80 USD 等值');
   expect(label).toHaveAttribute('title',expect.stringContaining('8,000,000 tokens'));
-  expect(label.previousElementSibling).toHaveTextContent('Est. 0.90');
+  const today=screen.getByLabelText('当前 agent 今日用量');
+  expect(label.previousElementSibling).toBe(today);
+  expect(today.previousElementSibling).toHaveTextContent('Est. 0.90');
   const footer=screen.getByLabelText('Session information');
   expect(footer).not.toHaveTextContent(/Git main|\/project|Running|Workspace write|Approval|Engine 0/);
   expect(api.agent.tabUsage).toHaveBeenCalledWith('s',expect.any(AbortSignal));

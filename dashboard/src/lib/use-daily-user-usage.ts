@@ -44,6 +44,19 @@ export function useDailyUsageScope(userId: string) {
   return {day, connected, timezone, queryKey};
 }
 
+export function useDailyAgentUsage(userId:string,sessionId:string,nativeId:string) {
+  const day=useBeijingDay();
+  const date=formatDisplayTimestamp(day).slice(0,10);
+  const {data,isError}=useQuery({
+    queryKey:[...DAILY_USAGE_QUERY_KEY,userId,displayTimeZone,day,'agent',sessionId,nativeId],
+    queryFn:({signal})=>api.agent.conversationUsageReport(sessionId,{view:'total',timezone:displayTimeZone,from:date,to:date},signal),
+    retry:false,staleTime:15_000,
+  });
+  const usage=isError?null:data?.report?.rows[0]?.usage;
+  const empty=!isError && data?.report?.rows.length===0;
+  return {usage,empty};
+}
+
 export function useDailyUserUsage(userId: string) {
   const {day, connected, timezone, queryKey} = useDailyUsageScope(userId);
   const {data, isError} = useQuery({

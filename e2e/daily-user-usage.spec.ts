@@ -751,6 +751,9 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[{name:'dolphindb_manager',...details,last_active_ms:Date.parse(at(-1)),children:[
       {name:'成员甲',...details,last_active_ms:Date.parse(at(-1))}]}]}}});
   });
+  await page.route('**/api/sessions/'+tab+'/conversation/usage-report?*',route=>route.fulfill({json:{report:{
+    next_offset:null,rows:[{usage:{tokens:{total_tokens:55000},requests:3,complete:true,cost:{amount:3.25,unit:'USD',complete:true}}}],
+  }}}));
   let balance = '58599.943133';
   await page.route('**/api/codex/environments/native/reset-credits', route => route.fulfill({
     json:{account:{plan:'pro'},usageCredits:{balance,unlimited:false},resets:null},
@@ -760,6 +763,12 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
     const account = bar.locator('.conversation-active-account');
     for (const width of [1600,1004,390,375,320]) {
       await page.setViewportSize({width,height:900});
+      const today=scope.getByLabel('当前 agent 今日用量').filter({visible:true});
+      await expect(today).toContainText('3.25');
+      await today.scrollIntoViewIfNeeded();
+      await expect(today).toBeInViewport({ratio:1});
+      if(width===1600||width===390)await scope.locator('.conversation-status-metrics, .phone-usage-footer')
+        .filter({has:page.getByLabel('当前 agent 今日用量'),visible:true}).screenshot({path:info.outputPath(`agent-today-${view}-${width}.png`)});
       if (width === 390) await scope.getByRole('button',{name:'账号用量',exact:true}).click();
       await expect(account.getByText('(92% | 69.08)')).toBeInViewport({ratio:1});
       await expect(account.getByText('58599.94 Credits')).toBeInViewport({ratio:1});
@@ -1020,6 +1029,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   await check(channel,'channels');
   balance = '0';
   await page.reload();
+  await expect(channel.getByLabel('当前 agent 今日用量').filter({visible:true})).toContainText('3.25');
   await channel.getByRole('button',{name:'账号用量',exact:true}).click();
   await expect(channel.locator('.conversation-active-account')).toContainText('(92% | 69.08)');
   await expect(channel.locator('.conversation-active-account')).not.toContainText('Credits');

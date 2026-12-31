@@ -3604,6 +3604,7 @@ export function SessionConversation({
             (!!page?.native_id || !!holding) &&
             canRead && (
               <ConversationControls
+                dailyScope={page?.native_id?{userId,nativeId:page.native_id}:undefined}
                 toolbarTarget={toolbarTarget}
                 sessionId={session.id}
                 active={active}
