@@ -19,9 +19,11 @@ afterEach(() => vi.unstubAllGlobals());
 async function setup() {
   const database = createTestDatabase();
   const timings: Record<string, any>[] = [];
+  const firstTexts: Record<string, any>[] = [];
   const app = Fastify({ logger: { stream: { write(line: string) {
     const record = JSON.parse(line);
     if (record.msg === 'Claude bridge timing') timings.push(record);
+    if (record.msg === 'Claude first text timing') firstTexts.push(record);
   } } } });
   onTestFinished(async () => {
     await app.close();
@@ -48,7 +50,7 @@ async function setup() {
   await app.ready();
   const fetchMock = vi.fn<typeof fetch>();
   vi.stubGlobal('fetch', fetchMock);
-  return { app, fetchMock, codexId, claudeId, timings };
+  return { app, fetchMock, codexId, claudeId, timings, firstTexts };
 }
 
 it('bridges Anthropic Messages to a Codex Responses Provider with its scoped credential', async () => {
@@ -84,7 +86,7 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
 });
 
 it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across SDK runs on %s', async protocol => {
-  const { app, fetchMock, codexId, timings } = await setup();
+  const { app, fetchMock, codexId, timings, firstTexts } = await setup();
   const model = 'codex-model';
   const chat = protocol === 'chat_completions';
   updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(provider => ({
@@ -172,6 +174,16 @@ it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across S
     expect(timings.slice(-2).map(t=>t.sdkPrepareMs)).toEqual([10,10]);
     expect(new Set(ids).size).toBe(2);
     for (const id of ids) expect(grant.timing?.firstText?.has(id)).toBe(true);
+    grant.timing!.firstText!.get(ids[1])!(performance.now());
+    expect(firstTexts).toHaveLength(1);
+    const first = firstTexts[0];
+    const bridge = timings.find(row => row.reqId === first.reqId)!;
+    expect(first).toMatchObject({ inputReqId: 'req-pair', upstreamWaitMs: expect.any(Number),
+      bridgeProcessMs: expect.any(Number), backpressureMs: 0, inputToSdkMs: 30 });
+    expect(first.upstreamWaitMs).toBeGreaterThanOrEqual(bridge.upstreamHeadersMs);
+    expect(first.bridgeProcessMs).toBeGreaterThanOrEqual(bridge.beforeUpstreamMs);
+    expect(first.inputToFirstTextMs).toBeCloseTo(first.inputToSdkMs + first.sdkToBridgeMs + first.upstreamWaitMs +
+      first.backpressureMs + first.bridgeProcessMs + first.bridgeToSdkMs + first.sdkPublishMs, 2);
     db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(user.id);
     const denied = await app.inject({ method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
       headers: { ...grant.headers, 'x-api-key': provider.authToken },

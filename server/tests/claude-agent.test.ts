@@ -11,6 +11,10 @@ import type {AgentContext} from '../src/services/agents/types.js';
 import {createTestDatabase} from './helpers/database.js';
 import {initModelPricing,pricingSources,refreshModelPricing} from '../src/services/agents/model-pricing.js';
 import {createClaudeProvider,updateClaudeProvider} from '../src/services/agents/claude/providers.js';
+vi.mock('fs/promises', async importOriginal => {
+ const fs = await importOriginal<typeof import('fs/promises')>();
+ return {...fs, open:vi.fn(fs.open)};
+});
 const paths=vi.hoisted(()=>({directory:''}));
 vi.mock('../src/services/agents/claude/archive.js',async()=>({...await vi.importActual('../src/services/agents/claude/archive.js'),resolveClaudeDir:()=>paths.directory}));
 const native='019ff001-1212-7212-8212-121212121212';
@@ -55,6 +59,22 @@ describe('Claude feature implementation without starting a CLI',()=>{
   updateClaudeProvider('fixture',{fields:{contextWindow:'200000'}});
   saveClaudeSessionModelPreference(context,{model,effort:''});
   expect((await read(context)).usage?.window).toBe(200000);
+ });
+ it('checks unchanged usage without reopening history and detects replacement and removal',async()=>{
+  const {open}=await import('fs/promises');
+  const {renameSync}=await import('fs');
+  const path=join(paths.directory,native+'.jsonl');
+  const row=(count:number)=>record({type:'assistant',message:{id:'same',usage:{input_tokens:count,output_tokens:5}}});
+  writeFileSync(path,row(4));
+  expect((await readClaudeTelemetry(context)).usage?.last.total_tokens).toBe(9);
+  vi.mocked(open).mockClear();
+  expect((await readClaudeTelemetry(context)).usage?.last.total_tokens).toBe(9);
+  expect(open).not.toHaveBeenCalledWith(path,'r');
+  writeFileSync(path+'.next',row(8));
+  renameSync(path+'.next',path);
+  expect((await readClaudeTelemetry(context)).usage?.last.total_tokens).toBe(13);
+  rmSync(path);
+  expect((await readClaudeTelemetry(context)).usage).toBeNull();
  });
  it('counts a split request once across incremental telemetry reads',async()=>{
   const path=join(paths.directory,`${native}.jsonl`);

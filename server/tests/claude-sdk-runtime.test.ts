@@ -250,6 +250,7 @@ describe('Claude Agent SDK runtime',()=>{
       const {value}=await sdk.queries[index].prompt[Symbol.asyncIterator]().next();
       return value.message.content;
     };
+    expect(runtime.hasPlatformKnowledge(undefined)).toBe(true);
     const first=await send(0);
     expect(first[1].text).toContain('after');
     expect(first[1].text).not.toContain('original skill');
@@ -259,7 +260,9 @@ describe('Claude Agent SDK runtime',()=>{
     expect(second[1].text).not.toContain('after');
     expect(await send(2)).toBe('continue');
     runtime.invalidatePlatformKnowledge();
+    expect(runtime.hasPlatformKnowledge(undefined)).toBe(false);
     expect((await send(3))[1].text).toContain(revised);
+    expect(runtime.hasPlatformKnowledge(undefined)).toBe(true);
     runtime.configurePlatformContext(undefined,undefined,[],skills,original);
     const reduced=(await send(4))[1].text;
     expect(reduced).toContain('Omitted sections no longer apply');

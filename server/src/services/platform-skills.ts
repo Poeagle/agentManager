@@ -221,6 +221,7 @@ export async function personalSkillDirectory(userId: string, create = false) {
 
 export async function platformSkillDirectories(userId: string, privateContext: PrivateSkillContext = {}) {
   const builtin = builtinProject(await initializePlatformSkills());
+  if (privateContext.allowed === false) return [builtin];
   const personal = await personalSkillDirectory(userId);
   return personal && allowPersonalSkills(userId, privateContext) ? [builtin, dirname(dirname(personal))] : [builtin];
 }

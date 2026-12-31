@@ -95,6 +95,8 @@ Claude Code 通过共享账号启动空白新会话时可提前打开空输入�
 
 `Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
 
+`Claude first text timing` 在写出首字时冻结本次请求的读写计数。`inputToFirstTextMs` 分解为 `inputToSdkMs`、`sdkToBridgeMs`、`upstreamWaitMs`、`backpressureMs`、`bridgeProcessMs`、`bridgeToSdkMs` 和 `sdkPublishMs`。`upstreamWaitMs` 累加响应头等待和到首字为止的流读取等待，含网络、上游网关、模型和本地异步唤醒时间。`bridgeProcessMs` 包括首字之前的鉴权、转换、流事件处理和写出。遇到多次模型调用时，`sdkToBridgeMs` 包含此前的调用和工具执行时间。
+
 本机代理每次向转换目标发起请求后，结束时以 `info` 记录一条 `Claude bridge timing`，通过 `reqId` 关联 HTTP 日志。同一 SDK 轮的各请求用 `sdkRequestIndex` 标记到达次序，`sdkPrepareMs` 从运行时开始本轮计到投递 SDK 输入流，`sdkToBridgeMs` 从投递输入流 计到请求到达代理。两者都在 `totalMs` 之前。`beforeUpstreamMs` 从 Fastify 收到请求计到首次发出，含鉴权和请求转换。`requestConvertMs` 累计请求映射和直连序列化。`upstreamHeadersMs` 到最终响应头，包含兼容重试，`upstreamBodyWaitMs` 累计等待读取正文，`backpressureMs` 是下游写入暂停。`responseProcessMs` 从收到响应头起扣除这两类等待，含解析、转换、计量和写入。`usageWriteMs` 单列计量写入。`localProcessMs` 为发送前和回包处理之和，`totalMs` 为处理全程。流式 `firstTextMs`、`firstToolMs` 从请求开始计到写入首个文本增量、首个工具块结束事件，对应的 `firstTextForwardMs`、`firstToolForwardMs` 从读到触发该事件的数据块起算。未发生的阶段省略。日志只计服务端时间，客户端收到的增量需用相同上游配对实测。
 
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。

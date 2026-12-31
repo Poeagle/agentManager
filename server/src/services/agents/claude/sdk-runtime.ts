@@ -262,6 +262,7 @@ export class ClaudeRuntime {
   private resumeOnNextQuery: boolean;
   private provider: ClaudeProviderRuntime | null;
   private systemPlatformInstructions?: string;
+  private platformContext?: { text: string; guidance?: string; role?: string; notices: string[] };
   private sentPlatformNotices?: string[];
   private readonly knowledgeUpdates = new PendingKnowledgeNotices();
 
@@ -274,14 +275,14 @@ export class ClaudeRuntime {
     provider: ClaudeProviderRuntime | null = null,
     private platformToolEnvironment?: Record<string, string>,
     private skillDirectories?: string[],
-    private platformInstructions?: string,
+    platformInstructions?: string,
     systemPlatformInstructions = platformInstructions,
     private transferHistory?: string,
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
     this.provider = provider;
-    this.setPlatformPrefix(systemPlatformInstructions);
+    this.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions);
     this.rememberProviderAliases();
   }
 
@@ -290,14 +291,20 @@ export class ClaudeRuntime {
     if (instructions !== undefined) this.instructions = instructions;
     if (environment !== undefined) this.platformToolEnvironment = environment;
     if (skillDirectories !== undefined) this.skillDirectories = skillDirectories;
-    if (platformInstructions !== undefined) this.platformInstructions = platformInstructions;
+    if (platformInstructions !== undefined && this.platformContext?.text !== platformInstructions) {
+      this.platformContext = {
+        text: platformInstructions,
+        guidance: platformRecordGuidance(platformInstructions),
+        role: platformChannelRole(platformInstructions),
+        notices: platformTurnNotices(platformInstructions),
+      };
+    }
     this.setPlatformPrefix(systemPlatformInstructions);
   }
 
   hasPlatformKnowledge(recordGuidance: string | undefined, channelRole?: string) {
-    return this.platformInstructions !== undefined && this.sentPlatformNotices !== undefined &&
-      platformRecordGuidance(this.platformInstructions) === recordGuidance &&
-      platformChannelRole(this.platformInstructions) === channelRole;
+    return this.platformContext !== undefined && this.sentPlatformNotices !== undefined &&
+      this.platformContext.guidance === recordGuidance && this.platformContext.role === channelRole;
   }
 
   notifyPlatformKnowledge(update: KnowledgeNoticeBatch) {
@@ -311,12 +318,12 @@ export class ClaudeRuntime {
   private setPlatformPrefix(prefix?: string) {
     if (prefix === undefined || this.systemPlatformInstructions !== undefined) return;
     this.systemPlatformInstructions = prefix;
-    this.sentPlatformNotices = platformTurnNotices(prefix);
+    this.sentPlatformNotices = this.platformContext?.text === prefix ? this.platformContext.notices : platformTurnNotices(prefix);
   }
 
   private appendKnowledgeUpdate(input: SDKUserMessage, pending: Pending) {
     const notice=pending.turnNotice?.();
-    const notices = platformTurnNotices(this.platformInstructions ?? '');
+    const notices = this.platformContext?.notices ?? [];
     const batch = this.knowledgeUpdates.snapshot();
     const changes = renderKnowledgeChanges(batch);
     const previous = this.sentPlatformNotices;
@@ -452,6 +459,7 @@ export class ClaudeRuntime {
   }
 
   private publish() {
+    if (!this.listeners.size) return;
     const frame = this.snapshot();
     for (const listener of this.listeners) listener(frame);
   }
@@ -1326,15 +1334,16 @@ export class ClaudeRuntime {
 
   private sdkOptions(model?: string, providerEnvironment?: Record<string, string>) {
     const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
+    const current = this.platformContext;
     let platformPrefix = this.systemPlatformInstructions ?? '';
-    // A resumed coordinator can have an older project execution brief in its saved prefix.
-    if (this.platformInstructions && platformChannelRole(this.platformInstructions))
-      platformPrefix = this.platformInstructions;
-    const savedGuidance = platformRecordGuidance(platformPrefix);
-    if (savedGuidance && this.platformInstructions !== undefined) {
-      // Historical catalogs keep their original prefix. Current policy supersedes the saved rules.
-      const currentGuidance = platformRecordGuidance(this.platformInstructions) ?? '';
-      platformPrefix = platformPrefix.replace(savedGuidance, () => currentGuidance);
+    if (current && current.text !== platformPrefix) {
+      // A resumed coordinator can have an older project brief. Other threads
+      // retain the original catalog prefix but use the current guidance.
+      if (current.role) platformPrefix = current.text;
+      else {
+        const saved = platformRecordGuidance(platformPrefix);
+        if (saved) platformPrefix = platformPrefix.replace(saved, () => current.guidance ?? '');
+      }
     }
     const instructions = [this.instructions, platformPrefix].filter(Boolean).join('\n\n');
     const options: Options = {

@@ -3,6 +3,7 @@ import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
 import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata,settledExecution} from '../execution-checkpoints.js';
 import { getDb } from '../../../db/index.js';
 import { open } from 'fs/promises';
+import type { Stats } from 'node:fs';
 import { join } from 'path';
 import { resolveClaudeDir } from './archive.js';
 import { publicTokenCounters, tokenFields } from '../../conversation-usage.js';
@@ -89,6 +90,12 @@ export function saveClaudeSessionModelPreference(
         // File-only adapter fixtures do not have a database.
     }
 }
+function unchangedMetadata(path: string, info: Stats, cache = metadataIndex()) {
+    const previous = cache.get(path);
+    if (previous?.size === info.size && previous.inode === info.ino && previous.device === info.dev &&
+        previous.mtime === info.mtimeMs && previous.ctime === info.ctimeMs) return previous;
+}
+
 export async function indexedClaudeExecution(project:string,native:string) {
     if(!NATIVE_SESSION_ID_RE.test(native))return;
     const directory=resolveClaudeDir(project,true);
@@ -98,10 +105,8 @@ export async function indexedClaudeExecution(project:string,native:string) {
     if(!info)return;
     const live=claudeRuntimes.get(native);
     if(live)return live.executionState();
-    const previous=metadataIndex().get(path);
-    if(previous?.size===info.size && previous.inode===info.ino && previous.device===info.dev &&
-        previous.mtime===info.mtimeMs && previous.ctime===info.ctimeMs)
-        return settledExecution(previous.state)?previous.state:undefined;
+    const previous = unchangedMetadata(path, info);
+    if (previous) return settledExecution(previous.state) ? previous.state : undefined;
     return executionCheckpoint('claude',native,path,info)?.state;
 }
 
@@ -111,14 +116,23 @@ async function metadata(context: AgentContext) {
     if (!directory || !context.nativeId || !NATIVE_SESSION_ID_RE.test(context.nativeId))
         return empty;
     const path = join(directory, `${context.nativeId}.jsonl`);
+    // Preflight and dispatch both verify usage. A cache hit needs just a stat.
+    const cache = metadataIndex();
+    if (cache.has(path)) {
+        const info = await fileMetadata(path);
+        if (!info) return empty;
+        const cached = unchangedMetadata(path, info, cache);
+        if (cached) return cached;
+    }
     const file = await open(path, 'r').catch(() => null);
     if (!file)
         return empty;
     try {
-        const cache=metadataIndex();
-        const stat = await file.stat(), previous = cache.get(path);
-        if (previous?.size === stat.size && previous.inode === stat.ino && previous.device === stat.dev && previous.ctime === stat.ctimeMs && previous.mtime === stat.mtimeMs)
-            return previous;
+        const stat = await file.stat();
+        // Another reader can install the latest incremental totals while we open the file.
+        const updated = unchangedMetadata(path, stat, cache);
+        if (updated) return updated;
+        const previous = cache.get(path);
         const resume = previous && previous.inode === stat.ino && previous.device === stat.dev && previous.size < stat.size;
         const start = resume ? Math.max(previous.size, stat.size - 2 * 1024 * 1024) : Math.max(0, stat.size - 2 * 1024 * 1024);
         const state = resume ? { ...previous, totalUsage:{...previous.totalUsage}, missing:{...previous.missing}, requests:new Map(previous.requests) }

@@ -195,18 +195,30 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
             if (run?.input && timing.sdkPrepareMs !== undefined && messageId) {
               const { receivedAt, requestId } = run.input;
               const log = request.log;
+              // Freeze the counters at the first text write. More frames can
+              // arrive before the SDK reports this message back to the runtime.
+              const upstreamWaitMs = timing.upstreamHeadersMs + reads.waitMs;
+              const firstTextTiming = {
+                inputToSdkMs: timing.inputToSdkMs,
+                sdkToBridgeMs: timing.sdkToBridgeMs,
+                upstreamWaitMs,
+                backpressureMs,
+                bridgeProcessMs: timing.firstTextMs - upstreamWaitMs - backpressureMs,
+              };
               // The CLI may request an automatic title concurrently. Match the
               // SDK's actual root message, independent of HTTP completion order.
               const pending = run.firstText ??= new Map();
               if (pending.size >= 8) pending.delete(pending.keys().next().value!);
               pending.set(messageId, (sdkAt: number) => {
                 const publishedAt = performance.now();
-                log.info({
-                  inputReqId: requestId,
-                  bridgeToSdkMs: Math.round((sdkAt - now) * 1000) / 1000,
-                  sdkPublishMs: Math.round((publishedAt - sdkAt) * 1000) / 1000,
-                  inputToFirstTextMs: Math.round((publishedAt - receivedAt) * 1000) / 1000,
-                }, 'Claude first text timing');
+                const phases: Record<string, number> = {
+                  ...firstTextTiming,
+                  bridgeToSdkMs: sdkAt - now,
+                  sdkPublishMs: publishedAt - sdkAt,
+                  inputToFirstTextMs: publishedAt - receivedAt,
+                };
+                for (const key in phases) phases[key] = Math.round(phases[key] * 1000) / 1000;
+                log.info({ inputReqId: requestId, ...phases }, 'Claude first text timing');
               });
             }
           }
