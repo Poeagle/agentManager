@@ -9,7 +9,7 @@ import { isSessionTabPermanentlyClosed, savedSessionTabName } from '../services/
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { platformInvocationRoute } from '../services/platform-ai/api-registry.js';
 import { nativeConversationId } from '../services/session-identity.js';
-import { RemoteLinks } from '../services/remote-links.js';
+import { PairingError, RemoteLinks } from '../services/remote-links.js';
 import { userHasPermission } from '../services/rbac.js';
 
 const links = new WeakMap<FastifyInstance['server'], RemoteLinks>();
@@ -81,7 +81,7 @@ const pair = z.strictObject({
     .max(64)
     .regex(/^[^\x00-\x1f]+$/),
   trust: z.literal(true),
-  join: z.strictObject({ address: z.string().trim().max(500), code: z.string().trim().max(128) }).optional(),
+  join: z.strictObject({ address: z.string().trim().max(500), code: z.string().trim() }).optional(),
 });
 export const remoteInstanceRoutes: FastifyPluginAsync = async (app) => {
   const service = new RemoteLinks(getDb(), {
@@ -162,8 +162,9 @@ export const remoteInstanceRoutes: FastifyPluginAsync = async (app) => {
     reply.header('Cache-Control', 'private, no-store');
     try {
       return service.create(req.user!.id, data.data.tab_id, data.data.label, data.data.join);
-    } catch {
-      return reply.code(400).send({ error: '配对失败，请核对本机 agent、地址、配对码及已有连接' });
+    } catch (e) {
+      if (e instanceof PairingError) return reply.code(e.status).send({ code: e.code, error: e.message });
+      return reply.code(500).send({ code: 'pairing_failed', error: '未能确认配对是否保存，请刷新状态后再试。' });
     }
   });
   app.delete<{ Params: { id: string } }>('/remote-instances/:id', async (req, reply) => {

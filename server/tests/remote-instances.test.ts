@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { wireAddress } from '../src/services/remote-links.js';
+import { wireAddress } from '../src/shared/remote-pairing.js';
 
 it('requires a secure endpoint or an explicit private address, never URL credentials or redirects', () => {
   for (const value of [
@@ -84,6 +84,9 @@ it('pairs independent servers, authorizes only selected agents and delivers each
     expect((await a.request(path, 'POST', pair, { cookie: a.denied })).status).toBe(403);
     expect((await a.request(path, 'POST', { ...pair, trust: false })).status).toBe(400);
     expect((await a.request(path, 'POST', pair, { cookie: a.internal })).status).toBe(403);
+    const short = await a.request(path, 'POST', { ...pair, join: { address: b.origin, code: 'x'.repeat(15) } });
+    expect(short).toMatchObject({ status: 400, code: 'invalid_invite' });
+    expect(JSON.stringify(short)).not.toContain('x'.repeat(15));
     const invite = await a.request(path, 'POST', pair);
     await a.control('expire');
     expect((await a.request(path)).links[0].status).toBe('disabled');
@@ -93,7 +96,11 @@ it('pairs independent servers, authorizes only selected agents and delivers each
     expect(JSON.stringify(await a.request(path))).not.toContain(code);
     await a.control('inspect:' + code.split('.')[1]);
     const join = { ...pair, join: { code, address: a.origin } };
+    expect(
+      await b.request(path, 'POST', { ...pair, join: { code, address: 'http://public.example' } }),
+    ).toMatchObject({ status: 400, code: 'invalid_address' });
     expect((await b.request(path, 'POST', join)).status).toBe(200);
+    expect(await b.request(path, 'POST', join)).toMatchObject({ status: 409, code: 'duplicate_link' });
     const wait = async (fn: () => Promise<void>) => vi.waitFor(fn, { timeout: 15000, interval: 100 });
     await wait(async () => expect((await b.call('remote_list')).links[0].status).toBe('online'));
     expect((await a.call('remote_list')).links[0]).toMatchObject({

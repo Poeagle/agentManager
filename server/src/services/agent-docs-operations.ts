@@ -21,7 +21,7 @@ export const privateStartupEndpoints = new Set(['POST /api/restart', 'GET /api/n
 const entries = [
   ...operations('远程实例',[
     ['GET /api/remote-instances','remote.settings','管理员网页查看已配对实例与可用本机 agent',undefined,'user'],
-    ['POST /api/remote-instances','remote.pair','管理员网页配对远程实例','tab_id, label, trust=true, optional join {address, code}','user'],
+    ['POST /api/remote-instances','remote.pair','管理员网页配对远程实例、排查配对失败','tab_id, label, trust=true, optional join {address, code (80 chars)}. 400 invalid_invite/invalid_address, 403 agent_unavailable, 409 duplicate_link/link_limit, 500 pairing_failed','user'],
     ['DELETE /api/remote-instances/:id','remote.revoke','管理员网页撤销配对',undefined,'user'],
     ['WS /api/remote-instances/socket','remote.connect','实例间认证长连接',undefined,'internal'],
   ]),

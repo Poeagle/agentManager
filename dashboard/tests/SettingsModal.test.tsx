@@ -36,7 +36,7 @@ describe('settings', () => {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
-  it('pairs only through an administrator action, masks the invitation and revokes after confirmation',async()=>{
+  it('pairs only through an administrator action, shows the complete invitation by default and revokes after confirmation',async()=>{
     let paired=false;
     const calls:string[]=[];
     const data={agents:[{project:'Work',id:'local',name:'Review'}],links:[{link_id:'fixture',tab_id:'local',status:'pairing',label:'Mac',direction:'inbound'}]};
@@ -58,7 +58,13 @@ describe('settings', () => {
     expect(calls).toHaveLength(0);
     fireEvent.click(screen.getByRole('checkbox',{name:/我信任/}));
     fireEvent.click(screen.getByRole('button',{name:'生成配对码'}));
-    expect((await screen.findByLabelText(/一次性配对码/)).getAttribute('type')).toBe('password');
+    const invitation=await screen.findByLabelText('一次性配对码') as HTMLTextAreaElement;
+    expect(invitation.tagName).toBe('TEXTAREA');
+    expect(invitation.value).toBe('fixture-secret');
+    fireEvent.click(screen.getByRole('button',{name:'隐藏配对码'}));
+    expect(screen.getByLabelText('一次性配对码').getAttribute('type')).toBe('password');
+    fireEvent.click(screen.getByRole('button',{name:'显示配对码'}));
+    expect((screen.getByLabelText('一次性配对码') as HTMLTextAreaElement).value).toBe('fixture-secret');
     expect(JSON.parse(calls[0])).toEqual({label:'Mac',tab_id:'local',trust:true});
     expect(JSON.stringify(client.getQueryData(['remote-instances','alice']))).not.toContain('fixture-secret');
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
@@ -69,7 +75,43 @@ describe('settings', () => {
     confirm.mockRestore();
     fireEvent.click(screen.getByRole('button',{name:'加入配对'}));
     expect(screen.getByLabelText('对端服务地址')).toBeTruthy();
-    expect(screen.getByLabelText('对端配对码').getAttribute('type')).toBe('password');
+    expect(screen.getByLabelText('对端配对码').tagName).toBe('TEXTAREA');
+  });
+  it('checks the entire invitation locally, clears stale errors and preserves the agent when switching sides', async () => {
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url:string,init?:RequestInit)=>{
+      if(url!=='/api/remote-instances')return Response.json({clients:[]});
+      if(init?.method==='POST'){
+        posts.push(String(init.body));
+        return Response.json({error:'此配对已存在，请刷新状态。',code:'duplicate_link'},{status:409});
+      }
+      return Response.json({agents:[{project:'Work',id:'local',name:'Review'}],links:[]});
+    }));
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'远程实例'}));
+    await screen.findByRole('option',{name:/Review/});
+    const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
+    set('本机 agent','local');
+    set('对端名称','Mac');
+    fireEvent.click(screen.getByRole('button',{name:'加入配对'}));
+    set('对端服务地址','http://192.168.0.104:42011');
+    set('对端配对码','x'.repeat(15));
+    fireEvent.click(screen.getByRole('checkbox',{name:/我信任/}));
+    const connect=screen.getByRole('button',{name:'连接实例'});
+    fireEvent.click(connect);
+    expect(await screen.findByText(/15 个字符.*80/)).toBeTruthy();
+    expect(posts).toHaveLength(0);
+    set('对端配对码','x'.repeat(80));
+    expect(screen.getByText(/配对码格式/)).toBeTruthy();
+    const code='00000000-0000-4000-8000-000000000001.'+'x'.repeat(43);
+    set('对端配对码',' '+code+' ');
+    expect(screen.queryByText(/配对码格式/)).toBeNull();
+    fireEvent.click(connect);
+    await screen.findByText(/此配对已存在/);
+    expect(JSON.parse(posts[0])).toMatchObject({tab_id:'local',label:'Mac',join:{code}});
+    fireEvent.click(screen.getByRole('button',{name:'发起配对'}));
+    expect(screen.queryByText(/此配对已存在/)).toBeNull();
+    expect((screen.getByLabelText('对端名称') as HTMLInputElement).value).toBe('Mac');
   });
   it('does not expose remote pairing to ordinary users',async()=>{
     await mount();

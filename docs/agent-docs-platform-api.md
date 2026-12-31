@@ -50,6 +50,8 @@
 
 ## 远程实例
 
+7.67.0 起，管理员网页加入时校验完整的 80 字符配对码。`POST /api/remote-instances` 通过 `code` 区分配对码或地址错误（400 `invalid_invite`、`invalid_address`）、agent 不可用（403 `agent_unavailable`）、重复配对或达到容量（409 `duplicate_link`、`link_limit`）。500 `pairing_failed` 时先刷新确认保存状态。成功仅表示已保存，双方显示在线才能确认握手成功。
+
 7.66.0 新增 `remote.list` 和 `remote.send`，对应 `GET /api/agent-docs/remote` 和 `POST /api/agent-docs/remote`。使用当前 agent 身份和 MCP 的 `agents.remote_list`、`agents.remote_send`，参数与验收见[远程实例](../server/src/data/agent-skills/agent-docs/references/collaboration.md#远程实例)。跨实例派工以本机选定的 agent 为边界，双方没有通用平台 API 权限。网页 superAgent 发起新任务还须关联当前用户请求。
 
 管理员网页通过 `GET /api/remote-instances` 读取本人的配对和可选 agent，通过同路径 POST 提交 `tab_id`、`label`、`trust=true` 创建配对码，加入时附 `join={address,code}`。通过 `DELETE /api/remote-instances/:id` 撤销。仅实例服务使用 `WS /api/remote-instances/socket`，先校验配对身份，再接收消息。网页管理和内部连接均不开放给 agent 代调。

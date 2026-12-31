@@ -1,0 +1,101 @@
+.remote-panel {
+  max-width: 740px;
+  container-type: inline-size;
+  font-size: var(--text-ui-14);
+  line-height: 1.5;
+}
+.remote-panel .settings-panel-section-heading { align-items: center; }
+.remote-panel .settings-panel-section-heading p, .remote-panel .pair-link,
+.pair-line, .pair-count, .pair-status, .pair-switch, .pair-footer, .pair-trust {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.remote-panel .settings-panel-section-heading svg, .pair-trust input { flex: none; }
+.remote-panel .pair-link {
+  color: var(--text-secondary);
+  min-height: 30px;
+  font-size: var(--text-ui-13);
+  white-space: nowrap;
+}
+.remote-panel button:enabled { cursor: pointer; }
+.remote-panel .pair-link:hover { color: var(--accent-ink); }
+.remote-panel button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.pair-switch {
+  width: fit-content;
+  padding: 3px;
+  gap: 2px;
+  margin: 0 0 16px;
+  border-radius: 9px;
+  background: var(--bg-secondary);
+}
+.pair-switch button {
+  padding: 6px 18px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui-13);
+  font-weight: 500;
+}
+.pair-switch button[aria-pressed=true] {
+  background: var(--bg-primary);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--border),0 1px 3px #0000000a;
+  font-weight: 600;
+}
+.remote-panel fieldset, .pair-join, .pair-code { min-width: 0; margin: 0; padding: 0; border: 0; }
+.remote-panel fieldset, .pair-row { display: grid; gap: 16px; }
+.pair-row { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.remote-panel :is(select,input:not([type=checkbox])) { height: 36px; }
+.remote-panel .pair-code { margin-top: 12px; }
+.pair-line { flex-wrap: wrap; column-gap: 12px; margin-bottom: 4px; }
+.pair-count { margin-right: auto; color: var(--text-secondary); font: var(--text-ui-12) var(--code-font-family); }
+.pair-count[data-complete=true] { color: var(--usage-low); }
+.remote-panel .pair-code :is(textarea,input) {
+  display: block;
+  font: var(--text-ui-14)/1.55 var(--code-font-family);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  resize: none;
+  height: 4.4em;
+  padding: 8px 11px;
+}
+.remote-panel .pair-code textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 16%, transparent);
+}
+.remote-panel .pair-code textarea[aria-invalid=false]:focus-visible { border-color: var(--accent-ink); }
+.remote-panel .pair-code:has(.pair-count[data-complete=true]) textarea:focus-visible {
+  border-color: var(--usage-low);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--usage-low) 14%, transparent);
+}
+.remote-panel :is(textarea,input)[aria-invalid=true] { border-color: var(--error); }
+.remote-panel :is(.pair-entry p,.pair-join p,.pair-guide,[role=alert]) {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-ui-13);
+  overflow-wrap: anywhere;
+}
+.remote-panel .pair-guide { margin: 0; }
+.remote-panel p[role=alert],.remote-panel .pair-revoke:hover { color: var(--usage-high); }
+.pair-footer { border-top: 1px solid var(--border); padding-top: 16px; gap: 20px; justify-content: space-between; }
+.pair-footer button { min-height: 36px; }
+.pair-trust { gap: 8px; align-items: flex-start; color: var(--text-secondary); font-size: var(--text-ui-13); cursor: pointer; }
+.pair-trust input { margin: 3px 0 0; accent-color: var(--accent); width: 15px; height: 15px; }
+.pair-entry { border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.pair-status { color: var(--text-secondary); font-size: var(--text-ui-13); margin-right: auto; }
+.pair-status::before { content:""; height: 7px; width: 7px; border-radius: 50%; background: currentColor; }
+.pair-status[data-state=online] { color: var(--usage-low); }
+.pair-status[data-state=pairing] { color: var(--usage-mid); }
+.pair-entry + .pair-guide { margin-bottom: 14px; }
+@container (max-width: 540px) {
+  .pair-row { grid-template-columns: minmax(0,1fr); }
+  .pair-footer { flex-direction: column; align-items: stretch; gap: 12px; }
+  .pair-switch { width: 100%; }
+  .pair-switch button { flex: 1; padding-inline: 6px; }
+  .remote-panel fieldset, .pair-row { gap: 12px; }
+  .remote-panel .pair-code textarea { height: 6.1em; }
+  .remote-panel .settings-panel-section-heading { gap: 6px; align-items: start; }
+}
+@container (max-width: 285px) {
+  .remote-panel .pair-code textarea { height: 8em; }
+}

@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.66.0');
+    expect(contract.version).toBe('7.67.0');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');

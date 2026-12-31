@@ -1,3 +1,4 @@
+import { addressHelp, inviteIssue, wireAddress } from '../shared/remote-pairing.js';
 import type Database from 'better-sqlite3';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
@@ -99,17 +100,14 @@ function stream(socket: WebSocket, secret: string, challenge: string, client: bo
   };
 }
 
-export function wireAddress(value: string) {
-  const url = new URL(value);
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/') throw Error();
-  const local = /^(?:127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(
-    url.hostname,
-  );
-  if (!['https:', 'wss:'].includes(url.protocol) && !(local && ['ws:', 'http:'].includes(url.protocol)))
-    throw Error();
-  url.protocol = ['wss:', 'https:'].includes(url.protocol) ? 'wss:' : 'ws:';
-  url.pathname = '/api/remote-instances/socket';
-  return url.href;
+export class PairingError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
 }
 
 export class RemoteLinks {
@@ -198,9 +196,23 @@ export class RemoteLinks {
   }
   create(owner: string, tab: string, label: string, join?: { code: string; address: string }) {
     this.sweep();
-    if (!this.options.allowed(owner, tab) || this.rows().length >= 64) throw Error();
+    if (!this.options.allowed(owner, tab))
+      throw new PairingError('agent_unavailable', '本机 agent 已不可用，请刷新后重新选择。', 403);
+    if (this.rows().length >= 64)
+      throw new PairingError('link_limit', '本机已达到 64 条连接上限，请撤销不用的配对。', 409);
+    let url = '';
+    if (join) {
+      const issue = inviteIssue(join.code);
+      if (issue) throw new PairingError('invalid_invite', issue);
+      try {
+        url = wireAddress(join.address);
+      } catch {
+        throw new PairingError('invalid_address', addressHelp);
+      }
+    }
     const [link, token] = join ? z.tuple([id, opaque]).parse(join.code.split('.')) : [randomUUID(), key()];
-    const url = join ? wireAddress(join.address) : '';
+    if (this.link(link))
+      throw new PairingError('duplicate_link', '此配对已存在。请刷新状态，并确认在另一台设备上加入。', 409);
     const secret = sealAgentSecret(JSON.stringify({ invite: token, permanent: join ? key() : undefined }), link);
     this.db
       .prepare('INSERT INTO remote_links VALUES (?,?,?,?,?,?,?)')
