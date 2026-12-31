@@ -135,7 +135,7 @@ test('creates one upstream and selects its API key across managed project dialog
   }
 });
 
-for (const cli of ['opencode', 'deepseek', 'pi']) test(cli + ' pastes and sends an image and restores it on reload', async ({page}, info) => {
+for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' pastes and sends an image and restores it on reload', async ({page}, info) => {
   await prepareProjects(page);
   const id = 'attach' + cli + info.retry;
   const created = await page.request.post('/api/agent-management/' + cli + '/providers', {data:{

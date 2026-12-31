@@ -77,7 +77,7 @@ require('node:readline')
       return send({
         id,
         result: load ? {protocolVersion: 1, agentInfo:{name:'freehand'},
-          agentCapabilities: {loadSession:true, mcpCapabilities:{http:true}}} : sdk
+          agentCapabilities: {loadSession:true, promptCapabilities:{image:true}, mcpCapabilities:{http:true}}} : sdk
           ? { serverInfo: { name: 'deepseek-harness-sdk-runtime' } }
           : {
               protocolVersion: 1,

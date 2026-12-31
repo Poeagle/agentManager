@@ -12,6 +12,7 @@ import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { freehand } from '../src/services/agents/freehand/driver.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import type { Interaction, Setup } from '../src/services/agents/stdio/protocol.js';
+import { tabFileDirectory } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
 
 it('advertises only usable platform skill entries for filesystem-isolated engines', async () => {
@@ -173,7 +174,13 @@ except PermissionError:
         } finally {
           await new Promise<void>((resolve) => local.close(() => resolve()));
         }
-      } else expect(program.args).toContain('--unshare-all');
+      } else {
+        expect(program.args).toContain('--unshare-all');
+        const attachments = tabFileDirectory('tab', 'attachments');
+        expect(existsSync(attachments)).toBe(true);
+        const mount = program.args.indexOf(attachments);
+        expect(program.args.slice(mount - 1, mount + 2)).toEqual(['--ro-bind', attachments, attachments]);
+      }
       const post = (path: string) =>
         new Promise((resolve, reject) => {
           request({ socketPath: join(dir, 'api.sock'), path, method: 'POST' }, (res) => {

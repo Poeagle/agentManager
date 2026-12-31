@@ -14,7 +14,7 @@
 
 ## 会话附件
 
-7.48.0 起，`session.input` 支持 OpenCode、dsh 和 Pi 的图片和文件附件。用「会话发送附件」查询入口，见[发送图片和文件附件](../server/src/data/agent-skills/agent-docs/references/sessions.md#发送图片和文件附件)。
+7.48.0 起，`session.input` 支持 OpenCode、dsh 和 Pi 的图片和文件附件。7.56.0 起，Freehand 也支持这两种附件。用「会话发送附件」查询入口，见[发送图片和文件附件](../server/src/data/agent-skills/agent-docs/references/sessions.md#发送图片和文件附件)。
 
 ## 渠道后台回收
 

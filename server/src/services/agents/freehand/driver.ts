@@ -121,6 +121,7 @@ export const freehand: Driver = {
   mcpOnlySkills:
     "Use freehand mcp tools agent_manager to list tools and freehand mcp call agent_manager <tool> '<JSON>' to call them. For skill.read use tool skill with action read. Direct network access is disabled.",
   supportsQuestions: false,
+  supportsAttachments: true,
   ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),
   async program(setup) {
     const { context, gateway, remote } = setup;
@@ -147,7 +148,8 @@ export const freehand: Driver = {
     mkdirSync(sessions, { recursive: true, mode: 0o700 });
     const tab = context.session.id!;
     const artifacts = tabArtifactDirectory(tab, true);
-    const attachments = tabFileDirectory(tab, 'attachments');
+    // The sandbox may start before the first upload. Mount the directory for later turns.
+    const attachments = tabFileDirectory(tab, 'attachments', true);
     const dir = realpathSync(mkdtempSync('/tmp/octo-fh-'));
     const server = createServer((req, res) => {
       void route(setup, req, res).catch(() => res.destroy());

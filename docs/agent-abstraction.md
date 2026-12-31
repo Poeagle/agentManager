@@ -583,7 +583,7 @@ Codex 环境沿用 `native`、`provider:*` 和 `account:*` 标识以恢复既有
 
 声明 `attachments` 的适配器接收平台已校验的附件。普通文件通过文件名和授权路径引用交付，读取沿用引擎的文件权限。仅有附件时使用「请查看附件。」。实时消息和历史保存原文、位置和引用，图片编码仅用于原生提交。重试须保持同一消息 ID 的正文和附件一致。
 
-OpenCode 在 ACP 握手确认图片能力后发送 `prompt` 图片块，dsh 通过 SDK `contentBlocks` 发送，Pi 通过 `prompt` 或同一发送者的 `steer` 的 `images` 发送。模型明确不支持图片、图片读取失败或 ACP 未声明图片能力时，在投递前拒绝；模型能力未知时允许原生提交，最终以实际上游响应为准。Freehand 暂未声明附件能力。
+OpenCode 和 Freehand 在 ACP 握手确认图片能力后发送 `prompt` 图片块，dsh 通过 SDK `contentBlocks` 发送，Pi 通过 `prompt` 或同一发送者的 `steer` 的 `images` 发送。模型明确不支持图片、图片读取失败或 ACP 未声明图片能力时，在投递前拒绝；模型能力未知时允许原生提交，最终以实际上游响应为准。Freehand 启动时为本会话准备只读附件目录，启动后上传的文件也可读取。
 
 ### 附件存储与仓库边界
 

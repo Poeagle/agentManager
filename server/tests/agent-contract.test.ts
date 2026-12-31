@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.55.0');
+    expect(contract.version).toBe('7.56.0');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {
       const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);
@@ -187,10 +187,11 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child agents is rejected with 403');
     expect(contract.endpoints.find(e=>e.keywords?.includes('Pi 运行中插话')))
       .toMatchObject({path:'/api/sessions/:id/input',method:'POST',description:expect.stringContaining('same-writer steering')});
-    for (const keyword of ['dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件']) {
+    for (const keyword of ['dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图']) {
       const input = contract.endpoints.find(e => e.keywords?.includes(keyword));
       expect(input).toMatchObject({resource:'session', operations:['input'], method:'POST'});
       expect(input?.request?.attachments?.description).toContain('native images and file references');
+      expect(input?.request?.attachments?.description).toContain('Freehand');
     }
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
     expect(sendDescription).toContain('Immediate browser input');

@@ -30,7 +30,7 @@
 
 ### 发送图片和文件附件
 
-先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh 和 Pi 支持在 `session.input` 中传附件，Pi 运行中的同一发送者追问也支持。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
+先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 运行中的同一发送者追问也支持。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"attach-example-01","body":{"source":"conversation","client_id":"attach-message-01","input":"检查截图","attachments":[{"kind":"image","name":"截图.png","path":"<本会话上传返回的路径>"}]}}

@@ -149,7 +149,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
-  if (agent !== 'freehand') it('delivers pasted images and files with the native prompt and restores attachments after release', async () => {
+  it('delivers pasted images and files with the native prompt and restores attachments after release', async () => {
     const project = join(db.dir, 'project');
     mkdirSync(project);
     getDb().prepare("UPDATE projects SET path=? WHERE id='test'").run(project);
@@ -1313,14 +1313,9 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(unknown.input_modalities).toBeUndefined();
     const context = agentContext({ ...session, project_path: db.dir });
     const image = {kind:'image' as const, name:'shot.png', path:join(db.dir, 'missing.png')};
-    if (agent === 'freehand') {
-      expect(engine.descriptor.capabilities.attachments).toBe(false);
-      expect(await engine.input.submit(context, 'look', 'unsupported', [image])).toBe(false);
-    } else {
-      await expect(engine.input.submit(context, 'look', 'text-only', [image]))
-        .rejects.toMatchObject({submission:'rejected', message:expect.stringContaining('当前模型不支持图片')});
-      expect((await engine.history.read(context, {}))!.messages).toEqual([]);
-    }
+    await expect(engine.input.submit(context, 'look', 'text-only', [image]))
+      .rejects.toMatchObject({submission:'rejected', message:expect.stringContaining('当前模型不支持图片')});
+    expect((await engine.history.read(context, {}))!.messages).toEqual([]);
   });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
     const model = 'gpt-6.3-astra';
