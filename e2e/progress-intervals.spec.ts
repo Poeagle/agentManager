@@ -29,6 +29,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(activeChat).toBeVisible();
   await expect(chat.locator('.session-chat-editor')).toBeVisible();
   await page.screenshot({path:info.outputPath('desktop-workspace.png')});
+  await expect(chat.locator('.conversation-user-card')).toBeVisible();
   const geometry = await page.evaluate(() => {
     const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
     const tools = Array.from(document.querySelectorAll('.workspace-global-tool'));
