@@ -149,7 +149,7 @@ describe('settings', () => {
     fireEvent.click(screen.getByRole('button',{name:'远程实例'}));
     await screen.findByRole('option',{name:/Review/});
     fireEvent.change(screen.getByRole('combobox',{name:/本机 agent/}),{target:{value:'local'}});
-    fireEvent.change(screen.getByLabelText('对端名称'),{target:{value:'Mac'}});
+    fireEvent.change(screen.getByLabelText('对方设备备注'),{target:{value:'Mac'}});
     fireEvent.click(screen.getByRole('button',{name:'生成配对码'}));
     expect(calls).toHaveLength(0);
     fireEvent.click(screen.getByRole('checkbox',{name:/我信任/}));
@@ -163,15 +163,18 @@ describe('settings', () => {
     expect((screen.getByLabelText('一次性配对码') as HTMLTextAreaElement).value).toBe('fixture-secret');
     expect(JSON.parse(calls[0])).toEqual({label:'Mac',tab_id:'local',trust:true});
     expect(JSON.stringify(client.getQueryData(['remote-instances','alice']))).not.toContain('fixture-secret');
+    expect(screen.queryByRole('combobox', {name: '本机 agent'})).toBeNull();
+    expect(screen.getByText(/另一台设备.*已有配对码/)).toBeTruthy();
+    fireEvent.click(screen.getByText('详情'));
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
     await waitFor(()=>expect((screen.getByRole('button',{name:'撤销配对'}) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button',{name:'撤销配对'}));
     await waitFor(()=>expect(screen.queryByText('等待配对')).toBeNull());
-    await waitFor(()=>expect((screen.getByRole('button',{name:'加入配对'}) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(()=>expect((screen.getByRole('button',{name:'已有配对码'}) as HTMLButtonElement).disabled).toBe(false));
     confirm.mockRestore();
-    fireEvent.click(screen.getByRole('button',{name:'加入配对'}));
-    expect(screen.getByLabelText('对端服务地址')).toBeTruthy();
-    expect(screen.getByLabelText('对端配对码').tagName).toBe('TEXTAREA');
+    fireEvent.click(screen.getByRole('button',{name:'已有配对码'}));
+    expect(screen.getByLabelText('对方服务地址')).toBeTruthy();
+    expect(screen.getByLabelText('配对码').tagName).toBe('TEXTAREA');
   });
   it('checks the entire invitation locally, clears stale errors and preserves the agent when switching sides', async () => {
     const posts: string[] = [];
@@ -188,26 +191,73 @@ describe('settings', () => {
     await screen.findByRole('option',{name:/Review/});
     const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
     set('本机 agent','local');
-    set('对端名称','Mac');
-    fireEvent.click(screen.getByRole('button',{name:'加入配对'}));
-    set('对端服务地址','http://192.168.0.104:42011');
-    set('对端配对码','x'.repeat(15));
+    set('对方设备备注','Mac');
+    fireEvent.click(screen.getByRole('button',{name:'已有配对码'}));
+    set('对方服务地址','http://192.168.0.104:42011');
+    set('配对码','x'.repeat(15));
     fireEvent.click(screen.getByRole('checkbox',{name:/我信任/}));
-    const connect=screen.getByRole('button',{name:'连接实例'});
+    const connect=screen.getByRole('button',{name:'连接设备'});
     fireEvent.click(connect);
     expect(await screen.findByText(/15 个字符.*80/)).toBeTruthy();
     expect(posts).toHaveLength(0);
-    set('对端配对码','x'.repeat(80));
+    set('配对码','x'.repeat(80));
     expect(screen.getByText(/配对码格式/)).toBeTruthy();
     const code='00000000-0000-4000-8000-000000000001.'+'x'.repeat(43);
-    set('对端配对码',' '+code+' ');
+    set('配对码',' '+code+' ');
     expect(screen.queryByText(/配对码格式/)).toBeNull();
     fireEvent.click(connect);
     await screen.findByText(/此配对已存在/);
     expect(JSON.parse(posts[0])).toMatchObject({tab_id:'local',label:'Mac',join:{code}});
-    fireEvent.click(screen.getByRole('button',{name:'发起配对'}));
+    fireEvent.click(screen.getByRole('button',{name:'还没有配对码'}));
     expect(screen.queryByText(/此配对已存在/)).toBeNull();
-    expect((screen.getByLabelText('对端名称') as HTMLInputElement).value).toBe('Mac');
+    expect((screen.getByLabelText('对方设备备注') as HTMLInputElement).value).toBe('Mac');
+  });
+  it('keeps the connection list separate from setup and clears consent on changing sides', async () => {
+    const agents = [{project: 'Work', id: 'local', name: 'Review'}];
+    const links = [{link_id: 'fixture', tab_id: 'local', label: 'Mac', status: 'online', remote_name: 'Design',
+      remote_tab_id: 'remote-id', remote_engine: 'freehand'}];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({agents, links})));
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', {name: '远程实例'}));
+    await screen.findByText('在线');
+    expect(screen.queryByRole('combobox', {name: '本机 agent'})).toBeNull();
+    expect(screen.getByText('Review')).toBeVisible();
+    expect(screen.getByText('Design')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '添加配对'}));
+    expect(screen.getByRole('combobox', {name: '本机 agent'})).toHaveValue('local');
+    fireEvent.click(screen.getByRole('checkbox', {name: /我信任/}));
+    fireEvent.click(screen.getByRole('button', {name: '已有配对码'}));
+    expect(screen.getByRole('checkbox', {name: /我信任/})).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('配对码'), { target: { value: 'https://host.test\nshort' } });
+    expect(screen.getByLabelText('对方服务地址')).toHaveValue('https://host.test');
+    expect(screen.getByText(/5 个字符.*80/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '取消'}));
+    expect(screen.queryByRole('combobox', {name: '本机 agent'})).toBeNull();
+    expect(screen.getByText('Design')).toBeVisible();
+  });
+  it('keeps an issued code available if the list refresh and clipboard both fail', async () => {
+    let issued = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url !== '/api/remote-instances') return Response.json({ clients: [] });
+      if (init?.method === 'POST') {
+        issued = true;
+        return Response.json({ link_id: 'fixture', code: 'sample-only' });
+      }
+      if (issued) return Response.json({ error: '刷新失败' }, { status: 503 });
+      return Response.json({ agents: [{ project: 'Work', id: 'local', name: 'Review' }], links: [] });
+    }));
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '远程实例' }));
+    fireEvent.change(await screen.findByLabelText('对方设备备注'), { target: { value: 'Mac' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /我信任/ }));
+    fireEvent.click(screen.getByRole('button', { name: '生成配对码' }));
+    await screen.findByText('刷新失败');
+    fireEvent.click(screen.getByRole('button', { name: '复制地址和配对码' }));
+    await screen.findByText(/无法自动复制/);
+    expect(screen.getByLabelText('一次性配对码')).toHaveValue('sample-only');
+    expect(JSON.stringify(client.getQueryData(['remote-instances', 'alice']))).not.toContain('sample-only');
   });
   it('does not expose remote pairing to ordinary users',async()=>{
     await mount();
