@@ -526,6 +526,15 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   fireEvent.click(within(host).getByRole('button',{name:/查看今日项目排名/}));
   expect(await screen.findByText('文档')).toBeVisible();
   expect(screen.getByText('1.25')).toBeVisible();
+  vi.mocked(fetchJSON).mockImplementationOnce(async path=>{
+    const date=new URL(path,'http://localhost').searchParams.get('from');
+    const metrics={tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:8,total:8}}};
+    return {usage:{rows:[{date,hour:date+'T08:00:00+08:00',cwd:'/docs',project_name:'文档',
+      ...metrics,models:[{model:'demo',...metrics}]}],api_pricing:{currency:'CNY'},timezone:'Asia/Shanghai'}};
+  });
+  fireEvent.click(screen.getByRole('button',{name:'每小时'}));
+  expect(await screen.findByRole('button',{name:/调用次数/})).toHaveTextContent('8');
+  expect(screen.getByRole('cell',{name:'8'})).toBeVisible();
   act(()=>{client.setQueryData(['rbac-me'],{permissions:{}})});
   await waitFor(()=>expect(host).not.toHaveTextContent('0.00'));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -900,7 +909,8 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('provider:main',shared)]});
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[provider('claude-provider:team',shared)]});
   vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{status:'available',amount:7}:{
-    usage:{partial:true,progress:{history_state:'retained'},rows:[{project_name:'Project',cwd:'/fixture',date:'2026-12-31',
+    usage:{partial:true,progress:{history_state:'retained'},api_pricing:{currency:'CNY'},rows:[{project_name:'Project',cwd:'/fixture',date:'2026-12-31',
+      api_cost:{amount:0.034821072,coverage:{total:12,covered:12}},
       tokens:{total_tokens:249613},usd_coverage:{total:12,covered:12},estimated_usd:0.19}]},
   });
   render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={agent_id==='freehand'}
@@ -909,7 +919,12 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   fireEvent.click(button);
   const dialog=within(await screen.findByRole('dialog'));
   expect(await dialog.findByText('Project')).toBeVisible();
-  expect(dialog.getByText('12')).toBeVisible();
+  expect(dialog.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
+  expect(dialog.getByRole('cell',{name:'12'})).toBeVisible();
+  expect(dialog.getByRole('columnheader',{name:/Token.*CNY/})).toBeVisible();
+  expect(dialog.getByText(/0.0348 CNY/)).toBeVisible();
+  expect(dialog.queryByText(/0.19/)).toBeNull();
+  expect(dialog.queryByRole('button',{name:'本轮'})).toBeNull();
   expect(dialog.getByText(/历史回执/)).toBeVisible();
   expect(fetchJSON).toHaveBeenCalledWith(expect.stringContaining('/codex/environments/provider%3Amain/insights?'),expect.anything());
 });
