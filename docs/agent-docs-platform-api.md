@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.94.0 起，`upstream.detect` 接受每个 Key 独立的 `protocol`（`responses`、`chat_completions`、`anthropic_messages`、`gemini`），省略时自动识别。指定协议验证失败返回 400，不改用其他协议。
+
 7.90.0 起，会话命名和 AI 梦境共用已授权的账号模型。移除 `/api/platform-ai/config` 的读写、模型列表和连接测试四个入口。用「梦境账号模型」查 `memory.dream`，读取 `availableModels` 后可按范围指定模型，省略时使用执行者的授权账号。详见[后台模型推理](agent-abstraction.md#后台模型推理)。
 
 7.89.0 起，`memory.dream` 定时整理与 `pendingOnly=true` 同轮处理所有待查版本，模型按需读取关联正文。指定 `items` 的试跑仍严格限制在所选版本内。未处理的记忆保持待查，参见[梦境](tab-memory-and-knowledge.md#梦境)。

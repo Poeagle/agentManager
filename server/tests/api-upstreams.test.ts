@@ -221,7 +221,7 @@ it('creates the first key at an existing URL atomically and never forwards saved
   expect(proxy).not.toHaveBeenCalled();
 });
 
-it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforces write permission', async (mode) => {
+it.each(['auto','responses','chat_completions','gemini', 'anthropic_messages'])('uses the registered %s probe and enforces write permission', async (mode) => {
   const parent = await write(upstream);
   const upstreamId = parent.json().upstreams[0].id;
   const result = await write({
@@ -231,7 +231,7 @@ it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforc
     apiKey: 'fixture-only',
     fields: { models: ['m'], protocol: 'responses' },
   });
-  const port = mode === 'auto' ? apiKeyProbe : getAgent('claude').management.apiKeyProbe!;
+  const port = mode === 'anthropic_messages' ? getAgent('claude').management.apiKeyProbe! : apiKeyProbe;
   const detect = vi
     .spyOn(port, 'detect')
     .mockResolvedValue({ protocol: 'responses', models: [{ model: 'm', name: 'M' }] });
@@ -247,6 +247,7 @@ it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforc
   expect(response.statusCode).toBe(200);
   expect(response.body).not.toContain('fixture-only');
   expect(detect).toHaveBeenCalledOnce();
+  if (mode !== 'auto' && mode !== 'anthropic_messages') expect(detect.mock.calls[0].at(2)).toBe(mode);
   expect(detect.mock.calls[0][0]).toBe(upstream.baseUrl.slice(0, -1));
   expect(detect.mock.calls[0][1] === 'fixture-only').toBe(true);
 });
@@ -290,11 +291,12 @@ it('deduplicates equivalent stored keys, keeps bindings and edits without starti
     name: 'team',
     account: 'dev',
     group: 'A',
-    fields: { models: ['m'], protocol: 'responses' },
+    fields: { models: ['m'], protocol: 'chat_completions' },
   };
   const updated = await write(body);
   expect(updated.statusCode).toBe(200);
   expect(updated.body).not.toContain('same-fixture');
+  for (const id of ['codex','pi','deepseek']) expect(readAgentManagement(id).providers[0].fields.protocol).toBe('chat_completions');
   expect(updated.json().upstreams[0].keys).toHaveLength(1);
   expect(updated.json().upstreams[0].keys[0].name).toBe('team');
   expect(init).not.toHaveBeenCalled();
@@ -587,4 +589,19 @@ it('moves only the confirmed native and local bindings to one editable library k
     expect(modelAccounts.choices(user,'provider:'+apiAlias(agent,local))).toEqual([]);
   }
   expect((await write({action:'delete_key',id})).statusCode).toBe(409);
+});
+
+it('keeps four independent wire protocols under one upstream across reload and edit',async()=>{
+  const upstreamId=(await write(upstream)).json().upstreams[0].id;
+  const protocols=['responses','chat_completions','gemini','anthropic_messages'];
+  for (const protocol of protocols){
+    const result=await write({action:'save_key',upstreamId,name:protocol,apiKey:'fixture-'+protocol,fields:{models:['demo'],protocol}});
+    expect(result.statusCode).toBe(200);
+  }
+  const {listUpstreams}=await import('../src/services/agents/api-upstreams.js');
+  const read=()=>listUpstreams().find(x=>x.id===upstreamId)!.keys;
+  const selected=read().find(key=>key.name==='responses')!;
+  expect((await write({action:'save_key',id:selected.id,upstreamId,name:selected.name,fields:{models:['demo'],protocol:'gemini'}})).statusCode).toBe(200);
+  expect(read()).toHaveLength(4);
+  for (const key of read()) expect(key.fields.find(f=>f.key==='protocol')?.value).toBe(key.name==='responses'?'gemini':key.name);
 });

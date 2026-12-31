@@ -29,7 +29,7 @@ test('project descriptions have a separate column and long values stay inside de
   await row.getByRole('button',{name:`打开项目 ${name}`,exact:true}).scrollIntoViewIfNeeded();await expect(row.getByRole('button',{name:`打开项目 ${name}`,exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath(`project-columns-${width}.png`)});
  }
- await row.getByRole('button',{name:`展开项目 ${name} 的会话`,exact:true}).click();await expect(page.getByRole('table',{name:'项目会话',exact:true})).toBeVisible();
+ await row.getByRole('button',{name:`展开项目 ${name} 的会话`,exact:true}).click();await expect(page.getByRole('table',{name:'项目列表',exact:true}).getByRole('table')).toHaveCount(0);
 });
 
 test('project editor keeps a failed draft and retries only that file', async ({page}) => {

@@ -14,7 +14,7 @@ it('requires an explicit text review before sharing private Claude and Codex age
   } as Session))});
   vi.spyOn(api.sessions,'access').mockResolvedValue({users:[member],grants:[]});
   const onEdit=vi.fn();
-  vi.spyOn(api.agent,'conversation').mockResolvedValue({messages:[{id:'answer',role:'assistant',phase:'final',text:'可分享的答复'},{id:'internal',role:'assistant',phase:'commentary',text:'内部推理'}]} as any);
+  vi.spyOn(api.agent,'conversation').mockResolvedValue({messages:[{id:'answer',role:'assistant',phase:'final',text:'可分享的答复'},{id:'internal',role:'assistant',phase:'commentary',text:'内部推理'}]} as unknown as Awaited<ReturnType<typeof api.agent.conversation>>);
   render(<QueryClientProvider client={client}>
     <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',projectLevel:'write',drafts:{},saving:false,onEdit}}/>
   </QueryClientProvider>);
@@ -56,6 +56,7 @@ it('keeps failed agent edits for retry and caps actual access by the saved sessi
   expect(screen.queryByText(/无法共享给/)).toBeNull();
   for (const id of ['claude','codex']) {
     const select = await screen.findByRole('combobox',{name:`${id} 授权`});
+    expect(select.closest('table')).toBe(screen.getByRole('table',{name:'项目与工具权限'}));
     expect(within(select.closest('tr')!).getAllByRole('cell').at(-1)).toHaveTextContent('只读');
     await user.selectOptions(select,'delete');
     expect(within(select.closest('tr')!).getByText('待保存')).toBeVisible();

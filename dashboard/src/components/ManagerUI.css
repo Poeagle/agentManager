@@ -151,3 +151,17 @@
   .manager-navigation>div>div:first-child {display:none;}
   .manager-platform-header {min-height:42px;}
 }
+
+.manager-ui .monitor-tree > .data-table {min-width:1190px;}
+.manager-ui .monitor-tree > .data-table > thead .table-actions-column {min-width:0;z-index:2;}
+.manager-ui .monitor-tree > .data-table > :is(thead,tbody) > tr > :last-child:not([colspan]) {
+  position:sticky;right:0;background:var(--ops-surface);
+}
+.manager-ui .monitor-tree > .data-table > thead > tr > .table-actions-column {background:var(--ops-table-header);}
+.manager-ui .monitor-tree > .data-table .smart-table-heading {gap:2px;}
+.manager-ui .monitor-tree > .data-table .tree-child > td.tree-label {padding-left:36px;}
+.manager-ui .monitor-tree > .data-table .table-actions {justify-content:flex-end;}
+.manager-ui .monitor-tree > .data-table > tbody > tr:not(.table-detail-row) > td {
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+}
+.manager-ui .monitor-tree > .data-table > tbody > tr:not(.tree-child) > td {font-weight:500;}

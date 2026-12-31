@@ -4,20 +4,20 @@ import "./AgentManagementPanel.css";
 import "./ProviderModelTable.css";
 import {WalletUsageDetails} from './WalletUsageDetails';
 import {CustomerKeys} from './CustomerKeys';
-import {EngineChoices, UpstreamLibrary, keyColumnCount, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
+import {EngineChoices, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
 import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable, ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload, modelImageOverridesPayload} from './ModelPricing';
 import {ImageInputToggle, StatusToggle} from './StatusToggle';
 import {DefaultModelSelect, ProviderRateInput, ProviderConnectionFields} from './ProviderConnectionFields';
-import {Fragment, useEffect, useRef, useState} from "react";
+import {createElement, Fragment, useEffect, useRef, useState} from "react";
 import {useMutation, useQueries, useQuery, useQueryClient} from "@tanstack/react-query";
-import {ChevronRight, CircleAlert, Pencil, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2} from "lucide-react";
+import {CircleAlert, Pencil, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2} from "lucide-react";
 import {api, type AgentManagementField, type AgentManagementState, type AgentProviderState, type DetectedAgentModel} from "../lib/api";
 import {AgentIcon} from "./AgentIcon";
 import {Dialog} from "./Dialog";
-import {DataTable, TableDetailRow, TableExpandButton} from './table/DataTable';
+import {DataTable, TableFrame, TableDetailRow, TableExpandButton} from './table/DataTable';
 import {TableActionButton, TableActions} from './table/TableActions';
 import {useTableModel, type TableModel, type TableColumn} from './table/use-table-model';
 
@@ -116,9 +116,11 @@ function ApiProviderForm({
   const [apiKey, setApiKey] = useState('');
   const configured=!!field('envKey')?.configured && originalUrl===baseUrl;
   const [models,setModels]=useState(()=>storedApiModels(current));
-  const [messages,setMessages]=useState(field('protocol')?.value==='anthropic_messages');
-  const [protocol, setProtocol] = useState<'responses'|'chat_completions'|'gemini'|'anthropic_messages'|null>(
-    current ? messages?'anthropic_messages':field('protocol')?.value==='gemini'?'gemini':field('protocol')?.value==='chat_completions'?'chat_completions':'responses' : null);
+  type Protocol=NonNullable<Parameters<typeof api.agentManagement.detectKey>[0]['protocol']>;
+  const savedProtocol=field('protocol')?.value;
+  const initial:Protocol|null=current?(savedProtocol==='anthropic_messages'||savedProtocol==='gemini'||savedProtocol==='chat_completions'?savedProtocol:'responses'):null;
+  const [protocol,setProtocol]=useState(initial);
+  const [requested,setRequested]=useState<Protocol|'auto'>(initial??'auto');
   const [selectedModels, setSelectedModels] = useState<string[]>(current?.models??[]);
   const [defaultModel, setDefaultModel] = useState(current?.defaultModel??'');
   const rateChanged=!rateField?.readOnly&&rate.trim()!==originalRate;
@@ -135,7 +137,7 @@ function ApiProviderForm({
   const detect = useMutation({
     onError:(error,version)=>{if(version===probeVersion.current)setProbeError(error);},
     mutationFn: async (version:number) => {
-      const result=shared?await api.agentManagement.detectKey({...parent,apiKey,protocol:messages?'anthropic_messages':undefined,...(current&&{providerId:id})}):await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey, ...(current && {providerId:id}) });
+      const result=shared?await api.agentManagement.detectKey({...parent,apiKey,protocol:requested==='auto'?undefined:requested,...(current&&{providerId:id})}):await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey, ...(current && {providerId:id}) });
       return {...result,version};
     },
     onSuccess: (result) => {
@@ -220,9 +222,13 @@ function ApiProviderForm({
       if (canCreate) create.mutate('save');
     }}>
       <div className="agent-management-section-title"><h4>{shared?baseUrl:'连接配置'}</h4>
-        {shared&&<select aria-label="探测协议" disabled={busy||readOnly} value={messages?'messages':'auto'}
-          onChange={e=>{setMessages(e.target.value==='messages');clearProbe();setModelDirty(true);}}>
-          <option value="auto">自动识别协议</option><option value="messages">Anthropic Messages</option>
+        {shared&&<select aria-label="Key 协议" disabled={busy||readOnly||field('protocol')?.readOnly} value={requested}
+          onChange={e=>{setRequested(e.target.value as typeof requested);clearProbe();setModelDirty(true);}}>
+          <option value="auto">自动识别协议</option>
+          <option value="responses">OpenAI Responses</option>
+          <option value="chat_completions">OpenAI Chat Completions</option>
+          <option value="anthropic_messages">Claude Messages</option>
+          <option value="gemini">Gemini generateContent</option>
         </select>}
         {protocol&&!(direct&&protocol==='gemini')&&<span className="provider-protocol" role="status">已识别为 {direct&&protocol==='chat_completions'?'Chat Completions':recognizedProtocol(protocol)}。</span>}
         {current&&<label><StatusToggle aria-label="启用 Provider" checked={enabled} disabled={readOnly||busy} onChange={event=>setEnabled(event.target.checked)}/></label>}
@@ -415,34 +421,36 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     </div>
     : provider ? <ProviderModelsExpansion agentId={agentId} imagesInNativeConfig={editors?.imagesInNativeConfig} provider={provider} detected={[]} readOnly={readOnly||!canOpen} onChanged={onChanged}/> : null);
   const modelLabel = `Provider ${name} 的模型`;
+  if(library && phone)return <PhoneKeyRow row={library} expanded={expanded} toggle={onToggle}
+    balance={balance} rate={rateButton} actions={<button type="button" aria-label={label} disabled={!canOpen} onClick={onOpen}>{action}</button>}>
+    {models}
+  </PhoneKeyRow>;
   if(library)return <>
     <tr className="library-row">
-      <td><TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/></td>
       <td title={name}><strong>{name}</strong></td>
+      <td>{library.protocol}</td>
       <td>{library.account||'—'}</td><td>{library.group||'—'}</td>
       <td title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</td>
       <td className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</td>
       <td>{state}</td><td className="agent-provider-balance">{balance??'—'}</td>
       <KeyUsageCells row={library}/>
-      <td><TableActions><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
+      <td><TableActions><TableActionButton aria-label={(expanded?'收起':'展开')+modelLabel} aria-expanded={expanded} onClick={onToggle}>{expanded?'收起':'查看'}</TableActionButton><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
     </tr>
-    {expanded&&<TableDetailRow columnCount={keyColumnCount}><WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
+    {expanded&&<TableDetailRow columnCount={library.columnCount}><WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
   </>;
-  if (phone) return <li>
-    <div className="phone-provider-row">
-      <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" disabled={!canOpen} onClick={onOpen}>
-        <strong>{name}</strong>
-        <span>{agent.label} · {row.auth}{!rateButton && rate != null && ` · ${rate}×`}</span>
-        {balance && <span className="phone-provider-balance">{balance}</span>}
-        {state}
-        <ChevronRight size={18} aria-hidden/>
-      </button>
-      {rateButton}
-      <button type="button" className="phone-provider-models"
-        aria-label={modelLabel} aria-expanded={expanded} onClick={onToggle}>模型<ChevronRight size={14}/></button>
-    </div>
-    {models && <div className="phone-provider-detail">{models}</div>}
-  </li>;
+  if (phone) return <>
+    <tr className="phone-account-row">
+      <td title={name}><button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" disabled={!canOpen} onClick={onOpen}>{name}</button></td>
+      <td>{agent.label}</td>
+      <td>{state}</td>
+      <td><button type="button" className="phone-provider-models" aria-label={modelLabel} aria-expanded={expanded} onClick={onToggle}>{expanded?'收起':'查看'}</button></td>
+    </tr>
+    {expanded && <TableDetailRow columnCount={4}>
+      <div className="phone-key-actions"><strong>{name}</strong><button type="button" disabled={!canOpen} onClick={onOpen}>{action}</button></div>
+      <div>{row.auth} {rateButton??(rate!=null?rate+'×':'')} {balance}</div>
+      {models}
+    </TableDetailRow>}
+  </>;
   return <Fragment><tr>
     <td><TableExpandButton expanded={expanded} label={modelLabel} onClick={onToggle}/></td>
     <td><strong title={name}>{name}</strong></td>
@@ -463,7 +471,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
 type ProviderDialog = {type:'add'; agentId:string; kind:string} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
-export function AgentManagementPanel({readOnly = false, phone = false,administrator=false}: {readOnly?:boolean; phone?:boolean;administrator?:boolean}) {
+export function AgentManagementPanel({readOnly = false, phone = false,administrator=false,usage}: {usage?:React.ReactNode;readOnly?:boolean; phone?:boolean;administrator?:boolean}) {
   const client = useQueryClient();
   const [settingsPage,setSettingsPage] = useState<'api'|'accounts'|'models'|'customers'>('api');
   const [expandedProviders,setExpandedProviders] = useState<Set<string>>(()=>new Set());
@@ -589,11 +597,12 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const legacy=rows.filter(isApi).map(row=>({id:row.key,provider:row.provider!,origin:row.state.agent.label,status:rowStatus(row),balanceId:row.balanceId,content:(key:KeyData)=>entry(row,key)}));
   const emptyMessage = pageRows.length ? '没有符合筛选条件的 Provider' : '暂无配置';
   const add = catalog.isPending || !catalogs.length ? undefined : ()=>setDialog({type:'add',agentId:catalogs[0].id,kind:'account'});
-  const tabs=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
+  const pages=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
     {([['api','API 上游'],['accounts','官方账号'],['models','模型资料']] as const).map(([id,label])=>
       <button type="button" key={id} role="tab" aria-selected={settingsPage===id} onClick={()=>{setSettingsPage(id);setSearch('');}}>{label}</button>)}
     {administrator&&!readOnly&&<button type="button" role="tab" aria-selected={settingsPage==='customers'} onClick={()=>setSettingsPage('customers')}>模型 API</button>}
   </div>;
+  const tabs=phone ? <div className="phone-provider-nav">{pages}{usage}</div> : pages;
   if(settingsPage==='customers'&&administrator&&!readOnly)return <div className="agent-management-page">{tabs}<CustomerKeys/></div>;
   const navigation=<>
     {tabs}
@@ -610,7 +619,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   </>;
   return <div className="agent-management-page">
     {settingsPage==='api'?<>
-      <UpstreamLibrary nav={tabs} addProvider={!readOnly && providerActions.map(({agent,label})=><button type="button" className="agent-management-button"
+      <UpstreamLibrary phone={phone} nav={tabs} addProvider={!readOnly && providerActions.map(({agent,label})=><button type="button" className="agent-management-button"
         key={agent.id} onClick={()=>setDialog({type:'add',agentId:agent.id,kind:'api'})}>{label}</button>)} readOnly={readOnly} upstreams={catalog.data?.upstreams??[]} legacy={legacy} engines={engines}
         refresh={refresh} loading={catalog.isFetching} renderKey={props=><ApiProviderForm shared={props} agentId="" current={props.current}
           readOnly={readOnly} onClose={finish} onEditingChange={props.onEditingChange} onBusyChange={props.onBusyChange}/>}/>
@@ -626,7 +635,8 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     {phone ? catalog.isPending ? <p role="status">正在读取 Provider…</p>
       : catalog.isError ? <div role="alert" className="agent-management-error-box">{catalog.error.message}<button onClick={refresh}>重试</button></div>
       : !table.rows.length ? <p role="status">{emptyMessage}</p>
-      : <ul className="phone-provider-list" role="list" aria-label="Agent Provider">{entries}</ul>
+      : <TableFrame label="Agent Provider" className="phone-key-wrap" fitWidth tableClassName="phone-account-table" pagination={false}
+          header={<><th>账号</th><th>引擎</th><th>状态</th><th>操作</th></>}>{entries}</TableFrame>
       : <DataTable label="Agent Provider" model={table} actions actionsWidth={80} expandable minWidth={880} resetPageKey={term} className="agent-provider-table"
         loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
         empty={!table.rows.length} emptyMessage={emptyMessage}>{entries}</DataTable>}
@@ -649,7 +659,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
         </div>
         {dialog.kind==='api'&&MessagesEditor?<MessagesEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='account' && AccountEditor ? <AccountEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : Login && <Login agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>}
+          : Login && createElement(Login, {agentId:dialog.agentId, readOnly, onConnected:finish, onBusyChange:setBusy})}
       </> : editRow && <>
         {editRow.state.providerManagement?.editor==='api' && editProvider ?
           <ApiProviderForm key={editRow.key} agentId={editRow.state.agent.id} current={editProvider}

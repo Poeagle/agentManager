@@ -143,7 +143,7 @@
 .permission-compact {display:none}
 .permission-detail small.permission-compact {font-size:var(--text-ui-11);line-height:1rem}
 .engine-access-table th:first-child {width:25%}
-.engine-access-table .data-table td:first-child {white-space:normal;overflow-wrap:anywhere}
+.engine-access-table .data-table td:first-child {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .engine-access-table .row-expand {margin-right:5px;vertical-align:middle}
 .engine-access-table th:last-child {width:156px}
 .project-permission-table>.data-table>thead>tr>th:first-child {width:34%}
@@ -195,7 +195,7 @@
   .feature-table:not(.personal) .data-table tr>:first-child:not([colspan]) {display:none}
   .feature-table:not(.personal) .permission-compact {display:block}
   .feature-table th:nth-child(2) {width:39%}
-  .project-permission-name {gap:3px;flex-wrap:wrap}
+  .project-permission-name {gap:3px;flex-wrap:nowrap}
   .project-permission-name strong {flex:1;min-width:42px}
   .manager-ui .project-permission-table>.data-table>tbody>.table-detail-row>.detail-cell {padding:5px}
   /* Reserve room for the project and revoke action even when tool columns overflow. */

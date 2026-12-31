@@ -44,6 +44,7 @@ const engines = z
       new Set(values).size === values.length &&
       values.every((v) => agentDescriptors().some((d) => d.id === v) && !!getAgent(v).management.initializeApiKey),
   );
+const keyProtocol = z.enum(['responses', 'chat_completions', 'gemini', 'anthropic_messages']);
 const input = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('save_upstream'),
@@ -68,7 +69,7 @@ const input = z.discriminatedUnion('action', [
     enabled: z.boolean().optional(),
     apiKey: z.string().optional(),
     fields: z.strictObject({
-      protocol: z.enum(['responses', 'chat_completions', 'gemini', 'anthropic_messages']),
+      protocol: keyProtocol,
       models: z.array(z.string()),
       availableModels: z.array(z.string()).optional(),
       defaultModel: z.string().optional(),
@@ -79,7 +80,7 @@ const input = z.discriminatedUnion('action', [
     }),
   }),
 ]);
-function describe(p: StoredProvider, baseUrl: string): AgentProviderState {
+function describe(p: StoredProvider, baseUrl: string, fixed: boolean): AgentProviderState {
   const { id, name, enabled, fields } = p;
   const defaults = Object.fromEntries(
     Object.entries(fields)
@@ -108,9 +109,15 @@ function describe(p: StoredProvider, baseUrl: string): AgentProviderState {
         label: key,
         type: 'text' as const,
         value: fields[key],
+        ...(key === 'protocol' && fixed && { readOnly: true }),
       })),
     ],
   };
+}
+
+function fixedProtocol(members: KeyRef[]) {
+  if (members.some(m => hasNativeBinding(m.record.fields.apiBindings))) return 'responses';
+  return members.map(m => legacyBinding(m.agent)?.protocol).find(Boolean);
 }
 
 function describeKey(members: KeyRef[]) {
@@ -126,9 +133,10 @@ function describeKey(members: KeyRef[]) {
   fields.models = [...models];
   fields.availableModels = [...new Set([...models, ...available])];
   fields.defaultModel = fields.defaultModel || fields.models[0];
-  fields.protocol = legacyBinding(first.agent)?.protocol || fields.protocol || 'responses';
+  const fixed = fixedProtocol(members);
+  fields.protocol = fixed || fields.protocol || 'responses';
   return {
-    ...describe({ ...record, id: route, fields }, url),
+    ...describe({ ...record, id: route, fields }, url, !!fixed),
     sources: members.flatMap(m => m.agent !== library ? [m.agent + ':' + m.record.id]
       : Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : []),
     aliases: [...new Set(members.map((m) => m.record.name))],
@@ -164,7 +172,7 @@ function probeCredentials(body: unknown) {
       baseUrl: z.string().optional(),
       providerId: id.optional(),
       apiKey: z.string().optional(),
-      protocol: z.literal('anthropic_messages').optional(),
+      protocol: keyProtocol.optional(),
     })
     .safeParse(body);
   if (!parsed.success) fail('探测参数不正确');
@@ -188,11 +196,16 @@ function probeCredentials(body: unknown) {
 }
 export async function detectUpstream(body: unknown) {
   const { url, key, protocol } = probeCredentials(body);
-  const probe = protocol ? agentDescriptors()
-    .map((a) => getAgent(a.id).management.apiKeyProbe)
-    .find((p) => p?.mode === protocol) : apiKeyProbe;
-  if (!probe) fail('不支持此协议');
-  const result = await probe.detect(url, key);
+  let result;
+  if (protocol === 'anthropic_messages') {
+    const probe = agentDescriptors()
+      .map((a) => getAgent(a.id).management.apiKeyProbe)
+      .find((p) => p?.mode === protocol);
+    if (!probe) fail('不支持此协议');
+    result = await probe.detect(url, key);
+  } else {
+    result = await apiKeyProbe.detect(url, key, protocol);
+  }
   if (JSON.stringify(result).includes(key)) fail('探测失败');
   return result;
 }
@@ -339,8 +352,9 @@ export async function changeUpstreams(body: unknown, user: string) {
       initialize = data.initialize;
       return;
     }
-    if (data.action === 'save_key' && data.fields.protocol !== 'responses' && members?.some(m => hasNativeBinding(m.record.fields.apiBindings)))
-      fail('本机原生连接需要 Responses 协议',409);
+    const fixed = members && fixedProtocol(members);
+    if (data.action === 'save_key' && fixed && data.fields.protocol !== fixed)
+      fail(fixed === 'responses' ? '本机原生连接需要 Responses 协议' : '原生绑定不支持切换协议',409);
     if (data.action === 'delete_key' || data.enabled === false) {
       for (const m of members ?? []) {
         if (hasNativeBinding(m.record.fields.apiBindings))
@@ -409,10 +423,7 @@ export async function changeUpstreams(body: unknown, user: string) {
           account,
           group,
           baseUrl,
-          protocol:
-            legacyBinding(agent)?.protocol ?? (member && member !== selected
-              ? (prior?.fields.protocol ?? f.protocol)
-              : f.protocol),
+          protocol: f.protocol,
           models,
           availableModels: available,
           defaultModel,

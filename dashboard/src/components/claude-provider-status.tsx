@@ -1,18 +1,15 @@
-import {WalletUsageButton} from './WalletUsageDetails';
-import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
-import {useEffect,type ReactNode} from 'react';
+import {useEffect} from 'react';
 import {fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api';
 import {hasPermission} from '../lib/permissions';
-import type {AgentDescriptor} from '../lib/agents';
-import {balanceError, formatWalletBalance, ProviderUrl, WalletOverview} from './CodexEngineBalance';
+import {formatWalletBalance} from './CodexEngineBalance';
 import {boundEnvironment, useClaudeEnvironments, useClaudeProviderList} from './provider-lists';
-import {ProviderDialog} from './ProviderDialog';
-import {useProviderUsage} from './ProviderUsageReport';
+import type {ProviderPage} from './ProviderDialog';
+import {ClaudeReport} from './ClaudeReport';
 
 const base = (id:string) => '/claude/environments/' + encodeURIComponent(id);
-type Wallet = Omit<CodexEngineBalance,'auth_mode'>&{stale?:boolean;lastSuccessAt?:string};
+export type Wallet = Omit<CodexEngineBalance,'auth_mode'>&{stale?:boolean;lastSuccessAt?:string};
 
 function walletOptions(id: string, refresh = false) {
   return queryOptions({
@@ -53,32 +50,10 @@ export function useClaudeSessionStatus(id: string) {
   };
 }
 
-function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:UseQueryResult<Wallet>;actions:ReactNode}) {
-  const report = useProviderUsage(['claude-insights',id], base(id)+'/insights', true, {numericOnly:true, live:true});
-  const data = wallet.isError ? undefined : wallet.data;
-  const status = wallet.isPending ? '读取中…' : wallet.isError ? '读取失败'
-    : data?.stale ? '过期 · 上次成功值' : data?.error ? balanceError(data.error) : data?.status==='available' ? '有效' : '未确认';
-  return <div className="codex-insights ci-claude-report">
-    <section className="ci-section ci-api-overview">
-      <WalletOverview minWidth={750} fields={[
-        ['钱包余额',wallet.isPending ? '读取中…' : formatWalletBalance(data?.amount,undefined)],
-        ['今日实际扣费',formatWalletBalance(data?.todayActualCost,undefined)],
-        ['今日预估费用',report.estimate],
-        ['Key 状态',status],
-        ['读取时间',data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'],
-        ['URL',<ProviderUrl value={data?.origin}/>],
-        ['Provider',<WalletUsageButton name={name} data={data}/>],
-      ]}/>
-    </section>
-    {report.tableContent({actions})}
-  </div>;
-}
-
-export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSettings,onClose}: {
-  agent:AgentDescriptor; isAdmin:boolean; canReadAgents:boolean; canReadSettings:boolean; onClose:()=>void;
-}) {
+export function useMessagePages(list: ReturnType<typeof useClaudeProviderList>, isAdmin: boolean,
+  canReadAgents: boolean, canReadSettings: boolean): ProviderPage[] {
   const client = useQueryClient();
-  const {rows, state, management, environments} = useClaudeProviderList(canReadAgents, canReadSettings);
+  const {rows, state, management, environments} = list;
   const auth = state?.authentication;
   const reports = isAdmin && canReadAgents;
   useEffect(()=>{
@@ -112,11 +87,12 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
     {canReadAgents && canReadSettings && management.isError && <span role="alert">读取 Claude Code 配置失败</span>}
     {(!reports||!selected)&&refreshButton(selected?.id)}
   </div>;
-  return <ProviderDialog agent={agent} providers={rows} query={canReadAgents ? environments : management}
-    onClose={onClose} summary={summary} statusFor={({id,name})=>{
-      return {title:name, value:walletAmount(wallets.get(id))};
-    }} renderPage={({id,name})=>{
-      const wallet = wallets.get(id);
-      return wallet ? <ClaudeReport id={id} name={name} wallet={wallet} actions={refreshButton(id)}/> : <p className="ci-observation">余额与用量仅管理员可查看。</p>;
-    }}/>;
+  return rows.map(row => {
+    const {id,name} = row;
+    const wallet = wallets.get(id);
+    const url=row.provider?.fields?.find(field=>field.key==='baseUrl')?.value;
+    return {id, name, origin:wallet?.data?.origin??(typeof url==='string'?url:undefined), account:wallet?.data?.accountName, summary:summary(row), status:{title:name, value:walletAmount(wallet)},
+      content: wallet ? <ClaudeReport id={id} url={base(id)+'/insights'} name={name} wallet={wallet} actions={refreshButton(id)}/>
+        : <p className="ci-observation">余额与用量仅管理员可查看。</p>};
+  });
 }

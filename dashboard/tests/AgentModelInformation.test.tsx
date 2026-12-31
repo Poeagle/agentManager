@@ -1,5 +1,5 @@
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {render,screen,within} from '@testing-library/react';
+import {render,screen,within,fireEvent} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {AgentModelInformation} from '../src/components/AgentModelInformation';
 import {api} from '../src/lib/api';
@@ -105,5 +105,20 @@ it('shows verified Claude context and release metadata from the official catalog
  expect(row).toHaveTextContent('2026-09-28');
  expect(row).toHaveTextContent('1,000,000');
  expect(row).toHaveTextContent('$2');
+ client.clear();
+});
+
+it('collapses a repeated vendor without hiding models from other vendors',async()=>{
+ const models=['one','two','three'].map((model,index)=>({model,vendor:index<2?'Alpha':'Beta',providers:[]}));
+ vi.mocked(api.agentManagement.modelCatalog).mockResolvedValue({models});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ render(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
+ const table=within(await screen.findByRole('table',{name:'模型资料'}));
+ fireEvent.click(await table.findByRole('button',{name:'收起厂商 Alpha'}));
+ expect(table.queryByText('two')).toBeNull();
+ expect(table.getByText('three')).toBeVisible();
+ fireEvent.click(table.getByRole('button',{name:'展开厂商 Alpha'}));
+ fireEvent.click(table.getByRole('button',{name:'查看模型 two'}));
+ expect(screen.getByRole('dialog',{name:'two 模型资料'})).toHaveTextContent('Alpha');
  client.clear();
 });

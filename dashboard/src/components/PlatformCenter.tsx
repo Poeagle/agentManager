@@ -59,6 +59,8 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
   });
   const canConfigure = allowed.some(section => section.id === 'agents');
   const canReadAgents = hasPermission(query.data, 'agent_api');
+  const usage = <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}
+    canReadAgents={canReadAgents} canReadSettings={canConfigure}/>;
   const showProviders = phoneMenu && (canConfigure || canReadAgents);
   const configReadOnly = !hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write');
   const current = showProviders && selected === 'providers' ? {id:'providers', label:'Provider'} :
@@ -153,13 +155,9 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
                   {current.id === 'settings' && <SettingsPanel userId={currentUser.id} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
-                  {current.id === 'providers' && detail && <>
-                    <div className="phone-provider-status" role="group" aria-label="Provider 用量">
-                      <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}
-                        canReadAgents={canReadAgents} canReadSettings={canConfigure}/>
-                    </div>
-                    {canConfigure && <AgentManagement administrator={currentUser.role==='admin'} phone readOnly={configReadOnly} />}
-                  </>}
+                  {current.id === 'providers' && detail && (canConfigure
+                    ? <AgentManagement administrator={currentUser.role==='admin'} phone usage={usage} readOnly={configReadOnly} />
+                    : <div className="phone-usage-only">{usage}</div>)}
                   {current.id === 'agents' && <AgentManagement administrator={currentUser.role==='admin'} readOnly={configReadOnly} />}
                   {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}

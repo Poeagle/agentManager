@@ -1,6 +1,6 @@
-import {useId, useState, type KeyboardEvent, type ReactNode} from 'react';
+import {upstreamName} from '../lib/upstream-name';
+import {Fragment,useId, useState, type KeyboardEvent, type ReactNode} from 'react';
 import type {UseQueryResult} from '@tanstack/react-query';
-import type {AgentDescriptor} from '../lib/agents';
 import {Dialog} from './Dialog';
 import './CodexAccountInsights.css';
 
@@ -23,24 +23,46 @@ export function ProviderTabs({label,children,className=''}: {label:string;childr
   </div>;
 }
 
-export function ProviderDialog<T extends {id:string; name:string}>({agent, providers, query, onClose, summary, statusFor, renderPage}: {
-  agent: AgentDescriptor;
-  providers: T[];
-  query: Pick<UseQueryResult, 'isPending' | 'isFetching' | 'isError' | 'isSuccess' | 'refetch'>;
+export type ProviderPage = {
+  id: string;
+  name: string;
+  origin?:string;
+  account?:string;
+  official?:boolean;
+  status?: {value?: string; color?: string; title: string};
+  summary?: ReactNode;
+  content: ReactNode;
+};
+
+export function ProviderDialog({providers, errors, onClose}: {
+  providers: ProviderPage[];
+  errors?: Pick<UseQueryResult, 'isFetching' | 'refetch'>[];
   onClose: () => void;
-  summary?: (selected:T|undefined) => ReactNode;
-  statusFor: (provider:T) => {value?:string; color?:string; title:string};
-  renderPage: (provider:T) => ReactNode;
 }) {
   const tabId = useId();
   const [selectedId, setSelectedId] = useState<string>();
   const selected = providers.find(provider => provider.id === selectedId) ?? providers[0];
-
+  const groups = new Map<string,ProviderPage[]>();
+  for (const page of providers) {
+    const host=page.origin && URL.canParse(page.origin)?new URL(page.origin).host:undefined;
+    const key=host?'host:'+host:page.official?'official':'page:'+page.id;
+    const members=groups.get(key)??[];
+    members.push(page);
+    groups.set(key,members);
+  }
+  const tabsData=Array.from(groups,([key,members])=>{
+    const first=members[0];
+    const host=key.startsWith('host:')?key.slice(5):undefined;
+    const name=host?upstreamName(first.origin!,host):members.length>1?'官方账号':first.name;
+    const status=members.length===1?first.status:undefined;
+    return {id:first.id,members,name,status:{...status,title:host?[host,status?.title].filter(Boolean).join(' · '):status?.title??name}};
+  });
+  const activeTab=tabsData.find(tab=>tab.members.includes(selected));
   const tabs = selected && <ProviderTabs className="ci-provider-tabs" label="Provider">
-    {providers.map(provider => {
-      const active = provider.id === selected.id;
+    {tabsData.map(provider => {
+      const active = provider === activeTab;
       const key = encodeURIComponent(provider.id);
-      const status = statusFor(provider);
+      const status = provider.status ?? {title:provider.name};
       return <button type="button" role="tab" key={provider.id} id={tabId + '-tab-' + key}
         aria-controls={tabId + '-panel-' + key} aria-selected={active} tabIndex={active ? 0 : -1}
         aria-label={status.value ? provider.name + ' (' + status.value + ')' : undefined}
@@ -51,22 +73,29 @@ export function ProviderDialog<T extends {id:string; name:string}>({agent, provi
     })}
   </ProviderTabs>;
 
-  return <Dialog title={agent.label} appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
+  return <Dialog title="Usage" appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
     className="ci-provider-dialog" onClose={onClose} actions={tabs}>
-    {summary?.(selected)}
-    {query.isPending && <p role="status">正在读取 Provider…</p>}
-    {!selected && query.isSuccess && <p>暂无可用 Provider。</p>}
-    {query.isError && <p role="status" className="mb-2 flex items-center gap-2 text-xs">
+    {activeTab && activeTab.members.length>1 && <label className="ci-wallet-select">账号或 Key
+      <select aria-label="账号或 Key" value={selected.id} onChange={e=>setSelectedId(e.target.value)}>
+        {activeTab.members.map(page=>{
+          const duplicate=activeTab.members.some(other=>other!==page && other.account===page.account);
+          const label=page.account?(duplicate?page.account+' · '+page.name:page.account):page.name;
+          return <option key={page.id} value={page.id}>{label}{page.status?.value?' ('+page.status.value+')':''}</option>;
+        })}
+      </select>
+    </label>}
+    {selected?.summary}
+    {!!errors?.length && <p role="status" className="mb-2 flex items-center gap-2 text-xs">
       Provider 列表读取失败。
-      <button type="button" className="ci-button" disabled={query.isFetching}
-        onClick={() => void query.refetch()}>重试</button>
+      <button type="button" className="ci-button" disabled={errors.some(query => query.isFetching)}
+        onClick={() => errors.forEach(query => void query.refetch())}>重试</button>
     </p>}
-    {providers.map(provider => {
-      const active = provider.id === selected?.id;
+    {tabsData.map(provider => {
+      const active = provider === activeTab;
       const key = encodeURIComponent(provider.id);
       return <section key={provider.id} role="tabpanel" hidden={!active} tabIndex={0}
         id={tabId + '-panel-' + key} aria-labelledby={tabId + '-tab-' + key}>
-        {active && renderPage(provider)}
+        {active && <Fragment key={selected.id}>{selected.content}</Fragment>}
       </section>;
     })}
   </Dialog>;

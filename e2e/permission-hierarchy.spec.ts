@@ -312,11 +312,11 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   await page.getByRole('searchbox',{name:'搜索项目'}).fill(project.name);
   const expand=page.getByRole('button',{name:`展开项目 ${project.name}`});
   await expand.click();
-  const table=page.getByRole('table',{name:'agent列表'});
-  await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','权限来源','当前权限']);
+  const table=page.getByRole('table',{name:'项目与工具权限'});
+  await expect(table.getByRole('table')).toHaveCount(0);
   await expect(table.getByRole('combobox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
-  await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','单独授权','当前权限']);
+  await expect(table.locator('thead')).toHaveCount(1);
   await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
   await expect(table.getByText('内部记录')).toBeVisible();
   const locked=table.getByRole('row').filter({hasText:'内部记录'});

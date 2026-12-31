@@ -781,7 +781,21 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('dolphindb_manager1 用户');
       const dialogBox=await ranking.boundingBox();
-      const checkFrame=async()=>expect.soft(await page.locator('.account-ranking').boundingBox()).toEqual(dialogBox);
+      const checkFrame=async()=>{
+        const frame=page.locator('.account-ranking');
+        const box=(await frame.boundingBox())!;
+        if(width<=580) expect.soft(box).toEqual(dialogBox);
+        else {
+          expect.soft(box).toMatchObject({x:dialogBox!.x,y:dialogBox!.y,width:dialogBox!.width});
+          const gaps=await frame.evaluate(el=>{
+            const table=el.querySelector('table')!;
+            const bottom=table.getBoundingClientRect().bottom;
+            return [table.parentElement!.getBoundingClientRect().bottom-bottom,el.getBoundingClientRect().bottom-bottom];
+          });
+          expect.soft(gaps[0], 'extra space inside the table').toBeLessThanOrEqual(2);
+          expect.soft(gaps[1], 'extra space below the table').toBeLessThanOrEqual(20);
+        }
+      };
       await expect(ranking.getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'调用次数'})).toBeInViewport({ratio:1});
       await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});

@@ -135,8 +135,8 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
               <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
           </td>
           <td><TableActions>
-            {!canManage && <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
-              onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>}
+            <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
+              onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>
             {canManage && <>
               <TableActionButton ref={lastEdited === task.id ? returnedEdit : undefined}
                 aria-label={`编辑 ${task.name}`} disabled={mutation.isPending}

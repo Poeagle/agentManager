@@ -310,11 +310,15 @@ it('groups engine-local keys by URL, keeps the selected defaults and saves one k
  fireEvent.click(await screen.findByRole('button',{name:'添加 Key'}));
  const dialog=within(screen.getByRole('dialog',{name:'添加 Key · Gateway'}));
  expect(dialog.queryByLabelText('Agent')).toBeNull();
+ const protocol=dialog.getByLabelText('Key 协议');
+ expect(within(protocol).getAllByRole('option').map(el=>el.getAttribute('value'))).toEqual(['auto','responses','chat_completions','anthropic_messages','gemini']);
+ fireEvent.change(protocol,{target:{value:'responses'}});
  expect(dialog.getByRole('checkbox',{name:'Pi'})).toBeChecked();
  fireEvent.click(dialog.getByRole('checkbox',{name:'Codex'}));
  for(const [label,value] of [['Key 名称','day'],['API Key','fixture'],['账号','team'],['分组','A'],['Provider 计费倍率','0.09']])
    fireEvent.change(dialog.getByLabelText(label),{target:{value}});
  fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ await waitFor(()=>expect(api.agentManagement.detectKey).toHaveBeenCalledWith(expect.objectContaining({protocol:'responses'})));
  fireEvent.change(await dialog.findByLabelText('Pi 默认模型'),{target:{value:'model-b'}});
  fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
  await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'gateway',account:'team',group:'A',initialize:['pi','codex'],defaults:{pi:'model-b'},fields:expect.objectContaining({providerRateMultiplier:'0.09'})})));
@@ -578,7 +582,11 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
   });
  }
  mount();
- const table=within(await screen.findByRole('table',{name:'fixture.invalid 的 Key'}));
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ expect(table.getAllByRole('row')).toHaveLength(4);
+ expect(table.getAllByRole('row')[1]).toHaveTextContent('fixture');
+ expect(table.getByRole('columnheader',{name:/协议/})).toBeVisible();
+ expect(table.getAllByText('查看')).toHaveLength(2);
  fireEvent.click(table.getByRole('button',{name:'展开Small API 用量与详情'}));
  expect(table.queryByRole('table')).toBeNull();
  fireEvent.click(table.getByRole('button',{name:'每日用量 · 1 天'}));
@@ -590,8 +598,8 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  expect(usage.getByRole('table')).toHaveTextContent('demo');
  fireEvent.click(usage.getByRole('button',{name:/关闭/}));
  fireEvent.click(table.getByRole('button',{name:'今日费用排序'}));
- expect(table.getAllByRole('row')[1]).toHaveTextContent('Small API');
- const overview=within(table.getAllByRole('row')[2]).getByRole('button',{name:'用量概览'});
+ expect(table.getAllByRole('row')[2]).toHaveTextContent('Small API');
+ const overview=within(table.getAllByRole('row')[3]).getByRole('button',{name:'用量概览'});
  fireEvent.click(overview);
  expect(screen.getByText('9.98 秒')).toBeVisible();
  const today=within(screen.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
@@ -611,4 +619,54 @@ it('disables editing when an engine has no registered native editor or shared AP
  mount();
  expect(await screen.findByRole('button',{name:'编辑 Fixture API · Fixture Engine'})).toBeDisabled();
  expect(api.codexEnvironments.management).not.toHaveBeenCalled();
+});
+
+it('combines normalized legacy and managed urls without dropping either Key',async()=>{
+ const parent={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[]};
+ const one={...provider,sources:['codex:fixture']};
+ const two={...provider,id:'second',name:'Second',sources:['pi:second']};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[
+  {...parent,keys:[one]},{...parent,id:'',baseUrl:parent.baseUrl+'/',keys:[two]}]});
+ mount();
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ expect(table.getAllByRole('row')).toHaveLength(4);
+ expect(table.getByText('Fixture API')).toBeVisible();
+ expect(table.getByText('Second')).toBeVisible();
+ expect(table.getAllByRole('button',{name:'添加 Key'})).toHaveLength(1);
+});
+
+it('changes only the selected old Key protocol using its saved credential',async()=>{
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
+  {...provider,sources:['codex:fixture']},{...provider,id:'two',name:'Second',sources:['pi:two']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ const detect=vi.spyOn(api.agentManagement,'detectKey').mockImplementation(async()=>({...await api.agentManagement.detectProvider('mock'),protocol:'gemini'}));
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams:[upstream],initialization:[]});
+ mount();
+ fireEvent.click(await screen.findByRole('button',{name:'编辑 Key Fixture API'}));
+ const dialog=within(screen.getByRole('dialog',{name:/编辑 Key/}));
+ const mode=dialog.getByRole('combobox',{name:'Key 协议'});
+ expect(mode).toHaveValue('responses');
+ fireEvent.change(mode,{target:{value:'gemini'}});
+ expect(dialog.getByRole('button',{name:'保存 Key'})).toBeDisabled();
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ await waitFor(()=>expect(detect).toHaveBeenCalledWith(expect.objectContaining({providerId:'fixture',protocol:'gemini',apiKey:''})));
+ await waitFor(()=>expect(dialog.getByRole('button',{name:'保存 Key'})).toBeEnabled());
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({id:'fixture',apiKey:undefined,fields:expect.objectContaining({protocol:'gemini'})})));
+ expect(save).toHaveBeenCalledOnce();
+});
+
+it('shows one independent row per legacy credential even if two keys share a name',async()=>{
+ const variant={...provider,id:'other',sources:['pi:other'],fields:[...provider.fields,{key:'protocol',type:'text' as const,label:'协议',value:'gemini'}]};
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
+  {...provider,sources:['codex:fixture'],variants:[variant]}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ mount();
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ const rows=table.getAllByRole('row');
+ expect(rows).toHaveLength(4);
+ expect(rows[2]).toHaveTextContent('Responses');
+ expect(rows[3]).toHaveTextContent('Gemini');
+ fireEvent.click(within(rows[3]).getByRole('button',{name:/编辑 Key/}));
+ expect(screen.getByRole('combobox',{name:'Key 协议'})).toHaveValue('gemini');
 });

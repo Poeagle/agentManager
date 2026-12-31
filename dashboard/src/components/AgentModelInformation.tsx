@@ -1,5 +1,9 @@
+import {GroupedRows} from './table/GroupedRows';
+import {groupRows} from './table/group-rows';
+import {Dialog} from './Dialog';
+import {TableActionButton} from './table/TableActions';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
-import type {ReactNode} from 'react';
+import {useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type AgentModelMetadata,type AgentModelPricing} from '../lib/api';
 import {DataTable} from './table/DataTable';
@@ -69,6 +73,7 @@ const columns=[
 
 export function AgentModelInformation({active=true,navigation}:{active?:boolean;navigation?:ReactNode}){
  const query=useQuery({queryKey:['agent-model-catalog'],queryFn:api.agentManagement.modelCatalog,enabled:active,refetchInterval:active?30*60*1000:false});
+ const [detail,setDetail]=useState<ModelRow>();
  const table=useTableModel(query.data?.models??[],columns);
  return <>
   <div className="agent-management-navigation">
@@ -84,20 +89,21 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
    </div>}
   </div>
   {active&&<section className="agent-model-information" aria-label="模型资料">
-   <DataTable label="模型资料" model={table} fitWidth className="agent-model-information-table"
+   <DataTable label="模型资料" model={table} fitWidth actions actionsWidth={66} className="agent-model-information-table"
     loading={query.isPending} error={query.isError?query.error.message:undefined} onRetry={()=>void query.refetch()}
     empty={!table.rows.length} emptyMessage="暂无模型资料">
-    {table.rows.map(row=>{
+    {groupRows(table.rows,row=>row.vendor).map(([vendor,items])=>
+      <GroupedRows key={vendor} items={items} label={'厂商 '+vendor} columns={columns.length+1} render={(row,child)=>{
      const context=row.official_context_window??row.context_window;
      const updated=updatedTime(row);
-     return <tr key={`${row.vendor}:${row.model}`}>
-      <td>{row.vendor}</td>
+     return <tr key={`${row.vendor}:${row.model}`} className={child?'tree-child':undefined}>
+      <td>{child?'↳':row.vendor}</td>
       <td title={row.providers.length?row.providers.join('、'):'官方模型资料'}><code>{row.model}</code></td>
       <td>{row.release_date||missing}</td>
       <td>{context==null?missing:context.toLocaleString('en-US')}</td>
       {rateColumns.map(({key})=>{
        const rates=priceLines(row.api_pricing,key,row.reference_credits);
-       return <td key={key}>
+       return <td key={key} title={rates.map(r=>[r.rule,r.amount].filter(Boolean).join(' ')).join(' · ')}>
         {rates.length?rates.map((rate,index)=><div className="agent-model-price-line" key={index}>
          <span>{rate.amount}</span>
          {rate.rule&&<small>{rate.rule}</small>}
@@ -105,9 +111,24 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
        </td>;
       })}
       <td>{updated?<time dateTime={row.updated_at}>{updated}</time>:missing}</td>
+      <td><TableActionButton aria-label={'查看模型 '+row.model} onClick={()=>setDetail(row)}>查看</TableActionButton></td>
      </tr>;
-    })}
+    }}/>)}
    </DataTable>
+   {detail && <Dialog title={detail.model+' 模型资料'} width={520} appearance="manager" onClose={()=>setDetail(undefined)}>
+     <dl className="model-catalog-detail">
+       <dt>厂商</dt><dd>{detail.vendor}</dd>
+       <dt>模型</dt><dd>{detail.model}</dd>
+       <dt>来源</dt><dd>{detail.providers.join('、')||'官方模型资料'}</dd>
+       <dt>发布日期</dt><dd>{detail.release_date||missing}</dd>
+       <dt>上下文</dt><dd>{(detail.official_context_window??detail.context_window)?.toLocaleString('en-US')??missing}</dd>
+       {rateColumns.map(({key,title})=><div key={key} className="contents">
+         <dt>{title} / 百万 Token</dt>
+         <dd>{priceLines(detail.api_pricing,key,detail.reference_credits).map(line=>[line.rule,line.amount].filter(Boolean).join(' ')).join(' · ')||missing}</dd>
+       </div>)}
+       <dt>更新时间</dt><dd>{updatedTime(detail)||missing}</dd>
+     </dl>
+   </Dialog>}
   </section>}
  </>;
 }

@@ -39,7 +39,7 @@ test('keeps account actions on one line directly above the API key table', async
   await expect(page.getByRole('dialog',{name:'新建 API'})).toBeVisible();
 });
 
-test('keeps a single Codex entry and switches Provider pages on narrow screens', async ({ page }, testInfo) => {
+test('keeps a single Usage entry and switches Provider pages on narrow screens', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 900 });
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -90,8 +90,8 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     balanceRequests.push(id);
     if (id === 'provider:0') return route.fulfill({json: {auth_mode:'api',status:'unavailable',error:'unauthorized'}});
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
-      ...(['provider:1','provider:2'].includes(id) && {accountName:'xindu'}),
-      ...(id==='provider:3' && {origin:'https://demo.invalid'}),
+      ...(['provider:1','provider:2'].includes(id) && {accountName:'xindu',origin:'https://xindu.xyz'}),
+      ...(id==='provider:3' && {origin:'https://api.deepseek.com',accountName:'ds'}),
       ...(['provider:1','provider:3'].includes(id) && {checkedAt,upstreamRate:0.04,groupRate:0.04,
         peakRateEnabled:false,averageDurationMs:10700,rpm:0,tpm:0,
         todayRequests:470,todayActualCost:3.47,todayCost:86.75,todayTokens:148430000,
@@ -137,17 +137,16 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   const account = header.getByTitle('My account');
   const providers = header.getByRole('region', { name: 'Agent Provider 状态' });
   const resources = header.getByLabel('部署服务器资源');
-  const codex = providers.getByRole('button', { name: 'Codex', exact: true });
-  const claude = providers.getByRole('button', { name: 'Claude', exact: true });
+  const usage = providers.getByRole('button', {name:'Usage', exact:true});
   await page.goto('/');
   try {
-    await expect(claude).toBeVisible();
+    await expect(usage).toBeVisible();
     await expect.poll(() => listRequests).toBe(1);
-    await expect(codex).toHaveCount(0);
+    await expect(providers.getByRole('button',{name:/^(Codex|Claude)$/})).toHaveCount(0);
   } finally {
     releaseAccounts();
   }
-  await expect(codex).toHaveCount(1);
+  await expect(usage).toHaveCount(1);
   await expect(header).toHaveCSS('border-bottom-width','0px',{timeout:1500});
   await expect(header).toHaveCSS('background-image',/linear-gradient/);
   const resize = page.locator('.workspace-navigation-resize');
@@ -155,14 +154,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(resize).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toBe('none');
   expect(await resize.evaluate(node=>parseFloat(getComputedStyle(node,'::before').width))).toBeGreaterThanOrEqual(9);
-  for (const button of [codex,claude]) {
-    await expect(button.locator('svg')).toBeVisible();
-    await expect(button.locator('svg')).toHaveCSS('width', '12px');
-    await expect(button.locator('svg')).toHaveCSS('height', '12px');
-    await expect(button).toHaveCSS('width', '24px');
-    await expect(button).toHaveText('');
-    await expect(button).toHaveAttribute('title',(await button.getAttribute('aria-label'))!);
-  }
+  await expect(usage).toHaveText('Usage');
   await expect(resources.getByRole('button')).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);
   const {gaps, textTops, clip} = await header.evaluate(element => {
@@ -185,17 +177,18 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     return {gaps, textTops, clip};
   });
   await page.screenshot({clip, path: testInfo.outputPath('header-status.png')});
-  expect(textTops).toHaveLength(6);
+  expect(textTops).toHaveLength(7);
   expect(new Set(textTops).size, `文字顶部坐标 ${textTops}`).toBe(1);
-  expect(gaps).toHaveLength(4);
+  expect(gaps).toHaveLength(3);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
-  expect(Math.abs(gaps[2]-gaps[3])).toBeLessThan(1);
-  await claude.click();
-  await expect(page.getByRole('dialog', { name: 'Claude' })).toContainText('Claude Code 原生账号已登录');
-  await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('Team Provider');
-  await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('claude-test-model');
+  expect(Math.abs(gaps[1]-gaps[2])).toBeLessThan(1);
+  await usage.click();
+  await page.getByRole('tab',{name:/Team Provider/}).click();
+  await expect(page.getByRole('dialog', { name: 'Usage' })).toContainText('Claude Code 原生账号已登录');
+  await expect(page.getByRole('dialog',{name:'Usage'})).toContainText('Team Provider');
+  await expect(page.getByRole('dialog',{name:'Usage'})).toContainText('claude-test-model');
   await expect(page.getByText('Hidden Provider')).toHaveCount(0);
-  const claudeDialog=page.getByRole('dialog',{name:'Claude'});
+  const claudeDialog=page.getByRole('dialog',{name:'Usage'});
   await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toHaveAttribute('aria-selected','true');
   const claudeWallet = claudeDialog.getByRole('table',{name:'Provider 钱包与实际扣费'});
   await expect(claudeWallet).toContainText('1.05');
@@ -238,14 +231,14 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
   }
   await page.keyboard.press('Escape');
-  await expect(claude).toBeFocused();
-  expect(balanceRequests).toHaveLength(0);
+  await expect(usage).toBeFocused();
+  await expect.poll(() => balanceRequests.length).toBe(names.length);
 
   const initialAccountRight = await account.evaluate(button => button.getBoundingClientRect().right);
   const initialRailWidth = (await providers.boundingBox())!.width;
-  await codex.click();
-  const dialog = page.getByRole('dialog', { name: 'Codex' });
-  await expect(dialog.getByRole('tab')).toHaveCount(names.length - 1);
+  await usage.click();
+  const dialog = page.getByRole('dialog', { name: 'Usage' });
+  await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
@@ -335,10 +328,10 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(wallet).toContainText('63.17');
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);
-  await expect(codex).toHaveCount(1);
+  await expect(usage).toHaveCount(1);
 
   await page.setViewportSize({width:1492,height:940});
-  await dialog.getByRole('tab',{name:'demo.invalid (24.68)'}).click();
+  await dialog.getByRole('tab',{name:'deepseek (24.68)'}).click();
   const single = wallet.getByRole('button',{name:'查看 '+names[3]+' 上游用量'});
   await expect(single).toHaveText(names[3]);
   await expect(dialog.getByRole('button',{name:'展开 demo'})).toBeVisible();
@@ -355,13 +348,21 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await dialog.getByRole('tab',{name:'xindu (63.17)'}).click();
 
   const firstRow = dialog.getByRole('banner');
-  const title = firstRow.getByRole('heading', {name: 'Codex'});
-  const close = firstRow.getByRole('button', {name: '关闭Codex'});
+  const title = firstRow.getByRole('heading', {name: 'Usage'});
+  const close = firstRow.getByRole('button', {name: '关闭Usage'});
   const tabs = firstRow.getByRole('tablist', {name: 'Provider'});
   const first = tabs.getByRole('tab', {name: names[0] + ' (63.17)', exact: true});
   const subscription = tabs.getByRole('tab', {name: '测试订阅账号 (75%)', exact: true});
   const longProvider = tabs.getByRole('tab', {name: names.at(-1) + ' (24.68)', exact: true});
   const summary = dialog.getByRole('region', {name: '账号额度与用量'});
+  await expect(title).toHaveText('Usage');
+  await expect(firstRow.getByText('Codex',{exact:true})).toHaveCount(0);
+  for (const tab of [first,subscription]) {
+    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-size','16px');
+    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-weight',tab===first?'700':'600');
+    await expect(tab.locator('.ci-provider-tab-value')).toHaveCSS('font-size','13px');
+  }
+  await firstRow.screenshot({path:testInfo.outputPath('usage-title.png')});
 
   // Simulate the space occupied by a non-overlay horizontal scrollbar.
   await page.addStyleTag({content:'.ci-provider-tabs {padding-bottom: 12px !important}'});
@@ -369,7 +370,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await page.setViewportSize({ width, height: 900 });
     if (width < 768) {
       await expect(header.getByRole('button', { name: '工作区工具' })).toHaveAttribute('aria-expanded','true');
-      for (const control of [account, resources, codex]) await expect(control).toBeInViewport({ratio:1});
+      for (const control of [account, resources, usage]) await expect(control).toBeInViewport({ratio:1});
     } else {
       for (const control of [account, resources]) await expect(control).toBeInViewport({ratio:1});
       await expect(header).toHaveCSS('height', '32px');
@@ -392,6 +393,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
 
     await first.focus();
     await page.keyboard.press('End');
+    await expect(tabs.getByRole('tab',{name:/Other/})).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
     await expect(subscription).toBeFocused();
     await expect(dialog.getByRole('button',{name:'用量分析'})).toBeInViewport();
     await expect(summary.getByRole('group', {name: 'Token 用量'})).toBeVisible();
@@ -430,16 +434,18 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(codex).toBeFocused();
+  await expect(usage).toBeFocused();
 
   await page.route('**/api/claude/environments', route => route.fulfill({json:{environments:[
     {id:'shared', name:'Shared', enabled:true, can_control:false},
   ]}}));
-  await claude.click();
+  await usage.click();
+  await page.getByRole('tab',{name:/Team Provider/}).click();
   await page.getByRole('button', {name:'刷新 Claude 状态'}).click();
-  await expect(claudeDialog).toHaveCount(0);
-  await expect(claude).toHaveCount(0);
-  await expect(codex).toBeVisible();
+  await expect(claudeDialog.getByRole('tab',{name:/Team Provider/})).toHaveCount(0);
+  await expect(claudeDialog.getByRole('tab',{name:/xindu/})).toHaveAttribute('aria-selected','true');
+  await page.keyboard.press('Escape');
+  await expect(usage).toBeVisible();
 });
 
 test('redeems one Codex reset and refreshes quota in the Provider page', async ({ page }) => {
@@ -486,8 +492,8 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
 
   await page.goto('/');
   await page.getByRole('button', {name: '工作区工具'}).click();
-  await page.locator('.workspace-header').getByRole('button', {name: 'Codex', exact: true}).click();
-  const dialog = page.getByRole('dialog', {name: 'Codex'});
+  await page.locator('.workspace-header').getByRole('button', {name: 'Usage', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Usage'});
   await expect(dialog.getByRole('tab', {name: 'Reset fixture (0%)', exact: true})).toBeVisible();
   const initialBounds = await dialog.boundingBox();
   await expect(dialog.getByRole('region', {name: '账号额度与用量'}).getByText(email, {exact: true})).toBeVisible();

@@ -61,7 +61,9 @@ test('keeps Provider actions aligned and models and config files on one line', a
  const providers=page.getByRole('table',{name:'Agent Provider'});
  const accountRow=providers.getByRole('row',{name:/Fixture Account/});
  const connectionColumn=await providers.getByRole('columnheader',{name:'连接',exact:true}).evaluate((cell:HTMLTableCellElement)=>cell.cellIndex);
- await expect(accountRow.getByRole('cell').nth(connectionColumn)).toHaveText('fixture@example.invalid');
+ const connection=accountRow.locator(':scope > td').nth(connectionColumn);
+ await expect(connection).toHaveText('fixture@example.invalid');
+ await expect(connection).toBeInViewport({ratio:1});
  await expect(accountRow.getByRole('cell',{name:'72%'})).toBeVisible();
  const accountEdit=accountRow.getByRole('button',{name:'编辑 Fixture Account · Codex'});
  await expect.poll(()=>page.getByRole('region',{name:/Agent Provider，/}).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
@@ -134,7 +136,7 @@ test('edits API Provider multipliers from the list and the common connection fie
  await page.getByRole('button',{name:'工作区工具'}).click();
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
- const region=page.locator('.library-group');
+ const region=page.getByRole('table',{name:'上游与 Key'});
  for(const {agent} of agents){
   const name=`${agent.label} Gateway`;
   const row=region.getByRole('row').filter({hasText:name});

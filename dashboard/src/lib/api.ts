@@ -899,7 +899,7 @@ export const api = {
   },
   agentManagement: {
     saveUpstream:(input:Record<string,unknown>)=>fetchJSON<UpstreamResult>('/agent-management/upstreams',{method:'PUT',body:JSON.stringify(input)}),
-    detectKey:(options:{upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
+    detectKey:(options:{upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'responses'|'chat_completions'|'gemini'|'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
     list: () => fetchJSON<{ upstreams?:ApiUpstream[];apiEngines?:string[];agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>('/agent-management'),
     modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),

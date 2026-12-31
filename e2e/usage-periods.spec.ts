@@ -19,7 +19,7 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
  const credits=page.getByTitle('Codex 返回的消费 Credits 余额');
  const summary=page.getByRole('region',{name:'账号额度与用量'});
  const refresh=page.getByRole('button',{name:'刷新缓存'});
- const close=page.getByRole('button',{name:'关闭Codex'});
+ const close=page.getByRole('button',{name:'关闭Usage'});
  const cacheRate=page.getByLabel('缓存率 97.90%');
  await expect(credits).toHaveText('Credits 余额 58599.94');
  await expect(page.getByText('剩余 60.13%',{exact:true})).toBeVisible();
@@ -160,7 +160,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  const summary=page.locator('.ci-report-status');
  await expect(summary).toContainText('已更新');
  await expect(summary).toContainText('统计范围');
- const dialog=page.getByRole('dialog',{name:'Codex'});
+ const dialog=page.getByRole('dialog',{name:'Usage'});
  const nav=dialog.getByRole('navigation',{name:'账号详情栏目'});
  const tabs=()=>nav.getByRole('button').evaluateAll(items=>items.map(item=>{
   const {x,y,height}=item.getBoundingClientRect();
@@ -350,7 +350,7 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await expect(page.getByRole('button',{name:/重置卡|分摊额度/})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('45.0%');
  await page.mouse.move(0,0);
- await page.getByRole('dialog',{name:'Codex'}).screenshot({path:info.outputPath('usage-api.png')});
+ await page.getByRole('dialog',{name:'Usage'}).screenshot({path:info.outputPath('usage-api.png')});
  await page.getByRole('slider').click({position:{x:10,y:15}});
  await expect(page.getByRole('button',{name:/预估金额/})).toContainText('¥4.00');
  await expect(page.getByRole('button',{name:/Token 总量/})).toContainText('40K');

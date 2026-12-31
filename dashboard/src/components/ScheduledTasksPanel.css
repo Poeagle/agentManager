@@ -187,45 +187,17 @@
   border: 1px solid var(--border);
 }
 :is(.session-scheduled-tasks-table, .schedule-main-table) .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td {
-  white-space: normal;
-  overflow-wrap: anywhere;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.manager-ui .session-scheduled-tasks-table .table-actions-column { width: 305px; }
-.session-scheduled-tasks-table .table-actions { flex-wrap: wrap; }
-@media (max-width: 850px) {
-  :is(.session-scheduled-tasks-table,.schedule-main-table) .data-table {
-    display: block;
-    min-width: 0 !important;
-    width: 100%;
-  }
-  :is(.session-scheduled-tasks-table,.schedule-main-table) .data-table > thead {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-  }
-  :is(.session-scheduled-tasks-table,.schedule-main-table) .data-table tbody { display: block; }
-  :is(.session-scheduled-tasks-table,.schedule-main-table) .schedule-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding-block: 8px;
-    border-bottom: 1px solid var(--border);
-  }
-  :is(.session-scheduled-tasks-table,.schedule-main-table) .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td {
-    grid-column: 1 / -1;
-    padding: 3px 4px;
-    border: 0;
-    min-width: 0;
-    width: auto;
-  }
-  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:first-child { grid-column: 1 / -1; }
-  .manager-ui .session-scheduled-tasks-table .data-table > tbody > tr.schedule-row:not(.table-detail-row) > td:nth-child(3) { grid-column: 1 / -1; display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 10px; }
-  .manager-ui .session-scheduled-tasks-table .schedule-row .table-actions { justify-content: start; gap: 6px; }
-  .manager-ui .session-scheduled-tasks-table .schedule-row .table-button { padding-inline: 6px; height: 32px; }
-  .schedule-main-table .schedule-row td:nth-last-child(2)::before { content: "下次 "; }
+.schedule-row > td > :is(div,p):not(.table-actions) {display:inline;margin:0 6px 0 0;white-space:nowrap;}
+.schedule-row .table-actions {flex-wrap:nowrap;}
+.manager-ui .session-scheduled-tasks-table .table-actions-column {width:348px;}
+.session-scheduled-tasks-table .data-table {min-width:760px;}
+@media (max-width:850px) {
+ .schedule-main-table .table-button,.session-scheduled-tasks-table .table-button {min-height:36px;}
+ .schedule-row > td:last-child,.schedule-main-table .table-actions-column {position:sticky;right:0;background:var(--bg-primary);}
+ .session-scheduled-tasks-table .schedule-row > td:last-child {position:static;}
 }
-
 @media(max-width:660px){
   .session-schedule-list > header:has(.schedule-search){ flex-wrap:wrap; gap:8px; }
   .session-schedule-list > header .schedule-search { order:1; width:100%; flex-basis:100%; }

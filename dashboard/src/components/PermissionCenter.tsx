@@ -5,8 +5,9 @@ import {knowledgeApi,type PersonalKnowledgeAccess} from '../lib/shared-knowledge
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {UserManagementPanel} from './UserManagementPanel';
 import {PermissionDirectory} from './PermissionEditor';
-import {canViewProjectPermissions,ProjectMembers,usePermissionProjects} from './ProjectPermissionTable';
-import {AgentPermissions,canViewAgents} from './AgentPermissions';
+import {canViewAgents,canViewProjectPermissions,usePermissionProjects} from './permission-projects';
+import {ProjectMembers} from './ProjectPermissionTable';
+import {AgentPermissions} from './AgentPermissions';
 import {KnowledgePermissionTable} from './KnowledgePermissionTable';
 import {PersonalKnowledgeAccessDialog} from './PersonalKnowledgeAccessDialog';
 import './PermissionCenter.css';

@@ -33,11 +33,11 @@ import { ConfirmModal } from './ConfirmModal';
 import { StatuslinePromptModal } from './StatuslinePromptModal';
 import { moveItemByKey, orderItemsByKeys } from '../lib/reorder';
 import { useTableModel } from './table/use-table-model';
-import { DataTable, TableExpandButton, TableDetailRow } from './table/DataTable';
+import { DataTable, TableExpandButton } from './table/DataTable';
 import { RowActionsMenu } from './table/RowActionsMenu';
 import { ProjectSessionCreateDialog } from './ProjectSessionCreateDialog';
 import { projectOpenModes } from './project-open-modes';
-import { ProjectSessionTable } from './ProjectSessionTable';
+import { ProjectSessionRows } from './ProjectSessionRows';
 import { Dialog } from './Dialog';
 import {FolderBrowser} from './FolderBrowser';
 
@@ -1196,7 +1196,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
       !s.tab_closed && s.my_access_level && (s.private_knowledge_state === 'isolated' || s.created_by_user_id !== ownerId));
   }, [projectsData, sessionsData, ownerId]);
   const selected = shared.find(s => s.id === sharedId);
-  useEffect(() => { if (sharedId && !selected) setSharedId(''); }, [sharedId,selected]);
+  if (sharedId && !selected) setSharedId('');
 
   const activeSessionsByProject = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1226,7 +1226,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
   const canReorderProjects = !searchQuery.trim() && !projectTable.active;
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
   const [openProject, setOpenProject] = useState<Project | null>(null);
-  const closeOpenProject = useCallback(() => setOpenProject(null), []);
+  const closeOpenProject = useCallback(() => setOpenProject(null), [setOpenProject]);
 
   const [lastRefreshed, setLastRefreshed] = useState(estimatedServerNow);
   const [refreshing, setRefreshing] = useState(false);
@@ -1351,7 +1351,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
                         onDragEnd={() => { setDraggingProjectId(null); setProjectDropTargetId(null); }}><GripVertical className="h-3 w-3" /></span>}
                       <button className="flex min-w-0 items-center gap-2 text-left font-medium" title={project.name} onClick={() => onOpenProject(project.id, project.name)}><Folder className="h-3.5 w-3.5 shrink-0" style={{ color: project.color || 'var(--accent)' }} /><span className="min-w-0 break-words [overflow-wrap:anywhere]">{project.name}</span></button>
                     </div></td>
-                    <td><div className="line-clamp-2 break-words" style={{color:'var(--text-secondary)'}} title={project.description || undefined}>{project.description || '—'}</div></td>
+                    <td><div className="truncate" style={{color:'var(--text-secondary)'}} title={project.description || undefined}>{project.description || '—'}</div></td>
                     <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-ui-11" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
                     <td><div className="truncate" title={project.path}>{project.path}</div></td>
                     <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} gitStatus={gitById.get(project.id)} /> : '未授权'}</td>
@@ -1365,8 +1365,8 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
                         ] : []),
                       ]} />
                     </TableActions></td>
-                  </tr>{expanded && <TableDetailRow columnCount={8}><ProjectSessionTable projectId={project.id}
-                    onOpen={(sessionId) => { if (onOpenSession) onOpenSession(project.id, sessionId); else onOpenProject(project.id, project.name); }} /></TableDetailRow>}</Fragment>;
+                  </tr>{expanded && <ProjectSessionRows projectId={project.id}
+                    onOpen={(sessionId) => { if (onOpenSession) onOpenSession(project.id, sessionId); else onOpenProject(project.id, project.name); }} />}</Fragment>;
                 })}
                 </DataTable>
           </div>

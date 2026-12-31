@@ -632,7 +632,7 @@ describe('SessionScheduledTasks', () => {
     renderSession(true);
     await user.click(screen.getByRole('button',{name:'定时任务'}));
     const edit = await screen.findByRole('button',{name:'编辑 '+task.name});
-    expect(screen.queryByRole('button',{name:'查看 '+task.name})).toBeNull();
+    expect(screen.getByRole('button',{name:'查看 '+task.name})).toBeVisible();
     await user.click(edit);
     expect(editor().getAllByRole('tab').map(el=>el.textContent)).toEqual(['基本设置','任务编排','执行记录']);
     await user.click(editor().getByRole('tab',{name:'任务编排'}));
@@ -1015,4 +1015,17 @@ it('returns from the program log on a phone tap but keeps chart and output contr
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trigger).toHaveFocus();
   } finally { phone.mockRestore(); }
+});
+
+it('keeps project tasks together and collapses them independently from channel tasks',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ vi.mocked(api.scheduledTasks.list).mockResolvedValue({tasks:[task,{...task,id:'two',name:'第二个任务'},{...task,id:'three',name:'渠道同步',project_id:null}]});
+ render(<QueryClientProvider client={client}><ScheduledTasksPanel projects={[{id:task.project_id!,name:'Project A',path:'/test',color:'',description:null,created_at:''}]}/></QueryClientProvider>);
+ const user=userEvent.setup();
+ await user.click(await screen.findByRole('button',{name:'收起项目 Project A'}));
+ expect(screen.queryByText('第二个任务')).toBeNull();
+ expect(screen.getByText('渠道同步')).toBeVisible();
+ await user.click(screen.getByRole('button',{name:'展开项目 Project A'}));
+ expect(screen.getByText('第二个任务')).toBeVisible();
+ client.clear();
 });

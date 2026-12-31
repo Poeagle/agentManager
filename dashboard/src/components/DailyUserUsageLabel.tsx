@@ -7,7 +7,7 @@ import { type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from 
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
-import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
+import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './codex-provider-status';
 import { compactUsageCosts, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { TableFrame, TableHeaders, TableStateRow, TableSpanningCell } from './table/DataTable';
 import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';

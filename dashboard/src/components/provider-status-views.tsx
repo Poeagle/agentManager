@@ -1,52 +1,51 @@
-import {ChevronRight} from 'lucide-react';
-import {useState, type ReactNode} from 'react';
-import {type AgentDescriptor} from '../lib/agents';
+import type {AgentDescriptor} from '../lib/agents';
 import {AgentQuotaIndicator} from './AgentQuotaIndicator';
-import {AgentIcon} from './AgentIcon';
-import {ClaudeProviderDialog} from './ClaudeProviderDialog';
-import {CodexProviderDialog} from './CodexProviderPages';
+import {useMessagePages} from './claude-provider-status';
+import {useAccountPages} from './codex-provider-status';
 import {useClaudeProviderList, useCodexProviderList} from './provider-lists';
-import {Dialog} from './Dialog';
+import type {ProviderPage} from './ProviderDialog';
 
-function AgentStatusEntry({agent, children, phone}: {
-  agent: AgentDescriptor;
-  phone?: boolean;
-  children: (onClose: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <button type="button" className={phone ? undefined : "workspace-header-button workspace-header-chip workspace-provider-status font-medium"}
-      aria-label={phone ? agent.label + ' 用量' : agent.label} title={agent.label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <AgentIcon session={{agent}} className={phone ? "h-5 w-5" : "h-3 w-3"}/>{phone && <>{agent.label} 用量<ChevronRight size={16}/></>}
-    </button>
-    {open && children(() => setOpen(false))}
-  </>;
+export type UsageAccess = {
+  canReadAgents: boolean;
+  canReadSettings: boolean;
+};
+
+export function useUsageSources(agents: AgentDescriptor[], access: UsageAccess, open: boolean) {
+  const account = agents.find(agent => agent.id === 'codex' && agent.capabilities.quota && access.canReadAgents);
+  const messages = agents.find(agent => agent.id === 'claude');
+  const other = agents.filter(agent => agent.id !== 'codex' && agent.id !== 'claude' &&
+    access.canReadAgents && agent.capabilities.quota && agent.launch_providers?.length);
+  const accounts = useCodexProviderList(!!account, open);
+  const readAgents = !!messages && access.canReadAgents;
+  const readSettings = !!messages && access.canReadSettings && (!readAgents || open);
+  const list = useClaudeProviderList(readAgents, readSettings);
+  const enabled = account ? accounts.enabled : [];
+  // Only a shared Key route proves identity across sources. Labels and amounts can coincide.
+  const keys = new Set(enabled.filter(item => item.auth_mode === 'api').map(item => item.api_key_id));
+  const rows = list.rows.filter(row => !row.keyId || !keys.has(row.keyId));
+  const errors = [account && accounts.query, readAgents ? list.environments : readSettings && list.management]
+    .flatMap(query => query && query.isError ? [query] : []);
+  return {enabled, list:{...list, rows}, readAgents, readSettings, other, errors, account, messages,
+    available: !!(enabled.length || rows.length || other.length)};
 }
 
-type Props={agent:AgentDescriptor;phone?:boolean;isAdmin:boolean;canReadAgents:boolean;canReadSettings:boolean};
-function MessagesStatus(props:Props){
-  const {agent,phone,canReadAgents,canReadSettings}=props;
-  const providers=useClaudeProviderList(canReadAgents,!canReadAgents&&canReadSettings);
-  if(!providers.rows.length)return null;
-  return <AgentStatusEntry agent={agent} phone={phone}>
-    {onClose=><ClaudeProviderDialog {...props} onClose={onClose}/>}
-  </AgentStatusEntry>;
-}
-function AccountStatus({agent,phone,canReadAgents,isAdmin}:Props){
-  const enabled=canReadAgents&&agent.capabilities.quota;
-  const providers=useCodexProviderList(enabled);
-  if(!enabled||!providers.enabled.length)return null;
-  return <AgentStatusEntry agent={agent} phone={phone}>
-    {onClose=><CodexProviderDialog agent={agent} isAdmin={isAdmin} onClose={onClose}/>}
-  </AgentStatusEntry>;
-}
-function QuotaStatus({agent,phone,canReadAgents}:Props){
-  if(!canReadAgents||!agent.capabilities.quota||!agent.launch_providers?.length)return null;
-  return <AgentStatusEntry phone={phone} agent={agent}>
-    {onClose=><Dialog title={agent.label} appearance="manager" onClose={onClose}><AgentQuotaIndicator agent={agent}/></Dialog>}
-  </AgentStatusEntry>;
-}
-const views=new Map([['codex',AccountStatus],['claude',MessagesStatus]]);
-export function providerStatusView(agent:AgentDescriptor){
-  return views.get(agent.id)??QuotaStatus;
+export function useUsagePages(sources: ReturnType<typeof useUsageSources>, isAdmin: boolean) {
+  const {enabled, list, readAgents, readSettings, other, account, messages} = sources;
+  const accounts = useAccountPages(enabled, isAdmin);
+  const shared = useMessagePages(list, isAdmin, readAgents, readSettings);
+  const pages: (ProviderPage & {source: AgentDescriptor})[] = [
+    ...accounts.map(page => ({...page, source:account!})),
+    ...shared.map(page => ({...page, source:messages!})),
+    ...other.map(agent => ({id:agent.id, name:agent.label, source:agent, content:<AgentQuotaIndicator agent={agent}/> })),
+  ];
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const page of pages) {
+    if (names.has(page.name)) duplicates.add(page.name);
+    names.add(page.name);
+  }
+  return pages.map(({source, ...page}) => ({
+    ...page, id:source.id + ':' + page.id,
+    name:duplicates.has(page.name) ? page.name + ' · ' + source.label : page.name,
+  }));
 }

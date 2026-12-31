@@ -1,17 +1,17 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {fireEvent, render, screen, within} from '@testing-library/react';
 import {expect, it, vi} from 'vitest';
-import {CodexProviderDialog} from '../src/components/CodexProviderPages';
+import {AgentProviderStatuses} from '../src/components/AgentProviderStatuses';
 import {sessionAgent} from '../src/lib/agents';
 import {ActiveSessionAccountStatus} from '../src/components/SessionAccountStatus';
 import type {Session} from '../src/lib/api';
 
-vi.mock('../src/lib/api', () => ({api: {codexEnvironments: {list: vi.fn(async () => ({environments: [
+vi.mock('../src/lib/api', () => ({api: {claudeEnvironments:{list:vi.fn()},codexEnvironments: {list: vi.fn(async () => ({environments: [
   {id: 'native', name: 'Host', enabled: true, auth_mode: 'api', balance_group: 'shared'},
   {id: 'provider:x', name: 'API X', enabled: true, auth_mode: 'api', balance_group: 'shared'},
   {id: 'provider:y', name: 'API Y', enabled: true, auth_mode: 'api', balance_group: 'different'},
 ]}))}}}));
-const readBalance = vi.fn(async (_id: string) => ({status: 'unsupported'}));
+const readBalance = vi.fn<(id:string) => Promise<{status:string}>>(async () => ({status: 'unsupported'}));
 vi.mock('../src/components/CodexEngineBalance', async original => ({
   ...await original<typeof import('../src/components/CodexEngineBalance')>(),
   engineBalanceOptions: (id: string) => ({queryKey: ['balance', id], queryFn: () => readBalance(id)}),
@@ -43,9 +43,10 @@ it('shows the shared wallet in the session header even if the active key cannot 
 it('shows one tab per account with all its Keys and skips duplicates in keyboard navigation', async () => {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   const view = render(<QueryClientProvider client={client}>
-    <CodexProviderDialog agent={sessionAgent({cli_type: 'codex'})} isAdmin onClose={() => {}} />
+    <AgentProviderStatuses agents={[sessionAgent({cli_type:'codex'})]} isAdmin canReadAgents />
   </QueryClientProvider>);
 
+  fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
   expect(await screen.findByRole('tabpanel', {name: 'Host'})).toHaveTextContent('Host: Host, API X');
   const first = screen.getByRole('tab', {name: 'Host'});
   first.focus();
@@ -61,17 +62,19 @@ it('shows one tab per account with all its Keys and skips duplicates in keyboard
 it('separates equal balances on the same host when an updated Key moves to a different account', async () => {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   readBalance.mockImplementation(async id => ({
-    status:'available', amount:42, origin:'https://example.test',
+    status:'available', amount:42, origin:'https://api.deepseek.com',
     accountName:id==='provider:x'?'Ben':'Ada', groupKey:id==='provider:x'?'moved':'shared',
   }));
   const view=render(<QueryClientProvider client={client}>
-    <CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}} />
+    <AgentProviderStatuses agents={[sessionAgent({cli_type:'codex'})]} isAdmin canReadAgents />
   </QueryClientProvider>);
   try {
-    const second=await screen.findByRole('tab',{name:'example.test · Ben (42.00)'});
-    expect(screen.getByRole('tab',{name:'example.test · Ada (42.00)'})).toBeVisible();
-    expect(screen.getAllByRole('tab')).toHaveLength(2);
-    fireEvent.click(second);
+    fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
+    const picker=await screen.findByRole('combobox',{name:'账号或 Key'});
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(screen.getByRole('tab',{name:'deepseek'})).toHaveAttribute('title',expect.stringContaining('api.deepseek.com'));
+    expect(within(picker).getAllByRole('option').map(el=>el.textContent)).toEqual(['Ada (42.00)','Ben (42.00)']);
+    fireEvent.change(picker,{target:{value:(within(picker).getByRole('option',{name:/Ben/}) as HTMLOptionElement).value}});
     expect(screen.getByRole('tabpanel')).toHaveTextContent('API X: API X');
   } finally {
     view.unmount();client.clear();readBalance.mockReset();
@@ -85,8 +88,9 @@ it('shows one wallet entry when the native Key is also bound to another engine',
  }))});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  readBalance.mockImplementation(async()=>({status:'available',amount:80}));
- const view=render(<QueryClientProvider client={client}><CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}}/></QueryClientProvider>);
+ const view=render(<QueryClientProvider client={client}><AgentProviderStatuses agents={[sessionAgent({cli_type:'codex'})]} isAdmin canReadAgents /></QueryClientProvider>);
  try{
+  fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
   const panel=await screen.findByRole('tabpanel');
   expect(panel).toHaveTextContent('native: native, other');
   expect(panel).not.toHaveTextContent('copy');
@@ -97,10 +101,14 @@ it('distinguishes two connection paths with the same origin and balance', async 
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   readBalance.mockImplementation(async () => ({status:'available',amount:3.6,origin:'https://example.test'}));
   const view = render(<QueryClientProvider client={client}>
-    <CodexProviderDialog agent={sessionAgent({cli_type:'codex'})} isAdmin onClose={()=>{}} />
+    <AgentProviderStatuses agents={[sessionAgent({cli_type:'codex'})]} isAdmin canReadAgents />
   </QueryClientProvider>);
   try {
-    expect(await screen.findByRole('tab',{name:'Host'})).toBeVisible();
-    expect(await screen.findByRole('tab',{name:'API Y (3.60)'})).toBeVisible();
+    fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
+    const picker=await screen.findByRole('combobox',{name:'账号或 Key'});
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(screen.getByRole('tab',{name:'example'})).toBeVisible();
+    expect(within(picker).getByRole('option',{name:'Host'})).toBeVisible();
+    expect(within(picker).getByRole('option',{name:'API Y (3.60)'})).toBeVisible();
   } finally {view.unmount();client.clear();readBalance.mockReset();}
 });

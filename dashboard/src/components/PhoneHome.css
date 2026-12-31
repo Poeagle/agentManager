@@ -1474,8 +1474,7 @@
 .phone-switch form.phone-user-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .phone-user-add input:first-child { grid-column: 1 / -1; }
 
-/* Keep the frame anchored through loading, empty results and row expansion.
-   On short screens the dialog body can still scroll past the chart. */
+/* Keep the chart anchored as selection and expanded rows change. */
 .account-ranking:not(.personal-ranking) { height: 90dvh; }
 .account-ranking:not(.personal-ranking) > header + div,
 .ranking-report, .ranking-hours {
@@ -1486,7 +1485,19 @@
 }
 .account-ranking:not(.personal-ranking) > header + div { flex-shrink: 1; }
 .ranking-toolbar, .ranking-hours > .ci-analysis, .ranking-hours > .hourly-note { flex: none; }
-.ranking-report .table-wrap { max-height: none; min-height: 100px; overflow: auto; }
+.ranking-report .table-wrap { max-height: none; min-height: 0; overflow: auto; }
+@media (min-width: 581px) {
+  .account-ranking:not(.personal-ranking, .api-today) {
+    height: auto;
+    align-self: flex-start;
+    margin-top: max(0px, 5dvh - 1rem);
+  }
+  .account-ranking:not(.personal-ranking) > header + div,
+  .account-ranking .ranking-report, .account-ranking .ranking-hours {
+    flex: 0 1 auto;
+  }
+  .ranking-hours > .table-wrap { flex: none; }
+}
 .ranking-report:has(.ranking-hours) { animation: none; }
 .ranking-hours { font-size: var(--text-ui-13); }
 .ranking-hours .ci-scale { flex: 0 0 6ch; }

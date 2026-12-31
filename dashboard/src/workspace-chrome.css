@@ -665,9 +665,8 @@
 .workspace-header {--status-spacing:6px;}
 .workspace-header:has(.workspace-provider-status) {column-gap:var(--status-spacing);}
 .workspace-header .workspace-header-providers {gap:var(--status-spacing);}
-.workspace-header .workspace-provider-status svg {width:12px;height:12px;}
 .workspace-header .workspace-compact-session-switcher svg {width:16px;height:16px;}
-.workspace-header .workspace-provider-status {display:grid;place-items:center;width:24px;border:0;padding:0;}
+.workspace-header .workspace-provider-status {display:flex;align-items:center;border:0;line-height:1rem;}
 .workspace-header .server-resource-indicator {gap:0;padding-inline:0;border:0;}
 .workspace-header .server-resource-indicator > button {padding-inline:var(--status-spacing);}
 .workspace-header .server-resource-indicator > button:last-of-type {padding-inline-end:0;}
@@ -782,8 +781,7 @@
   .workspace-header-tools > .workspace-indicator > button { flex-shrink: 0; }
   .workspace-header .workspace-account-name { max-width: 90px; }
   .workspace-header .workspace-header-tools .workspace-header-chip { height: 40px; font-size: var(--text-ui-13); }
-  .workspace-header .workspace-provider-status { width: 40px; height: 40px; }
-  .workspace-header .workspace-provider-status svg { width: 17px; height: 17px; }
+  .workspace-header .workspace-provider-status { height: 40px; font-size:var(--text-ui-13); }
 
   .workspace-login {
     height: 100dvh;
@@ -871,7 +869,7 @@
     --manager-table-minimum: 0px;
     font-size: var(--text-ui-14);
   }
-  /* Keep the expand control, project name and actions together. Nested tables keep their own columns. */
+  /* Keep the expand control, project name and actions together. Session rows share the same compact columns. */
   .workspace-project-directory > .data-table > :is(thead, tbody) > tr > :is(th, td) {
     padding-inline: 4px;
     &:nth-child(n+3):not(:last-child) { display: none; }

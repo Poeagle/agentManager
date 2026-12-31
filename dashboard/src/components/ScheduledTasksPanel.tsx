@@ -1,3 +1,5 @@
+import {GroupedRows} from './table/GroupedRows';
+import {groupRows} from './table/group-rows';
 import { LastRun } from './ScheduledRun';
 import { useRunSchedule } from '../lib/use-run-schedule';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
@@ -137,11 +139,13 @@ export function ScheduledTasksPanel({
               <DataTable label="定时任务列表" model={taskTable} resetPageKey={search} className="schedule-main-table" minWidth={850} actions columnWidths={[...(projects ? ['w-36'] : []), 'w-[22%]', '', 'w-[14%]', 'w-28', 'w-44']}
                 loading={tasksQuery.isLoading} error={tasksQuery.error?.message} onRetry={() => { void tasksQuery.refetch(); }}
                 empty={taskTable.rows.length === 0} emptyMessage={tasks.length ? '没有匹配的任务' : '还没有定时任务'}>
-                {taskTable.rows.map(task => <TaskRow key={task.id} task={task}
-                  project={projects ? scopeLabel(task) ?? '' : null} targetLabel={targetName(task)}
+                {groupRows(taskTable.rows,task=>projects?task.project_id??'':task.id).map(([id,items])=>
+                <GroupedRows key={id} items={items} columns={taskTable.columns.length+1} label={'项目 '+scopeLabel(items[0])}
+                  render={(task,child)=><TaskRow key={task.id} task={task}
+                  project={projects ? child?'↳':scopeLabel(task) ?? '' : null} targetLabel={targetName(task)}
                   state={scheduledTaskStatus(task)} runId={manual.runs[task.id]} submitting={manual.submitting.has(task.id)}
                   runNow={manual.runNow} openEditor={openEditor} setEditor={setEditor} toggleTask={toggleTask} deleteTask={deleteTask}
-                />)}
+                />}/>) }
                   </DataTable>
 
           </section>
@@ -175,7 +179,7 @@ const TaskRow = memo(function TaskRow({
       <td >
         <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.program?'程序 · ':''}{task.name}</button>
       </td>
-      <td ><div className="text-ui-11 leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-ui-10" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
+      <td title={scheduleDescription(task)+' · '+task.timezone}><div className="text-ui-11 leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-ui-10" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
       <td ><div className="truncate text-ui-11" title={targetLabel}>{targetLabel}</div></td>
       <td >
           <span className="shrink-0 rounded px-1.5 py-0.5 text-ui-9 font-medium" style={{ color: task.enabled ? failed ? 'var(--error)' : 'var(--success)' : stopped ? '#f59e0b' : 'var(--text-muted)', background: 'var(--bg-tertiary)' }}>

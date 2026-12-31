@@ -3,9 +3,10 @@ import {Fragment,useState, type ReactNode} from 'react';
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Check, RotateCcw, Search,Undo2} from 'lucide-react';
 import {api, type AuthUser, type MyPermissions, type Project, type ProjectToolPermissions, type SessionClient, type UserFeaturePolicy} from '../lib/api';
-import {featureAllowed,hasPermission} from '../lib/permissions';
-import {DataTable,TableDetailRow,TableExpandButton,TableSpanningCell} from './table/DataTable';
-import {AgentPermissions,canViewAgents,type AgentChange} from './AgentPermissions';
+import {hasPermission} from '../lib/permissions';
+import {DataTable,TableExpandButton,TableSpanningCell} from './table/DataTable';
+import {canViewAgents,usePermissionProjects} from './permission-projects';
+import {AgentPermissions,type AgentChange} from './AgentPermissions';
 import {useTableModel} from './table/use-table-model';
 import {tablePageRows,useTablePagination,type TablePaginationState} from './table/TablePagination';
 import {readTablePermission} from '../lib/table-permission-reads';
@@ -20,32 +21,6 @@ type Row = {
 
 function projectAccess(id: string) {
   return {queryKey:['project-access', id], queryFn:({signal}:{signal:AbortSignal}) => readTablePermission(signal,()=>api.projects.access(id,signal)), retry:false};
-}
-
-type PermissionProject = Pick<Project,'id'|'name'|'path'|'owner'|'owner_id'> & {readAccess:boolean;writeAccess:boolean};
-
-export function canViewProjectPermissions(permissions:MyPermissions) {
-  const projects = hasPermission(permissions,'project_access') || hasPermission(permissions,'agent_api');
-  return canViewAgents(permissions) || (projects && featureAllowed(permissions,'projects'));
-}
-
-export function usePermissionProjects(permissions:MyPermissions,currentUserId:string) {
-  const directory = featureAllowed(permissions,'projects');
-  const projects = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list(),enabled:directory,retry:false});
-  const sessions = useQuery({queryKey:['manageable-sessions',''],enabled:!directory && canViewAgents(permissions),
-    queryFn:({signal})=>api.sessions.list(undefined,undefined,signal,'summary'),retry:false});
-  if (!directory) {
-    const names = new Map<string,string>();
-    for (const tab of sessions.data?.sessions ?? []) {
-      if (tab.can_manage_access && !tab.tab_closed && tab.project_id) names.set(tab.project_id,tab.project_name || tab.project_id);
-    }
-    return {...sessions,projects:[...names].map<PermissionProject>(([id,name])=>({id,name,path:'',readAccess:false,writeAccess:false}))};
-  }
-  const allowed = (projects.data?.projects ?? []).map<PermissionProject>(project=>{
-    const owner = project.owner_id===currentUserId;
-    return {...project,readAccess:owner || hasPermission(permissions,'project_access'),writeAccess:owner || hasPermission(permissions,'project_access','write')};
-  }).filter(project=>project.readAccess || canViewAgents(permissions));
-  return {...projects,projects:allowed};
 }
 
 type Agents = {user:AuthUser;currentUserId:string;editable:boolean;expanded:Set<string>;toggle:(id:string)=>void};
@@ -269,10 +244,8 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
               {row.draft?.grant === null ? '取消撤销' : '撤销授权'}</button>}</td>}
           </>}
         </tr>
-          {agents && open && <TableDetailRow columnCount={model.columns.length}>
-            <AgentPermissions projectId={row.projectId} readOnly={!agents.editable} editor={{user:agents.user,currentUserId:agents.currentUserId,
-              policy:row.policy,projectLevel:row.access?row.original.access_level:undefined,drafts:agentDrafts,saving,onEdit:editAgent}}/>
-          </TableDetailRow>}
+          {agents && open && <AgentPermissions columnCount={model.columns.length} projectId={row.projectId} readOnly={!agents.editable} editor={{user:agents.user,currentUserId:agents.currentUserId,
+              policy:row.policy,projectLevel:row.access?row.original.access_level:undefined,drafts:agentDrafts,saving,onEdit:editAgent}}/>}
         </Fragment>;
       })}
     </DataTable>

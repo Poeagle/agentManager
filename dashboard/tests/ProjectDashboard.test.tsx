@@ -79,8 +79,10 @@ describe('project table interactions', () => {
     expect(within(table).queryByRole('button',{name:'打开项目 Alpha'})).not.toBeInTheDocument();
     await user.click(screen.getByRole('button',{name:'清除排序和筛选'}));
     await user.click(within(table).getByRole('button',{name:'展开项目 Zulu 的会话'}));
-    const detail=await screen.findByRole('table',{name:'项目会话'});
-    expect(detail.closest('td')).toHaveAttribute('colspan','8');
+    const child=(await within(table).findByText('Investigate memory')).closest('tr')!;
+    expect(child.closest('table')).toBe(table);
+    expect(within(table).queryByRole('table')).toBeNull();
+    expect(child.previousElementSibling).toHaveTextContent('Zulu');
   });
   it('checks only the settled path and loads GitHub accounts on demand', async () => {
     const user = userEvent.setup();
@@ -151,8 +153,8 @@ describe('project table interactions', () => {
     vi.mocked(api.sessions.list).mockImplementation(async (_status, projectId) => ({ sessions: projectId ? rows.filter((item) => item.project_id === projectId) : rows }));
     await mount();
     await user.click(screen.getByRole('button', { name: '展开项目 Zulu 的会话' }));
-    const detail = await screen.findByRole('table', { name: '项目会话' });
-    expect(within(detail).getByText('Investigate memory')).toBeVisible();
+    const detail = await screen.findByRole('table', { name: '项目列表' });
+    expect(await within(detail).findByText('Investigate memory')).toBeVisible();
     expect(within(detail).queryByText('Closed task')).not.toBeInTheDocument();
     expect(within(detail).queryByText('Finished task')).not.toBeInTheDocument();
     expect(screen.queryByText(/活动会话 ·/)).not.toBeInTheDocument();
@@ -160,7 +162,7 @@ describe('project table interactions', () => {
     rows = rows.map((item) => ({ ...item, status: 'cancelled' }));
     await act(async () => { await Promise.all([client.invalidateQueries({ queryKey: ['sessions'] }), client.invalidateQueries({ queryKey: ['project-sessions'] })]); });
     expect(await screen.findByText('该项目暂无活动会话')).toBeVisible();
-    expect(screen.getByRole('table', { name: '项目会话' })).toBeVisible();
+    expect(screen.getByRole('table', { name: '项目列表' })).toBeVisible();
     expect(client.getQueryData(['project-sessions', 'p1', 'previews'])).toEqual({ sessions: rows });
   });
   it('keeps the shared table structure when expanding a project with no active sessions', async () => {
@@ -168,9 +170,9 @@ describe('project table interactions', () => {
     await mount();
     await user.click(screen.getByRole('button', { name: '展开项目 Alpha 的会话' }));
     expect(await screen.findByText('该项目暂无活动会话')).toBeVisible();
-    const detail = screen.getByRole('table', { name: '项目会话' });
+    const detail = screen.getByRole('table', { name: '项目列表' });
     expect(detail).toBeVisible();
-    expect(within(detail).getAllByRole('columnheader')).toHaveLength(6);
+    expect(within(detail).getAllByRole('columnheader')).toHaveLength(8);
     expect(screen.queryByText(/活动会话 ·/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '刷新', exact: true })).not.toBeInTheDocument();
   });
@@ -238,7 +240,7 @@ describe('project table interactions', () => {
     // A PTY busy event cannot replace missing native Codex state.
     expect(screen.getByText('Codex 原生状态未知')).toBeVisible();
     expect(api.sessions.list).toHaveBeenCalledTimes(callsBefore);
-    await user.click(within(screen.getByRole('table', { name: '项目会话' })).getByRole('button', { name: '查看' }));
+    await user.click(within(screen.getByRole('table', { name: '项目列表' })).getByRole('button', { name: '查看' }));
     expect(open).toHaveBeenCalledWith('p1', 's1');
   });
 

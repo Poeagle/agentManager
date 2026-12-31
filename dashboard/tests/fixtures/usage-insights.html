@@ -20,11 +20,11 @@ const groupId = new URLSearchParams(location.search).has('api') ? 'fixture-group
 createRoot(document.getElementById('root')).render(
   React.createElement(QueryClientProvider, {client},
     React.createElement(ProviderDialog, {
-      agent:{label:'Codex'}, providers:[{id:'fixture',name:groupId?'API':'工作账号',value:groupId?'102.08':'65%'},{id:'other',name:'团队账号',value:'82%'}],
-      query:{isSuccess:true},statusFor:provider=>({value:provider.value,title:provider.name}),onClose:()=>{},
-      renderPage:provider=>groupId
+      providers:[{id:'fixture',name:groupId?'API':'工作账号',value:groupId?'102.08':'65%'},{id:'other',name:'团队账号',value:'82%'}].map(provider=>({
+        ...provider,status:{value:provider.value,title:provider.name},content:groupId
         ? React.createElement(CodexEngineBalanceGroupPage,{group:groupId,provider,members:[provider]})
         : React.createElement(CodexAccountInsights,{...provider,canRebuild:true}),
+      })),onClose:()=>{},
     }),
   ),
 );

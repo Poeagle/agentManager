@@ -1,12 +1,14 @@
+import {createElement} from 'react';
 import {AccountRankingButton, type AccountReport} from './PhoneUsage';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent, type AgentDescriptor } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { codexAccountStatusOptions, useCyclePointAmount } from './codex-account-status';
-import { useClaudeSessionStatus } from './ClaudeProviderDialog';
+import { useClaudeSessionStatus } from './claude-provider-status';
 import { boundEnvironment, useCodexProviderList } from './provider-lists';
-import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './CodexProviderPages';
+import { AccountQuotaTime } from './CodexProviderPages';
+import { codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './codex-provider-status';
 
 type AccountStatus = {
   name: string;
@@ -125,6 +127,7 @@ const views=new Map<string,React.ComponentType<Props>>([
   ['codex',props=>props.session.agent_environment_id||props.session.agent_account_label||agentNativeId(props.session)
     ? <CodexAccount {...props} id={props.session.agent_environment_id||'native'}/> : <SharedStatus {...props}/>],
 ]);
-export function accountView(agent:AgentDescriptor){
-  return views.get(agent.id)??SharedStatus;
+export function AccountView(props:Props){
+  const View=views.get(sessionAgent(props.session).id)??SharedStatus;
+  return createElement(View,props);
 }

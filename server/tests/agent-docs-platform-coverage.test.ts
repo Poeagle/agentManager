@@ -1,3 +1,4 @@
+import {apiKeyProbe} from '../src/services/agents/provider-probe.js';
 import {registerStartupRoutes} from '../src/startup-routes.js';
 import Fastify from 'fastify';
 import { execFile, execFileSync } from 'node:child_process';
@@ -437,6 +438,19 @@ it('discovers the upstream settings and restricts writes to settings managers',a
     upstreamId:result.json().result.data.upstreams[0].id,fields:{protocol:'responses',models:['fixture'],modelContextOverrides:override}}};
   const saved = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:key});
   expect(saved.json().result.data.upstreams[0].keys[0].fields).toContainEqual(expect.objectContaining({key:'modelContextOverrides',value:override}));
+  const detectId='POST /api/agent-management/upstreams/detect';
+  const found=await app.inject({url:'/api/agent-docs/apis?resource=upstream&operation=detect',headers});
+  expect(found.json().endpoints.find((item:{endpoint_id:string})=>item.endpoint_id===detectId)).toBeDefined();
+  expect(found.body).toContain('chat_completions');
+  const probe={endpoint_id:detectId,request_id:'up-probe',body:{upstreamId:key.body.upstreamId,providerId:saved.json().result.data.keyId,protocol:'chat_completions'}};
+  const detect=vi.spyOn(apiKeyProbe,'detect').mockResolvedValue({protocol:'chat_completions',models:[{model:'fixture',name:'fixture'}]});
+  try {
+    expect((await invocation({...probe,request_id:'up-probe-denied'})).json().result.status_code).toBe(403);
+    expect(detect).not.toHaveBeenCalled();
+    const answer=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:probe});
+    expect(answer.json().result.data.protocol).toBe('chat_completions');
+    expect(answer.body).not.toContain('fixture-only');
+  } finally {detect.mockRestore();}
   expect(saved.body).not.toContain('fixture-only');
   expect((await invocation({...key,request_id:'up-window-denied'})).json().result.status_code).toBe(403);
   expect((await invocation({...payload,request_id:'up-denied'})).json().result.status_code).toBe(403);

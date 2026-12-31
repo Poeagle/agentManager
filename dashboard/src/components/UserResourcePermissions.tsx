@@ -87,8 +87,8 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
     const shared = row.bindings.length > 1;
     const name = source ? row.name + ' · ' + source : row.name;
     const open = expanded === binding.id;
-    return <tr key={binding.id} data-changed={row.changed}>
-      <td>
+    return <tr key={binding.id} className={source?'tree-child':undefined} data-changed={row.changed}>
+      <td className={source?'tree-label':undefined} title={name}>
         {shared && <span><TableExpandButton label={row.name + ' 的绑定'} expanded={open}
           onClick={() => setExpanded(open ? '' : binding.id)}/></span>}
         {source ? <small>来源 · {source}</small> : <strong>{row.name}</strong>}

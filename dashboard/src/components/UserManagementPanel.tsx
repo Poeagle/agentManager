@@ -9,7 +9,7 @@ import { api, type AuthUser, type MyPermissions } from '../lib/api';
 import { featureAllowed, hasPermission } from '../lib/permissions';
 import { ConfirmModal } from './ConfirmModal';
 import { UserResourcePermissions } from './UserResourcePermissions';
-import {canViewProjectPermissions} from './ProjectPermissionTable';
+import {canViewProjectPermissions} from './permission-projects';
 
 const fieldStyle = { background: 'var(--bg-primary)', color: 'var(--text-primary)', border: '1px solid var(--border)' };
 

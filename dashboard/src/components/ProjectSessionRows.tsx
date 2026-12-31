@@ -4,14 +4,16 @@ import {sessionAgent,agentSupports} from '../lib/agents';
 import { TableActionButton } from './table/TableActions';
 import type { Session } from '../lib/api';
 import { useStreamStore } from '../lib/websocket';
-import { DataTable } from './table/DataTable';
+import {BranchTools} from './table/BranchTools';
+import {useTablePagination,tablePageRows} from './table/TablePagination';
+import { TableStateRow } from './table/DataTable';
 import { tableTime, useTableModel } from './table/use-table-model';
 import { isSessionEnded, signalForSession } from '../lib/session-signal-model';
 
 function client(session: Session) { return session.mode === 'terminal' || session.task === 'Terminal' ? 'Terminal' : sessionAgent(session).label; }
 function activity(session: Session) { return agentSupports(session,'runtime') ? session.agent_runtime?.last_activity_at ?? null : session.last_activity_at ?? session.updated_at ?? session.started_at ?? session.created_at; }
 
-export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; onOpen: (sessionId: string) => void }) {
+export function ProjectSessionRows({ projectId, onOpen }: { projectId: string; onOpen: (sessionId: string) => void }) {
   const query = useWorkspaceSessionList(projectId, { background: true, previews: true });
   const liveStates = useStreamStore((store) => store.liveStates);
   const activityAt = useStreamStore((store) => store.activityAt);
@@ -29,13 +31,18 @@ export function ProjectSessionTable({ projectId, onOpen }: { projectId: string; 
     { key: 'activity', title: '最近活动', value: activity, kind: 'date', format: (value) => tableTime(value) == null ? '—' : formatDisplayTimestamp(tableTime(value)) },
     { key: 'content', title: '内容摘要', value: (session) => session.content_summary ?? session.task },
   ]);
-  return <DataTable label="项目会话" model={table} minWidth={850} actions columnWidths={['w-52', 'w-28', 'w-28', 'w-44', '']}
-    loading={query.isPending} error={query.error ? `会话加载失败：${query.error.message}` : undefined} onRetry={() => { void query.refetch(); }}
-    empty={table.rows.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '该项目暂无活动会话'}>
-    {table.rows.map((session) => <tr key={session.id}><td className="truncate" title={session.task}>{session.task}</td><td>{client(session)}</td>
-        <td>{session.signal?.title ?? session.status}</td>
-        <td className="whitespace-nowrap">{tableTime(activity(session)) == null ? '—' : formatDisplayTimestamp(tableTime(activity(session)))}</td>
-        <td className="max-w-96 truncate" title={session.content_summary ?? session.task}>{session.content_summary ?? session.task}</td>
-        <td><TableActionButton  onClick={() => onOpen(session.id)}>查看</TableActionButton></td></tr>)}
-      </DataTable>;
+  const page=useTablePagination(table.rows.length,{resetKey:JSON.stringify([table.sort,table.filters])});
+  const controls=<BranchTools label="项目会话" model={table} page={page}/>;
+  if (query.isPending) return <TableStateRow columnCount={8} loading>加载中…</TableStateRow>;
+  if (query.error) return <TableStateRow columnCount={8} error onRetry={()=>void query.refetch()}>会话加载失败，{query.error.message}</TableStateRow>;
+  if (!table.rows.length) return <TableStateRow columnCount={8}>{controls}{sessions.length?'没有匹配的会话':'该项目暂无活动会话'}</TableStateRow>;
+  return tablePageRows(table.rows,page).map((session,index)=><tr key={session.id} className="tree-child">
+    <td>{index===0 && controls}</td>
+    <td className="tree-label" title={session.task}>{session.task}</td>
+    <td title={session.content_summary??undefined}>{session.content_summary||'—'}</td>
+    <td aria-label={'客户端 '+client(session)}>{client(session)}</td>
+    <td>{session.signal?.title??session.status}</td>
+    <td colSpan={2}>{tableTime(activity(session))==null?'—':formatDisplayTimestamp(tableTime(activity(session)))}</td>
+    <td><TableActionButton onClick={()=>onOpen(session.id)}>查看</TableActionButton></td>
+  </tr>);
 }

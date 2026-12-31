@@ -37,7 +37,7 @@ export function useClaudeProviderList(canReadAgents: boolean, canReadSettings: b
   const providers = state?.providers?.filter(item=>item.enabled && (item.id!=='anthropic' || item.status==='ready')) ?? [];
   const rows = canReadAgents ? (environments.isError ? [] : environments.data?.environments ?? [])
     .filter(item=>item.enabled && item.can_control)
-    .map(item=>({id:item.id,name:item.name,provider:providers.find(p=>p.id===item.provider)}))
-    : providers.map(provider=>({id:provider.id,name:provider.name,provider}));
+    .map(item=>({id:item.id,name:item.name,keyId:item.api_key_id,provider:providers.find(p=>p.id===item.provider)}))
+    : providers.map(provider=>({id:provider.id,name:provider.name,keyId:undefined,provider}));
   return {rows, state, management, environments};
 }

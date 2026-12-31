@@ -152,14 +152,21 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   for (const width of [desktop.width, 768, 390]) {
     await page.setViewportSize({width, height: desktop.height});
     await expect.poll(fitsWidth).toBe(true);
-    await expect(gptRow.locator('time')).toBeVisible();
-    await expect(catalog.getByText('更新时间')).toBeVisible();
+    await expect(gptRow.getByRole('button',{name:/查看模型/})).toBeVisible();
+    if(width===390){
+      await gptRow.getByRole('button',{name:/查看模型/}).click();
+      const detail=page.getByRole('dialog',{name:/gpt-6.2-sol 模型资料/});
+      await expect(detail).toContainText('输入 >272K');
+      await expect(detail).toContainText('$0.2');
+      await expect(detail).toContainText('更新时间');
+      await detail.getByRole('button',{name:/关闭/}).click();
+    }
     const tabBox = await tabs.boundingBox(), refreshBox = await refreshButton.boundingBox();
     if (width >= 768) {
       expect(Math.abs(tabBox!.y + tabBox!.height / 2 - refreshBox!.y - refreshBox!.height / 2)).toBeLessThan(2);
     }
     expect(refreshBox!.x + refreshBox!.width).toBeLessThanOrEqual(width);
-    await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
+    if(width>1000)await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
   }
   await page.setViewportSize(desktop);
   await page.getByRole('tab', { name: '官方账号' }).click();
@@ -397,15 +404,15 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await page.goto('/');
     await page.getByTitle('My account').click();
     await page.getByRole('button',{name:'Agent 配置'}).click();
-    const group=page.getByRole('region',{name:'team.invalid'});
+    const group=page.getByRole('table',{name:'上游与 Key'});
     await expect(group).toContainText('1 / 1 启用');
-    await expect(group.getByRole('row')).toHaveCount(2);
+    await expect(group.getByRole('row').filter({hasText:'研发组'})).toHaveCount(1);
     await expect(group).toContainText('通用模型');
     await group.getByRole('button',{name:'更新 研发组 的余额和用量'}).click();
     await expect(group).toContainText('86.25');
     await group.getByRole('button',{name:'研发组 用量与详情'}).click();
     await expect(group).toContainText('当前并发0');
-    await expect(group.getByRole('table')).toHaveCount(1);
+    await expect(group.getByRole('table')).toHaveCount(0);
     const daily=group.getByRole('button',{name:'每日用量 · 30 天'});
     await expect(daily).toBeVisible();
     await page.mouse.move(0,0);
@@ -419,7 +426,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await tableArea('api-table');
     await page.setViewportSize({width:1550,height:850});
     await tableArea('api-wide');
-    const keys=group.getByRole('table',{name:'team.invalid 的 Key'});
+    const keys=group;
     const row=keys.getByRole('row').filter({has:page.getByRole('button',{name:'编辑 Key 研发组'})});
     await expect(row.getByRole('cell',{name:'$1.55',exact:true})).toBeVisible();
     for (const width of [1550,1280]){
@@ -522,4 +529,50 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
   }finally{
     for(const path of saved)expect((await page.request.delete(path)).ok()).toBeTruthy();
   }
+});
+
+test('shares a single header and one line per upstream and Key across mixed protocols',async({page},info)=>{
+  const auth=await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+  const catalog=await (await page.request.get('/api/agent-management')).json();
+  const base=catalog.agents.find((item:{agent:{id:string}})=>item.agent.id==='codex').state.providers[0];
+  for(const entry of catalog.agents) entry.state.providers=[];
+  catalog.upstreams=['xindu.xyz','api.deepseek.com'].map((host,index)=>({
+    id:'up'+index,name:host,baseUrl:'https://'+host+'/v1',initialize:[],
+    keys:(index?[['ds','chat_completions','deepseek-chat']]:[['gpt','responses','gpt-6'],['sonnet','anthropic_messages','claude-sonnet'],['gemini','gemini','gemini-pro']])
+      .map(([name,protocol,model])=>({...base,id:name,name,kind:'api',enabled:true,models:[model],defaultModel:model,
+        fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'文本':'研发'}]})),
+  }));
+  await page.route('**/api/agent-management',route=>route.fulfill({json:catalog}));
+  await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{
+    status:'available',amount:50.81,currency:'USD',upstreamRate:0.04,todayRequests:2175,todayActualCost:13.0768,totalActualCost:165.1428,
+  }}));
+  await page.setViewportSize({width:1550,height:840});
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button',{name:'Agent 配置'}).click();
+  const table=page.getByRole('table',{name:'上游与 Key'});
+  await expect(table).toHaveCount(1);
+  await expect(table.locator('thead')).toHaveCount(1);
+  const rows=table.locator(':scope > tbody > tr');
+  await expect(rows).toHaveCount(6);
+  await expect(rows.nth(0).locator('strong')).toHaveText('xindu');
+  await expect(rows.nth(4).locator('strong')).toHaveText('deepseek');
+  await expect(rows.nth(1)).toContainText('$13.0768');
+  for(const [index,wire] of [[1,'Responses'],[2,'Claude'],[3,'Gemini'],[5,'Chat']] as const){
+    await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(wire);
+  }
+  await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  for(const width of [1550,1280,960]){
+    await page.setViewportSize({width,height:840});
+    expect(await rows.evaluateAll(trs=>trs.map(tr=>tr.getBoundingClientRect().height).filter(h=>h>40))).toEqual([]);
+    await expect(table.getByRole('button',{name:'编辑 Key sonnet'})).toBeInViewport({ratio:1});
+    if(width===1550)await table.screenshot({path:info.outputPath('upstreams.png')});
+  }
+  await rows.first().getByRole('button',{name:'收起上游 xindu.xyz'}).click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.last()).toContainText('ds');
+  await rows.first().getByRole('button',{name:'展开上游 xindu.xyz'}).click();
+  await table.getByRole('button',{name:'编辑 Key sonnet'}).click();
+  await expect(page.getByLabel('Key 协议')).toHaveValue('anthropic_messages');
 });

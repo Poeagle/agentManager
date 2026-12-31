@@ -1,10 +1,13 @@
+import {Dialog} from './Dialog';
+import {BranchTools} from './table/BranchTools';
+import {tablePageRows,useTablePagination} from './table/TablePagination';
 import {displayTimeZone} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
 import { TableActionButton, TableActions } from './table/TableActions';
 import {loginDevice} from '../lib/login-device';
 import { RowActionsMenu } from './table/RowActionsMenu';
 import { tableTime, useTableModel } from './table/use-table-model';
-import { DataTable, TableExpandButton, TableDetailRow, TableStateRow } from './table/DataTable';
+import { DataTable, TableExpandButton, TableStateRow } from './table/DataTable';
 import { Children, isValidElement, type ReactElement, Fragment, createContext, useContext, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -124,7 +127,7 @@ function toggleSet(setter: Dispatch<SetStateAction<Set<string>>>, key: string) {
   });
 }
 
-const MonitorPermissions = createContext({ canWrite: true, canDelete: true, canOpen: (_id: string | null): boolean => true });
+const MonitorPermissions = createContext({ canWrite: true, canDelete: true, canOpen: (()=>true) as (id:string|null)=>boolean });
 
 export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWrite = true, canDelete = true, canOpenSessions = true }: {
   onBack: () => void;
@@ -179,7 +182,7 @@ export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWr
   [data, query, showHistory]);
 
   const usersTable = useTableModel(users, [
-    { key: 'user', title: '用户', value: ({ user }) => `${user.display_name || user.username} @${user.username}` },
+    { key: 'user', title: '用户 / 项目 / agent', value: ({ user }) => `${user.display_name || user.username} @${user.username}` },
     { key: 'status', title: '连接状态', value: ({ user }) => presenceLabel(user) },
     { key: 'projects', title: '打开项目', value: ({ user }) => user.open_projects },
     { key: 'tabs', title: 'agent', value: ({ user }) => countOpenTabs(user) },
@@ -187,7 +190,7 @@ export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWr
     { key: 'memory', title: '内存', value: ({ user }) => user.memory_bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
     { key: 'ip', title: '登录最近请求 IP', value: ({ user }) => user.login_sessions?.[0]?.last_ip },
     { key: 'device', title: '浏览器 / 系统', value: ({ user }) => loginDevice(user.login_sessions?.[0]?.user_agent) },
-    { key: 'login', title: '所示登录的活动时间', value: ({ user }) => user.login_sessions?.[0]?.last_seen_at, kind: 'date', format: (value) => absoluteTime(value == null ? null : String(value)) },
+    { key: 'login', title: '最近活动', value: ({ user }) => user.login_sessions?.[0]?.last_seen_at, kind: 'date', format: (value) => absoluteTime(value == null ? null : String(value)) },
   ]);
   // Keep the overview usable while the slower native reads finish.
   const visibleIds = usersTable.rows.flatMap(({user,projects}) =>
@@ -280,7 +283,7 @@ export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWr
 
         {showStatusHelp && <StatusGuide />}
 
-          <DataTable label="用户监控" model={usersTable} resetPageKey={search} minWidth={1400} expandable className="mb-3" columnWidths={['w-56','w-32','w-28','w-28','w-32','w-28','w-40','w-44','w-44']}
+          <DataTable label="用户监控" model={usersTable} resetPageKey={search} fitWidth expandable actions actionsWidth={100} className="mb-3 monitor-tree" columnWidths={['w-[18%]','w-[10%]','w-24','w-20','w-24','w-[11%]','w-[12%]','','w-[13%]']}
             loading={isLoading} error={!data && error ? error instanceof Error ? error.message : '监控数据加载失败' : undefined}
             onRetry={() => { void refetch(); }} empty={usersTable.rows.length === 0} emptyMessage="没有匹配的用户、项目或 agent">
             {usersTable.rows.map(({ user, projects }) => {
@@ -395,6 +398,8 @@ function UserTree({ user, projects, collapsed, onToggle, expandedProjects, onTog
     { key: 'sessions', title: '活动会话', value: ({ sessions }) => sessions.filter((session) => ACTIVE_STATUSES.has(session.status)).length },
     { key: 'memory', title: '内存', value: ({ sessions }) => projectMemory(sessions).bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
   ]);
+  const [inspect,setInspect]=useState(false);
+  const page=useTablePagination(projectsTable.rows.length,{resetKey:JSON.stringify([projectsTable.sort,projectsTable.filters])});
   const tabCount = countOpenTabs(user);
   return <Fragment>
     <tr>
@@ -402,22 +407,26 @@ function UserTree({ user, projects, collapsed, onToggle, expandedProjects, onTog
       <td title={`${user.display_name||user.username} @${user.username}`}><div className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate font-medium">{user.display_name || user.username}</span><span className="min-w-0 truncate text-ui-11" style={{ color: 'var(--text-secondary)' }}>@{user.username}</span></div></td>
       <td title={user.presence?`网页连接 ${user.presence.connections} 个；最后心跳：${absoluteTime(user.presence.last_heartbeat_at)}。浏览器连接状态与后台任务分开统计。`:'尚未取得连接状态'}><span className="inline-flex items-center gap-1.5 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full" style={{ background: user.disabled ? 'var(--error)' : user.presence?.state==='online' ? 'var(--success)' : user.presence?.state==='unresponsive'?'var(--warning,#d97706)':'var(--text-muted)' }} />{presenceLabel(user)}</span></td>
       <td>{user.open_projects}</td><td>{tabCount}</td>
-      <td>{user.active_sessions}{user.role === 'member' && user.tab_quota_used != null && <div className="text-ui-10" title="该账号已占用的会话配额 / 上限">配额 {user.tab_quota_used} / {user.max_tabs}</div>}</td>
+      <td>{user.active_sessions}{user.role === 'member' && user.tab_quota_used != null && <span className="ml-1 text-ui-10" title="该账号已占用的会话配额 / 上限">配额 {user.tab_quota_used} / {user.max_tabs}</span>}</td>
       <td className="whitespace-nowrap"><MemoryTotal bytes={user.memory_bytes} sampled={user.memory_sampled_sessions} active={user.active_sessions} /></td>
       <td className="whitespace-nowrap font-mono text-xs">{user.login_sessions?.[0]?.last_ip||'未记录'}</td>
       <td className="whitespace-nowrap" title={user.login_sessions?.[0]?.user_agent||'未记录客户端信息'}>{loginDevice(user.login_sessions?.[0]?.user_agent)}{onlineLogins>0&&<span className="ml-1 text-xs" style={{color:'var(--text-secondary)'}}>（{onlineLogins} 个在线登录）</span>}</td>
       <td className="whitespace-nowrap" title={absoluteTime(user.login_sessions?.[0]?.last_seen_at ?? null)}>{absoluteTime(user.login_sessions?.[0]?.last_seen_at ?? null)}</td>
+      <td><TableActions>
+        {!collapsed && <BranchTools label="用户项目" model={projectsTable} page={page}/>}
+        <TableActionButton aria-label={'查看 '+user.username+' 登录连接'} onClick={()=>setInspect(true)}>查看</TableActionButton>
+      </TableActions></td>
     </tr>
-    {!collapsed && <TableDetailRow columnCount={10}>
+    {inspect&&<Dialog title={user.username+' 的登录连接'} appearance="manager" width={1150} onClose={()=>setInspect(false)}>
       <LoginSessions user={user} idleDays={loginIdleDays}/>
-      <DataTable label={`${user.username} 的项目`} model={projectsTable} minWidth={850} expandable columnWidths={['w-48', '', 'w-24', 'w-32', 'w-32', 'w-28']}
-        empty={projectsTable.rows.length === 0} emptyMessage={showHistory ? '暂无项目或会话记录。' : '当前没有打开的项目或活动会话。'}>{projectsTable.rows.map((entry) => {
+    </Dialog>}
+    {!collapsed && !projectsTable.rows.length && <TableStateRow columnCount={11}>{projectsTable.active?'没有匹配的项目':showHistory ? '暂无项目或会话记录。' : '当前没有打开的项目或活动会话。'}</TableStateRow>}
+    {!collapsed && tablePageRows(projectsTable.rows,page).map((entry) => {
         const { project, sessions } = entry;
         const index = projects.indexOf(entry);
         const key = `${user.id}:${project.id ?? `unassigned-${index}`}`;
         return <ProjectTree key={key} userId={user.id} project={project} sessions={sessions} collapsed={!expandedProjects.has(key)} onToggle={() => onToggleProject(key)} referenceTime={referenceTime} showHistory={showHistory} onOpenSession={onOpenSession} onChanged={onChanged} />;
-      })}</DataTable>
-    </TableDetailRow>}
+      })}
   </Fragment>;
 }
 
@@ -439,17 +448,27 @@ function ProjectTree({ userId, project, sessions, collapsed, onToggle, reference
   const tabs = project.is_open ? project.tabs : [];
   const tabIds = new Set(tabs.map((tab) => tab.id));
   const background = sessions.filter((session) => !tabIds.has(session.id));
-  return <Fragment>
-    <tr><td><TableExpandButton expanded={!collapsed} label={`项目 ${project.name}`} onClick={onToggle} /></td><td><span className="flex items-center gap-2"><FolderOpen className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />{project.custom_name || project.name}</span></td><td><div className="max-w-96 truncate" title={project.path ?? undefined}>{project.path || '未关联'}</div></td><td>{project.is_active ? '当前项目' : project.is_open ? '已打开' : '未打开'}</td><td>{tabs.length}</td><td>{sessions.filter((session) => ACTIVE_STATUSES.has(session.status)).length}</td><td className="whitespace-nowrap"><MemoryTotal {...projectMemory(sessions)} /></td></tr>
-    {!collapsed && <TableDetailRow columnCount={7}><SessionTable>
+  const name=project.custom_name||project.name;
+  return <SessionRows expanded={!collapsed} parent={controls=>
+    <tr className="tree-child">
+      <td/>
+      <td><span className="flex items-center gap-2">
+        <TableExpandButton expanded={!collapsed} label={'项目 '+project.name} onClick={onToggle}/>
+        <FolderOpen size={14} className="shrink-0 text-[var(--accent)]"/><strong className="truncate" title={name}>{name}</strong>
+      </span></td>
+      <td>{project.is_active?'当前项目':project.is_open?'已打开':'未打开'}</td>
+      <td/><td>{tabs.length}</td><td>{sessions.filter(session=>ACTIVE_STATUSES.has(session.status)).length}</td>
+      <td><MemoryTotal {...projectMemory(sessions)}/></td>
+      <td colSpan={3} title={project.path??undefined}>{project.path||'未关联'}</td>
+      <td>{controls}</td>
+    </tr>}>
       {tabs.map((tab) => <TabRow key={`${tab.kind}:${tab.id}`} userId={userId} projectId={project.id!} tab={tab} session={sessionById.get(tab.id)} referenceTime={referenceTime} onOpen={() => project.id && onOpenSession(project.id, tab.id)} onChanged={onChanged} />)}
       {background.map((session) => <BackgroundSessionRow key={session.id} session={session} referenceTime={referenceTime} onOpen={() => project.id && onOpenSession(project.id, session.id)} />)}
-      {tabs.length === 0 && background.length === 0 && <TableStateRow columnCount={6}>{showHistory ? '暂无会话记录' : '暂无活动会话，可打开“显示历史”查看已结束会话'}</TableStateRow>}
-    </SessionTable></TableDetailRow>}
-  </Fragment>;
+      {tabs.length === 0 && background.length === 0 && <TableStateRow columnCount={11}>{showHistory ? '暂无会话记录' : '暂无活动会话，可打开“显示历史”查看已结束会话'}</TableStateRow>}
+    </SessionRows>;
 }
 
-function SessionTable({ children }: { children: ReactNode }) {
+function SessionRows({children,parent,expanded}:{children:ReactNode;parent:(tools:ReactNode)=>ReactNode;expanded:boolean}) {
   const elements = Children.toArray(children).filter(isValidElement) as Array<ReactElement<{ tab?: AdminMonitorTab; session?: AdminMonitorSession }>>;
   const records = elements.filter((element) => element.props.tab || element.props.session);
   const table = useTableModel(records, [
@@ -459,9 +478,12 @@ function SessionTable({ children }: { children: ReactNode }) {
     { key: 'memory', title: '内存 / 进程', value: ({ props }) => props.session?.memory_bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
     { key: 'activity', title: '最近会话活动', value: ({ props }) => props.session?.last_activity_at, kind: 'date', format: (value) => absoluteTime(value == null ? null : String(value)) },
   ]);
-  return (
-    <DataTable label="会话监控" model={table} minWidth={850} actions columnWidths={['w-[180px]', 'w-[125px]', '', 'w-[125px]', 'w-[125px]']}>{records.length ? table.rows.length ? table.rows : <TableStateRow columnCount={6}>没有匹配的会话</TableStateRow> : children}</DataTable>
-  );
+  const page=useTablePagination(table.rows.length,{resetKey:JSON.stringify([table.sort,table.filters])});
+  return <>
+    {parent(expanded && <BranchTools label="项目会话" model={table} page={page}/>)}
+    {expanded && (!records.length?children:table.rows.length?tablePageRows(table.rows,page):
+      <TableStateRow columnCount={11}>没有匹配的会话</TableStateRow>)}
+  </>;
 }
 
 function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChanged }: {
@@ -514,8 +536,8 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
   };
 
   return (
-    <tr className="group" style={{ borderTop: '1px solid var(--border)' }}>
-      <td >
+    <tr className="group tree-child">
+      <td/><td className="tree-label">
         <div className="flex items-center gap-2.5">
           <span className="shrink-0" style={{ color: tab.is_active ? 'var(--accent)' : 'var(--text-secondary)' }}>{tabIcon()}</span>
         {editing ? (
@@ -542,23 +564,18 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
               {tab.is_active && <span className="shrink-0 rounded px-1 py-0.5 text-ui-9" style={{ color: 'var(--accent)', background: 'var(--bg-secondary)' }}>当前</span>}
               {session && <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />}
             </span>
-            <span className="mt-1 block truncate text-ui-10" title={session?.task} style={{ color: 'var(--text-muted)' }}>
-              {kindLabel}{session && session.task !== tab.name ? ` · ${session.task}` : ''}
-            </span>
           </button>
         )}
         </div>
         {actionError && <div className="mt-1 text-ui-10" style={{ color: 'var(--error)' }}>{actionError}</div>}
       </td>
       <td >{session ? <ExecutionState session={session} /> : <span style={{ color: 'var(--text-muted)' }}>会话状态未知</span>}</td>
-      <td >
+      <td colSpan={3}>
         {session ? <OutputInsight session={session} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}
       </td>
       <SessionResources session={session} />
-      <td className="text-right">
-        <div title={absoluteTime(session?.last_activity_at ?? null)}>{relativeTime(session?.last_activity_at ?? null, referenceTime)}</div>
-        <div className="mt-0.5 font-mono text-ui-10" style={{ color: 'var(--text-muted)' }}>{session?.id.slice(0, 8) ?? '—'}</div>
-      </td>
+      <td colSpan={2} title={session?.task}>{kindLabel}{session && session.task !== tab.name ? ' · '+session.task : ''}</td>
+      <td title={absoluteTime(session?.last_activity_at??null)}>{relativeTime(session?.last_activity_at??null,referenceTime)}</td>
       <td className="text-right">
         <TableActions>
           {editing ? (
@@ -599,12 +616,13 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
 function BackgroundSessionRow({ session, referenceTime, onOpen }: { session: AdminMonitorSession; referenceTime: number; onOpen: () => void }) {
   const canOpenSessions = useContext(MonitorPermissions).canOpen(session.project_id);
   return (
-    <tr  style={{ borderTop: '1px solid var(--border)' }}>
-      <td ><button onClick={onOpen} disabled={!canOpenSessions} className="flex min-w-0 items-center gap-2 text-left"><TerminalSquare className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} /><span className="min-w-0"><span className="block truncate font-semibold" title={session.task}>{session.task}</span><span className="mt-0.5 block text-ui-10" style={{ color: 'var(--text-muted)' }}>{sessionType(session)} · 后台会话</span></span></button></td>
+    <tr className="tree-child">
+      <td/><td className="tree-label"><button onClick={onOpen} disabled={!canOpenSessions} className="flex min-w-0 items-center gap-2 text-left"><TerminalSquare className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} /><span className="min-w-0"><span className="block truncate font-semibold" title={session.task}>{session.task}</span></span></button></td>
       <td ><ExecutionState session={session} /></td>
-      <td ><OutputInsight session={session} /></td>
+      <td colSpan={3}><OutputInsight session={session} /></td>
       <SessionResources session={session} />
-      <td className="text-right"><div title={absoluteTime(session.last_activity_at)}>{relativeTime(session.last_activity_at, referenceTime)}</div><div className="mt-0.5 font-mono text-ui-10" style={{ color: 'var(--text-muted)' }}>{session.id.slice(0, 8)}</div></td>
+      <td colSpan={2}>{sessionType(session)} · 后台会话</td>
+      <td title={absoluteTime(session.last_activity_at)}>{relativeTime(session.last_activity_at, referenceTime)}</td>
       <td><TableActions><TableActionButton onClick={onOpen} disabled={!canOpenSessions} style={{ color: 'var(--accent)' }} aria-label={`打开后台会话 ${session.task}`}><ExternalLink className="h-3.5 w-3.5" /></TableActionButton></TableActions></td>
     </tr>
   );
@@ -615,12 +633,12 @@ function SessionResources({ session }: { session?: AdminMonitorSession }) {
   const count = session?.process_count ?? null;
   const source = session?.memory_source;
   return <td className="text-right font-mono tabular-nums">
-    <div title={bytes === null ? undefined : `${bytes.toLocaleString()} 字节`}>
+    <span title={bytes === null ? undefined : `${bytes.toLocaleString()} 字节`}>
       {formatBytes(bytes)}{source && <span className="ml-1 text-ui-10">{source === 'rss' ? 'RSS 合计' : '隔离组'}</span>}
-    </div>
-    <div className="mt-0.5 text-ui-10" style={{ color: 'var(--text-muted)' }}>
+    </span>
+    <span className="ml-1 text-ui-10" style={{ color: 'var(--text-muted)' }}>
       {count === null ? '进程数未采样' : `${count} 个进程`}
-    </div>
+    </span>
   </td>;
 }
 
@@ -635,17 +653,14 @@ function ExecutionState({ session }: { session: AdminMonitorSession }) {
     <div>
       <StatusBadge status={session.status} />
       {ACTIVE_STATUSES.has(session.status) &&
-        <div className="mt-1.5 text-ui-10 font-medium" title={session.agent_state_reason ?? process?.description} style={{ color }}>{label}</div>}
+        <span className="ml-1 text-ui-10 font-medium" title={session.agent_state_reason ?? process?.description} style={{ color }}>{label}</span>}
     </div>
   );
 }
 
 function OutputInsight({ session }: { session: AdminMonitorSession }) {
   if (!session.last_output) return <span style={{ color: 'var(--text-muted)' }}>暂无可展示消息</span>;
-  return <div className="leading-tight">
-    <div className="truncate" title={session.last_output}>{session.last_output}</div>
-    {session.last_output_at && <div className="mt-0.5 text-ui-10" style={{ color: 'var(--text-muted)' }}>{absoluteTime(session.last_output_at)}</div>}
-  </div>;
+  return <div className="truncate" title={[session.last_output,session.last_output_at&&absoluteTime(session.last_output_at)].filter(Boolean).join(' · ')}>{session.last_output}</div>;
 }
 
 function StatusBadge({ status }: { status: string }) {

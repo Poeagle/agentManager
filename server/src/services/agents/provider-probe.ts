@@ -375,19 +375,25 @@ function canTryGemini(error: unknown): boolean {
 export async function detectProviderProtocol(
   endpoint: string,
   apiKey: string,
+  selected?: ProviderWireApi,
 ): Promise<AgentProviderDetection> {
-  if (isGeminiHost(endpoint)) return detectGeminiProtocol(endpoint, apiKey);
+  if (selected === 'gemini' || (!selected && isGeminiHost(endpoint))) return detectGeminiProtocol(endpoint, apiKey);
   let models: DetectedModel[];
   try {
     const directory=await probeDirectory(endpoint,apiKey);
     models=directory.models;
-    if(models.length&&directory.declared)return {protocol:directory.declared,models};
+    if(!selected && models.length && directory.declared)return {protocol:directory.declared,models};
   } catch (error) {
-    if (canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
+    if (!selected && canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
     throw error;
   }
   if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
   const model = models[0].model;
+  if (selected) {
+    const result = await probeGenerationRoute(endpoint, apiKey, model, selected);
+    if (!result.ok) throw Error('模型请求被上游拒绝 (' + result.failure?.status + ')');
+    return { protocol: selected, models };
+  }
   let responses: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };
   try {
     responses = await probeGenerationRoute(endpoint, apiKey, model, 'responses');

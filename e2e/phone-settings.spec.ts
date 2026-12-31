@@ -25,9 +25,14 @@ for (const shell of [false, true]) {
       const codex = catalog.agents.find((item:{agent:{id:string}})=>item.agent.id==='codex').state;
       const providers = ['Atlas','North','Test-API','Luna','Edge'].map((name,index)=>({
         ...codex.providers[0], id:'sample-'+index, name, enabled:true, status:'ready',
-        authentication:{mode:'api', method:'API Key'}, fields:[{key:'baseUrl',value:'https://gateway.invalid/v1'},{key:'providerRateMultiplier',value:'0.2'}],
+        authentication:{mode:'api', method:'API Key'}, fields:[{key:'protocol',value:['responses','gemini','anthropic_messages','chat_completions','gemini'][index]},{key:'baseUrl',value:'https://gateway.invalid/v1'},{key:'providerRateMultiplier',value:'0.2'}],
       }));
       codex.providers = [...providers, ...codex.providers];
+      catalog.upstreams = [{
+        id:'demo',name:'Studio',baseUrl:'https://studio.invalid/v1',initialize:[],
+        keys:['Pro','Build'].map((name,index)=>({...providers[index],name,id:'sample-key-'+index,
+          models:['demo-model'],defaultModel:'demo-model',fields:[{key:'protocol',value:index?'gemini':'responses'}]})),
+      }];
       await page.route('**/api/claude/environments', route=>route.fulfill({json:{environments:[
         {id:'sample',name:'Test Claude',enabled:true,can_control:true},
       ]}}));
@@ -45,7 +50,7 @@ for (const shell of [false, true]) {
       await page.route('**/api/codex/environments/*sample-*/balance', route=>{
         const index = Number(route.request().url().split('/').at(-2)?.slice(-1));
         return route.fulfill({json:index===3 ? {error:'unsupported'} :
-          {status:index===0?'stale':'available', amount: [91.1,90.23,0,0,48.8][index], currency:'USD', todayActualCost:2.37, origin:'https://api.example.test'}});
+          {status:index===0?'stale':'available', amount: [91.1,90.23,0,0,48.8][index], currency:'USD', todayActualCost:[2.37,1.55,0,0,3.10][index], todayRequests:[143,28,0,0,395][index], origin:'https://api.example.test'}});
       });
       await page.context().clearCookies();
       await page.goto('/');
@@ -151,8 +156,11 @@ for (const shell of [false, true]) {
         const content = dialog.locator('.manager-content');
         await expect(content).toBeVisible();
         if (name === 'Provider') {
-          await content.getByRole('button',{name:'Codex 用量',exact:true}).tap();
-          const usage = page.getByRole('dialog',{name:'Codex',exact:true});
+          const entry = content.getByRole('button',{name:'Usage',exact:true});
+          await expect(entry).toHaveCount(1);
+          await expect(content.getByRole('button',{name:/^(Codex|Claude) 用量$/})).toHaveCount(0);
+          await entry.tap();
+          const usage = page.getByRole('dialog',{name:'Usage',exact:true});
           await expect(usage).toBeVisible();
           await expect(usage.getByText('2.37',{exact:true}).first()).toBeVisible();
           const summary = usage.getByRole('table',{name:'用量统计'});
@@ -164,13 +172,14 @@ for (const shell of [false, true]) {
           await expect(usage.getByRole('button',{name:'精简列'})).toBeVisible();
           await usage.getByRole('button',{name:'筛选',exact:true}).tap();
           await expect(usage.getByLabel('搜索项目或目录')).toBeVisible();
-          await usage.getByRole('button',{name:'关闭Codex'}).tap();
-          await content.getByRole('button',{name:'Claude 用量',exact:true}).tap();
-          const claude = page.getByRole('dialog',{name:'Claude',exact:true});
-          await expect(claude.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
-          await claude.getByRole('button',{name:'关闭Claude'}).tap();
+          await usage.getByRole('tab',{name:/Test Claude/}).tap();
+          await expect(usage.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
+          await usage.getByRole('button',{name:'关闭Usage'}).tap();
           await expect(content.getByRole('tab',{name:'其他接入'})).toHaveCount(0);
+          const more=content.getByRole('button',{name:'筛选和更多配置'});
+          await more.tap();
           await expect(content.getByRole('button',{name:'Anthropic Messages'})).toBeVisible();
+          await more.tap();
           await content.getByRole('button',{name:'新增上游'}).tap();
           const editor=page.getByRole('dialog',{name:'新增上游'});
           for(const id of ['openCode','dsh','Pi']){
@@ -179,16 +188,51 @@ for (const shell of [false, true]) {
           }
           page.once('dialog',dialog=>dialog.accept());
           await editor.getByRole('button',{name:'关闭新增上游'}).tap();
-          const group=content.getByRole('region').filter({hasText:'https://gateway.invalid/v1'}).getByRole('table');
+          const group=content.getByRole('table',{name:'上游与 Key'});
+          await expect(group.getByRole('columnheader')).toHaveText(['上游 / Key','协议','余额','请求','今日费用','操作']);
+          const gateway=group.getByRole('button',{name:/gateway.invalid/}).first();
+          const atlas=group.getByRole('row').filter({hasText:'Atlas'}).first();
+          await expect(atlas).toContainText('$91.10');
+          await expect(atlas).toContainText('过期');
+          await expect(group.getByText('$0.00',{exact:true}).first()).toBeVisible();
+          await expect(group.getByText('不支持',{exact:true})).toBeVisible();
+          await gateway.tap();
+          await expect(atlas).toHaveCount(0);
+          await gateway.tap();
+          await expect(atlas).toBeVisible();
+          await page.evaluate(()=>document.fonts.ready);
+          for(const width of [320,390]){
+            await page.setViewportSize({width,height:844});
+            await expect(content.getByRole('tab',{name:'模型 API'})).toBeInViewport({ratio:1});
+            await expect(entry).toBeInViewport({ratio:1});
+            expect(await atlas.locator('.phone-key-name').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+            expect(await group.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+            expect(await group.locator('tbody > tr').evaluateAll(rows=>rows.map(r=>r.getBoundingClientRect().height).filter(h=>h>48))).toEqual([]);
+            await page.screenshot({path:info.outputPath('keys-large-'+width+'.png')});
+          }
+          const normal=await page.addStyleTag({content:'html{font-size:16px!important}'});
+          await page.screenshot({path:info.outputPath('keys.png')});
+          await group.getByRole('button',{name:'查看 Pro 详情'}).tap();
+          await expect(group.getByRole('button',{name:'编辑 Key Pro'})).toBeVisible();
+          await expect(group.getByRole('button',{name:'删除 Key Pro'})).toBeVisible();
+          await expect(group.getByText('demo-model',{exact:true}).first()).toBeVisible();
+          await page.screenshot({path:info.outputPath('key-details.png')});
+          await group.getByRole('button',{name:'收起 Pro 详情'}).tap();
+          await normal.evaluate(el=>el.remove());
+          await content.evaluate(el=>el.scrollTop=0);
+          await atlas.getByRole('button',{name:/查看/}).tap();
           await expect(group.getByText('余额 $91.10 · 已过期')).toBeVisible();
-          await expect(group.getByText('余额 $0.00')).toBeVisible();
-          await expect(group.getByText('不支持余额查询')).toBeVisible();
+          await expect(group.getByRole('button',{name:/编辑 Atlas/})).toBeVisible();
+          await page.screenshot({path:info.outputPath('key-details-large.png')});
+          await atlas.getByRole('button',{name:/收起/}).tap();
+          await expect(group.getByText('余额 $91.10 · 已过期')).toHaveCount(0);
           await content.getByRole('searchbox',{name:'搜索 Provider'}).fill('Luna');
           await expect(group.getByRole('row').filter({hasText:'Luna'})).toHaveCount(1);
           await expect(group.getByText('Atlas')).toHaveCount(0);
           await content.getByRole('searchbox',{name:'搜索 Provider'}).clear();
           await content.getByRole('tab',{name:'官方账号'}).tap();
-          const list=content.getByRole('list',{name:'Agent Provider'});
+          await expect(entry).toBeVisible();
+          const list=content.getByRole('table',{name:'Agent Provider'});
           const models=list.getByRole('button',{name:/模型/}).first();
           await models.tap();
           await expect(models).toHaveAttribute('aria-expanded','true');
@@ -212,17 +256,19 @@ for (const shell of [false, true]) {
           await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
           if (name === 'Provider') {
-            await content.getByRole('button',{name:'Codex 用量',exact:true}).evaluate(button=>button.parentElement!.scrollIntoView({block:'start'}));
-            const list = content.getByRole('list',{name:'Agent Provider'});
-            await expect(content.getByRole('table',{name:'Agent Provider'})).toHaveCount(0);
-            for (const target of [content.getByRole('button',{name:'Codex 用量',exact:true}), content.getByRole('button',{name:'Claude 用量',exact:true}),
+            await content.getByRole('button',{name:'Usage',exact:true}).evaluate(button=>button.parentElement!.scrollIntoView({block:'start'}));
+            const list = content.getByRole('table',{name:'Agent Provider'});
+            await expect(list.locator('thead')).toHaveCount(1);
+            for (const target of [content.getByRole('button',{name:'Usage',exact:true}),
               content.getByRole('button',{name:'添加官方账号'}), content.getByRole('button',{name:'重新检测'}),
               list.getByRole('button',{name:/编辑 .* · Claude/}).first(), list.getByRole('button',{name:/模型/}).first()]) {
               const box = await target.boundingBox();
               expect(box?.width).toBeGreaterThanOrEqual(44);
               expect(box?.height).toBeGreaterThanOrEqual(44);
             }
-            const shortcut = content.getByRole('button',{name:'Claude 用量',exact:true});
+            const shortcut = content.getByRole('button',{name:'Usage',exact:true});
+            const modelApi=content.getByRole('tab',{name:'模型 API'});
+            expect((await shortcut.boundingBox())!.y).toBeCloseTo((await modelApi.boundingBox())!.y,0);
             expect(await shortcut.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
             if (width !== 844) await page.screenshot({path:info.outputPath('phone-providers-'+width+'.png')});
           }

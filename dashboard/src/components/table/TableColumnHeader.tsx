@@ -20,7 +20,7 @@ export function TableColumnHeader<T>({ table, columnKey, className = '', seconda
   </th>;
 }
 
-function ColumnControls<T>({table,columnKey}:{table:TableModel<T>;columnKey:string}){
+export function ColumnControls<T>({table,columnKey}:{table:TableModel<T>;columnKey:string}){
   const column = table.columns.find((item) => item.key === columnKey)!;
   const [position, setPosition] = useState<{ left: number; top: number; manager: boolean } | null>(null);
   const [text, setText] = useState('');

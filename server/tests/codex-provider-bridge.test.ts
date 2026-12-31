@@ -291,3 +291,12 @@ it('discovers declared gateway protocols without consuming inference quota',asyn
   expect(result.protocol).toBe('chat_completions');
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it.each(['responses','chat_completions'] as const)('never switches a forced %s probe to another generation route',async protocol=>{
+  const request=vi.fn().mockResolvedValueOnce(Response.json({data:[{id:'example'}]}))
+    .mockResolvedValueOnce(Response.json({error:{message:'unavailable'}},{status:404}));
+  vi.stubGlobal('fetch', request);
+  await expect(detectProviderProtocol('https://gateway.example/v1','fixture-only',protocol)).rejects.toThrow('模型请求被上游拒绝');
+  expect(request.mock.calls.map(([url])=>url)).toEqual(['https://gateway.example/v1/models',
+    'https://gateway.example/v1/'+(protocol==='responses'?'responses':'chat/completions')]);
+});

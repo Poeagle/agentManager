@@ -208,8 +208,11 @@
 .ci-provider-summary>span{max-width:100%;}
 .ci-provider-dialog .ci-provider-tabs button{display:flex;align-items:center;height:40px;padding-block:0;border:0;gap:4px;max-width:min(14rem,100%);}
 .ci-provider-dialog .ci-provider-tabs button[aria-selected=true]{box-shadow:inset 0 -2px var(--accent);}
-.ci-provider-tab-name{overflow:hidden;text-overflow:ellipsis;}
-.ci-provider-tab-value{flex:none;font-variant-numeric:tabular-nums;}
+.ci-provider-tab-name{overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600;}
+.ci-provider-tabs [aria-selected=true] .ci-provider-tab-name{font-weight:700;}
+.ci-wallet-select{display:flex;align-items:center;gap:8px;font-size:var(--text-ui-13);margin-bottom:6px;white-space:nowrap;}
+.ci-wallet-select select{min-width:0;max-width:100%;height:32px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;padding:0 8px;}
+.ci-provider-tab-value{font-size:13px;font-weight:500;flex:none;font-variant-numeric:tabular-nums;}
 
 .ci-provider-dialog [role=tabpanel]>.codex-insights:has(.ci-usage-table-scroll){
  display:flex;flex-direction:column;height:100%;
