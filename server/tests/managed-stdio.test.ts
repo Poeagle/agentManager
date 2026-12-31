@@ -391,6 +391,36 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
     expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });
+  it('records shared provider requests once under the selected API key and project', async () => {
+    (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+    const context = agentContext({ agent_id: agent, created_by_user_id: user,
+      agent_environment_id: 'provider:fixture', project_path: db.dir });
+    const send = globalThis.fetch;
+    const usage = new TurnUsage();
+    const gateway = await openGateway(managedProviders(agent, modelAccounts).source, context, 'model1',
+      () => usage, undefined, undefined, () => user);
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        id: 'shared-result', usage: { input_tokens: 100, output_tokens: 10 },
+      } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } }));
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await send(gateway.url + '/responses', { method: 'POST',
+          headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token },
+          body: JSON.stringify({ model: 'model1', stream: true }) });
+        await response.text();
+        expect(response.status).toBe(200);
+      }
+      expect(usage.last?.total_tokens).toBe(110);
+      expect(getDb().prepare(`SELECT account, cwd, actor, requests, tokens->>'$.total_tokens' tokens
+        FROM subscription_receipts WHERE identity='api'`).all()).toEqual([
+        { account: 'provider:fixture', cwd: db.dir, actor: user, requests: 1, tokens: 110 },
+      ]);
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+    }
+  });
   it('validates Provider rates and prices each gateway request at its own rate', async () => {
     (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
     const url = path + '/fixture';
