@@ -5,7 +5,7 @@ import type { AuthStatus, MyPermissions, Session } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { codexAccountStatusOptions, useCyclePointAmount } from './codex-account-status';
 import { useClaudeSessionStatus } from './ClaudeProviderDialog';
-import { useCodexProviderList } from './provider-lists';
+import { boundEnvironment, useCodexProviderList } from './provider-lists';
 import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, grokStatus, useCodexProviderStatuses } from './CodexProviderPages';
 
 type AccountStatus = {
@@ -26,11 +26,12 @@ function SubscriptionCredits({id}: {id:string}) {
   return <span className="whitespace-nowrap" title="剩余 Credits">{balance < 0.01 ? '<0.01' : balance.toFixed(2)} Credits</span>;
 }
 
-function CodexAccount({session, phone, user, id}: {id:string; session:Session; phone?:boolean; user:AuthStatus['user']}) {
+function CodexAccount({session, phone, user, id:binding}: {id:string; session:Session; phone?:boolean; user:AuthStatus['user']}) {
   const isAdmin = user?.role === 'admin';
   const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
-  const {query, providers, quotas, balances, keyBalances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
+  const {query, providers, quotas, balances, keyBalances, grokAllowances} = useCodexProviderStatuses(isAdmin, binding);
   const provider = providers[0];
+  const id = provider?.id ?? binding;
   const quota = quotas.get(id);
   const details = isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
     !query.isError && provider?.auth_mode === 'account' && provider.kind !== 'provider';
@@ -58,12 +59,16 @@ function CodexAccount({session, phone, user, id}: {id:string; session:Session; p
   </SessionAccountStatus>;
 }
 
-function ClaudeAccount({session, phone, id}: {session:Session; phone?:boolean; id:string}) {
+function ClaudeAccount({session, phone, id, user}: {session:Session; phone?:boolean; id:string; user:AuthStatus['user']}) {
   const status = useClaudeSessionStatus(id);
   const {query,enabled}=useCodexProviderList(!!status?.apiKeyId);
   const matches=status?.apiKeyId&&!query.isError
-    ? enabled.filter(item=>item.auth_mode==='api'&&item.api_key_id===status.apiKeyId) : [];
+    ? enabled.filter(item=>item.api_key_id===status.apiKeyId && (status.reference || item.auth_mode==='api')) : [];
   const shared=matches.length===1?matches[0]:undefined;
+  if (status?.reference) {
+    return shared ? <CodexAccount id={shared.id} session={session} phone={phone} user={user}/>
+      : <SessionAccountStatus session={session} phone={phone}/>;
+  }
   return <SessionAccountStatus session={session} phone={phone} status={status} report={status?.apiKeyId&&query.isPending?undefined:shared?{
     wallet:status?.keyWallet,id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
   }:{
@@ -102,8 +107,7 @@ function SharedAccount({session,phone,user}: {session:Session;phone?:boolean;use
   const agent=sessionAgent(session);
   const binding=session.agent_environment_id;
   const choices=projects.data?.agents?.find(item=>item.id===agent.id)?.launch_providers;
-  const bound=choices?.filter(item=>binding && (item.id===binding || item.binding_aliases?.includes(binding)));
-  const choice=bound?.length===1 ? bound[0] : undefined;
+  const choice=binding ? boundEnvironment(choices,binding) : undefined;
   const key=!permissions.isError && hasPermission(permissions.data,'agent_api') && !projects.isError && choice?.api_key_id;
   const {query,enabled}=useCodexProviderList(!!key);
   const matches=key && !query.isError ? enabled.filter(item=>item.api_key_id===key) : [];
@@ -113,13 +117,13 @@ function SharedAccount({session,phone,user}: {session:Session;phone?:boolean;use
 
 export function ActiveSessionAccountStatus({session,phone}: {session:Session;phone?:boolean}) {
   const auth = useQuery<AuthStatus>({queryKey:['auth-status'], queryFn:skipToken});
-  const isAdmin = auth.data?.user?.role === 'admin';
+  const user = auth.data?.user;
   const agent = sessionAgent(session);
   const id = session.agent_environment_id;
-  if (environmentSelector(agent) === 'provider' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
+  if (environmentSelector(agent) === 'provider' && user?.role === 'admin' && id) return <ClaudeAccount session={session} phone={phone} id={id} user={user} />;
   if (environmentSelector(agent) === 'account' && (id || session.agent_account_label || agentNativeId(session))) {
-    return <CodexAccount id={id || 'native'} session={session} phone={phone} user={auth.data?.user ?? null} />;
+    return <CodexAccount id={id || 'native'} session={session} phone={phone} user={user ?? null} />;
   }
-  if (id && auth.data?.user) return <SharedAccount session={session} phone={phone} user={auth.data.user}/>;
+  if (id && user) return <SharedAccount session={session} phone={phone} user={user}/>;
   return <SessionAccountStatus session={session} phone={phone} />;
 }

@@ -6,7 +6,7 @@ import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
 import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance, preferredWallet} from './CodexEngineBalance';
-import {useCodexProviderList} from './provider-lists';
+import {boundEnvironment, useCodexProviderList} from './provider-lists';
 import {ProviderDialog} from './ProviderDialog';
 
 export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
@@ -105,16 +105,17 @@ function GrokAllowancePage({provider, providers, isAdmin}: {
     allowance={selected.map((_, index) => value(queries[index])).join('、')} />;
 }
 
-export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
-  const {query, enabled} = useCodexProviderList(!engineIds || engineIds.size > 0, true);
-  const visible = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
+export function useCodexProviderStatuses(isAdmin: boolean, binding?: string) {
+  const {query, enabled} = useCodexProviderList(true, true);
+  const bound = binding === undefined ? undefined : boundEnvironment(enabled, binding);
+  const visible = binding === undefined ? enabled : enabled.filter(provider => provider === bound);
   const accounts = visible.filter(provider => provider.auth_mode === 'account');
   const grokProviders = visible.filter(provider => provider.auth_mode === 'grok');
   const grokQueries = useQueries({queries: grokProviders.map(({id}) => grokAllowanceOptions(id))});
   const grokAllowances = new Map(grokProviders.map(({id}, index) => [id, grokQueries[index]] as const));
   const groups = new Set(visible.filter(provider => provider.auth_mode === 'api').map(provider => provider.balance_group));
   const apiProviders = isAdmin ? enabled.filter(provider => provider.auth_mode === 'api' &&
-    (!engineIds || engineIds.has(provider.id) || (provider.balance_group && groups.has(provider.balance_group)))) : [];
+    (binding === undefined || provider === bound || (provider.balance_group && groups.has(provider.balance_group)))) : [];
   const quotaQueries = useQueries({queries: accounts.map(({id}) =>
     weeklyQuotaOptions(['agent-weekly-quota', 'codex', id], () => api.codexEnvironments.quota(id)),
   )});

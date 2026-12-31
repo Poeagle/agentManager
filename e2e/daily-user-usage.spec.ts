@@ -1013,20 +1013,33 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
 
 test.describe('personal phone ranking',()=>{
   test.use({hasTouch:true});
-  test('opens API project costs from the touch chat footer',async({page},info)=>{
-    const tab='touch-api-ranking';
+  for (const engine of ['codex','claude']) test(`opens API project costs from the touch chat footer for ${engine}`,async({page},info)=>{
+    const tab='touch-api-ranking-'+engine;
     await reportProject(page,tab,true);
     const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
     try {
       db.prepare("UPDATE sessions SET status='running',agent_session_host='managed' WHERE id=?").run(tab);
+      if (engine==='claude') {
+        db.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_claude',?)
+          ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value,'$.providers[#]',json_extract(excluded.value,'$.providers[0]'))`).run(JSON.stringify({
+          defaults:{},providers:[{id:'demo',name:'Demo',kind:'anthropic-compatible',enabled:true,fields:{}}],
+        }));
+        db.prepare(`UPDATE sessions SET cli_type='claude',agent_id='claude',native_session_id=codex_session_id,
+          codex_session_id=NULL,agent_environment_id='claude-provider:demo' WHERE id=?`).run(tab);
+      }
     } finally {db.close();}
+    if (engine==='claude') {
+      await page.route('**/api/claude/environments',route=>route.fulfill({json:{environments:[
+        {id:'claude-provider:current',binding_aliases:['claude-provider:demo'],name:'Demo · gpt',kind:'provider',enabled:true,can_control:false,api_key_id:'shared'},
+      ]}}));
+    }
     await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
-      {id:'native',name:'Demo · gpt',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
+      {id:'current',binding_aliases:['native'],name:'Demo · gpt',kind:'provider',enabled:true,can_control:true,auth_mode:'api',api_key_id:'shared'},
     ]}}));
-    await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{
+    await page.route('**/api/codex/environments/current/balance*',route=>route.fulfill({json:{
       status:'available',amount:73.39,currency:'USD',todayActualCost:2.631,todayRequests:856,checkedAt:new Date().toISOString(),
     }}));
-    await page.route('**/api/codex/environments/native/insights?from=*',route=>{
+    await page.route('**/api/codex/environments/current/insights?from=*',route=>{
       const date=new URL(route.request().url()).searchParams.get('from');
       return route.fulfill({json:{usage:{initialized:true,api_pricing:{currency:'USD'},checked_at:date+'T13:37:00+08:00',rows:[
         {date,project_name:'octoally-app',cwd:'/fixture/app',tokens:{input_tokens:51000000,cached_input_tokens:49000000,output_tokens:10000,total_tokens:51010000,reasoning_output_tokens:3200},
@@ -1040,7 +1053,8 @@ test.describe('personal phone ranking',()=>{
     const groups=page.getByRole('list',{name:'我的项目'});
     await groups.getByRole('button',{name:tab,exact:true}).tap();
     await groups.getByRole('list',{name:tab+'的 agent'}).getByRole('button').first().tap();
-    const ranking=page.getByRole('button',{name:/查看今日项目排名/});
+    const ranking=page.locator('.phone-usage-footer').getByRole('button',{name:/余额 .*73.39.*查看今日项目排名/});
+    await expect(ranking).toBeInViewport({ratio:1});
     await ranking.tap();
     const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
     await dialog.getByRole('button',{name:/关闭当前账号今日项目排名/}).tap();

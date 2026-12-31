@@ -96,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.78.0',
+    version:'7.79.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1045,7 +1045,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id', resource: 'operation', operations: ['read'],description:'Read settled or partial receipts for a request_id owned by the source agent.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments', resource: 'codex_account', operations: ['list'],
-        description: 'List Codex Engines available to the current account. For API keys, use the current opaque balance_group for group_insights. Multiple keys can share a report. Admins can compare wallet_key_id across authorized API bindings to count distinct keys per group. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
+        description: 'List Codex Engines available to the current account. Optional binding_aliases match authorized historical session IDs for the same key. Query the wallet using the listed environment id. For API keys, use the current opaque balance_group for group_insights. Multiple keys can share a report. Admins can compare wallet_key_id across authorized API bindings to count distinct keys per group. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
       },
       {
         category:'Agents', method:'GET', path:'/api/claude/environments/:id/insights', resource: 'claude_account', operations: ['insights'],

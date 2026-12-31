@@ -921,6 +921,28 @@ it.each([true,false])('reopens the authorized wallet after a historical binding 
   expect(await screen.findByRole('dialog')).toBeVisible();
 });
 
+it.each([true,false])('uses the authorized shared wallet for a read-only Claude reference (phone=%s)', async phone => {
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  const shared = {kind:'provider',auth_mode:'api',api_key_id:'shared'} as const;
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
+    provider('claude-provider:team',{...shared,can_control:false}),
+  ]});
+  const accounts = (enabled:boolean) => ({environments:[provider('provider:main',{...shared,enabled})]});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue(accounts(true));
+  vi.mocked(fetchJSON).mockImplementation(async url => url.endsWith('/balance')
+    ? {status:'available',amount:7,currency:'USD',checkedAt:new Date().toISOString()}
+    : {usage:{rows:[]}});
+  render(claudeHeader('team',phone));
+  fireEvent.click(await screen.findByRole('button',{name:/余额 .*7.*查看今日项目排名/}));
+  await waitFor(()=>expect(vi.mocked(fetchJSON).mock.calls.map(([url])=>url)).toEqual([
+    '/codex/environments/provider%3Amain/balance',expect.stringMatching(/^\/codex\/environments\/provider%3Amain\/insights/),
+  ]));
+  await act(async()=>{client.setQueryData(['codex-environments'],accounts(false));});
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByRole('button',{name:/余额/})).toBeNull();
+});
+
 it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the same API project ranking from %s',async agent_id=>{
   client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});

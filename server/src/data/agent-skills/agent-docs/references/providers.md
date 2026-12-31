@@ -34,7 +34,7 @@
 
 ## 查看星度等 Sub2API 用量
 
-管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 和已配置 API Key 的本机 `native` 环境支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照，核对 `checkedAt` 和 `error`。`claude_account.balance` 用 Claude 授权环境 ID 读取同一采集结果。管理员在 `codex_account.list` 的同一 `balance_group` 内按 `wallet_key_id` 去重。相同地址可能有多个账号，账号名缺失时逐 Key 查看钱包。
+旧会话的 `agent_environment_id` 可匹配 `claude_account.list` 或 `codex_account.list` 中的 `id` 或 `binding_aliases`。例如 Claude 引用共享 Key 时，按 `api_key_id` 在 Codex 列表中匹配唯一启用项，用该项 `id` 查钱包。管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 和已配置 API Key 的本机 `native` 环境支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照，核对 `checkedAt` 和 `error`。`claude_account.balance` 用 Claude 授权环境 ID 读取同一采集结果。管理员在 `codex_account.list` 的同一 `balance_group` 内按 `wallet_key_id` 去重。相同地址可能有多个账号，账号名缺失时逐 Key 查看钱包。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"},"select":["status","amount","currency","checkedAt","upstreamRate","todayRequests","totalRequests","dailyUsage","modelStats"]}

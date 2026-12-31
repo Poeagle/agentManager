@@ -509,6 +509,17 @@ it('moves only the confirmed native and local bindings to one editable library k
   await writeSharedNativeCatalog(targetFile,readAgentManagement('codex').providers[0],sourceFile);
   expect(JSON.parse(readFileSync(targetFile,'utf8')).models).toMatchObject(models.map(slug=>({slug,context_window:250000,effective_context_window_percent:95})));
   expect(readFileSync(sourceFile,'utf8')).toBe(original);
+  const {codexEnvironmentRoutes} = await import('../src/routes/codex-environments.js');
+  await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  for (const [engine,alias] of [['codex','native'],['claude','claude-provider:_codex_native']]) {
+    const url = `/api/${engine}/environments`;
+    const result = await app.inject({url,headers:{cookie:'agentmanager_session='+createSession(admin)}});
+    expect(result.statusCode).toBe(200);
+    expect(result.json().environments,engine).toEqual(expect.arrayContaining([
+      expect.objectContaining({api_key_id:id,binding_aliases:expect.arrayContaining([alias])}),
+    ]));
+    expect((await app.inject({url})).statusCode).toBe(401);
+  }
   const payload = {action:'save_key',id,upstreamId:parent.id,name:'renamed',apiKey:'replacement-only',fields:{protocol:'responses',models,defaultModel:'astra'}};
   expect((await write(payload,user)).statusCode).toBe(403);
   expect((await write(payload)).statusCode).toBe(200);

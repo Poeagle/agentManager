@@ -1,6 +1,11 @@
 import {useQuery} from '@tanstack/react-query';
 import {api} from '../lib/api';
 
+export function boundEnvironment<T extends {id:string;binding_aliases?:string[]}>(choices:T[] | undefined, id:string) {
+  const matches = choices?.filter(item => item.id === id || item.binding_aliases?.includes(id));
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
 export function useCodexProviderList(active: boolean, poll = false) {
   const query = useQuery({
     queryKey: ['codex-environments'],

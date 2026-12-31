@@ -7,7 +7,7 @@ import {fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api
 import {hasPermission} from '../lib/permissions';
 import type {AgentDescriptor} from '../lib/agents';
 import {balanceError, formatWalletBalance, ProviderUrl, WalletOverview} from './CodexEngineBalance';
-import {useClaudeEnvironments, useClaudeProviderList} from './provider-lists';
+import {boundEnvironment, useClaudeEnvironments, useClaudeProviderList} from './provider-lists';
 import {ProviderDialog} from './ProviderDialog';
 import {useProviderUsage} from './ProviderUsageReport';
 
@@ -34,10 +34,13 @@ export function useClaudeSessionStatus(id: string) {
   const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
   const allowed = !permissions.isError && hasPermission(permissions.data, 'agent_api');
   const environments = useClaudeEnvironments(allowed);
-  const provider = allowed && !environments.isError ? environments.data?.environments.find(item =>
-    item.id === id && item.enabled && item.can_control && item.kind === 'provider') : undefined;
-  const wallet = useQuery({...walletOptions(id), enabled: !!provider});
-  if (!provider || wallet.data?.status === 'unsupported') return undefined;
+  const provider = allowed && !environments.isError ? boundEnvironment(environments.data?.environments.filter(item => item.enabled), id) : undefined;
+  const direct = provider?.id === id && provider.can_control && provider.kind === 'provider';
+  const wallet = useQuery({...walletOptions(id), enabled: !!direct});
+  if (!provider) return undefined;
+  if (!direct || wallet.data?.status === 'unsupported') {
+    return {reference: true, apiKeyId: provider.api_key_id} as const;
+  }
   const amount = walletAmount(wallet);
   return {
     name: provider.name,
