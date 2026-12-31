@@ -111,6 +111,27 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(item.locator('b')).toHaveCount(0);
       await expect(badge).toHaveText('Agent');
     } finally { await phone.close(); await page.bringToFront(); }
+    // Keep the old toast on screen until the click, as on a delayed connection.
+    for(const socket of wss.clients)socket.send(JSON.stringify({id:91,method:'item/commandExecution/requestApproval',
+      params:{threadId:native,turnId:'old-turn',command:'echo fixture',cwd:path}}));
+    const approval=toast.locator('button[data-kind="approval"]');
+    await expect(approval).toBeVisible();
+    const stale=await notices();
+    expect(stale).toMatchObject({pending:1,unread:1,notifications:[{kind:'approval'}]});
+    const freeze='**/api/notifications';
+    await page.route(freeze,route=>route.fulfill({json:stale}));
+    send('serverRequest/resolved',{threadId:native,requestId:91});
+    await expect.poll(notices).toMatchObject({pending:0,unread:0,notifications:[]});
+    await page.unroute(freeze);
+    await approval.click();
+    const conversation=page.locator('.session-chat[data-session-id="notification-work"]').filter({visible:true});
+    await expect(conversation).toBeVisible();
+    await expect(approval).toHaveCount(0);
+    await expect(page.locator('.notification-tab-count')).toHaveCount(0);
+    await expect(conversation.getByText(/通知对应的消息/)).toHaveCount(0);
+    expect(inputs).toHaveLength(0);
+    await page.getByRole('button',{name:'项目列表',exact:true}).click();
+    await expect(conversation).not.toBeVisible();
     const questionId=JSON.stringify(['request_user_input_async','notify-question',0]);
     const question={type:'AgentMessage',id:'notify-question',delivery:'async',questions:[{title:'需要继续兼容旧版接口吗？',options:['兼容旧版','只支持新版']}],content:[{type:'Text',text:'需要继续兼容旧版接口吗？'}]};
     appendFileSync(log,record('event_msg',{type:'task_started',turn_id:'question-turn'})+record('event_msg',{type:'item_completed',thread_id:native,turn_id:'question-turn',item:question}));

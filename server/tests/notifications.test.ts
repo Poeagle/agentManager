@@ -7,7 +7,8 @@ import websocket from '@fastify/websocket';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb,closeDb,initDb} from '../src/db/index.js';
 import {authHook,createUser,createSession} from '../src/auth.js';
-import {registerAgent,getAgent} from '../src/services/agents/index.js';
+import {Journal,homeFor} from '../src/services/agents/stdio/history.js';
+import {agentContext,registerAgent,getAgent} from '../src/services/agents/index.js';
 import {capabilities,type AgentMessage,type AgentRuntime} from '../src/services/agents/types.js';
 import type {AgentStreamFrame,AgentStreamSnapshot} from '../src/services/agents/events.js';
 import {observeConversationFile} from '../src/services/conversation-file-stream.js';
@@ -46,9 +47,12 @@ beforeEach(async()=>{
   cookie=`agentmanager_session=${createSession(owner)}`;otherCookie=`agentmanager_session=${createSession(other)}`;
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','项目 A','/fixture/project',?)").run(owner);
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES('s','p','后端修复','running','session','notice_fixture','opaque/thread',?)").run(owner);
+  await startApp();
+});
+async function startApp(){
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);
   await app.register(notificationRoutes,{prefix:'/api'});await app.register(streamRoutes,{prefix:'/api'});await app.ready();
-});
+}
 afterEach(async()=>{await app.close();await getAgent('notice_fixture').stream.shutdown?.();unregister();vi.unstubAllEnvs();cleanup();});
 
 it('batches authorization for personal notifications and rechecks when the user is disabled',()=>{
@@ -164,6 +168,72 @@ it('clears exact visible messages even outside the first page, with user and nat
   expect(rows.find(row=>row.source_id==='older')?.dismissed_at).toBeTruthy();
   expect(rows.find(row=>row.source_id==='question:visible-q')).toMatchObject({state:'pending',dismissed_at:expect.any(String)});
   expect(rows.find(row=>row.source_id==='new-0')?.dismissed_at).toBeNull();
+});
+
+it('settles persisted approvals after observer restart and a complete idle snapshot',async()=>{
+  streams.get('s')!(snapshot({interactions:[{id:'request:1',turn_id:'turn',kind:'command',title:'确认执行命令',blocking:true,submitted:false}]}));
+  expect(listNotifications(owner)).toMatchObject({pending:1,unread:1});
+  await app.close();
+  streams.clear();
+  await startApp();
+  streams.get('s')!(snapshot());
+  expect(listNotifications(owner)).toMatchObject({pending:0,unread:0,notifications:[]});
+  expect(stored('approval')[0].state).toBe('resolved');
+});
+
+it('preserves active requests, personal scope and unrelated messages across partial recovery',async()=>{
+  const request={id:'same',turn_id:'old',kind:'question' as const,title:'确认',blocking:true,submitted:false};
+  const active={...request,turn_id:'new',kind:'command' as const};
+  streams.get('s')!(snapshot({interactions:[request,active]}));
+  const session=notificationSession('s')!;
+  putNotification(session,{kind:'question',state:'pending',source_id:'question:async',title:'异步',body:'问题'});
+  putNotification(session,{kind:'result',state:'info',source_id:'answer',title:'回复',body:'完成'});
+  getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,kind,state,source_id,title,body,created_at,updated_at)
+    SELECT ?,session_id,native_id,kind,state,source_id,title,body,created_at,updated_at FROM notifications WHERE kind='question' AND source_id GLOB 'interaction:*'`).run(other);
+  await app.close();
+  await startApp();
+  const emit=streams.get('s')!;
+  emit({type:'unavailable',reason:'offline'});
+  emit({type:'patch',upserts:[],deltas:[]});
+  emit({...snapshot(),baseline:true});
+  emit({...snapshot(),connected:false} as unknown as AgentStreamFrame);
+  history(runtime({state:'unknown'}));
+  history(runtime({state:'idle',pending_questions:undefined}));
+  expect(listNotifications(owner)).toMatchObject({pending:3,unread:4});
+  emit(snapshot({busy:true,stage:'tools',interactions:[active]}));
+  expect(listNotifications(owner)).toMatchObject({pending:2,unread:3});
+  expect(stored('approval')[0].state).toBe('pending');
+  expect(getDb().prepare('SELECT state FROM notifications WHERE user_id=?').get(other)).toEqual({state:'pending'});
+  emit({type:'unavailable',reason:'offline'});
+  emit({...snapshot(),baseline:true});
+  expect(stored('approval')[0].state).toBe('pending');
+});
+
+it.each(['freehand','pi','opencode','deepseek'])('settles only the closed turn from %s durable recovery without a stream frame',async agent=>{
+  await app.close();
+  const native='12345678-1234-1234-1234-123456789abc';
+  getDb().prepare('UPDATE sessions SET cli_type=?,native_session_id=? WHERE id=?').run(agent,native,'s');
+  const session=notificationSession('s')!;
+  const log=new Journal(homeFor(agent,native),true);
+  try{
+    log.bind({owner,remote:'fixture',model:'fixture',environment:session.agent_environment_id!,effort:''});
+    log.save(message('closed',{phase:'error',error:{code:'session_closed',will_retry:false}}));
+  }finally{log.close();}
+  for(const turn of ['turn','later'])putNotification(session,{kind:'approval',state:'pending',turn_id:turn,
+    source_id:'interaction:'+JSON.stringify([turn,'cmd']),title:'确认',body:'执行'});
+  const engine=getAgent(agent),context=agentContext(session);
+  const raw=await engine.runtime.read(context);
+  expect(raw.state).toBe('interrupted');
+  const page=await engine.history.read(context,{limit:8});
+  const observe=vi.spyOn(engine.stream,'observe').mockImplementation(()=>Object.assign(()=>{}, {respond:vi.fn()}));
+  try{
+    await startApp();
+    history({...raw,session_id:'wrong'},page!.messages);
+    history(raw,[]);
+    expect(stored('approval').map(row=>row.state)).toEqual(['pending','pending']);
+    history(raw,page!.messages);
+    expect(stored('approval').map(row=>row.state)).toEqual(['pending','resolved']);
+  }finally{observe.mockRestore();}
 });
 
 it('updates live approvals in place and rejects malformed read/preference requests',async()=>{

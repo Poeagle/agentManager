@@ -2472,6 +2472,16 @@ export function SessionConversation({
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
   const messageFocus=focusedQuote??focusTarget;
+  const interactionSource=messageFocus?.sourceId?.startsWith('interaction:') && messageFocus.nativeId===focusNativeId
+    ? messageFocus.sourceId : null;
+  const focusedRequest=interactionSource ? requests.find(request=>
+    'interaction:'+JSON.stringify([request.turn_id,request.id])===interactionSource) : undefined;
+  // A missing card can still be arriving. Refresh the personal counters on
+  // click and disappearance, leaving settlement to the server's live state.
+  const waitingForCard=!!interactionSource && !focusedRequest;
+  useEffect(()=>{
+    if(active && canRead && waitingForCard)void queryClient.invalidateQueries({queryKey:['notifications',userId]});
+  },[active,canRead,waitingForCard,messageFocus?.requestId,queryClient,userId]);
   // Never split a turn or defer a target opened from a notification or quote.
   let firstGroup = 0;
   let readingMessages = useMemo(() => archive.messages.length ? [...archive.messages,...displayed] : displayed,
@@ -2532,7 +2542,7 @@ export function SessionConversation({
     // Replacing a streamed item with its archived frame can detach the DOM
     // marker. Retain the highlight without scrolling or acknowledging twice.
     if (progress.done) {
-      if (highlightedMessage.current && !highlightedMessage.current.isConnected && focusTarget.messageId) {
+      if (!interactionSource && highlightedMessage.current && !highlightedMessage.current.isConnected && focusTarget.messageId) {
         const replacement = readingRoot.current?.querySelector<HTMLElement>(
           '[data-chat-message-id="' + CSS.escape(focusTarget.messageId) + '"]',
         );
@@ -2543,12 +2553,14 @@ export function SessionConversation({
       }
       return;
     }
+    if(waitingForCard)return;
     const source=focusTarget.sourceId?.replace(/^question:/,'');
     const pending=pendingQuestions.find(message=>message.async_questions?.some(question=>question.id===source));
     if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===questionDraftId(pending))){
       setSelectedQuestion(pending.id);setMinimizedQuestion(null);return;
     }
     const node=[...(readingRoot.current?.querySelectorAll<HTMLElement>('[data-chat-message-id]:not(.session-notification-error),[data-interaction-id]')||[])].find(node=>
+      focusedRequest ? node.dataset.interactionId===focusedRequest.id :
       !!focusTarget.messageId&&(node.dataset.chatMessageId===focusTarget.messageId||node.dataset.interactionId===focusTarget.messageId)
       ||!!source&&JSON.parse(node.dataset.questionIds||'[]').includes(source));
     if(node){
@@ -2577,7 +2589,7 @@ export function SessionConversation({
     if(includeArchive&&archive.query.isFetching)return;
     if((includeArchive?moreHistory:hasMore)&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<(search?320:20)){progress.pages++;void loadHistory.current();}
     else if(!pending&&!requests.some(request=>request.id===focusTarget.messageId))setMissingFocus(focusTarget);
-  },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,moreHistory,archive.query.isFetching,archive.messages,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
+  },[active,canRead,messageFocus,focusedQuote,interactionSource,waitingForCard,focusedRequest,loading,older,hasMore,moreHistory,archive.query.isFetching,archive.messages,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
   async function ignoreQuestions(ids: string[], ignored = true) {
     if (ignoringQuestions || !ids.length) return;
     setIgnoringQuestions(true);
@@ -3237,9 +3249,9 @@ export function SessionConversation({
                 还有 {requests.length - 1} 项待处理
               </p>
             )}
-            {(requests.some(request=>request.id===focusTarget?.messageId)?requests.filter(request=>request.id===focusTarget?.messageId):requests.slice(0, 1)).map((request) => (
+            {(focusedRequest ? [focusedRequest] : requests.slice(0, 1)).map((request) => (
               <ConversationInteraction
-                key={`${connectionGeneration}:${request.id}`}
+                key={JSON.stringify([connectionGeneration,request.turn_id,request.id])}
                 request={request}
                 storageKey={`agentmanager-question:${userId}:${session.id}:${request.id}`}
                 connected={active && liveState === "connected"}

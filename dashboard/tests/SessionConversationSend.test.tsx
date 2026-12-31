@@ -446,6 +446,33 @@ describe('conversation send transaction', () => {
     expect(send.mock.calls[0][1]).toBe('仅发送新需求');
   });
 
+  it.each(['command','question'])('waits for a live %s notice and refreshes counts when it expires',async kind=>{
+    const notice=notificationFocus({kind:kind==='command'?'approval':'question',native_id:'native',
+      source_id:'interaction:["turn","cmd"]',message_id:'cmd',body:'确认'});
+    const client=new QueryClient();
+    const refresh=vi.spyOn(client,'invalidateQueries');
+    const visible=vi.fn();
+    render(<QueryClientProvider client={client}>
+      <SessionConversation session={session} active userId="u" onRaw={()=>{}} focusTarget={notice} onFocusTargetVisible={visible}/>
+    </QueryClientProvider>);
+    await waitFor(()=>expect(Socket.latest).toBeTruthy());
+    const frame={type:'snapshot',messages:[],connected:true,busy:false,stage:'idle',interactions:[]};
+    act(()=>Socket.latest.emit(frame));
+    await screen.findByText('Event stream connected');
+    expect(screen.queryByText(/通知对应的消息/)).toBeNull();
+    expect(visible).not.toHaveBeenCalled();
+    const card={id:'cmd',kind,turn_id:'turn',title:'确认',blocking:true,submitted:false,detail:'执行'};
+    act(()=>Socket.latest.emit({...frame,interactions:[{...card,turn_id:'different'}]}));
+    await screen.findByText('确认');
+    act(()=>Socket.latest.emit({...frame,interactions:[card]}));
+    await waitFor(()=>expect(visible).toHaveBeenCalledOnce());
+    expect(document.querySelector('[data-interaction-id="cmd"]')).toHaveAttribute('data-notification-focus','true');
+    refresh.mockClear();
+    act(()=>Socket.latest.emit(frame));
+    await waitFor(()=>expect(refresh).toHaveBeenCalledWith({queryKey:['notifications','u']}));
+    expect(screen.queryByText(/通知对应的消息/)).toBeNull();
+  });
+
   it.each(['claude','codex'] as const)('recovers a skipped %s error behind the history cursor and expands it on each notification click', async agent => {
     const target: Session = agent === 'claude' ? {...session, cli_type:agent, codex_session_id:null, claude_session_id:'native'} : session;
     const page = await api.agent.conversation(session.id);

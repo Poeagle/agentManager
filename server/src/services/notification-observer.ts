@@ -3,7 +3,7 @@ import {subscribe,broadcastEphemeral} from './event-store.js';
 import {agentForSession} from './agents/index.js';
 import {sessionAgentContext} from './agents/session.js';
 import type {AgentMessage,AgentRuntime} from './agents/types.js';
-import type {AgentStreamFrame} from './agents/events.js';
+import type {AgentStreamFrame,AgentStreamSnapshot} from './agents/events.js';
 import type {ConversationRetry} from './conversation-retry.js';
 import {readConversation,supersededAnswerId} from './conversation-reader.js';
 import {observeConversationFile} from './conversation-file-stream.js';
@@ -21,7 +21,7 @@ import {
 const ACTIVE=new Set(['pending','launching','running','detached','released']);
 const MAX_WATCHES=512;
 import {ScheduledOutcomes} from './scheduled-outcomes.js';
-type Watch={schedule:ScheduledOutcomes;native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;titleInputs:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
+type Watch={schedule:ScheduledOutcomes;native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;interactionsConfirmed?:boolean;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;titleInputs:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
 
 /** Shared stream leases observe native events regardless of the selected tab. */
 export class NotificationObserver {
@@ -142,7 +142,7 @@ export class NotificationObserver {
     const context=sessionAgentContext(session),stops:Array<()=>void>=[];
     try {
       stops.push(observeConversationFile({...session,cli_type:session.cli_type??null,codex_session_id:session.codex_session_id??null,claude_session_id:session.claude_session_id??null,project_path:context.projectPath??null},frame=>{
-        if(frame.type!=='history')return;
+        if(frame.type!=='history'||this.watches.get(id)!==entry)return;
         const current=this.current(id,native);if(!current)return;
         try{
           const boundary=frame.messages.filter(message=>message.presentation==='compaction_summary').at(-1);
@@ -158,6 +158,14 @@ export class NotificationObserver {
             superseded.push(id);
           }
           if(superseded.length)settleNotificationResults(current,superseded);
+          // A stopped process may leave only its durable closing receipt. A
+          // runtime state alone cannot identify which requests it invalidated.
+          if(frame.runtime.session_id===native && frame.runtime.state==='interrupted'){
+            for(const message of frame.messages){
+              if(message.turn_id && message.phase==='error' && message.error?.code==='session_closed')
+                this.settleInteractions(current,entry.interactions,message.turn_id);
+            }
+          }
           this.runtime(current,frame.runtime,entry);this.messages(current,frame.messages,entry,false,true);
         }catch(error){this.onError(error);}
       }));
@@ -165,6 +173,7 @@ export class NotificationObserver {
       // do not yet have durable history records.
       stops.push(agentForSession(session).stream.observe({...context,streamFormat:'state'},frame=>{
         const current=this.current(id,native);if(!current)return;
+        if(this.watches.get(id)!==entry)return;
         try{this.frame(current,frame,entry);}catch(error){this.onError(error);}
       }));
     }catch(error){this.onError(error);}
@@ -215,6 +224,16 @@ export class NotificationObserver {
     entry.archiving=task;
     this.archives.add(task);
   }
+  private settleInteractions(session:NotificationSession,active:Set<string>,turnId?:string) {
+    if(session.parent_session_id||!session.created_by_user_id)return;
+    const changed=getDb().prepare(`UPDATE notifications SET state='resolved',updated_at=?
+      WHERE user_id=? AND session_id=? AND native_id=? AND kind IN ('approval','question')
+        AND state IN ('pending','submitted') AND source_id GLOB 'interaction:*'
+        AND (? IS NULL OR turn_id=?) AND source_id NOT IN (SELECT value FROM json_each(?))`)
+      .run(new Date().toISOString(),session.created_by_user_id,session.id,nativeConversationId(session),
+        turnId??null,turnId??null,JSON.stringify([...active]));
+    if(changed.changes)notificationChanged(session.created_by_user_id,undefined,session.id);
+  }
   private frame(session:NotificationSession,frame:AgentStreamFrame,entry:Watch) {
     if(frame.type==='snapshot'||frame.type==='patch'){
       const state=frame.type==='snapshot'?frame:frame.state;
@@ -224,19 +243,25 @@ export class NotificationObserver {
       }
       if(state.busy){entry.running=true;entry.completed=false;this.recovering(session);}
       else if(state.stage==='idle'&&(entry.running||!!state.completed_at&&Date.parse(state.completed_at)>=this.since)){entry.completed=true;entry.running=false;}
-      const active=new Set<string>();
-      for(const request of state.interactions){
-        const source='interaction:'+JSON.stringify([request.turn_id,request.id]);active.add(source);
-        this.publish(session,{kind:request.kind==='question'?'question':'approval',source_id:source,
-          message_id:request.id,turn_id:request.turn_id,state:request.submitted?'submitted':'pending',title:request.title,
-          body:request.questions?.map(q=>q.question+(session.parent_session_id&&q.options?.length?`\n选项：${q.options.map(o=>o.label).join('、')}`:'')).join('\n\n')||activityResultPreview(request.detail)||'等待确认本次操作。'});
-      }
-      for(const source of entry.interactions)if(!active.has(source)){
-        updateNotificationState(session,'question',source,'resolved');updateNotificationState(session,'approval',source,'resolved');
-      }
-      entry.interactions=active;
+      if(state.connected===true && Array.isArray(state.interactions))this.interactions(session,entry,state.interactions,!!frame.baseline);
       this.messages(session,frame.type==='snapshot'?frame.messages:frame.upserts,entry,!frame.baseline);
     }
+  }
+  private interactions(session:NotificationSession,entry:Watch,requests:AgentStreamSnapshot['interactions'],baseline:boolean) {
+    // History seeds and cached replays do not establish absence. Reconcile
+    // the database on the first live state, then only when a card disappears.
+    const active=baseline?new Set(entry.interactions):new Set<string>();
+    for(const request of requests){
+      const source='interaction:'+JSON.stringify([request.turn_id,request.id]);active.add(source);
+      this.publish(session,{kind:request.kind==='question'?'question':'approval',source_id:source,
+        message_id:request.id,turn_id:request.turn_id,state:request.submitted?'submitted':'pending',title:request.title,
+        body:request.questions?.map(q=>q.question+(session.parent_session_id&&q.options?.length?`\n选项：${q.options.map(o=>o.label).join('、')}`:'')).join('\n\n')||activityResultPreview(request.detail)||'等待确认本次操作。'});
+    }
+    if(!baseline && (!entry.interactionsConfirmed || [...entry.interactions].some(source=>!active.has(source)))){
+      this.settleInteractions(session,active);
+      entry.interactionsConfirmed=true;
+    }
+    entry.interactions=active;
   }
   private messages(session:NotificationSession,messages:AgentMessage[],entry:Watch,live=false,durable=false) {
     messages=linkConversationInputs(session.id,entry.native,messages);
@@ -379,7 +404,7 @@ export class NotificationObserver {
     }
     const runtime=personalQuestionRuntime(raw,session.created_by_user_id!);
     // Unknown/unavailable runtime does not prove an unanswered question vanished.
-    if(runtime.pending_questions){
+    if(raw.state!=='unknown' && raw.pending_questions && runtime.pending_questions){
       const active=new Set<string>();
       for(const group of runtime.pending_questions)for(const question of group.questions){
         if(!question.id)continue;active.add(question.id);

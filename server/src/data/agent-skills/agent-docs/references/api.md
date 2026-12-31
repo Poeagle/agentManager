@@ -70,7 +70,7 @@ JSON
 
 ## 站内通知与程序结果已读
 
-调用 `platform_api.call` 查询本人的站内通知。可按项目筛选列表，`unread_by_project` 和 `unread_by_session` 分别给出项目和 agent 的未读数。关闭 agent 后普通通知退出列表和计数，关闭不代表已读。删除失败时仍保留清理重试提醒。折叠或任务执行结束不算关闭。
+调用 `platform_api.call` 查询本人的站内通知。可按项目筛选列表，`unread_by_project` 和 `unread_by_session` 分别给出项目和 agent 的未读数。关闭 agent 后普通通知退出列表和计数，关闭不代表已读。删除失败时仍保留清理重试提醒。折叠或任务执行结束不算关闭。实时审批和提问失效后自动退出列表和计数。断连或卡片尚未加载时请等待状态恢复，勿代替用户确认或忽略。
 
 ```json
 {"action":"call","resource":"notification","operation":"list","query":{"filter":"unread","project_id":"项目 ID"}}
