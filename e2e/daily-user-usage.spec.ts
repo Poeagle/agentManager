@@ -1067,7 +1067,7 @@ test('shared API project ranking shows calls and separates retained history in P
       expect(await plot.boundingBox()).toEqual(bounds);
       await hourly.getByRole('button',{name:'清除选区'}).click();
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
-      await hourly.getByRole('button',{name:'每小时'}).click();
+      await hourly.getByRole('button',{name:'每小时',exact:true}).click();
       await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
