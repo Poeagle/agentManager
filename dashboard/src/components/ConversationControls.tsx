@@ -14,7 +14,7 @@ import {ConversationContextUsage} from './ConversationContextUsage';
 import {quotaColor} from '../lib/quota-color';
 import {contextUsedPercent,currentUsageUpdate,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens,type SessionMetadata} from '../lib/session-metadata';
 import {ConversationCacheHistory,ConversationUsageHistory} from './ConversationUsageHistory';
-import {formatConversationCost} from './estimated-token-cost';
+import {formatConversationCost,sessionReceiptCost} from './estimated-token-cost';
 
 const effortNames:Record<string,string>={default:'默认',none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'更高',max:'最高',ultra:'极高'};
 const compact=(value:number)=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value);
@@ -76,6 +76,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const summary=metadata&&metadata.native_id===data?.native_id?metadata:null;
   const cumulative=summary?summary.totals?.tokens:usage?.total;
   const cost=summary?.totals?.cost;
+  const receiptCost=!summary && sessionReceiptCost(usage?.costs);
   const tabUsage=tabUsageQuery.data?.usage;
   const tabEstimate=tabUsage?.costs.map(estimate=>{
     const unit=estimate.unit==='credits'?'USD 等值':estimate.unit;
@@ -229,6 +230,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
           <span className="conversation-control-environment" aria-label="Session information">
             {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{compact(value)}</span></Fragment>)}</span>}
             {cost?.amount!=null&&<span className="session-chat-estimated-cost conversation-total-credits" title={`${cost.unit==='credits'?'USD 等值参考金额，不代表实际账单。 ':''}按原生请求的模型和速度估算${cost.rate_date?` · 费率 ${cost.rate_date}`:''}${cost.complete?'':' · * 费率或用量覆盖不完整'}`}>Est. {formatConversationCost(cost)}</span>}
+            {receiptCost&&<span className="session-chat-estimated-cost conversation-total-credits" title="当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价">本会话预估 {receiptCost}</span>}
             {tabUsageLabel}
             {summary&&summary.status!=='complete'&&<span title={summary.reasons.map(reason=>coverageReason[reason]).join('、')||undefined}>{intervalCoverageText(summary.status,summary.reasons)}</span>}
           </span>

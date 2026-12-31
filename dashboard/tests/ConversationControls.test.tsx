@@ -600,3 +600,22 @@ it.each(['pi','deepseek','opencode','freehand'])('keeps %s live counters without
   expect(overview).toHaveFocus();
   expect(dialog.getByText('12,000')).toBeVisible();
 });
+
+it.each(['pi','deepseek','opencode','freehand'])('shows only the current %s session estimate through refresh and live updates',async cli_type=>{
+  data.agent=sessionAgent({cli_type});
+  const usage={...data.usage!,costs:[{unit:'USD',basis:'api',amount:0.73,complete:true}]};
+  data.usage=usage;
+  const view=mount();
+  expect(await screen.findByText('本会话预估 0.73 USD')).toBeVisible();
+  const update=async(native_id:string)=>act(async()=>{client.setQueryData(['conversation-usage','s'],{
+    native_id,observed_at:'2026-11-02T03:20:55Z',usage:{...usage,costs:[{unit:'USD',amount:1.25,complete:false}]},
+  });});
+  await update('other');
+  expect(screen.getByText('本会话预估 0.73 USD')).toBeVisible();
+  await update('native');
+  expect(await screen.findByText('本会话预估 1.25* USD')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Details'}));
+  expect(within(screen.getByRole('dialog',{name:'会话详情'})).getByText('1.25* USD')).toBeVisible();
+  view.unmount();client.clear();mount();
+  expect(await screen.findByText('本会话预估 0.73 USD')).toBeVisible();
+});

@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.62.0');
+    expect(contract.version).toBe('7.63.0');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');
@@ -120,6 +120,7 @@ describe('Agent API contract', () => {
         .toContain('archives and deletes the previous conversation');
     }
     for (const path of ['/api/sessions/:id/controls','/api/sessions/:id/conversation/stream']) {
+      expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('usage.costs');
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('last.total_tokens');
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('openCode, dsh, Pi and Freehand');
     }

@@ -172,9 +172,22 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   await expect(chat.getByText('image received', {exact:true})).toBeVisible();
   const attachment = chat.getByRole('button', {name:'打开附件 截图.png'});
   await expect(attachment).toHaveCount(1);
+  // A restored managed session can have a receipt without indexed metadata.
+  if (cli === 'freehand') {
+    await page.route('**/api/sessions/*/controls*',async route=>{
+      const response=await route.fetch();
+      const controls=await response.json();
+      await route.fulfill({response,json:{...controls,usage:{
+        total:{total_tokens:14744368},last:{total_tokens:120},window:256000,
+        costs:[{unit:'USD',basis:'api',amount:0.705417824,complete:false}],
+      }}});
+    });
+  }
   await page.reload();
   await expect(attachment).toHaveCount(1);
   if (cli === 'freehand') {
+    await expect(chat.getByText('本会话预估 0.71* USD',{exact:true})).toBeVisible();
+    await chat.locator('.conversation-controls-wrap').screenshot({path:info.outputPath('freehand-session-cost.png')});
     await expect(chat.getByText('working', {exact:true})).toHaveCount(1);
     await expect(chat.getByText('image received', {exact:true})).toHaveCount(1);
   }
@@ -311,6 +324,8 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/1 round.*0 calls/})).toHaveCount(2);
     const footer=chat.getByLabel('Cumulative token usage');
     await expect(footer).toContainText('240');
+    const settledCost=chat.getByText(/^本会话预估 .* USD$/);
+    await expect(settledCost).toBeVisible();
     await expect(chat.getByLabel('Cache hit rate 60%')).toBeVisible();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await chat.getByLabel('View context token details').click();
@@ -436,6 +451,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const signal=(state:string)=>page.getByRole('img',{name:({opencode:'openCode',deepseek:'dsh',pi:'Pi'}[cli]+' '+state),exact:true}).first();
     await expect(signal('本轮已结束 · 等待输入')).toBeVisible();
     await expect(footer).toContainText('600');
+    await expect(settledCost).toBeVisible();
     await assertStartup();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await page.screenshot({path:info.outputPath(cli+'-receipts.png')});

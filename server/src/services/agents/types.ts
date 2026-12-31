@@ -566,6 +566,8 @@ export interface AgentControls {
   approval: string | null;
   service_tier: string | null;
   usage: {
+    /** Settled estimates for this native session only; never the agent tree or wallet. */
+    costs?: AgentCostEstimate[];
     total: Record<string, number | null>;
     last: Record<string, number | null>;
     window: number | null;

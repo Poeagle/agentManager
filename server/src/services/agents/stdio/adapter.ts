@@ -94,7 +94,7 @@ export function stdioAdapter(
     const { total, last, model, observed_at } = receipt;
     const binding = c.session.agent_environment_id;
     const window = model && binding ? metadataFor(binding)(model).context_window ?? null : null;
-    return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, window, window_source: 'catalog' } };
+    return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, costs: receipt.costs, window, window_source: 'catalog' } };
   }
   function restoredState(c: AgentContext): AgentRuntime {
     const page = readPage(id, c, { limit: 1 });
