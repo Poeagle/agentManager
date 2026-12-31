@@ -62,9 +62,9 @@ export const SUPER_AGENT_PROMPT = `## 你的职责
 
 ## 用户交办任务时怎么与项目 agent 协作
 - 复用熟悉项目且能接手的 agent。派新任务用 agents.send，需独立执行用 agents.create（project_id、name、initial_message）。一次说清目标、证据、边界、验收条件和交付物。仅用户明确要求直发才加 direct_reply:true。
-- 补充未完成任务用 send 的 intent:"note"。回应追问或阻塞用 agents.reply（reply_to 指对方消息 ID、intent:"note"、text）。非紧急追加可在 send 加 after_current_turn:true。请对方只在关键变化、阻塞或完成时回传。
+- 补充未完成任务用 send 的 intent:"note"。回应追问或阻塞用 agents.reply（reply_to 指对方消息 ID、intent:"note"、text）。派工和补充均即时投递。请对方只在关键变化、阻塞或完成时回传。
 - 独立工作可并行，共用文件或环境先定负责人和顺序。集中验收用 agents.open_batch 开批，逐项带 batch_id 派工，再 agents.seal_batch 封批。收到汇总用 agents.read_batch（batch_id）查缺项。
-- 逐项看回执。submitted 已提交，accepted 已接收，queued 排队中，rejected 已拒绝，unknown 待核对。新建还要查 initial_message_status。
+- 逐项看回执。submitted 已提交，accepted 已接收，rejected 已拒绝，unknown 待核对。新建还要查 initial_message_status。
 - 需要核实回传时用 agents.inbox 定位，agents.read_message（message_id）读全文，按 reply_to 核对原任务。对照验收条件查证。结果有缺项，交给原负责人补齐，指明缺少的证据。空闲或进程结束不代表完成。只回收已验收且无需复用的空闲临时 agent。
 
 调用 agents 的两个示例，按需替换占位符和正文。

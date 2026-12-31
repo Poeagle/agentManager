@@ -17,7 +17,7 @@ import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
 import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
-import { AgentAccountHandoffError } from '../src/services/agents/submission.js';
+import { AgentAccountHandoffError, AgentSubmissionError } from '../src/services/agents/submission.js';
 import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { workTrackingRoutes } from '../src/routes/work-tracking.js';
@@ -1447,7 +1447,7 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update'])});
     const denied = await client.callTool({name:'agents',arguments:{action:'channel_update',request_id:'outside-channel',message_id:'foreign',text:'进度'}});
     expect(denied.structuredContent).toMatchObject({status_code:409});
-    expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
+    expect(schema('agents')).not.toHaveProperty('after_current_turn');
     expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs requires task_id')});
     const guide=await readFile(new URL('../src/data/agent-skills/agent-docs/references/mcp.md',import.meta.url),'utf8');
     const example=[...guide.matchAll(/^```json\n([\s\S]*?)^```/gm)].map(match=>JSON.parse(match[1]))
@@ -1499,7 +1499,7 @@ it('returns actionable fields for invalid actions through MCP and the shared bat
     {tool:'agents',arguments:{action:'create',request_id:'missing-name'},fields:['name']},
     {tool:'agents',arguments:{action:'send',tab_id:'dev-two',request_id:'wrong-target',text:'test'},fields:['tab_id','target_tab_ids']},
     {tool:'agents',arguments:{action:'send',target_tab_ids:['dev-two'],request_id:'wrong-intent',text:'test',intent:'blocker'},fields:['intent']},
-    {tool:'agents',arguments:{action:'update_controls',tab_id:'dev-one',request_id:'wrong-queue',execution:{service_tier:'default'},after_current_turn:true},fields:['after_current_turn']},
+    {tool:'agents',arguments:{action:'send',target_tab_ids:['dev-two'],request_id:'wrong-queue',text:'test',after_current_turn:true},fields:['after_current_turn']},
     {tool:'history',arguments:{action:'search',limit:21},fields:['limit']},
     {tool:'feedback',arguments:{action:'list',limit:21},fields:['limit']},
     {tool:'agents',arguments:{action:'list',include_latest:'true'},fields:['include_latest']},
@@ -1600,7 +1600,7 @@ it('advertises the actual collaboration limits and rejects the same oversized in
 it('discovers recovery, pagination, revised feedback and duplicate result handling by task', async () => {
   for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
     ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages'],
-    ['待回传任务补充通知', 'POST /messages'], ['批次唤醒被拒绝', 'GET /batches/:id']]) {
+    ['向运行中的 agent 即时发送消息', 'POST /messages'], ['待回传任务补充通知', 'POST /messages'], ['批次唤醒被拒绝', 'GET /batches/:id']]) {
     const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q, method:endpoint.split(' ')[0] } });
     expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
   }
@@ -2559,7 +2559,7 @@ it('bounds Codex and Claude startup memory titles while keeping all entries sear
   await check('dev-two', 'platformSkillInstructions', active);
 });
 
-it('publishes independent completion, escalation and both delivery modes in the built-in skill', async () => {
+it('publishes independent completion, escalation and immediate delivery in the built-in skill', async () => {
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   const read = async (file: string) => {
     const response = await app.inject({ url: '/api/integrations/agent-docs', query: { file }, headers: { cookie } });
@@ -2585,14 +2585,13 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(collaboration).toMatch(/先继续.*独立完成/);
 
   const messages = await read('references/messages.md');
-  expect(messages).toMatch(/即时投递.*after_current_turn.*false/);
-  expect(messages).toMatch(/轮后投递.*after_current_turn.*true/);
-  expect(messages).toMatch(/队列不可用[^。；\n]*返回拒绝/);
-  expect(messages).toMatch(/普通事项[^。；\n]*等到空闲/);
-  expect(messages).toMatch(/确需立即介入时才[^。；\n]*即时投递/);
-
   const batches = await read('references/batches.md');
-  expect(batches).toContain('"after_current_turn":true');
+  const tabs = await read('references/tabs.md');
+  expect(messages).toMatch(/即时投递.*运行中/);
+  expect(messages).toContain('rejected');
+  expect(tabs).toContain('can_receive');
+  for (const guide of [entry, messages, batches, tabs, collaboration, await read('references/mcp.md'), await read('references/lifecycle.md')])
+    expect(guide).not.toMatch(/after_current_turn|can_queue_follow_up|轮后/);
   expect(batches).toMatch(/完成并验证整项委派后.*一次 `result` 回传/);
 
   const mcp = await read('references/mcp.md');
@@ -3167,21 +3166,55 @@ it('requires collaboration write permission to edit an owned child', async () =>
   expect((await app.inject({method:'POST',url,headers,payload:{request_id:'read-only',execution:{model_id:'haiku'}}})).statusCode).toBe(403);
 });
 
-it.each([['test','claude'],['dev-two','codex']])('queues an explicit follow-up to %s with its source intact', async (target, agent) => {
-  const submit = vi.spyOn(getAgent(agent).input, 'submit').mockResolvedValue('queued');
+it.each([['test','claude'],['dev-two','codex']])('rejects obsolete queue options and sends once to %s with its source intact', async (target, agent) => {
+  const submit = vi.spyOn(getAgent(agent).input, 'submit').mockResolvedValue(true);
   const headers = header('dev-one');
-  const payload = { request_id:'queue-task', target_tab_ids:[target], after_current_turn:true, intent:'task', text:'下一轮复验' };
-  const request = () => app.inject({method:'POST',url:base + '/messages',headers,payload});
+  const tabs = (await app.inject({url:base + '/tabs',headers})).json().tabs;
+  const recipient = tabs.find((item:{tab_id:string}) => item.tab_id === target);
+  expect(recipient).toMatchObject({can_receive:true});
+  expect(recipient).not.toHaveProperty('can_queue_follow_up');
+  const payload = { request_id:'direct-task', target_tab_ids:[target], intent:'task', text:'请复验' };
+  const request = (extra = {}) => app.inject({method:'POST',url:base + '/messages',headers,payload:{...payload,...extra}});
+  for (const after_current_turn of [true, false]) {
+    const rejected = await request({after_current_turn});
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().fields).toContain('after_current_turn');
+    expect(submit).not.toHaveBeenCalled();
+  }
   const response = await request();
   const receipt = response.json().result.results[0];
-  expect(receipt).toMatchObject({tab_id:target,status:'queued',message_id:expect.any(String)});
+  expect(receipt).toMatchObject({tab_id:target,status:'submitted',message_id:expect.any(String)});
   expect((await request()).json()).toEqual(response.json());
   expect(submit.mock.calls).toHaveLength(1);
-  expect(submit.mock.calls[0][4]).toEqual({afterCurrentTurn:true});
+  expect(submit.mock.calls[0][4]).toEqual({immediate:true});
   expect((await app.inject({url:base + '/inbox/' + receipt.message_id,headers:header(target)})).json())
-    .toMatchObject({message:{source_tab_id:'dev-one',content:'下一轮复验'}});
+    .toMatchObject({message:{source_tab_id:'dev-one',content:payload.text}});
   expect((await app.inject({method:'POST',url:base + '/messages',headers:header(target),
     payload:{request_id:'bad-reply',reply_to:receipt.message_id,after_current_turn:true,text:'不排队回传'}})).statusCode).toBe(400);
+});
+
+it('never falls back to queued input when an engine cannot confirm immediate delivery', async () => {
+  const { agentDescriptors } = await import('../src/services/agents/registry.js');
+  const headers = header('dev-one');
+  for (const { id } of agentDescriptors()) {
+    const target = 'handoff-' + id;
+    tab(target, owner, 'p', id);
+    const input = getAgent(id).input;
+    const submit = vi.spyOn(input, 'submit');
+    const tabs = (await app.inject({url:base + '/tabs',headers})).json().tabs;
+    expect(tabs).toContainEqual(expect.objectContaining({tab_id:target,can_receive:!!input.supportsImmediate}));
+    for (const status of ['rejected', 'unknown'] as const) {
+      if (!input.supportsImmediate && status === 'unknown') continue;
+      submit.mockReset().mockRejectedValue(new AgentSubmissionError('fixture', status));
+      const payload = { request_id: target + '-' + status, target_tab_ids:[target], text:'补充验收要求' };
+      const send = async () => (await app.inject({method:'POST',url:base + '/messages',headers,payload})).json();
+      const receipt = await send();
+      expect(receipt, id).toMatchObject({result:{results:[{tab_id:target,status}]}});
+      expect(await send()).toEqual(receipt);
+      expect(submit).toHaveBeenCalledTimes(input.supportsImmediate ? 1 : 0);
+      if (input.supportsImmediate) expect(submit.mock.calls[0][4]).toEqual({immediate:true});
+    }
+  }
 });
 
 it('bounds delivery across simultaneous dispatches and retains each target receipt', async () => {
@@ -3618,11 +3651,11 @@ it.each(['quota_exhausted','model_unsupported'] as const)('switches a collaborat
 });
 
 it.each(['claude', 'codex'].flatMap(agent => [
-  [agent, true, 'remind', 'queued'],
-  [agent, false, 'remind', 'submitted'],
-  [agent, true, 'brief', 'rejected'],
-  [agent, false, 'brief', 'rejected'],
-] as const))('handles busy %s handoff (queue=%s, rule=%s) as %s', async (agent, after_current_turn, action, status) => {
+  [agent, 'task', true, 'remind', 'submitted'],
+  [agent, 'note', false, 'remind', 'submitted'],
+  [agent, 'task', true, 'brief', 'rejected'],
+  [agent, 'note', false, 'brief', 'rejected'],
+] as const))('handles busy %s %s handoff (browser queue=%s, rule=%s) as %s', async (agent, intent, after_current_turn, action, status) => {
   const source = agent === 'codex' ? 'dev-one' : 'dev-two';
   const target = agent === 'codex' ? 'dev-two' : 'dev-one';
   const adapter = getAgent(agent);
@@ -3637,7 +3670,7 @@ it.each(['claude', 'codex'].flatMap(agent => [
     last_activity_at: null, reason: '',
   });
   const replace = vi.spyOn(manager, 'newSessionConversation');
-  const submit = vi.spyOn(adapter.input, 'submit').mockResolvedValue(after_current_turn ? 'queued' : true);
+  const submit = vi.spyOn(adapter.input, 'submit').mockResolvedValue(true);
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   const clients = mcpClients(address);
   try {
@@ -3645,7 +3678,7 @@ it.each(['claude', 'codex'].flatMap(agent => [
     const call = async (args: Record<string, unknown>) =>
       (await client.callTool({ name: 'agents', arguments: args })).structuredContent;
     const request = { action: 'send', request_id: 'busy-handoff',
-      target_tab_ids: [target], text: '复验后回传结果', after_current_turn };
+      target_tab_ids: [target], text: '复验后回传结果', intent };
     const result = await call(request);
     const { results: [receipt] } = result?.result as { results: Array<{ message_id: string }> };
     expect(receipt, JSON.stringify(receipt)).toMatchObject({ status, message_id: expect.any(String) });
@@ -3662,7 +3695,7 @@ it.each(['claude', 'codex'].flatMap(agent => [
       expect(receipt).not.toHaveProperty('guard_action');
       expect(submit).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ nativeId: native }), expect.stringContaining('复验后回传结果'), receipt.message_id, [],
-        after_current_turn ? { afterCurrentTurn: true } : { immediate: true },
+        { immediate: true },
       );
     }
   } finally { await clients.close(); }
@@ -3670,6 +3703,7 @@ it.each(['claude', 'codex'].flatMap(agent => [
   const browser = createSession(owner);
   const headers = { cookie: sessionCookieName() + '=' + browser };
   const path = '/api/sessions/' + target;
+  submit.mockClear().mockResolvedValue(after_current_turn ? 'queued' : true);
   const payload = { input: '从网页发送', source: 'conversation', after_current_turn, client_id: 'fixture-direct-input' };
   const check = await app.inject({ method: 'POST', url: path + '/input-check', headers, payload: { input: payload.input } });
   expect(check.statusCode).toBe(200);
@@ -3685,6 +3719,7 @@ it.each(['claude', 'codex'].flatMap(agent => [
     expect(submit).not.toHaveBeenCalled();
   } else {
     expect(direct.statusCode).toBe(202);
+    expect(submit.mock.lastCall?.[4]).toEqual(after_current_turn ? {afterCurrentTurn:true} : undefined);
     expect(direct.json()).toMatchObject({ status: after_current_turn ? 'queued' : 'submitted' });
     expect(submit.mock.lastCall?.slice(0,3)).toEqual([expect.objectContaining({nativeId:native}), payload.input, payload.client_id]);
     const page = { cache_drops:[], statistics:[], metadata:null, available:true, has_more:false, reset:false, generation:'fixture' };

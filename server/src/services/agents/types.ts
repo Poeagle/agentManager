@@ -816,7 +816,7 @@ export interface AgentInputPort {
   /** When supported, map a platform client ID to the durable native message ID. */
   messageId?(clientId: string): string | undefined;
   cancelQueued?(context: AgentContext, clientId: string): Promise<void>;
-  /** Normal follow-ups reserve an empty queue. Platform handoffs can append within a bounded queue. */
+  /** Agent handoffs require immediate submission. Explicit follow-ups reserve an empty queue. */
   submit(
     context: AgentContext,
     text: string,

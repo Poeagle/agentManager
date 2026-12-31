@@ -8,7 +8,7 @@
 
 ## 查找现有 agent
 
-`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。
+`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。
 
 ```sh
 python3 scripts/platform_api.py list-tabs
@@ -45,7 +45,7 @@ python3 scripts/platform_api.py read-tab -- "$target_tab_id"
 
 ## 派工前核查
 
-派工或开批前用 `list-tabs --children --include-ended`，按 `next_cursor` 查完直属子 agent。先按角色、任务依据和当前状态找适合复用的 agent，有需要再改模型参数。忙碌但适合接续的 agent 可以按能力安排轮后投递。只有找不到合适 agent 时才新建，新一批任务也可以沿用上一批的 agent。
+派工或开批前用 `list-tabs --children --include-ended`，按 `next_cursor` 查完直属子 agent。先按角色、任务依据和当前状态找适合复用的 agent，有需要再改模型参数。用 `can_receive` 核对[即时投递](messages.md#投递机制)能力和权限，提交结果以回执为准。只有找不到合适 agent 时才新建，新一批任务也可以沿用上一批的 agent。
 
 `cleanup_review` 包含父 agent 发出的 `task_message_id` 和收到的 `result_message_id`，表示在近期可核对的派工记录中已有结果且无待回传任务。也会提示仍显示在项目中的已结束的 agent。用 `read-message` 核对结果；需要确认是否仍在做其他工作时用 `read-tab`。核查后按用途处理：
 

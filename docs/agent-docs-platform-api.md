@@ -222,6 +222,8 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 查看原生子 Agent 状态使用 `GET /api/sessions/:id/native-children`，通过「查看 Codex 原生子 Agent」查找。使用父 agent ID，可传 `child_id` 查看已验证的后代回复。接口需要 `agent_api` 读取权限和父 agent 所属项目、环境的访问权限。原生子线程由宿主分配，不能作为平台协作接口的目标 agent。
 
+7.54.0 起，`agents.send` 和 `POST /api/agent-docs/messages` 的直接投递统一即时提交。旧客户端需删除 `after_current_turn` 字段，传入任何值均返回 400。查询 `agents.list` 时改用 `can_receive`，已移除 `can_queue_follow_up`。历史 `queued` 回执可继续查询。批次回传仍按批次汇总。网页输入、定时任务和渠道进线沿用各自规则。见[投递机制](../server/src/data/agent-skills/agent-docs/references/messages.md#投递机制)。
+
 协作发送请求在单实例内最多同时处理 4 条普通投递，待处理和正在处理的普通投递合计最多 32 条。向同一 agent 发送的消息按接收顺序处理。超出队列容量的目标收到明确的 `rejected` 回执。发送过程中可以查询原 `request_id`，读取已经生成的逐目标回执。
 
 打开项目或 Channels agent 对话工具栏的「定时任务」，可查看当前 agent 的任务表格。每行可查看计划、最近结果和脚本。程序使用 Linux bubblewrap 或 macOS sandbox-exec 隔离。每天和每周可设置多个时间，示例见[定时程序](scheduled-programs.md)。具备写权限时可在弹窗内执行、复制、编辑、启用、停用或删除任务，保存后返回任务表格。agent 内编辑的投递目标固定为当前会话。已发送的定时输入显示为对话卡片。WebSocket 的 `scheduled-task.changed` 仅通知任务所有者刷新任务资料和运行记录。

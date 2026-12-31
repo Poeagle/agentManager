@@ -679,6 +679,8 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('不要让 UI 核对');
     expect(instructions).toContain('不得换工具');
     expect(instructions).toContain('只问进度');
+    expect(instructions).toContain('派工和补充均即时投递');
+    expect(instructions).not.toContain('after_current_turn');
     expect(instructions).toContain('NO_REPLY');
     for (const tool of ['agents.reply','agents.inbox','agents.read_message','agents.read_batch'])
       expect(instructions).toContain(tool);
@@ -1197,12 +1199,12 @@ describe('persistent channel workspace', () => {
           for (const op of ['create-tab','send-message','open-batch','seal-batch']) expect(ops).not.toContain(op);
           if (scenario==='notice') {
             const attempts = ['lint','qq','toolbar','api','prompt'].map(request_id=>({
-              tool:'agents',arguments:{action:'send',...note,request_id,target_tab_ids:['ui'],after_current_turn:true}
+              tool:'agents',arguments:{action:'send',...note,request_id,target_tab_ids:['ui']}
             }));
             const batch=await send('invoke-batch',{calls:attempts});
             expect(batch.json().results).toMatchObject(attempts.map(()=>({status:'rejected',result:{status_code:403}})));
             const tabs=await app.inject({url:'/api/agent-docs/tabs?project_id=p-channel',headers:auth});
-            expect(tabs.json().tabs).toContainEqual(expect.objectContaining({tab_id:'ui',can_receive:false,can_queue_follow_up:false}));
+            expect(tabs.json().tabs).toContainEqual(expect.objectContaining({tab_id:'ui',can_receive:false}));
             expect(submit.mock.calls.filter(c=>c[0].nativeId==='native-ui')).toHaveLength(1);
             const input=await send('invoke',{endpoint_id:'POST /api/sessions/:id/input',path_params:{id:'ui'},
               request_id:'extra',body:{source:'conversation',input:'追加核对'}});

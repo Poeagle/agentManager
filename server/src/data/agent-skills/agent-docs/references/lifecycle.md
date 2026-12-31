@@ -8,7 +8,7 @@
 
 ## 继续原会话
 
-回传后需要补证据或复验时，用原 agent 派发跟进任务。运行中的子 agent 有队列能力时可用 [轮后派发](messages.md#投递机制) 把跟进安排在当前轮结束后。需要调整模型、推理强度或 Fast 时使用 [原地更新](allocation.md#修改已有-agent-的模型)。
+回传后需要补证据或复验时，向原 agent [即时派发跟进任务](messages.md#投递机制)。需要调整模型、推理强度或 Fast 时使用 [原地更新](allocation.md#修改已有-agent-的模型)。
 
 收到原生交互阻塞后，若该轮次无法继续，可以停止直属子 agent 的对应轮次。`stop-child-turn` 调用 `POST /tabs/{tab_id}/stop`，使用同一条内部阻塞消息里的原生会话 ID 和执行轮次 ID。回执 `accepted` 表示停止请求已受理，用 `read-tab` 确认执行已停止后再派发。结果待确认时用原请求 ID 查询。
 

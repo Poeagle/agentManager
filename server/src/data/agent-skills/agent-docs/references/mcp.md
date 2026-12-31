@@ -85,7 +85,7 @@
 
 ## 相关流程
 
-- [查询进展与派工前核查](tabs.md) · [创建、停止和关闭](lifecycle.md) · [轮后投递和回传](messages.md)
+- [查询进展与派工前核查](tabs.md) · [创建、停止和关闭](lifecycle.md) · [即时投递和回传](messages.md)
 - [渠道与通知](channels.md) · [查知识与授权](knowledge-use.md) · [写入知识](knowledge-write.md) · [协作命令](cli.md)
 
 ## 按需取字段

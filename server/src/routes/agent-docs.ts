@@ -516,8 +516,8 @@ async function withOrderedDelivery<T>(id: string, deliver: () => Promise<T>, thr
   }
 }
 
-function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean, directReply = false) {
-  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, afterCurrentTurn,directReply), true);
+function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, directReply = false) {
+  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, directReply), true);
 }
 
 function deliveryBlocked(target: Session | undefined, id: string) {
@@ -620,7 +620,6 @@ interface HandoffSubmission {
   text: string;
   native: string;
   environment: string;
-  afterCurrentTurn?: boolean;
 }
 
 const rejectHandoff = (reason: string) => new PlatformApiError(reason, 409, 'rejected');
@@ -638,7 +637,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   };
   const target = assertTarget(input.native);
   const agent = agentForSession(target);
-  if (!(input.afterCurrentTurn ? agent.input.supportsFollowUp : agent.input.supportsImmediate))
+  if (!agent.input.supportsImmediate)
     throw rejectHandoff('目标 Agent 不支持本次投递方式，消息尚未发送');
   const continuation = scope && continuationTask(target.id, scope.source.id, input.clientId);
   const assertNoOtherTasks = () => {
@@ -690,7 +689,7 @@ async function submitHandoff(app: Parameters<typeof platformApi>[0], input: Hand
   const submit = (text:string,native:string,environment=input.environment) => withAgentDocsHandoff(input, () =>
     platformApi(app, input.userId, 'POST', `/api/sessions/${encodeURIComponent(input.targetId)}/input`, {
       input: text, source: 'conversation', client_id: input.clientId, expected_native_id: native,
-      expected_environment_id:environment, ...(input.afterCurrentTurn && { after_current_turn: true }),
+      expected_environment_id:environment,
     }));
   try {
     let response, guardAction: 'brief' | undefined;
@@ -714,7 +713,7 @@ async function submitHandoff(app: Parameters<typeof platformApi>[0], input: Hand
   }
 }
 
-async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean, directReply = false) {
+async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, directReply = false) {
   const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, id, false, 'write');
@@ -739,7 +738,7 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。${directReply?'用户指定原聊天直发，正文写给用户看。':'superAgent 根据任务和回传决定下一步。仅确认已完成临时 agent 清理时在 result 加 cleanup_completed=true。'}避免敏感信息。关键进展用 intent=progress，需要立即决定用 intent=blocker，内部协调才用 intent=note。无需等待 superAgent 询问。` : text;
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
     text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id, closesChildTask),
-    native: nativeConversationId(target)!, afterCurrentTurn,
+    native: nativeConversationId(target)!,
     environment: target.agent_environment_id || 'native' }, scope);
   db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, messageId);
   return { tab_id: id, message_id: messageId, ...receipt,
@@ -1447,8 +1446,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           session_status:current.status, ...execution,
           ...(review ? {cleanup_review:review} : {}), ...progress,
           can_delete:canDelete,
-          can_receive:canWrite && !!agent.input.supportsImmediate,
-          can_queue_follow_up:canWrite && !!agent.input.supportsFollowUp};
+          can_receive:canWrite && !!agent.input.supportsImmediate};
       });
       return { tabs, next_cursor };
     });
@@ -1687,7 +1685,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const results: Array<{ tab_id: string; status: string; message_id?: string; reason?: string }> = targets.map(id => ({ tab_id: id, status: 'unknown' }));
         recordResult(scope, input.request_id, { results });
         await Promise.allSettled(targets.map(async (id, index) => {
-          results[index] = await deliver(app, scope, id, input.text, input.request_id, input.reply_to, input.intent, input.batch_id, input.after_current_turn,input.direct_reply);
+          results[index] = await deliver(app, scope, id, input.text, input.request_id, input.reply_to, input.intent, input.batch_id, input.direct_reply);
           recordResult(scope, input.request_id, { results });
         }));
         return { results };
@@ -1823,7 +1821,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { ...state, initial_message_status: input.initial_message ? 'rejected' : null, reason: '启动配置尚未确认' };
         }
         if (input.initial_message) {
-          const result = await deliver(app, scope, id, input.initial_message, input.request_id, undefined, 'task', input.batch_id,undefined,input.direct_reply);
+          const result = await deliver(app, scope, id, input.initial_message, input.request_id, undefined, 'task', input.batch_id, input.direct_reply);
           state.initial_message_status = result.status;
           return { ...state, ...('next_action' in result && {next_action:result.next_action}), initial_message_id: 'message_id' in result ? result.message_id : undefined, initial_message_reason: 'reason' in result ? result.reason : undefined };
         }

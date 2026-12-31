@@ -14,7 +14,7 @@ python3 scripts/platform_api.py open-batch <<JSON
 JSON
 
 python3 scripts/platform_api.py send-message <<JSON
-{"request_id":"$task_request_id","batch_id":"$batch_id","target_tab_ids":["$child_id"],"intent":"task","after_current_turn":true,"text":"完成本项全部复验后，一次回传结论、证据和受阻项。"}
+{"request_id":"$task_request_id","batch_id":"$batch_id","target_tab_ids":["$child_id"],"intent":"task","text":"完成本项全部复验后，一次回传结论、证据和受阻项。"}
 JSON
 
 python3 scripts/platform_api.py seal-batch --request-id="$seal_request_id" -- "$batch_id"
