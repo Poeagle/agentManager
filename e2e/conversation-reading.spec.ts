@@ -268,8 +268,19 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(beforeFile,0);
     await expect(sheet).toBeHidden();
     const article=mobile.getByRole('heading',{name:'第 2 部分',exact:true});
-    await article.evaluate(el=>el.scrollIntoView({block:'center'}));
-    await expect(article).toBeInViewport();
+    const chapters = mobile.getByRole('button',{name:'章节目录',exact:true});
+    await expect(chapters).toBeVisible({timeout:3000});
+    const trigger = (await chapters.boundingBox())!;
+    expect(trigger.y + trigger.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
+    expect(trigger.x + trigger.width).toBeGreaterThanOrEqual(380);
+    await chapters.tap();
+    const directory = mobile.getByRole('dialog',{name:'章节目录'});
+    await expect(directory).toBeVisible();
+    await expect(directory.getByRole('searchbox')).not.toBeFocused();
+    await directory.getByRole('button',{name:'第 2 部分',exact:true}).tap();
+    await expect(directory).toBeHidden();
+    await expect(article).toHaveAttribute('data-reading-focus','true');
+    await expect.poll(async()=> (await article.boundingBox())!.y).toBeCloseTo(box.y + 20, 0);
     const top=(await article.boundingBox())!.y;
     await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
     const before=reconnects;
@@ -305,19 +316,22 @@ test('conversation controls share the project toolbar and rich content remains n
     };
     const atEnd=()=>area.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
     await readOlder();
+    const readingY = (await article.boundingBox())!.y;
     const reply={id:'incoming',role:'assistant',phase:'final',text:'新回复第一段',timestamp:'2026-10-30T00:00:00Z',streaming:true};
     deliver!(JSON.stringify({type:'history',messages:[reply]}));
     await expect(mobile.getByText(reply.text,{exact:true})).toBeVisible();
-    await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
+    expect.soft((await article.boundingBox())!.y).toBeCloseTo(readingY,0);
     await expect.soft(mobile.getByText('有新消息',{exact:true})).toHaveCount(0,{timeout:500});
-    await readOlder();
     const more={...reply,text:reply.text+'，第二段继续。',streaming:false};
     deliver!(JSON.stringify({type:'history',messages:[more]}));
     await expect(mobile.getByText(more.text,{exact:true})).toBeVisible({timeout:2000});
-    await expect.soft.poll(atEnd,{timeout:900}).toBeLessThan(2);
+    expect.soft((await article.boundingBox())!.y).toBeCloseTo(readingY,0);
+    // Only returning to the bottom should resume following the next chunk.
+    await area.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
     const progress={...reply,id:'live-progress',phase:'commentary',text:'手机上把时间放在两段消息之间，居中用小号灰字显示。连续聊天不重复标时间，间隔五分钟或跨天时再显示一次，今天只显示时分，较早的消息带日期。'};
     deliver!(JSON.stringify({type:'history',messages:[progress],busy:true}));
     await area.locator('.session-chat-progress-disclosure').last().evaluate((el:HTMLDetailsElement)=>{el.open=true});
+    await expect.poll(atEnd,{timeout:1500}).toBeLessThan(2);
     for (const text of [more.text,progress.text]){
       const paragraph=mobile.getByText(text,{exact:true});
       await expect(paragraph).toBeVisible({timeout:2000});

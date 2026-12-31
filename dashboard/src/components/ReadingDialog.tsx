@@ -1,3 +1,4 @@
+import { useTouchPhone } from '../lib/phone-workspace';
 import { HistoryWindow, useHistorySearch } from './HistorySearch';
 import { parseSearch, matchesFilter, weightedRank, type SearchRow } from '../../../server/src/shared/history-search';
 import { formatDisplayTimestamp } from '../lib/display-clock';
@@ -419,6 +420,9 @@ export function ReadingPalette({
   const [limit, setLimit] = useState(60),
     [locating, setLocating] = useState(false),
     [error, setError] = useState('');
+  // Browsing chapters on a phone should not open the software keyboard.
+  const phoneOutline = useTouchPhone() && panel === 'outline';
+  const closeButton = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null),
     list = useRef<HTMLDivElement>(null);
   const [windowTarget, showWindow] = useState<Item['window']>();
@@ -508,7 +512,7 @@ export function ReadingPalette({
         width={706}
         title={labels[panel]}
         hideTitle
-        initialFocus={input}
+        initialFocus={phoneOutline ? closeButton : input}
         onClose={onClose}
         className={'reading-dialog reading-' + panel}
         onKeyDown={(e) => {
@@ -559,7 +563,7 @@ export function ReadingPalette({
               全局搜索
             </button>
           )}
-          <button type="button" aria-label={'关闭' + labels[panel]} onClick={onClose}>
+          <button ref={closeButton} type="button" aria-label={'关闭' + labels[panel]} onClick={onClose}>
             <X size={17} />
           </button>
         </div>
@@ -573,7 +577,7 @@ export function ReadingPalette({
                 setFilter(f);
                 onFilter?.(f);
                 reset();
-                input.current?.focus();
+                if (!phoneOutline) input.current?.focus();
               }}
             >
               {f}

@@ -2448,9 +2448,8 @@ export function SessionConversation({
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
   const focusNativeId=agentNativeId(session)??page?.native_id;
-  // Follow new content on phones. A reconnect or a prepended page can
-  // recreate every message object without changing the actual tail.
-  const phoneTail = touchPhone ? displayed.at(-1) : undefined;
+  // Reopening a phone conversation starts at the latest reply. Streaming updates
+  // use the normal pinned checks and must not reset a reader's position.
   useLayoutEffect(() => {
     if (!touchPhone || notificationView) return;
     if (!active) {
@@ -2467,8 +2466,7 @@ export function SessionConversation({
     // A restored mobile viewport can settle after the panel becomes visible.
     const frame = requestAnimationFrame(followBottom);
     return () => cancelAnimationFrame(frame);
-  }, [touchPhone, notificationView, active, readingKey, nativeId, focusTarget, followBottom,
-    phoneTail?.id, phoneTail?.text, phoneTail?.generated_image?.path]);
+  }, [touchPhone, notificationView, active, readingKey, nativeId, focusTarget, followBottom]);
   const focusedQuote=quoteFocus?.sessionId===session.id&&quoteFocus.previous===focusTarget&&quoteFocus.target.nativeId===focusNativeId
     ? quoteFocus.target : null;
   const messageFocus=focusedQuote??focusTarget;
@@ -3105,7 +3103,12 @@ export function SessionConversation({
   return (
     <ConversationImageScope.Provider value={imageCopies}>
     <ConversationArtifactDirectory.Provider value={artifactDirectory}>
-    <ConversationImagePreviewRoot active={active} onOpen={navigate}>
+    <ConversationImagePreviewRoot active={active} onOpen={navigate} onRestoreScroll={area => {
+      // Restoring the same scrollTop emits no scroll event. Resume only if
+      // the restored position is still at the end, not if new content arrived.
+      if (touchPhone && area === list.current && area.scrollHeight - area.scrollTop - area.clientHeight <= 2)
+        pinned.current = true;
+    }}>
       {selectedTool && <ToolCallDialog key={selectedTool.id} preview={selectedTool.command_preview}
         loadCommand={(ref,signal)=>readToolCommand(liveSocket.current,ref,signal)} name={selectedTool.tool_name}
         status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
@@ -3137,7 +3140,8 @@ export function SessionConversation({
         <div className="session-chat-reading">
           <ConversationReadingWorkspace
             key={readingKey}
-            enabled={!touchPhone && canRead && !notificationView}
+            enabled={canRead && !notificationView}
+            phone={touchPhone}
             active={active}
             scope={{id:session.id,owner:sameOwner,root:messageRoot,artifacts:artifactDirectory,project:session.project_id??null,native:page?.native_id,generation:page?.generation,
               before:hasMore?messages[0]?.id:undefined,archiveReady:archive.state==='ready',archiveBefore:archive.query.data?.pages.at(-1)?.before}}
@@ -3207,7 +3211,7 @@ export function SessionConversation({
               const distance = scrollHeight - scrollTop - clientHeight;
               // A short page can end inside the older-page trigger zone. Opening
               // it or changing the keyboard height is not a request for history.
-              if (distance <= 2 || ((!touchPhone || !upward) && distance < 80)) pinned.current = true;
+              if (distance <= 2 || (!touchPhone && distance < 80)) pinned.current = true;
               else if (upward) pinned.current = false;
               lastScrollTop.current = scrollTop;
               if (scrollTop > 48) pendingScroll.current = null;

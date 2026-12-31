@@ -28,8 +28,8 @@ const readingPanels = {
   artifacts: { name: '交付物索引', action: '交付物索引', icon: FolderOpen },
   outline: { name: '章节目录', action: '固定章节目录', icon: ListTree },
 } as const;
-export function ConversationReadingWorkspace({ scope,enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, usage, context, children }: {
-  scope?:ReadingScope;enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
+export function ConversationReadingWorkspace({ scope,enabled, phone, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, usage, context, children }: {
+  scope?:ReadingScope;enabled: boolean; phone?: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
   actions?: ReactNode; usage?: ReactNode; context?: ReactNode; children: ReactNode;
 }) {
@@ -112,11 +112,16 @@ export function ConversationReadingWorkspace({ scope,enabled, active, messages, 
     </div>;
 
   return <>
-    {toolbar}
+    {!phone && toolbar}
     <div className="conversation-reading-layout">
       <div className="conversation-reading-main">
         {children}
-        {enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
+        {phone && enabled && active && messages.length > 0 && <button type="button" className="conversation-phone-outline"
+          aria-label={readingPanels.outline.name} aria-haspopup="dialog" aria-expanded={panel === 'outline'}
+          onClick={() => setPanel('outline')}>
+          <ListTree size={18} aria-hidden="true" />
+        </button>}
+        {!phone && enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
       </div>
       {active && enabled && scope?.owner && scope.id===tracking &&

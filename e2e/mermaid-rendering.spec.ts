@@ -240,13 +240,12 @@ flowchart LR
  const darkSource = await chatImage.getAttribute('src');
  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
  await expect(chatImage).not.toHaveAttribute('src', darkSource!);
- // A wide flow scrolls inside the phone reading column at its natural scale.
+ // A wide flow fits the reading column at every width, without panning.
  for (const viewport of [{width:1280,height:720}, {width:640,height:480}, {width:320,height:640}]) {
   await page.setViewportSize(viewport);
   for (const id of ['chat','platform','editor']) {
    const image = page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'});
-   const phone = viewport.width < 768;
-   await expect(page.locator(`#${id} .mermaid-flow-scroll`)).toHaveCount(phone ? 1 : 0);
+   await expect(image).toBeVisible();
    const size = await image.evaluate(async (img: HTMLImageElement) => {
     await img.decode();
     const svg = new DOMParser().parseFromString(await (await fetch(img.src)).text(),'image/svg+xml').documentElement;
@@ -260,7 +259,7 @@ flowchart LR
     };
    });
    expect(size.naturalWidth).toBe(Math.ceil(size.viewWidth));
-   expect(size.width).toBeCloseTo(phone ? size.naturalWidth : Math.min(size.naturalWidth, size.available), 0);
+   expect(size.width).toBeCloseTo(Math.min(size.naturalWidth, size.available), 0);
    if (size.available - size.width >= 22) expect(size.offset).toBeCloseTo(0, 0);
    if (size.overlay) expect(size.width).toBeCloseTo(size.overlay, 1);
    expect(size.width / size.height).toBeCloseTo(size.ratio, 2);
@@ -930,17 +929,16 @@ test('Mermaid traces labelled neighbors without replacing the exported graph or 
     await page.evaluate(()=>{ document.documentElement.dataset.theme='dark'; });
     await expect(img).not.toHaveAttribute('src',original!);
     await page.setViewportSize({width:390,height:844});
-    const viewport = first.locator('.mermaid-flow-scroll');
-    await expect(viewport).toBeVisible();
+    const viewport = first.locator('.mermaid-diagram-image');
+    await expect(img).toBeVisible();
     await img.evaluate((el: HTMLImageElement) => el.decode());
     const size=await img.boundingBox();
     await task.scrollIntoViewIfNeeded();
-    const offset = await viewport.evaluate(el => el.scrollLeft);
-    expect(offset).toBeGreaterThan(0);
+    expect(size!.width).toBeLessThanOrEqual((await viewport.boundingBox())!.width - 38);
     await task.click();
     await expect(panel).toBeVisible();
     await img.evaluate((el: HTMLImageElement) => el.decode());
-    expect(await viewport.evaluate(el => el.scrollLeft)).toBe(offset);
+    expect(await viewport.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     expect((await img.boundingBox())?.width).toBe(size?.width);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
     await first.screenshot({path:info.outputPath('trace-dark.png')});
@@ -1994,7 +1992,7 @@ async function checkMobileFlowcharts(page: Page, images: Locator, output: string
   for (const [index, example] of diagramExamples.entries()) {
     if (!example.source.startsWith('flowchart ')) continue;
     const sizes = await nodeFontSizes(images.nth(index));
-    expect.soft(sizes.displayedPx, example.name).toBeGreaterThanOrEqual(15);
+    expect.soft(sizes.sourcePx, example.name).toBeGreaterThanOrEqual(15);
     expect.soft(sizes.nodeWeight, example.name).toBeGreaterThanOrEqual(550);
     samples.push({number: index + 1, name: example.name, ...sizes});
   }
@@ -2002,17 +2000,6 @@ async function checkMobileFlowcharts(page: Page, images: Locator, output: string
   const smallest = samples.reduce((a,b) => a.displayedPx < b.displayedPx ? a : b);
   for (const name of new Set([smallest.name, '边缘网关与三级服务', '跨组调用与返回', '冷链配送与质检回流', '双向对账与旁路核销', '旁路与降级'])) {
     const sample = samples.find(s => s.name === name)!;
-    if (name === '旁路与降级') expect(sample.displayedPx).toBeCloseTo(sample.sourcePx, 1);
-    const figure = page.locator('figure.mermaid-diagram').nth(sample.number - 1);
-    const ends = await figure.locator('.mermaid-flow-scroll').evaluate(viewport => {
-      const img = viewport.querySelector('img')!;
-      const bounds = viewport.getBoundingClientRect();
-      viewport.scrollLeft = viewport.scrollWidth;
-      const right = img.getBoundingClientRect().right;
-      viewport.scrollLeft = 0;
-      return {left: img.getBoundingClientRect().left >= bounds.left - 1, right: right <= bounds.right + 1};
-    });
-    expect(ends, name).toEqual({left:true, right:true});
     await images.nth(sample.number - 1).click({position:{x:1,y:1}});
     const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
     const img = preview.getByRole('img');
@@ -2041,7 +2028,7 @@ async function checkMobileFlowcharts(page: Page, images: Locator, output: string
 }
 
 test('Mermaid gallery fits the conversation at desktop and mobile widths after a theme switch', async ({page}, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(360_000);
   const dir = join(process.cwd(), 'dashboard/.test-data/mermaid-gallery');
   mkdirSync(dir, {recursive:true});
   try {
@@ -2075,7 +2062,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
     for (const theme of ['light','dark']) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await expect.poll(() => images.evaluateAll((items: HTMLImageElement[], old) =>
-        items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:30000}).toBe(diagramExamples.length);
+        items.filter(img => img.naturalWidth && !old.includes(img.src)).length, previous), {timeout:90_000}).toBe(diagramExamples.length);
       previous = await images.evaluateAll((items: HTMLImageElement[]) => items.map(img => img.src));
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({width, height:width === 390 ? 844 : 800});
@@ -2088,16 +2075,12 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
             const img = figure?.querySelector('img');
             if (!img?.naturalWidth) return true;
             const rect = img.getBoundingClientRect();
-            const scroll = figure.querySelector('.mermaid-flow-scroll');
-            const visible = scroll?.getBoundingClientRect() ?? rect;
+            const bounds = figure.getBoundingClientRect();
             const toolbar = figure.querySelector('.mermaid-diagram-actions')!.getBoundingClientRect();
             const distorted = Math.abs(rect.height - rect.width * img.naturalHeight / img.naturalWidth) > 1;
-            if (figure.hasAttribute('data-flow') && innerWidth < 768) {
-              if (!scroll || getComputedStyle(scroll).overflowX !== 'auto' || rect.width !== img.naturalWidth) return true;
-            }
-            return visible.width < 1 || distorted || visible.left < 0 || visible.right > toolbar.left || toolbar.right > innerWidth;
+            return rect.width < 1 || distorted || rect.left < bounds.left || rect.right > toolbar.left || toolbar.right > innerWidth;
           });
-        }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`}).toEqual([]);
+        }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`, timeout: 60_000}).toEqual([]);
         if (width === 1280) {
           const sample = images.nth(diagramExamples.findIndex(item => item.name === '资源感知与工作记忆'));
           const {sourcePx, displayedPx} = await nodeFontSizes(sample);

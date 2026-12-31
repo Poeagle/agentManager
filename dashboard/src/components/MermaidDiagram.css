@@ -30,9 +30,7 @@
   cursor:zoom-in;
   overflow:hidden;
 }
-.mermaid-diagram-image > :is(img,.mermaid-trace-image,.mermaid-flow-scroll) {grid-area:1 / 2;min-width:0;}
-.mermaid-flow-scroll {position:relative;overflow-x:auto;overscroll-behavior-x:contain;}
-.mermaid-diagram .mermaid-diagram-image .mermaid-flow-scroll :is(img,.mermaid-trace-image) {max-width:none;}
+.mermaid-diagram-image > :is(img,.mermaid-trace-image) {grid-area:1 / 2;min-width:0;}
 .mermaid-diagram-zoom {position:static;grid-area:1 / 3;place-self:start end;margin:46px 2px 0 0;cursor:zoom-in;}
 .mermaid-diagram-zoom::before {content:"";position:absolute;inset:0;cursor:zoom-in;}
 .mermaid-diagram-image img {position:relative;pointer-events:auto;cursor:zoom-in;}

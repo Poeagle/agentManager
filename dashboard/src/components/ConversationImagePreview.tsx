@@ -81,13 +81,13 @@ function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
   </div>;
 }
 /** One preview per conversation; hiding/switching a session releases its overlay. */
-type PreviewRootProps={children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void;loadAttachment?:AttachmentLoader};
+type PreviewRootProps={children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void;onRestoreScroll?:(node:HTMLElement)=>void;loadAttachment?:AttachmentLoader};
 export function ConversationImagePreviewRoot(props:PreviewRootProps) {
   const inherited=useContext(Preview);
   return inherited?<>{props.children}</>:<PreviewProvider {...props}/>;
 }
 
-function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadAttachment}:PreviewRootProps) {
+function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,onRestoreScroll,loadAttachment}:PreviewRootProps) {
   const [selected,setSelected]=useState<Selection|null>(null);
   const [viewedPath,setViewedPath]=useState<string|null>(null);
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
@@ -154,7 +154,16 @@ function PreviewProvider({children,active=true,allowLocalFiles=true,onOpen,loadA
     gallery[index] = image;
     open({...image,kind:'image',gallery,index},trigger);
   },file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[allowLocalFiles,loadAttachment,open,hover]);
-  const close=()=>{setViewedPath(null);setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
+  const close=()=>{
+    setViewedPath(null);setSelected(null);setDocked(false);
+    const saved=position.current;position.current=null;
+    if(saved)requestAnimationFrame(()=>{
+      if(!saved.node.isConnected)return;
+      saved.node.scrollTop=saved.top;
+      saved.node.scrollLeft=saved.left;
+      onRestoreScroll?.(saved.node);
+    });
+  };
   // Keep just the docked selection and split ratio in this conversation.
   // Its reader unmounts while hidden and rechecks access and contents on return.
   useEffect(()=>{if(!active&&!docked){setSelected(null);setViewedPath(null);}},[active,docked]);

@@ -107,25 +107,6 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
     };
   }, [request]);
 
-  // Show the start of a wide diagram, then keep the reader's position when
-  // tracing a node swaps the image for a highlighted copy.
-  const positioned = useRef<string | null>(null);
-  function positionFlow(viewport: HTMLDivElement) {
-    if (!image || positioned.current === image.src) return;
-    positioned.current = image.src;
-    if (viewport.scrollWidth <= viewport.clientWidth) return;
-    const direction = source.match(/^\s*(?:flowchart|graph)\s+(\w+)/im)?.[1].toUpperCase();
-    if (direction === 'LR') return;
-    if (direction === 'RL') {
-      viewport.scrollLeft = viewport.scrollWidth;
-      return;
-    }
-    const nodes = image.trace?.nodes;
-    const top = nodes?.length ? nodes.reduce((a, b) => a.top <= b.top ? a : b) : undefined;
-    const center = top ? (top.left + top.width / 2) / 100 : 0.5;
-    viewport.scrollLeft = center * viewport.scrollWidth - viewport.clientWidth / 2;
-  }
-
   const zoom = () => image && (preview ? preview(image) : setExpanded(image));
   const graphic = image && trace.renderImage({src:image.src,alt:'Mermaid 图表',onClick:zoom});
   const sourceLabel = visible ? '收起源码' : '查看源码';
@@ -138,9 +119,7 @@ export function MermaidDiagram({ source, streaming = false }: { source: string; 
         aria-label="放大 Mermaid 图表" title="放大" onClick={zoom}>
           <Maximize2 size={14}/>
         </button>
-        {phoneFlow ? <div className="mermaid-flow-scroll" onLoadCapture={event => positionFlow(event.currentTarget)}>
-          {graphic}
-        </div> : graphic}
+        {graphic}
       </div> : failure ? <p role="alert">
         {failure.message}
         {failure.retry && <button type="button" onClick={() => setAttempt(value => value + 1)}>重试绘图</button>}
