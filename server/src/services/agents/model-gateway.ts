@@ -37,6 +37,10 @@ export function modelBaseUrl(origin = 'http://127.0.0.1:' + config.port) {
   return origin + '/api/v1';
 }
 
+export function upstreamSessionHeaders(affinity: string) {
+  return { 'session-id': affinity, session_id: affinity, conversation_id: affinity };
+}
+
 export function modelSessionHeader(headers: IncomingMessage['headers']) {
   // Only session-scoped headers are stable across turns. Ignore request IDs.
   for (const name of [

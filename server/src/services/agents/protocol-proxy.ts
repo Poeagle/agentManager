@@ -1,6 +1,6 @@
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
-import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError} from './model-gateway.js';
+import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError,keyDigest,upstreamSessionHeaders} from './model-gateway.js';
 import {modelAccounts} from './model-accounts.js';
 import {retryAfter} from './model-source.js';
 import {responseUsage} from './response-usage.js';
@@ -36,6 +36,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
+    let sessionKey: string | undefined;
     const runtime=runtimeBinding(String(request.headers['x-api-key']??''),request.headers['x-octo-runtime']);
     if (runtime) {
       if (runtime.protocol!=='messages'||!alias.startsWith('_codex_')||request.headers.origin||
@@ -44,10 +45,22 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       const user=runtime.owner,tab=runtime.agent.session_id;
       const binding='provider:'+alias.slice(7);
       try {
-        const row=getDb().prepare("SELECT native_session_id,(SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd, EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=? AND agent_id='claude' AND status IN ('pending','launching','running')").get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;cwd:string|null;shared:number}|undefined;
+        const row=getDb().prepare(`SELECT native_session_id,claude_session_id,
+          (SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd,
+          EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared
+          FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=?
+          AND agent_id='claude' AND status IN ('pending','launching','running')`)
+          .get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;claude_session_id:string|null;cwd:string|null;shared:number}|undefined;
         if (!row || !modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
             modelAccounts.account(user,binding).id!==runtime.originalAccount) return failure(reply,403,'账号不可用');
-        if(alias.startsWith('_codex__sub_'))ticket={user,cwd:row.cwd??'',actor:row.shared?undefined:user,conversation:JSON.stringify(['claude',tab,row.native_session_id])};
+        if (alias.startsWith('_codex__sub_')) {
+          ticket = { user, cwd: row.cwd ?? '', actor: row.shared ? undefined : user, conversation: JSON.stringify(['claude', tab, row.native_session_id]) };
+        } else {
+          // Claude renews its runtime handle on resume. Scope routing to the authorized conversation instead.
+          sessionKey = keyDigest(JSON.stringify([
+            'claude', runtime.originalAccount, user, tab, row.native_session_id ?? row.claude_session_id, request.body.model,
+          ]));
+        }
       } catch { return failure(reply,401,'会话凭证无效'); }
     } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
@@ -88,8 +101,14 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         if(!response.ok||!response.body)return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
         return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
       }
+      const affinity = useCodexBridge ? undefined : sessionKey;
+      if (affinity && protocol === 'responses') body.prompt_cache_key = affinity;
       const send = () => fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
-        method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
+        method: 'POST', headers: {
+          authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
+          accept: body.stream ? 'text/event-stream' : 'application/json',
+          ...(affinity && upstreamSessionHeaders(affinity)),
+        },
         body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
       });
       const limits = ticket && runtime && sdkSettings(runtime.account);

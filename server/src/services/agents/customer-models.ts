@@ -4,7 +4,7 @@ import { isIPv4 } from 'node:net';
 import { config } from '../../config.js';
 import { deriveAgentSecret, openAgentSecret, sealAgentSecret } from './management-store.js';
 import { getDb, mainWrite } from '../../db/index.js';
-import { issueModelSecret, keyDigest as digest, modelBaseUrl, sdkSettings } from './model-gateway.js';
+import { issueModelSecret, keyDigest as digest, modelBaseUrl, sdkSettings, upstreamSessionHeaders } from './model-gateway.js';
 import { modelAccounts } from './index.js';
 import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
@@ -568,9 +568,7 @@ export async function forwardCustomerModel(
       authorization: 'Bearer ' + route.key,
       'content-type': 'application/json',
       accept: payload.stream ? 'text/event-stream' : 'application/json',
-      'session-id': affinity,
-      session_id: affinity,
-      conversation_id: affinity,
+      ...upstreamSessionHeaders(affinity),
     },
   };
   timing.sending();

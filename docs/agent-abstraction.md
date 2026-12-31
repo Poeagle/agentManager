@@ -83,6 +83,8 @@ API 上游按规范化 URL 唯一，Key 记录引用上游 ID，分别保存账�
 
 Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。Claude Code 可在顶层 `system` 外追加 `role: system` 消息，首轮和恢复时分别可能为文本块数组和字符串。本机桥接将系统文本按出现顺序分段合并为一条 Responses `developer` 或 Chat Completions `system` 消息，保持对话和工具调用顺序。未知角色和非文本系统块在本机返回 400。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
 
+Claude Code 通过本机 Messages 桥直连共享 API 时，平台根据已授权的来源账号、用户、agent、原生会话和请求模型生成稳定的会话标识。旧会话缺少通用原生 ID 时读取 `claude_session_id`。Responses 与 Chat Completions 请求使用同一组会话头（`session-id`、`session_id`、`conversation_id`），Responses 同时使用相同的 `prompt_cache_key`。同一对话在工具调用、SDK 重启和恢复后复用标识，新开对话和切换模型分别隔离。缓存命中数取自上游用量回执。
+
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。
 
 在本机通过 localhost 或 127.0.0.1 打开管理页，新增 Codex Provider 并选择 Grok 订阅。平台临时监听本机授权回调，收到匹配的授权结果后关闭监听。远程浏览器或端口被占用时可手动粘贴授权后的完整地址。取消登录、关闭对话框或会话超时会释放临时资源。只有发起授权的设置写入者可以预览与保存。预览使用上游返回的模型列表，保存时校验启用范围和默认模型，再创建 Provider、启动 Engine 并密封保存凭证。

@@ -6,6 +6,7 @@ import { getDb } from '../src/db/index.js';
 import { codexProviderProxyRoutes } from '../src/routes/codex-provider-proxy.js';
 import { protocolProxyRoutes } from '../src/routes/protocol-proxy.js';
 import { deriveAgentSecret, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
+import { frames } from '../src/services/agents/protocol-bridge.js';
 import { config } from '../src/config.js';
 import { grokCliBaseUrl, saveGrokCredential } from '../src/services/agents/codex/grok-subscription.js';
 import { sessionAgentContext } from '../src/services/agents/session.js';
@@ -72,6 +73,70 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
       store: false, max_output_tokens: 64, stream: false,
     }),
   }));
+});
+
+it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across SDK runs on %s', async protocol => {
+  const { app, fetchMock, codexId } = await setup();
+  const model = 'codex-model';
+  const chat = protocol === 'chat_completions';
+  updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(provider => ({
+    ...provider, fields: { ...provider.fields, protocol, models: [model, 'another-model'] },
+  })) }));
+  const user = createUser({ username: 'cache-owner', password: 'password1', role: 'admin' });
+  const session = { id: 'claude-tab', created_by_user_id: user.id, agent_environment_id: `claude-provider:_codex_${codexId}` };
+  const db = getDb();
+  db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p', 'test', '/tmp/cache-fixture', user.id);
+  db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+    VALUES(?,'p','test','running','session','claude','claude','original-native',?,?)`)
+    .run(session.id, user.id, session.agent_environment_id);
+  const provider = claudeRuntimeProvider(session)!;
+  const keys: string[] = [];
+  fetchMock.mockImplementation(async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const headers = new Headers(init?.headers);
+    const key = headers.get('session_id') ?? '';
+    const cached = key && keys.includes(key) ? 24000 : 0;
+    keys.push(key);
+    const events = chat ? [
+      { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+      { choices: [], usage: { prompt_tokens: 30000, prompt_tokens_details: { cached_tokens: cached }, completion_tokens: 2 } },
+    ] : [{ type: 'response.completed', response: { id: 'r', status: 'completed', model: body.model,
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+      usage: { input_tokens: 30000, input_tokens_details: { cached_tokens: cached }, output_tokens: 2 } } }];
+    return new Response(events.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join(''));
+  });
+  const ask = async (selected = model) => {
+    const grant = provider.bindMessages!(selected);
+    try {
+      const response = await app.inject({
+        method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
+        headers: { ...grant.headers, 'x-api-key': provider.authToken, 'session-id': 'untrusted-' + keys.length },
+        payload: { model: selected, stream: true, messages: [{ role: 'user', content: 'hello' }], prompt_cache_key: 'untrusted' },
+      });
+      expect(response.statusCode).toBe(200);
+      for await (const event of frames(new Response(response.body))) {
+        if (event.type === 'message_delta') return event.usage;
+      }
+      throw Error('Missing Claude usage event');
+    } finally {
+      await grant.close();
+    }
+  };
+  expect(await ask()).toMatchObject({ input_tokens: 30000, cache_read_input_tokens: 0 });
+  expect(await ask()).toMatchObject({ input_tokens: 6000, cache_read_input_tokens: 24000 });
+  db.prepare('UPDATE sessions SET claude_session_id=native_session_id, native_session_id=NULL WHERE id=?').run(session.id);
+  expect(await ask()).toMatchObject({ cache_read_input_tokens: 24000 });
+  expect(await ask('another-model')).toMatchObject({ cache_read_input_tokens: 0 });
+  db.prepare('UPDATE sessions SET native_session_id=? WHERE id=?').run('new-native', session.id);
+  expect(await ask()).toMatchObject({ cache_read_input_tokens: 0 });
+  expect(new Set(keys).size).toBe(3);
+  for (const [index, [, init]] of fetchMock.mock.calls.entries()) {
+    const headers = new Headers(init?.headers);
+    expect(keys[index]).toMatch(/^[a-f0-9]{64}$/);
+    expect(headers.get('session-id')).toBe(keys[index]);
+    expect(headers.get('conversation_id')).toBe(keys[index]);
+    expect(JSON.parse(String(init?.body)).prompt_cache_key).toBe(chat ? undefined : keys[index]);
+  }
 });
 
 it('bridges Claude Code system reminders and tool history through the Grok 2 subscription route', async () => {

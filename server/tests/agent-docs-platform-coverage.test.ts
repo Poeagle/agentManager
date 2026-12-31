@@ -1295,6 +1295,7 @@ it('describes Claude Code system messages while restricting the bridge to local 
   expect(search.json().endpoints).toEqual([]);
   const detail = await app.inject({ url, query: { endpoint_id }, headers });
   expect(detail.json().endpoint).toMatchObject({ access: 'internal', parameters: expect.stringContaining('inline system messages') });
+  expect(detail.json().endpoint.parameters).toContain('prompt_cache_key');
   expect((await invocation({ endpoint_id, path_params: { providerId: 'fixture' }, body: {} })).statusCode).toBe(422);
 });
 
