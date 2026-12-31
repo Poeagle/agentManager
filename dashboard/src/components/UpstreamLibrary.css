@@ -301,7 +301,7 @@
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
 }
-.wallet-usage + .key-details:not(:empty) {
+.wallet-shortcuts + .key-details:not(:empty) {
   margin-top: 6px;
 }
 .key-details > div {

@@ -112,14 +112,15 @@ it('shows upstream cache hits and apportions the recorded charge by model prices
   modelStats:[{model:'demo',...counters,actualCost:7.1}],dailyUsage:[{date:'2026-12-29',...counters,actualCost:1.42}]};
  const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={data}/></QueryClientProvider>);
  try {
+  fireEvent.click(screen.getByRole('button',{name:'用量概览'}));
   const table=within(screen.getByRole('table',{name:'Key 用量'}));
-  expect(table.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['周期','总输入','缓存读取','非缓存输入','缓存写入','缓存率','输出','总量','标准费用','实际扣费']);
+  expect(table.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['周期','总输入','缓存读取','非缓存输入','缓存写入','缓存命中率','输出','总 Token','标准费用','实际扣费']);
   expect(table.getAllByRole('row')[1].textContent).toContain('10M (3.05)8M (0.80)1M (1.00)1M (1.25)80.0%100K (0.50)10.1M$7.10$3.55');
   expect(table.getByTitle('8,000,000 Token')).toBeVisible();
   expect(table.getAllByRole('row')[2]).toHaveTextContent('—');
-  fireEvent.click(screen.getByText(/每日用量 ·/));
+  fireEvent.click(screen.getByRole('tab',{name:'每日用量'}));
   expect(screen.getByRole('table',{name:'Key 每日用量'})).toHaveTextContent('8M (0.32)');
-  fireEvent.click(screen.getByText(/模型用量 ·/));
+  fireEvent.click(screen.getByRole('tab',{name:'模型用量'}));
   expect(screen.getByRole('table',{name:'Key 模型用量'})).toHaveTextContent('8M (1.60)');
  } finally {view.unmount();client.clear();}
 });
@@ -130,6 +131,7 @@ it('keeps unknown amounts unknown and derives missing writes only when token tot
   todayInputTokens:20,todayOutputTokens:3,todayCacheReadTokens:80,todayTokens:103,todayActualCost:0.45,
   totalInputTokens:20,totalCacheReadTokens:80,totalTokens:190}}/></QueryClientProvider>);
  try {
+  fireEvent.click(screen.getByRole('button',{name:'用量概览'}));
   const rows=within(screen.getByRole('table',{name:'Key 用量'})).getAllByRole('row');
   expect(rows[1]).toHaveTextContent('100802080.0%3103$0.45');
   expect(rows[2]).toHaveTextContent('—8020——190—');
@@ -151,12 +153,32 @@ it('blends unit prices by component and leaves unpriced model charges unsplit', 
   ]};
  const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={data}/></QueryClientProvider>);
  try {
+  fireEvent.click(screen.getByRole('button',{name:'用量概览'}));
   const table=screen.getByRole('table',{name:'Key 用量'});
   expect(table).toHaveTextContent('200 (5.50)100 (2.50)100 (3.00)');
-  fireEvent.click(screen.getByText(/模型用量 ·/));
+  fireEvent.click(screen.getByRole('tab',{name:'模型用量'}));
   const unknown=screen.getByRole('row',{name:/unknown/});
   expect(unknown).toHaveTextContent('90.0%');
   expect(unknown).toHaveTextContent('$1.11');
   expect(unknown.textContent).not.toContain('(');
+ } finally {view.unmount();client.clear();}
+});
+
+it('omits empty wallet pages, rows and columns but keeps real zero readings',()=>{
+ const client=new QueryClient();
+ const renderKey=(requests?:number)=> <QueryClientProvider client={client}><WalletUsageDetails name="Key"
+  data={{currency:'USD',modelStats:[{model:'empty'}],dailyUsage:[{date:'2026-12-29'},
+    {date:'2026-12-30',requests,actualCost:requests}]}}/></QueryClientProvider>;
+ const view=render(renderKey());
+ try {
+  expect(view.container).toBeEmptyDOMElement();
+  view.rerender(renderKey(0));
+  fireEvent.click(screen.getByRole('button',{name:'每日用量 · 1 天'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Key 上游用量'}));
+  expect(dialog.getAllByRole('tab')).toHaveLength(1);
+  expect(dialog.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['日期','请求次数','实际扣费']);
+  expect(dialog.getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['2026-12-30','0','$0.00']);
+  view.rerender(renderKey());
+  expect(screen.queryByRole('dialog')).toBeNull();
  } finally {view.unmount();client.clear();}
 });

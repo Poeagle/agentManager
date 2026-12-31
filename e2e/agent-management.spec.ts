@@ -380,6 +380,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       auth_mode:'api',status:'available',amount:route.request().url().includes('refresh=1')?86.25:87.45,currency:'USD',
       groupName:'通用模型',accountName:'研发团队',keyName:'开发环境',todayActualCost:1.55,totalActualCost:119.13,todayRequests:58,
       modelStats:[{model:'demo',inputTokens:230250,cacheReadTokens:929946,cacheWriteTokens:0,outputTokens:16991,actualCost:1.55}],
+      dailyUsage:Array.from({length:30},(_,i)=>({date:'2026-12-'+String(i+1).padStart(2,'0'),
+        requests:2*i,inputTokens:8000*i,cacheReadTokens:32000*i,cacheWriteTokens:0,outputTokens:500*i,
+        totalTokens:40500*i,cost:1.25*i,actualCost:0.05*i})),
       todayCost:38.75,totalCost:1965.791645,todayCacheWriteTokens:0,totalCacheWriteTokens:0,
       todayTokens:1177187,todayInputTokens:230250,todayOutputTokens:16991,todayCacheReadTokens:929946,
       totalRequests:11349,totalTokens:1018405949,totalInputTokens:158551758,totalOutputTokens:4206567,totalCacheReadTokens:855647624,
@@ -396,7 +399,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(group).toContainText('86.25');
     await group.getByRole('button',{name:'研发组 用量与详情'}).click();
     await expect(group).toContainText('当前并发0');
-    await expect(group.getByText(/括号内为预估分项费用/)).toBeVisible();
+    await expect(group.getByRole('table')).toHaveCount(1);
+    const daily=group.getByRole('button',{name:'每日用量 · 30 天'});
+    await expect(daily).toBeVisible();
     await page.mouse.move(0,0);
     const tableArea=async (name:string) => {
       const box=await group.boundingBox();
@@ -416,7 +421,25 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       expect(await keys.locator(':scope > thead .smart-table-sort span').evaluateAll(labels=>labels.filter(label=>label.scrollWidth>label.clientWidth+1).map(label=>label.textContent))).toEqual([]);
     }
     await expect(keys.getByRole('button',{name:'今日费用排序'})).toBeVisible();
-    const usage=keys.getByRole('table',{name:'研发组 用量'});
+    const details=page.getByRole('dialog',{name:'研发组 上游用量'});
+    await daily.click();
+    await expect(details.getByRole('tab',{name:'每日用量',selected:true})).toBeFocused();
+    await expect(details.getByRole('table')).toHaveCount(1);
+    const days=details.getByRole('table',{name:'研发组 每日用量'});
+    await expect(days.getByRole('row')).toHaveCount(31);
+    await expect(days.getByRole('row').nth(1)).toContainText('2026-12-30');
+    await expect(days.getByRole('columnheader',{name:'账号成本'})).toHaveCount(0);
+    await expect(details.getByText(/括号内为预估分项费用/)).toBeVisible();
+    await page.mouse.move(0,0);
+    await page.screenshot({path:testInfo.outputPath('key-daily.png')});
+    const oldest=days.getByRole('row').last();
+    await oldest.getByText('2026-12-01').scrollIntoViewIfNeeded();
+    await expect(oldest.getByRole('cell',{name:'$0.00',exact:true})).toHaveCount(2);
+    await expect(days.getByRole('columnheader',{name:'日期'})).toBeInViewport({ratio:1});
+    await page.keyboard.press('Escape');
+    await expect(daily).toBeFocused();
+    await group.getByRole('button',{name:'用量概览'}).click();
+    const usage=details.getByRole('table',{name:'研发组 用量'});
     const today=usage.getByRole('row').filter({hasText:'今日'});
     await expect(today).toContainText('80.2%');
     await expect(today.locator('[data-metric=cacheReadTokens]')).toHaveText('929.95K (0.20)');
@@ -428,15 +451,31 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(usage.getByRole('columnheader',{name:'周期'})).toBeVisible();
     expect(await usage.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
     await page.setViewportSize({width:390,height:1040});
-    await tableArea('shared-phone');
+    await details.screenshot({path:testInfo.outputPath('shared-phone.png')});
     const aligned=await usage.evaluate(table=>Array.from(table.querySelectorAll('th')).every((th,i)=>
       Array.from(table.querySelectorAll('tbody tr')).every(tr=>Math.abs(th.getBoundingClientRect().top-tr.children[i].getBoundingClientRect().top)<1)));
     expect(aligned).toBe(true);
-    await group.getByLabel('精确数值').check();
+    await details.getByLabel('精确数值').check();
     await expect(usage.getByRole('row').filter({hasText:'累计'})).toContainText('1,018,405,949');
     await expect(today.locator('[data-metric=cacheReadTokens]')).toContainText('929,946');
     expect(await usage.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
-    await group.getByLabel('精确数值').uncheck();
+    await details.getByLabel('精确数值').uncheck();
+    await details.getByRole('button',{name:'关闭研发组 上游用量'}).click();
+    await tableArea('key-mobile');
+    await group.getByRole('button',{name:'模型用量 · 1 项'}).click();
+    await expect(details.getByRole('table',{name:'研发组 模型用量'})).toContainText('demo');
+    await page.keyboard.press('Escape');
+    await daily.click();
+    await expect(days).toBeVisible();
+    const box=(await details.boundingBox())!;
+    expect(Math.abs(box.x*2+box.width-390)).toBeLessThan(2);
+    expect(Math.abs(box.y*2+box.height-1040)).toBeLessThan(2);
+    expect(await details.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await details.screenshot({path:testInfo.outputPath('key-mobile-daily.png')});
+    await oldest.getByRole('cell').last().scrollIntoViewIfNeeded();
+    await expect(oldest.getByText('2026-12-01')).toBeInViewport({ratio:1});
+    await details.getByRole('button',{name:'关闭研发组 上游用量'}).click();
+    await expect(daily).toBeFocused();
     await page.setViewportSize({width:1280,height:720});
     await group.getByRole('button',{name:'编辑 Key 研发组'}).click();
     const dialog=page.getByRole('dialog',{name:/编辑 Key/});

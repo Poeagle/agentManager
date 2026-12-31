@@ -3,9 +3,8 @@
   container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  gap: 12px;
   min-width: 0;
-  margin-block: 8px;
   font-size: var(--text-ui-12);
   font-variant-numeric: tabular-nums;
 }
@@ -19,7 +18,7 @@
 .wallet-usage dt { color: var(--text-secondary); }
 .wallet-usage dd { margin: 0; }
 .wallet-usage summary { cursor: pointer; padding-block: 4px; }
-.wallet-usage .wallet-usage-table { overflow: auto; max-height: 260px; }
+.wallet-usage .wallet-usage-table { overflow: auto; max-height: 62dvh; }
 .wallet-usage .wallet-usage-table .data-table { width: 100%; table-layout: auto; min-width: max-content; white-space: nowrap; }
 .wallet-usage .wallet-usage-table :is(th,td):not(:first-child) { text-align: right; }
 .wallet-usage details { min-width: 0; }
@@ -67,6 +66,18 @@
   }
 }
 
+.wallet-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 20px;
+  font-size: var(--text-ui-12);
+}
+.wallet-shortcuts .wallet-open { min-height: 28px; }
+@media (max-width: 700px) {
+  .wallet-shortcuts { gap: 0 14px; }
+  .wallet-shortcuts .wallet-open { min-height: 40px; }
+}
 .wallet-open {
   display: block;
   max-width: 100%;
@@ -85,8 +96,6 @@
 .wallet-dialog .ci-tabs button { white-space: nowrap; min-height: 42px; }
 .wallet-dialog .ci-tabs button:focus-visible { outline-offset: -3px; border-radius: 4px; }
 .wallet-dialog .wallet-fields:empty { display: none; }
-.wallet-dialog .wallet-usage { margin: 0; gap: 12px; }
-.wallet-dialog .wallet-usage-table:not(.wallet-periods) { max-height: 62dvh; }
 .wallet-dialog .wallet-fields { gap: 8px 20px; }
 .wallet-dialog .wallet-fields dl { gap: 8px 20px; }
 .wallet-dialog .wallet-fields dd { font-weight: 500; }

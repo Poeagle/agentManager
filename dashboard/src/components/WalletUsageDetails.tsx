@@ -17,51 +17,96 @@ const fullCount = new Intl.NumberFormat('en-US');
 type Usage = Partial<CodexEngineBalance> & {stale?:boolean};
 type Column = Exclude<keyof WalletRow,'label'|'estimates'>;
 const columns: Array<[Column,string,string?]> = [
-  ['requests','请求'], ['inputTotal','总输入','非缓存输入、缓存读取和缓存写入之和'],
+  ['requests','请求次数'], ['inputTotal','总输入','非缓存输入、缓存读取和缓存写入之和'],
   ['cacheReadTokens','缓存读取'], ['inputTokens','非缓存输入','单独计价的缓存写入另列'], ['cacheWriteTokens','缓存写入'],
-  ['cacheRate','缓存率','缓存读取 ÷ 总输入'], ['outputTokens','输出'], ['totalTokens','总量','总输入与输出之和'],
+  ['cacheRate','缓存命中率','缓存读取 ÷ 总输入'], ['outputTokens','输出'], ['totalTokens','总 Token','总输入与输出之和'],
   ['cost','标准费用'], ['actualCost','实际扣费'], ['accountCost','账号成本'],
 ];
 
-const pages = ['概览','模型用量','每日用量'] as const;
-type Page = typeof pages[number];
+type UsageProps = {name:string;data?:Usage};
+type Page = '概览'|'模型用量'|'每日用量';
 
-export function WalletUsageButton({name,data,compact=false}: {name:string;data?:Usage;compact?:boolean}) {
-  const [page,setPage] = useState<Page>();
-  const id = useId();
-  const first = useRef<HTMLButtonElement>(null);
+function hasReading(row:Partial<WalletRow>) {
+  return columns.some(([key])=>row[key]!=null);
+}
+
+export function WalletUsageButton({name,data,compact=false}: UsageProps & {compact?:boolean}) {
+  return <WalletUsageDetails name={name} data={data} trigger={compact?'compact':'name'}/>;
+}
+
+function usageContent(data:Usage) {
+  const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
+  const money = (value:number) => currency + fullMoney.format(value);
+  const fields = [
+    ['钱包余额',data.amount!=null ? money(data.amount) : null],
+    ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
+    ['分组倍率',data.groupRate != null ? data.groupRate+'×' : null],
+    ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
+    ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
+    ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
+    ['平均耗时',data.averageDurationMs != null ? (data.averageDurationMs/1000).toFixed(2)+' 秒' : null],
+    ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
+    ['赠送余额',data.grantedBalance != null ? money(data.grantedBalance) : null],
+    ['充值余额',data.toppedUpBalance != null ? money(data.toppedUpBalance) : null],
+  ].filter(([,value])=>value != null);
+  const periods:WalletRow[] = [
+    {label:'今日',requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
+      cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},
+    {label:'累计',requests:data.totalRequests,inputTokens:data.totalInputTokens,cacheReadTokens:data.totalCacheReadTokens,
+      cacheWriteTokens:data.totalCacheWriteTokens,outputTokens:data.totalOutputTokens,totalTokens:data.totalTokens,cost:data.totalCost,actualCost:data.totalActualCost ?? undefined},
+  ].filter(hasReading);
+  const models = (data.modelStats ?? []).filter(row=>row.model?.trim() && hasReading(row));
+  const days = (data.dailyUsage ?? []).filter(row=>row.date?.trim() && hasReading(row));
+  const pages:Page[] = [];
+  if (periods.length || fields.length) pages.push('概览');
+  if (models.length) pages.push('模型用量');
+  if (days.length) pages.push('每日用量');
+  return {data,currency,money,fields,periods,models,days,pages};
+}
+
+export function WalletUsageDetails({name,data,trigger}: UsageProps & {trigger?:'name'|'compact'}) {
+  const content = data && usageContent(data);
+  if (!content?.pages.length) return trigger==='name' ? name : null;
+  return <WalletPages name={name} content={content} trigger={trigger}/>;
+}
+
+type Content = ReturnType<typeof usageContent>;
+
+function WalletPages({name,content,trigger}: {name:string;content:Content;trigger?:'name'|'compact'}) {
   const title = name+' 上游用量';
+  const {pages,models,days} = content;
+  const [selected,setSelected] = useState<Page>();
+  const page = selected && (pages.includes(selected) ? selected : pages[0]);
+  const id = useId();
+  const active = useRef<HTMLButtonElement>(null);
   return <>
-    <button type="button" className="wallet-open" aria-haspopup="dialog" aria-label={'查看 '+title}
-      title={'查看 '+title} onClick={()=>setPage('概览')}>{compact?'详情':name}</button>
+    {trigger ? <button type="button" className="wallet-open" aria-haspopup="dialog" aria-label={'查看 '+title}
+      title={'查看 '+title} onClick={()=>setSelected(pages[0])}>{trigger==='compact'?'详情':name}</button>
+    : <div className="wallet-shortcuts" role="group" aria-label={title}>
+      {pages.map(label=><button key={label} type="button" className="wallet-open" aria-haspopup="dialog" onClick={()=>setSelected(label)}>
+        {label==='概览'?'用量概览':label+' · '+(label==='模型用量'?models.length+' 项':days.length+' 天')}
+      </button>)}
+    </div>}
     {page && <Dialog appearance="manager" className="wallet-dialog" size="image" width={1360} maxWidth="calc(100vw - 32px)"
-      title={title} initialFocus={first} onClose={()=>setPage(undefined)}
+      title={title} initialFocus={active} onClose={()=>setSelected(undefined)}
       actions={<ProviderTabs label="上游用量">
-        {pages.map((label,i)=><button key={label} type="button" role="tab" ref={i===0?first:undefined}
+        {pages.map(label=><button key={label} type="button" role="tab" ref={label===page?active:undefined}
           id={id+label} aria-controls={id} aria-selected={label===page} tabIndex={label===page?0:-1}
-          onClick={()=>setPage(label)}>{label}</button>)}
+          onClick={()=>setSelected(label)}>{label}</button>)}
       </ProviderTabs>}>
       <div role="tabpanel" id={id} aria-labelledby={id+page} tabIndex={0}>
-        <WalletUsageDetails name={name} data={data} page={page}/>
+        <WalletTable name={name} content={content} page={page}/>
       </div>
     </Dialog>}
   </>;
 }
 
-export function WalletUsageDetails({name, data, page}: {name:string;data?:Usage;page?:Page}) {
+function WalletTable({name,content,page}: {name:string;content:Content;page:Page}) {
+  const {data,currency,money,fields,periods,models,days} = content;
   const [exact,setExact] = useState(false);
   const catalog = useQuery({queryKey:['agent-model-catalog'],queryFn:()=>api.agentManagement.modelCatalog(),
-    enabled:!!data?.modelStats?.length,staleTime:5*60_000,retry:false});
-  if (!data) return page ? <p role="status">暂无上游用量数据</p> : null;
-  const {byModel,blended} = walletRates(data.modelStats ?? [],catalog.data?.models ?? [],data.currency);
-  const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
-  const money = (value:number) => currency + fullMoney.format(value);
-  const periods: WalletRow[] = [
-    walletRow({requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
-      cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},'今日',blended),
-    walletRow({requests:data.totalRequests,inputTokens:data.totalInputTokens,cacheReadTokens:data.totalCacheReadTokens,
-      cacheWriteTokens:data.totalCacheWriteTokens,outputTokens:data.totalOutputTokens,totalTokens:data.totalTokens,cost:data.totalCost,actualCost:data.totalActualCost ?? undefined},'累计',blended),
-  ];
+    enabled:!!models.length,staleTime:5*60_000,retry:false});
+  const {byModel,blended} = walletRates(models,catalog.data?.models ?? [],data.currency);
   function cell(row:WalletRow,key:Column) {
     const value = row[key];
     if (value == null) return '—';
@@ -88,39 +133,20 @@ export function WalletUsageDetails({name, data, page}: {name:string;data?:Usage;
       </tr>)}
     </TableFrame>;
   }
-  // Inline Key details already show today's charge in the parent row.
-  const overview = !page || page==='概览';
-  const populated = overview ? periods.filter(row => columns.some(([key]) => row[key] != null)) : [];
-  const summary = !page && populated.length === 1 && populated[0] === periods[0] &&
-    !columns.some(([key]) => key !== 'actualCost' && periods[0][key] != null)
-    ? null : table('用量','周期',populated);
-  const modelRows = page && page!=='模型用量' ? [] : (data.modelStats ?? []).map(row=>walletRow(row,row.model,byModel.get(row.model)));
-  const dailyRows = page && page!=='每日用量' ? [] : (data.dailyUsage ?? []).map(row=>walletRow(row,row.date,blended)).sort((a,b)=>b.label.localeCompare(a.label));
-  const models = table('模型用量','模型',modelRows);
-  const days = table('每日用量','日期',dailyRows);
-  const rows = [...populated,...modelRows,...dailyRows];
+  const overview = page==='概览';
+  const rows = overview ? periods.map(row=>walletRow(row,row.label,blended))
+    : page==='模型用量' ? models.map(row=>walletRow(row,row.model,byModel.get(row.model)))
+    : days.map(row=>walletRow(row,row.date,blended)).sort((a,b)=>b.label.localeCompare(a.label));
   const estimated = rows.some(row=>row.estimates);
   const canExpand = rows.some(row=>columns.some(([key])=>key !== 'requests' && row[key] != null));
-  const fields = [
-    ['钱包余额',page && data.amount!=null ? money(data.amount) : null],
-    ['读取时间',page && data.checkedAt && formatDisplayTimestamp(data.checkedAt)],
-    ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
-    ['分组倍率',data.groupRate != null ? data.groupRate+'×' : null],
-    ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
-    ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
-    ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
-    ['平均耗时',data.averageDurationMs != null ? (data.averageDurationMs/1000).toFixed(2)+' 秒' : null],
-    ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
-    ['赠送余额',data.grantedBalance != null ? money(data.grantedBalance) : null],
-    ['充值余额',data.toppedUpBalance != null ? money(data.toppedUpBalance) : null],
-  ].filter(([,value])=>value != null);
-  if (!page && !summary && !models && !days && !fields.length) return null;
-  const selectedTable = page ? summary ?? models ?? days : summary;
   return <section className="wallet-usage" aria-label={name+' 上游用量'}>
     <div className="wallet-fields">
-      {page && (data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
-      {overview && !!fields.length && <dl>{fields.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}</dl>}
-      {!overview && !!selectedTable && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
+      {(data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
+      {overview && (fields.length>0 || data.checkedAt) && <dl>
+        {fields.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}
+        {data.checkedAt && <div><dt>读取时间</dt><dd>{formatDisplayTimestamp(data.checkedAt)}</dd></div>}
+      </dl>}
+      {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
       {estimated && <details className="wallet-method">
         <summary>括号内为预估分项费用（{data.currency}）</summary>
         各项按 Token 数和模型基础单价分摊该行实际扣费。总输入含缓存读取、非缓存输入和缓存写入，缓存率为缓存读取占总输入的比例。
@@ -128,9 +154,6 @@ export function WalletUsageDetails({name, data, page}: {name:string;data?:Usage;
       </details>}
       {canExpand && <label><input type="checkbox" checked={exact} onChange={event=>setExact(event.target.checked)}/>精确数值</label>}
     </div>
-    {selectedTable}
-    {page && !selectedTable && (!overview || !fields.length) && <p role="status">上游未提供{overview?'用量汇总':page}</p>}
-    {!page && models && <details><summary>模型用量 · 上游返回 {data.modelStats?.length} 项</summary>{models}</details>}
-    {!page && days && <details><summary>每日用量 · 上游返回 {data.dailyUsage?.length} 天</summary>{days}</details>}
+    {table(overview?'用量':page,overview?'周期':page==='模型用量'?'模型':'日期',rows)}
   </section>;
 }

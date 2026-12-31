@@ -203,8 +203,8 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await providerName.click();
   const claudeDetails = page.getByRole('dialog',{name:'Team Provider 上游用量'});
   await expect(claudeDetails.getByRole('table')).toContainText('1.05');
-  await claudeDetails.getByRole('tab',{name:/模型用量/}).click();
-  await expect(claudeDetails).toContainText('上游未提供模型用量');
+  await expect(claudeDetails.getByRole('tab')).toHaveCount(1);
+  await expect(claudeDetails.getByRole('tab',{name:'概览'})).toBeVisible();
   await claudeDetails.getByRole('button',{name:/关闭/}).click();
   await expect(providerName).toBeFocused();
   await expect(claudeWallet.getByRole('columnheader',{name:'今日预估费用'})).toBeVisible({timeout:3000});
