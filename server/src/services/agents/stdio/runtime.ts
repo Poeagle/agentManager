@@ -15,7 +15,7 @@ import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
 import { Journal } from './history.js';
 import { openGateway, provider, type Gateway } from './provider.js';
-import type { Driver, Events, Interaction, ToolUpdate } from './protocol.js';
+import type { Driver, Events, ExecutionMode, Interaction, ToolUpdate } from './protocol.js';
 import { Rpc } from './rpc.js';
 
 const now = () => new Date().toISOString();
@@ -31,6 +31,7 @@ function initialPrompt(context: AgentContext, history?: string) {
 
 export class Runtime implements Events {
   private rpc?: Rpc;
+  private executionMode?: ExecutionMode;
   private gateway?: Gateway;
   private disposeProgram?: () => Promise<void>;
   private remote = '';
@@ -183,11 +184,12 @@ export class Runtime implements Events {
     this.effort = effort;
     this.model = model;
   }
-  async start(signal?: AbortSignal) {
+  async start(signal?: AbortSignal, actor?: string) {
     if (this.stopping) await this.stopping;
     if (this.retired) throw Error('会话已释放');
     if (this.starting) return this.starting;
     if (this.rpc) return;
+    this.executionMode = this.driver.executionMode?.(this.context, actor);
     this.starting = this.connect(signal);
     try {
       await this.starting;
@@ -264,7 +266,7 @@ export class Runtime implements Events {
     ));
     try {
       const setup = {
-        context: this.context, home, env, gateway, remote: this.remote || undefined,
+        context: this.context, home, env, gateway, executionMode: this.executionMode, remote: this.remote || undefined,
         events: this, active: () => !!this.turn && !this.interrupted && this.gateway === gateway,
       };
       signal?.throwIfAborted();
@@ -534,7 +536,8 @@ export class Runtime implements Events {
     const turn = this.turn, rpc = this.rpc;
     // A second writer must not inherit the first writer's automatic tool approvals.
     if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
-        this.actor !== actor || this.steering || this.retired) return false;
+        this.actor !== actor || this.executionMode !== this.driver.executionMode?.(this.context, actor) ||
+        this.steering || this.retired) return false;
     message.turn_id = turn;
     this.journal.reserveInput(message);
     this.steering = true;
@@ -585,8 +588,14 @@ export class Runtime implements Events {
     try {
       if (!provider(this.source, this.context).models.includes(this.model))
         throw Error('模型已停用，请切换到可用模型');
-      if (this.gateway && this.gateway.model !== this.model && !this.starting) await this.disconnect();
-      await this.start();
+      // A prepared or resumed process may belong to a different sender. Never
+      // dispatch through it after a change of role or project ownership.
+      const mode = this.driver.executionMode?.(this.context, actor);
+      if (this.gateway && !this.starting && (this.gateway.model !== this.model || this.executionMode !== mode))
+        await this.disconnect();
+      await this.start(undefined, actor);
+      if (this.executionMode !== this.driver.executionMode?.(this.context, actor))
+        throw Error('执行权限已变化，请重新发送');
       if (this.gateway?.model !== this.model) throw Error('模型设置已变化，请重新发送');
     } catch (e) {
       throw submissionFailure(e, false);

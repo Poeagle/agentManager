@@ -514,9 +514,13 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
-Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/acp.md)。服务账号需要独立 Python 环境。macOS 使用系统 `/usr/bin/sandbox-exec`，Linux 使用支持非特权用户命名空间的 `/usr/bin/bwrap`。可用 `python3 -m venv ~/.local/share/octoally/freehand-0.2.1` 后运行 `~/.local/share/octoally/freehand-0.2.1/bin/pip install freehand-ai==0.2.1`。自定义环境用 `AGENTMANAGER_FREEHAND_HOME` 指向该虚拟环境根目录。缺少隔离或启动条件时拒绝启动。
+托管驱动可按当前发送者选择宿主机或沙箱。服务端在发送前核对执行模式，已预备或恢复的进程若与本次权限不符，先关闭旧进程，再加载同一原生会话。握手期间若权限变化则拒绝本次输入，运行中插话也必须匹配当前模式。其他未声明此能力的驱动沿用原启动方式。
 
-Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。
+Freehand 在 Linux 和 macOS 上默认让管理员在自己拥有的项目登记目录内、自己创建的 agent 上以服务进程的系统账号执行。宿主机模式可联网，文件、SSH 和 Git 受该账号的系统权限约束。工具可访问该账号的个人目录和可读数据，使用前应确认项目及输入可信。仅传入运行所需的环境变量，平台模型与 MCP 凭据由服务端持有，模型、MCP 和命令审批通过每个进程独立的 Unix Socket 转发。其他发送者、共享访问、目录不符或身份未确认时使用沙箱，不接受客户端指定模式。
+
+Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/acp.md)。服务账号需要独立 Python 环境。沙箱模式下，macOS 使用系统 `/usr/bin/sandbox-exec`，Linux 使用支持非特权用户命名空间的 `/usr/bin/bwrap`。可用 `python3 -m venv ~/.local/share/octoally/freehand-0.2.1` 后运行 `~/.local/share/octoally/freehand-0.2.1/bin/pip install freehand-ai==0.2.1`。自定义环境用 `AGENTMANAGER_FREEHAND_HOME` 指向该虚拟环境根目录。沙箱模式缺少隔离工具时拒绝启动。
+
+沙箱模式下，Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。
 
 Freehand 每次启动沙箱时，从项目主仓库的 `.git/worktrees` 最多检查 64 个登记项。只给同一文件所有者、目录真实、`commondir` 和双向 Git 文件相互印证的外部工作树逐个授予原路径读写权限。不会挂载工作树父目录、平台数据目录或运行环境，不跟随登记目录或 Git 文件的软链接，不执行宿主 Git 命令。单个链接失效时跳过，不清理 Git 记录。新建、切换引擎或冷恢复后可续接已有暂存与未提交改动。运行期间新增的外部工作树需在下一次启动沙箱时识别，不能仅凭隔离环境中的 `prunable` 删除工作树。宿主文件权限和仓库所有者检查仍然生效。
 

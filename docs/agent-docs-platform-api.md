@@ -50,6 +50,8 @@
 
 ## 创建与切换引擎
 
+7.64.0 起，用「Freehand 宿主机」或「Freehand 沙箱」查 `session.create`。服务端按发送者和项目及 agent 归属自动选择执行模式，客户端不能指定。
+
 7.38.0 支持以 `cli_type=freehand` 新建受管会话。用 `project.list` 查授权的环境和模型，`session.create` 创建，`session.controls` 核对。跨引擎迁移与同引擎换号用 `session.switch_engine`。参见[Freehand 接入与限制](../server/src/data/agent-skills/agent-docs/references/sessions.md#创建-freehand)。
 
 ## 会话输入

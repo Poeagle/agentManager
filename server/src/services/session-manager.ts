@@ -141,11 +141,11 @@ export function createSession(
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,actorUserId?:string): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
-  const context=sessionAgentContext(session,{projectPath,sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id),
+  const context=sessionAgentContext(session,{projectPath,actorUserId,sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id),
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
   const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined);
@@ -171,10 +171,10 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,actorUserId?:string): Promise<void> {
   return runSessionLifecycle(
     sessionId,
-    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared),
+    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,actorUserId),
     () => undefined,
   );
 }

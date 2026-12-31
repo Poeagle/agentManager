@@ -174,7 +174,7 @@ export function stdioAdapter(
         for (const changed of changes.get(k) ?? []) changed();
       });
       live.set(handle, runtime);
-      await runtime.start(signal);
+      await runtime.start(signal, c.actorUserId);
       return runtime;
     } catch (error) {
       if (live.get(handle) === runtime) live.delete(handle);

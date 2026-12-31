@@ -93,7 +93,7 @@ export function stdioStandby(
         agent_id:id, mode:'session', agent_environment_id:environment};
       const {agentDocsEnvironment, withStandbyHandshake} = await import('../../agent-docs.js');
       return reserve(idleKey(scope), session.id, true, signal => withStandbyHandshake(session, () =>
-        start({session, projectPath:path, nativeId:null, platformToolEnvironment:agentDocsEnvironment(session)}, signal, preference)));
+        start({session, actorUserId:userId, projectPath:path, nativeId:null, platformToolEnvironment:agentDocsEnvironment(session)}, signal, preference)));
     },
     claim(scope: IdleLaunchScope): IdleLaunch | undefined {
       const key = idleKey(scope);

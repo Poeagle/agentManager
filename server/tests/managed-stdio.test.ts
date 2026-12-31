@@ -1750,6 +1750,46 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(manager.getSession(receipt.history_id!)).toBeNull();
     expect(manager.isSessionActive(session.id)).toBe(true);
   });
+  if (agent === 'freehand') it('uses authenticated host access for the initial HTTP task and the next input', async () => {
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const result = await app.inject({url:'/api/sessions',method:'POST',headers:{cookie},payload:{
+      project_id:'test', project_path:db.dir, cli_type:agent, environment_id:binding, mode:'session', task:'hello',
+    }});
+    expect(result.statusCode).toBe(200);
+    const {session} = result.json();
+    const c = agentContext({...session,project_path:db.dir}, {actorUserId:user});
+    const launches = () => vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
+      .filter(setup=>setup.context.nativeId===c.nativeId);
+    expect(launches().at(-1)?.executionMode).toBe('host');
+    await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect(await engine.input.submit(c,'continue')).toBe(true);
+    await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect(launches()).toHaveLength(1);
+  });
+  if (agent === 'freehand') it('rechecks host access on reuse, actor changes and revocation without changing native sessions', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
+    const delegate = createUser({username:'delegate',password:'password2',role:'admin'}).id;
+    let frame: AgentStreamSnapshot | undefined;
+    const watch = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+    const send = async (actorUserId:string, expected:string) => {
+      expect(await engine.input.submit({...c,actorUserId}, 'hello')).toBe(true);
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      const calls = vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
+        .filter(setup=>setup.context.nativeId===c.nativeId);
+      expect(calls.at(-1)?.executionMode).toBe(expected);
+      if (calls.length>1) expect(calls.at(-1)?.remote).toBeTruthy();
+    };
+    try {
+      await send(user,'sandbox');
+      getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+      await send(user,'host');
+      await send(delegate,'sandbox');
+      await send(user,'host');
+      getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(user);
+      await send(user,'sandbox');
+    } finally { watch(); }
+  });
   it('requires approval on delegated or non-admin input even when the runtime is already attached', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });

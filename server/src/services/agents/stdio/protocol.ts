@@ -31,7 +31,9 @@ export interface Events {
   cancelQuestion(id: string): void;
   error(reason: string): void;
 }
+export type ExecutionMode = 'host' | 'sandbox';
 export type Setup = {
+  executionMode?: ExecutionMode;
   context: AgentContext;
   home: string;
   env: Record<string, string>;
@@ -41,6 +43,8 @@ export type Setup = {
   active(): boolean;
 };
 export interface Driver {
+  /** A change of execution privileges requires a fresh process before the next input. */
+  executionMode?(context: AgentContext, actor?: string): ExecutionMode;
   /** Receives validated files by reference and raster images as native blocks. */
   supportsAttachments?: boolean;
   canSendImages?(rpc: Rpc): boolean;

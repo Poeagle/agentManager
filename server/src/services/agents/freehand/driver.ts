@@ -10,7 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
-import { homedir } from 'node:os';
+import { getDb } from '../../../db/index.js';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as platformConfig } from '../../../config.js';
@@ -155,7 +156,16 @@ export function freehandCodec(): RpcCodec {
 
 export const freehand: Driver = {
   command,
-  mcpOnlySkills: 'Use the agent_manager MCP server via freehand mcp. Direct network access is disabled.',
+  executionMode({ session, projectPath }, actor) {
+    if (!actor || session.private_knowledge_state === 'isolated' || actor !== session.created_by_user_id || !session.project_id || !projectPath)
+      return 'sandbox';
+    const owner = getDb().prepare(`
+      SELECT 1 FROM projects p JOIN users u ON u.id=p.owner_id
+      WHERE p.id=? AND p.path=? AND p.owner_id=? AND u.role='admin'
+    `).get(session.project_id, projectPath, actor);
+    return owner ? 'host' : 'sandbox';
+  },
+  mcpOnlySkills: 'Use the agent_manager MCP server via freehand mcp.',
   supportsQuestions: false,
   supportsAttachments: true,
   ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),
@@ -171,9 +181,10 @@ export const freehand: Driver = {
   async program(setup) {
     const { context, gateway, remote } = setup;
     const home = realpathSync(setup.home);
+    const host = setup.executionMode === 'host';
     const mac = process.platform === 'darwin';
     const sandbox = mac ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap';
-    if ((!mac && process.platform !== 'linux') || !existsSync(sandbox))
+    if ((!mac && process.platform !== 'linux') || (!host && !existsSync(sandbox)))
       throw Error('Freehand 需要 macOS sandbox-exec 或 Linux bubblewrap');
     if (!existsSync(command()) || !existsSync(join(root(), 'bin/python3')))
       throw Error('Freehand 需要独立的 freehand-ai 0.2.1 Python 环境');
@@ -195,7 +206,7 @@ export const freehand: Driver = {
     const artifacts = tabArtifactDirectory(tab, true);
     // The sandbox may start before the first upload. Mount the directory for later turns.
     const attachments = tabFileDirectory(tab, 'attachments', true);
-    const trees = projectWorktrees(project, [
+    const trees = host ? [] : projectWorktrees(project, [
       home, venv, realpathSync(dirname(platformConfig.dbPath)), tabStorageRoot(),
     ]);
     const dir = realpathSync(mkdtempSync('/tmp/octo-fh-'));
@@ -214,8 +225,8 @@ export const freehand: Driver = {
       rmSync(dir, { recursive: true, force: true });
     };
     try {
-      const config = join(mac ? home : dir, 'config.json');
-      const hook = mac
+      const config = join(mac || host ? home : dir, 'config.json');
+      const hook = mac || host
         ? '"$AGENT_PYTHON" -I -B "$AGENT_BRIDGE/agent.py" approve'
         : '/usr/bin/python3 -I /run/agent.py approve';
       writeFileSync(
@@ -253,6 +264,22 @@ export const freehand: Driver = {
         USER: 'agent',
         LOGNAME: 'agent',
       };
+      if (host) {
+        // Reuse the private socket transport. Never expose the model or MCP
+        // proxy on host TCP, or pass through the server's environment.
+        const entry = join(dir, 'agent.py');
+        copyFileSync(script, entry);
+        const user = userInfo();
+        return {
+          command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(), dispose,
+          env: {
+            HOME: user.homedir, USER: user.username, LOGNAME: user.username,
+            SHELL: '/bin/bash', LANG: setup.env.LANG || 'C.UTF-8',
+            PATH: join(venv, 'bin') + ':' + setup.env.PATH,
+            FREEHAND_HOME: home, TMPDIR: dir, AGENT_PYTHON: python, AGENT_BRIDGE: dir,
+          },
+        };
+      }
       if (mac) {
         const temp = join(dir, 'tmp');
         mkdirSync(temp, { mode: 0o700 });

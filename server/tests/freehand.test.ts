@@ -71,6 +71,59 @@ it('requires the correct ACP engine and load capability before resuming', async 
   }
 });
 
+it('runs an administrator’s own project on the host with a private bridge and no inherited tokens', async () => {
+  const db = createTestDatabase();
+  const project = join(db.dir, 'project');
+  const home = join(db.dir, 'state');
+  const venv = join(db.dir, 'runtime');
+  const local = createServer(socket => socket.end('connected'));
+  let program;
+  try {
+    for (const dir of [project, home, join(venv, 'bin')]) mkdirSync(dir, {recursive: true});
+    symlinkSync(execFileSync('python3', ['-c', 'import sys;print(sys.executable)'], {encoding:'utf8'}).trim(), join(venv, 'bin/python3'));
+    writeFileSync(join(venv, 'bin/freehand'), '');
+    vi.stubEnv('AGENTMANAGER_FREEHAND_HOME', venv);
+    vi.stubEnv('PRIVATE_SERVER_VALUE', 'hidden');
+    const actor = createUser({username:'host-owner', password:'password1', role:'admin'}).id;
+    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('host','Host',?,?)").run(project,actor);
+    const context = agentContext({id:'tab', agent_id:'freehand',project_id:'host',project_path:project,created_by_user_id:actor}, {actorUserId:actor});
+    const mode = freehand.executionMode?.(context,actor);
+    expect(mode).toBe('host');
+    expect(freehand.executionMode?.(context,undefined)).toBe('sandbox');
+    expect(freehand.executionMode?.({...context,sharedAccess:true},actor)).toBe('host');
+    expect(freehand.executionMode?.({...context,session:{...context.session,private_knowledge_state:'isolated'}},actor)).toBe('sandbox');
+    expect(freehand.executionMode?.({...context,projectPath:db.dir},actor)).toBe('sandbox');
+    getDb().prepare("UPDATE projects SET owner_id=NULL WHERE id='host'").run();
+    expect(freehand.executionMode?.(context,actor)).toBe('sandbox');
+    getDb().prepare("UPDATE projects SET owner_id=? WHERE id='host'").run(actor);
+    program = await freehand.program({context,home,executionMode:mode,env:{PATH:process.env.PATH},
+      gateway:{model:'test',token:'model-fixture'},active:()=>false} as unknown as Setup);
+    expect(program.command).toBe(join(realpathSync(venv),'bin/python3'));
+    expect(JSON.stringify(program)).not.toMatch(/model-fixture|PRIVATE_SERVER_VALUE/);
+    local.listen(0,'127.0.0.1');
+    await once(local,'listening');
+    const address = local.address();
+    if (!address || typeof address === 'string') throw Error('Expected TCP fixture');
+    const probe = await promisify(execFile)(program.command, ['-I','-B','-c',`
+import os, socket, runpy
+bridge = runpy.run_path(os.path.join(os.environ['AGENT_BRIDGE'], 'agent.py'))
+client = bridge['BridgeConnection']('127.0.0.1',8123,timeout=2)
+client.request('POST','/approve',b'{}')
+print(client.getresponse().status)
+with socket.create_connection(('127.0.0.1', ${address.port}), timeout=2) as sock:
+    with open('../outside', 'wb') as file:
+        file.write(sock.recv(32))
+`], {cwd:project,env:program.env,timeout:5000});
+    expect(probe.stdout.trim()).toBe('403');
+    expect(readFileSync(join(db.dir,'outside'),'utf8')).toBe('connected');
+  } finally {
+    if (local.listening) await new Promise<void>(resolve=>local.close(()=>resolve()));
+    await program?.dispose?.();
+    vi.unstubAllEnvs();
+    db.cleanup();
+  }
+});
+
 // Inspect the actual sandbox launch and route through its private socket. No CLI
 // is installed or executed, and the test never connects to an upstream model.
 const mac = process.platform === 'darwin';

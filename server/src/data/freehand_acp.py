@@ -1,4 +1,4 @@
-"""Freehand 0.2.1 entry point. Sandboxed by the platform on Linux and macOS."""
+"""Freehand 0.2.1 entry point. Managed by the platform on Linux and macOS."""
 import asyncio
 import http.client
 import json
@@ -39,14 +39,14 @@ def bridge_opener(*, track=None, check_cancel=None):
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), auth._NoRedirect, Handler())
 
 
-def mac_run(acp, options):
+def socket_run(acp, options):
     import tempfile
     from types import SimpleNamespace
     from freehand import acp_mcp
     from freehand.runtime import auth, pylaunch
 
     # 0.2.1 hardcodes /tmp for the ACP broker and starts a fresh interpreter for
-    # HTTP MCP. Keep both within this sandbox, including on session/load.
+    # HTTP MCP. Keep both in the private runtime directory, including on session/load.
     acp_mcp.tempfile = SimpleNamespace(
         mkdtemp=lambda prefix, dir: tempfile.mkdtemp(prefix=prefix, dir=os.environ["TMPDIR"])
     )
@@ -59,7 +59,7 @@ def mac_run(acp, options):
 
 
 def approve():
-    connection = BridgeConnection if sys.platform == "darwin" else http.client.HTTPConnection
+    connection = BridgeConnection if "AGENT_BRIDGE" in os.environ else http.client.HTTPConnection
     client = connection("127.0.0.1", 8123, timeout=115)
     client.request("POST", "/approve", sys.stdin.buffer.read())
     if client.getresponse().status != 204:
@@ -205,7 +205,7 @@ def run():
 
     remote, options = sys.argv[1], json.loads(sys.argv[2])
     # ACP load ignores launch overrides. Refresh only the native model settings
-    # inside the sandbox, before loading. Keep the transcript and public log separate.
+    # before loading. Keep the transcript and public log separate.
     if remote:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", remote):
             sys.exit(1)
@@ -216,8 +216,8 @@ def run():
         temp.write_text(json.dumps(saved))
         os.replace(temp, config)
 
-    if sys.platform == "darwin":
-        return mac_run(acp, options)
+    if "AGENT_BRIDGE" in os.environ:
+        return socket_run(acp, options)
 
     loop = asyncio.new_event_loop()
     server = loop.run_until_complete(asyncio.start_server(relay, "127.0.0.1", 8123, backlog=16))

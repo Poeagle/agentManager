@@ -56,7 +56,7 @@
 {"action":"call","resource":"session","operation":"create","request_id":"new-freehand-1","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"freehand","environment_id":"<目标环境 ID>"}}
 ```
 
-核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 隔离环境可写项目和本 agent 的产物目录，不能直接上网。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
+核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 上，管理员本人在自有项目的登记目录使用自己创建的 Freehand 时，默认以服务进程的系统账号在宿主机执行，可联网及访问该账号有权限的目录。其他发送者和共享访问使用沙箱，可写项目与当前 agent 的产物目录，不能直接联网。服务端逐次核对身份，权限变化在下次发送时生效，无需另传参数。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
 
 ## Pi 和 Freehand 运行中插话
 

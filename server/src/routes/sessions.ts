@@ -1116,9 +1116,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       ).catch(()=>{});
     }
     {
-      const launch = () => prepared
-        ? sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,cliType,client_id,prepared)
-        : sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,cliType,client_id);
+      const launch = () => sessionManager.spawnSession(
+        session.id, canonicalProjectPath, initialTask, cliType, client_id, prepared, userId,
+      );
       const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
         WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
       if (backgroundStart) {

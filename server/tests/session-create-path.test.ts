@@ -408,7 +408,7 @@ describe('session creation project identity', () => {
     });
     expect(sessionManager.spawnSession).toHaveBeenCalledWith(
       sessionId, projectPath, 'Reply exactly OK.', 'claude',
-      undefined,
+      undefined, undefined, adminId,
     );
   });
 
