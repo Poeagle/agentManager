@@ -247,13 +247,16 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(before.engine_targets.some((item:any)=>item.id===agent)).toBe(false);
     const url=root+'/engine-models?agent_id='+agent+'&environment_id='+environment_id;
     expect((await app.inject({url,headers})).json().models.map((m:any)=>m.model_id)).toEqual(['model2']);
-    const transfer=(overrides={})=>app.inject({url:root+'/engine',method:'POST',headers,payload:{
+    const transfer=(overrides={},prepare=false)=>app.inject({url:root+(prepare?'/engine/prepare':'/engine'),method:'POST',headers,payload:{
       expected_agent_id:agent,expected_native_id:before.native_id,agent_id:agent,environment_id,model_id:'model2',mode:'full',...overrides,
     }});
     expect((await transfer({environment_id:binding})).statusCode).toBe(403);
     expect((await transfer({model_id:'model1'})).statusCode).toBe(409);
+    expect((await transfer({},true)).json()).toEqual({ready:true});
+    expect((await controls()).native_id).toBe(before.native_id);
     getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run(environment_id,user);
     expect((await app.inject({url,headers})).statusCode).toBe(403);
+    expect((await transfer({},true)).statusCode).toBe(403);
     expect((await transfer()).statusCode).toBe(403);
     getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(environment_id,user);
     const c=agentContext({...session,project_path:db.dir});

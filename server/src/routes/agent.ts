@@ -287,6 +287,14 @@ export function getAgentApiContract() {
         errors:{400:'Missing or invalid parameters',403:'Access denied',404:'Session unavailable',409:'Busy, linked, stale or failed move',503:'Unknown result. Verify project and native binding before retrying.'},
       },
       {
+        category:'Session control', method:'POST', path:'/api/sessions/:id/engine/prepare', resource:'session',operations:['prepare_engine'],
+        keywords:['引擎切换预热','预备目标引擎'],
+        description:'Browser only. Optionally warm a blank target for the administrator owner of a writable project agent. Same checks and input as switch_engine. Does not import history, submit a task or change the active binding. Agents should invoke switch_engine directly.',
+        request:{expected_agent_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},agent_id:{type:'string',required:true},environment_id:{type:'string',required:true},model_id:{type:'string',required:true},reasoning_effort:{type:'string',required:false},mode:{type:'full | brief | empty',required:true}},
+        response:{ready:'Whether a matching blank is ready. False is nonfatal, including unsupported targets.'},
+        errors:{400:'Invalid selection',403:'Browser session or access required',404:'Session unavailable',409:'Stale source or invalid model'},
+      },
+      {
         category:'Session control', method:'POST', path:'/api/sessions/:id/engine', resource: 'session', operations: ['switch_engine'],
         keywords:['切换 Engine','同引擎切换账号','dsh 切换账号','Pi 切换账号','Freehand 切换账号','OpenCode 切换账号','跨引擎切换','Codex 切换 Claude Code','Claude 共享 Codex Provider','Grok 订阅切换 Engine','切换到 Pi','切换到 Freehand','切换到 dsh','切换到 OpenCode','完整迁移','简要迁移','空白切换'],
         description:'Switch an idle agent between Codex, Claude Code, OpenCode, dsh (deepseek), Pi and Freehand. Only enabled, authorized Providers appear. Administrator owner, write access and target account usage authorization required. Read controls.engine_targets then engine-models. To change accounts within Pi, Freehand, OpenCode or dsh, keep agent_id unchanged and select another environment from controls.account_target.environments. Claude targets include authorized shared Codex Providers. Verify the selected environment against session.agent_environment_id and check controls.provider and controls.model after switching. Keeps the tab and sends no draft. Full retains the source. Brief and empty archive and delete the old conversation. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',

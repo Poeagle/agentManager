@@ -399,3 +399,7 @@ agent 负责理解自然语言。服务端只对结构化标识做精确匹配�
 ## 网页创建和简要压缩
 
 `POST /api/sessions/prepare`、创建的 `require_prepared` 及简要压缩的 `brief_check_input` 仅供已登录网页使用。能力目录描述参数和边界，服务端拒绝 API Key 和托管 agent 代调。项目目录以 `idle_prepare` 声明是否支持预备。Codex 支持批量，OpenCode、dsh、Pi 按当前用户、项目、Provider 和模型预备一条。普通创建和独立的发送检查保持原有调用方式。详见内置 [会话操作指引](../server/src/data/agent-skills/agent-docs/references/sessions.md)。
+
+## 引擎切换预热
+
+仅网页登录的项目 agent 管理员所有者可用 `POST /api/sessions/:id/engine/prepare`。请求体与 `POST /api/sessions/:id/engine` 相同，过期来源 409，无权 403；`ready:false`（包括不支持）不阻止正常提交。不会切换绑定、导入历史或发送输入，Agent 无须且不可代调。

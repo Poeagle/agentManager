@@ -260,6 +260,8 @@ it('discovers engine switching and applies the invoking user’s agent permissio
   const path_params = {id:'tab'};
   const models = await invocation({endpoint_id:'GET /api/sessions/:id/engine-models',path_params,query});
   expect(models.statusCode).toBe(403);
+  const warm = await app.inject({method:'POST',url:'/api/sessions/tab/engine/prepare',headers,payload:{}});
+  expect(warm.statusCode).toBe(403);
   const transfer = await invocation({endpoint_id,path_params,request_id:'transfer-denied',body:{
     ...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty',
   }});

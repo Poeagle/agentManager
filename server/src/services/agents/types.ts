@@ -334,7 +334,7 @@ export interface AgentContext {
   /** Carry a bounded public handoff when starting in another project. */
   projectMoveBrief?: string;
   sourceProjectPath?: string;
-  engineTransfer?: { preference: ModelPreference; history: string };
+  engineTransfer?: { sourceNativeId?: string; preference: ModelPreference; history: string };
   /** Session-scoped roots an adapter can pass to native Skill discovery. */
   platformSkillDirectories?: string[];
   environmentAccess?: (environmentId: string) => boolean;
@@ -928,6 +928,8 @@ export interface AgentLaunchPort {
     warm(scope: IdleLaunchScope,count?:number): Promise<boolean>;
     claim(scope: IdleLaunchScope): IdleLaunch | undefined;
   };
+  /** Browser-only speculation. Never attach a task, imported history or a new binding. */
+  warmTransfer?(context: AgentContext, sourceNativeId: string, preference: ModelPreference): Promise<boolean>;
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
   transferEnvironments?(userId: string): Array<{id: string; name: string; defaultModel?: string; api_key_id?: string}>;
   /** The adapter can start a separate native conversation under another account of the same engine. */

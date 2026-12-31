@@ -51,6 +51,11 @@ import {parseBriefContext} from '../src/shared/conversation-brief.js';
 import * as conversationReader from '../src/services/conversation-reader.js';
 import {authHook,createUser,createSession as createAuthSession,setProjectToolAccess} from '../src/auth.js';
 import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../src/services/session-record-deletion.js';
+
+import {freehand} from '../src/services/agents/freehand/driver.js';
+import {sealAgentSecret} from '../src/services/agents/management-store.js';
+import {listenModelGateway} from './helpers/model-gateway.js';
+import {randomUUID} from 'node:crypto';
 let cleanup:()=>void;
 let historyDir:string;
 const defaultFresh='019ff001-3333-7333-8333-333333333333';
@@ -321,6 +326,58 @@ describe('fresh conversation in the same agent',()=>{
    expect((await app.inject(request)).statusCode).toBe(409);
   }finally{await app.close();for(const spy of spies)spy.mockRestore();}
  });
+ it.each([false,true,'in-flight'])('transfers to the selected Freehand account without opening other engines: %s',async warm=>{
+  const count=3;
+  vi.useRealTimers();
+  const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
+  const db=getDb();
+  db.prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed',agent_id='codex' WHERE id='new-test'").run(owner.id);
+  writeFileSync(rollout(native),Array.from({length:400},(_,i)=>codexRecord('event_msg',{type:'user_message',message:'Old prompt '+i})+
+    codexMessage('answer'+i,'final_answer','Old answer '+i+'x'.repeat(10000))).join(''));
+  const target=getAgent('freehand'),source=getAgent('codex');
+  const binary=join(historyDir,'agent.cjs');
+  writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./helpers/managed-engine.cjs',import.meta.url),'utf8'),{mode:0o700});
+  updateAgentManagement('codex',()=>({defaults:{},providers:Array.from({length:count},(_,i)=>({id:'fixture'+i,name:'Fixture'+i,kind:'responses',enabled:true,
+   fields:{baseUrl:'http://127.0.0.1:1/v1',models:['model1'],defaultModel:'model1',protocol:'responses'}}))}));
+  for(let i=0;i<count;i++)db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:fixture'+i,sealAgentSecret(randomUUID(),'codex-provider:fixture'+i));
+  const unrelated=vi.spyOn(getAgent('pi').launch,'transferEnvironments');
+  const spies=[unrelated,
+   vi.spyOn(freehand,'command').mockReturnValue(binary),
+   vi.spyOn(freehand,'program').mockImplementation(({gateway,env})=>({command:binary,args:['acp'],env:{...env,FAKE_ACP_LOAD:JSON.stringify({model:gateway.model,baseURL:gateway.url,headers:gateway.headers,apiKey:gateway.token})}})),
+   vi.spyOn(source.runtime,'read').mockResolvedValue({state:'idle'} as any),
+   vi.spyOn(source.input,'hasQueuedFollowUp').mockResolvedValue(false),
+   vi.spyOn(source.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+  ];
+  const app=Fastify();app.addHook('onRequest',authHook);
+  try {
+   await app.register(sessionRoutes,{prefix:'/api'});
+   await listenModelGateway(app);
+   const headers={cookie:'agentmanager_session='+createAuthSession(owner.id)};
+   const payload={expected_agent_id:'codex',expected_native_id:native,agent_id:'freehand',environment_id:'provider:fixture0',model_id:'model1',mode:'brief'};
+   const request={method:'POST' as const,url:'/api/sessions/new-test/engine/prepare',headers,payload};
+   expect((await app.inject({...request,payload:{...payload,expected_native_id:'stale'}})).statusCode).toBe(409);
+   const reservation=warm?Promise.resolve(app.inject(request)):null;
+   if(warm==='in-flight') await vi.waitFor(()=>expect(freehand.program).toHaveBeenCalledTimes(1),{interval:1});
+   if(warm===true){
+    const ready=(await reservation)!;
+    expect(ready.statusCode,ready.body).toBe(200);
+    expect(ready.json()).toEqual({ready:true});
+    expect(db.prepare('SELECT agent_id FROM sessions WHERE id=?').pluck().get('new-test')).toBe('codex');
+    expect(freehand.program).toHaveBeenCalledTimes(1);
+   }
+   const response=await app.inject({...request,url:'/api/sessions/new-test/engine'});
+   if(reservation) expect((await reservation).statusCode).toBe(200);
+   expect(response.statusCode,response.body).toBe(200);
+   expect(response.json().session).toMatchObject({agent_id:'freehand',agent_environment_id:'provider:fixture0',status:'running'});
+   expect(readEngineHistory('new-test',response.json().session.native_session_id)).toContain('Old prompt 399');
+   expect(freehand.program).toHaveBeenCalledTimes(1);
+   expect(unrelated).not.toHaveBeenCalled();
+  }finally{
+   const history=db.prepare("SELECT id FROM sessions WHERE id!='new-test'").pluck().get() as string|undefined;
+   if(history&&sessionRecordDeletionState(history)==='pending')await observeRecordDeletion(history).receipt;
+   await target.stream.shutdown?.();await app.close();for(const spy of spies)spy.mockRestore();
+  }
+ },30000);
  it.each(['full','brief','empty','rollback','denied','queued','stale','shared-codex-provider'])('transfers an idle agent across engines: %s',async scenario=>{
   const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
   const other=createUser({username:'engine-other',password:'password1',role:'admin'});

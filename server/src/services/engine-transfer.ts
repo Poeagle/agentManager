@@ -25,13 +25,14 @@ export const engineTransferRequest = z.object({
 }).strict();
 export type EngineTransfer = z.infer<typeof engineTransferRequest>;
 
-export function engineTargets(session: Session, userId: string, scope: 'other' | 'current' = 'other', inventory = keyInventory()) {
+export function engineTargets(session: Session, userId: string, scope: 'other' | 'current' = 'other', inventory = keyInventory(), selected?: string) {
   const source = agentForSession(session);
   const current = scope === 'current';
   if ((current && !source.launch.supportsAccountTransfer) || !source.launch.transferEnvironments || session.mode !== 'session' || session.parent_session_id ||
       session.private_knowledge_state === 'isolated' || !canHandoffSessionAccount(session, userId) ||
       !userCanAccessSession(userId,session.id,'write')) return [];
   return agentDescriptors().flatMap(({id, label}) => {
+    if (selected !== undefined && id !== selected) return [];
     const launch = getAgent(id).launch;
     if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
         !launch.collaborationOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
@@ -45,13 +46,19 @@ export function engineTargets(session: Session, userId: string, scope: 'other' |
   });
 }
 
+export function transferDestination(session: Session, transfer: EngineTransfer) {
+  return {...session, agent_id: transfer.agent_id, cli_type: transfer.agent_id, agent: getAgent(transfer.agent_id).descriptor,
+    agent_environment_id: transfer.environment_id, agent_session_host: 'managed' as const,
+    native_session_id: null, codex_session_id: null, claude_session_id: null};
+}
+
 export function canTransferTo(session: Session, userId: string, target: EngineTransfer) {
   return canSelectTransferTarget(session, userId, target.agent_id, target.environment_id);
 }
 
 export function canSelectTransferTarget(session:Session,userId:string,agent:string,environment:string) {
   const scope = agentForSession(session).descriptor.id === agent ? 'current' : 'other';
-  return engineTargets(session,userId,scope).some(engine=>engine.id===agent &&
+  return engineTargets(session,userId,scope,undefined,agent).some(engine=>engine.id===agent &&
     engine.environments.some(env=>env.id===environment));
 }
 

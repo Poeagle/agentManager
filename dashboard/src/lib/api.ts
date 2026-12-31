@@ -513,6 +513,7 @@ export const api = {
         body: JSON.stringify(automatic ? { automatic: true,expected_native_id:expectedNativeId } : {}),
       }),
     engineModels:(id:string,agent_id:string,environment_id:string) => fetchJSON<{models:EngineModel[]}>(`/sessions/${encodeURIComponent(id)}/engine-models?${new URLSearchParams({agent_id,environment_id})}`),
+    prepareEngine:(id:string,input:EngineTransfer) => fetchJSON<{ready:boolean}>(`/sessions/${encodeURIComponent(id)}/engine/prepare`,{method:'POST',body:JSON.stringify(input)}),
     switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
     moveProject:(id:string,source:string,target:string,native:string)=>fetchJSON<{session:Session;warning?:string}>(
       `/sessions/${encodeURIComponent(id)}/move-project`,{method:'POST',body:JSON.stringify({

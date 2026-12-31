@@ -250,6 +250,7 @@ export function stdioAdapter(
     })},
     launch: {
       idlePool: standby.idlePool,
+      warmTransfer: standby.warmTransfer,
       supportsPlatformTools: true,
       platformSkillDiscovery: 'catalog',
       mcpOnlySkills: driver.mcpOnlySkills,
@@ -274,7 +275,9 @@ export function stdioAdapter(
         return { preference: { model: s.model_id || p.defaultModel, effort: s.reasoning_effort || '' } };
       },
       prepare: async (c, task, resume, clientId) => {
-        const runtime = await launch(c, resume, c.engineTransfer?.preference);
+        const blank = !resume && !task && c.engineTransfer?.sourceNativeId
+          ? await standby.fresh(c, c.engineTransfer.preference) : undefined;
+        const runtime = blank ?? await launch(c, resume, c.engineTransfer?.preference);
         const nativeId = runtime.context.nativeId!;
         if (!resume && task.trim()) {
           const identity = clientId ?? randomUUID();
