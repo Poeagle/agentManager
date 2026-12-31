@@ -588,7 +588,7 @@ describe('conversation send transaction', () => {
     ]});
     const models=['model-a','model-b'].map(model=>({model,name:model,defaultEffort:'high',efforts:[{value:'high',description:''}]}));
     vi.mocked(api.agent.controls).mockResolvedValue({
-      ...controls,agent:sessionAgent(target),model:'model-a',effort:'high',models,
+      ...controls,agent:{...sessionAgent(target),capabilities:{...sessionAgent(target).capabilities,contextBreakdown:true}},model:'model-a',effort:'high',models,
       usage:{total:{total_tokens:1000},last:{total_tokens:100},window:1000},
     });
     const currentEnvironment=agent==='claude'?'anthropic':'native';

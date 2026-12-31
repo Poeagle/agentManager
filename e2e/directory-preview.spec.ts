@@ -221,7 +221,13 @@ test('directory links open a navigable readonly tree with file previews and reta
   const query=searchPanel.getByRole('searchbox');
   await query.fill('历史验收');
   await searchPanel.getByRole('button',{name:/早期验收/}).click();
-  await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toBeInViewport();
+  const historyWindow=page.getByRole('dialog',{name:'原消息与上下文'});
+  const hit=historyWindow.locator('article[data-target="true"]');
+  await expect(hit).toContainText('隔离的历史检索词早期验收');
+  await expect(hit).toBeInViewport();
+  await historyWindow.getByRole('button',{name:'关闭原消息与上下文'}).click();
+  await searchPanel.getByRole('button',{name:'关闭搜索对话'}).click();
+  await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toHaveCount(0);
 
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   const index=page.getByRole('dialog',{name:'交付物索引'});

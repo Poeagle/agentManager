@@ -218,7 +218,7 @@ test('excludes child results from right-side reminders and unread counts', async
   await expect(toast).toHaveCount(0);
 
   await expect(page.getByRole('button',{name:'Projects',exact:true})).toBeVisible();
-  const summary = await (await page.request.get('/api/notifications')).json();
+  const summary = await (await page.request.get('/api/notifications', { params: { project_id: project.id } })).json();
   expect(summary.unread).toBe(1);
   expect(summary.notifications.map((row: {session_id:string}) => row.session_id)).toEqual(['notice-root']);
   await expect(page.getByRole('button',{name:/^消息通知/})).toHaveCount(0);
