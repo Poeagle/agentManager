@@ -183,11 +183,26 @@ export async function verifyCodexHandoffAccount(context: AgentContext,targetId: 
  }));
 }
 
-/** Choose a default for new channel conversations without sampling capacity. */
-export function preferredChannelCodexAccount(userId: string): CodexEnvironment | undefined {
+function preferredSubscription(userId:string,background:boolean):CodexEnvironment|undefined {
  if(!getDb().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_account_status'").get())return undefined;
- return allCodexEnvironments().find(environment=>environment.enabled&&environment.kind!=='provider'&&
-  canUseEnvironment('codex',environment.id,userId)&&!!subscriptionEmail(environment));
+ return allCodexEnvironments(true).find(environment=>{
+  if(!environment.enabled||!canUseEnvironment('codex',environment.id,userId))return false;
+  const status=cachedAccountStatus(environment.id,environment);
+  if(status.official_subscription!==true||!status.account?.email?.trim())return false;
+  // Skip only a fresh, confirmed limit before dispatch. Rounded usage, missing
+  // samples and elapsed reset windows cannot establish exhaustion.
+  return !background || !status.checked_at || status.stale ||
+   !status.windows?.some((window:{usedPercent:number;resetsAt:number|null})=>
+    window.usedPercent>=100 && window.resetsAt!=null && window.resetsAt*1000>Date.now());
+ });
+}
+
+export function preferredChannelCodexAccount(userId:string) {
+ return preferredSubscription(userId,false);
+}
+
+export function preferredBackgroundCodexAccount(userId:string) {
+ return preferredSubscription(userId,true);
 }
 
 export function quotaSamples(id:string){

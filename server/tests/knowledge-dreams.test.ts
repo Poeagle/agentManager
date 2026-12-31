@@ -512,7 +512,7 @@ it('reviews a 98-item project as a whole without title filters or a write on mis
   const {runAccountModel}=await import('../src/services/agents/codex/background-model.js');
   const status=await import('../src/services/agents/codex/account-status.js');
   const runtime=await import('../src/services/ai-source.js');
-  vi.spyOn(status,'preferredChannelCodexAccount').mockReturnValue(undefined);
+  vi.spyOn(status,'preferredBackgroundCodexAccount').mockReturnValue(undefined);
   const launch=vi.spyOn(runtime,'runAiClient').mockRejectedValue(Error('unexpected'));
   expect(await runAccountModel(scope.userId,[],new AbortController().signal)).toBeUndefined();
   expect(launch).not.toHaveBeenCalled();

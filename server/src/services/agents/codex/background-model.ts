@@ -1,8 +1,8 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { runAiClient } from '../../ai-source.js';
+import { AiClientQuotaError, runAiClient } from '../../ai-source.js';
 import { canUseEnvironment, assertEnvironmentUse } from '../environment-access.js';
-import { preferredChannelCodexAccount } from './account-status.js';
+import { preferredBackgroundCodexAccount } from './account-status.js';
 import { localHome } from './account-files.js';
 import { accountCommand } from './account-transport.js';
 import { environmentConnection, getCodexEnvironment, type CodexEnvironment } from './environments.js';
@@ -82,15 +82,23 @@ const runNativeModel: AgentBackgroundModel = async (userId,messages,signal,model
 // login to the existing tool-free sandbox. Never use the server login by default.
 export const runAccountModel: AgentBackgroundModel = async (userId,messages,signal,modelId) => {
   if (modelId) return runNativeModel(userId,messages,signal,modelId);
-  const account = preferredChannelCodexAccount(userId);
+  const account = preferredBackgroundCodexAccount(userId);
   if (!account) return;
   signal.throwIfAborted();
-  const {default_model} = await loadEnvironmentModelCatalog(account.id);
+  const {default_model} = await loadEnvironmentModelCatalog(account.id).catch(()=>{
+    throw new AccountModelError('账号模型目录读取失败');
+  });
   signal.throwIfAborted();
-  const credentials = await accessCredentials(account,userId,10000);
+  const credentials = await accessCredentials(account,userId,10000).catch(error=>{
+    if (error?.statusCode===403) throw error;
+    throw new AccountModelError('账号模型登录信息不可用');
+  });
   const model = default_model || undefined;
   const reply = await runAiClient({kind:'codex'}, {messages,model,tool_choice:'none'},90000,signal,
-    {credentials,background:true});
+    {credentials,background:true}).catch(error=>{
+      if (error instanceof AiClientQuotaError) throw new AccountModelError('账号模型额度已用完');
+      throw error;
+    });
   assertEnvironmentUse('codex',account.id,userId);
   if (!reply.content) throw new Error('账号模型未返回结果');
   return {content:reply.content,model};

@@ -175,6 +175,37 @@ it('keeps account selection independent of weekly usage, including the initial C
  expect(read).not.toHaveBeenCalled();
 });
 
+it('skips confirmed exhausted subscriptions only for automatic background work and still enforces grants',async()=>{
+ const {runAccountModel}=await import('../src/services/agents/codex/background-model.js');
+ const controls=await import('../src/services/agents/codex/controls.js');
+ const owner=createUser({username:'background-admin',password:'test-password',role:'admin'});
+ const member=createUser({username:'background-member',password:'test-password'});
+ vi.stubEnv('CODEX_HOME',fixture.dir);
+ const db=getDb(),now=Date.now();
+ db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:backup','codex','Backup','account',1,?,'[]')")
+   .run(JSON.stringify({username:'backup',codexHome:'/backup',port:22,authMethod:'key'}));
+ const sample=db.prepare('INSERT OR REPLACE INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
+ const primary=(usedPercent=100,resetsAt=now/1000+600,age=0)=>sample.run('native',JSON.stringify(['native',fixture.dir]),
+   JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent,resetsAt}]}),new Date(now-age).toISOString());
+ primary();
+ sample.run('account:backup',JSON.stringify(['backup','/backup']),JSON.stringify({official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:35}]}),new Date(now).toISOString());
+ const catalog=vi.spyOn(controls,'loadEnvironmentModelCatalog').mockRejectedValue(Error('fixture stops before credentials'));
+ const select=async(userId:string)=>{
+   catalog.mockClear();
+   await runAccountModel(userId,[],AbortSignal.timeout(5000)).catch(()=>undefined);
+   return catalog.mock.calls.map(([id])=>id);
+ };
+ expect(preferredChannelCodexAccount(owner.id)?.id).toBe('native');
+ expect(await select(owner.id)).toEqual(['account:backup']);
+ expect(await select(member.id)).toEqual([]);
+ primary(99.9);
+ expect(await select(owner.id)).toEqual(['native']);
+ primary(100,now/1000-1);
+ expect(await select(owner.id)).toEqual(['native']);
+ primary(100,now/1000+600,660000);
+ expect(await select(owner.id)).toEqual(['native']);
+});
+
 it('runs automatic background work with the authorized subscription only and rechecks the actor before returning',async()=>{
  const {writeFileSync}=await import('node:fs');
  const {join}=await import('node:path');
