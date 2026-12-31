@@ -365,7 +365,7 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
     expect(instructions).toContain('用户授权');
     expect(instructions).not.toContain('superAgent');
     expect(instructions).not.toContain('feedback.record');
-    expect(platformTurnNotices(instructions)).toContain('mermaid');
+    expect(platformTurnNotices(instructions).join('\n')).toContain('mermaid');
     const call = (client: McpClient, action: string, args: object) =>
       client.callTool({ name: 'feedback', arguments: { action, ...args } });
     const { evidence: _evidence, ...withoutEvidence } = scrollbarClue;
@@ -1882,12 +1882,12 @@ it('writes project and platform knowledge immediately and exposes the source age
     const details = await sessionPlatformTools(manager.getSession(id)!);
     const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
     expect(instructions).toContain('<agents_platform_skills>');
-    expect(instructions).toContain('id: agent-docs,');
-    expect(instructions).toContain('id: project-design,');
-    expect(instructions).not.toContain('id: visualization-design,');
+    expect(instructions).toContain('id: agent-docs)');
+    expect(instructions).toContain('id: project-design)');
+    expect(instructions).not.toContain('id: visualization-design)');
     expect(instructions).toContain('流程图');
-    expect(instructions).toContain('id: ui-design,');
-    expect(instructions).toContain('id: verify-table,');
+    expect(instructions).toContain('id: ui-design)');
+    expect(instructions).toContain('id: verify-table)');
     expect(instructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
     expect(instructions).not.toContain(memory.content);
     expect(instructions).not.toContain(item.content);
@@ -1899,7 +1899,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   expect(platformInfo.statusCode).toBe(200);
   expect(platformInfo.json().startup_context).toContainEqual(expect.objectContaining({text: launchTools.platformToolInstructions}));
   expect(platformInfo.json().managed_knowledge_context.text).toContain(memory.title);
-  expect(platformInfo.json().managed_knowledge_context.text).toContain('id: agent-docs,');
+  expect(platformInfo.json().managed_knowledge_context.text).toContain('id: agent-docs)');
   expect(platformInfo.json().managed_knowledge_context.text).toContain(item.title);
   expect(platformInfo.body).not.toContain(memory.content);
   expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.title);
@@ -2025,11 +2025,30 @@ it('ranks frequently read entries in the bounded project memory and shared Skill
   await publish('memory', 21);
   await publish('skill', 9);
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
+  const prompt=context.platformSkillInstructions!;
+  const memory=prompt.match(/<agents_knowledge>\n[\s\S]*?\n<\/agents_knowledge>/)![0];
+  const skills=prompt.match(/<agents_platform_skills>\n[\s\S]*?\n<\/agents_platform_skills>/)![0];
+  expect(JSON.parse(memory.split('\n').at(-2)!).project).toHaveLength(20);
+  for (const {id} of agentDescriptors()) {
+    const {launch}=getAgent(id);
+    if (!launch.supportsPlatformTools) continue;
+    const tabId='catalog-'+id;
+    tab(tabId,owner,'p',id);
+    const tools=await sessionPlatformTools(manager.getSession(tabId)!);
+    const text=tools.platformSkillInstructions ?? tools.platformToolInstructions!;
+    expect(text,id).toContain(memory);
+    expect(text,id).toContain('"Catalog skill-0"');
+    expect(text,id).not.toContain('Fixture content');
+    expect(text.includes('Builtin entry'),id).toBe(!launch.mcpOnlySkills);
+  }
   expect(context.platformSkillInstructions).toContain('"project":["Catalog memory-0",');
   expect(context.platformSkillInstructions).toContain('"Catalog skill-0"');
   expect(context.platformSkillInstructions).toContain('skill.search');
   expect(context.platformSkillInstructions).toContain('目录已节选');
   expect(context.platformSkillInstructions).not.toContain('"Catalog skill-1"');
+  const omitted=await app.inject({url:base+'/knowledge',query:{kind:'skill',q:'Catalog skill-1'},headers});
+  expect(omitted.json().items[0]).toMatchObject({id:'skill-1'});
+  expect(skills.match(/\.claude[\\/]skills[\\/]/g)).toHaveLength(1);
   expect(context.platformSkillInstructions).not.toContain('Fixture content');
   const search = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-1' }, headers });
   expect(search.json().items[0]).toMatchObject({ id: 'memory-1', agent_read_count: 0 });
@@ -2504,17 +2523,18 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   const catalog = context.platformSkillInstructions!;
   expect(catalog).toMatch(/^<agents_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
-  expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
+  expect(catalog).toMatch(/source: builtin, id: agent-docs\)/);
   expect(catalog).toMatch(/"agent-docs": "[^"\n]*Codex accounts[^"\n]*定时任务/);
   expect(catalog).toMatch(/"project-design": "[^"\n]*项目工作流/);
   expect(catalog).toMatch(/"ui-design": "[^"\n]*信息可视化/);
-  const path = catalog.match(/entry: "([^"]+project-design[\\/]SKILL\.md)"/)?.[1];
-  expect(path).toBeDefined();
-  const skill = await readFile(path!, 'utf8');
+  const template = catalog.match(/^Builtin entry .*?: (".*")$/m)?.[1];
+  expect(template).toBeDefined();
+  const path = JSON.parse(template!).replace('{id}', 'project-design');
+  const skill = await readFile(path, 'utf8');
   expect(skill).toMatch(/^name: project-design$/m);
   expect(catalog).not.toContain('scripts/workflow.py');
   expect(catalog.match(/<agents_tab_identity>/g)).toHaveLength(1);
-  expect(catalog.match(/id: agent-docs, entry:/g)).toHaveLength(1);
+  expect(catalog.match(/id: agent-docs\)/g)).toHaveLength(1);
   expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
 });
 

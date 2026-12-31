@@ -52,6 +52,8 @@ python3 scripts/platform_api.py find-knowledge --project-id="$project_id" --kind
 python3 scripts/platform_api.py read-knowledge project memory "$item_id" --project-id="$project_id"
 ```
 
+目录中的 `id` 对应 `skill.read` 的 `skill_id`。仅 `source: builtin` 可用目录提供的本地备用路径模板，将 `{id}` 换成该条目的 ID。目录分段更新时，以各段最新内容为准。
+
 共享 Skill 也出现在当前 agent 的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时对 `files project <id>` 或 `read project <id>` 加 `--project-id`。
 
 ## 查找和读取 Skill

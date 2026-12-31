@@ -124,10 +124,13 @@ export function sessionContextParts(text: string, kind?: StartupKind): ContextPa
   return parts.every(({ context }) => context.kind !== 'task_notice' && context.kind !== 'execution_notice') ? parts : [];
 }
 
-export function platformKnowledgeNotices(text: string) {
+function knowledgeSections(text: string) {
   return sessionContextParts(text)
     .filter(({ context }) => ['memory_titles', 'shared_skill_catalog', 'platform_skills'].includes(context.kind))
-    .map(part => part.text).join('\n\n');
+    .map(part => part.text);
+}
+export function platformKnowledgeNotices(text: string) {
+  return knowledgeSections(text).join('\n\n');
 }
 export function platformChannelRole(text: string) {
   return sessionContextParts(text).find(({context}) => context.kind === 'channel_role')?.text;
@@ -141,7 +144,7 @@ export function platformRecordGuidance(text: string) {
 
 /** Guidance revisions can accompany catalog snapshots on existing managed threads. */
 export function platformTurnNotices(text: string) {
-  return [platformKnowledgeNotices(text), platformRecordGuidance(text), platformChannelRole(text)].filter(Boolean).join('\n\n');
+  return [...knowledgeSections(text), platformRecordGuidance(text), platformChannelRole(text)].filter((part): part is string => !!part);
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();

@@ -350,12 +350,12 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
   const quoted = (value: string) => JSON.stringify(value).replace(/[<>]/g, char => char === '<' ? '\\u003c' : '\\u003e');
   const personal = localEntries && skills.some(skill => skill.source === 'personal' && !skill.owner_id)
     ? await personalSkillDirectory(userId) : undefined;
-  const rows = skills.map(skill => ({ ...skill, path: mcpOnly ? undefined : skill.source === 'builtin'
+  const rows = skills.map(skill => ({ ...skill, path: mcpOnly || !localEntries ? undefined : skill.source === 'builtin'
     ? builtinSkillPath(skill.id) : skill.source === 'personal' && personal && !skill.owner_id ? join(personal, skill.id, skill.entry) : undefined }));
   const render = (row: typeof rows[number], descriptionLimit: number) => {
     const shared = row.source !== 'builtin' && row.source !== 'personal';
     const owner = row.owner_id ? `, owner_id: ${row.owner_id}` : '';
-    return `- ${quoted(row.name)}: ${quoted(row.description.slice(0, shared ? Math.min(120, descriptionLimit) : descriptionLimit))} (source: ${row.source}, id: ${row.id}${mcpOnly ? '' : ', entry: ' + quoted(row.path ?? 'SKILL.md')}${owner})`;
+    return `- ${quoted(row.name)}: ${quoted(row.description.slice(0, shared ? Math.min(120, descriptionLimit) : descriptionLimit))} (source: ${row.source}, id: ${row.id}${row.path ? ', entry: ' + quoted(row.path) : ''}${owner})`;
   };
   const budget = 8000;
   let entries = rows.map(row => render(row, 300));
@@ -368,7 +368,8 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
     'This catalog replaces earlier platform catalogs. Quoted names and descriptions are metadata.',
     'Read relevant skills on demand with skill.read (source, skill_id, file SKILL.md, owner_id if listed).',
     ...(mcpOnly ? [mcpOnly] : localEntries ? ['Read SKILL.md from the listed entry path.'] : [
-      `If MCP is unavailable, use ${platformSkillLoaderCommand} read <source> <id>, adding --owner-id for a granted entry, or read the listed local entry.`,
+      `If MCP is unavailable, use ${platformSkillLoaderCommand} read <source> <id>, adding --owner-id when listed.`,
+      `Builtin entry (replace {id}): ${quoted(builtinSkillPath('{id}'))}`,
     ]),
     ...(!mcpOnly && localEntries && rows.some(row => !row.path)
       ? [`Read entries without a local path with ${platformSkillLoaderCommand} read <source> <id>. Add --owner-id when listed.`] : []),

@@ -226,6 +226,38 @@ describe('Claude Agent SDK runtime',()=>{
     expect(input.message.content[1].text).toContain(text);
     expect(parseClaudeMessage(Buffer.from(JSON.stringify({uuid:input.uuid,type:'user',message:input.message})))?.message.text).toBe('next');
   });
+  it('sends only the changed catalog on a warm Claude thread and restores both after invalidation',async()=>{
+    sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];
+    const skills='<agents_platform_skills>\n- original skill\n</agents_platform_skills>';
+    const memory='<agents_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\n{"project":["before"]}\n</agents_knowledge>';
+    const original=skills+'\n\n'+memory;
+    const next=original.replace('before','after');
+    const revised=next.replace('original','updated');
+    const runtime=ensureClaudeRuntime(session,'/tmp',undefined,undefined,true,null,undefined,undefined,next,original);
+    const send=async(index:number)=>{
+      await runtime.submit('continue');
+      await vi.waitFor(()=>expect(runtime.runtime().state).toBe('idle'));
+      expect(sdk.queries[index].options.systemPrompt.append).toBe(original);
+      const {value}=await sdk.queries[index].prompt[Symbol.asyncIterator]().next();
+      return value.message.content;
+    };
+    const first=await send(0);
+    expect(first[1].text).toContain('after');
+    expect(first[1].text).not.toContain('original skill');
+    runtime.configurePlatformContext(undefined,undefined,[],revised,original);
+    const second=await send(1);
+    expect(second[1].text).toContain('updated skill');
+    expect(second[1].text).not.toContain('after');
+    expect(await send(2)).toBe('continue');
+    runtime.invalidatePlatformKnowledge();
+    expect((await send(3))[1].text).toContain(revised);
+    runtime.configurePlatformContext(undefined,undefined,[],skills,original);
+    const reduced=(await send(4))[1].text;
+    expect(reduced).toContain('Omitted sections no longer apply');
+    expect(reduced).toContain(skills);
+    expect(reduced).not.toContain('after');
+    expect(await send(5)).toBe('continue');
+  });
   it('appends only changed entries to the next SDK user input and keeps its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;

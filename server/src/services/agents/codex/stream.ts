@@ -24,7 +24,7 @@ import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
 import {codexPlatformToolConfig} from './commands.js';
 import {getDb} from '../../../db/index.js';
-import {platformRecordGuidance, platformChannelRole} from '../../../shared/conversation-context.js';
+import {platformRecordGuidance, platformChannelRole, sessionContextParts} from '../../../shared/conversation-context.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberLiveCodexInput,liveCodexInput,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from './runtime-signals.js';
 import type {CodexState} from './runtime.js';
 
@@ -168,7 +168,7 @@ export async function createStreamingCodexThread(cwd:string,task:string,preferen
   });
 }
 
-const platformContextFingerprints = new Map<string, {hash: string; recordGuidance: string | undefined; channelRole?: string}>();
+const platformContextFingerprints = new Map<string, {hash: string; sections: string[]; recordGuidance: string | undefined; channelRole?: string}>();
 const platformContextUpdates = new Map<string, Promise<void>>();
 const contextHash = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -180,8 +180,9 @@ function storedContextHash(key: string) {
   } catch { /* A file-only adapter has no platform journal. */ }
 }
 
-function rememberContextHash(key: string, hash: string, instructions: string) {
-  platformContextFingerprints.set(key, {hash, recordGuidance: platformRecordGuidance(instructions), channelRole: platformChannelRole(instructions)});
+function rememberContextHash(key: string, hash: string, instructions: string,
+  sections = sessionContextParts(instructions).map(part => contextHash(part.text))) {
+  platformContextFingerprints.set(key, {hash, sections, recordGuidance: platformRecordGuidance(instructions), channelRole: platformChannelRole(instructions)});
   if (platformContextFingerprints.size > 1000) platformContextFingerprints.delete(platformContextFingerprints.keys().next().value!);
   try {
     getDb().prepare('INSERT INTO shared_resource_injections(scope_key,content_hash) VALUES(?,?) ON CONFLICT(scope_key) DO UPDATE SET content_hash=excluded.content_hash').run(key, hash);
@@ -227,9 +228,20 @@ export async function injectCodexPlatformSkills(request: CodexRequest, threadId:
   const key = platformSkillContextKey(threadId);
   const hash = contextHash(instructions);
   await queuePlatformContextUpdate(key, async () => {
-    if (platformContextFingerprints.get(key)?.hash === hash) return;
-    if (storedContextHash(key) !== hash) await injectDeveloperContext(request, threadId, instructions);
-    rememberContextHash(key, hash, instructions);
+    const previous = platformContextFingerprints.get(key);
+    if (previous?.hash === hash) return;
+    const parts = sessionContextParts(instructions);
+    const sections = parts.map(part => contextHash(part.text));
+    if (storedContextHash(key) !== hash) {
+      // Only reuse sections acknowledged on this live thread. Compaction clears
+      // the fingerprints. A cold or unrecognized layout gets the full prompt.
+      const changed = previous && sections.length === previous.sections.length
+        ? parts.filter((_, i) => sections[i] !== previous.sections[i]) : [];
+      const text = changed.length && changed.every(part => ['platform_skills', 'memory_titles'].includes(part.context.kind))
+        ? changed.map(part => part.text).join('\n\n') : instructions;
+      await injectDeveloperContext(request, threadId, text);
+    }
+    rememberContextHash(key, hash, instructions, sections);
   });
 }
 

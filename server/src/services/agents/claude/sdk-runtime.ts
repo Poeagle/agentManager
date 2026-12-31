@@ -242,7 +242,7 @@ export class ClaudeRuntime {
   private resumeOnNextQuery: boolean;
   private provider: ClaudeProviderRuntime | null;
   private systemPlatformInstructions?: string;
-  private sentPlatformNotices?: string;
+  private sentPlatformNotices?: string[];
   private readonly knowledgeUpdates = new PendingKnowledgeNotices();
 
   constructor(
@@ -299,11 +299,14 @@ export class ClaudeRuntime {
     const notices = platformTurnNotices(this.platformInstructions ?? '');
     const batch = this.knowledgeUpdates.snapshot();
     const changes = renderKnowledgeChanges(batch);
-    const snapshot = notices === this.sentPlatformNotices ? '' : notices;
-    if (!snapshot && !changes && !notice) return;
+    const previous = this.sentPlatformNotices;
+    const removed = previous && notices.length < previous.length;
+    const snapshot = notices.filter(section => removed || !previous?.includes(section)).join('\n\n');
+    if (!removed && !snapshot && !changes && !notice) return;
     const text = [
       '<agents_knowledge_update>',
-      snapshot && 'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Read current entries before using saved knowledge.',
+      removed ? 'Complete platform update. These are the current catalogs, record guidance and channel role. Omitted sections no longer apply.'
+        : snapshot && 'Each updated section below replaces its previous version. Other sections are unchanged.',
       snapshot,
       changes,
       notice?.text,

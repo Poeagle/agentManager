@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
-import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingPlatformSkills,notifyStreamingKnowledge,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {invalidateCodexPlatformSkills,createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingPlatformSkills,notifyStreamingKnowledge,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
 import {codexNativeChildren} from '../src/services/agents/codex/native-children.js';
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
@@ -502,6 +502,28 @@ describe('native Codex conversation streaming',()=>{
   it('carries the platform submission identity on an initial turn without changing the prompt',async()=>{
     await createStreamingCodexThread('/project','scheduled prompt',undefined,'scheduled-client');
     expect(requestParams.find(frame=>frame.method==='turn/start')?.params).toMatchObject({clientUserMessageId:'scheduled-client',input:[{text:'scheduled prompt'}]});
+  });
+  it('sends only the changed catalog on a warm Codex thread and restores both after invalidation',async()=>{
+    const skills='<agents_platform_skills>\n- original skill\n</agents_platform_skills>';
+    const memory='<agents_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\n{"project":["before"]}\n</agents_knowledge>';
+    const next=memory.replace('before','after');
+    const revised=skills.replace('original','updated');
+    const identity='<agents_tab_identity>\nPlatform agent identity: {}\n</agents_tab_identity>';
+    const prompt=(s:string,m:string)=>[s,identity,m].join('\n\n');
+    const id=await createStreamingCodexThread('/project','task',undefined,undefined,undefined,prompt(skills,memory));
+    persistFailure=true;
+    await expect(configureStreamingPlatformSkills(id,prompt(skills,next))).rejects.toThrow('Storage unavailable');
+    persistFailure=false;
+    await configureStreamingPlatformSkills(id,prompt(skills,next));
+    await configureStreamingPlatformSkills(id,prompt(revised,next));
+    await configureStreamingPlatformSkills(id,prompt(revised,next));
+    const rebound=prompt(revised,next).replace('identity: {}','identity: {"project_id":"moved"}');
+    await configureStreamingPlatformSkills(id,rebound);
+    invalidateCodexPlatformSkills(id);
+    await configureStreamingPlatformSkills(id,rebound);
+    const sent=requestParams.filter(f=>f.method==='thread/inject_items').map(f=>f.params.items[0].content[0].text);
+    expect(sent).toEqual([prompt(skills,memory),next,next,revised,rebound,rebound]);
+    expect(submissions).toHaveLength(1);
   });
   it('injects the current Skill directory before input on fresh and existing threads', async () => {
     const initial = '<octoally_platform_skills>\n## Available platform skills\n- first-skill\n</octoally_platform_skills>';
