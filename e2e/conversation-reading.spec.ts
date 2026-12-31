@@ -864,7 +864,7 @@ test('linked thumbnails sit eight pixels apart on wide screens and wrap by their
 
 test.describe('phone reading rail',()=>{
   test.use({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
-  test('scrubs a single long reply directly without opening a directory',async({page:mobile})=>{
+  test('previews titles without moving the reply and jumps to the selected heading on release',async({page:mobile})=>{
     const auth=await (await mobile.request.get('/api/auth/status')).json();
     expect((await mobile.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
@@ -879,7 +879,8 @@ test.describe('phone reading rail',()=>{
     await mobile.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{
       terminalInstances:[{id:session.id,label:'长文'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[],
     }}});
-    const text='## 长文定位\n\n'+Array.from({length:120},(_,i)=>`第 ${i} 行`).join('\n\n');
+    const section=(title:string,rows:number)=>`## ${title}\n\n`+Array.from({length:rows},(_,i)=>`第 ${i} 行`).join('\n\n');
+    const text=[section('长文定位',12),section('实现方法',80),section('结论',32)].join('\n\n');
     const messages=[{id:'long-reply',role:'assistant',text,timestamp:null}];
     await mobile.routeWebSocket('**/conversation/stream*',socket=>{
       socket.send(JSON.stringify({type:'snapshot',messages,busy:false,stage:'idle'}));
@@ -895,7 +896,7 @@ test.describe('phone reading rail',()=>{
     const area = mobile.locator('.session-chat-scroll:visible');
     await expect(area.getByRole('heading',{name:'长文定位'})).toBeVisible();
     await mobile.evaluate(()=>document.fonts.ready);
-    const rail = mobile.getByRole('slider',{name:'对话阅读位置'});
+    const rail = mobile.getByRole('slider',{name:'按标题跳转'});
     await expect(rail).toBeVisible();
     const track = (await rail.boundingBox())!;
     const nav = (await mobile.getByRole('navigation',{name:'对话目录'}).boundingBox())!;
@@ -903,21 +904,34 @@ test.describe('phone reading rail',()=>{
     expect(nav.y + nav.height / 2).toBeCloseTo(reading.y + reading.height / 2, 0);
     expect(track.x + track.width).toBeGreaterThanOrEqual(380);
     expect(track.height).toBeGreaterThan(140);
-    const position = () => area.evaluate(el=>el.scrollTop/(el.scrollHeight-el.clientHeight));
+    const position = () => area.evaluate(el=>el.scrollTop);
+    const offset = (name:string) => area.getByRole('heading',{name}).evaluate(el=>
+      el.getBoundingClientRect().top-el.closest('.session-chat-scroll')!.getBoundingClientRect().top);
+    const before = await position();
+    expect(before).toBeGreaterThan(0);
     const point = (ratio:number) => [track.x+track.width/2,track.y+track.height*ratio];
+    const preview = rail.locator('[data-selected=true]');
     const scrub = touchScreen(mobile);
     try {
       await scrub.start(point(.85));
-      await scrub.move(point(.55));
-      await scrub.move(point(.25));
-      await expect.poll(position).toBeCloseTo(.25,1);
-      await scrub.move(point(.75));
-      await expect.poll(position).toBeCloseTo(.75,1);
+      await expect(preview).toHaveText('结论');
+      await scrub.move(point(.15));
+      await expect(preview).toHaveText('长文定位');
+      expect(await position()).toBe(before);
+      await scrub.cancel();
+      await expect(preview).toBeHidden();
+      expect(await position()).toBe(before);
+      await scrub.start(point(.15));
+      await scrub.move(point(.5));
+      await expect(preview).toHaveText('实现方法');
+      expect(await position()).toBe(before);
       await scrub.end();
     } finally {await scrub.detach();}
+    await expect(preview).toBeHidden();
+    await expect.poll(()=>offset('实现方法')).toBeCloseTo(20,0);
     await expect(mobile.getByRole('dialog',{name:'章节目录'})).toBeHidden();
-    await mobile.touchscreen.tap(track.x+track.width/2,track.y+track.height/2);
-    await expect.poll(position).toBeCloseTo(.5,1);
+    await mobile.touchscreen.tap(track.x+track.width/2,track.y+track.height*.85);
+    await expect.poll(()=>offset('结论')).toBeCloseTo(20,0);
     await mobile.getByRole('button',{name:'章节目录',exact:true}).tap();
     await expect(mobile.getByRole('dialog',{name:'章节目录'})).toBeVisible();
   });

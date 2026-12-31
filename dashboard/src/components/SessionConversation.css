@@ -530,18 +530,21 @@
   display:flex;align-items:center;justify-content:flex-end;width:100%;height:32px;padding-right:1px;
   touch-action:manipulation;
 }
-.conversation-phone-rail input {
-  writing-mode:vertical-lr;direction:ltr;appearance:none;touch-action:none;
-  width:100%;height:264px;min-height:0;margin:0;padding:0;border:0;cursor:ns-resize;
-  background:repeating-linear-gradient(to bottom,var(--border) 0 2px,transparent 2px 12px) right 2px top / 10px 100% no-repeat;
+.conversation-phone-titles {
+  position:relative;display:flex;flex-direction:column;justify-content:space-around;align-items:flex-end;
+  width:100%;min-height:0;touch-action:none;cursor:ns-resize;user-select:none;-webkit-touch-callout:none;
 }
-.conversation-phone-rail input::-webkit-slider-thumb {
-  appearance:none;width:20px;height:2px;border-radius:2px;background:var(--text-primary);transform:translateX(2px);
+.conversation-phone-titles>span {width:10px;height:2px;margin-right:2px;background:var(--border);border-radius:2px;}
+.conversation-phone-titles>.conversation-phone-current {
+  position:absolute;right:0;transform:translateY(-50%);width:20px;background:var(--text-primary);
 }
-.conversation-phone-rail input::-moz-range-thumb {
-  width:20px;height:2px;border:0;border-radius:2px;background:var(--text-primary);transform:translateX(2px);
+.conversation-phone-preview {
+  position:absolute;right:calc(100% + 12px);transform:translateY(-50%);pointer-events:none;
+  width:min(280px,calc(100vw - 78px));padding:6px 10px;border:1px solid var(--border);
+  border-radius:12px;background:var(--bg-primary);box-shadow:0 4px 18px #0002;font-size:var(--text-ui-12);
 }
-.conversation-phone-rail input:active {background-color:color-mix(in srgb,var(--bg-primary) 80%,transparent);}
+.conversation-phone-preview>div {line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conversation-phone-preview>[data-selected=true] {color:var(--text-primary);font-weight:600;}
 .conversation-phone-rail :focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 .conversation-navigator {position:absolute;right:10px;top:50%;transform:translateY(-50%);width:28px;max-height:calc(100% - 32px);display:flex;flex-direction:column;z-index:6;}
 .conversation-navigator-scroll {min-height:0;max-height:330px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding:4px 0;}

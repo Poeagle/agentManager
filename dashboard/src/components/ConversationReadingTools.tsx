@@ -116,7 +116,7 @@ export function ConversationReadingWorkspace({ scope,enabled, phone, active, mes
     <div className="conversation-reading-layout">
       <div className="conversation-reading-main">
         {children}
-        {phone && enabled && active && messages.length > 0 && <PhoneReadingRail scroll={scroll}
+        {phone && enabled && active && messages.length > 0 && <PhoneReadingRail scroll={scroll} messages={messages}
           onNavigate={onNavigate} expanded={panel === 'outline'} open={() => setPanel('outline')} />}
         {!phone && enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
@@ -129,22 +129,65 @@ export function ConversationReadingWorkspace({ scope,enabled, phone, active, mes
   </>;
 }
 
-function PhoneReadingRail({scroll, onNavigate, expanded, open}: {
-  scroll: RefObject<HTMLDivElement | null>; onNavigate: () => void; expanded: boolean; open: () => void;
+type PhoneTitle = {node: HTMLElement; label: string};
+
+function PhoneReadingRail({scroll, messages, onNavigate, expanded, open}: {
+  scroll: RefObject<HTMLDivElement | null>; messages: ConversationMessage[];
+  onNavigate: () => void; expanded: boolean; open: () => void;
 }) {
-  const slider = useRef<HTMLInputElement>(null);
+  const [titles, setTitles] = useState<PhoneTitle[]>([]);
+  const [current, setCurrent] = useState(0);
+  // Keep the same titles under the finger if a streaming reply adds a section.
+  const [drag, setDrag] = useState<{pointer: number; titles: PhoneTitle[]; index: number} | null>(null);
+  const prompts = useMemo(() => JSON.stringify(conversationOutline(messages.filter(m => m.role === 'user'))
+    .map(item => [item.id, item.prompt])), [messages]);
   useLayoutEffect(() => {
-    const area = scroll.current, rail = slider.current;
-    if (!area || !rail) return;
-    // A long single answer needs continuous navigation too. Mirror the actual
-    // scroll range without rebuilding the message index on every touch move.
+    const area = scroll.current;
+    if (!area) return;
+    const questions = new Map<string, string>(JSON.parse(prompts));
+    const anchors = '[data-chat-message-id], [data-chat-heading]';
+    const index = () => {
+      const next: PhoneTitle[] = [];
+      for (const node of area.querySelectorAll<HTMLElement>(anchors)) {
+        const label = node.hasAttribute('data-chat-heading') ? node.textContent?.trim() : questions.get(node.dataset.chatMessageId!);
+        if (label) next.push({node, label});
+      }
+      setTitles(old => old.length === next.length && old.every(({node, label}, i) =>
+        node === next[i].node && label === next[i].label) ? old : next);
+    };
+    index();
+    // Ordinary streamed body text must not trigger a scan of the transcript.
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        const parent = record.target instanceof Element ? record.target : record.target.parentElement;
+        if (parent?.closest('[data-chat-heading]') || record.type === 'attributes' ||
+          [...record.addedNodes, ...record.removedNodes].some(n => n instanceof Element && (n.matches(anchors) || n.querySelector(anchors)))) {
+          index();
+          break;
+        }
+      }
+    });
+    observer.observe(area, {subtree: true, childList: true, characterData: true, attributeFilter: ['data-chat-message-id', 'data-chat-heading']});
+    return () => observer.disconnect();
+  }, [prompts, scroll]);
+
+  useLayoutEffect(() => {
+    const area = scroll.current;
+    if (!area || !titles.length) return;
     const sync = () => {
-      const range = area.scrollHeight - area.clientHeight;
-      rail.hidden = range <= 0;
-      rail.valueAsNumber = range > 0 ? 100 * area.scrollTop / range : 0;
+      const top = area.getBoundingClientRect().top + 48;
+      let lo = 0, hi = titles.length;
+      if (area.scrollHeight - area.clientHeight - area.scrollTop <= 2) lo = hi - 1;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        const {node} = titles[mid];
+        if ((node.closest('details:not([open])') ?? node).getBoundingClientRect().top <= top) lo = mid;
+        else hi = mid;
+      }
+      setCurrent(lo);
     };
     sync();
-    area.addEventListener('scroll', sync, {passive:true});
+    area.addEventListener('scroll', sync, {passive: true});
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
     observer?.observe(area);
     if (area.firstElementChild) observer?.observe(area.firstElementChild);
@@ -152,20 +195,58 @@ function PhoneReadingRail({scroll, onNavigate, expanded, open}: {
       area.removeEventListener('scroll', sync);
       observer?.disconnect();
     };
-  }, [scroll]);
+  }, [titles, scroll]);
+
+  const entries = drag?.titles ?? titles;
+  const count = entries.length;
+  const selected = drag?.index ?? Math.min(current, count - 1);
+  const tick = (i: number) => `${(i + .5) * 100 / count}%`;
+  function pick(track: HTMLElement, y: number) {
+    const {top, height} = track.getBoundingClientRect();
+    return Math.max(0, Math.min(count - 1, Math.floor((y - top) * count / height)));
+  }
+  function jump(index: number) {
+    const node = entries[index]?.node;
+    if (node && scroll.current?.contains(node)) jumpToConversationNode(scroll.current, node, onNavigate);
+  }
   return <nav className="conversation-phone-rail" aria-label="对话目录">
     <button type="button" aria-label={readingPanels.outline.name} aria-haspopup="dialog" aria-expanded={expanded} onClick={open}>
       <ChevronUp size={13} aria-hidden="true" />
     </button>
-    <input ref={slider} type="range" aria-label="对话阅读位置" aria-orientation="vertical" min={0} max={100} step="any"
-      onInput={event => {
-        const area = scroll.current;
-        if (!area) return;
-        const range = area.scrollHeight - area.clientHeight;
-        const top = range * event.currentTarget.valueAsNumber / 100;
-        if (range - top > 2) onNavigate();
-        area.scrollTo({top, behavior: 'instant'});
-      }} />
+    {count > 0 && <div className="conversation-phone-titles" role="slider" tabIndex={0} aria-label="按标题跳转"
+      aria-orientation="vertical" aria-valuemin={1} aria-valuemax={count} aria-valuenow={selected + 1}
+      aria-valuetext={entries[selected].label} style={{height: Math.min(264, count * 56)}}
+      onPointerDown={event => {
+        if (drag || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({pointer: event.pointerId, titles, index: pick(event.currentTarget, event.clientY)});
+      }}
+      onPointerMove={event => {
+        if (!drag || drag.pointer !== event.pointerId) return;
+        const index = pick(event.currentTarget, event.clientY);
+        if (index !== drag.index) setDrag({...drag, index});
+      }}
+      onPointerUp={event => {
+        if (!drag || drag.pointer !== event.pointerId) return;
+        setDrag(null);
+        jump(drag.index);
+      }}
+      onPointerCancel={event => {if (drag?.pointer === event.pointerId) setDrag(null);}}
+      onLostPointerCapture={event => {if (drag?.pointer === event.pointerId) setDrag(null);}}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {setDrag(null); return;}
+        const keys: Record<string, number> = {ArrowUp: selected - 1, ArrowDown: selected + 1, Home: 0, End: count - 1, Enter: selected};
+        if (Object.hasOwn(keys, event.key)) {
+          event.preventDefault();
+          jump(keys[event.key]);
+        }
+      }}>
+      {Array.from({length: Math.min(22, count)}, (_, i) => <span key={i} />)}
+      <span className="conversation-phone-current" style={{top: tick(selected)}} />
+      {drag && <div className="conversation-phone-preview" aria-hidden="true" style={{top: `clamp(42px, ${tick(selected)}, 100% - 42px)`}}>
+        {[-1, 0, 1].map(offset => <div key={offset} data-selected={offset === 0}>{entries[selected + offset]?.label}</div>)}
+      </div>}
+    </div>}
   </nav>;
 }
 

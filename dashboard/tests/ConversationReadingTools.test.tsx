@@ -1,6 +1,6 @@
 import {createRef} from 'react';
 import {ReadingPalette} from '../src/components/ReadingDialog';
-import {fireEvent,render,screen} from '@testing-library/react';
+import {act,fireEvent,render,screen} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {conversationOutline} from '../src/lib/reading-index';
 import {ConversationNavigator,ConversationReadingWorkspace} from '../src/components/ConversationReadingTools';
@@ -43,30 +43,59 @@ describe('conversation reading controls',()=>{
     expect(screen.getByRole('button',{name:'固定章节目录'})).toBeInTheDocument();
     expect(screen.queryByRole('separator',{name:/阅读宽度/,hidden:true})).not.toBeInTheDocument();
   });
-  it('lets a phone scrub one long answer in both directions and mirrors ordinary scrolling',()=>{
+  it('previews titles without scrolling, cancels safely and jumps to the selected duplicate heading',()=>{
     const area=document.createElement('div');
+    area.innerHTML=`<article data-chat-message-id="q">怎么做？</article>
+      <article data-chat-message-id="a"><h2 id="one" data-chat-heading="2">示例</h2>
+      <details><h3 id="two" data-chat-heading="3">示例</h3></details></article>`;
     Object.defineProperties(area,{scrollHeight:{value:2400},clientHeight:{value:400}});
-    area.scrollTo=vi.fn((options:ScrollToOptions)=>{area.scrollTop=options.top ?? 0;});
-    area.scrollTop=2000;
+    area.scrollTo=vi.fn();
+    area.querySelector('h2')!.getBoundingClientRect=()=>new DOMRect(0,300,100,20);
+    area.querySelector('details')!.getBoundingClientRect=()=>new DOMRect(0,850,100,20);
+    area.querySelector('h3')!.getBoundingClientRect=()=>new DOMRect(0,900,100,20);
     const navigate=vi.fn();
-    const view=render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
-      messages={[{id:'a',role:'assistant',text:'长回复',timestamp:null}]}
+    render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
+      messages={[{id:'q',role:'user',text:'怎么做？',timestamp:null},{id:'a',role:'assistant',text:'## 示例\n### 示例',timestamp:null}]}
       onNavigate={navigate} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>);
-    const rail=screen.getByRole('slider',{name:'对话阅读位置'}) as HTMLInputElement;
-    expect(rail.valueAsNumber).toBe(100);
-    fireEvent.input(rail,{target:{value:'25'}});
-    expect(area.scrollTop).toBe(500);
-    expect(navigate).toHaveBeenCalled();
-    fireEvent.input(rail,{target:{value:'75'}});
-    expect(area.scrollTop).toBe(1500);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    area.scrollTop=400;
-    fireEvent.scroll(area);
-    expect(rail.valueAsNumber).toBe(20);
-    view.unmount();
-    area.scrollTop=0;
-    fireEvent.scroll(area);
-    expect(rail.valueAsNumber).toBe(20);
+    const rail=screen.getByRole('slider');
+    rail.getBoundingClientRect=()=>new DOMRect(0,0,30,300);
+    rail.setPointerCapture=vi.fn();
+    expect(rail).toHaveAttribute('aria-valuetext','怎么做？');
+    fireEvent.pointerDown(rail,{clientY:10,pointerId:1});
+    fireEvent.pointerMove(rail,{clientY:160,pointerId:1});
+    expect(rail).toHaveAttribute('aria-valuetext','示例');
+    fireEvent.pointerCancel(rail,{pointerId:1});
+    expect(rail).toHaveAttribute('aria-valuetext','怎么做？');
+    fireEvent.pointerDown(rail,{clientY:10,pointerId:2});
+    fireEvent.pointerMove(rail,{clientY:290,pointerId:2});
+    expect(area.scrollTo).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.pointerUp(rail,{clientY:290,pointerId:2});
+    expect(area.scrollTo).toHaveBeenCalledTimes(1);
+    expect(area.scrollTo).toHaveBeenCalledWith(expect.objectContaining({top:880}));
+    expect(area.querySelector('details')!.open).toBe(true);
+    expect(navigate).toHaveBeenCalledOnce();
+  });
+  it('keeps a picked title stable as new headings stream in and refreshes on release',async()=>{
+    const area=document.createElement('div');
+    area.innerHTML='<article data-chat-message-id="a"><h2 data-chat-heading="2">开头</h2><h2 data-chat-heading="2">方法</h2></article>';
+    area.scrollTo=vi.fn();
+    area.querySelector('h2:last-child')!.getBoundingClientRect=()=>new DOMRect(0,600,100,20);
+    render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
+      messages={[{id:'a',role:'assistant',text:'## 开头\n## 方法',timestamp:null,streaming:true}]}
+      onNavigate={vi.fn()} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>);
+    const rail=screen.getByRole('slider');
+    rail.getBoundingClientRect=()=>new DOMRect(0,0,30,200);
+    rail.setPointerCapture=vi.fn();
+    fireEvent.pointerDown(rail,{clientY:190,pointerId:1});
+    await act(async()=>{
+      area.firstElementChild!.insertAdjacentHTML('beforeend','<h2 data-chat-heading="2">结论</h2>');
+    });
+    fireEvent.pointerMove(rail,{clientY:195,pointerId:1});
+    expect(rail).toHaveAttribute('aria-valuetext','方法');
+    fireEvent.pointerUp(rail,{clientY:195,pointerId:1});
+    expect(area.scrollTo).toHaveBeenCalledWith(expect.objectContaining({top:580}));
+    expect(rail).toHaveAttribute('aria-valuemax','3');
   });
   it('measures a long conversation with one DOM scan and skips the scan at the bottom',()=>{
     const area=document.createElement('div');
