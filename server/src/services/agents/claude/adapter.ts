@@ -36,7 +36,8 @@ import {
 import { claudeManagement } from "./management.js";
 import { runtimeEvents, claudeRuntimes } from './notifications.js';
 import { claudeNativeChildren } from './native-children.js';
-import { managedModelPreference, providerRemoved } from "../management-store.js";
+import {managedModelPreference} from '../management-store.js';
+import {providerRemoved} from '../provider-interop.js';
 import {
   canControlClaudeEnvironment,
   canUseClaudeEnvironment,
@@ -142,6 +143,7 @@ export const claudeAdapter: AgentDefinition = {
   },
   environment: {
     storageId: claudeEnvironmentId,
+    canUseDefault: user => canUseClaudeEnvironment("", user),
     canUse: canUseClaudeEnvironment,
     canControl: canControlClaudeEnvironment,
   },
@@ -155,7 +157,6 @@ export const claudeAdapter: AgentDefinition = {
     },
   input: {
     supportsClientIdentity: true,
-    supportsInitialClientIdentity: true,
     supportsFollowUp: true,
     supportsImmediate: true,
     hasQueuedFollowUp: async context => !!(await import("./sdk-runtime.js"))
@@ -318,6 +319,15 @@ export const claudeAdapter: AgentDefinition = {
     },
   },
   launch: {
+    linkInitialInput: true,
+    async availability() {
+      try {
+        await import('@anthropic-ai/claude-agent-sdk');
+        return {status:'available', reason:'Claude Agent SDK 已安装，账号和模型权限在启动会话时验证'};
+      } catch {
+        return {status:'unavailable', reason:'Claude Agent SDK 未安装或无法加载'};
+      }
+    },
     transferEnvironments: () => enabledClaudeProviders({includeSharedCodex:true})
       .filter(provider => (provider.status === 'ready' || provider.id.startsWith('_codex_')) && provider.models.length)
       .map(provider => ({id:claudeEnvironmentName(provider.id), name:provider.name, api_key_id:claudeKeyRoute(provider.id)})),
@@ -329,9 +339,9 @@ export const claudeAdapter: AgentDefinition = {
     invalidatePlatformKnowledge: async context => {
       (await import('./sdk-runtime.js')).claudeRuntime(requireNative(context))?.invalidatePlatformKnowledge();
     },
-    collaborationEnvironmentId: session => claudeEnvironmentId(session.agent_environment_id || 'anthropic'),
-    collaborationOptions: claudeCollaborationOptions,
-    validateCollaborationLaunch: validateClaudeCollaborationLaunch,
+    boundEnvironmentId: session => claudeEnvironmentId(session.agent_environment_id || 'anthropic'),
+    modelOptions: claudeCollaborationOptions,
+    validateSelection: validateClaudeCollaborationLaunch,
     supportsInitialClientId: true,
     prepare: async (context, task, resume, initialClientId) => {
       const nativeId = resume ? context.nativeId || undefined : randomUUID();

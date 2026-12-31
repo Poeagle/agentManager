@@ -2,7 +2,7 @@ import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
-import { ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
+import { reasoningEfforts, ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import { monitorModelUsage, type TurnUsage } from './usage.js';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -55,14 +55,6 @@ export function provider(source: ModelSource, context: AgentContext) {
   if (!selected || (context.environmentAccess && !context.environmentAccess(selected.id)))
     throw Error('请先选择有权使用的账号或 API Key');
   return selected;
-}
-
-// Only advertise the Responses models verified to accept all three efforts.
-// A provider alias or a chat-completions route alone is insufficient evidence.
-export function reasoningEfforts(model: string, chat: boolean): string[] {
-  return !chat && (model === 'gpt-6.2-sol' || model === 'gpt-6.3-astra')
-    ? ['default', 'low', 'medium', 'high']
-    : [];
 }
 
 // Only the instruction fields before the first user input are eligible. Never

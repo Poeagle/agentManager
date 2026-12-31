@@ -9,7 +9,7 @@ import {join} from 'path';
 import {watchSessionRuntime,stopSessionRuntimeWatches} from '../src/services/session-runtime-watch.js';
 import {subscribe} from '../src/services/event-store.js';
 import * as manager from '../src/services/session-manager.js';
-import * as promptContext from '../src/services/prompt-context.js';
+import * as promptContext from '../src/services/agents/codex/rollout.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from '../src/services/agents/codex/runtime-signals.js';
 import {createTestDatabase} from './helpers/database.js';
 const native='019ff001-4545-7454-8454-454545454545';

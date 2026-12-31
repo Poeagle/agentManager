@@ -576,6 +576,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'POST /api/scheduled-tasks/check': {
     fields: ['ok', 'times', 'checks'],
   },
+  'GET /api/sessions/launch-models': {fields: ['models']},
   'GET /api/scheduled-tasks/codex-models': {
     fields: ['models'],
   },

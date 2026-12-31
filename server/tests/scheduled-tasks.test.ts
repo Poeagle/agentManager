@@ -1069,9 +1069,40 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       .toMatchObject([{id:accepted.json().run.id,status:'success',session_id:'scheduled-held'}]));
   });
 
+  it('checks implicit account grants and preserves an explicit Claude provider at dispatch', async () => {
+    const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+    createClaudeProvider({id:'gateway',name:'Gateway',kind:'anthropic-compatible',apiKey:'fixture',
+      fields:{baseUrl:'https://gateway.example',models:['model-b'],defaultModel:'model-b'}});
+    const save=(settings:Record<string,unknown>)=>app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
+      project_id:'project-1',name:'Check',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',
+      timezone:'UTC',target_type:'new',new_cli_type:'claude',enabled:false,...settings}});
+    getDb().prepare("INSERT INTO agent_environment_user_access(environment_id,user_id,allowed,can_control) VALUES('claude-provider:anthropic',?,0,0)").run(ownerId);
+    expect((await save({})).statusCode).toBe(400);
+    const settings={new_environment_id:'claude-provider:gateway',new_model_preference:{model:'model-b',effort:''}};
+    expect((await save({...settings,new_model_preference:{model:'model-b',effort:'high'}})).statusCode).toBe(400);
+    const created=await save(settings);
+    expect(created.statusCode,created.body).toBe(200);
+    getDb().prepare("INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('scheduled-claude','project-1','Work','pending','session','claude',?)").run(ownerId);
+    manager.createSession.mockReturnValue({id:'scheduled-claude'});
+    manager.spawnSession.mockImplementation(async()=>{
+      expect(getDb().prepare("SELECT agent_environment_id FROM sessions WHERE id='scheduled-claude'").get()).toEqual({agent_environment_id:settings.new_environment_id});
+      const state=getDb().prepare("SELECT value FROM user_ui_state WHERE user_id=? AND key='session-control:scheduled-claude'").get(ownerId) as {value:string};
+      expect(JSON.parse(state.value)).toEqual(settings.new_model_preference);
+    });
+    const run=await app.inject({method:'POST',url:'/api/scheduled-tasks/'+created.json().task.id+'/run',headers:{cookie}});
+    expect(run.json().run.status,run.body).toBe('success');
+    expect(manager.spawnSession).toHaveBeenCalled();
+  });
+
   it('saves the selected Codex environment and applies its model before starting a scheduled session', async () => {
     catalog.mockResolvedValue([{model:'test-model',provider:'test-provider',efforts:[{value:'high'}],service_tiers:[{id:'fast'}]}]);
     const preference={model:'test-model',provider:'test-provider',effort:'high',service_tier:'fast'};
+    const deniedOverride = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
+      project_id:'project-1',name:'Codex',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',
+      target_type:'new',new_cli_type:'codex',new_environment_id:'native',new_model_preference:preference,enabled:false}});
+    expect(deniedOverride.statusCode).toBe(400);
+    expect(deniedOverride.json().error).toContain('无法配置');
+    getDb().prepare("INSERT INTO agent_environment_user_access(environment_id,user_id,allowed,can_control) VALUES('native',?,1,1)").run(ownerId);
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{project_id:'project-1',name:'Codex',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',target_type:'new',new_mode:'session',new_cli_type:'codex',new_environment_id:'native',new_model_preference:preference,enabled:false}});
     expect(created.statusCode).toBe(200);
     expect(created.json().task).toMatchObject({new_environment_id:'native',new_model_preference:preference});

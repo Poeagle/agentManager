@@ -4,7 +4,7 @@ import {getCodexEnvironment,environmentConnection} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {withCodexConnection} from './stream.js';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {CONTEXT_SCAN} from './context-scanner.js';
 import {publicTokenCounters} from '../../conversation-usage.js';
 

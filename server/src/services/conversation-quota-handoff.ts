@@ -11,7 +11,7 @@ import {linkConversationInputs,prepareScheduledInputContinuation,readInputHandof
 import {readConversation} from './conversation-reader.js';
 import {RetrySuperseded,type ConversationRetry} from './conversation-retry.js';
 import {broadcastEphemeral} from './event-store.js';
-import {nativeConversationId} from './session-identity.js';
+import {sessionBindingId,nativeConversationId} from './session-identity.js';
 import {getSession,newSessionConversation,type Session} from './session-manager.js';
 
 export const quotaHandoffEvent='session.quota-handoff';
@@ -34,7 +34,7 @@ export function readQuotaHandoffProgress(session:Session,userId:string):QuotaHan
   if(remaining<=0){progressBySession.delete(session.id);return null;}
   const native=nativeConversationId(session);
   if(native!==record.sourceNativeId&&native!==record.resultNativeId&&
-     !(record.progress.stage==='switching'&&(session.agent_environment_id||'native')===record.target?.id))return null;
+     !(record.progress.stage==='switching'&&sessionBindingId(session)===record.target?.id))return null;
   if(!canUseSessionEnvironment({...session,agent_environment_id:record.sourceEnvironmentId},userId)||
      record.target&&!canUseSessionEnvironment({...session,agent_environment_id:record.target.id},userId))return null;
   return {...record.progress,remaining_ms:remaining};
@@ -42,7 +42,7 @@ export function readQuotaHandoffProgress(session:Session,userId:string):QuotaHan
 
 function startQuotaHandoffProgress(session:Session,userId:string,native:string,reason:AccountHandoffReason,failedTurnId?:string) {
   const record:NonNullable<ReturnType<typeof progressBySession.get>>={
-    userId,sourceNativeId:native,sourceEnvironmentId:session.agent_environment_id||'native',
+    userId,sourceNativeId:native,sourceEnvironmentId:sessionBindingId(session),
     expiresAt:Date.now()+ACTIVE_PROGRESS_MS,
     progress:{stage:'checking',reason,source_account:sessionAccountLabels()(session).agent_account_label??null,
       target_account:null,failed_turn_id:failedTurnId??null},
@@ -92,12 +92,12 @@ export async function switchExhaustedConversation(
   session: Session,userId: string,payload: BriefPayload,
   options: {reason:AccountHandoffReason; failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:Set<string>; verify?:()=>Promise<void>},
 ) {
-  const adapter=agentForSession(session),native=nativeConversationId(session),environment=session.agent_environment_id||'native';
+  const adapter=agentForSession(session),native=nativeConversationId(session),environment=sessionBindingId(session);
   const context=sessionAgentContext(session,{actorUserId:userId});
   const validateSource=()=>{
     const current=getSession(session.id);
     if(!current||!native||!canHandoff(current,userId)||nativeConversationId(current)!==native||
-       (current.agent_environment_id||'native')!==environment||current.project_id!==session.project_id||agentForSession(current)!==adapter)
+       sessionBindingId(current)!==environment||current.project_id!==session.project_id||agentForSession(current)!==adapter)
       throw new RetrySuperseded('access_changed');
   };
   validateSource();
@@ -148,7 +148,7 @@ export async function switchExhaustedConversation(
         return;
       }
       const next=getSession(session.id),newNative=next&&nativeConversationId(next);
-      if(!next||!newNative||newNative===native||(next.agent_environment_id||'native')!==target.id||
+      if(!next||!newNative||newNative===native||sessionBindingId(next)!==target.id||
          next.project_id!==session.project_id||agentForSession(next)!==adapter||!canHandoff(next,userId))
         throw new RetrySuperseded('access_changed');
       report('switched',{resultNativeId:newNative});

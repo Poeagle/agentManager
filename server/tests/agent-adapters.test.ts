@@ -1,10 +1,10 @@
 import {targetSupportsQuota} from '../src/services/agents/scheduling.js';
 import {attachManagedAgent,observeAgentConversation,detachManagedAgents,isManagedAgentActive} from '../src/services/agents/host.js';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'fs';
+import {readFileSync,mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'fs';
 import {join} from 'path';import {tmpdir} from 'os';
 import Fastify from 'fastify';
-import {registerAgent,getAgent,agentContext,agentDescriptors} from '../src/services/agents/index.js';
+import {registerAgent,getAgent,agentContext,agentDescriptors,agentForSession} from '../src/services/agents/index.js';
 import {capabilities,type AgentDefinition,type AgentAdapter,type AgentControls} from '../src/services/agents/types.js';
 import {linkConversationInputs} from '../src/services/conversation-input-links.js';
 import {readConversation} from '../src/services/conversation-reader.js';
@@ -47,6 +47,28 @@ function fixture(path:string):AgentAdapter {
 let unregister:(()=>void)|undefined;
 afterEach(()=>{detachManagedAgents();unregister?.();unregister=undefined;vi.restoreAllMocks();});
 describe('provider-neutral agent features',()=>{
+ it('keeps engine identifiers and adapter imports out of common launch and access paths',()=>{
+  const files=[
+   ...['sessions','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
+   ...['agent-launch','ai-source','ai-source-discovery','ai-sandbox','provider-report-worker','scheduled-task-runner','agents/scheduling','engine-transfer','platform-ai/channel-session',
+    'platform-ai/channel-tabs','platform-ai/agents','user-daily-usage'].map(name=>'../src/services/'+name+'.ts'),
+   '../../dashboard/src/App.tsx',
+   ...['ProjectView','ChannelWorkspace','ScheduledTaskEditor','ProjectSessionCreateDialog','AgentProviderStatuses','SessionAccountStatus'].map(name=>'../../dashboard/src/components/'+name+'.tsx'),
+  ];
+  const engines=new Set(agentDescriptors().map(agent=>agent.id));
+  for(const file of files){
+   const source=readFileSync(new URL(file,import.meta.url),'utf8');
+   const literals=Array.from(source.matchAll(/['"]([a-z][a-z0-9_-]*)['"]/g),match=>match[1]);
+   expect(literals.filter(id=>engines.has(id)),file).toEqual([]);
+   if(!file.endsWith('/agent-launch.ts'))expect(source,file).not.toMatch(/\bspawnSession\s*\(/);
+   expect(source,file).not.toMatch(/\/agents\/[\w-]+\//);
+  }
+ });
+ it('resolves the active engine before legacy CLI and native identity fields',()=>{
+   expect(agentContext({agent_id:'pi',cli_type:'claude',native_session_id:'opaque:1'}).nativeId).toBe('opaque:1');
+   expect(agentForSession({agent_id:'pi',cli_type:'claude'}).descriptor.id).toBe('pi');
+   expect(agentForSession({codex_session_id:'legacy'}).descriptor.id).toBe('codex');
+ });
  it('registers an agent with an opaque native ID and its own log syntax, without a vendor branch',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'agent-contract-')),path=join(dir,'history.log');
   try{
@@ -184,4 +206,13 @@ describe('input capabilities', () => {
     const definition: AgentDefinition = { ...adapter, controls: {read: adapter.controls.read, validate: adapter.controls.validate} };
     expect(() => { unregister = registerAgent(definition); }).toThrow('controls.apply');
   });
+});
+
+it('requires the resume preparation method even for a reload-only adapter', () => {
+  const candidate = fixture('/unused');
+  Object.assign(candidate.descriptor.capabilities, {reload: true, launch: false, resume: false});
+  let dispose: (() => void) | undefined;
+  try {
+    expect(() => { dispose = registerAgent({...candidate, launch: {}}); }).toThrow(/launch.prepare/);
+  } finally { dispose?.(); }
 });

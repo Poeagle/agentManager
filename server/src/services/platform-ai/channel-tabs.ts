@@ -1,4 +1,4 @@
-import { preferredChannelCodexAccount } from '../agents/codex/account-status.js';
+import {coordinatorDefaults} from '../agents/index.js';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
@@ -147,7 +147,7 @@ export function channelTabs(userId: string) {
     id: profile.id, name: profile.name, channel_id: null, kind: null, enabled: true, prompt: profile.prompt,
     conversations: [{id: profile.conversation_id, session_id: profile.session_id, title: profile.name, updated_at: '', address: '', kind: 'web', can_send: true}],
   }));
-  const preferred = preferredChannelCodexAccount(userId);
+  const preferred = coordinatorDefaults(userId);
   return [...external, ...local].map(tab => ({...tab, preferred_account: preferred?.name ?? null}));
 }
 

@@ -34,7 +34,7 @@ import { canReplaceAgentConversation, readAgentRuntime, sessionAgentContext, ses
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
 import { inPlaceModelChoices } from '../services/agents/model-preferences.js';
 import type { AgentControls, ModelPreference } from '../services/agents/types.js';
-import { nativeConversationId } from '../services/session-identity.js';
+import {sessionBindingId,nativeConversationId } from '../services/session-identity.js';
 import { sessionPresenter } from '../services/session-labels.js';
 import { inspectSendGuard, sendGuardPolicy } from '../services/conversation-send-guard.js';
 import { prepareBriefSend } from '../shared/conversation-brief.js';
@@ -151,7 +151,7 @@ function sourceExecution(session: Session) {
   const adapter = agentForSession(session);
   return {
     agent_id: adapter.descriptor.id,
-    environment_id: adapter.launch.collaborationEnvironmentId?.(session) ?? session.agent_environment_id ?? null,
+    environment_id: adapter.launch.boundEnvironmentId?.(session) ?? session.agent_environment_id ?? null,
   };
 }
 
@@ -190,7 +190,7 @@ async function tabProgress(target: Session) {
   const unavailable = {agent_messages_available:false,latest_user_message:null,latest_agent_message:null,latest_final_message:null};
   const nativeId = nativeConversationId(target);
   if (!nativeId) return unavailable;
-  const page = await readConversation({...target,cli_type:target.cli_type || 'claude',project_path:sessionWorkspacePath(target)},
+  const page = await readConversation({...target,cli_type:agentForSession(target).descriptor.id,project_path:sessionWorkspacePath(target)},
     {limit:6,plainText:true}).catch(() => null);
   if (!page?.available) return unavailable;
   const recent = page.messages.filter(item => !item.presentation && item.text.trim() &&
@@ -554,7 +554,7 @@ function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typ
   if (!target || !agentDocsTabAccessible(target, 'write') || !canReadChannelConversation(channel, channel.user_id)
       || channel.user_id !== target.created_by_user_id)
     return { status:'rejected' as const, reason:'批次所属渠道访问权限已变化' };
-  if ((target.agent_environment_id || 'native') !== batch.environment_id)
+  if ((sessionBindingId(target)) !== batch.environment_id)
     return { status:'rejected' as const, reason:'批次所属渠道账号环境已切换' };
   if (nativeConversationId(target) !== batch.native_id)
     return { status:'rejected' as const, reason:'批次所属渠道原生会话已切换' };
@@ -588,7 +588,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
     const target = getSession(input.targetId);
     if (!target || !accessibleOwnedTab(input.userId,target.id,false,'write') || !agentDocsAllowed(target, 'write')
       || (scope && (!source || !collaborationStillAllowed(scope,source)))
-      || (target.agent_environment_id || 'native') !== expectedEnvironment || !canUseSessionEnvironment(target, input.userId)
+      || (sessionBindingId(target)) !== expectedEnvironment || !canUseSessionEnvironment(target, input.userId)
       || (expectedNative && nativeConversationId(target) !== expectedNative) || deliveryBlocked(target, target.id))
       throw rejectHandoff('消息来源、目标会话或账号已变化，消息尚未发送');
     return target;
@@ -717,7 +717,7 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
     text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id),
     native: nativeConversationId(target)!,
-    environment: target.agent_environment_id || 'native' }, scope);
+    environment: sessionBindingId(target) }, scope);
   db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, messageId);
   return { tab_id: id, message_id: messageId, ...receipt,
     ...(channelTask && !batchId && ['submitted','queued','accepted'].includes(receipt.status) &&
@@ -751,7 +751,7 @@ export async function relayChildAgentAttention(app: Parameters<typeof platformAp
     if (!target || !targetNative || !agentDocsAllowed(target, 'write') || deliveryBlocked(target, target.id)) return;
     const wake = `子 Agent 有待协调事项。用 agents 的 read_message 读取 message_id=${id}，按协作协议处理。MCP 未加载时用 agent-docs 的 read-message。`;
     const receipt = await submitHandoff(app, { targetId: target.id, userId: scope.userId, clientId: id, label, native: targetNative, projectSourceId: child.id,
-      text: handoffText(child.id, id, wake, task?.id, !!target.parent_session_id), environment: target.agent_environment_id || 'native' });
+      text: handoffText(child.id, id, wake, task?.id, !!target.parent_session_id), environment: sessionBindingId(target) });
     if (receipt.status === 'submitted' || receipt.status === 'queued')
       db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, id);
   });
@@ -1548,7 +1548,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         recordResult(scope, input.request_id, { tab_id: id });
         try {
           const data: SessionControlUpdate = await platformApi(app, scope.userId, 'PUT', `/api/sessions/${encodeURIComponent(id)}/controls`, {
-            execution: input.execution, expected_native_id: native, expected_environment_id: target.agent_environment_id || 'native',
+            execution: input.execution, expected_native_id: native, expected_environment_id: sessionBindingId(target),
           });
           return { tab_id: id, status: data.pending_status ?? 'applied',
             execution: executionSelection(data.pending ?? data) };
@@ -1565,7 +1565,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = z.strictObject({ environment_id: environmentId.optional() }).safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的环境标识' });
       const scope = readActor(req), target = accessibleOwnedTab(scope.userId, req.params.id);
-      if (!target || target.cli_type !== 'codex') return reply.code(404).send({ error: '找不到可访问的 Codex agent' });
+      if (!target || agentForSession(target).descriptor.environmentSelector !== 'account') return reply.code(404).send({ error: '找不到可访问的 Codex agent' });
       const path = `/api/sessions/${encodeURIComponent(target.id)}/environments`;
       const native = nativeConversationId(target);
       const binding = target.agent_environment_id;
@@ -1603,7 +1603,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return mutate(scope, 'switch-tab-environment', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
-        if (!target || target.cli_type !== 'codex' || !canControlTab(scope, target))
+        if (!target || agentForSession(target).descriptor.environmentSelector !== 'account' || !canControlTab(scope, target))
           return rejected('仅可切换自己有权控制的活动 Codex agent');
         const { request_id, tab_id, ...selection } = input;
         const current = sourceExecution(target).environment_id;
@@ -1658,7 +1658,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const allowed = environment_id && agent.descriptor.capabilities.launch &&
         (!req.query.agent_id || req.query.agent_id === agent_id) &&
         userCanUseToolForProject(scope.userId, scope.projectId, 'session', agent_id);
-      const environments = allowed && environment_id && scope.projectId ? await agent.launch.collaborationOptions?.(
+      const environments = allowed && environment_id && scope.projectId ? await agent.launch.modelOptions?.(
         scope.userId, scope.projectId, req.query.include_quota === 'true', environment_id,
       ) ?? [] : [];
       return { source_execution, environments };

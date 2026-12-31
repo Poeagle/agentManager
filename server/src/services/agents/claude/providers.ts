@@ -3,8 +3,9 @@ import {issueModelSecret,bindModelGateway} from '../model-gateway.js';
 import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} from '../codex/subscription.js';
 import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
-import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
-import { canUseApiKey, environmentRecord } from '../environment-access.js';
+import {deriveAgentSecret} from '../management-store.js';
+import {runtimeProviders,canUseApiKey} from '../provider-interop.js';
+import {environmentRecord} from '../environment-access.js';
 import { getDb } from '../../../db/index.js';
 import {
   openAgentSecret,

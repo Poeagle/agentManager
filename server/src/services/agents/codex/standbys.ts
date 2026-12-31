@@ -22,7 +22,7 @@ export async function reconcileStandbys(signal:AbortSignal,previousProjects=new 
   const eligible=rows.filter(row=>{
     const owner=row.created_by_user_id!;
     return isAdmin(owner)&&userHasPermission(owner,'agent_api','write')&&
-      userCanUseSessionTool(owner,row.id!,'codex','session','write')&&canControlEnvironment(sessionEnvironmentId(row),owner);
+      userCanUseSessionTool(owner,row.id!,'codex','session','write')&&canControlEnvironment(sessionEnvironmentId(row),owner,'codex');
   });
   syncStandbySources(new Set(eligible.map(row=>(row.native_session_id??row.codex_session_id)!)),onGap);
   const projects=new Set(eligible.map(row=>row.project_id).filter((id):id is string=>!!id));

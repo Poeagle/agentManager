@@ -16,7 +16,8 @@ import { ChannelInlineName } from './ChannelInlineName';
 import { ConversationBubble } from './ConversationTranscript';
 import './SessionConversation.css';
 
-const channelAgent = sessionAgent({agent_id:'codex'});
+// Archived transport messages may predate any engine binding.
+const channelAgent = {...sessionAgent({agent_id:'channel'}),label:'Agent'};
 const noNavigation = () => {};
 
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';

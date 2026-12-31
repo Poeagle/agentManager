@@ -1,7 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { openAgentSecret, readAgentManagement, runtimeProviders, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
+import {openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement} from '../src/services/agents/management-store.js';
+import {runtimeProviders} from '../src/services/agents/provider-interop.js';
 import { codexManagement, ensureManagedProviderCatalog, ensureSharedEngine, readModelConfigsForProvider, removeManagedProviderStorage, renameCodexProvider } from '../src/services/agents/codex/management.js';
 import { delimiter, join } from 'path';
 import { tmpdir } from 'os';

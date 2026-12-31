@@ -2,6 +2,7 @@ import type { AgentEnvironmentPort } from './types.js';
 import { deriveAgentSecret, type StoredProvider } from './management-store.js';
 
 export interface ModelAccount {
+  agent: string;
   id: string;
   kind: string;
   environment: string;
@@ -11,6 +12,7 @@ export interface ModelAccount {
 // Retain previously issued customer addresses and grants. No engine, process,
 // model or session ID participates in the account's public path.
 export function modelAccount(
+  agent: string,
   binding: string,
   environment: string,
   kind: string,
@@ -21,7 +23,7 @@ export function modelAccount(
   const id = deriveAgentSecret(
     'customer-source:' + JSON.stringify([binding, kind, login, endpoint, protocol]),
   ).slice(0, 24);
-  return { id, kind, environment, customerEligible: kind === 'API' || !!login };
+  return { agent, id, kind, environment, customerEligible: kind === 'API' || !!login };
 }
 
 export type ModelChoice = ReturnType<NonNullable<AgentEnvironmentPort['choices']>>[number] & {
@@ -116,4 +118,19 @@ export interface AccountSource extends Pick<
   'choices' | 'account' | 'route' | 'removed' | 'metadata'
 > {
   accepts(binding: string): boolean;
+}
+
+// Only advertise the Responses models verified to accept all three efforts.
+// A provider alias or a chat-completions route alone is insufficient evidence.
+export function reasoningEfforts(model: string, chat: boolean): string[] {
+  return !chat && (model === 'gpt-6.2-sol' || model === 'gpt-6.3-astra')
+    ? ['default', 'low', 'medium', 'high']
+    : [];
+}
+
+// Derive display metadata without opening a route or loading its API key.
+export function modelEffortChoices(models: string[], protocol: unknown) {
+  const entries = models.map(model => [model, reasoningEfforts(model, protocol==='chat_completions')] as const)
+    .filter(([,levels]) => levels.length);
+  return entries.length ? {reasoning_efforts: Object.fromEntries(entries)} : {};
 }

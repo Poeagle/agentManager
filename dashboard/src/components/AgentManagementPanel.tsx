@@ -1,3 +1,4 @@
+import {environmentSelector} from '../lib/agents';
 import {WalletUsageDetails} from './WalletUsageDetails';
 import {CustomerKeys} from './CustomerKeys';
 import {EngineChoices,UpstreamLibrary,keyColumnCount,KeyUsageCells,type KeyData,type KeyEditor} from './UpstreamLibrary';
@@ -398,8 +399,7 @@ function ConfigFileEditor({
       void queryClient.invalidateQueries({
         queryKey: ["agent-management", agentId],
       });
-      if (agentId === "codex")
-        void queryClient.invalidateQueries({
+      void queryClient.invalidateQueries({
           queryKey: ["conversation-controls"],
         });
       setTimeout(() => setSaved(false), 1800);
@@ -497,9 +497,7 @@ function ConfigFileEditor({
               重新读取
             </button>
             <span>
-              {agentId === "codex"
-                ? "保存后自动重启对应 Engine；当前会话不会自动迁移。"
-                : "保存后由 Claude Code 在后续请求中读取。"}
+              保存后自动重启对应 Engine，当前会话不会自动迁移。
             </span>
           </div>
         )}
@@ -617,6 +615,7 @@ function ProviderRateButton({agent,provider,field}:{
 }
 
 function ProviderEditor({
+  accountSelector,
   agentId,
   provider: initialProvider,
   defaults,
@@ -629,6 +628,7 @@ function ProviderEditor({
   apiMode = false,
   accountMode = false,
 }: {
+  accountSelector: boolean;
   agentId: string;
   provider: AgentProviderState;
   defaults: AgentManagementField[];
@@ -905,7 +905,7 @@ function ProviderEditor({
     const endpoint=fields.baseUrl?.trim();
     const options={providerId:provider.id,...(provider.id!=='native'||connectionChanged||provider.authentication.mode==='uninitialized'
       ? {endpoint,apiKey:fields.envKey||undefined} : {})};
-    const result=agentId==='codex'&&(provider.id!=='native'||nativeApi&&connectionChanged)
+    const result=accountSelector&&(provider.id!=='native'||nativeApi&&connectionChanged)
       ? await api.agentManagement.detectProvider(agentId,options)
       : await api.agentManagement.detectModels(agentId,options);
     if(!result.models.length)throw Error('Provider 未返回可用模型');
@@ -1570,8 +1570,8 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const rate = library?.rate ?? providerRate(row);
   const rateField = !readOnly && row.authMode==='api' && provider?.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly);
   const rateButton = rateField&&provider&&<ProviderRateButton agent={row.state.agent} provider={provider} field={library?.info?.upstreamRate!=null?{...rateField,value:String(library.info.upstreamRate)}:rateField}/>;
-  const codexEnvironmentCatalog=agentId==='codex'&&(row.authMode==='account'||row.environment?.kind==='account');
-  const quotaId=agentId==='codex'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
+  const codexEnvironmentCatalog=environmentSelector(agent)==='account'&&(row.authMode==='account'||row.environment?.kind==='account');
+  const quotaId=environmentSelector(agent)==='account'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
   const weekly = quotaId ? <CodexQuotaSummary id={quotaId}/>
     : row.authMode==='grok' && provider ? <GrokAllowanceSummary id={'provider:'+provider.id}/> : null;
   const balance = !enabled ? null : weekly ? <>{phone && '周额度剩余 '}{weekly}</>
@@ -1656,10 +1656,12 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     queryFn:()=>api.agentManagement.get(agent.id),
     enabled:dialog?.type === 'edit' && activeAgent === agent.id,
   }))});
+  const accountAgent = agents.find(({agent})=>environmentSelector(agent)==='account')?.agent;
+  const providerAgent = agents.find(({agent})=>environmentSelector(agent)==='provider')?.agent;
   const accounts = useQuery({
     queryKey:['codex-environment-management'],
     queryFn:()=>api.codexEnvironments.management(),
-    enabled:!readOnly && agents.some(item=>item.agent.id==='codex'),
+    enabled:!readOnly && !!accountAgent,
     retry:false,
     refetchInterval:query=>query.state.data?.environments.some(environment=>environment.enabled&&!environment.auth_mode) ? 10_000 : false,
   });
@@ -1668,11 +1670,11 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     && (provider.authentication.mode==='api' || !provider.authentication.mode && provider.fields.some(field=>field.key==='envKey'&&field.configured)
     && !!valueText(provider.fields.find(field=>field.key==='baseUrl')?.value));
   const allStates = agents.map(({state},index)=>states[index].data?.state ?? state);
-  const codex = allStates.find(state=>state.agent.id==='codex');
-  const liveProviders = useQueries({queries:(codex?.providers ?? []).map(provider=>liveProviderQuery('codex',provider))});
+  const codex = allStates.find(state=>environmentSelector(state.agent)==='account');
+  const liveProviders = useQueries({queries:(codex?.providers ?? []).map(provider=>liveProviderQuery(codex!.agent.id,provider))});
   const providerStates = new Map(liveProviders.flatMap(query=>query.data ? [[query.data.id,query.data] as const] : []));
   const providerRows: ProviderRow[] = allStates.flatMap(state=>{
-    const codex = state.agent.id==='codex';
+    const codex = environmentSelector(state.agent)==='account';
     const providers: ProviderRow[] = state.providers.map(provider=>{
       const environment = codex ? environments.find(item=>item.id===(provider.id==='native'?'native':`provider:${provider.id}`)) : undefined;
       const liveProvider = codex ? providerStates.get(provider.id) ?? provider : provider;
@@ -1690,14 +1692,14 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
       };
     });
     if (codex) for (const environment of environments.filter(item=>item.kind==='account')) providers.push({
-      key:`codex:${environment.id}`,state,environment,name:environment.name,connection:environment.connection?.username,
+      key:`${state.agent.id}:${environment.id}`,state,environment,name:environment.name,connection:environment.connection?.username,
       auth:environment.auth_mode==='api'?'API Key':environment.auth_mode==='account'?'账号':'SSH',
       authMode:environment.auth_mode,
       balanceId:environment.auth_mode==='api'?environment.id:undefined,
     });
     return providers;
   });
-  const accountRows = phone || readOnly || settingsPage!=='accounts' ? [] : providerRows.filter(row=>row.state.agent.id==='codex'&&row.authMode==='account'
+  const accountRows = phone || readOnly || settingsPage!=='accounts' ? [] : providerRows.filter(row=>environmentSelector(row.state.agent)==='account'&&row.authMode==='account'
     && (row.environment?.enabled ?? row.provider?.enabled));
   const accountIdentities = useQueries({queries:accountRows.map(row=>{
     const id=row.environment?.id??'native';
@@ -1737,7 +1739,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const refresh = () => {
     void client.invalidateQueries({queryKey:['projects']});
     void catalog.refetch();
-    if (!readOnly && agents.some(item=>item.agent.id==='codex')) void accounts.refetch();
+    if (!readOnly && !!accountAgent) void accounts.refetch();
     states.forEach(query=>{ if (query.data) void query.refetch(); });
     void client.invalidateQueries({queryKey:['agent-provider']});
     void client.invalidateQueries({queryKey:['codex-account-details']});
@@ -1750,7 +1752,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const editEnvironment = editRow?.environment;
   const editNativeApi = editProvider?.id==='native' && editRow?.authMode==='api';
   const title = editRow ? `${readOnly ? '查看' : '编辑'} Provider · ${editRow.name}`
-    : dialog?.type === 'add' && dialog.agentId === 'claude' ? '添加 Anthropic Messages' : '添加官方账号';
+    : dialog?.type === 'add' && dialog.agentId === providerAgent?.id ? '添加 Anthropic Messages' : '添加官方账号';
   const toggleDetails = () => {
     if (dialog?.type !== 'edit' || busy || !confirmDiscard()) return;
     setDirty(false);
@@ -1765,7 +1767,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const entries=table.rows.map(row=>entry(row));
   const legacy=rows.filter(isApi).map(row=>({id:row.key,provider:row.provider!,origin:row.state.agent.label,status:rowStatus(row),balanceId:row.balanceId,content:(key:KeyData)=>entry(row,key)}));
   const emptyMessage = pageRows.length ? '没有符合筛选条件的 Provider' : '暂无配置';
-  const add = readOnly || catalog.isPending ? undefined : ()=>setDialog({type:'add',agentId:'codex',kind:'account'});
+  const add = readOnly || catalog.isPending || !accountAgent ? undefined : ()=>setDialog({type:'add',agentId:accountAgent.id,kind:'account'});
   const tabs=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">
     {([['api','API 上游'],['accounts','官方账号'],['models','模型资料']] as const).map(([id,label])=>
       <button type="button" key={id} role="tab" aria-selected={settingsPage===id} onClick={()=>{setSettingsPage(id);setSearch('');}}>{label}</button>)}
@@ -1788,7 +1790,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   return <div className="agent-management-page">
     {settingsPage==='api'?<>
       <UpstreamLibrary nav={tabs} addProvider={!readOnly && <button type="button" className="agent-management-button"
-        disabled={catalog.isPending} onClick={()=>setDialog({type:'add',agentId:'claude',kind:'api'})}>Anthropic Messages</button>} readOnly={readOnly} upstreams={catalog.data?.upstreams??[]} legacy={legacy} engines={engines}
+        disabled={!providerAgent} onClick={()=>providerAgent && setDialog({type:'add',agentId:providerAgent.id,kind:'api'})}>Anthropic Messages</button>} readOnly={readOnly} upstreams={catalog.data?.upstreams??[]} legacy={legacy} engines={engines}
         refresh={refresh} loading={catalog.isFetching} renderKey={props=><ApiProviderForm shared={props} agentId="" current={props.current}
           readOnly={readOnly} onClose={finish} onEditingChange={props.onEditingChange} onBusyChange={props.onBusyChange}/>}/>
       {catalog.isError&&<div role="alert" className="agent-management-error-box">{catalog.error.message}</div>}
@@ -1810,17 +1812,17 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     </>}
     {dialog && <Dialog appearance="manager" className="agent-provider-dialog" title={title} size="image" width={1160}
       maxWidth="calc(100vw - 32px)" busy={busy} onClose={close} initialFocus={dialogStart}
-      actions={dialog.type==='edit' && editRow?.state.agent.id==='codex' &&
+      actions={dialog.type==='edit' && environmentSelector(editRow?.state.agent)==='account' &&
         (editEnvironment?.kind==='account'||editProvider?.id==='native'&&!editNativeApi) && !dialog.accountDetails &&
         <button type="button" className="agent-management-button" disabled={busy} onClick={toggleDetails}>配置文件与状态</button>}>
       <div ref={dialogStart} tabIndex={-1} className="agent-provider-dialog-content">
       {dialog.type==='add' ? <>
         <div className="agent-provider-dialog-options">
-          {dialog.agentId==='codex' && <label className="agent-management-field"><span>接入类型</span><select aria-label="Provider 接入类型" value={dialog.kind} disabled={busy} onChange={event=>{
+          {dialog.agentId===accountAgent?.id && <label className="agent-management-field"><span>接入类型</span><select aria-label="Provider 接入类型" value={dialog.kind} disabled={busy} onChange={event=>{
             if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'|'gemini'}); }
           }}><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option><option value="gemini">Gemini 订阅</option></select></label>}
         </div>
-        {dialog.agentId==='claude'?<ClaudeProviderEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
+        {dialog.agentId===providerAgent?.id?<ClaudeProviderEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
           : <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>}
@@ -1828,13 +1830,13 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
         {editRow.state.providerManagement?.editor==='api' && editProvider ?
           <ApiProviderForm key={editRow.key} agentId={editRow.state.agent.id} current={editProvider}
             readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>
-          : editRow.state.agent.id==='claude' && editProvider ?
+          : environmentSelector(editRow.state.agent)==='provider' && editProvider ?
           <ClaudeProviderEditor key={editRow.key} provider={editProvider} readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
           : dialog.accountDetails && (editEnvironment?.kind==='account' || editProvider?.id==='native' && !editNativeApi) ?
             <CodexAccountProvider key={editRow.key} environment={editEnvironment ?? {id:'native',name:editRow.name,kind:'native',enabled:editProvider!.enabled,allowed_user_ids:null}} readOnly={readOnly} onDirtyChange={setFileDirty} nativeInfo={editProvider} onNativeEdit={toggleDetails}/>
           : editEnvironment?.kind==='account' ?
             <CodexAccountProviderEditor key={editRow.key} environment={editEnvironment} readOnly={readOnly} inDialog onSaved={finish} onRemoved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : editProvider && <ProviderEditor key={editRow.key} agentId={editRow.state.agent.id} provider={editProvider}
+          : editProvider && <ProviderEditor key={editRow.key} accountSelector={environmentSelector(editRow.state.agent)==='account'} agentId={editRow.state.agent.id} provider={editProvider}
             defaults={editRow.state.defaults ?? []} nativeApi={editNativeApi} apiMode={editRow.authMode==='api'} accountMode={editRow.authMode==='account'} readOnly={readOnly}
             onDirtyChange={setDirty} onFileDirtyChange={setFileDirty} onBusyChange={setBusy} onRemoved={finish}/>}
       </>}

@@ -30,6 +30,15 @@ flowchart TB
 
 ### 创建 agent 和复用账号
 
+网页、协作、每次新建的定时任务、渠道和 superAgent 共用 `services/agent-launch.ts`。入口提供项目或渠道授权、工作目录、首条输入和来源。定时任务负责时间窗口、运行记录和自动化身份。渠道负责聊天绑定和并发去重。入口不拼接原生启动参数，不指定模型、推理强度或服务档位。项目默认引擎和协调入口默认引擎在 `agents/index.ts` 集中选择，已有绑定不随默认值变化。
+
+- 平台按 `capabilities.launch` 和项目权限过滤引擎，按 `environmentSelector` 或 `launch_providers` 选账号。账号来源携带自身引擎身份，使用权和控制权分别由适配器检查。省略账号时检查 `launch.defaultEnvironmentId` 或 `environment.canUseDefault`。持久化前使用 `environment.storageId` 规范化账号。
+- 需要选模型时由 `launch.modelOptions` 返回目录，`launch.validateSelection` 校验选择。默认启动无需先查目录。定时任务保存和运行分别检查。创建事务内复核权限和项目路径，同时保存宿主、账号与模型。使用已预留的空会话也要完成这些检查。
+- `session-manager.spawnSession` 统一串行化启动、调用 `launch.prepare`、关联首条输入、记录原生身份和发布状态。`launch.supportsInitialClientId` 是首条消息身份的唯一声明。适配器可用 `launch.linkInitialInput` 要求提前建立输入关联。确定失败只更新仍在启动的记录，提交结果未知时保留记录供查证。
+- 读取已有会话时优先使用 `agent_id`，旧记录按 `cli_type` 和历史原生字段识别。并发检查中的 `native` 表示隐式绑定，实际查询使用适配器声明的账号 ID。历史字段与旧版 Claude 磁盘历史、Codex 定时模型查询接口在既有数据与客户端迁移完毕后才能移除。
+
+独立文本推理和客户端发现使用 `agents/auxiliary-clients.ts` 单独登记可用客户端。原生登录、参数、响应和额度错误解析由对应适配器负责。常规用量使用各引擎的统计接口，现有账号额度对账由 Codex 账本提供，其他引擎不推算额度。
+
 创建时按引擎展示一项「账号 / API Key」，其中包含已授权的可用账号和 API。切换引擎按来源标识匹配，创建后固定环境，撤权、模型不兼容或来源失效时拒绝请求。原生会话保留自身的历史、工具和恢复协议。托管引擎通过 ModelSource 选择模型和推理强度。使用权不包含环境控制权、凭据导出或将订阅转换成 API Key 的权限。
 
 Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Freehand、Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。

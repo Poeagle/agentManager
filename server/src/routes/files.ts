@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../services/agents/registry.js';
 import {listArtifacts} from '../services/agent-artifacts.js';
 import { FastifyPluginAsync, type FastifyRequest } from 'fastify';
 import { readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
@@ -146,7 +147,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       for (const candidate of candidates) {
         const session = getSession(candidate.id);
         if (!session || query.project_id !== undefined && session.project_id !== query.project_id
-          || !userCanUseSessionTool(req.user!.id, session.id, session.agent_id || session.cli_type || 'claude', session.mode === 'terminal' ? 'terminal' : 'session')
+          || !userCanUseSessionTool(req.user!.id, session.id, sessionAgentId(session), session.mode === 'terminal' ? 'terminal' : 'session')
             && !userCanReadArchivedOwnedSession(req.user!.id,session.id)) continue;
         if (candidate === absent) {
           const root = tabStorageRoot();
@@ -231,7 +232,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
         directory&&directory.split('/').some(p=>!p||p.startsWith('.')||p.includes('\\')||p.includes('\0'))||
         typeof offset!=='string'||!/^\d{1,6}$/.test(offset))return reply.code(400).send({error:'交付物目录参数无效'});
     const session=getSession(id),user=req.user!.id;
-    if(!session||session.created_by_user_id!==user||(!userCanUseSessionTool(user,id,session.agent_id||session.cli_type||'claude',
+    if(!session||session.created_by_user_id!==user||(!userCanUseSessionTool(user,id,sessionAgentId(session),
         session.mode==='terminal'?'terminal':'session')&&!userCanReadArchivedOwnedSession(user,id)))return reply.code(403).send({error:'无权查看该 agent 的交付物'});
     return listArtifacts(id,directory,Number(offset),()=>req.raw.destroyed);
   });

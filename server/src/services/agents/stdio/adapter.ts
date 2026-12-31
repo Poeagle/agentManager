@@ -8,7 +8,7 @@ import { capabilities, type AgentContext, type VerifiedExecutionInput, type Agen
 import { readModelPreference } from '../model-preferences.js';
 import { contextDetails } from './context-breakdown.js';
 import { Journal, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
-import { provider, reasoningEfforts } from './provider.js';
+import { provider } from './provider.js';
 import type { Driver } from './protocol.js';
 import {findExecutable} from '../management-cli.js';
 import {registerApiSource} from '../api-keys.js';
@@ -36,9 +36,7 @@ export function stdioAdapter(
   const providers: NonNullable<import('../types.js').AgentEnvironmentPort['choices']> = available;
   // Use the same model capabilities for discovery, startup and in-place changes.
   function effortsFor(selected: ModelChoice) {
-    let chat: boolean | undefined;
-    return (model: string) => controlEfforts(selected.reasoning_efforts?.[model]
-      ?? reasoningEfforts(model, chat ??= source.route(selected.id).chat));
+    return (model: string) => controlEfforts(selected.reasoning_efforts?.[model] ?? []);
   }
   const descriptor: AgentDefinition['descriptor'] = {
     id,
@@ -212,7 +210,11 @@ export function stdioAdapter(
       },
     },
     environment: {
-      choices: providers,
+      choices: user => providers(user).map(choice => {
+        const efforts = effortsFor(choice);
+        const entries = choice.models.map(model => [model, efforts(model)] as const).filter(([, levels]) => levels.length);
+        return entries.length ? {...choice, reasoning_efforts: Object.fromEntries(entries)} : choice;
+      }),
       canUse: (env, user) => source.choices(user, env).some((p) => p.id === env),
       canControl: () => false,
     },
@@ -266,8 +268,8 @@ export function stdioAdapter(
       supportsInitialClientId: true,
       transferEnvironments: providers,
       supportsAccountTransfer: true,
-      collaborationEnvironmentId: (s) => s.agent_environment_id ?? '',
-      collaborationOptions: async (user, _project, quota, env) =>
+      boundEnvironmentId: (s) => s.agent_environment_id ?? '',
+      modelOptions: async (user, _project, quota, env) =>
         providers(user)
           .filter((p) => !env || p.id === env)
           .map((p) => {
@@ -281,7 +283,7 @@ export function stdioAdapter(
               ...(quota ? { quota: { status: 'unknown' as const, windows: [] } } : {}),
             };
           }),
-      validateCollaborationLaunch: async (user, _project, s) => {
+      validateSelection: async (user, _project, s) => {
         const p = providers(user).find((item) => item.id === s.environment_id);
         const model = s.model_id ?? p?.defaultModel;
         if (!p || !model || !p.models.includes(model) || s.service_tier ||
@@ -422,7 +424,6 @@ export function stdioAdapter(
       supportsProjectAutomation: driver.supportsProjectAutomation,
       supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
-      supportsInitialClientIdentity: true,
       messageId,
       submit: async (c, text, clientId, attachments, options) => {
         if (draining || (attachments?.length && !driver.supportsAttachments) || options?.afterCurrentTurn) return false;

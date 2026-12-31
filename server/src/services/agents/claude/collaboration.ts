@@ -1,8 +1,8 @@
 import { canUseClaudeEnvironment, claudeEnvironmentId, claudeProviderModelsForEnvironment, enabledClaudeProviders } from './providers.js';
 import { canUseEnvironment } from '../environment-access.js';
-import type { AgentCollaborationEnvironment, AgentCollaborationSelection } from '../types.js';
+import type { AgentLaunchEnvironment, AgentLaunchSelection } from '../types.js';
 
-export async function claudeCollaborationOptions(userId: string, _projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]> {
+export async function claudeCollaborationOptions(userId: string, _projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentLaunchEnvironment[]> {
   const environments = [{ id: 'anthropic', name: 'Anthropic 原生' },
     ...enabledClaudeProviders({includeSharedCodex:true}).filter(provider => provider.id !== 'anthropic').map(provider => ({ id: `claude-provider:${provider.id}`, name: provider.name }))];
   return environments.filter(env => claudeEnvironmentId(env.id) === environmentId && canUseEnvironment('claude', env.id, userId)).map(env => ({
@@ -12,7 +12,7 @@ export async function claudeCollaborationOptions(userId: string, _projectId: str
   }));
 }
 
-export async function validateClaudeCollaborationLaunch(userId: string, _projectId: string, selection: AgentCollaborationSelection) {
+export async function validateClaudeCollaborationLaunch(userId: string, _projectId: string, selection: AgentLaunchSelection) {
   const environment = selection.environment_id || 'anthropic';
   if (!canUseClaudeEnvironment(claudeEnvironmentId(environment), userId)) return { error: '当前身份无法使用该 Claude 环境' };
   if (selection.reasoning_effort || selection.service_tier) return { error: '当前 Claude 适配器未提供独立推理强度和速度档位' };

@@ -10,14 +10,13 @@ import { prepareBriefSend, type BriefPayload } from '../../shared/conversation-b
 import { agentDocsBatchLimits, rebindActiveAgentDocsBatches } from '../agent-docs-batches.js';
 import { progressExcerpt } from './tab-progress.js';
 import { channelDelegation, channelReportPending } from '../agent-docs.js';
-import { agentForSession } from '../agents/index.js';
+import { agentForSession, coordinatorDefaults } from '../agents/index.js';
 import { AgentSubmissionError } from '../agents/submission.js';
-import { preferredChannelCodexAccount } from '../agents/codex/account-status.js';
-import { saveModelPreference } from '../agents/model-preferences.js';
-import { compactSessionConversation, createSession, getSession, newSessionConversation, resumeSessionById, spawnSession } from '../session-manager.js';
-import { nativeConversationId } from '../session-identity.js';
-import { canHandoffSessionAccount, canReplaceAgentConversation, readAgentRuntime, sessionAgentContext,
-  sessionHandoffTargets, sessionWorkspacePath, trySessionHandoffTargets } from '../agents/session.js';
+import {createAgentSession,startAgentSession} from '../agent-launch.js';
+import { compactSessionConversation, getSession, newSessionConversation, resumeSessionById } from '../session-manager.js';
+import {sessionBindingId,nativeConversationId } from '../session-identity.js';
+import { canReplaceAgentConversation, readAgentRuntime, sessionAgentContext,
+  sessionWorkspacePath } from '../agents/session.js';
 import { readConversation, type ConversationMessage } from '../conversation-reader.js';
 import type { ConversationRetry } from '../conversation-retry.js';
 import { withConversationInput } from '../conversation-input-queue.js';
@@ -66,11 +65,7 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
       if (current.session_id) return getSession(current.session_id)!;
       // Web agents reserve the workspace with their server-generated ID before first open.
       const reserved = !current.channel_id && current.external_chat_id === 'manager:'+current.id ? current.id : undefined;
-      const created = createSession('', current.title, undefined, 'codex', userId, 'session', undefined, reserved);
-      const account = preferredChannelCodexAccount(userId);
-      db.prepare("UPDATE sessions SET agent_id='codex', agent_session_host='managed', agent_environment_id=? WHERE id=?")
-        .run(account?.id ?? null, created.id);
-      if (account) saveModelPreference(userId, created.id, {model:'gpt-6-luna', effort:'max', service_tier:'priority'});
+      const created = createAgentSession(coordinatorDefaults(userId), {path:'', task:current.title, reservedId:reserved});
       db.prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?').run(created.id, current.id);
       return getSession(created.id)!;
     })();
@@ -81,53 +76,15 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
     if (!userCanUseSessionTool(userId, session.id, engine, 'session', 'write'))
       throw new ChannelError('没有渠道会话或账号的使用权限', 403, true);
     if (nativeConversationId(session)) return session;
-    const setEnvironment=db.prepare('UPDATE sessions SET agent_environment_id=? WHERE id=? AND native_session_id IS NULL');
-    const start=async()=>{
-      db.prepare("UPDATE sessions SET status='launching' WHERE id=?").run(session.id);
-      try { await spawnSession(session.id,workspace,'', engine); }
-      catch(error) {
-        db.prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(session.id);
-        throw error;
-      }
-    };
     try {
-      await start();
-    } catch (error) {
-      const context=sessionAgentContext(session,{actorUserId:userId});
-      const adapter=agentForSession(session);
-      const verify=async()=>{
+      await startAgentSession(session,workspace,{handoff:{userId,verifyAccess(){
         const current=getConversation(conversation.id);
-        const target=getSession(session.id);
-        if (!current || current.session_id!==session.id || !target || nativeConversationId(target) ||
-            !canHandoffSessionAccount(target,userId))
-          throw new ChannelError('渠道会话或账号权限已变化',403,true);
+        if (!current || current.session_id!==session.id) throw new ChannelError('渠道会话已变化',403,true);
         assertChannelWrite(current,userId);
-      };
-      try {
-        const current=getSession(session.id);
-        if (!current || nativeConversationId(current) || !canHandoffSessionAccount(current,userId) ||
-            !adapter.quota.handoffReason?.(context,error)) throw error;
-        const visited=new Set([session.agent_environment_id||'native']);
-        const ready=await trySessionHandoffTargets(context,sessionHandoffTargets(context,visited),visited,verify,async(target,eligible)=>{
-          if (!eligible()) return;
-          if (!setEnvironment.run(target.id==='native'?null:target.id,session.id).changes) return;
-          try {
-            await start();
-            const started=getSession(session.id);
-            if (started && nativeConversationId(started)) return true;
-            throw new ChannelInputRetry('渠道原生会话尚未就绪');
-          } catch(candidateError) {
-            const current=getSession(session.id);
-            if (!current || nativeConversationId(current) ||
-                candidateError instanceof AgentSubmissionError && candidateError.submission==='unknown') throw candidateError;
-            setEnvironment.run(session.agent_environment_id,session.id);
-          }
-        });
-        if (!ready) throw error;
-      } catch (failure) {
-        if (failure instanceof ChannelError) throw failure;
-        throw new ChannelError(failure instanceof Error ? failure.message : '渠道原生会话启动失败',503);
-      }
+      }}});
+    } catch (failure) {
+      if (failure instanceof ChannelError || failure instanceof AgentSubmissionError && failure.submission==='unknown') throw failure;
+      throw new ChannelError(failure instanceof Error ? failure.message : '渠道原生会话启动失败',503);
     }
     return getSession(session.id)!;
   }).finally(() => launches.delete(conversation.id));
@@ -252,7 +209,7 @@ function channelSendGuard(error: unknown, nativeId: string) {
 async function prepareChannelInputReplacement(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
   session: Session, nativeId: string, payload: BriefPayload, signal: AbortSignal, assertSource: () => void, isReport: boolean, reminder: boolean) {
   const { user_id: userId } = conversation;
-  const environment = session.agent_environment_id || 'native';
+  const environment = sessionBindingId(session);
   const adapter = agentForSession(session);
   const assertBinding = (expectedNative?: string,expectedEnvironment=environment) => {
     signal.throwIfAborted();
@@ -260,7 +217,7 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
     if (!current) throw new ChannelError('渠道会话不可访问', 404, true);
     assertChannelWrite(current, userId);
     const target = current.session_id === session.id && getSession(session.id);
-    if (!target || (target.agent_environment_id || 'native') !== expectedEnvironment ||
+    if (!target || (sessionBindingId(target)) !== expectedEnvironment ||
         agentForSession(target) !== adapter || (expectedNative && nativeConversationId(target) !== expectedNative))
       throw new ChannelInputRetry('渠道会话已变化，等待重新核对');
     // A bound channel owner can continue their own standalone conversation
@@ -413,7 +370,7 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       let reminder = reminderNativeId === nativeId;
       if (!reminder) {
         try {
-          await submitInput(payload,nativeId,session.agent_environment_id||'native',!!retained);
+          await submitInput(payload,nativeId,sessionBindingId(session),!!retained);
           return;
         } catch (error) {
           const guard = channelSendGuard(error, nativeId);
@@ -726,7 +683,7 @@ export async function channelNoticesForInput(sessionId: string, userId: string) 
   const session = getSession(sessionId);
   const nativeId = session && nativeConversationId(session);
   if (!session || !nativeId) return {message_id:null,notices:[]};
-  const page = await readConversation({...session,cli_type:session.cli_type || 'codex',project_path:sessionWorkspacePath(session)},
+  const page = await readConversation({...session,cli_type:agentForSession(session).descriptor.id,project_path:sessionWorkspacePath(session)},
     {limit:120,plainText:true});
   const history = linkConversationInputs(sessionId,nativeId,page.messages).reverse();
   const input = history.find(item => item.role === 'user' && !item.queued);

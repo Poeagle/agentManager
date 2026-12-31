@@ -1,4 +1,4 @@
-import { modelAccount, useChatCompletions, type ModelSource } from '../model-source.js';
+import { modelEffortChoices, modelAccount, useChatCompletions, type ModelSource } from '../model-source.js';
 import { refreshStoredProviderBilling } from '../provider-billing.js';
 import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
 import { getDb } from '../../../db/index.js';
@@ -83,7 +83,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         const item = owner.choices(user).find((o) => o.id === owner.bindingFor(p.id));
         return item ? [{ ...item, id, name: p.name, api_key_id:p.id }] : [];
       }
-      const { allowedUsers, models, defaultModel } = forEngine(p,agent).fields;
+      const { allowedUsers, models, defaultModel, protocol } = forEngine(p,agent).fields;
       if (
         p.kind !== 'api' ||
         (Array.isArray(allowedUsers) && !allowedUsers.includes(user)) ||
@@ -93,7 +93,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       )
         return [];
       return [
-        { id, name: p.name, api_key_id:apiAlias(agent,p.id), models, defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
+        { id, name: p.name, api_key_id:apiAlias(agent,p.id), models, ...modelEffortChoices(models,protocol), defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
       ];
     });
     if(localOnly)return local;
@@ -114,7 +114,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       const p=all().find(item=>binding(item)===id);
       if (!p?.enabled) fail('Provider 不可用');
       if(p.kind==='shared_api') return owner.account(user,owner.bindingFor(p.id));
-      return modelAccount(owner.bindingFor(apiAlias(agent,p.id)), id, 'API', undefined,
+      return modelAccount(agent, owner.bindingFor(apiAlias(agent,p.id)), id, 'API', undefined,
         p.fields.baseUrl,p.fields.protocol);
     },
     choices: (user, id) => {

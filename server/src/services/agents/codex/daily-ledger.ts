@@ -1,0 +1,173 @@
+import type Database from 'better-sqlite3';
+import {realpathSync} from 'node:fs';
+import {receiptLookup} from './usage-partitions.js';
+import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './usage-sources.js';
+import {workspaceAgentId} from '../../super-agent-usage.js';
+import {dailyActor,dailyAttribution,dailyStatement,dayRange} from '../../daily-usage-facts.js';
+import {dailyBindings,dailyReceipts,projectBindings} from '../../daily-usage-bindings.js';
+import {statisticsSchemas} from '../../../db/statistics-database.js';
+import {userProjectIds} from '../../../auth.js';
+
+// Only match a missing sender when both the native receipt and the workspace agree.
+function dailyEvidence(db:Database.Database,priceFilter?:string,narrow=false,live=false,scoped=false) {
+  const bindings = dailyReceipts(db,priceFilter,narrow,scoped);
+  const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
+  if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return bindings+', '+empty;
+  registerUsageLedger(db);
+  if(!workspaceRegistered.has(db)){
+    const identify=workspaceAgentId();
+    db.function('daily_workspace_agent',{deterministic:true},(cwd:unknown)=>typeof cwd==='string'?identify(cwd)?.id??null:null);
+    workspaceRegistered.add(db);
+  }
+  return `${bindings}, ${projectBindings('b.binding_owner',true,'bound_projects')},
+    missing_turns AS MATERIALIZED (
+      SELECT i.source,i.turn,b.binding_owner actor,b.project,b.channel,b.original_tab,b.environment,b.receipt_native_id native_id
+      FROM inputs i JOIN bound_projects b ON b.receipt_source=i.source
+      LEFT JOIN unique_messages u USING(source,message)
+      LEFT JOIN attempts a ON a.source=i.source AND (a.client=i.client OR a.message=i.message)
+      LEFT JOIN verified v ON v.source=i.source AND v.turn=i.turn AND v.message=i.message
+      WHERE b.agent='codex' AND b.binding_owner IS NOT NULL AND (b.project IS NOT NULL OR b.channel IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM eligible_turns e WHERE e.source=i.source AND e.turn=i.turn)
+      GROUP BY i.source,i.turn
+      HAVING count(u.message)=count(*) AND count(*) FILTER(WHERE a.operation IS NOT NULL AND
+        (v.message IS NULL OR a.actor IS NOT b.binding_owner OR a.project IS NOT b.project OR a.state='failed'))=0
+    ), recovered AS MATERIALIZED (
+      SELECT DISTINCT s.source,r.request_id,s.actor
+      FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
+      CROSS JOIN day_receipts r ON r.source=s.source AND r.input_id=i.message
+      CROSS JOIN ${live?'codex_usage_live':receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
+      WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND l.metadata->>'$._turn'=s.turn
+        AND (EXISTS(SELECT 1 FROM projects d WHERE d.id=s.project AND d.path=l.cwd)
+          OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
+    )`;
+}
+// Join only unique receipt matches back to the account ledger. Ambiguous
+// matches stay in the denominator without attributing them to a user.
+// A null binding may also mean multiple owners. Keep such sessions out
+// of the directory fallback, including retained tabs after deletion.
+// Begin with the native ids present in the CSV. Keep the time and account
+// checks on the same physical shard as the source, including dirty days.
+function accountSourcesSql(db:Database.Database,scoped:boolean,versions=false){
+  if(scoped)return `WITH requested AS MATERIALIZED (
+    SELECT DISTINCT value FROM json_each(@sessions) WHERE value IS NOT NULL
+  ), today AS MATERIALIZED (
+    ${statisticsSchemas(db).map(schema=>`SELECT s.source,s.agent,s.environment,s.native_id${versions?',s.revision,hex(v.revision) AS receipt_revision':''}
+      FROM requested q CROSS JOIN ${schema}.session_statistics_sources s
+      ${versions?`LEFT JOIN ${schema}.statistics_report_versions v ON v.source=s.source`:''}
+      WHERE s.agent='codex' AND s.environment=@account AND s.native_id=q.value
+        AND (EXISTS(SELECT 1 FROM ${schema}.statistics_daily d WHERE d.source=s.source
+          AND d.day ${dayRange} AND d.last_ms>=@start AND d.first_ms<@end)
+          OR EXISTS(SELECT 1 FROM ${schema}.statistics_day_changes c WHERE c.source=s.source AND c.day ${dayRange}))`).join(' UNION ALL ')}
+  )`;
+  return `WITH today AS MATERIALIZED (
+    SELECT source FROM (
+      SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
+      UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
+    ) JOIN session_statistics_sources USING(source) WHERE agent='codex' AND environment=@account
+  )`;
+}
+const platformSessions=`platform_sessions AS MATERIALIZED (
+    SELECT b.receipt_native_id AS native_id FROM bindings b
+    LEFT JOIN tracked t ON t.source=b.receipt_source
+    WHERE b.binding_owner IS NOT NULL OR t.source IS NOT NULL
+      OR EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id=b.agent AND s.native_session_id=b.native_id
+        AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.created_by_user_id IS NOT NULL)
+      OR EXISTS(SELECT 1 FROM session_tab_usage_sources h WHERE h.source=b.source AND h.owner_id IS NOT NULL)
+  )`;
+
+// The scanner and platform lifecycle writer advance the source revision
+// with input evidence. Receipt corrections have their own version. Resolve
+// mutable ownership (including ancestors and retained tabs) on every pass.
+export function accountSenderVersions(db:Database.Database){
+  return `${accountSourcesSql(db,true,true)}, ${dailyBindings(db,true)}, ${platformSessions},
+    ${projectBindings('b.binding_owner',true,'bound_projects')}
+    SELECT b.receipt_native_id id,json_group_array(json_array(
+      b.receipt_source,s.revision,s.receipt_revision,b.binding_owner,b.project,b.original_tab,b.channel,
+      EXISTS(SELECT 1 FROM platform_sessions p WHERE p.native_id=b.receipt_native_id)
+    )) version
+    FROM bound_projects b JOIN today s ON s.source=b.receipt_source
+    GROUP BY b.receipt_native_id`;
+}
+export function accountSenders(db:Database.Database,narrow=false,scoped=false,live=false){
+  return `${accountSourcesSql(db,scoped)}, ${dailyEvidence(db,undefined,narrow,live,scoped)}, ${platformSessions}, senders AS MATERIALIZED (
+    SELECT l.event_id,l.day,${dailyActor('s')} actor
+    FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
+    CROSS JOIN day_receipts r USING(source)
+    ${dailyAttribution}
+    CROSS JOIN ${live?'codex_usage_live':receiptLookup(db)} l ON ${ledgerMatch()}
+    WHERE l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn
+    GROUP BY l.event_id HAVING count(*)=1
+  )`;
+}
+const workspaceRegistered=new WeakSet<Database.Database>();
+function ledgerProject(db: Database.Database) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_records'").get()) return 'NULL';
+  registerUsageLedger(db);
+  // Use the preserved usage receipt only when the original project binding is
+  // missing. The Engine, native thread and request must all agree.
+  return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
+    FROM ${receiptLookup(db,'p.environment')} ledger JOIN projects project ON project.path=ledger.cwd
+    WHERE p.agent='codex' AND p.engine IS NOT NULL
+      AND ledger.account=p.environment AND ledger.event_id=unhex(ledger_request_key(r.request_id)) AND ledger.day IS NOT NULL
+      AND json_extract(ledger.metadata,'$._session')=p.native_id
+      AND julianday(ledger.at)=julianday(r.at))`;
+}
+
+function projectReceipts(db:Database.Database,params:{owner:string;start:number;end:number},external:boolean,accounts:Array<{id:string;name:string}>) {
+  if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return [];
+
+  if(!accounts.length)return [];
+  const projects=db.prepare('SELECT id,name,path,owner_id FROM projects WHERE id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify([...userProjectIds(params.owner)])) as {id:string;name:string;path:string;owner_id:string|null}[];
+  const paths=new Map<string,string|null>();
+  for(const {id,path} of projects){
+    const aliases=new Set([path]);
+    try{aliases.add(realpathSync(path));}catch{/* A removed root can still match its registered path. */}
+    for(const alias of aliases)paths.set(alias,paths.has(alias)?null:id);
+  }
+  const rows=dailyStatement(db,`WITH today AS MATERIALIZED (
+    SELECT source FROM statistics_daily WHERE day ${dayRange} AND last_ms>=@start AND first_ms<@end
+    UNION SELECT source FROM statistics_day_changes WHERE day ${dayRange}
+  ), ${dailyEvidence(db,"price.shape->>'$.cost.basis'='public_usd_reference' AND price.shape->>'$.cost.complete'=1")}, directories AS MATERIALIZED (
+    SELECT key cwd,value project FROM json_each(@paths) WHERE value IS NOT NULL
+  ), scoped AS MATERIALIZED (
+    SELECT s.environment,l.event_id,d.project,${dailyActor('s')} actor,r.amount
+      ${external?',s.source,s.native_id,t.since': ''}
+    FROM (SELECT receipt_source source,receipt_native_id native_id,environment,binding_owner FROM bindings
+      WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
+    CROSS JOIN day_receipts r USING(source)
+    ${dailyAttribution}
+    CROSS JOIN ${receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
+    CROSS JOIN directories d ON d.cwd=l.cwd
+    WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND r.amount IS NOT NULL
+    GROUP BY s.environment,l.event_id HAVING count(*)=1
+  ) SELECT environment,project,count(*) requests, sum(amount) total_usd,
+    total(amount) FILTER(WHERE actor=@owner) mine_usd,total(amount) FILTER(WHERE actor<>@owner) others_usd,
+    total(amount) FILTER(WHERE actor IS NULL) pending_usd,count(*) FILTER(WHERE actor IS NULL) pending_requests
+    FROM scoped q ${external?`WHERE actor IS NULL AND since IS NULL
+      AND NOT EXISTS(SELECT 1 FROM session_statistics_events e WHERE e.source=q.source AND e.evidence='platform')
+      AND NOT EXISTS(SELECT 1 FROM sessions t WHERE t.agent_id='codex' AND t.native_session_id=q.native_id)
+      AND NOT EXISTS(SELECT 1 FROM session_tab_usage_sources z WHERE z.source=q.source)
+      AND NOT EXISTS(SELECT 1 FROM statistics_native_parents n WHERE n.source=q.source)`:''}
+    GROUP BY environment,project ORDER BY total_usd DESC`)
+    .all({...params,accounts:JSON.stringify(accounts.map(e=>e.id)),paths:JSON.stringify(Object.fromEntries(paths))}) as
+    {environment:string;project:string;requests:number;total_usd:number;mine_usd:number;others_usd:number;pending_usd:number;pending_requests:number}[];
+  return rows.filter(row=>!external||projects.find(p=>p.id===row.project)?.owner_id===params.owner)
+    .map(({environment,project,...metrics})=>({
+      environment,project_id:project,project:projects.find(p=>p.id===project)!.name,
+      account:accounts.find(e=>e.id===environment)!.name, ...metrics,
+    }));
+}
+
+export const dailyLedger = {
+  agent: 'codex',
+  evidence: dailyEvidence,
+  project: ledgerProject,
+  projectReceipts,
+  quotaPrice,
+  prepare(db:Database.Database, bindings:()=>string) {
+    if(db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_intervals'").get())
+      prepareQuotaMatch(db,{bindings:bindings()});
+  },
+  reports: () => import('./usage-reports.js'),
+};

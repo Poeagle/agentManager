@@ -1,6 +1,6 @@
 import {ChevronRight} from 'lucide-react';
 import {useState, type ReactNode} from 'react';
-import {builtinAgentDescriptors, type AgentDescriptor} from '../lib/agents';
+import {environmentSelector,builtinAgentDescriptors, type AgentDescriptor} from '../lib/agents';
 import {AgentQuotaIndicator} from './AgentQuotaIndicator';
 import {AgentIcon} from './AgentIcon';
 import {ClaudeProviderDialog} from './ClaudeProviderDialog';
@@ -31,21 +31,21 @@ export function AgentProviderStatuses({agents, phone, isAdmin = false, canReadSe
   canReadAgents?: boolean;
 }) {
   const catalog = agents ?? builtinAgentDescriptors();
-  const hasClaude = catalog.some(agent => agent.id === 'claude');
-  const codex = useCodexProviderList(canReadAgents && catalog.some(agent => agent.id === 'codex' && agent.capabilities.quota));
+  const hasClaude = catalog.some(agent => environmentSelector(agent) === 'provider');
+  const codex = useCodexProviderList(canReadAgents && catalog.some(agent => environmentSelector(agent) === 'account' && agent.capabilities.quota));
   // Defer management details unless settings are the only source of visible providers.
   const claude = useClaudeProviderList(hasClaude && canReadAgents, hasClaude && !canReadAgents && canReadSettings);
   return <>{catalog.map(agent => {
-    if (agent.id === 'claude') {
+    if (environmentSelector(agent) === 'provider') {
       if (!claude.rows.length) return null;
       return <AgentStatusEntry phone={phone} key={agent.id} agent={agent}>
         {onClose => <ClaudeProviderDialog {...{agent,isAdmin,canReadSettings,canReadAgents,onClose}} />}
       </AgentStatusEntry>;
     }
     if (!canReadAgents || !agent.capabilities.quota) return null;
-    if (agent.id === 'codex' ? !codex.enabled.length : !agent.launch_providers?.length) return null;
+    if (environmentSelector(agent) === 'account' ? !codex.enabled.length : !agent.launch_providers?.length) return null;
     return <AgentStatusEntry phone={phone} key={agent.id} agent={agent}>
-      {onClose => agent.id === 'codex'
+      {onClose => environmentSelector(agent) === 'account'
         ? <CodexProviderDialog agent={agent} isAdmin={isAdmin} onClose={onClose} />
         : <Dialog title={agent.label} appearance="manager" onClose={onClose}><AgentQuotaIndicator agent={agent} /></Dialog>}
     </AgentStatusEntry>;

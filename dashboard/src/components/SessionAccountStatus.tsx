@@ -1,6 +1,6 @@
 import {AccountRankingButton, type AccountReport} from './PhoneUsage';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { agentNativeId, sessionAgent, type AgentDescriptor } from '../lib/agents';
+import { environmentSelector, agentNativeId, sessionAgent, type AgentDescriptor } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { codexAccountStatusOptions, useCyclePointAmount } from './codex-account-status';
@@ -114,8 +114,8 @@ export function ActiveSessionAccountStatus({session,phone}: {session:Session;pho
   const isAdmin = auth.data?.user?.role === 'admin';
   const agent = sessionAgent(session);
   const id = session.agent_environment_id;
-  if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
-  if (agent.id === 'codex' && (id || session.agent_account_label || agentNativeId(session))) {
+  if (environmentSelector(agent) === 'provider' && isAdmin && id) return <ClaudeAccount session={session} phone={phone} id={id} />;
+  if (environmentSelector(agent) === 'account' && (id || session.agent_account_label || agentNativeId(session))) {
     return <CodexAccount id={id || 'native'} session={session} phone={phone} user={auth.data?.user ?? null} />;
   }
   if (id && auth.data?.user) return <SharedAccount session={session} phone={phone} user={auth.data.user}/>;

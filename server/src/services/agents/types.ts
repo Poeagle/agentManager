@@ -715,6 +715,7 @@ export interface AgentRuntimePort {
   subscribe(context: AgentContext, changed: () => void): () => void;
 }
 export interface AgentControlsPort {
+  assertProviderUse?(provider: string, userId: string): void;
   confirmed?(
     context: AgentContext,
     value: ModelPreference,
@@ -800,6 +801,8 @@ export interface AgentControlResult extends ModelPreference {
 }
 export interface AgentEnvironmentPort {
   choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string;reasoning_efforts?:Record<string,string[]>}>;
+  /** Check access when an implicit account has no persisted environment ID. */
+  canUseDefault?(userId: string): boolean;
   /** Normalize an adapter-declared environment id before persisting it. */
   storageId?(id: string): string;
   /** Validate an adapter-owned environment or empty id for a new session. */
@@ -824,8 +827,6 @@ export interface AgentInputPort {
   browserInput?(context: AgentContext): DirectBrowserInput | undefined;
   /** Submit preserves platform-generated UUIDs in live and durable message identities. */
   supportsClientIdentity?: boolean;
-  /** A client identity can be attached before the native transcript exists. */
-  supportsInitialClientIdentity?: boolean;
   /** This adapter can submit a follow-up without interrupting or steering the active turn. */
   supportsFollowUp?: boolean;
   /** Accept a new handoff turn when idle. If another turn wins the race, reject without queueing. */
@@ -916,20 +917,21 @@ export interface AgentLaunchPlan {
   initialMessageId?: string;
   nativeId?: string;
 }
-export interface AgentCollaborationSelection {
+export interface AgentLaunchSelection {
+  provider?: string;
   agent_id: string;
   environment_id?: string;
   model_id?: string;
   reasoning_effort?: string;
   service_tier?: string;
 }
-export interface AgentCollaborationEnvironment {
+export interface AgentLaunchEnvironment {
   agent_id: string;
   environment_id: string;
   name: string;
   /** When present, launch can resolve an omitted model_id to this model. */
   default_model_id?: string;
-  models: Array<{model_id: string; reasoning_efforts: string[]; service_tiers: string[]; default_reasoning_effort?: string}>;
+  models: Array<{model_id: string; provider?: string; reasoning_efforts: string[]; service_tiers: string[]; default_reasoning_effort?: string}>;
   quota?: unknown;
   status?: string;
 }
@@ -946,6 +948,13 @@ export interface IdleLaunch {
   release(): void;
 }
 export interface AgentLaunchPort {
+  /** Implicit binding requiring authorization even when no account was supplied. */
+  defaultEnvironmentId?: string;
+  /** Preferred authorized account for unbound workspaces. Keep model defaults native. */
+  preferredEnvironment?(userId: string): {id: string; name: string} | undefined;
+  /** Persist the first input before starting a runtime which echoes it asynchronously. */
+  linkInitialInput?: boolean;
+  availability?(): Promise<{status:'available'|'unavailable'|'unknown'; reason:string}>;
   /** Preparation must not create a platform session or send a turn. A miss never launches synchronously. */
   idlePool?: {
     warm(scope: IdleLaunchScope,count?:number): Promise<boolean>;
@@ -970,9 +979,9 @@ export interface AgentLaunchPort {
   /** Existing context may be stale after the managed runtime stops observing updates. */
   invalidatePlatformKnowledge?(context: AgentContext): Promise<void>;
   /** The bound launch environment, including the adapter's implicit default for older sessions. */
-  collaborationEnvironmentId?(session: AgentSession): string;
-  collaborationOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]>;
-  validateCollaborationLaunch?(userId: string, projectId: string, selection: AgentCollaborationSelection): Promise<{preference?: ModelPreference; error?: string}>;
+  boundEnvironmentId?(session: AgentSession): string;
+  modelOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentLaunchEnvironment[]>;
+  validateSelection?(userId: string, projectId: string, selection: AgentLaunchSelection): Promise<{preference?: ModelPreference; error?: string}>;
   /** Environments that support starting a conversation without attaching a terminal. */
   managedAvailable?(session: AgentSession): boolean;
   /** An ended record can reconnect to its saved thread when the user opens it. */

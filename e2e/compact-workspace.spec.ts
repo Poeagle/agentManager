@@ -1698,7 +1698,7 @@ test.describe('mobile workspace', () => {
     const add=messages.getByRole('button',{name:'在 研发工作台 新建 agent'});
     await expect(add).toBeInViewport();
     await page.route('**/api/sessions/prepare',route=>route.fulfill({json:{ready:true,count:1}}));
-    await page.route('**/api/scheduled-tasks/codex-models?*',route=>route.fulfill({json:{models:[{model:'sample-high'}]}}));
+    await page.route('**/api/sessions/launch-models?*',route=>route.fulfill({json:{models:[{model_id:'sample-high',reasoning_efforts:[],service_tiers:[]}]}}));
     await page.evaluate(()=>{
       Object.defineProperty(navigator,'standalone',{configurable:true,value:true});
       document.documentElement.setAttribute('data-theme','midnight');

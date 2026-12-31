@@ -6,7 +6,7 @@ import {join,sep} from 'path';
 import {homedir} from 'os';
 import {boundCodexEnvironment} from './engine-context.js';
 import {currentAccountRollout} from './account-files.js';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {readPendingQuestions,type PendingQuestionGroup} from './pending-questions.js';
 import {liveCodexState,projectCodexRuntime} from './runtime-signals.js';
 

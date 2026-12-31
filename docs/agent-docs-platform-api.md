@@ -58,6 +58,10 @@
 
 ## 创建与切换引擎
 
+7.76.0 起，项目返回的引擎目录用 `project_default` 标识默认引擎。支持预热且有隐式账号时同时返回 `idle_prepare` 和 `idle_default_environment`。通过 `platform_api.call` 指定 `resource=session`、`operation=launch_models` 和 `query` 中的 `project_id`、`agent_id`、`environment_id`，即可调用 `GET /api/sessions/launch-models`。仅有默认启动权限时模型列表可以为空。参数不完整返回 400，项目或引擎无权访问返回 403，账号不可见返回 404，未提供目录能力返回 409。旧 `scheduled_task.models` 仅为原有 Codex 客户端保留。
+
+普通创建用 `environment_id` 和可选的 `launch_preference`。定时任务选择 `target_type=new` 时用 `new_cli_type`、`new_environment_id`、`new_model_preference`，详见[定时创建示例](../server/src/data/agent-skills/agent-docs/references/scheduled-tasks.md#每次新建-agent)。两者使用相同的模型校验。省略偏好沿用账号默认值，保存定时任务时无效选择返回 400。触发时权限或模型失效会终止此次创建，不能自动换用其他模型。普通创建返回 409 且 `submission=unknown` 时按 `session_id` 查询首条消息是否已提交，避免重复发送。
+
 7.65.0 起，项目 agent 可用 `agents.create` 指定授权项目、引擎与账号。同项目保留父子关系，跨项目建立独立会话并通过委派消息关联。用「查看授权聊天」和「主动发送 QQ 消息」（指定 `method=POST`）发现 `agent_chat.list`、`agent_chat.send`。网页所有者在单个 agent 的渠道通知里按聊天设置接收、回复和主动发送，存量订阅不会自动授权。收发使用授权版本核验，变更或撤销后旧队列不能沿新授权投递。详见[渠道指引](../server/src/data/agent-skills/agent-docs/references/channels.md)。
 
 7.73.0 起，管理员自有项目中由本人创建的 Freehand agent 接收本人自有项目的协作消息（含子 agent 回报）、已授权配对实例投递、本人项目定时任务时，默认以服务账号在宿主机执行，命令自动批准。服务端按每次投递核对来源和项目，普通 API 调用无参数可开启宿主机执行。

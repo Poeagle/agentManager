@@ -1,15 +1,16 @@
 import {useEffect,useState} from 'react';
 import {ChevronDown, Loader2, ShieldCheck} from 'lucide-react';
-import {useQuery} from '@tanstack/react-query';
+import {useLaunchEnvironments} from './launch-queries';
 import {api,type EnvironmentCheck} from '../lib/api';
 import {EnvironmentChecks} from './CodexEnvironmentPanel';
 export function CodexCreateEnvironment({projectId,onChange,onReady,preferred,phone}:{phone?:boolean;projectId:string;preferred?:string;onChange:(id:string|undefined,key?:string,models?:string[],control?:boolean)=>void;onReady:(ready:boolean)=>void}) {
- const query=useQuery({queryKey:['codex-environments'],queryFn:()=>api.codexEnvironments.list(),retry:false});
- const [chosen,setChosen]=useState(''),[checking,setChecking]=useState(false),[checks,setChecks]=useState<EnvironmentCheck[]>([]),[error,setError]=useState('');
+ const query=useLaunchEnvironments('account');
+  const [chosen,setChosen]=useState(''),[checking,setChecking]=useState(false),[checks,setChecks]=useState<EnvironmentCheck[]>([]),[error,setError]=useState('');
  const available=query.data?.environments.filter(e=>e.enabled);
  const choice=available?.find(e=>e.id===chosen)??available?.find(e=>preferred&&e.api_key_id===preferred)??available?.[0];
  const selected=choice?.id||'';
-  useEffect(()=>{if(query.isPending)return;onChange(selected||undefined,choice?.api_key_id,undefined,choice?.can_control);onReady(!!selected&&!query.isError);},[selected,choice?.api_key_id,choice?.can_control,query.isError,query.isPending,onChange,onReady]);
+ const control=choice && 'can_control' in choice ? choice.can_control : undefined;
+  useEffect(()=>{if(query.isPending)return;onChange(selected||undefined,choice?.api_key_id,undefined,control);onReady(!!selected&&!query.isError);},[selected,choice?.api_key_id,control,query.isError,query.isPending,onChange,onReady]);
  async function check(){setChecking(true);setChecks([]);setError('');try{const result=await api.codexEnvironments.preflight(selected,projectId);setChecks(result.checks);}catch(e){setError(e instanceof Error?e.message:'预检失败');}finally{setChecking(false);}}
  return <div className="project-open-environment">
   <label className="project-open-environment-label" htmlFor="project-open-environment">{phone?'账号':'账号 / API Key'}</label>

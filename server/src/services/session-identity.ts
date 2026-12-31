@@ -28,3 +28,9 @@ export function sessionReadBinding(tab:import('./agents/types.js').AgentSession)
   return JSON.stringify([tab.id,tab.project_id,tab.created_by_user_id,tab.agent_id,tab.cli_type,
     tab.agent_environment_id,nativeConversationId(tab)]);
 }
+
+/** The published optimistic-concurrency token for an implicit account is always
+ * "native". It is not the engine-specific ID used to look up that account. */
+export function sessionBindingId(session: {agent_environment_id?: string | null}) {
+  return session.agent_environment_id || 'native';
+}

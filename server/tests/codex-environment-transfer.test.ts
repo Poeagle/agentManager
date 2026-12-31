@@ -33,7 +33,7 @@ vi.mock(import('../src/services/agents/codex/history-bundle.js'),async original=
 }));
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async(id:string)=>({socket:'/fixture/'+id,home:'/fixture/home'})),closeAccountTransport:vi.fn(),checkAccountProject:vi.fn(),checkAccountArtifacts:vi.fn(),checkAccountAttachments:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readEngineModelsForEnvironment:vi.fn(async()=>[{model:'fixture-model',provider:'openai',efforts:[{value:'high'}],defaultEffort:'high'}])}));
-vi.mock('../src/services/prompt-context.js',()=>({findCodexRollout:vi.fn(async()=>fixture.sourceFile)}));
+vi.mock('../src/services/agents/codex/rollout.js',()=>({findCodexRollout:vi.fn(async()=>fixture.sourceFile)}));
 vi.mock(import('../src/services/agents/codex/account-files.js'),async original=>({
  ...await original(),
  stageEnvironmentHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,cleanup:async()=>{fixture.cleanup();await unlink(fixture.targetFile);}};}),

@@ -1,3 +1,4 @@
+import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 vi.mock('../src/services/agents/environment-store.js', async original => ({
   ...await original<typeof import('../src/services/agents/environment-store.js')>(),
   readManagedEnvironment: () => ({}),
@@ -114,6 +115,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     await app.register(sessionRoutes, { prefix: '/api' });
     await app.register(agentRoutes, { prefix: '/api' });
     await app.register(agentDocsRoutes, { prefix: '/api' });
+    await app.register(scheduledTaskRoutes, {prefix: '/api'});
     origin = await listenModelGateway(app);
     write = {
       cookie:
@@ -149,6 +151,45 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  it('offers the same model efforts in project creation and collaboration', async () => {
+    const model = 'gpt-6.3-astra';
+    const fields = {...data.fields, defaultModel: model, models: [model, 'model2']};
+    expect((await app.inject({url: path+'/fixture', method: 'PUT', headers: write, payload: {...data, fields}})).statusCode).toBe(200);
+    const catalog = (await app.inject({url: '/api/projects', headers: {cookie}})).json().agents;
+    const provider = catalog.find((a: {id:string}) => a.id === agent).launch_providers.find((p: {id:string}) => p.id === binding);
+    const [option] = await engine.launch.modelOptions!(user, 'test', false, binding);
+    expect(option.models[0].reasoning_efforts).toContain('medium');
+    expect(provider.reasoning_efforts?.[model]).toEqual(option.models[0].reasoning_efforts);
+    const query = new URLSearchParams({project_id:'test',agent_id:agent,environment_id:binding});
+    const lookup = () => app.inject({url:'/api/sessions/launch-models?'+query, headers:{cookie}});
+    expect((await lookup()).json().models).toEqual(option.models);
+    deny();
+    expect((await lookup()).statusCode).toBe(404);
+  });
+
+  it('binds scheduled creation like project creation and rechecks access before every launch', async () => {
+    expect((await create(binding)).statusCode).toBe(200);
+    const url = '/api/scheduled-tasks';
+    const payload = {project_id: 'test', name: 'Sample', prompt: 'verify', schedule_kind: 'daily',
+      schedule_value: '09:00', timezone: 'UTC', target_type: 'new', new_mode: 'session', new_cli_type: agent, enabled: false};
+    const save = (details: object) => app.inject({method: 'POST', url, headers: {cookie}, payload: {...payload, ...details}});
+    expect((await save({})).statusCode).toBe(400);
+    expect((await save({new_environment_id: binding, new_model_preference: {model:'unknown', effort:''}})).statusCode).toBe(400);
+    const bound = await save({new_environment_id: binding});
+    expect(bound.statusCode).toBe(200);
+    const target = url+'/'+bound.json().task.id;
+    const preference = {model: 'model2', effort: ''};
+    const updated = await app.inject({method:'PATCH', url:target, headers:{cookie}, payload:{new_model_preference:preference}});
+    expect(updated.json().task).toMatchObject({new_environment_id:binding, new_model_preference:preference});
+    const run = async () => (await app.inject({method:'POST',url:target+'/run',headers:{cookie}})).json().run;
+    const first = await run();
+    expect(first.status, first.error).toBe('success');
+    expect(getDb().prepare('SELECT agent_environment_id FROM sessions WHERE id=?').get(first.session_id)).toEqual({agent_environment_id:binding});
+    deny();
+    expect((await run()).status).toBe('failed');
+    expect((await save({new_environment_id:binding})).statusCode).toBe(400);
+  });
+
   it('delivers pasted images and files with the native prompt and restores attachments after release', async () => {
     const project = join(db.dir, 'project');
     mkdirSync(project);

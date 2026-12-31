@@ -3,11 +3,19 @@ import type { Project, Session } from '../lib/api';
 
 export function projectOpenModes(project: Project) {
   const access = project.tool_access === null || project.tool_access?.access_level === 'read' ? { can_session: false, can_terminal: false, session_clients: [] }
-    : project.tool_access ?? { can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] };
+    : project.tool_access ?? { can_session: true, can_terminal: true, session_clients: (project.agent_catalog ?? builtinAgentDescriptors()).map(agent=>agent.id) };
   if (!access.can_session) return [];
   return (project.agent_catalog ?? builtinAgentDescriptors())
     .filter(agent => agent.capabilities.launch && access.session_clients.includes(agent.id))
     .map(agent => ({id: agent.id, label: agent.label, cli: agent.id}));
+}
+
+export function foregroundDefault(project?:Project) {
+  if (!project) return;
+  const allowed=projectOpenModes(project);
+  const agent=(project.agent_catalog ?? builtinAgentDescriptors()).find(candidate=>
+    candidate.idle_prepare && candidate.idle_default_environment && allowed.some(mode=>mode.id===candidate.id));
+  if (agent?.idle_default_environment) return {engine:agent.id,environment:agent.idle_default_environment};
 }
 
 // Keep at most one provider CLI warm for a project, matching the default

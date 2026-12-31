@@ -27,7 +27,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
-import { foregroundProvider, projectOpenModes, standbyKey } from './components/project-open-modes';
+import { foregroundDefault, foregroundProvider, projectOpenModes, standbyKey } from './components/project-open-modes';
 import { usePhoneAppearance } from './components/usePhoneAppearance';
 import {applyAppFont,applyAppFontSize,clientFont} from './lib/app-font';
 import { ProjectTabLabel } from './lib/session-activity';
@@ -420,13 +420,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
   const warmProject = projects.find(p=>p.id===activeProjectId && p.tool_access?.can_session &&
     p.tool_access.access_level!=='read' && !channelsView && activeTabState===activeTab);
+  const standby = foregroundDefault(warmProject);
   const provider = useMemo(() => foregroundProvider(warmProject,authUser.id,sessions),[warmProject,authUser.id,sessions]);
   // Keep one creation blank while the project is in the foreground. A
   // project or account change must never claim another scope's reservation.
   useQuery({
-    queryKey:standbyKey(warmProject?.id,'codex','native'),
-    enabled:!!warmProject?.tool_access?.session_clients.includes('codex'),
-    queryFn:()=>api.sessions.prepare(warmProject!,'native'),
+    queryKey:standbyKey(warmProject?.id,standby?.engine,standby?.environment),
+    enabled:!!standby,
+    queryFn:()=>api.sessions.prepare(warmProject!,standby!.environment,undefined,undefined,standby!.engine),
     retry:false,refetchInterval:60_000,gcTime:0,
   });
   useQuery({
@@ -724,26 +725,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const handleOpenProject = useCallback((
     projectId: string,
     projectName: string,
-    quickLaunch?: 'session',
-    cliType?: string,
   ) => {
     setPlatformSection(null);
-    if (quickLaunch) {
-      const access = projects.find((project) => project.id === projectId)?.tool_access;
-      const modeAllowed = !access || access.can_session;
-      const cliAllowed = !access || access.session_clients.includes(cliType ?? 'claude');
-      if (!modeAllowed || !cliAllowed) return;
-    }
     if (!projectTabs.some(tab => tab.projectId === projectId)) refreshWorkspaceState();
     setProjectTabs((prev) => prev.some((tab) => tab.projectId === projectId)
       ? prev
       : [...prev, { projectId, projectName }]);
     activateProject(projectId);
-    if (quickLaunch) {
-      const suffix = cliType ? `_${cliType}` : '';
-      setFocusSessionId(`__voice_create_${quickLaunch}${suffix}`);
-    }
-  }, [activateProject, projectTabs, projects, refreshWorkspaceState]);
+  }, [activateProject, projectTabs, refreshWorkspaceState]);
 
   const openWorkspaceSession = (session: Session) => {
     const project = projects.find(item => item.id === session.project_id);

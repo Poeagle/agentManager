@@ -60,3 +60,13 @@ python3 scripts/platform_api.py operation -- "$request_id"
 提示词的 `successes_today` 包含已排队，`failures_today` 只计派发失败。按任务时区的运行开始日统计回答完成或执行失败，用 `daily_stop_conditions` 中的 `completed_today` 或 `execution_failures_today`。例如 `{"operator":"or","conditions":[{"type":"execution_failures_today","value":2}]}`。程序继续按退出状态计数。
 
 提示词正在派发时修改、暂停或删除返回 409，结束后重新读取再决定。运行状态 `unknown` 时先查原会话和投递回执，避免重复提交。
+
+## 每次新建 agent
+
+仅在用户要求每次新建时使用 `target_type:"new"`，指定 `project_id`、`new_cli_type`。账号使用 `new_environment_id`，与普通创建的 `environment_id` 相同。引擎声明 `launch_providers` 时必须从授权列表选择。默认模型省略 `new_model_preference`。需要指定参数时可查目录。
+
+```json
+{"action":"call","resource":"session","operation":"launch_models","query":{"project_id":"PROJECT_ID","agent_id":"pi","environment_id":"ENVIRONMENT_ID"}}
+```
+
+将选中的 `model_id` 填入 `new_model_preference.model`，`effort` 填支持的强度或空字符串，按需附带返回的 `provider` 和 `service_tier`。保存和触发时都检查授权及参数。账号已撤权或模型不可用时不会换账号重试。变更引擎或账号时同时更新依赖的设置，传 null 清除旧值。

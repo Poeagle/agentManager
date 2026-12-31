@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.75.0');
+    expect(contract.version).toBe('7.76.0');
     const guard = contract.endpoints.find(endpoint => endpoint.path === '/api/sessions/:id/input-check');
     expect(guard?.keywords).toContain('原生上下文管理');
     expect(guard?.description).toContain('off by default');

@@ -2,7 +2,7 @@ import {inCodexThread} from './engine-context.js';
 import {watch} from 'node:fs';
 import {basename,dirname} from 'node:path';
 import {isAdmin} from '../../../auth.js';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {readCodexRuntime} from './runtime.js';
 import {getSession,ensureCodexConversationStreaming} from '../../session-manager.js';
 import {withCodexConnection} from './stream.js';

@@ -4,12 +4,11 @@ import {executeWorkflow} from './program-workflow.js';
 import {executeProgram,programRoot,programSchema,restartReason,shutdownPrograms,type Execution,type Program} from './program-execution.js';
 import {notifyProgram,recordProgram,startProgramCard} from './program-results.js';
 import {broadcastEphemeral} from './event-store.js';
-import {assertEnvironmentUse,canUseSessionEnvironment} from './agents/environment-access.js';
+import {canUseSessionEnvironment} from './agents/environment-access.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
 import { userHasPermission } from './rbac.js';
-import {readEngineModelsForEnvironment} from './agents/codex/controls.js';
-import {saveModelPreference} from './agents/model-preferences.js';
-import {getAgent,agentForSession} from './agents/index.js';
+import {createAgentSession, startAgentSession, resolveScheduledLaunch} from './agent-launch.js';
+import {agentForSession} from './agents/index.js';
 import {canScheduleChannelSession,taskAgent,targetSupportsQuota} from './agents/scheduling.js';
 import {nanoid} from 'nanoid';
 import {createHash, randomUUID} from 'node:crypto';
@@ -268,7 +267,7 @@ async function stopReasonBeforeRun(task: ScheduledTaskRow, now = Date.now()): Pr
       UPDATE scheduled_tasks SET last_quota_remaining = ?, updated_at = datetime('now') WHERE id = ?
     `).run(quota.remainingPercent, task.id);
     if (quota.remainingPercent < task.quota_remaining_below) {
-      return `Codex 周额度剩余 ${quota.remainingPercent}%，低于 ${task.quota_remaining_below}%`;
+      return `周额度剩余 ${quota.remainingPercent}%，低于 ${task.quota_remaining_below}%`;
     }
   }
   // A live quota read can take a moment; honor a cutoff crossed during that
@@ -282,67 +281,22 @@ async function stopReasonBeforeRun(task: ScheduledTaskRow, now = Date.now()): Pr
   return null;
 }
 
-function failSessionSpawn(sessionId: string): void {
-  try {
-    getDb().prepare(`
-      UPDATE sessions SET status = 'failed', exit_code = -1,
-        completed_at = datetime('now'), updated_at = datetime('now')
-      WHERE id = ? AND status IN ('pending', 'launching', 'running')
-    `).run(sessionId);
-  } catch { /* preserve the original scheduling error */ }
-}
-
 async function createScheduledSession(task: ScheduledTaskRow, projectPath: string, projectId: string): Promise<string> {
   await assertStartConditions(task);
   assertExecutionWindow(task);
   if(task.new_mode==='terminal') throw new TargetUnavailableError('已停止支持终端任务');
-  const mode = 'session';
-  const cliType = getAgent(task.new_cli_type||'claude').descriptor.id;
-  if(mode==='session'&&!getAgent(cliType).launch.supportsInitialClientId)throw new Error('此 Agent 不支持关联新会话的定时输入');
-  if (!userCanUseToolForProject(task.user_id, task.project_id, mode, cliType)) {
-    throw new Error('用户已无权在该项目创建此类 agent');
-  }
-  let preference: import('./agents/types.js').ModelPreference | null = null;
-  if (mode === 'session' && cliType === 'codex') {
-    const environment = task.new_environment_id || 'native';
-    assertEnvironmentUse('codex', environment, task.user_id);
-    if (task.new_model_preference) {
-      preference = JSON.parse(task.new_model_preference);
-      if (!preference || typeof preference.model !== 'string' || typeof preference.effort !== 'string') throw new Error('任务的模型配置无效');
-      const models = await readEngineModelsForEnvironment(environment);
-      const choice = models.find(m => m.model === preference!.model && (!preference!.provider || m.provider === preference!.provider));
-      if (!choice || !choice.efforts.some(e => e.value === preference!.effort) || (preference.service_tier && preference.service_tier !== 'default' && !choice.service_tiers?.some(t => t.id === preference!.service_tier))) throw new Error('所选模型或参数在目标 Engine 中不可用');
-    }
-  }
-  const usage = getUserTabUsage(task.user_id);
-  if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
-
-  const label = task.prompt;
-  const session = sessionManager.createSession(
-    projectPath,
-    label,
-    projectId,
-    cliType,
-    task.user_id,
-    mode,
-  );
-
-  try {
+  const binding = await resolveScheduledLaunch(task.user_id,projectId,task);
+  assertExecutionWindow(task);
+  const clientId=randomUUID();
+  const session = getDb().transaction(()=>{
+    const created=createAgentSession(binding,{path:projectPath, task:task.prompt});
     if (task.dispatchRunId) getDb().prepare('UPDATE scheduled_task_runs SET session_id=? WHERE id=?')
-      .run(session.id,task.dispatchRunId);
-    if (mode === 'session' && cliType === 'codex') {
-      if (task.new_environment_id) getDb().prepare('UPDATE sessions SET agent_environment_id = ? WHERE id = ?').run(task.new_environment_id, session.id);
-      if (preference) saveModelPreference(task.user_id, session.id, preference);
-    }
-      const clientId=randomUUID();
-      rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
-      const execution = getAgent(cliType).input.supportsProjectAutomation ? {userId:task.user_id,projectId} : undefined;
-      await sessionManager.spawnSession(session.id, projectPath, task.prompt, cliType,clientId,undefined,execution);
-    return session.id;
-  } catch (error) {
-    if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) failSessionSpawn(session.id);
-    throw error;
-  }
+      .run(created.id,task.dispatchRunId);
+    rememberInputSource(created.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
+    return created;
+  })();
+  await startAgentSession(session,projectPath,{task:task.prompt,clientId,sender:{userId:task.user_id,projectId}});
+  return session.id;
 }
 
 async function restoreExistingSession(task: ScheduledTaskRow, session: sessionManager.Session): Promise<void> {
@@ -498,10 +452,10 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
     const clientId=randomUUID();
     const bind=async ()=>{
       const context=sessionAgentContext(expected);
-      rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
+    rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
       const messageId=adapter.input.messageId?.(clientId);
       if(messageId)bindInputSourceMessage(session.id,clientId,messageId);
-      const binding={...expected,cli_type:expected.cli_type||'claude',codex_session_id:expected.codex_session_id||null,claude_session_id:expected.claude_session_id||null,project_path:context.projectPath};
+      const binding={...expected,cli_type:agentForSession(expected).descriptor.id,codex_session_id:expected.codex_session_id||null,claude_session_id:expected.claude_session_id||null,project_path:context.projectPath};
       if(context.nativeId && adapter.input.supportsClientIdentity)await rememberConversationInput(session.id,binding,clientId,prompt).catch(()=>false);
       return {context,binding};
     };

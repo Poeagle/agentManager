@@ -46,8 +46,8 @@ export function customerSources(
   const labels = binding ? undefined : keyInventory().labels;
   const sources = modelAccounts.choices(user, binding).flatMap((choice) => {
     try {
-      const { id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
-      if (!customerEligible || !canControlEnvironment(environment, user)) return [];
+      const { agent, id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
+      if (!customerEligible || !canControlEnvironment(environment, user, agent)) return [];
       const route = modelAccounts.route(choice.id);
       const models = choice.models.map((model) => ({
         model,

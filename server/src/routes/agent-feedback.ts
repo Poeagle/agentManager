@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../services/agents/registry.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { readSessionCookie, userCanUseSessionTool, userProjectIds } from '../auth.js';
@@ -115,7 +116,7 @@ export function registerConversationFeedback(app: FastifyInstance) {
     const userId = req.user!.id;
     const session = getSession(req.params.id);
     if (!session || session.mode !== 'session' || session.created_by_user_id !== userId
-      || !userCanUseSessionTool(userId, session.id, session.agent_id ?? session.cli_type ?? 'claude', 'session')) {
+      || !userCanUseSessionTool(userId, session.id, sessionAgentId(session), 'session')) {
       return reply.code(404).send({ error: '找不到可查看反馈卡片的会话' });
     }
     reply.header('Cache-Control', 'private, no-store');

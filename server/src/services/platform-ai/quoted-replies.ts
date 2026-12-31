@@ -8,7 +8,7 @@ import {userCanUseSessionTool} from '../../auth.js';
 import {agentForSession} from '../agents/index.js';
 import {getSession} from '../session-manager.js';
 import {readAgentRuntime} from '../agents/session.js';
-import {nativeConversationId} from '../session-identity.js';
+import {sessionBindingId,nativeConversationId} from '../session-identity.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
@@ -45,7 +45,7 @@ export function replyTurnKey(message?:AgentTextMessage):string|null {
 }
 export function notificationReplyTarget(sessionId:string,turnKey:string|null):ReplyTarget|null {
   const session=getSession(sessionId),native=session&&nativeConversationId(session);
-  return session&&native?{session_id:sessionId,native_id:native,environment_id:session.agent_environment_id||'native',turn_key:turnKey}:null;
+  return session&&native?{session_id:sessionId,native_id:native,environment_id:sessionBindingId(session),turn_key:turnKey}:null;
 }
 
 /** WeCom quotes contain text, not the original message ID. Match the delivered
@@ -185,7 +185,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   assertSource();
   const checkSession=(expectedNativeId=route.native_id,expectedEnvironment=route.environment_id)=>{
     const session=getSession(route.session_id);
-    if(!session||nativeConversationId(session)!==expectedNativeId||(session.agent_environment_id||'native')!==expectedEnvironment)throw new ChannelError('agent 已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
+    if(!session||nativeConversationId(session)!==expectedNativeId||sessionBindingId(session)!==expectedEnvironment)throw new ChannelError('agent 已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
     if(session.created_by_user_id!==conversation.user_id||!userCanUseSessionTool(conversation.user_id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))throw new ChannelError('当前账号已无权向该 agent 发送消息。',403,true);
     return session;
   };

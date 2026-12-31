@@ -4,7 +4,7 @@ import {AsyncLocalStorage} from 'async_hooks';
 import {open} from 'fs/promises';
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'fs';
 import {dirname, join} from 'path';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {config} from '../../../config.js';
 import {managedCodexEngines} from './provider-config.js';
 

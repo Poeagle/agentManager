@@ -167,7 +167,7 @@ export function codexHandoffAccounts(context: AgentContext) {
  const source=sessionEnvironmentId(context.session);
  return allCodexEnvironments()
   .filter(environment=>environment.enabled&&environment.kind!=='provider'&&environment.id!==source&&
-   canUseEnvironment('codex',environment.id,userId)&&canControlEnvironment(environment.id,userId))
+   canUseEnvironment('codex',environment.id,userId)&&canControlEnvironment(environment.id,userId,'codex'))
   .map(({id,name})=>({id,label:name}));
 }
 

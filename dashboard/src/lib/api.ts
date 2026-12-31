@@ -375,7 +375,7 @@ export interface UpstreamResult {
 }
 export const api = {
   codexEnvironments: {
-    scheduledModels:(project:string,environment:string)=>fetchJSON<{models:ConversationControlsData['models']}>(`/scheduled-tasks/codex-models?project_id=${encodeURIComponent(project)}&environment_id=${encodeURIComponent(environment)}`),
+
     quota:(id:string)=>fetchJSON<AgentQuotaResponse>('/codex/environments/'+encodeURIComponent(id)+'/quota'),
     grokAllowance:(id:string)=>fetchJSON<GrokAllowanceResponse>('/codex/environments/'+encodeURIComponent(id)+'/grok-allowance'),
     configFiles:(id:string)=>fetchJSON<{files:Array<{id:string;path:string;exists:boolean;label:string;description:string;format:string;sensitive?:boolean}>}>('/codex/environments/'+encodeURIComponent(id)+'/config-files'),
@@ -465,6 +465,9 @@ export const api = {
       ),
   },
   sessions: {
+    launchModels:(project:string,agent:string,environment:string,signal?:AbortSignal)=>
+      fetchJSON<{models:Array<{model_id:string;provider?:string;reasoning_efforts:string[];default_reasoning_effort?:string;service_tiers:string[]}>}>(
+        '/sessions/launch-models?'+new URLSearchParams({project_id:project,agent_id:agent,environment_id:environment}),{signal}),
     list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary' | 'workspace', sessionId?: string, includeUsage = false) => {
       const query = new URLSearchParams();
       if (status) query.set('status', status);
@@ -483,7 +486,7 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    prepare: (project:Pick<Project,'id'|'path'>, environment:string, model?:string,count?:number,cli='codex',effort?:string) =>
+    prepare: (project:Pick<Project,'id'|'path'>, environment:string, model:string|undefined,count:number|undefined,cli:string,effort?:string) =>
       fetchJSON<{ready:true;count:number}>('/sessions/prepare',{method:'POST',body:JSON.stringify({
         project_id:project.id,project_path:project.path,cli_type:cli,environment_id:environment,count,
         ...(model?{launch_preference:{model_id:model,...effort&&{reasoning_effort:effort}}}:{}),

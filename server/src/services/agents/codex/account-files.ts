@@ -13,7 +13,7 @@ import {environmentRecord} from '../environment-access.js';
 import {getCodexEnvironment,environmentConnection,type CodexEnvironment} from './environments.js';
 import {readAgentManagement} from '../management-store.js';
 import {runInCodexEngine,engineForThread,type CodexEngine} from './engine-context.js';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {statisticsFiles} from '../statistics-inventory.js';
 import type {HistoryExtension} from './history-compatibility.js';
 const MAX_BYTES=1024*1024*1024;

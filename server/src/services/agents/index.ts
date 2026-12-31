@@ -1,5 +1,5 @@
 /** Application composition root. Native implementations are selected here. */
-import { registerAgent } from './registry.js';
+import { getAgent, registerAgent } from './registry.js';
 import { codexAdapter } from './codex/adapter.js';
 import { claudeAdapter } from './claude/adapter.js';
 export * from './registry.js';
@@ -11,11 +11,23 @@ import { codexAccounts } from './codex/subscription.js';
 registerApiLogin((id, fields) => loginFor(id, fields));
 registerModelAccounts(() => codexAccounts);
 export { modelAccounts };
+// Current quota reconciliation uses one account ledger. Usage from all other
+// engines still comes from the native statistics ports.
+export {dailyLedger} from './codex/daily-ledger.js';
 import { stdioAdapter } from './stdio/adapter.js';
 import { deepSeek } from './deepseek/driver.js';
 import { freehand } from './freehand/driver.js';
 import { pi } from './pi/driver.js';
 import { openCode } from './opencode/driver.js';
+// Product defaults belong to composition, not the entry that starts a session.
+export const defaultProjectAgent = claudeAdapter.descriptor.id;
+export const defaultCoordinatorAgent = codexAdapter.descriptor.id;
+export function coordinatorDefaults(userId: string) {
+  const agent = getAgent(defaultCoordinatorAgent);
+  const account = agent.launch.preferredEnvironment?.(userId);
+  return {agentId: agent.descriptor.id, userId, environmentId: account?.id, name: account?.name};
+}
+
 registerAgent(codexAdapter);
 registerAgent(claudeAdapter);
 registerAgent(stdioAdapter('opencode', 'openCode', '#2563eb', openCode, modelAccounts));

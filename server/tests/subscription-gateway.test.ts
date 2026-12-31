@@ -147,7 +147,7 @@ it.each(['opencode', 'deepseek', 'pi', 'freehand'])(
     for (const bin of ['OPENCODE', 'DSH', 'PI']) vi.stubEnv(`AGENTMANAGER_${bin}_BIN`, db.dir + '/no-cli');
     const nativeId = crypto.randomUUID();
     const choice = { agent_id: agent, environment_id: binding, model_id: model };
-    const { preference } = await engine.launch.validateCollaborationLaunch!(user, 'p', choice);
+    const { preference } = await engine.launch.validateSelection!(user, 'p', choice);
     expect(preference).toBeDefined();
     getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p', 'test', db.dir, user);
     getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
@@ -207,12 +207,12 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     const engine = getAgent(agent);
     const choices = engine.environment!.choices!(user);
     expect(choices).toContainEqual(
-      expect.objectContaining({ id: binding, models: [model], reasoning_efforts: { [model]: ['high'] } }),
+      expect.objectContaining({ id: binding, models: [model], reasoning_efforts: { [model]: ['default','high'] } }),
     );
     expect(JSON.stringify([choices, publicAccountStatus('native')])).not.toMatch(
       /never-publish|opaque-fixture|supportedReasoning/,
     );
-    const launch = engine.launch!.validateCollaborationLaunch!;
+    const launch = engine.launch!.validateSelection!;
     const pick = { agent_id: agent, environment_id: binding, model_id: model, reasoning_effort: 'high' };
     expect(await launch(user, 'project', pick)).toMatchObject({ preference: { model, effort: 'high' } });
     expect(await launch(user, 'project', { ...pick, reasoning_effort: 'invalid' })).toHaveProperty('error');

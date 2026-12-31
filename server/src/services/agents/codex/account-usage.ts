@@ -37,7 +37,7 @@ import {realpathSync} from 'fs';
 import {resolve,join} from 'path';
 import {workspaceAgentId} from '../../super-agent-usage.js';
 import {homedir,userInfo} from 'os';
-import {providerRemoved,runtimeProviders} from '../management-store.js';
+import {providerRemoved, runtimeProviders} from '../provider-interop.js';
 import {providerCodexHome} from './management.js';
 import {cachedEngineBalance} from './engine-balance.js';
 import {usageTimezone,usageDay} from './usage-time.js';

@@ -19,7 +19,7 @@ function authorized({ account, binding, user }: Target) {
     )
       return false;
     const source = modelAccounts.account(user, binding);
-    return source.id === account && canControlEnvironment(source.environment, user);
+    return source.id === account && canControlEnvironment(source.environment, user, source.agent);
   } catch {
     return false;
   }

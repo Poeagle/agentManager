@@ -1,14 +1,9 @@
 import { accountLabel, keyInventory, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
-import { canUseApiKey } from './environment-access.js';
-import {
-  type StoredProvider,
-  providerRemoved,
-  apiProviders,
-  deriveAgentSecret,
-} from './management-store.js';
-import { modelAccount, type AccountSource } from './model-source.js';
+import {canUseApiKey,providerRemoved,apiProviders,apiGrantOwner} from './provider-interop.js';
+import {type StoredProvider,deriveAgentSecret} from './management-store.js';
+import {modelEffortChoices,modelAccount,type AccountSource} from './model-source.js';
 
 type Login = {
   kind: string;
@@ -48,6 +43,7 @@ function providers(user: string, only?: string | null, agent?: string) {
         id: binding,
         name: brand && !name.toLowerCase().includes(brand.toLowerCase()) ? accountLabel(brand, name) : name,
         models,
+        ...modelEffortChoices(models,fields.protocol),
         defaultModel:
           models.find((m) => m === ((agent && fields['default:' + agent]) || fields.defaultModel)) ??
           models[0],
@@ -71,7 +67,7 @@ export function gatewayAliases() {
       const { fields } = provider;
       if ((fields.authMode && fields.authMode !== 'api') || loginFor(route, fields)) continue;
       const binding = 'provider:' + route;
-      const account = modelAccount(binding, binding, 'API', undefined, fields.baseUrl, fields.protocol);
+      const account = modelAccount(apiGrantOwner, binding, binding, 'API', undefined, fields.baseUrl, fields.protocol);
       if (primary) aliases.set(account.id, primary);
       else primary = account.id;
     }
@@ -92,7 +88,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
     const login = loginFor(id, fields);
     if (fields.authMode && fields.authMode !== 'api' && !login?.configured(id)) throw Error('订阅未登录');
     return modelAccount(
-      binding,
+      apiGrantOwner, binding,
       id === 'native' ? 'native' : binding,
       login?.kind ?? 'API',
       login?.identity(id),
@@ -100,7 +96,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
       fields.protocol,
     );
   },
-  removed: (binding) => providerRemoved('codex', binding.slice(9)),
+  removed: (binding) => providerRemoved(apiGrantOwner, binding.slice(9)),
   metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
   route(binding) {
     const id = binding.slice(9);

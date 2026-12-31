@@ -1,3 +1,5 @@
+import {registerManagedEngines,registerSubscriptionRoutes} from './codex-management.js';
+import {sessionAgentId} from '../services/agents/registry.js';
 import { keyInventory } from '../services/agents/api-keys.js';
 import { knowledgeKeywordHelp } from './agent-docs-inputs.js';
 import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
@@ -9,26 +11,19 @@ import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import { engineTargets, engineTransferInfo, pendingTransferBrief } from '../services/engine-transfer.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
-import {warmAutomaticSwitches} from '../services/agents/automatic-standbys.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
 import {validateBatch,rememberBatch} from '../services/conversation-batches.js';
 import {conversationQuestionReply} from '../services/conversation-question-reply.js';
-import {closeAccountTransports} from '../services/agents/codex/account-transport.js';
-import {startNativeCodexEngineRecovery} from '../services/agents/codex/native-engine.js';
-import {canControlEnvironment,assertEnvironmentUse,canUseSessionEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
+import {canControlEnvironment,canUseSessionEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
 import {AgentSubmissionError} from '../services/agents/submission.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
-import { providerModelMetadata as grokModelMetadata } from '../services/agents/provider-pricing.js';
-import { grokCliBaseUrl, connectGrokProvider, grokProviderName, nextGrokProviderId, beginGrokLogin, previewGrokModels } from '../services/agents/codex/grok-subscription.js';
-import { geminiCodeAssistBase, connectGeminiProvider, geminiProviderName, nextGeminiProviderId, beginGeminiLogin, previewGeminiModels } from '../services/agents/codex/gemini-subscription.js';
-import { readAgentManagement } from '../services/agents/management-store.js';
 import {listUpstreams,detectUpstream,changeUpstreams} from '../services/agents/api-upstreams.js';
-import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
+import {agentForSession,agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
-import {nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
+import {sessionBindingId,nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts,prepareScheduledInputContinuation} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
@@ -44,7 +39,6 @@ import {sessionPresenter} from '../services/session-labels.js';
 import {randomUUID} from 'crypto';
 import {readConversation,readEarlierContext,type ConversationMessage} from '../services/conversation-reader.js';
 import {broadcastEphemeral,subscribe} from '../services/event-store.js';
-import {config} from '../config.js';
 
 import {personalQuestionRuntime} from '../services/question-attention.js';
 import {decorateConversationAttachments,rememberConversationAttachments,formatConversationInput,nativeConversationInput,validateConversationAttachments,validateConversationAnswerAttachments} from '../services/conversation-attachments.js';
@@ -72,20 +66,16 @@ function normalizeMode(mode: string | null | undefined): 'session' | 'terminal' 
   return 'session';
 }
 
-function normalizeCliType(cliType: string | null | undefined): string {
-  return getAgent(cliType||'claude').descriptor.id;
-}
-
 function canAccessAgentSession(userId: string, target: string | ReturnType<typeof getSession>): boolean {
   const session = typeof target==='string' ? getSession(target) : target;
   if (!session) return false;
-  return userCanUseSessionTool(userId, session.id, normalizeCliType(session.cli_type), normalizeMode(session.mode));
+  return userCanUseSessionTool(userId, session.id, sessionAgentId(session), normalizeMode(session.mode));
 }
 
 function canReturnSessionRead(req:import('fastify').FastifyRequest,session:NonNullable<ReturnType<typeof getSession>>){
   const current=getSession(session.id);
   return !!current && stillAuthorizedRead(req) && sessionReadBinding(current)===sessionReadBinding(session)
-    && userCanUseSessionTool(req.user!.id,current.id,normalizeCliType(current.cli_type),normalizeMode(current.mode));
+    && userCanUseSessionTool(req.user!.id,current.id,sessionAgentId(current),normalizeMode(current.mode));
 }
 
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -106,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.75.0',
+    version:'7.76.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -391,11 +381,11 @@ export function getAgentApiContract() {
           background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
-          cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode. On Linux and macOS, Freehand runs on the host as the service OS user for direct browser input and verified project automation when the submitting administrator owns both the project and the agent in its registered workspace. Other senders run in a sandbox without direct network access. The server selects the mode on each input.' },
+          cli_type: { type:'registered Agent ID', required: false, default: defaultProjectAgent, description: 'Used by Session mode. On Linux and macOS, Freehand runs on the host as the service OS user for direct browser input and verified project automation when the submitting administrator owns both the project and the agent in its registered workspace. Other senders run in a sandbox without direct network access. The server selects the mode on each input.' },
           environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek, pi, freehand), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id and a reasoning_effort advertised for that model. Pass only the chosen environment_id, never a separate Provider or login. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },
-        errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active agent limit reached' },
+        errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project, engine or account access denied', 409: 'Launch unavailable. With submission=unknown, check session_id before retrying to avoid duplicate input.', 429: 'Active agent limit reached' },
       },
       {
         category: 'Sessions',
@@ -700,8 +690,8 @@ export function getAgentApiContract() {
           target_session_id: { type: 'string | null', required: false, description: 'Required for an existing target. Use the user’s writable project agent or bound Channels session.' },
           new_mode: { type: 'session', required: false },
           new_cli_type: { type:'registered Agent ID', required: false },
-          new_environment_id: { type:'string | null', required:false, description:'Authorized Codex Engine for a newly created Codex session.' },
-          new_model_preference: { type:'{ model: string, effort: string, provider?: string, service_tier?: string } | null', required:false, description:'Selected model and parameters; checked against the Engine catalog again before each run.' },
+          new_environment_id: { type:'string | null', required:false, description:'Authorized launch account for target_type=new. Required for an agent with launch_providers. Same binding as session.create.' },
+          new_model_preference: { type:'{ model: string, effort: string, provider?: string, service_tier?: string } | null', required:false, description:'Omit for account defaults. With a model use an empty effort string for the default. See session.launch_models. Validated at save and again at dispatch.' },
           inactive_policy: { type: 'resume | fail', required: false, default: 'resume' },
           stop_at: { type: 'ISO timestamp | null', required: false },
           daily_stop_time: { type: 'HH:mm | null', required: false },
@@ -751,6 +741,14 @@ export function getAgentApiContract() {
         request:{background:{type:'boolean query parameter',required:false,default:false,description:'Return after creating the owned run record. Read the same run.id with the run history endpoint to confirm dispatch.'}},
         response: { run: '{id, status, session_id, error?}. HTTP 202 with status running when accepted in background. HTTP 200 for sent (success) or queued, 409 for rejected, skipped or stopped, 503 for unknown acceptance. Check the target conversation for the Agent result.' },
         errors: { '403': 'External API keys cannot run programs with platform_api enabled.', '409': 'Example for an occupied queue: run.status is skipped and run.error is 目标 agent 已有排队消息，跳过本次发送.' },
+      },
+      {
+        category:'Sessions',method:'GET',path:'/api/sessions/launch-models?project_id=:projectId&agent_id=:agentId&environment_id=:environmentId',
+        resource:'session', operations:['launch_models'], keywords:['新建 agent 可用模型','定时新建模型和推理强度','启动模型目录'],
+        description:'List authorized launch models, reasoning efforts and service tiers for one project, agent and account. Optional when using account defaults. Also applies to scheduled creation.',
+        request:{project_id:{type:'string',required:true},agent_id:{type:'string',required:true},environment_id:{type:'string',required:true}},
+        response:{models:'Array of model_id, optional provider, reasoning_efforts, optional default_reasoning_effort and service_tiers. Empty for default-only access.'},
+        errors:{400:'Missing fields or invalid agent.',403:'Project or agent access denied.',404:'Environment unavailable.',409:'Model discovery unsupported.'},
       },
       {
         category: 'Scheduled tasks', method: 'GET', path: '/api/scheduled-tasks/codex-models?project_id=:projectId&environment_id=:environmentId', resource: 'scheduled_task', operations: ['models'],
@@ -1201,10 +1199,9 @@ export function getAgentApiContract() {
 }
 
 export const agentRoutes: FastifyPluginAsync = async (app) => {
-  app.addHook('onClose',async()=>{await closeAccountTransports();});
-  let stopStandbys:(()=>Promise<void>)|undefined;
+  const stopStandbys = registerManagedEngines(app);
   app.addHook('onClose',async()=>{
-    await stopStandbys?.();
+    await stopStandbys();
     for(const descriptor of agentDescriptors())await getAgent(descriptor.id).stream.shutdown?.();
   });
   const retryAgent=(nativeId:string)=>{
@@ -1258,28 +1255,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       if(binding)bindings.push(binding);
     }
     retries.restoreMonitors(bindings);
-  });
-  let stopNativeEngineRecovery: (() => Promise<void>) | undefined;
-  app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
-  app.addHook('onListen',async()=>{
-    if(!config.manageCodexEngines)return;
-    stopStandbys=(await import('../services/agents/codex/standbys.js')).startStandbys(warmAutomaticSwitches);
-    stopNativeEngineRecovery = startNativeCodexEngineRecovery({
-      onError: err => app.log.warn({err}, '原生 Codex Engine 自动恢复失败，将重试'),
-      onRecovered: ({pid}) => app.log.info({pid}, '原生 Codex Engine 已自动恢复'),
-    });
-    try{
-      const {initializeManagedCodexEngines}=await import('../services/agents/codex/management.js');
-      let providerFailures = 0;
-      await initializeManagedCodexEngines((providerId, message) => {
-        providerFailures++;
-        app.log.warn({providerId, detail: message}, '独立 Codex Provider Engine 启动失败');
-      });
-      if (providerFailures) app.log.warn({providerFailures}, '部分 Codex Provider Engine 未就绪，原生 Engine 自动恢复已启用');
-      else app.log.info('Codex Engine 启动检查通过，原生 Engine 自动恢复已启用');
-    }catch(error){
-      app.log.error({err:error},'Codex Engine 初始化失败');
-    }
   });
   app.addHook('preHandler', async (req, reply) => {
     const required=(req.method === 'GET' && !req.routeOptions.url?.endsWith('/agent')) || req.routeOptions.url?.endsWith('/conversation/search') ? 'read' : 'write';
@@ -1356,10 +1331,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try{
       const agent=getAgent(req.params.agentId);
       if(agent.management.detectModels) return {models:await agent.management.detectModels(req.body)};
-      if(agent.descriptor.id==='codex'){
-        const {readCodexModels}=await import('../services/agents/codex/controls.js');
-        return {models:await readCodexModels(req.body?.refresh===true)};
-      }
       return reply.code(409).send({error:'当前 Agent 不支持独立模型探测'});
     }catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'模型探测失败'});}
   });
@@ -1417,102 +1388,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'Agent 操作失败'});}
   });
 
-  app.post<{Params:{agentId:string};Body:{automatic?:boolean}}>('/agent-management/:agentId/grok-subscription/start', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
-    const local = ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.raw.socket.remoteAddress ?? '');
-    const { authUrl, sessionId, state, automatic } = await beginGrokLogin(req.user!.id, local && req.body?.automatic === true);
-    return { authUrl, sessionId, state, automatic };
-  });
-  app.post<{Params:{agentId:string};Body:{sessionId:string;callback?:string;cancel?:boolean}}>('/agent-management/:agentId/grok-subscription/models', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
-    if (typeof req.body?.sessionId !== 'string' || (req.body.callback !== undefined && typeof req.body.callback !== 'string')) {
-      return reply.code(400).send({error:'登录参数无效'});
-    }
-    const result = await previewGrokModels({owner:req.user!.id, sessionId:req.body.sessionId, callback:req.body.callback, cancel:req.body.cancel === true});
-    if (!result.models) return result;
-    const metadata = result.models.map(model => grokModelMetadata(model, grokCliBaseUrl));
-    return { ...result, metadata };
-  });
-  app.post<{Params:{agentId:string};Body:{sessionId?:string;callback?:string;providerId?:string;name?:string;models?:string[];defaultModel?:string}}>('/agent-management/:agentId/grok-subscription/complete', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Grok 订阅登录' });
-    const requestedId = req.body?.providerId?.trim() || '';
-    const providerId = requestedId || nextGrokProviderId(readAgentManagement('codex').providers.map(item => item.id));
-    const management = getAgent('codex').management;
-    try {
-      const result = await connectGrokProvider({
-        owner: req.user!.id,
-        models: req.body?.models,
-        defaultModel: req.body?.defaultModel,
-        sessionId: req.body?.sessionId ?? '',
-        callback: req.body?.callback ?? '',
-        providerId,
-        name: req.body?.name?.trim() || (requestedId ? undefined : grokProviderName(providerId)),
-        writer: {
-          exists: readAgentManagement('codex').providers.some(item => item.id === providerId),
-          persisted: () => readAgentManagement('codex').providers.some(item => item.id === providerId),
-          createProvider: input => management.createProvider(input),
-          updateProvider: (id, input) => management.updateProvider(id, input),
-        },
-      });
-      const provider = (await management.inspect(false)).providers.find(item => item.id === providerId) ?? null;
-      return { ...result, provider };
-    } catch (error) {
-      return reply.code((error as { statusCode?: number })?.statusCode || 400).send({ error: error instanceof Error ? error.message : 'Grok 订阅登录失败' });
-    }
-  });
-  app.post<{Params:{agentId:string};Body:{automatic?:boolean}}>('/agent-management/:agentId/gemini-subscription/start', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Gemini 订阅登录' });
-    const local = ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.raw.socket.remoteAddress ?? '');
-    const { authUrl, sessionId, state, automatic } = await beginGeminiLogin(req.user!.id, local && req.body?.automatic === true);
-    return { authUrl, sessionId, state, automatic };
-  });
-  app.post<{Params:{agentId:string};Body:{sessionId:string;callback?:string;cancel?:boolean}}>('/agent-management/:agentId/gemini-subscription/models', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Gemini 订阅登录' });
-    if (typeof req.body?.sessionId !== 'string' || (req.body.callback !== undefined && typeof req.body.callback !== 'string')) {
-      return reply.code(400).send({error:'登录参数无效'});
-    }
-    try {
-      const result = await previewGeminiModels({owner:req.user!.id, sessionId:req.body.sessionId, callback:req.body.callback, cancel:req.body.cancel === true});
-      if (!result.models) return result;
-      const metadata = result.models.map(model => grokModelMetadata(model, geminiCodeAssistBase));
-      return { ...result, metadata };
-    } catch (error) {
-      return reply.code((error as { statusCode?: number })?.statusCode || 400).send({ error: error instanceof Error ? error.message : 'Gemini 订阅登录失败' });
-    }
-  });
-  app.post<{Params:{agentId:string};Body:{sessionId?:string;callback?:string;providerId?:string;name?:string;models?:string[];defaultModel?:string}}>('/agent-management/:agentId/gemini-subscription/complete', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    if (req.params.agentId !== 'codex') return reply.code(409).send({ error: '只有 Codex Provider 支持 Gemini 订阅登录' });
-    const requestedId = req.body?.providerId?.trim() || '';
-    const providerId = requestedId || nextGeminiProviderId(readAgentManagement('codex').providers.map(item => item.id));
-    const management = getAgent('codex').management;
-    try {
-      const result = await connectGeminiProvider({
-        owner: req.user!.id,
-        models: req.body?.models,
-        defaultModel: req.body?.defaultModel,
-        sessionId: req.body?.sessionId ?? '',
-        callback: req.body?.callback ?? '',
-        providerId,
-        name: req.body?.name?.trim() || (requestedId ? undefined : geminiProviderName(providerId)),
-        writer: {
-          exists: readAgentManagement('codex').providers.some(item => item.id === providerId),
-          persisted: () => readAgentManagement('codex').providers.some(item => item.id === providerId),
-          createProvider: input => management.createProvider(input),
-          updateProvider: (id, input) => management.updateProvider(id, input),
-        },
-      });
-      const provider = (await management.inspect(false)).providers.find(item => item.id === providerId) ?? null;
-      return { ...result, provider };
-    } catch (error) {
-      return reply.code((error as { statusCode?: number })?.statusCode || 400).send({ error: error instanceof Error ? error.message : 'Gemini 订阅登录失败' });
-    }
-  });
+  registerSubscriptionRoutes(app);
   app.post<{Params:{agentId:string};Body:{id?:string;name?:string;kind?:string;enabled?:boolean;apiKey?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
     try{return {state:await getAgent(req.params.agentId).management.createProvider(req.body||{},req.user!.id)};}
@@ -1703,7 +1579,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         &&current.project_id===session.project_id&&agentForSession(current).descriptor.id===adapter.descriptor.id
         &&canControl(current)&&canAccessAgentSession(userId,id)&&userHasPermission(userId,'agent_api','write')
         &&(!patch||(['running','detached','released'].includes(current.status)&&
-          patch.expected_native_id===context.nativeId&&patch.expected_environment_id===(current.agent_environment_id||'native')));
+          patch.expected_native_id===context.nativeId&&patch.expected_environment_id===(sessionBindingId(current))));
     };
     const notify=()=>broadcastEphemeral({type:'session.controls',session_id:id,project_id:session.project_id??undefined});
     if(updatingControls.has(id))return reply.code(409).send({error:'此 agent 正在更新设置，请重新读取后再修改'});
@@ -1722,7 +1598,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(422).send({error:'该模型不支持修改推理强度'});
       const merged=patch?mergeExecutionSettings(data,capabilities,patch.execution,readModelPreference(userId,id)):req.body;
       const value=await adapter.controls.validate(context,merged);
-      if(adapter.descriptor.id==='codex'&&value.provider&&value.provider!==data.provider)assertEnvironmentUse('codex','provider:'+value.provider,userId);
+      if(value.provider && value.provider!==data.provider) adapter.controls.assertProviderUse?.(value.provider,userId);
       if(value.provider&&(data.provider||patch)&&value.provider!==data.provider)return reply.code(409).send({error:'目标模型不属于当前 Provider'});
       if(!stillCurrent())return reply.code(409).send({error:'agent 已切换对话、账号或运行状态，请重新读取'});
       if(!data.loaded&&!data.supports_model_recovery)return reply.code(409).send({error:'当前 Agent 尚不支持保存恢复模型，请先恢复会话'});
@@ -1788,7 +1664,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({error:'after_current_turn requires conversation source',submission:'rejected'});
     const expectedNative=req.body?.expected_native_id,expectedEnvironment=req.body?.expected_environment_id;
     if(expectedEnvironment!==undefined&&(typeof expectedEnvironment!=='string'||!expectedEnvironment||expectedEnvironment.length>2048))return reply.code(400).send({error:'Invalid expected_environment_id',submission:'rejected'});
-    if(typeof expectedEnvironment==='string'&&(initial.agent_environment_id||'native')!==expectedEnvironment)return reply.code(409).send({error:'agent 已更换账号，请引用最新通知',submission:'rejected'});
+    if(typeof expectedEnvironment==='string'&&sessionBindingId(initial)!==expectedEnvironment)return reply.code(409).send({error:'agent 已更换账号，请引用最新通知',submission:'rejected'});
     if(expectedNative!==undefined&&(typeof expectedNative!=='string'||!expectedNative||expectedNative.length>2048))return reply.code(400).send({error:'Invalid expected_native_id',submission:'rejected'});
     if(typeof expectedNative==='string'&&nativeConversationId(initial)!==expectedNative)return reply.code(409).send({error:'agent 已更换对话，请引用最新通知',submission:'rejected'});
     if(clientId!==undefined && (typeof clientId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(clientId))) return reply.code(400).send({error:'Invalid client_id'});
@@ -1815,7 +1691,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const nativeCandidate=req.body?.source==='conversation'&&!!target&&!!nativeConversationId(target);
     if(!nativeCandidate&&!await attachExistingSession(id))return reply.code(409).send({error:'会话连接尚未就绪，请重新连接；进程已退出时需恢复会话。',submission:'rejected'});
     const current=getSession(id);
-    if((typeof expectedNative==='string'&&(!current||nativeConversationId(current)!==expectedNative))||(typeof expectedEnvironment==='string'&&(!current||(current.agent_environment_id||'native')!==expectedEnvironment)))return reply.code(409).send({error:'agent 已更换对话或账号，请引用最新通知',submission:'rejected'});
+    if((typeof expectedNative==='string'&&(!current||nativeConversationId(current)!==expectedNative))||(typeof expectedEnvironment==='string'&&(!current||sessionBindingId(current)!==expectedEnvironment)))return reply.code(409).send({error:'agent 已更换对话或账号，请引用最新通知',submission:'rejected'});
     const report = isChannelReportInput(clientId);
     if(!report&&current&&nativeConversationId(current))retries.cancel(id,nativeConversationId(current)!,'new_input');
     const preparedInput=formatConversationInput(input,attachments,true);
@@ -1830,7 +1706,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const submission = withConversationInput(id, async () => {
       let session=getSession(id);
       if(session?.parent_session_id&&!handoff)throw new AgentSubmissionError(CHILD_AGENT_INPUT_ERROR,'rejected');
-      if(typeof expectedEnvironment==='string'&&(!session||(session.agent_environment_id||'native')!==expectedEnvironment))throw Object.assign(Error('agent 已更换账号，请引用最新通知'),{submission:'rejected'});
+      if(typeof expectedEnvironment==='string'&&(!session||sessionBindingId(session)!==expectedEnvironment))throw Object.assign(Error('agent 已更换账号，请引用最新通知'),{submission:'rejected'});
       if(typeof expectedNative==='string'&&(!session||nativeConversationId(session)!==expectedNative))throw Object.assign(Error('agent 已更换对话，请引用最新通知'),{submission:'rejected'});
       let text=input,files=attachments,parts=batch;
       const visitedAccounts=new Set<string>();
@@ -1877,7 +1753,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           if(files.length)rememberConversationAttachments(id,attachmentClientId,text,files,true);
           if(typeof clientId==='string'){
             const raw=nativeConversationInput(text,files)[0].text,visible=conversationQuestionReply(raw)?.text??raw;
-            await rememberConversationInput(id,{...bound,cli_type:bound.cli_type||'claude',codex_session_id:bound.codex_session_id||null,claude_session_id:bound.claude_session_id||null,project_path:context.projectPath||null},clientId,visible).catch(()=>{});
+            await rememberConversationInput(id,{...bound,cli_type:sessionAgentId(bound),codex_session_id:bound.codex_session_id||null,claude_session_id:bound.claude_session_id||null,project_path:context.projectPath||null},clientId,visible).catch(()=>{});
           }
           const identity=typeof clientId==='string'?clientId:!bound.project_id||files.length||switchedAccount||adapter.statistics.facts?.inputAttribution?attachmentClientId:undefined;
           if(switchedAccount)rememberInputHandoffAccounts(id,nativeConversationId(bound)!,identity!,visitedAccounts);
@@ -2266,7 +2142,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(id);
     if(!session) return reply.code(404).send({error:'Session not found'});
     const workspace=sessionWorkspacePath(session);
-    const binding = {...session,cli_type:session.cli_type||'claude',project_path:workspace};
+    const binding = {...session,cli_type:sessionAgentId(session),project_path:workspace};
     if (req.query.context_before !== undefined) {
       const cursor = req.query.context_before;
       if (Object.keys(req.query).length !== 1 || typeof cursor !== 'string' || !/^\d{1,20}:\d{1,16}(?:\.\d{1,10})?:\d{1,16}$/.test(cursor))
@@ -2359,7 +2235,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session = getSession(req.params.id);
     if (!session || !canAccessAgentSession(req.user!.id,session)) return reply.status(404).send({error: 'Session not found'});
     const project = session.project_id ? getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path: string} | undefined : undefined;
-    const messages = await loadRecentAgentMessages({...session,cli_type: session.cli_type || 'claude', codex_session_id: session.codex_session_id || null,
+    const messages = await loadRecentAgentMessages({...session,cli_type: sessionAgentId(session), codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null, project_path: project?.path || null});
     if(!canReturnSessionRead(req,session))return reply.status(404).send({error:'Session not found'});
     return {session_id: session.id, ...sessionPresenter(req.user!.id)(session), messages, available: messages.length > 0};
@@ -2371,7 +2247,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (!session) return reply.status(404).send({ error: 'Session not found' });
     const project = session.project_id ? getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path: string} | undefined : undefined;
     const turns = await loadRecentPromptContext({
-      ...session,cli_type: session.cli_type || 'claude',
+      ...session,cli_type: sessionAgentId(session),
       codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null,
       project_path: project?.path || null,

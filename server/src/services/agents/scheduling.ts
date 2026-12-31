@@ -1,7 +1,7 @@
 import {userCanUseSessionTool} from '../../auth.js';
 import {channelConversationForSession,nativeChannelConversation,notificationChannelId} from '../platform-ai/channel-tabs.js';
 import {getDb} from '../../db/index.js';
-import {agentForSession,getAgent} from './index.js';
+import {agentForSession,getAgent,defaultProjectAgent} from './index.js';
 import type {AgentSession} from './types.js';
 
 // Resolve only on creation. Updates keep the stored target, even when requested from another agent.
@@ -39,7 +39,7 @@ function targetSession(target:AgentTaskTarget){
   return target.target_session_id?getDb().prepare('SELECT * FROM sessions WHERE id=?').get(target.target_session_id) as (AgentSession&{mode?:string|null})|undefined:undefined;
 }
 export function taskAgent(target:AgentTaskTarget){
-  if(target.target_type==='new')return getAgent(target.new_cli_type||'claude');
+  if(target.target_type==='new')return getAgent(target.new_cli_type||defaultProjectAgent);
   const session=targetSession(target);if(!session)throw Error('找不到任务目标会话');
   return agentForSession(session);
 }
@@ -55,6 +55,8 @@ export function canScheduleChannelSession(sessionId: string, userId: string): bo
   const conversation = channelConversationForSession(sessionId);
   if (!conversation || conversation.user_id !== userId || !nativeChannelConversation(conversation)) return false;
   const channelId = conversation.channel_id || notificationChannelId(conversation.id);
+  const session = targetSession({target_type:'existing', target_session_id:sessionId});
+  if (!session) return false;
   return (!channelId || !!getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(channelId)) &&
-    userCanUseSessionTool(userId, sessionId, 'codex', 'session', 'write');
+    userCanUseSessionTool(userId, sessionId, agentForSession(session).descriptor.id, 'session', 'write');
 }

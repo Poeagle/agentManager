@@ -39,7 +39,7 @@ describe('Codex native execution status',()=>{
     expect(scan.mock.calls.filter(([path])=>path===join(dir,'sessions'))).toHaveLength(1);
   });
   it('rechecks file identity and live events without rediscovering an unchanged source during a switch',async()=>{
-    const finder=await import('../src/services/prompt-context.js');
+    const finder=await import('../src/services/agents/codex/rollout.js');
     const signals=await import('../src/services/agents/codex/runtime-signals.js');
     const lookup=vi.spyOn(finder,'findCodexRollout');
     writeFileSync(file,event('task_complete',1,{turn_id:'first'}));

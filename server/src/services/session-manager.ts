@@ -2,7 +2,7 @@ import type {VerifiedExecutionInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
-import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
+import {agentForSession,getAgent,agentDescriptors,defaultProjectAgent} from './agents/index.js';
 import {checkProjectMove, finishProjectMove, type ProjectMove} from './project-move.js';
 import {transferDestination, canTransferTo, prepareEngineHistory, saveEngineHistory, type EngineTransfer} from './engine-transfer.js';
 import {
@@ -125,7 +125,7 @@ export function createSession(
   _projectPath: string,
   task: string,
   projectId?: string,
-  cliType: string = 'claude',
+  cliType: string = defaultProjectAgent,
   createdByUserId?: string,
   mode: 'session' = 'session',
   parentSessionId?: string,
@@ -136,19 +136,23 @@ export function createSession(
   db.prepare(`
     INSERT INTO sessions (id, project_id, task, status, cli_type, created_by_user_id, mode, parent_session_id)
     VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
-  `).run(id, projectId || null, task, cliType || 'claude', createdByUserId || null, mode, parentSessionId ?? null);
+  `).run(id, projectId || null, task, cliType || defaultProjectAgent, createdByUserId || null, mode, parentSessionId ?? null);
 
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = defaultProjectAgent,initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
   const actorUserId = typeof sender === 'string' ? sender : sender?.userId;
   const context=sessionAgentContext(session,{projectPath,actorUserId,sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id),
     ...await sessionPlatformTools(session)});
-  const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
+  const canPreserveInitialIdentity=!!initialClientId&&!!adapter.launch.supportsInitialClientId;
+  if (initialClientId && task.trim() && adapter.launch.linkInitialInput) {
+    const links=await import('./conversation-input-links.js');
+    await links.rememberConversationInput(sessionId,{...session,project_path:projectPath},initialClientId,task).catch(()=>{});
+  }
   const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined,
     typeof sender === 'object' ? sender : undefined);
   if (cancelledSessionLifecycles.has(sessionId)) {
@@ -173,10 +177,21 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = defaultProjectAgent,initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
   return runSessionLifecycle(
     sessionId,
-    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,sender),
+    async () => {
+      try {
+        await spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,sender);
+      } catch (error) {
+        // A lost acknowledgement is not evidence that the first input failed.
+        if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) {
+          getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
+            WHERE id=? AND status IN ('pending','launching')`).run(sessionId);
+        }
+        throw error;
+      }
+    },
     () => undefined,
   );
 }
@@ -932,9 +947,6 @@ export async function resumeAgentConversation(projectPath:string,projectId:strin
  try{await resumeCrashedSession(session,projectPath,true);}catch(error){db.prepare("UPDATE sessions SET status='failed' WHERE id=?").run(id);throw error;}
  return getSession(id)!;
 }
-/** Compatibility entry point for the existing Claude history route. */
-export function resumeClaudeSession(projectPath:string,projectId:string|null,nativeId:string,task:string,createdByUserId?:string):Promise<Session>{return resumeAgentConversation(projectPath,projectId,'claude',nativeId,task,createdByUserId);}
-
 export function isSessionRecordDeleting(sessionId: string): boolean {
   const deletion = sessionRecordDeletion(sessionId);
   return purgingSessionRecords.has(sessionId) || deletion?.state === 'pending' || !!deletion?.close_tab;

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type Database from 'better-sqlite3';
-import {firstBinding,sourceProject} from './user-daily-usage.js';
+import {firstBinding,sourceProject} from './daily-usage-bindings.js';
 import {addMetrics,emptyMetrics,hourReader,type Hour,type Metrics} from './provider-hours.js';
 
 type Kind='date'|'project';

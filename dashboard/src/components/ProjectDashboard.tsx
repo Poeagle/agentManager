@@ -48,7 +48,7 @@ const SharedConversation = lazy(() => import('./SessionWorkspacePane').then(modu
 
 interface ProjectDashboardProps {
   ownerId: string;
-  onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session', cliType?: string) => void;
+  onOpenProject: (projectId: string, projectName: string) => void;
   onOpenSession?: (projectId: string, sessionId: string) => void;
   projectOrder: string[];
   onProjectOrderChange: (order: string[]) => void;

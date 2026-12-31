@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { keyDigest, modelSessionHeader, modelBodyLimit, modelBodyError, modelPayloadError } from '../model-gateway.js';
-import { deriveAgentSecret, readAgentManagement, runtimeProviders } from '../management-store.js';
+import {deriveAgentSecret, readAgentManagement} from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';

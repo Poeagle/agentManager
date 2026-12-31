@@ -8,11 +8,10 @@ import {executionProject,programRoot,programSchema,validateProgram,stopProgram,t
 import {programLogPage, removeProgramLogs, restoreProgramOutput} from '../services/program-logs.js';
 import {programFeed} from '../services/program-results.js';
 import {canExecuteSchedule,scheduleBusy} from '../services/scheduled-task-runner.js';
-import {assertEnvironmentUse,canUseEnvironment} from '../services/agents/environment-access.js';
-import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
+import {resolveScheduledLaunch} from '../services/agent-launch.js';
 import type {ModelPreference} from '../services/agents/types.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
-import {agentDescriptors,getAgent} from '../services/agents/index.js';
+import {agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
 import {canScheduleChannelSession,targetSupportsQuota} from '../services/agents/scheduling.js';
 import {FastifyPluginAsync} from 'fastify';
 import {nanoid} from 'nanoid';
@@ -173,7 +172,7 @@ export function taskResponse(task: ScheduledTaskRow | undefined) {
     start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
 }
 
-function validateTarget(userId: string, input: ScheduledTaskInput): string | null {
+async function validateTarget(userId: string, input: ScheduledTaskInput): Promise<string | null> {
   if (input.project_id !== null && !userOwnsProject(userId, input.project_id)) return '项目不存在或无权访问';
   if (!targetTypes.has(input.target_type)) return '目标类型无效';
 
@@ -199,14 +198,10 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
   if (input.project_id === null) return '新建 agent 需要指定项目';
   const mode = input.new_mode ?? 'session';
   if (mode !== 'session') return '新 agent 类型无效';
-  if (input.new_cli_type === 'codex') {
-    try { assertEnvironmentUse('codex', input.new_environment_id || 'native', userId); } catch { return '无权使用该 Codex Engine'; }
-    if (input.new_model_preference && !input.new_environment_id) return '请选择 Engine';
-  } else if (input.new_environment_id || input.new_model_preference) return 'Engine 和模型配置仅适用于 Codex Session';
-  const cliType = input.new_cli_type||'claude';
-  if (input.new_cli_type && !agentDescriptors().some(agent=>agent.id===input.new_cli_type)) return 'CLI 类型无效';
-  if (!userCanUseToolForProject(userId, input.project_id, 'session', cliType)) {
-    return '无权在该项目创建此类 agent';
+  try {
+    await resolveScheduledLaunch(userId,input.project_id,input);
+  } catch (error) {
+    return error instanceof Error ? error.message : '启动配置不可用';
   }
   return null;
 }
@@ -247,7 +242,7 @@ function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRo
   };
 }
 
-function validateInput(userId: string, input: ScheduledTaskInput): string | null {
+async function validateInput(userId: string, input: ScheduledTaskInput): Promise<string | null> {
   if (!input.name.trim() || input.name.trim().length > 120) return '任务名称必须为 1–120 个字符';
   if(input.program) {
     if(input.target_type!=='existing')return '程序结果须绑定现有 agent 或渠道会话';
@@ -271,7 +266,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   } catch (error) {
     return error instanceof Error ? error.message : '周期设置无效';
   }
-  const targetError = validateTarget(userId, input);
+  const targetError = await validateTarget(userId, input);
   if (targetError) return targetError;
   const noticeError=validateNotice(userId,input);
   if(noticeError)return noticeError;
@@ -296,7 +291,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   }
   if (input.quota_remaining_below != null) {
     if (!Number.isInteger(input.quota_remaining_below) || input.quota_remaining_below < 1 || input.quota_remaining_below > 100) {
-      return 'Codex 周额度下限必须为 1–100 的整数';
+      return '周额度下限必须为 1–100 的整数';
     }
     if (!targetSupportsQuota(input)) return '所选 Agent 不支持额度条件';
   }
@@ -313,7 +308,6 @@ export function visibleScheduleProject(userId:string, projectId:string) {
 }
 
 const projectQuery = z.strictObject({project_id:z.string().trim().min(1)});
-const modelsQuery = projectQuery.extend({environment_id:z.string().trim().min(1)});
 const quotaQuery = projectQuery.extend({agent_id:z.string().trim().min(1)});
 // Filter before counting or paging, for both summaries and full settings.
 export function scheduleDirectoryScope(userId: string, projectId?: string) {
@@ -338,16 +332,6 @@ function queryError(error:z.ZodError) {
 }
 
 export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
-  app.get<{Querystring:{project_id?:string;environment_id?:string}}>('/scheduled-tasks/codex-models',async(req,reply)=>{
-    const input=modelsQuery.safeParse(req.query);
-    if (!input.success) return reply.code(400).send(queryError(input.error));
-    const {project_id,environment_id}=input.data;
-    if (!visibleScheduleProject(req.user!.id,project_id)) return reply.code(404).send({error:'找不到可访问的项目'});
-    if (!userCanUseToolForProject(req.user!.id,project_id,'session','codex')) return reply.code(403).send({error:'无权使用该项目'});
-    // The environment adapter intentionally hides missing, disabled and private engines alike.
-    if (!canUseEnvironment('codex',environment_id,req.user!.id)) return reply.code(404).send({error:'找不到可访问的环境'});
-    try { return {models:await readEngineModelsForEnvironment(environment_id)}; } catch(e) { return reply.code((e as {statusCode?:number}).statusCode || 503).send({error:e instanceof Error?e.message:'读取模型失败'}); }
-  });
   app.get<{Params:{agent:string};Querystring:{refresh?:string}}>('/agent-quota/:agent',async(req,reply)=>sendAgentQuota(reply,()=>getAgent(req.params.agent).quota.read(req.query.refresh==='true')));
   app.get<{Querystring:{project_id?:string;agent_id?:string}}>('/scheduled-tasks/agent-quota',async(req,reply)=>{
     const input=quotaQuery.safeParse(req.query);
@@ -551,7 +535,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const draft = normalizeInput(req.body);
     if (req.apiKeyGrants && usesPlatformApi(draft.program))
       return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
-    const error = validateInput(req.user!.id, draft);
+    const error = await validateInput(req.user!.id, draft);
     if (error) return reply.code(400).send({error});
     if (!canExecuteSchedule(req.user!.id) || (draft.project_id && draft.target_type === 'existing' &&
         !userCanUseSessionTool(req.user!.id,draft.target_session_id!,'','session','write')))
@@ -585,7 +569,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const input = normalizeInput(req.body || {});
     if (req.apiKeyGrants && usesPlatformApi(input.program))
       return reply.code(403).send({error:'API Key 不能为程序委托用户身份'});
-    const error = validateInput(req.user!.id, input);
+    const error = await validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
     const id = nanoid(12);
     const nextRun = input.enabled
@@ -613,9 +597,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.target_type,
       input.target_type === 'existing' ? input.target_session_id : null,
       input.target_type === 'new' ? (input.new_mode ?? 'session') : null,
-      input.target_type === 'new' ? (input.new_cli_type ?? 'claude') : null,
-      input.target_type === 'new' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
-      input.target_type === 'new' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
+      input.target_type === 'new' ? (input.new_cli_type ?? defaultProjectAgent) : null,
+      input.target_type === 'new' ? input.new_environment_id ?? null : null,
+      input.target_type === 'new' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
       input.inactive_policy ?? 'resume',
       input.stop_at ?? null,
       input.daily_stop_time ?? null,
@@ -648,8 +632,11 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({error:'如需更改执行方式或程序结果归属，请新建任务'});
     const pausing = req.body.enabled === false && Object.keys(req.body).length === 1;
     if((!current.program||!pausing)&&scheduleBusy(current.id))return reply.code(409).send({error:'任务正在派发或执行，请等待结束'});
-    const error = pausing ? null : validateInput(req.user!.id, input);
+    const error = pausing ? null : await validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
+    // Model discovery can yield while another request starts or changes this schedule.
+    if (!pausing && (scheduleBusy(current.id) || JSON.stringify(taskForUser(current.id, req.user!.id)) !== JSON.stringify(current)))
+      return reply.code(409).send({error:'任务状态已变化，请刷新后重试'});
     const scheduleChanged = input.schedule_kind !== current.schedule_kind
       || input.schedule_value !== current.schedule_value
       || input.timezone !== current.timezone
@@ -695,9 +682,9 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.target_type,
       input.target_type === 'existing' ? input.target_session_id : null,
       input.target_type === 'new' ? (input.new_mode ?? 'session') : null,
-      input.target_type === 'new' ? (input.new_cli_type ?? 'claude') : null,
-      input.target_type === 'new' && input.new_cli_type === 'codex' ? input.new_environment_id ?? null : null,
-      input.target_type === 'new' && input.new_cli_type === 'codex' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
+      input.target_type === 'new' ? (input.new_cli_type ?? defaultProjectAgent) : null,
+      input.target_type === 'new' ? input.new_environment_id ?? null : null,
+      input.target_type === 'new' && input.new_model_preference ? JSON.stringify(input.new_model_preference) : null,
       input.inactive_policy ?? 'resume',
       input.stop_at ?? null,
       input.daily_stop_time ?? null,

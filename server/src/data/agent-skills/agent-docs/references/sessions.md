@@ -177,3 +177,9 @@ OpenCode、dsh、Pi 和 Freehand 在长时间闲置后，服务端可能已为�
 目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 传 `brief:true` 在同一 agent 接续，新会话有自己的原生 ID。Codex 启动可以复用对应 Engine 已读取的模型目录，目录刷新在后台执行。模型未在快照中确认可用时，平台会向对应 Engine 核验。新开触发 Codex 自动换号时用回执 `account_handoff.native_id` 和 `account_handoff.environment_id` 核对后续接收。需要保留原生 ID 时具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
 
 `202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id` 以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。
+
+### 按账号查询启动模型
+
+`platform_api.call` 传 `resource:"session", operation:"launch_models"` 和 `query.project_id`、`query.agent_id`、`query.environment_id`。项目目录中的 `project_default` 表示默认引擎。`idle_prepare` 和 `idle_default_environment` 供网页预热使用。按返回的 `model_id`、`reasoning_efforts`、`service_tiers` 选择。账号只允许默认启动时，目录可为空。使用默认参数时无需预查。定时新建复用[相同目录](scheduled-tasks.md#每次新建-agent)。
+
+创建携带首条消息的 agent 时，如果收到 409 且 `submission` 为 `unknown`，先用返回的 `session_id` 检查会话和历史。未确认是否提交前不要自动重发。

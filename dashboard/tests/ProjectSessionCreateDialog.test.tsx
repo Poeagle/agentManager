@@ -8,7 +8,7 @@ import { builtinAgentDescriptors } from '../src/lib/agents';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
-  return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, scheduledModels:vi.fn(async()=>({models:[]})), list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) }, sessions: { ...actual.api.sessions, prepare:vi.fn(async()=>({ready:true})), create: vi.fn() } } };
+  return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) }, sessions: { ...actual.api.sessions, launchModels:vi.fn(async()=>({models:[]})), prepare:vi.fn(async()=>({ready:true})), create: vi.fn() } } };
 });
 const project: Project = {
   id: 'p1', name: 'DolphinDB Manager', path: '/workspace/dolphindb-manager', description: null,
@@ -156,10 +156,8 @@ it.each(['codex','claude'])('uses the chosen phone name, account and model for %
  const options={current:'a',environments:[env('a'),env('b')]};
  if(cli==='claude')vi.spyOn(api.claudeEnvironments,'list').mockResolvedValueOnce(options);
  else vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce(options);
- const models=(id:string)=>[{model:'model-'+id,name:'Model '+id,efforts:[{value:'high',description:''}]}];
- const read=vi.spyOn(api.codexEnvironments,'scheduledModels').mockImplementation(async(_,id)=>({models:models(id)}));
- const providers=vi.spyOn(api.codexEnvironments,'sessionModels').mockImplementation(async(_,id)=>({
-   models:models(id),state:'ready',checked_at:null,default_model:null,
+ const read=vi.spyOn(api.sessions,'launchModels').mockImplementation(async(_,agent,id)=>({
+   models:[{model_id:'model-'+id,reasoning_efforts:agent==='codex'?['high']:[],service_tiers:[]}],
  }));
  const phone={userId:'me',sessions:[{...created,created_by_user_id:'me',cli_type:cli}]};
  const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p} phone={phone} onSessionCreated={vi.fn()} onClose={vi.fn()}/></QueryClientProvider>);
@@ -193,7 +191,7 @@ it.each(['codex','claude'])('uses the chosen phone name, account and model for %
    expect(body).toMatchObject({tab_name:'日志核查',project_id:p.id,mode:'session',cli_type:cli,
      environment_id:'b',launch_preference:{model_id:'model-b'}});
    expect(body).not.toHaveProperty('task');
- }finally{view.unmount();client.clear();read.mockRestore();providers.mockRestore();}
+ }finally{view.unmount();client.clear();read.mockRestore();}
 });
 
 it.each(['codex','claude'])('creates a named phone %s agent after the keyboard closes without compositionend',async cli=>{
@@ -203,7 +201,7 @@ it.each(['codex','claude'])('creates a named phone %s agent after the keyboard c
   const options={current:'a',environments:[{id:'a',name:'A',kind:'account' as const,enabled:true,allowed_user_ids:null,can_control:true}]};
   if(cli==='claude')vi.spyOn(api.claudeEnvironments,'list').mockResolvedValueOnce(options);
   else vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce(options);
-  const models=vi.spyOn(api.codexEnvironments,'scheduledModels').mockResolvedValue({models:[]});
+  const models=vi.spyOn(api.sessions,'launchModels').mockResolvedValue({models:[]});
   const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p}
     phone={{userId:'me',sessions:[]}} onSessionCreated={onSessionCreated} onClose={onClose}/></QueryClientProvider>);
   try{
@@ -307,6 +305,15 @@ describe('catalog-based managed launchers',()=>{
 });
 
 describe('foreground provider preparation', () => {
+  it('prepares an authorized implicit account from the catalog without assuming an engine name',async()=>{
+    const {foregroundDefault}=await import('../src/components/project-open-modes');
+    const agent={...builtinAgentDescriptors()[0],id:'future',idle_prepare:true,idle_default_environment:'default-engine'};
+    const fixture={...project,agent_catalog:[agent],tool_access:{...project.tool_access!,session_clients:['future']}};
+    expect(foregroundDefault(fixture)).toEqual({engine:'future',environment:'default-engine'});
+    expect(foregroundDefault({...fixture,tool_access:project.tool_access})).toBeUndefined();
+    expect(foregroundDefault({...fixture,agent_catalog:[{...agent,idle_prepare:false}]})).toBeUndefined();
+  });
+
   it.each(['pi','deepseek','opencode','freehand'])('only warms the current owner’s recent authorized %s default', async id => {
     const { foregroundProvider } = await import('../src/components/project-open-modes');
     const agent={...builtinAgentDescriptors()[0],id,idle_prepare:true,launch_providers:[

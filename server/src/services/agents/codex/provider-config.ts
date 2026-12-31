@@ -1,6 +1,6 @@
 import { dirname, join } from 'path';
 import { config } from '../../../config.js';
-import { runtimeProviders } from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 import type { CodexEngine } from './engine-context.js';
 
 const runtimeSockets = new Map<string, string>();

@@ -18,6 +18,7 @@ import {config} from './config.js';
 import {runtimeNames} from './services/runtime-namespace.js';
 import {userHasPermission,validateGrants,type PermissionGrants,type PermissionKey,type PermissionLevel} from './services/rbac.js';
 import {deniedFeature, featureLimits, routeDenial} from './services/feature-permissions.js';
+import {defaultProjectAgent} from './services/agents/index.js';
 import {sessionClients,parseSessionClients} from './services/session-clients.js';
 import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata.js';
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
@@ -796,7 +797,7 @@ export function userCanUseToolForProject(
   userId: string,
   projectId: string | null | undefined,
   toolMode: 'session' | 'terminal',
-  cliType: string = 'claude',
+  cliType: string = defaultProjectAgent,
 ): boolean {
   const access = getProjectToolAccess(userId, projectId);
   if (!access || sessionAccessRank[access.accessLevel]<sessionAccessRank.write) return false;

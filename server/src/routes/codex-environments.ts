@@ -1,3 +1,4 @@
+import { inputErrorFields } from './agent-docs-inputs.js';
 import {subscriptionAlias} from '../services/agents/codex/environments.js';
 import {uniqueKeyChoices,keyInventory,library} from '../services/agents/api-keys.js';
 import {rankingDimensions} from '../shared/account-metrics.js';
@@ -19,7 +20,7 @@ import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
 import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
-import {stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
@@ -88,7 +89,7 @@ const accountInsightsQuery = z.object({
 function reportMembers(userId:string,id:string,group=false){
  return allCodexEnvironments().filter(e=>{
    if(!e.enabled || (!group&&e.id!==id) || !canUseEnvironment('codex',e.id,userId))return false;
-   if(!group)return e.kind!=='native'||canControlEnvironment(e.id,userId);
+   if(!group)return e.kind!=='native'||canControlEnvironment(e.id,userId,'codex');
    const balance=cachedEngineBalance(e.id);
    return balance.auth_mode==='api'&&balance.groupKey===id;
  });
@@ -168,7 +169,20 @@ function engineAccessBindings() {
 type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
 
 export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
- const reports=providerReports();
+  // Keep the published Codex metadata route for clients predating session.launch_models.
+  const modelsQuery = z.strictObject({project_id:z.string().trim().min(1),environment_id:z.string().trim().min(1)});
+  app.get<{Querystring:{project_id?:string;environment_id?:string}}>('/scheduled-tasks/codex-models',async(req,reply)=>{
+    const input=modelsQuery.safeParse(req.query);
+    if (!input.success) return reply.code(400).send({error:'缺少或无效的查询参数',fields:inputErrorFields(input.error)});
+    const {project_id,environment_id}=input.data;
+    if (!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(project_id) || !userOwnsProject(req.user!.id,project_id)) return reply.code(404).send({error:'找不到可访问的项目'});
+    if (!userCanUseToolForProject(req.user!.id,project_id,'session','codex')) return reply.code(403).send({error:'无权使用该项目'});
+    // The environment adapter intentionally hides missing, disabled and private engines alike.
+    if (!canUseEnvironment('codex',environment_id,req.user!.id)) return reply.code(404).send({error:'找不到可访问的环境'});
+    try { return {models:await readEngineModelsForEnvironment(environment_id)}; } catch(e) { return reply.code((e as {statusCode?:number}).statusCode || 503).send({error:e instanceof Error?e.message:'读取模型失败'}); }
+  });
+
+ const reports=providerReports('claude');
  const rebuilds = new Map<string, {status:UsageRebuild; collection:Promise<void>; completion:Promise<void>}>();
  app.addHook('onClose', async () => {
    await reports.stop();
@@ -235,7 +249,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled&&e.kind!=='provider');
-  if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
+  if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id,'codex'))return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   reply.header('Cache-Control','private, no-store');
   return publicAccountStatus(account.id);
@@ -243,7 +257,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.post<{Params:{id:string}}>('/codex/environments/:id/reset-credits/redeem',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled&&e.kind!=='provider');
-  if(!account||!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权控制'});
+  if(!account||!canControlEnvironment(account.id,req.user!.id,'codex'))return reply.code(404).send({error:'账号不存在或无权控制'});
   if(req.user!.role!=='admin'||req.apiKeyGrants||req.headers.authorization)
    return reply.code(403).send({error:'请由管理员在网页账号详情中确认重置'});
   const input=resetCreditRequest.safeParse(req.body);
@@ -304,9 +318,9 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const environments=uniqueKeyChoices(visibleCodexEnvironments(req.user!.id).map(environment => {
    const summary=describe(environment);
    const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
-     (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
+     (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id,'codex'));
    const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
-   return {...summary,can_control:canControlEnvironment(environment.id,req.user!.id),api_key_id:environment.provider??(summary.auth_mode==='api'?'native':subscriptionAlias(environment.id)),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
+   return {...summary,can_control:canControlEnvironment(environment.id,req.user!.id,'codex'),api_key_id:environment.provider??(summary.auth_mode==='api'?'native':subscriptionAlias(environment.id)),subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
   }));
   if(req.user!.role!=='admin')return {environments};
   const representatives=walletRepresentatives(environments);
@@ -315,13 +329,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string};Querystring:{refresh?:string}}>('/codex/environments/:id/balance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const e=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled);
-  if(!e||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id))return reply.code(404).send({error:'环境不存在或无权访问'});
+  if(!e||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id,'codex'))return reply.code(404).send({error:'环境不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额'});
   if(req.query.refresh!==undefined&&req.query.refresh!=='1')return reply.code(400).send({error:'refresh 须为 1'});
   if(req.query.refresh==='1'&&managedWallet(e)){
     await collectEngineBalance(e.id);
     if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!canUseEnvironment('codex',e.id,req.user!.id)
-      ||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id))
+      ||e.kind==='native'&&!canControlEnvironment(e.id,req.user!.id,'codex'))
       return reply.code(403).send({error:'环境访问权限已变更'});
   }
   reply.header('Cache-Control','private, no-store');return cachedEngineBalance(e.id);
@@ -353,7 +367,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&(e.kind==='account'||e.kind==='native')&&e.enabled);
   if(!account)return reply.code(404).send({error:'账号不存在或无权访问'});
   // The implicit host environment is visible for creation, but its account is private.
-  if(account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return {quota:null,reason:'not_applicable'};
+  if(account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id,'codex'))return {quota:null,reason:'not_applicable'};
   reply.header('Cache-Control','private, no-store');
   const status=cachedAccountStatus(account.id);
   if(status.reason==='not_applicable')return {quota:null,reason:'not_applicable',message:'此账号未登录 ChatGPT，无法读取订阅额度'};
@@ -362,7 +376,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  });
  app.get<{Params:{id:string};Querystring:{file?:string}}>('/codex/environments/:id/config-files',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings',req.params.id==='native'?'read':'write'))return;
-  if(req.params.id==='native'&&req.query.file&&!canControlEnvironment('native',req.user!.id))return reply.code(403).send({error:'无权查看该账号配置文件'});
+  if(req.params.id==='native'&&req.query.file&&!canControlEnvironment('native',req.user!.id,'codex'))return reply.code(403).send({error:'无权查看该账号配置文件'});
   reply.header('Cache-Control','private, no-store');try{return await accountConfigFiles(req.params.id,req.query.file?'read':'list',req.query.file);}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'读取文件失败'});}
  });
  app.put<{Params:{id:string};Body:{file?:string;content?:unknown;revision?:unknown}}>('/codex/environments/:id/config-files',async(req,reply)=>{
@@ -383,7 +397,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
      }
    }
    const details=await readCodexAccountDetails(req.params.id,req.query.refresh==='true');
-   if(req.params.id==='native'&&!canControlEnvironment('native',req.user!.id))details.authentication={...details.authentication,email:null,plan:null};
+   if(req.params.id==='native'&&!canControlEnvironment('native',req.user!.id,'codex'))details.authentication={...details.authentication,email:null,plan:null};
    reply.header('Cache-Control','private, no-store');return {details};
   }catch(error){return reply.code(errorStatus(error)).send({error:error instanceof Error?error.message:'无法读取该用户的 Codex 详情',stage:(error as {stage?:string}).stage||'account_details'});}
  });

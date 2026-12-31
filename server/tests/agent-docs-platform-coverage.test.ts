@@ -1369,6 +1369,19 @@ it('ranks read, write and destructive intents without suggesting deletion for lo
   expect(await search('GET /api/tasks','POST')).toEqual([]);
 });
 
+it('discovers session launch models and enforces the requesting agent project grants', async () => {
+  const endpoint_id='GET /api/sessions/launch-models';
+  const headers={authorization:'Bearer '+memberToken};
+  const search=await app.inject({url:'/api/agent-docs/apis',headers,query:{q:'定时新建模型和推理强度',method:'GET'}});
+  expect(search.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const query={project_id:'fixture',agent_id:'codex',environment_id:'native'};
+  expect((await invocation({endpoint_id,query})).statusCode).toBe(403);
+  setProjectToolAccess({projectId:'fixture',userId:member.id,canSession:true,canTerminal:true,sessionClients:['claude','codex'],grantedBy:member.id});
+  const result=await invocation({resource:'session',operation:'launch_models',query});
+  expect(result.statusCode, result.body.slice(0,220)).toBe(200);
+  expect(result.json().data.models).toEqual([]);
+});
+
 it('aligns the schedule discovery contract, malformed queries and project access errors', async () => {
   for (const [path,field] of [['codex-models','environment_id'],['agent-quota','agent_id']]) {
     const endpoint_id='GET /api/scheduled-tasks/'+path;

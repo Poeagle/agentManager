@@ -1,6 +1,7 @@
 import {pricedGroup,addTariff,intervalTariffs} from '../usage-tariffs.js';
 import type {AgentCostEstimate,TokenCostBreakdown} from '../types.js';
-import {readAgentManagement,runtimeProviders,type StoredProvider} from '../management-store.js';
+import {readAgentManagement, type StoredProvider} from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 import {apiPricingCurrency,estimateProviderApiCost} from '../provider-pricing.js';
 import {usdReferenceRateDate,receiptUsdEstimate} from './usage-credits.js';
 

@@ -1,16 +1,10 @@
 import {setIndexRunner,type IndexTask} from './history-index.js';
 import {scanBytes} from './history-scan.js';
 import {createServiceReader} from './service-reader.js';
-import {getDb} from '../db/index.js';
 import {clipped} from './agents/history-text.js';
 import {getAgent,agentForSession,agentContext} from './agents/index.js';
-import {access,open,readdir,stat} from 'fs/promises';
-import {homedir} from 'os';
-import {join} from 'path';
-import {readAgentManagement} from './agents/management-store.js';
-
-
-import {NATIVE_SESSION_ID_RE,type CliType} from './session-identity.js';
+import {open,stat} from 'fs/promises';
+import {type CliType} from './session-identity.js';
 
 export interface PromptContextTurn {
   user: string;
@@ -42,31 +36,6 @@ export const MAX_PROMPT_CONTEXT_CHARS = 16_000;
 const MAX_CONTEXT_MESSAGE_CHARS = 8_000;
 const MESSAGE_TAIL_PROBE=256*1024;
 const CONTEXT_TAIL_BUDGETS = [4, 32, 128].map((megabytes) => megabytes * 1024 * 1024);
-const codexRolloutCache = new Map<string, string>();
-const scanRollouts = (root:string) => readdir(root, {recursive:true, withFileTypes:true});
-const scans = new Map<string,ReturnType<typeof scanRollouts>>();
-// Coalesce only concurrent cold lookups. Never retain an old directory
-// listing after completion, including on failed or missing roots.
-function rolloutEntries(root:string) {
-  const pending=scans.get(root);
-  if(pending)return pending;
-  const work=scanRollouts(root).finally(()=>scans.delete(root));
-  scans.set(root,work);
-  return work;
-}
-
-function codexSessionRoots(): string[] {
-  const roots = new Set<string>([process.env.CODEX_HOME || join(homedir(), '.codex')]);
-  for (const provider of readAgentManagement('codex').providers) {
-    const configured = provider.fields.codexHome;
-    const home = typeof configured === 'string' && configured.trim()
-      ? configured.trim()
-      : join(homedir(), `.codex-${provider.id}`);
-    roots.add(home === '~' ? homedir() : home.startsWith('~/') ? join(homedir(), home.slice(2)) : home);
-  }
-  return [...roots];
-}
-
 /** Keep newest complete turns within a fixed request budget. */
 export function limitPromptContext(turns: PromptContextTurn[], rounds: number): PromptContextTurn[] {
   const wanted = Math.max(0, Math.min(MAX_PROMPT_CONTEXT_ROUNDS, Math.trunc(rounds)));
@@ -98,8 +67,6 @@ export function limitPromptContext(turns: PromptContextTurn[], rounds: number): 
  * prompts are accepted, and only assistant messages explicitly ending a turn
  * become context conclusions.
  */
-export {extractClaudePromptContext} from './agents/claude/prompt-context.js';
-export {extractCodexPromptContext} from './agents/codex/prompt-context.js';
 
 type ParsedTail={revision:string;start:number;entries:unknown[];reachedStart:boolean};
 async function relevantTailEntries(filePath:string,kind:CliType,maxBytes:number,scratch?:Buffer,tail?:ParsedTail):Promise<ParsedTail> {
@@ -236,42 +203,6 @@ export async function decodeHistoryTail({filePath,kind,rounds}:HistoryQuery,scra
     }
   }
   return rounds===undefined?{messages:[]}:{turns:[]};
-}
-
-export async function findCodexRollout(sessionId: string): Promise<string | null> {
-  // Explicit environment bindings must never fall back to another account's files.
-  let environmentId:string|undefined;
-  try {environmentId=(getDb().prepare("SELECT agent_environment_id AS id FROM sessions WHERE (codex_session_id=? OR native_session_id=?) AND agent_environment_id LIKE 'account:%' LIMIT 1").get(sessionId,sessionId) as {id:string}|undefined)?.id;}catch{/* File-only readers have no application database. */}
-  if(environmentId)return (await import('./agents/codex/account-files.js')).environmentRollout({nativeId:sessionId,session:{agent_environment_id:environmentId}});
-  if (!NATIVE_SESSION_ID_RE.test(sessionId)) return null;
-  const homes = codexSessionRoots();
-  const roots = ['sessions','archived_sessions'].flatMap(directory => homes.map(home => join(home,directory)));
-  const cacheKey = `${roots.join('|')}:${sessionId}`;
-  const cached = codexRolloutCache.get(cacheKey);
-  if (cached) {
-    try {
-      await access(cached);
-      return cached;
-    } catch {
-      codexRolloutCache.delete(cacheKey);
-    }
-  }
-  const suffix = `${sessionId}.jsonl`;
-  for (const root of roots) {
-    let entries;
-    try {
-      entries = await rolloutEntries(root);
-    } catch {
-      continue;
-    }
-    const match = entries.find((entry) => entry.isFile() && entry.name.endsWith(suffix));
-    if (!match) continue;
-    const path = join(match.parentPath, match.name);
-    codexRolloutCache.set(cacheKey, path);
-    if(codexRolloutCache.size>512)codexRolloutCache.delete(codexRolloutCache.keys().next().value!);
-    return path;
-  }
-  return null;
 }
 
 export async function loadRecentAgentMessages(session: PromptContextSession): Promise<AgentTextMessage[]> {

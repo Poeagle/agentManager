@@ -1,3 +1,4 @@
+import {sessionAgentId} from './agents/registry.js';
 import { agentDocsBatchLimits } from './agent-docs-batches.js';
 import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
@@ -83,7 +84,7 @@ export function preparingProjectTab(header: string | undefined) {
   return authenticatedPlatformTab(header,id=>{
     const target=preparingConversation.get(id);
     if (target?.mode==='session' && target.project_id && target.created_by_user_id &&
-        userCanUseToolForProject(target.created_by_user_id,target.project_id,'session',target.agent_id||target.cli_type||'claude'))
+        userCanUseToolForProject(target.created_by_user_id,target.project_id,'session',sessionAgentId(target)))
       return target;
   });
 }
@@ -95,9 +96,9 @@ export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'w
   const preparing = source && session.mode === 'terminal' && source.created_by_user_id === userId &&
     source.project_id === session.project_id && source.agent_environment_id === session.agent_environment_id &&
     source.agent_id === session.agent_id && nativeConversationId(source) === nativeConversationId(session) &&
-    !!userId && userCanUseToolForProject(userId,session.project_id,'session',session.agent_id||session.cli_type||'claude');
+    !!userId && userCanUseToolForProject(userId,session.project_id,'session',sessionAgentId(session));
   return !!(session.id && (session.project_id || channelConversationForSession(session.id)) && userId && (session.mode === 'session' || preparing) &&
-    canUse(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session',level));
+    canUse(userId, session.id, sessionAgentId(session), 'session',level));
 }
 
 export function channelReportPending(session: AgentSession) {

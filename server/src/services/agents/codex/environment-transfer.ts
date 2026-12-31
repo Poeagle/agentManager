@@ -11,7 +11,7 @@ import {engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,environmen
 import {stageEnvironmentHistory} from './account-files.js';
 import {preparePagedHistory} from './history-bundle.js';
 import {historyTarget,omittedHistoryItems,type HistoryExtension} from './history-compatibility.js';
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {checkAccountArtifacts,checkAccountProject,checkAccountAttachments} from './account-transport.js';
 import {readEngineModelsForEnvironment} from './controls.js';
 import {cachedEngineModelCatalog} from './engine-balance.js';
@@ -43,7 +43,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
  const sourceId=sessionEnvironmentId(original);assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);
  const promote=options?.promoteTerminal===true;
  if(promote&&(original.mode!=='terminal'||targetId!==sourceId))return {ok:false,error:'会话或账号已变化'};
- const canReplace=()=>promote?userCanUseToolForProject(userId,original.project_id,'session','codex'):canControlEnvironment(targetId,userId);
+ const canReplace=()=>promote?userCanUseToolForProject(userId,original.project_id,'session','codex'):canControlEnvironment(targetId,userId,'codex');
  if(!canReplace())throw Object.assign(Error(promote?'当前用户没有项目 Codex 对话权限':'该环境尚未授予你会话控制权限'),{statusCode:403});
  const native=nativeConversationId(original);if(!native)throw Object.assign(Error('会话尚未绑定 Codex，请先恢复会话'),{statusCode:409});
  if(expectedNativeId!==undefined&&expectedNativeId!==native)throw Object.assign(Error('原生会话已变化，请重新读取'),{statusCode:409});

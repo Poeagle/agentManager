@@ -267,7 +267,7 @@ describe('Codex account environments and platform ACLs',()=>{
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture/native.sock');
   try{
     expect(canUseEnvironment('codex','native',other.id)).toBe(true);
-    expect(canControlEnvironment('native',other.id)).toBe(false);
+    expect(canControlEnvironment('native',other.id,'codex')).toBe(false);
     expect(getAgent('codex').launch.managedAvailable?.({agent_id:'codex',cli_type:'codex',mode:'session',
       agent_environment_id:'native',created_by_user_id:other.id} as any)).toBe(true);
   }finally{vi.unstubAllEnvs();}

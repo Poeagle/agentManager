@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../agents/registry.js';
 import {tabUserFile} from '../tab-storage.js';
 import {userCanUseSessionTool} from '../../auth.js';
 import {createHash} from 'crypto';
@@ -82,7 +83,7 @@ function canReadImage(userId:string,path:string):boolean {
   const tabFile=tabUserFile(path);
   if (tabFile) {
     const row=getDb().prepare('SELECT mode,COALESCE(agent_id,cli_type) AS agent FROM sessions WHERE id=?').get(tabFile.id) as {mode:string;agent:string}|undefined;
-    return !!row&&userCanUseSessionTool(userId,tabFile.id,row.agent||'claude',row.mode==='terminal'?'terminal':'session');
+    return !!row&&userCanUseSessionTool(userId,tabFile.id,sessionAgentId({agent_id:row.agent}),row.mode==='terminal'?'terminal':'session');
   }
   if(privateResourcePath(path))return false;
   if(userOwnsFilesystemPath(userId,path))return true;

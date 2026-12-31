@@ -1,13 +1,14 @@
+import {AgentSubmissionError} from '../services/agents/submission.js';
 import { warmSharedIndex } from '../services/shared-knowledge.js';
 import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
-import { saveModelPreference } from '../services/agents/model-preferences.js';
+import {createAgentSession, startAgentSession, resolveLaunch} from '../services/agent-launch.js';
 import {canMoveAgent,projectMovePlan,projectMoveRequest} from '../services/project-move.js';
 import {transferDestination, engineTransferRequest, canSelectTransferTarget, canTransferTo} from '../services/engine-transfer.js';
-import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
+import {canUseEnvironment,canUseSessionEnvironment,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
-import {agentForSession,getAgent} from '../services/agents/index.js';
+import {agentForSession,getAgent,defaultProjectAgent} from '../services/agents/index.js';
 import {sessionPlatformTools,readAgentRuntime,presentAgentSession,sessionAccountLabels,sessionAgentContext} from '../services/agents/session.js';
 import {querySessionListUsage} from '../services/usage-queries.js';
 import {nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
@@ -18,10 +19,8 @@ import * as sessionManager from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
 import {inspectSendGuard} from '../services/conversation-send-guard.js';
 import {isBrowserInput,browserOwner,managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
-import {scanClaudeHistory} from '../services/session-scanner.js';
-import {deleteClaudeSession} from '../services/claude-history.js';
-import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
-import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
+import {registerClaudeHistory} from './claude-history.js';
+import {beginSessionAction} from '../services/session-statistics.js';
 
 import {randomUUID} from 'crypto';
 import {writeFile} from 'node:fs/promises';
@@ -106,6 +105,27 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
 }
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {
+  app.get<{Querystring: Record<string, string>}>('/sessions/launch-models', async (req, reply) => {
+    const {project_id, agent_id, environment_id} = req.query;
+    const fields = ['project_id','agent_id','environment_id'].filter(key =>
+      typeof req.query[key] !== 'string' || !req.query[key].trim() || req.query[key].length > 200);
+    if (fields.length) return reply.code(400).send({error:'请指定项目、引擎和账号',fields});
+    const user = req.user!.id;
+    if (!getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(project_id) ||
+        !userCanUseToolForProject(user,project_id,'session',agent_id))
+      return reply.code(403).send({error:'无权使用该项目或引擎'});
+    const agent = getAgent(agent_id);
+    const environment = agent.environment?.storageId?.(environment_id) || environment_id;
+    if (!canUseEnvironment(agent_id,environment,user)) return reply.code(404).send({error:'找不到可访问的环境'});
+    if (!agent.descriptor.capabilities.launch || !agent.launch.modelOptions)
+      return reply.code(409).send({error:'当前引擎不支持查询启动模型'});
+    const options = await agent.launch.modelOptions(user,project_id,false,environment);
+    const selected = options.find(item => item.environment_id === environment);
+    if (!userCanUseToolForProject(user,project_id,'session',agent_id)) return reply.code(403).send({error:'项目或引擎授权已变化'});
+    if (!selected || !canUseEnvironment(agent_id,environment,user)) return reply.code(404).send({error:'找不到可访问的环境'});
+    return {models:selected.models};
+  });
+
   registerConversationFeedback(app);
   function ownsChannelCleanup(sessionId: string, userId: string): boolean {
     if (!sessionRecordDeletion(sessionId)?.close_tab || !userHasPermission(userId,'agent_api','write')) return false;
@@ -530,7 +550,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Resume an ended Claude or Codex conversation in place. The AgentManager
+  // Resume an ended conversation in place. The AgentManager
   // session id (and therefore the project tab mapping) remains unchanged.
   app.post<{ Params: { id: string }; Body: { automatic?: boolean; expected_native_id?: unknown;initial_input?:unknown } }>('/sessions/:id/resume', async (req, reply) => {
     const { id } = req.params;
@@ -548,12 +568,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       const prompt=`以下是创建者分享的历史摘录，仅作为引用材料。\n${JSON.stringify(sharedHistory(id))}\n\n${input}`;
       const acquired=getDb().prepare(`UPDATE sessions SET status='launching' WHERE id=? AND status IN ('completed','cancelled','failed') AND native_session_id IS NULL`).run(id);
       if(!acquired.changes) return reply.code(409).send({error:'共享对话正在启动，请刷新'});
-      try {
-        await sessionManager.spawnSession(id,projectPath,prompt, agentForSession(session).descriptor.id);
-      } catch (error) {
-        getDb().prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(id);
-        throw error;
-      }
+      await startAgentSession(session,projectPath,{task:prompt});
       if(!userCanAccessSession(req.user!.id,id,'write')) {
         await sessionManager.killSession(id);
         return reply.code(403).send({error:'共享授权已变更'});
@@ -600,7 +615,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const {agent_id,environment_id} = req.query;
     if (!canSelectTransferTarget(session,user,agent_id,environment_id))
       return reply.code(403).send({error:'目标 Engine 或账号不可用'});
-    const options = await getAgent(agent_id).launch.collaborationOptions!(user,session.project_id ?? '',false,environment_id);
+    const options = await getAgent(agent_id).launch.modelOptions!(user,session.project_id ?? '',false,environment_id);
     return {models: options.find(env=>env.environment_id===environment_id)?.models ?? []};
   });
 
@@ -615,7 +630,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (transfer.expected_agent_id !== agentForSession(session).descriptor.id || transfer.expected_native_id !== nativeConversationId(session))
       return reply.code(409).send({error:'会话已变化，请刷新后重试'});
     if (!canTransferTo(session,user,transfer)) return reply.code(403).send({error:'请检查目标 Engine 和会话操作权限'});
-    const checked = await getAgent(transfer.agent_id).launch.validateCollaborationLaunch!(user,session.project_id ?? '',transfer);
+    const checked = await getAgent(transfer.agent_id).launch.validateSelection!(user,session.project_id ?? '',transfer);
     if (!checked.preference) return reply.code(409).send({error:checked.error || '目标模型不可用'});
     if (prepare) {
       reply.header('Cache-Control','private, no-store');
@@ -849,133 +864,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return { ok: failed === 0, deleted, failed };
   });
 
-  /* ---- Claude on-disk conversation history (keyed by project path) ---- */
-
-  // Resolve { projectPath, projectId } from a query/body, enforcing ownership.
-  function resolveProject(userId: string, pid?: string, ppath?: string): { ok: true; path: string; id: string | null } | { ok: false; code: number; error: string } {
-    if (pid) {
-      if (!userCanUseToolForProject(userId, pid, 'session', 'claude')) {
-        return { ok: false, code: 404, error: 'Project not found' };
-      }
-      const p = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(pid) as { path: string } | undefined;
-      if (!p?.path) return { ok: false, code: 404, error: 'Project path not found' };
-      return { ok: true, path: p.path, id: pid };
-    }
-    if (ppath) {
-      const p = getDb().prepare('SELECT id FROM projects WHERE path = ?').get(ppath) as { id: string } | undefined;
-      if (!p?.id || !userCanUseToolForProject(userId, p.id, 'session', 'claude')) {
-        return { ok: false, code: 404, error: 'Project not found' };
-      }
-      return { ok: true, path: ppath, id: p?.id ?? null };
-    }
-    return { ok: false, code: 400, error: 'project_id or project_path is required' };
-  }
-
-  function inaccessiblePrivateClaudeHistory(projectId: string | null, userId: string) {
-    const rows = getDb().prepare(`
-      SELECT claude_session_id AS id FROM sessions
-      WHERE project_id IS ? AND (private_knowledge_state='isolated' OR (private_knowledge_state='used' AND created_by_user_id IS NOT ?)) AND claude_session_id IS NOT NULL
-    `).all(projectId, userId) as { id: string }[];
-    return new Set(rows.map(row => row.id));
-  }
-
-  // List a project's Claude conversation logs, with live AgentManager status.
-  app.get<{ Querystring: { project_id?: string; project_path?: string } }>('/sessions/claude-history', async (req, reply) => {
-    const r = resolveProject(req.user!.id, req.query.project_id, req.query.project_path);
-    if (!r.ok) return reply.status(r.code).send({ error: r.error });
-
-    const history=await scanClaudeHistory(r.path);
-    const current=resolveProject(req.user!.id,req.query.project_id,req.query.project_path);
-    if(!stillAuthorizedRead(req)||!current.ok||current.id!==r.id||current.path!==r.path)
-      return reply.code(403).send({error:'项目访问权限已变更'});
-    const privateHistory = inaccessiblePrivateClaudeHistory(r.id, req.user!.id);
-    let items = history.filter(item => !privateHistory.has(item.uuid));
-    if (!isAdmin(req.user!.id)) {
-      const ownRows = getDb().prepare(`
-        SELECT DISTINCT claude_session_id AS uuid
-        FROM sessions
-        WHERE project_id = ? AND created_by_user_id = ? AND claude_session_id IS NOT NULL
-      `).all(r.id, req.user!.id) as { uuid: string }[];
-      const ownUuids = new Set(ownRows.map((row) => row.uuid));
-      items = items.filter((item) => ownUuids.has(item.uuid));
-    }
-    const liveByUuid = new Map<string, { id: string; status: string }>();
-    if (items.length && r.id) {
-      const uuids = items.map((i) => i.uuid);
-      const rows = (isAdmin(req.user!.id)
-        ? getDb().prepare(`SELECT id, status, claude_session_id FROM sessions WHERE project_id = ? AND claude_session_id IN (${uuids.map(() => '?').join(',')})`).all(r.id, ...uuids)
-        : getDb().prepare(`SELECT id, status, claude_session_id FROM sessions WHERE project_id = ? AND created_by_user_id = ? AND claude_session_id IN (${uuids.map(() => '?').join(',')})`).all(r.id, req.user!.id, ...uuids)) as { id: string; status: string; claude_session_id: string }[];
-      for (const row of rows) liveByUuid.set(row.claude_session_id, { id: row.id, status: row.status });
-    }
-    const sessions = items.map((i) => {
-      const l = liveByUuid.get(i.uuid);
-      return { ...i, liveSessionId: l?.id ?? null, liveStatus: l?.status ?? null };
-    });
-    return { projectId: r.id, sessions };
-  });
-
-  // Resume a Claude conversation log by uuid (creates a fresh live session).
-  app.post<{ Body: { project_id?: string; project_path?: string; claude_session_id?: string; title?: string } }>('/sessions/resume-claude', async (req, reply) => {
-    const body = (req.body || {}) as { project_id?: string; project_path?: string; claude_session_id?: string; title?: string };
-    if (!body.claude_session_id) return reply.status(400).send({ error: 'claude_session_id is required' });
-    const usage = getUserTabUsage(req.user!.id);
-    if (!usage.allowed) return reply.status(429).send({ error: `已达到活动 agent 上限（${usage.limit}）` });
-    const r = resolveProject(req.user!.id, body.project_id, body.project_path);
-    if (!r.ok) return reply.status(r.code).send({ error: r.error });
-    if (inaccessiblePrivateClaudeHistory(r.id, req.user!.id).has(body.claude_session_id))
-      return reply.status(404).send({ error: 'Conversation not found' });
-    if (!isAdmin(req.user!.id)) {
-      const own = getDb().prepare(`
-        SELECT 1 FROM sessions
-        WHERE project_id = ? AND created_by_user_id = ? AND claude_session_id = ?
-      `).get(r.id, req.user!.id, body.claude_session_id);
-      if (!own) return reply.status(404).send({ error: 'Conversation not found' });
-    }
-    try {
-      const session = await sessionManager.resumeClaudeSession(r.path, r.id, body.claude_session_id, body.title || 'Resumed session', req.user!.id);
-      return { ok: true, session };
-    } catch (err: any) {
-      return reply.status(500).send({ error: `Failed to resume: ${err?.message || 'unknown error'}` });
-    }
-  });
-
-  // Permanently delete a Claude conversation log (+ any AM record bound to it).
-  app.delete<{ Params: { uuid: string }; Querystring: { project_id?: string; project_path?: string } }>('/sessions/claude-history/:uuid', async (req, reply) => {
-    const r = resolveProject(req.user!.id, req.query.project_id, req.query.project_path);
-    if (!r.ok) return reply.status(r.code).send({ error: r.error });
-    if (!isAdmin(req.user!.id)) {
-      const own = getDb().prepare(`
-        SELECT 1 FROM sessions
-        WHERE project_id = ? AND created_by_user_id = ? AND claude_session_id = ?
-      `).get(r.id, req.user!.id, req.params.uuid);
-      if (!own) return reply.status(404).send({ error: 'Conversation not found' });
-    }
-    if (!NATIVE_SESSION_ID_RE.test(req.params.uuid) || inaccessiblePrivateClaudeHistory(r.id, req.user!.id).has(req.params.uuid))
-      return reply.code(404).send({error:'Conversation log not found'});
-    const rows=getDb().prepare("SELECT * FROM sessions WHERE project_id=? AND claude_session_id=?")
-      .all(r.id,req.params.uuid) as Array<NonNullable<ReturnType<typeof sessionManager.getSession>>>;
-    if(rows.some(row=>['running','detached','launching','pending','released'].includes(row.status)||sessionManager.isSessionActive(row.id)))
-      return reply.code(409).send({error:'请先停止原生会话'});
-    const owned=rows.filter(row=>row.created_by_user_id===req.user!.id||isAdmin(req.user!.id));
-    if(owned.length){
-      for(const row of owned){
-        const result=await purgeRecord(row.id);
-        if(!result.ok)return reply.code(409).send({error:result.error});
-      }
-      return {ok:true};
-    }
-    const context={nativeId:req.params.uuid,projectPath:r.path,session:{agent_id:'claude',project_path:r.path}};
-    const recordDelete=beginSessionAction(context,'delete');
-    try {
-      await flushSessionFactsBeforeDelete(context);
-      if(!deleteClaudeSession(r.path,req.params.uuid)){recordDelete('failed');return reply.code(404).send({error:'Conversation log not found'});}
-    } catch {
-      recordDelete('unknown');
-      return reply.code(409).send({error:'原生会话用量未能持久化，记录已保留'});
-    }
-    recordDelete('completed');
-    return { ok: true };
-  });
+  registerClaudeHistory(app, purgeRecord);
 
   // Both routes must enforce the same project, account and model policy.
   for(const prepareOnly of [true,false])app.post<{
@@ -1003,17 +892,10 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({error:'background_start applies to idle agent creation only'});
     if (allowPrivateKnowledge !== undefined && typeof allowPrivateKnowledge !== 'boolean')
       return reply.code(400).send({error:'个人记忆与 Skill 选项仅适用于会话模式'});
-    const cliType = getAgent(cli_type||'claude').descriptor.id;
+    const cliType = getAgent(cli_type||defaultProjectAgent).descriptor.id;
     if (mode !== undefined && mode !== 'session') return reply.status(400).send({ error: 'mode must be session' });
     const environmentId=(req.body as {environment_id?:unknown}).environment_id;
-    const environmentCapability=getAgent(cliType).environment;
-    if(environmentCapability?.choices&&!environmentId)return reply.code(400).send({error:"请选择账号或 API Key"});
-    if(environmentCapability?.choices && !environmentCapability.choices(req.user!.id).some(p=>p.id===environmentId))
-      return reply.code(403).send({error:'无权使用所选 Provider'});
-    if(environmentId!==undefined){if(typeof environmentId!=='string')return reply.code(400).send({error:'环境仅适用于会话模式'});if(cliType!=='codex'&&!environmentCapability)return reply.code(400).send({error:'当前 Agent 不支持选择环境'});try{assertEnvironmentUse(cliType,environmentId,req.user!.id);}catch{return reply.code(403).send({error:'无权使用所选环境'});}}
-    if(cliType==='codex'&&environmentId===undefined){try{assertEnvironmentUse('codex','native',req.user!.id);}catch{return reply.code(403).send({error:'无权使用默认 Codex 环境，请选择已授权的账号环境'});}}
     const requestedMode = 'session';
-    if(requestedMode==='session'&&!getAgent(cliType).descriptor.capabilities.launch)return reply.code(409).send({error:'此 Agent 不支持创建会话'});
     const usage = getUserTabUsage(req.user!.id);
     if (!usage.allowed) return reply.status(429).send({ error: `已达到活动 agent 上限（${usage.limit}）` });
 
@@ -1044,17 +926,12 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const {tab_name: tabName, launch_preference: requested} = req.body;
     if(tabName!==undefined && (typeof tabName!=='string'||!tabName.trim()||tabName.length>120))
       return reply.code(400).send({error:'无效的 agent 名称'});
-    let launchPreference:import("../services/agents/types.js").ModelPreference|undefined;
-    if(requested!==undefined){
-      if(!requested||typeof requested!=='object'||Array.isArray(requested)||
-          Object.entries(requested).some(([key,value])=>!['model_id','reasoning_effort','service_tier'].includes(key)||typeof value!=='string'||value.length>160))
-        return reply.code(400).send({error:'无效的启动配置'});
-      const validate=getAgent(cliType).launch.validateCollaborationLaunch;
-      if(!validate)return reply.code(409).send({error:'当前 Agent 不支持指定启动配置'});
-      const checked=await validate(req.user!.id,resolvedProjectId,{agent_id:cliType,environment_id:environmentId as string|undefined,...requested});
-      if(!checked.preference)return reply.code(409).send({error:checked.error||'启动配置不可用'});
-      launchPreference=checked.preference;
-    }
+    if(requested!==undefined && (!requested||typeof requested!=='object'||Array.isArray(requested)||
+        Object.entries(requested).some(([key,value])=>!['model_id','reasoning_effort','service_tier'].includes(key)||typeof value!=='string'||value.length>160)))
+      return reply.code(400).send({error:'无效的启动配置'});
+    const binding = await resolveLaunch({userId:req.user!.id, projectId:resolvedProjectId, agentId:cliType,
+      environmentId:environmentId as string|undefined}, requested);
+    const launchPreference = binding.preference;
 
     const userId=req.user!.id;
     const parent=agentDocsParent(userId,resolvedProjectId);
@@ -1080,47 +957,28 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         return {ready:true,count};
       }
     }
-    const storedEnvironmentId=typeof environmentId==='string'
-      ? getAgent(cliType).environment?.storageId?.(environmentId)||environmentId
-      : undefined;
     const prepared=required?pool!.claim(scope):undefined;
     if(required&&!prepared)return reply.code(409).send({error:'备用线程不可用，请重新准备'});
     const afterCommit:Array<()=>void>=[];
     let session:sessionManager.Session;
     try{
       session=getDb().transaction(()=>{
-        const row=sessionManager.createSession(canonicalProjectPath,initialTask,resolvedProjectId,cliType,userId,'session',parent,prepared?.sessionId);
+        const row=createAgentSession(binding,{path:canonicalProjectPath, task:initialTask,
+          parentId:parent, reservedId:prepared?.sessionId, background:backgroundStart});
         if(allowPrivateKnowledge===false)getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id=?").run(row.id);
         if(tabName)rememberNewTabName(row.id,userId,resolvedProjectId,tabName.trim(),false,afterCommit);
-        if(launchPreference)saveModelPreference(userId,row.id,launchPreference);
-        if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,row.id);
-        if(backgroundStart)getDb().prepare("UPDATE sessions SET status='launching',agent_session_host='managed' WHERE id=?").run(row.id);
         return row;
       })();
     }catch(error){prepared?.release();throw error;}
     for(const publish of afterCommit)publish();
-    // The first managed Claude input predates its JSONL file. Preserve the
-    // browser identity now so durable history can merge its echo immediately.
-    if(client_id&&initialTask.trim()&&cliType==='claude'&&getAgent(cliType).input.supportsInitialClientIdentity) {
-      await (await import('../services/conversation-input-links.js')).rememberConversationInput(
-        session.id,
-        {...session,cli_type:'claude',project_path:canonicalProjectPath},
-        client_id,
-        initialTask,
-      ).catch(()=>{});
-    }
     {
       const sender = initialTask.trim() && !parent && getAgent(cliType).input.browserInput && isBrowserInput(req)
         ? {userId} : userId;
-      const launch = () => sessionManager.spawnSession(
-        session.id, canonicalProjectPath, initialTask, cliType, client_id, prepared, sender,
-      );
-      const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
-        WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
+      const launch = () => startAgentSession(session,canonicalProjectPath,{task:initialTask,clientId:client_id,prepared,sender});
       if (backgroundStart) {
         const starting = sessionManager.getSession(session.id)!;
         const job = launch().catch(error => {
-          if (!fail()) return;
+          if (sessionManager.getSession(session.id)?.status!=='failed') return;
           sessionManager.broadcastSessionLifecycle(session.id);
           const notice = notificationSession(session.id);
           if (notice) putNotification(notice,{source_id:'session:startup',kind:'error',state:'pending',
@@ -1132,8 +990,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       }
       try { await launch(); }
       catch (error) {
-        fail();
-        return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败'});
+        return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败',
+          ...(error instanceof AgentSubmissionError && error.submission==='unknown' && {submission:'unknown',session_id:session.id})});
       }finally{
         prepared?.release();
       }

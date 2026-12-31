@@ -34,8 +34,8 @@ export function engineTargets(session: Session, userId: string, scope: 'other' |
   return agentDescriptors().flatMap(({id, label}) => {
     if (selected !== undefined && id !== selected) return [];
     const launch = getAgent(id).launch;
-    if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateCollaborationLaunch ||
-        !launch.collaborationOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
+    if ((source.descriptor.id === id) !== current || !launch.transferEnvironments || !launch.validateSelection ||
+        !launch.modelOptions || session.project_id && !userCanUseToolForProject(userId, session.project_id, 'session', id)) return [];
     // Include the current route during grouping so none of its aliases become switch targets.
     const allowed = launch.transferEnvironments(userId).filter(env => canUseEnvironment(id, env.id, userId));
     const active = current ? session.agent_environment_id : undefined;

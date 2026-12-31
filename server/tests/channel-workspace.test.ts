@@ -651,6 +651,19 @@ describe('persistent channel workspace', () => {
     expect(sessionWorkspacePath({project_path:'/project',project_id:'p',id:'p-agent'})).toBe('/project');
   });
 
+  it('uses the coordinator adapter binding and leaves the account model defaults intact', async () => {
+    const launch = getAgent('codex').launch;
+    const previous = launch.preferredEnvironment;
+    launch.preferredEnvironment = () => ({id:'native',name:'fixture'});
+    try {
+      const chat = incoming(boundChannel('qq'),'owner','check');
+      const session = await ensureChannelSession(getConversation(chat.conversation_id)!,userId,false);
+      expect(session.agent_environment_id).toBe('native');
+      expect(getDb().prepare('SELECT 1 FROM user_ui_state WHERE user_id=? AND key=?')
+        .get(userId, 'session-control:'+session.id)).toBeUndefined();
+    } finally { launch.preferredEnvironment = previous; }
+  });
+
   it('blocks an existing agent context when its workspace is redirected', async () => {
     const id=await createWebAgent('协调');
     const session=await ensureChannelSession(getConversation(id)!,userId,false);
@@ -1632,6 +1645,22 @@ describe('persistent channel workspace', () => {
       .toEqual([{content:'你好！'}]);
     getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
+  });
+
+  it('does not overwrite a replacement binding while verifying a fallback account',async()=>{
+    const {conversation_id}=incoming(boundChannel(),'fallback-race','hello');
+    const chat=getConversation(conversation_id)!;
+    const session=await ensureChannelSession(chat,userId,false);
+    const adapter=getAgent(session.agent_id!);
+    vi.spyOn(adapter.quota,'handoffReason').mockReturnValue('model_unsupported');
+    vi.spyOn(adapter.quota,'handoffAccounts').mockReturnValue([{id:'account:backup',label:'Backup'}]);
+    vi.spyOn(adapter.quota,'verifyHandoffAccount').mockImplementation(async()=>{
+      getDb().prepare("UPDATE sessions SET agent_environment_id='native' WHERE id=?").run(session.id);
+    });
+    const launch=vi.spyOn(manager,'spawnSession').mockRejectedValue(new AgentAccountHandoffError('model_unsupported'));
+    await expect(ensureChannelSession(chat,userId)).rejects.toThrow('权限已变化');
+    expect(launch).toHaveBeenCalledOnce();
+    expect(manager.getSession(session.id)?.agent_environment_id).toBe('native');
   });
 
   it('uses the shared subscription fallback for a rejected first channel launch', async () => {

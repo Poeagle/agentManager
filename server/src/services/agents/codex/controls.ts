@@ -8,10 +8,10 @@ import {open,readFile,stat} from 'fs/promises';
 import {join} from 'path';
 import {homedir} from 'os';
 import {creditRate} from './usage-credits.js';
-import {runtimeProviders} from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 import {providerModelMetadata} from '../provider-pricing.js';
 
-import {findCodexRollout} from '../../prompt-context.js';
+import {findCodexRollout} from './rollout.js';
 import {withCodexConnection} from './stream.js';
 import {installedCodexVersion} from './version.js';
 import {execFile} from 'child_process';

@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../services/agents/registry.js';
 import {isPrivateKnowledge} from '../services/shared-knowledge.js';
 import {canUseSessionEnvironment} from '../services/agents/environment-access.js';
 import {nativeConversationId} from '../services/session-identity.js';
@@ -83,12 +84,12 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
       }
       if(event.session_id){const s=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(event.session_id) as AgentSession|undefined;if(s&&!canUseSessionEnvironment(s,userId))return;}
       if (event.type === 'session.lifecycle') {
-        const row = getDb().prepare('SELECT cli_type, mode FROM sessions WHERE id = ?').get(event.session_id) as { cli_type: string | null; mode: string } | undefined;
-        if (!row || !userCanUseSessionTool(userId, event.session_id, row.cli_type || 'claude', row.mode === 'terminal' ? 'terminal' : 'session')) return;
+        const row = getDb().prepare('SELECT agent_id, cli_type, mode FROM sessions WHERE id = ?').get(event.session_id) as { cli_type: string | null; mode: string } | undefined;
+        if (!row || !userCanUseSessionTool(userId, event.session_id, sessionAgentId(row), row.mode === 'terminal' ? 'terminal' : 'session')) return;
       }
       if(event.type==='session.native-children'){
         const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;
-        if(!row||!userHasPermission(userId,'agent_api')||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;
+        if(!row||!userHasPermission(userId,'agent_api')||!userCanUseSessionTool(userId,event.session_id,sessionAgentId(row),row.mode==='terminal'?'terminal':'session'))return;
         try{
           const data=JSON.parse(event.data);
           if(data.native_id===nativeConversationId(row)&&data.environment_id===(row.agent_environment_id??null))socket.send(JSON.stringify(event));
@@ -97,7 +98,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
       }
       if(event.type==='session.runtime'){
         const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;
-        if(!row||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;
+        if(!row||!userCanUseSessionTool(userId,event.session_id,sessionAgentId(row),row.mode==='terminal'?'terminal':'session'))return;
         try{const {runtime}=JSON.parse(event.data);if(runtime?.session_id!==nativeConversationId(row))return;
           socket.send(JSON.stringify({...event,data:JSON.stringify({runtime:personalQuestionRuntime(runtime,userId)})}));
         }catch{/* Ignore malformed or stale bindings. */}return;
@@ -117,8 +118,8 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
       // project_id are system-level (e.g. pings) and pass through.
       if (event.project_id && (!userId || !userOwnsProject(userId, event.project_id))) return;
       if (event.project_id && userId && !isAdmin(userId)) {
-        const row=event.session_id?getDb().prepare('SELECT cli_type,mode FROM sessions WHERE id=?').get(event.session_id) as {cli_type:string|null;mode:string}|undefined:undefined;
-        if(!row||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;
+        const row=event.session_id?getDb().prepare('SELECT agent_id,cli_type,mode FROM sessions WHERE id=?').get(event.session_id) as {cli_type:string|null;mode:string}|undefined:undefined;
+        if(!row||!userCanUseSessionTool(userId,event.session_id,sessionAgentId(row),row.mode==='terminal'?'terminal':'session'))return;
       }
       try {
         socket.send(JSON.stringify(event));

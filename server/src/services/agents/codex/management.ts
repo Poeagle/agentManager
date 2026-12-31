@@ -43,7 +43,8 @@ import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProce
 import { detectProviderProtocol } from '../provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
 import {libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
-import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
+import {deriveAgentSecret} from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
 const startupErrors = new Map<string, string>();

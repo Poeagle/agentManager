@@ -1624,7 +1624,7 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
 });
 
 it('limits the sharded sender check to active account sessions and tracks late binding changes',async()=>{
- const {accountSenderVersions,accountSenders}=await import('../src/services/user-daily-usage.js');
+ const {accountSenderVersions,accountSenders}=await import('../src/services/agents/codex/daily-ledger.js');
  const db=getDb(),at='2026-12-28T12:00:00Z',now=Date.parse(at);
  initAccountUsage();
  for(const native of ['first','elsewhere','old']){

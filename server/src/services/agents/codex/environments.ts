@@ -3,7 +3,8 @@ import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage
 import {randomUUID} from 'crypto';
 import {getDb} from '../../../db/index.js';
 import {config} from '../../../config.js';
-import {runtimeProviders,readAgentManagement,updateAgentManagement,sealAgentSecret,openAgentSecret} from '../management-store.js';
+import {readAgentManagement, updateAgentManagement, sealAgentSecret, openAgentSecret} from '../management-store.js';
+import {runtimeProviders} from '../provider-interop.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,environmentRecord,validateEnvironmentUsers,environmentAccessChanged} from '../environment-access.js';
 import {ensureAccountTransport,validateAccountConnection,closeAccountTransport,checkAccountProject,type AccountConnection} from './account-transport.js';
 import {configuredCodexEngines,defaultCodexEngine,runInCodexEngine,type CodexEngine} from './engine-context.js';
@@ -35,7 +36,7 @@ export function allCodexEnvironments(accountsOnly=false):CodexEnvironment[] {
 export function visibleCodexEnvironments(userId:string,includeControls=false):Array<Omit<CodexEnvironment,'connection'|'allowed_user_ids'>&{can_control?:boolean;system_username?:string}> {
  return allCodexEnvironments().filter(e=>canUseEnvironment('codex',e.id,userId)).map(({connection,allowed_user_ids:_,...e})=>{
   if(!includeControls)return e;
-  const can_control=canControlEnvironment(e.id,userId);
+  const can_control=canControlEnvironment(e.id,userId,'codex');
   return {...e,can_control,...can_control&&connection?{system_username:connection.username}:{}};
  });
 }

@@ -1,3 +1,4 @@
+import {useLaunchModels,useLaunchEnvironments} from './launch-queries';
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
@@ -11,7 +12,7 @@ import { flushSync } from 'react-dom';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type UseMutationOptions, type UseMutationResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
-import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
+import { environmentSelector, agentSupports, builtinAgentDescriptors } from '../lib/agents';
 import { api, type Project, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
 import { formatScheduledDate, scheduleTimeFormatter } from '../lib/scheduled-tasks';
 import { ScheduleDialog } from './ScheduleDialog';
@@ -55,7 +56,7 @@ const STOP_CONDITION_OPTIONS: Array<{ value: StopConditionType; label: string }>
   { value: 'absolute_time', label: '到指定日期时间' },
   { value: 'success_count', label: '成功派发达到' },
   { value: 'failure_count', label: '连续失败达到' },
-  { value: 'quota_floor', label: 'Codex 周额度低于' },
+  { value: 'quota_floor', label: '周额度低于' },
   { value: 'target_unavailable', label: '目标 agent 不可用' },
 ];
 
@@ -106,7 +107,7 @@ function emptyEditor(): EditorState {
     targetType: 'new',
     targetSessionId: '',
     newMode: 'session',
-    newCliType: 'claude',
+    newCliType: '',
     newEnvironmentId: '', newModel: '', newProvider: '', newEffort: '', newTier: '',
     inactivePolicy: 'resume',
     stopConditions: [],
@@ -137,7 +138,7 @@ function editorFromTask(task: ScheduledTask): EditorState {
     targetType: task.target_type,
     targetSessionId: task.target_session_id ?? '',
     newMode: task.new_mode ?? 'session',
-    newCliType: task.new_cli_type ?? 'claude',
+    newCliType: task.new_cli_type ?? '',
     newEnvironmentId: task.new_environment_id ?? '', newModel: task.new_model_preference?.model ?? '', newProvider: task.new_model_preference?.provider ?? '', newEffort: task.new_model_preference?.effort ?? '', newTier: task.new_model_preference?.service_tier ?? '',
     inactivePolicy: task.inactive_policy ?? 'resume',
     stopConditions,
@@ -255,15 +256,23 @@ export function ScheduledTaskEditor({
   ].filter(Boolean).join(' · ');
   const [activeStage,selectStage]=useState(0);
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
-  const project=queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
+  const project=projectMap.get(projectId ?? '') ?? queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
   const providers=(project?.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&(!project?.tool_access||project.tool_access.session_clients.includes(agent.id)));
-  const showCodexSettings = editor.targetType === 'new' && editor.newMode === 'session' && editor.newCliType === 'codex';
-  const environmentsQuery = useQuery({queryKey:['codex-environments'], queryFn:()=>api.codexEnvironments.list(), enabled:showCodexSettings, retry:false});
-  const modelsQuery = useQuery({queryKey:['scheduled-codex-models',projectId,editor.newEnvironmentId], queryFn:()=>api.codexEnvironments.scheduledModels(projectId ?? '',editor.newEnvironmentId), enabled:showCodexSettings && !!projectId && !!editor.newEnvironmentId, retry:false});
-  const selectedModel = modelsQuery.data?.models.find(m=>m.model===editor.newModel && (m.provider||'')===editor.newProvider);
-  const quotaProvider=editor.targetType==='new'?providers.find(agent=>agent.id===editor.newCliType):selectedTargetSession?.agent;
+  const newAgent = providers.find(agent=>agent.id===editor.newCliType) ?? (!editor.newCliType ? providers.find(agent=>agent.project_default) ?? providers[0] : undefined);
+  const selector = environmentSelector(newAgent);
+  const showSettings = editor.targetType === 'new' && editor.newMode === 'session' && !!(selector || newAgent?.launch_providers);
+  const environments = useLaunchEnvironments(showSettings ? selector : undefined);
+  const choices = newAgent?.launch_providers?.map(p=>({...p,enabled:true})) ?? environments.data?.environments;
+  const provider = newAgent?.launch_providers?.find(p=>p.id===editor.newEnvironmentId);
+  const modelQuery = useLaunchModels(projectId,newAgent?.id,editor.newEnvironmentId,showSettings && !newAgent?.launch_providers);
+  type Model = Awaited<ReturnType<typeof api.sessions.launchModels>>['models'][number];
+  const models: Model[] = provider ? provider.models.map(model_id=>({
+    model_id, reasoning_efforts:provider.reasoning_efforts?.[model_id] ?? [], service_tiers:[],
+  })) : modelQuery.data?.models ?? [];
+  const selectedModel = models.find(m=>m.model_id===editor.newModel && (m.provider||'')===editor.newProvider);
+  const quotaProvider=editor.targetType==='new'?newAgent:selectedTargetSession?.agent;
   const usesAgentQuota=!program&&(editor.targetType==='new'?editor.newMode!=='terminal'&&!!quotaProvider?.capabilities.quota:!!selectedTargetSession&&selectedTargetSession.mode!=='terminal'&&agentSupports(selectedTargetSession,'quota'));
-  const quotaAgentId = editor.targetType === 'new' ? editor.newCliType : selectedTargetSession?.agent_id || selectedTargetSession?.cli_type || '';
+  const quotaAgentId = editor.targetType === 'new' ? newAgent?.id ?? '' : selectedTargetSession?.agent_id || selectedTargetSession?.cli_type || '';
   const quotaQuery = useQuery({
     queryKey: ['agent-weekly-quota', projectId, quotaAgentId],
     queryFn: () => projectId ? api.scheduledTasks.agentQuota(projectId, quotaAgentId) : api.agentQuota.read(quotaAgentId),
@@ -335,8 +344,8 @@ export function ScheduledTaskEditor({
         : null;
       let quotaRemainingBelow: number | null = null;
       if (conditions.has('quota_floor')) {
-        quotaRemainingBelow = parseOptionalInteger(conditions.get('quota_floor')!, 'Codex 周额度下限', 100);
-        if (!usesAgentQuota && quotaRemainingBelow !== selectedTask?.quota_remaining_below) throw new Error('Codex 周额度条件只能用于 Codex Session');
+        quotaRemainingBelow = parseOptionalInteger(conditions.get('quota_floor')!, '周额度下限', 100);
+        if (!usesAgentQuota && quotaRemainingBelow !== selectedTask?.quota_remaining_below) throw new Error('所选 Agent 不支持额度条件');
       }
       let stopAt: string | null = null;
       if (conditions.has('absolute_time')) {
@@ -346,7 +355,11 @@ export function ScheduledTaskEditor({
       }
       const stopOnTargetUnavailable = conditions.has('target_unavailable');
       if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有 agent');
-      if (showCodexSettings && (!editor.newEnvironmentId || !selectedModel || !selectedModel.efforts.some(e=>e.value===editor.newEffort))) throw new Error('请选择可用的 Engine、模型和推理强度');
+      if (editor.targetType==='new' && !newAgent) throw new Error('请选择有权使用的 Agent');
+      if (showSettings && newAgent?.launch_providers && !provider) throw new Error('请选择可用的账号或 API Key');
+      if (showSettings && editor.newModel && (!selectedModel ||
+          editor.newEffort && !selectedModel.reasoning_efforts.includes(editor.newEffort) ||
+          editor.newTier && !selectedModel.service_tiers.includes(editor.newTier))) throw new Error('所选模型或参数不可用，请重新选择');
       for (const [i,stage] of (program?.steps??[]).entries()){
         if(!stage.name.trim() || !(stage.runtime==='ai'?stage.prompt:stage.script||stage.source)?.trim())
           throw new MissingStageError(i,'请补全第 '+(i+1)+' 阶段的名称和'+(stage.runtime==='ai'?'提示词':'程序'));
@@ -391,9 +404,9 @@ export function ScheduledTaskEditor({
         target_type: editor.targetType,
         target_session_id: editor.targetType === 'existing' ? editor.targetSessionId : null,
         new_mode: editor.targetType === 'new' ? editor.newMode : null,
-        new_cli_type: editor.targetType === 'new' ? editor.newCliType : null,
-        new_environment_id: showCodexSettings ? editor.newEnvironmentId : null,
-        new_model_preference: showCodexSettings ? {model:editor.newModel,effort:editor.newEffort,...editor.newProvider?{provider:editor.newProvider}:{},...editor.newTier?{service_tier:editor.newTier}:{}} : null,
+        new_cli_type: editor.targetType === 'new' ? newAgent?.id : null,
+        new_environment_id: showSettings ? editor.newEnvironmentId || null : null,
+        new_model_preference: showSettings && selectedModel ? {model:editor.newModel,effort:editor.newEffort,...editor.newProvider?{provider:editor.newProvider}:{},...editor.newTier?{service_tier:editor.newTier}:{}} : null,
         daily_stop_time: preserveStop ? source.daily_stop_time ?? null : null,
         daily_start_time: preserveWindow ? source.daily_start_time ?? null : null,
         daily_end_time: preserveWindow ? source.daily_end_time ?? null : null,
@@ -512,7 +525,7 @@ export function ScheduledTaskEditor({
                     savedProgram.current = savedWorkflow.current = savedScripts.current = undefined;
                     setEditorProjectId(channel ? null : event.target.value);
                     setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
-                      targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
+                      targetSessionId: '', newCliType:'', newEnvironmentId: '', newModel: '', newProvider: '', newEffort:'', newTier:'' }));
                   }}>
                     <option value="">选择项目</option>
                     {(hasChannelTargets || channelTarget) && <option value={channelScope}>渠道会话</option>}
@@ -550,13 +563,40 @@ export function ScheduledTaskEditor({
                   </div>
                 ) : (
                   <div className="schedule-agent mt-2 flex flex-wrap items-start gap-3">
-                    {editor.newMode!=='terminal'&&<label className="block w-56 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>Agent</span><select aria-label="Agent 类型" value={editor.newCliType} onChange={(event) => setEditor({...editor,newCliType:event.target.value})} className={fieldClass} style={fieldStyle}>{providers.map(agent=><option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
-                    {showCodexSettings && <>
-                      <label className="block w-56 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>Engine</span><select aria-label="Engine" className={fieldClass} style={fieldStyle} value={editor.newEnvironmentId} onChange={e=>setEditor({...editor,newEnvironmentId:e.target.value,newModel:'',newProvider:'',newEffort:'',newTier:''})}><option value="">{environmentsQuery.isPending?'读取中…':'请选择 Engine'}</option>{environmentsQuery.data?.environments.map(e=><option key={e.id} value={e.id} disabled={!e.enabled}>{e.name}</option>)}</select></label>
-                      <label className="block w-56 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>模型</span><select aria-label="模型" className={fieldClass} style={fieldStyle} disabled={!editor.newEnvironmentId || modelsQuery.isPending} value={editor.newModel?JSON.stringify([editor.newModel,editor.newProvider]):''} onChange={e=>{if(!e.target.value){setEditor({...editor,newModel:'',newProvider:'',newEffort:'',newTier:''});return;}const [model,provider]=JSON.parse(e.target.value) as string[];const m=modelsQuery.data?.models.find(x=>x.model===model&&(x.provider||'')===provider);setEditor({...editor,newModel:model,newProvider:provider,newEffort:m?.defaultEffort||m?.efforts[0]?.value||'',newTier:''});}}><option value="">{modelsQuery.isPending?'读取中…':'请选择模型'}</option>{modelsQuery.data?.models.map(m=><option key={JSON.stringify([m.model,m.provider||''])} value={JSON.stringify([m.model,m.provider||''])}>{m.name}</option>)}</select></label>
-                      <label className="block w-40 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>推理强度</span><select aria-label="推理强度" className={fieldClass} style={fieldStyle} value={editor.newEffort} disabled={!selectedModel} onChange={e=>setEditor({...editor,newEffort:e.target.value})}>{!selectedModel&&<option value="">请选择模型</option>}{selectedModel?.efforts.map(e=><option key={e.value} value={e.value}>{e.value||'默认'}</option>)}</select></label>
-                      {!!selectedModel?.service_tiers?.length && <label className="block w-40 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>服务档位</span><select aria-label="服务档位" className={fieldClass} style={fieldStyle} value={editor.newTier} onChange={e=>setEditor({...editor,newTier:e.target.value})}><option value="">默认</option>{selectedModel.service_tiers.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
-                      {(environmentsQuery.isError || modelsQuery.isError) && <span role="alert" className="text-xs" style={{color:'var(--error)'}}>读取 Engine 或模型失败，请重新选择或稍后重试。</span>}
+                    {editor.newMode!=='terminal'&&<label className="block w-56 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>Agent</span><select aria-label="Agent 类型" value={newAgent?.id ?? ''} onChange={(event) => setEditor({...editor,newCliType:event.target.value,newEnvironmentId:'',newModel:'',newProvider:'',newEffort:'',newTier:''})} className={fieldClass} style={fieldStyle}>{providers.map(agent=><option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
+                    {showSettings && <>
+                      <label className="block w-56 max-w-full space-y-1 text-xs">账号 / API Key
+                        <select aria-label="Engine" className={fieldClass} style={fieldStyle} value={editor.newEnvironmentId}
+                          onChange={e=>setEditor({...editor,newEnvironmentId:e.target.value,newModel:'',newProvider:'',newEffort:'',newTier:''})}>
+                          <option value="">{selector && environments.isFetching?'读取中…':newAgent?.launch_providers?'请选择账号':'默认账号'}</option>
+                          {choices?.map(e=><option key={e.id} value={e.id} disabled={!e.enabled}>{e.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="block w-56 max-w-full space-y-1 text-xs">模型
+                        <select aria-label="模型" className={fieldClass} style={fieldStyle} disabled={!editor.newEnvironmentId || modelQuery.isFetching}
+                          value={editor.newModel?JSON.stringify([editor.newModel,editor.newProvider]):''}
+                          onChange={e=>{
+                            const [model,provider] = e.target.value ? JSON.parse(e.target.value) as string[] : ['',''];
+                            const m=models.find(x=>x.model_id===model && (x.provider||'')===provider);
+                            setEditor({...editor,newModel:model,newProvider:provider,newEffort:m?.default_reasoning_effort||'',newTier:''});
+                          }}>
+                          <option value="">{modelQuery.isFetching?'读取中…':'账号默认'}</option>
+                          {models.map(m=><option key={JSON.stringify([m.model_id,m.provider||''])} value={JSON.stringify([m.model_id,m.provider||''])}>{m.model_id}</option>)}
+                        </select>
+                      </label>
+                      {!!selectedModel?.reasoning_efforts.length && <label className="block w-40 space-y-1 text-xs">推理强度
+                        <select aria-label="推理强度" className={fieldClass} style={fieldStyle} value={editor.newEffort} onChange={e=>setEditor({...editor,newEffort:e.target.value})}>
+                          <option value="">默认</option>
+                          {selectedModel.reasoning_efforts.filter(level=>level!=='default'||level===editor.newEffort).map(level=><option key={level} value={level}>{level}</option>)}
+                        </select>
+                      </label>}
+                      {!!selectedModel?.service_tiers.length && <label className="block w-40 space-y-1 text-xs">服务档位
+                        <select aria-label="服务档位" className={fieldClass} style={fieldStyle} value={editor.newTier} onChange={e=>setEditor({...editor,newTier:e.target.value})}>
+                          <option value="">默认</option>
+                          {selectedModel.service_tiers.filter(t=>t!=='default'||t===editor.newTier).map(t=><option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </label>}
+                      {(selector && environments.isError || modelQuery.isError) && <span role="alert" className="text-xs" style={{color:'var(--error)'}}>读取账号或模型失败，请重新选择或稍后重试。</span>}
                     </>}
                   </div>
                 )}
@@ -572,8 +612,8 @@ export function ScheduledTaskEditor({
                   dailyStopConditions: { operator: 'or', conditions: [{ type:'time_after', value:'18:00' }] },
                 })}>仅在 09:00–18:00 执行</button>}
                 <div className="condition-workspace">
-                  <ScheduleConditionsEditor phase="start" group={editor.startConditions} onChange={(startConditions) => setEditor({ ...editor, startConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
-                  <ScheduleConditionsEditor program={!!program} phase="stop" group={editor.dailyStopConditions} onChange={(dailyStopConditions) => setEditor({ ...editor, dailyStopConditions })} existingTarget={editor.targetType === 'existing'} usesCodex={usesAgentQuota} />
+                  <ScheduleConditionsEditor phase="start" group={editor.startConditions} onChange={(startConditions) => setEditor({ ...editor, startConditions })} existingTarget={editor.targetType === 'existing'} usesAgentQuota={usesAgentQuota} />
+                  <ScheduleConditionsEditor program={!!program} phase="stop" group={editor.dailyStopConditions} onChange={(dailyStopConditions) => setEditor({ ...editor, dailyStopConditions })} existingTarget={editor.targetType === 'existing'} usesAgentQuota={usesAgentQuota} />
                 </div>
               </section>
               </details>
@@ -607,7 +647,7 @@ export function ScheduledTaskEditor({
                           </select>
 
                           {condition.type === 'absolute_time' && <input aria-label="指定停止日期时间" type="datetime-local" value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} />}
-                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? 'Codex 周额度下限' : condition.type === 'success_count' ? '成功派发次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-ui-11" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
+                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? '周额度下限' : condition.type === 'success_count' ? '成功派发次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-ui-11" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
                           {condition.type === 'target_unavailable' && <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--border)', background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>立即停止任务</div>}
 
                           <button type="button" aria-label={`删除停止条件 ${index + 1}`} onClick={() => removeStopCondition(condition.id)} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-red-500/10" style={{ color: 'var(--text-muted)' }}><XCircle className="h-4 w-4" /></button>
@@ -620,7 +660,7 @@ export function ScheduledTaskEditor({
                 {editor.stopConditions.some((condition) => condition.type === 'quota_floor') && usesAgentQuota && (
                   <div className="mt-2 flex items-center gap-3 rounded-lg border px-3 py-2" style={{ borderColor: 'color-mix(in srgb, var(--accent) 25%, var(--border))', background: 'var(--bg-secondary)' }}>
                     <Gauge className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-                    {quotaQuery.isLoading ? <span className="text-ui-10" style={{ color: 'var(--text-muted)' }}>正在读取 Codex 周额度…</span> : quotaQuery.data?.quota ? <><span className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><strong className="font-mono text-xs tabular-nums" style={{ color: quotaQuery.data.quota.remainingPercent < 20 ? 'var(--error)' : 'var(--accent)' }}>{quotaQuery.data.quota.remainingPercent}%</strong><span className="ml-auto text-ui-9" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-ui-10" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
+                    {quotaQuery.isLoading ? <span className="text-ui-10" style={{ color: 'var(--text-muted)' }}>正在读取周额度…</span> : quotaQuery.data?.quota ? <><span className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><strong className="font-mono text-xs tabular-nums" style={{ color: quotaQuery.data.quota.remainingPercent < 20 ? 'var(--error)' : 'var(--accent)' }}>{quotaQuery.data.quota.remainingPercent}%</strong><span className="ml-auto text-ui-9" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-ui-10" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
                   </div>
                 )}
 

@@ -18,8 +18,9 @@ vi.mock('../src/lib/api', async () => {
         programFile: (id:string,run:string,index:number)=>'/api/scheduled-tasks/'+id+'/files/'+run+'/'+index,
         list: vi.fn(), check: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), run: vi.fn(), runs: vi.fn(), logs: vi.fn(), result: vi.fn(), agentQuota: vi.fn(),
       },
-      sessions: { ...actual.api.sessions, list: vi.fn() },
-      codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(), scheduledModels: vi.fn() },
+      sessions: { ...actual.api.sessions, launchModels:vi.fn(), list: vi.fn() },
+      claudeEnvironments: { ...actual.api.claudeEnvironments, list: vi.fn(async()=>({environments:[]})) },
+      codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn() },
     },
   };
 });
@@ -83,7 +84,7 @@ async function setText(user: ReturnType<typeof userEvent.setup>, value: string, 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true,kind:'native',allowed_user_ids:null}]});
-  vi.mocked(api.codexEnvironments.scheduledModels).mockResolvedValue({models:[{model:'test-model',name:'Test',provider:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}],service_tiers:[]}]});
+  vi.mocked(api.sessions.launchModels).mockResolvedValue({models:[{model_id:'test-model',provider:'test',default_reasoning_effort:'high',reasoning_efforts:['high'],service_tiers:[]}]});
   vi.mocked(api.scheduledTasks.list).mockResolvedValue({ tasks: [task] });
   vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [] });
   vi.mocked(api.scheduledTasks.run).mockResolvedValue({
@@ -170,9 +171,34 @@ describe('ScheduledTasksPanel', () => {
     })));
   });
 
+  it('uses declared providers for a new engine and clears previous model settings', async () => {
+    const user = userEvent.setup();
+    const client = renderPanel();
+    const provider = {id:'sample:account',name:'Authorized',models:['m'],defaultModel:'m',reasoning_efforts:{m:['low','high']}};
+    const agents = ['one','two'].map(id => ({id, label:id, project_default:id==='two', capabilities:{launch:true}, launch_providers:[provider]}));
+    client.setQueryData(['projects'], {projects:[{id:'project-1',agent_catalog:agents}]});
+    await screen.findByText('每日代码巡检');
+    await user.click(screen.getByRole('button',{name:'新建任务'}));
+    expect(editor().getByLabelText('Agent 类型')).toHaveValue('two');
+    await user.selectOptions(editor().getByLabelText('Agent 类型'),'one');
+    await user.selectOptions(editor().getByLabelText('Engine'),provider.id);
+    await user.selectOptions(editor().getByLabelText('模型'),JSON.stringify(['m','']));
+    await user.selectOptions(editor().getByLabelText('推理强度'),'high');
+    await user.selectOptions(editor().getByLabelText('Agent 类型'),'two');
+    expect(editor().getByLabelText('Engine')).toHaveValue('');
+    expect(editor().queryByLabelText('推理强度')).toBeNull();
+    await user.selectOptions(editor().getByLabelText('Engine'),provider.id);
+    await user.type(editor().getByPlaceholderText('例如：每日代码巡检'),'授权账号');
+    await setText(user,'执行检查');
+    await user.click(editor().getByRole('button',{name:'创建任务'}));
+    await waitFor(()=>expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
+      new_cli_type:'two',new_environment_id:provider.id,new_model_preference:null,
+    })));
+  });
+
   it('saves the selected engine, model and reasoning effort for a new Codex session', async () => {
     vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true,kind:'native',allowed_user_ids:null}]});
-    vi.mocked(api.codexEnvironments.scheduledModels).mockResolvedValue({models:[{model:'test-model',name:'Test',provider:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}],service_tiers:[]}]});
+    vi.mocked(api.sessions.launchModels).mockResolvedValue({models:[{model_id:'test-model',provider:'test',default_reasoning_effort:'high',reasoning_efforts:['high'],service_tiers:[]}]});
     const user=userEvent.setup(); renderPanel();
     await screen.findByText('每日代码巡检');
     await user.click(screen.getByRole('button',{name:'新建任务'}));
@@ -339,8 +365,8 @@ describe('ScheduledTasksPanel', () => {
     await user.click(addCondition);
     await user.selectOptions(screen.getByLabelText('停止条件 3'), 'quota_floor');
     expect(await screen.findByText('65%')).toBeInTheDocument();
-    await user.clear(screen.getByLabelText('Codex 周额度下限'));
-    await user.type(screen.getByLabelText('Codex 周额度下限'), '20');
+    await user.clear(screen.getByLabelText('周额度下限'));
+    await user.type(screen.getByLabelText('周额度下限'), '20');
     fireEvent.change(screen.getByLabelText('每天停止条件 1时间'), { target: { value: '18:30' } });
     await user.type(screen.getByPlaceholderText('例如：每日代码巡检'), '受保护任务');
     await setText(user, '继续工作');

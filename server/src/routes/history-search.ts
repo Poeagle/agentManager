@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../services/agents/registry.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -56,7 +57,7 @@ function browser(req: FastifyRequest) {
 function accessible(user: string, id: string) {
   const session = getSession(id);
   if (!session || session.mode !== 'session' || sessionRecordDeletionState(id) === 'pending') return;
-  const direct = userCanUseSessionTool(user, id, session.agent_id || session.cli_type || 'claude', 'session');
+  const direct = userCanUseSessionTool(user, id, sessionAgentId(session), 'session');
   if (!direct && !userCanReadArchivedOwnedSession(user, id)) return;
   return { session, archive: direct && session.created_by_user_id === user };
 }
@@ -136,7 +137,7 @@ async function nativePage(session: Session, present: Present, cursor?: SearchReq
   const id = session.id,
     native = nativeConversationId(session);
   if (cursor && (cursor.archive || cursor.native !== native)) return null;
-  const source = { ...session, cli_type: session.cli_type || 'claude', project_path: sessionWorkspacePath(session) };
+  const source = { ...session, cli_type: sessionAgentId(session), project_path: sessionWorkspacePath(session) };
   // Channel receipts can change independently of the native file.
   const file = session.project_id ? await nativeConversationFile(source).catch(() => null) : null;
   const revision = async () =>

@@ -1,3 +1,5 @@
+import {codexEnvironmentAccess,controlCodexEnvironment} from './access.js';
+import { preferredChannelCodexAccount } from './account-status.js';
 import {readModelPreference} from '../model-preferences.js';
 import { idlePool, closeIdlePool } from './idle-pool.js';
 import {isManagedAgentActive} from '../host.js';
@@ -8,9 +10,9 @@ import {join,dirname} from 'path';
 import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
-import {providerRemoved} from '../management-store.js';
+import {providerRemoved} from '../provider-interop.js';
 import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
-import {canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
+import {assertEnvironmentUse,canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
 import {retryableConversationError} from '../../conversation-error.js';
 import { unlinkSync } from 'fs';
@@ -59,7 +61,7 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
             if(binding?.mode==='session'&&binding.id&&!binding.parent_session_id&&binding.private_knowledge_state!=='isolated'&&
                 isAdmin(actorUserId)&&userHasPermission(actorUserId,'agent_api','write')&&
                 userCanUseSessionTool(actorUserId,binding.id,'codex','session','write')&&
-                canControlEnvironment(sessionEnvironmentId(binding),actorUserId)&&sessionWorkspacePath(binding)===projectPath)return binding;
+                canControlEnvironment(sessionEnvironmentId(binding),actorUserId,'codex')&&sessionWorkspacePath(binding)===projectPath)return binding;
         };
         const binding=current();
         if(!binding){forgetFreshCodexConversation(nativeId);return;}
@@ -102,6 +104,7 @@ export const codexAdapter: AgentAdapter = {
             return runtime;
         } },
     controls: {
+        assertProviderUse: (provider, user) => assertEnvironmentUse('codex','provider:'+provider,user),
         confirmed: (_context,value,data) => data.loaded&&data.model===value.model&&data.effort===value.effort&&(!value.provider||value.provider===data.provider)&&(value.service_tier===undefined||value.service_tier===(data.service_tier||'default')),
         read: async (context) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).readConversationControls(requireNative(context), !!context.sharedAccess, context.force, context.actorUserId||context.session.created_by_user_id||undefined,context.projectPath)),
         validate: async (context, value, options) => inCodexThread(requireNative(context),async()=>{
@@ -262,7 +265,14 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { idlePool, knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
+    environment: {
+        canUse: (id, user) => codexEnvironmentAccess(id,user,'use'),
+        canControl: controlCodexEnvironment,
+    },
+    launch: {
+        preferredEnvironment: preferredChannelCodexAccount,
+        defaultEnvironmentId: 'native',
+        idlePool, knowledgeDelivery:'idle', supportsPlatformTools:true, platformSkillDiscovery:'catalog', boundEnvironmentId:sessionEnvironmentId, modelOptions:codexCollaborationOptions, validateSelection:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
         transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control)
           .map(env=>({id:env.id,name:env.name,api_key_id:env.provider})),
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
@@ -271,7 +281,7 @@ export const codexAdapter: AgentAdapter = {
         prepare: async (context, task, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
-            if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
+            if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner,'codex'))context={...context,sharedAccess:true};
             if(context.session.agent_environment_id){
                 if(context.engineTransfer){
                     const target = getCodexEnvironment(context.session.agent_environment_id);

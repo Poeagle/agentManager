@@ -1,5 +1,5 @@
 import {keyInventory,uniqueKeyChoices} from '../services/agents/api-keys.js';
-import {agentDescriptors,getAgent} from '../services/agents/index.js';
+import {agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
 import {getDb} from '../db/index.js';
 import {nanoid} from 'nanoid';
@@ -267,9 +267,10 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const accessFor = projectListAccess(userId);
     const inventory=keyInventory();
     return {agents:agentDescriptors().map(agent=>{
-      const choices=getAgent(agent.id).environment?.choices;
-      return {...agent, ...(choices && {launch_providers:uniqueKeyChoices(choices(userId),inventory)}),
-        ...(getAgent(agent.id).launch.idlePool && {idle_prepare:true})};
+      const {environment,launch}=getAgent(agent.id);
+      const choices=environment?.choices;
+      return {...agent, ...(agent.id===defaultProjectAgent && {project_default:true}), ...(choices && {launch_providers:uniqueKeyChoices(choices(userId),inventory)}),
+        ...(launch.idlePool && {idle_prepare:true,idle_default_environment:launch.defaultEnvironmentId})};
     }),
       projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {
         const access = accessFor(project);

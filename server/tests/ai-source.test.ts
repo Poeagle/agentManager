@@ -6,6 +6,15 @@ let dir:string;const reply={content:'可用',tool_calls:[]};
 beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),'ai-adapter-test-'));});afterEach(()=>rmSync(dir,{recursive:true,force:true}));
 function script(body:string){const file=join(dir,'adapter.cjs');writeFileSync(file,body);return file;}
 const sandboxIt=process.platform==='linux'?it:it.skip;
+it.each(['claude','codex'] as const)('keeps %s refresh credentials out of disposable clients without mutating the source',async kind=>{
+ const {auxiliaryClients}=await import('../src/services/agents/auxiliary-clients.js');
+ const input=kind==='claude'?{claudeAiOauth:{accessToken:'use',refreshToken:'rotate'}}:{tokens:{access_token:'use',refresh_token:'rotate'}};
+ const result=auxiliaryClients[kind].sandbox.accessOnly(input);
+ expect(JSON.stringify(result)).toContain('use');
+ expect(JSON.stringify(result)).not.toContain('rotate');
+ expect(JSON.stringify(input)).toContain('rotate');
+});
+
 sandboxIt('supports generic adapters through JSON stdin without shell interpolation',async()=>{
  const file=script(`let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{const data=JSON.parse(input);console.log(JSON.stringify({content:data.messages[0].content,tool_calls:[]}));});`);
  const message=await runAiClient({kind:'command',executable:process.execPath,arguments_json:JSON.stringify([file])},{messages:[{role:'user',content:'literal $(touch should-not-exist)'}]},3000);expect(message.content).toBe('literal $(touch should-not-exist)');

@@ -502,32 +502,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       return;
     }
 
-    // Voice command / quick-launch: create a managed session (optionally with cli type)
-    const createMatch = focusSessionId.match(/^__voice_create_(session)(?:_([a-z][a-z0-9_-]{0,63}))?$/);
-    if (createMatch) {
-      if (!projectPath) return;
-      const type = createMatch[1];
-      const cliType = (createMatch[2] as string | undefined) || 'claude';
-      console.log(`[QuickLaunch] Creating new ${type} (${cliType})`);
-      {
-        api.sessions.create({
-          project_path: projectPath,
-          mode: 'session',
-          project_id: projectId,
-          cli_type: cliType,
-        })
-          .then((data) => {
-            if (data.session?.id) {
-              handleSessionCreated(data.session);
-              queryClient.invalidateQueries({ queryKey: ['sessions'] });
-            }
-          })
-          .catch((err) => console.error(`[QuickLaunch] Failed to create ${type}:`, err));
-      }
-      onFocusSessionHandled?.();
-      return;
-    }
-
     // Regular session ID focus
     // Apply explicit navigation after the saved tab state has been restored,
     // so hydration cannot replace the tab that the user just chose to open.
@@ -677,24 +651,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     }, 600);
     return () => { cancelled = true; clearTimeout(h); };
   }, [navigationOnly, projHydrated, projectHistoryLoaded, projectId, terminalInstances, activeTerminalId, closedIdsVersion, explorerInstances]);
-
-  function handleSessionCreated(session: Session) {
-    // Creation already returned authoritative metadata. Do not wait for history
-    // enrichment before mounting the new session (which may have no messages).
-    for (const queryKey of [['sessions'], ['project-sessions', projectId]]) {
-      void queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.setQueryData<{ sessions: Session[] }>(queryKey, current => ({
-        sessions: [session, ...(current?.sessions || []).filter(item => item.id !== session.id)],
-      }));
-    }
-    locallyOpenedSessionIds.current.add(session.id);
-    setTerminalInstances((prev) => {
-      if (prev.some((t) => t.id === session.id)) return prev;
-      return [...prev, { id: session.id, label: nextSessionTabLabel(session, prev), customLabel: terminalLabelsRef.current[session.id] }];
-    });
-    setActiveTerminalId(session.id);
-  }
-
 
   function unhideSession(id: string, knownSession?: Session) {
     const session = knownSession ?? allSessionLookup.get(id);

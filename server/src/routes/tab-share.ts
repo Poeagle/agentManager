@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../services/agents/registry.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyError, FastifyPluginAsync } from 'fastify';
 import { agentForSession } from '../services/agents/index.js';
@@ -49,7 +50,7 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
 
     const page = await readConversation({
       ...session,
-      cli_type: session.cli_type || 'claude',
+      cli_type: sessionAgentId(session),
       codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null,
       project_path: sessionWorkspacePath(session),

@@ -2,7 +2,7 @@ import type {Worker} from 'node:worker_threads';
 import {createServiceWorker} from './service-worker.js';
 import type {ProviderQuery} from './provider-usage.js';
 
-export function providerReports(){
+export function providerReports(agent:string){
   let worker:Worker|undefined,timer:NodeJS.Timeout|undefined;
   const pending=new Map<string,{promise:Promise<string>;resolve:(body:string)=>void;reject:(error:Error)=>void}>();
   function stop(){
@@ -38,7 +38,7 @@ export function providerReports(){
     let resolve!:(body:string)=>void,reject!:(error:Error)=>void;
     const promise=new Promise<string>((success,failure)=>{resolve=success;reject=failure;});
     pending.set(key,{promise,resolve,reject});
-    worker.postMessage({owner,key,environments,granularity,query});
+    worker.postMessage({agent,owner,key,environments,granularity,query});
     return promise;
   }
   return {read,stop};

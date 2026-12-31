@@ -66,6 +66,31 @@ describe('session creation project identity', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('forwards the first input identity declared by every launch adapter', async()=>{
+    const client='623fab0a-9985-4599-9aa1-2d5d3edb0682';
+    for(const descriptor of (await import('../src/services/agents/index.js')).agentDescriptors()){
+      const agent=getAgent(descriptor.id);
+      if(!agent.launch.supportsInitialClientId)continue;
+      const session=sessionManager.createSession(projectPath,'hello','project-1',descriptor.id,adminId);
+      const prepare=vi.spyOn(agent.launch,'prepare').mockRejectedValueOnce(new Error('fixture stop'));
+      await expect(sessionManager.spawnSession(session.id,projectPath,'hello',descriptor.id,client)).rejects.toThrow('fixture stop');
+      expect(prepare.mock.calls[0][3],descriptor.id).toBe(client);
+      expect(sessionManager.getSession(session.id)?.status).toBe('failed');
+      prepare.mockRestore();
+    }
+  });
+
+  it('keeps a lost first-input acknowledgement distinct from failed startup',async()=>{
+    const {AgentSubmissionError}=await import('../src/services/agents/submission.js');
+    const prepare=vi.spyOn(getAgent('claude').launch,'prepare').mockRejectedValueOnce(new AgentSubmissionError('receipt missing','unknown'));
+    const response=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie},
+      payload:{project_id:'project-1',project_path:projectPath,task:'hello',cli_type:'claude'}});
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({submission:'unknown',session_id:expect.any(String)});
+    expect(sessionManager.getSession(response.json().session_id)?.status).toBe('pending');
+    expect(prepare).toHaveBeenCalledOnce();
+  });
+
   it('keeps pre-binding MCP initialization separate from tool authorization',async()=>{
     const {agentDocsRoutes}=await import('../src/routes/agent-docs.js');
     const {agentDocsEnvironment,withStandbyHandshake}=await import('../src/services/agent-docs.js');

@@ -1,3 +1,4 @@
+import {sessionAgentId} from '../agents/registry.js';
 import {chatSelection,replaceChats} from './agent-chats.js';
 import {verifyScheduledNotice} from '../scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../feature-permissions.js';
@@ -448,7 +449,7 @@ export class ProjectNotifications {
             // which user message owns this exact question.
             const project=session.project_id?getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined:undefined;
             try {
-              const page=await readConversation({...session,cli_type:session.cli_type||'codex',codex_session_id:session.codex_session_id||null,claude_session_id:session.claude_session_id||null,project_path:project?.path||null},{limit:100});
+              const page=await readConversation({...session,cli_type:sessionAgentId(session),codex_session_id:session.codex_session_id||null,claude_session_id:session.claude_session_id||null,project_path:project?.path||null},{limit:100});
               const index=page.messages.findIndex(item=>item.id===row.message_id);
               const user=index>=0?[...page.messages.slice(0,index)].reverse().find(item=>item.role==='user'):undefined;
               if(user&&user.timestamp===latestUser.timestamp&&user.text===latestUser.text)turnKey=replyTurnKey(latestUser);

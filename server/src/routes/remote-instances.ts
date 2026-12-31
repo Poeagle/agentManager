@@ -8,7 +8,7 @@ import { getSession } from '../services/session-manager.js';
 import { isSessionTabPermanentlyClosed, savedSessionTabName } from '../services/session-tabs.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { platformInvocationRoute } from '../services/platform-ai/api-registry.js';
-import { nativeConversationId } from '../services/session-identity.js';
+import {sessionBindingId,nativeConversationId } from '../services/session-identity.js';
 import { PairingError, RemoteLinks } from '../services/remote-links.js';
 import { userHasPermission } from '../services/rbac.js';
 
@@ -103,7 +103,7 @@ export const remoteInstanceRoutes: FastifyPluginAsync = async (app) => {
             client_id,
             source: 'conversation',
             expected_native_id: nativeConversationId(session) || undefined,
-            expected_environment_id: session.agent_environment_id || 'native',
+            expected_environment_id: sessionBindingId(session),
           },
         ));
         return receipt?.status === 'submitted' || receipt?.status === 'queued' ? 'submitted' : 'unknown';

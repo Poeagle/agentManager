@@ -3,13 +3,13 @@ import { allCodexEnvironments } from './environments.js';
 import { canControlEnvironment, canUseEnvironment } from '../environment-access.js';
 import { readEngineModelsForEnvironment } from './controls.js';
 import { cachedAccountStatus } from './account-status.js';
-import type { AgentCollaborationEnvironment, AgentCollaborationSelection } from '../types.js';
+import type { AgentLaunchEnvironment, AgentLaunchSelection } from '../types.js';
 
-export async function codexCollaborationOptions(userId: string, _projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]> {
+export async function codexCollaborationOptions(userId: string, _projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentLaunchEnvironment[]> {
   const environments = allCodexEnvironments().filter(env => env.id === environmentId && env.enabled && canUseEnvironment('codex', env.id, userId));
-  const options: AgentCollaborationEnvironment[] = [];
+  const options: AgentLaunchEnvironment[] = [];
   for (const env of environments) {
-    const canConfigure = canControlEnvironment(env.id, userId);
+    const canConfigure = canControlEnvironment(env.id, userId,'codex');
     const models = canConfigure ? await readEngineModelsForEnvironment(env.id).catch(() => []) : [];
     let quota;
     if (includeQuota) {
@@ -30,18 +30,18 @@ export async function codexCollaborationOptions(userId: string, _projectId: stri
     }
     options.push({ agent_id: 'codex', environment_id: env.id, name: env.name, quota,
       status: canConfigure ? 'available' : 'default_only',
-      models: models.map(model => ({ model_id: model.model, reasoning_efforts: model.efforts.map(effort => effort.value),
+      models: models.map(model => ({ model_id: model.model, ...(model.provider && {provider:model.provider}), reasoning_efforts: model.efforts.map(effort => effort.value),
         default_reasoning_effort: model.defaultEffort, service_tiers: ['default', ...(model.service_tiers || []).map(tier => tier.id).filter(id => id !== 'default')] })) });
   }
   return options;
 }
 
-export async function validateCodexCollaborationLaunch(userId: string, _projectId: string, selection: AgentCollaborationSelection) {
+export async function validateCodexCollaborationLaunch(userId: string, _projectId: string, selection: AgentLaunchSelection) {
   if (selection.model_id === undefined) return { error: '指定推理强度或速度时也需要指定模型' };
   const environment = selection.environment_id || 'native';
-  if (!canUseEnvironment('codex', environment, userId) || !canControlEnvironment(environment, userId)) return { error: '当前身份无法配置该 Codex 环境' };
+  if (!canUseEnvironment('codex', environment, userId) || !canControlEnvironment(environment, userId,'codex')) return { error: '当前身份无法配置该 Codex 环境' };
   const models = await readEngineModelsForEnvironment(environment).catch(() => []);
-  const model = models.find(item => item.model === selection.model_id);
+  const model = models.find(item => item.model === selection.model_id && (!selection.provider || item.provider === selection.provider));
   if (!model) return { error: '所选 Codex 模型不可用' };
   const effort = selection.reasoning_effort ?? model.defaultEffort;
   if (!model.efforts.some(item => item.value === effort)) return { error: '所选模型不支持该推理强度' };

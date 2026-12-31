@@ -1,4 +1,4 @@
-import {getAgent} from '../services/agents/index.js';
+import {sessionAgentId} from '../services/agents/registry.js';
 import type {FastifyPluginAsync} from 'fastify';
 import {insertEvent,getEvents} from '../services/event-store.js';
 import {getDb} from '../db/index.js';
@@ -50,10 +50,6 @@ function consumeEventRateLimit(address: string, now = Date.now()): boolean {
 function normalizeMode(mode: string | null | undefined): 'session' | 'terminal' {
   if (mode === 'terminal') return mode;
   return 'session';
-}
-
-function normalizeCliType(cliType: string | null | undefined): string {
-  return getAgent(cliType||'claude').descriptor.id;
 }
 
 /**
@@ -182,10 +178,10 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
     const owned = userProjectIds(req.user!.id);
     if (resolvedProjectId && !owned.has(resolvedProjectId)) return { events: [] };
     if (session_id) {
-      const row = getDb().prepare('SELECT mode, cli_type FROM sessions WHERE id = ?').get(session_id) as
+      const row = getDb().prepare('SELECT mode, agent_id, cli_type FROM sessions WHERE id = ?').get(session_id) as
         | { mode: string | null; cli_type: string | null }
         | undefined;
-      if (!row || !userCanUseSessionTool(req.user!.id, session_id, normalizeCliType(row.cli_type), normalizeMode(row.mode))) {
+      if (!row || !userCanUseSessionTool(req.user!.id, session_id, sessionAgentId(row), normalizeMode(row.mode))) {
         return { events: [] };
       }
     }
@@ -202,8 +198,8 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       ? events
       : events.filter((e: any) => {
         if(!e.session_id)return false;
-        const row=getDb().prepare('SELECT mode,cli_type FROM sessions WHERE id=?').get(e.session_id) as {mode:string|null;cli_type:string|null}|undefined;
-        return !!row&&userCanUseSessionTool(req.user!.id,e.session_id,normalizeCliType(row.cli_type),normalizeMode(row.mode));
+        const row=getDb().prepare('SELECT mode,agent_id,cli_type FROM sessions WHERE id=?').get(e.session_id) as {mode:string|null;cli_type:string|null}|undefined;
+        return !!row&&userCanUseSessionTool(req.user!.id,e.session_id,sessionAgentId(row),normalizeMode(row.mode));
       });
     return { events: result };
   });

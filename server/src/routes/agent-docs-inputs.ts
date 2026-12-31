@@ -193,9 +193,10 @@ export const scheduledTaskFields = z.strictObject({
   target_session_id: tabId.nullable().describe('Defaults to the current agent or bound Channels session on create.'),
   new_mode: z.literal('session').nullable(),
   new_cli_type: tabId.nullable(),
-  new_environment_id: z.string().min(1).max(160).nullable(),
+  new_environment_id: z.string().min(1).max(160).nullable().describe('Authorized account for a new agent. Required for launch_providers. Clear with null.'),
   new_model_preference: z.strictObject({ model: z.string().min(1).max(200), effort: z.string().max(100),
-    provider: z.string().max(200).optional(), service_tier: z.string().max(100).optional() }).nullable(),
+    provider: z.string().max(200).optional(), service_tier: z.string().max(100).optional() }).nullable()
+      .describe('Choose values from session.launch_models. Empty effort uses the default. Clear with null.'),
   inactive_policy: z.enum(['resume', 'fail']),
   stop_at: z.iso.datetime({ offset: true }).nullable(),
   daily_stop_time: clock.nullable(),

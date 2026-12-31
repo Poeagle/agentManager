@@ -4,7 +4,7 @@ import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
 import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {randomUUID,createHash} from 'node:crypto';
-import {accountSenders,accountSenderVersions} from '../../user-daily-usage.js';
+import {accountSenders,accountSenderVersions} from './daily-ledger.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
 import {getDb} from '../../../db/index.js';
 import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/account-metrics.js';

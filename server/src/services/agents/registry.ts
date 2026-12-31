@@ -41,7 +41,7 @@ export function registerAgent(definition: AgentDefinition): () => void {
         ['nativeChildren', definition.nativeChildren?.list, 'nativeChildren.list'],
         ['nativeChildren', definition.nativeChildren?.recentReplies, 'nativeChildren.recentReplies'],
         ['nativeChildren', definition.nativeChildren?.subscribe, 'nativeChildren.subscribe'],
-        ['newConversation', definition.lifecycle?.prepareFresh, 'lifecycle.prepareFresh'], ['interrupt', definition.lifecycle?.interrupt, 'lifecycle.interrupt'], ['stopTurn', definition.lifecycle?.stopTurn, 'lifecycle.stopTurn'], ['launch', definition.launch?.prepare, 'launch.prepare'], ['resume', definition.launch?.prepare, 'launch.prepare'],
+        ['newConversation', definition.lifecycle?.prepareFresh, 'lifecycle.prepareFresh'], ['interrupt', definition.lifecycle?.interrupt, 'lifecycle.interrupt'], ['stopTurn', definition.lifecycle?.stopTurn, 'lifecycle.stopTurn'], ['launch', definition.launch?.prepare, 'launch.prepare'], ['resume', definition.launch?.prepare, 'launch.prepare'], ['reload', definition.launch?.prepare, 'launch.prepare'],
     ];
     for (const [feature, implementation, port] of features)
         if (adapter.descriptor.capabilities[feature])
@@ -52,7 +52,13 @@ export function registerAgent(definition: AgentDefinition): () => void {
 }
 export function getAgent(id: string): AgentAdapter { const adapter = adapters.get(id); if (!adapter)
     throw Object.assign(Error(`Unknown agent: ${id}`), { statusCode: 400 }); return adapter; }
-export function agentForSession(session: AgentSession): AgentAdapter { return getAgent(session.agent_id || session.cli_type || (session.codex_session_id && !session.claude_session_id ? 'codex' : 'claude')); }
+// Only pre-registry rows need the legacy native-column fallback.
+export function sessionAgentId(session: AgentSession): string {
+  return session.agent_id || session.cli_type || (session.codex_session_id && !session.claude_session_id ? 'codex' : 'claude');
+}
+export function agentForSession(session: AgentSession): AgentAdapter {
+  return getAgent(sessionAgentId(session));
+}
 export function agentContext(session: AgentSession, options: Partial<Omit<AgentContext, 'session' | 'nativeId'>> = {}): AgentContext {
     const adapter = agentForSession(session);
     return { session, nativeId: session.native_session_id ?? adapter.identity.read(session), projectPath: session.project_path ?? null, ...options };

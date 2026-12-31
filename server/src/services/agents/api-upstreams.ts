@@ -12,7 +12,8 @@ import {
   upstreamRows,
 } from './api-keys.js';
 import { getAgent, agentDescriptors } from './registry.js';
-import { canUseApiKey, environmentAccessChanged } from './environment-access.js';
+import {environmentAccessChanged} from './environment-access.js';
+import {canUseApiKey} from './provider-interop.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
 import {
   readAgentManagement,

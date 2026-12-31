@@ -1,11 +1,11 @@
+import {extractClaudePromptContext} from '../src/services/agents/claude/prompt-context.js';
+import {extractCodexPromptContext} from '../src/services/agents/codex/prompt-context.js';
 import { describe, expect, it, vi } from 'vitest';
 import { appendFileSync, renameSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
-  extractClaudePromptContext,
   extractAgentMessages,
-  extractCodexPromptContext,
   limitPromptContext,
   loadPromptContextFromFile, loadAgentMessagesFromFile, startHistoryReads,
   MAX_PROMPT_CONTEXT_CHARS,

@@ -202,9 +202,9 @@ describe('fresh conversation in the same agent',()=>{
   expect(getAgent('claude').launch.transferEnvironments?.(owner.id)).toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway',api_key_id:'gateway'});
   expect(engineTargets(getSession('new-test')!,owner.id).find(target=>target.id==='claude')?.environments)
    .toContainEqual({id:'claude-provider:_codex_gateway',name:'Codex Gateway'});
-  const options=await getAgent('claude').launch.collaborationOptions!(owner.id,'new-project',false,'claude-provider:_codex_gateway');
+  const options=await getAgent('claude').launch.modelOptions!(owner.id,'new-project',false,'claude-provider:_codex_gateway');
   expect(options[0]?.models).toContainEqual({model_id:'existing-model',reasoning_efforts:[],service_tiers:[]});
-  expect(await getAgent('claude').launch.validateCollaborationLaunch!(owner.id,'new-project',{
+  expect(await getAgent('claude').launch.validateSelection!(owner.id,'new-project',{
    environment_id:'claude-provider:_codex_gateway',model_id:'existing-model',
   })).toMatchObject({preference:{model:'existing-model'}});
  });
@@ -493,7 +493,7 @@ describe('fresh conversation in the same agent',()=>{
    if (scenario==='full') {
     const back='019ff001-4444-7444-8444-444444444444';
     const runtime=vi.spyOn(target.runtime,'read').mockResolvedValue({state:'ready'} as any);
-    const validate=vi.spyOn(source.launch,'validateCollaborationLaunch').mockResolvedValue({preference:{model:'reverse',effort:'high'}});
+    const validate=vi.spyOn(source.launch,'validateSelection').mockResolvedValue({preference:{model:'reverse',effort:'high'}});
     const launch=vi.mocked(source.launch.prepare).mockResolvedValue({nativeId:back,sessionHost:'managed'});
     try {
      const reverse=await app.inject({method:'POST',url:'/api/sessions/new-test/engine',headers,payload:{

@@ -21,7 +21,8 @@ import { cachedAccountStatus, officialSubscription } from './account-status.js';
 import { allCodexEnvironments, engineForEnvironment, getCodexEnvironment, subscriptionAlias } from './environments.js';
 import { runInCodexEngine } from './engine-context.js';
 import { withCodexConnection } from './stream.js';
-import { providerRemoved, type StoredProvider } from '../management-store.js';
+import {type StoredProvider} from '../management-store.js';
+import {providerRemoved} from '../provider-interop.js';
 
 import { cachedEngineModelCatalog } from './engine-balance.js';
 import { getDb } from '../../../db/index.js';
@@ -374,7 +375,7 @@ export const codexAccounts: AccountSource = {
   account(user,binding){
     const sub=subscriptionAccounts(user,binding.slice(9))[0];
     if(!sub)throw Error('账号不可用');
-    return modelAccount(binding,sub.account,'Codex',sub.email,'https://chatgpt.com',undefined);
+    return modelAccount('codex',binding,sub.account,'Codex',sub.email,'https://chatgpt.com',undefined);
   },
   removed: binding => providerRemoved('codex',binding.slice(9)),
   route(binding) {
