@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './settings-fixture';
 import { mkdirSync } from 'node:fs';
 import { join } from 'path';
 

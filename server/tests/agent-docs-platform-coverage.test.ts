@@ -405,6 +405,14 @@ it('discovers public settings, ignores retired keys and rejects unauthorized upd
       description: expect.stringMatching(/app_font_family.*app_font_size.*legacy.*browser/i),
     });
   }
+  const command = await app.inject({url:'/api/agent-docs/apis',headers,query:{q:'编辑普通会话启动命令',method:'PUT'}});
+  expect(command.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const detail = await app.inject({url:'/api/agent-docs/apis',headers,query:{endpoint_id}});
+  expect(detail.json().endpoint.description).toContain('browser administrators');
+  const denied = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:{
+    endpoint_id,request_id:'executable-write',body:{settings:{session_pi_command:''}},
+  }});
+  expect(denied.json().result.status_code).toBe(403);
   const payload = {endpoint_id, request_id:'settings-write', body:{settings:{app_font_size:'18', deepseek_harness_url:'https://old.example/'}}};
   const result = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
   expect(result.json().result.data.settings).toMatchObject({app_font_size:'18'});

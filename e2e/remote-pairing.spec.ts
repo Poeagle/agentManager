@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './settings-fixture';
 
 test('manage connected agents separately and paste an invitation on narrow screens', async ({ page }, info) => {
   const auth = await (await page.request.get('/api/auth/status')).json();

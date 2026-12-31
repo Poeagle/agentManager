@@ -1,3 +1,4 @@
+import { sessionExecutable } from '../management-store.js';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,9 +11,9 @@ import type { Json } from '../stdio/rpc.js';
 // The SDK stdio profile uses the public dsh-sdk-protocol wire contract.
 const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 
-const command=()=>process.env.AGENTMANAGER_DSH_BIN || 'dsh';
+const { command, executable } = sessionExecutable('deepseek', () => process.env.AGENTMANAGER_DSH_BIN || 'dsh');
 export const deepSeek: Driver = {
-  command,
+  command, executable,
   installation: { registry: 'npm', packageName: '@deepseek-ai/dsh', binary: 'dsh', nodeMajor: 24 },
   supportsAttachments: true,
   modelLimits,

@@ -10,8 +10,7 @@ import type {AiSource} from '../lib/ai-source';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type PromptEnhancerMode } from '../lib/api';
-import { X, Package, Settings, Check, Loader2, Zap, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
-import { ClaudeIcon, CodexIcon } from './CliIcons';
+import { X, Package, Settings, Check, Loader2, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {FontPreview} from './FontPreview';
 import {FontPicker} from './FontPicker';
@@ -25,35 +24,6 @@ interface SettingsModalProps {
   embedded?: boolean;
   administrator?:boolean;
   readOnly?: boolean;
-}
-
-function CommandInput({
-  label,
-  icon,
-  value,
-  onChange,
-  placeholder,
-}: {
-  label: string;
-  icon: React.ReactNode;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-}) {
-  return (
-    <label className="settings-panel-field">
-      <span className="flex items-center gap-1.5">{icon}{label}</span>
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="settings-panel-control"
-        onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
-        onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
-      />
-    </label>
-  );
 }
 
 function SettingsSection({
@@ -85,41 +55,36 @@ function SettingsSection({
 export function SettingsModal({ userId, onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
   const handset=useTouchPhone();
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.settings.get(),
   });
 
-  const [sessionClaudeCmd, setSessionClaudeCmd] = useState('');
-  const [sessionCodexCmd, setSessionCodexCmd] = useState('');
   const [appFontSize, setAppFontSize] = useState('16');
   const [manualFont, setManualFont] = useState(false);
   const [fontInput,setFontInput]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'session' | 'programs' | 'appearance' | 'enhancer' | 'guard' | 'remote' | 'auxiliary'>('session');
+  const [activePage, setActivePage] = useState<'programs' | 'appearance' | 'enhancer' | 'guard' | 'remote' | 'auxiliary'>('programs');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
   const persistedFontRef=useRef('');
   const persistedSizeRef=useRef('16');
 
+  const storedTheme = data?.settings && (data.settings.app_theme || DEFAULT_THEME);
   useEffect(() => {
-    if (data?.settings) {
-      const s = data.settings;
-      // Query data is the external source that hydrates this editable form.
-      setSessionClaudeCmd(s.session_claude_command || '');
-      setSessionCodexCmd(s.session_codex_command || '');
+    if (storedTheme) {
       const font = clientFont(userId);
       persistedSizeRef.current = font.size;
       persistedFontRef.current = font.family;
       setAppFontSize(font.size);
       setManualFont(!APP_FONT_OPTIONS.some(option => option.family === font.family));
       setFontInput(font.family);
-      setTheme(s.app_theme || DEFAULT_THEME);
-      persistedThemeRef.current = s.app_theme || DEFAULT_THEME;
+      setTheme(storedTheme);
+      persistedThemeRef.current = storedTheme;
     }
-  }, [data, userId]);
+  }, [storedTheme, userId]);
 
   // On unmount, undo unsaved previews, including after a failed save.
   useEffect(() => {
@@ -174,16 +139,11 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   function handleSave() {
     if (appFontError || !data) return;
     const changes: Record<string, string> = {};
-    if (!readOnly) {
-      if (sessionClaudeCmd !== (data.settings.session_claude_command || '')) changes.session_claude_command = sessionClaudeCmd;
-      if (sessionCodexCmd !== (data.settings.session_codex_command || '')) changes.session_codex_command = sessionCodexCmd;
-      if (theme !== persistedThemeRef.current) changes.app_theme = theme;
-    }
+    if (!readOnly && theme !== persistedThemeRef.current) changes.app_theme = theme;
     mutation.mutate({changes, font: {family: appFontFamily, size: appFontSize}});
   }
 
   const navigation = [
-    { id: 'session' as const, label: '普通会话', icon: Zap },
     { id: 'programs' as const, label: 'Agent 程序', icon: Package },
     { id: 'appearance' as const, label: '外观', icon: Type },
     ...(auxiliary && !readOnly ? [{id:'auxiliary' as const,label:'辅助模型',icon:PlugZap}] : []),
@@ -265,7 +225,9 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
               平台设置只读，仍可在外观中调整本机字体。
             </div>
           )}
-          {activePage === 'programs' && <AgentPrograms userId={userId} canManage={administrator && !readOnly} />}
+          {error && <p role="alert" style={{color:'var(--error)'}}>设置加载失败，{error.message}</p>}
+          {activePage === 'programs' && <AgentPrograms userId={userId} canManage={administrator && !readOnly}
+            settings={data?.settings} canEdit={!readOnly} />}
           {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
           {activePage==='remote'&&administrator&&!readOnly&&<RemoteInstances userId={userId}/>}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
@@ -276,31 +238,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
             </div>
           ) : (
             <div className="w-full">
-              {/* ── LEFT COLUMN ── */}
-              <div className={activePage === 'session' ? 'space-y-3' : 'hidden'}>
-                {/* Session Commands */}
-                <SettingsSection title="普通会话" description="启动普通会话时使用的 CLI 命令。" className={activePage === 'session' ? '' : 'hidden'}>
-                  <div className="settings-panel-commands">
-                    <CommandInput
-                      label="Claude"
-                      icon={<ClaudeIcon className="w-3.5 h-3.5" style={{ color: '#60a5fa' }} />}
-                      value={sessionClaudeCmd}
-                      onChange={setSessionClaudeCmd}
-                      placeholder="claude --dangerously-skip-permissions"
-                    />
-                    <CommandInput
-                      label="Codex"
-                      icon={<CodexIcon className="w-3.5 h-3.5" style={{ color: '#60a5fa' }} />}
-                      value={sessionCodexCmd}
-                      onChange={setSessionCodexCmd}
-                      placeholder="codex --dangerously-bypass-approvals-and-sandbox"
-                    />
-                  </div>
-                </SettingsSection>
-
-              </div>
-
-              {/* ── RIGHT COLUMN ── */}
               <div className={activePage === 'appearance' || activePage === 'enhancer' ? 'space-y-3' : 'hidden'}>
                 {/* Appearance */}
                 <SettingsSection title="外观" description={handset ? "字体只在本机生效。正文字号在「我的」中调整。" : "字体和字号按账号保存在当前浏览器。已打开的其他标签页保持原样。主题仍为平台设置。"} className={activePage === 'appearance' ? '' : 'hidden'}>
@@ -374,7 +311,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
         </div>
 
         {/* Footer */}
-        {activePage !== 'programs' && activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && activePage!=='remote' && (!embedded || !readOnly || activePage==='appearance') && <div className="settings-panel-footer">
+        {activePage === 'appearance' && <div className="settings-panel-footer">
           {mutation.isError && <p role="alert" className="mr-auto text-xs" style={{ color: 'var(--error)' }}>{mutation.error.message}</p>}
           {!embedded && <button
             onClick={onClose}
@@ -387,7 +324,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
           >
             取消
           </button>}
-          {(!readOnly || activePage==='appearance') && <button
+          <button
             onClick={handleSave}
             disabled={!data || mutation.isPending || !!appFontError}
             className="settings-panel-button settings-panel-button--primary"
@@ -403,7 +340,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
               <Check className="w-3.5 h-3.5" />
             ) : null}
             {saved ? '已保存' : '保存设置'}
-          </button>}
+          </button>
         </div>}
       </div>
     </div>

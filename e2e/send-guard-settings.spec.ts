@@ -1,4 +1,4 @@
-import {expect,test} from '@playwright/test';
+import {expect,test} from './settings-fixture';
 
 test('shows complete rules per row and edits Provider scope in the centered editor on desktop and mobile',async({page})=>{
  const auth=await (await page.request.get('/api/auth/status')).json();

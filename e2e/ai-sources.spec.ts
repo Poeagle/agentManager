@@ -1,5 +1,5 @@
 import {seedConversation} from './session-fixture';
-import {test,expect} from '@playwright/test';
+import {test,expect} from './settings-fixture';
 import {mkdirSync,writeFileSync} from 'fs';
 import {join} from 'path';
 test('both AI features use the same sandboxed adapter without an external API key',async({page},testInfo)=>{

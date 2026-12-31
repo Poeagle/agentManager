@@ -113,7 +113,7 @@
 .manager-platform .settings-panel-navigation button {width:auto;flex:none;height:var(--ops-control-height);min-height:var(--ops-control-height);margin:6px 0;padding:0 12px;box-shadow:none!important;border-radius:10px;font-size:var(--text-ui-13);}
 .manager-platform .settings-panel-navigation button[aria-current] {background:var(--ops-primary-soft);color:var(--text-primary);font-weight:600;}
 .manager-ui .settings-panel-content {padding:20px;flex:1;}
-.manager-platform .settings-panel-form-grid,.manager-platform .settings-panel-commands {grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;}
+.manager-platform .settings-panel-form-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;}
 .manager-platform .settings-panel-section-heading {padding:0;border:0;margin-bottom:18px;}
 .manager-platform .settings-panel-section+.settings-panel-section {border-top:1px solid var(--border);padding-top:18px;}
 .manager-content[data-section="account"]>.page-content {padding:16px;}

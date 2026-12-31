@@ -1,5 +1,5 @@
 import {seedConversation} from './session-fixture';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './settings-fixture';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 

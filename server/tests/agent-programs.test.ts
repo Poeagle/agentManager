@@ -6,7 +6,7 @@ import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { createSession as createAgent } from '../src/services/session-manager.js';
 import { settingsRoutes } from '../src/routes/settings.js';
-import { agentDescriptors } from '../src/services/agents/index.js';
+import { agentDescriptors, getAgent } from '../src/services/agents/index.js';
 import { managedBin } from '../src/services/agents/management-cli.js';
 import { setUserRoles } from '../src/services/rbac.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -57,6 +57,36 @@ afterEach(async () => {
   fixture.cleanup();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+it('edits each launch executable independently and restores the adapter default on clear', async () => {
+  const save = (settings: Record<string, unknown>, headers = admin) =>
+    app.inject({ method: 'PUT', url: '/api/settings', headers, payload: { settings } });
+  const initial = (await app.inject({ url: '/api/settings', headers: admin })).json().settings;
+  const dir = join(fixture.dir, 'custom tools', 'bin');
+  await mkdir(dir, { recursive: true });
+  await executable(join(dir, 'python3'), 'exit 0');
+  await writeFile(join(dir, '..', 'pyvenv.cfg'), 'home = /fixture');
+  for (const id of ['opencode', 'deepseek', 'pi', 'freehand']) {
+    const key = `session_${id}_command`;
+    const entry = getAgent(id).management.program!;
+    const original = entry.command();
+    const path = join(dir, id);
+    await executable(path, 'echo 1.4.3');
+    expect(initial[key]).toBe('');
+    expect((await save({ [key]: path }, member)).statusCode).toBe(403);
+    expect((await save({ [key]: path })).json().settings[key]).toBe(path);
+    expect(entry.command()).toBe(path);
+    expect(await program(id)).toMatchObject({ version: '1.4.3', scope: null, executable: { defaultCommand: original } });
+    expect((await app.inject({ url: '/api/settings', headers: admin })).json().settings[key]).toBe(path);
+    expect((await save({ [key]: '' })).json().settings[key]).toBe('');
+    expect(entry.command()).toBe(original);
+  }
+  for (const value of ['bad\ncommand', 5, '../pi', 'pi --version', 'missing', dir]) {
+    expect((await save({ session_pi_command: value, app_theme: 'light' })).statusCode).toBe(400);
+  }
+  expect((await save({ session_freehand_command: join(dir, 'pi') })).statusCode).toBe(400);
+  expect((await app.inject({ url: '/api/settings', headers: admin })).json().settings.app_theme).toBe('midnight');
 });
 
 it('reads installed, missing and failed programs independently of login and release availability', async () => {
@@ -156,6 +186,8 @@ it('closes the installer process group before cleaning an interrupted installati
 exec /bin/sleep 20`);
   const request = install('pi').then(result => result.statusCode);
   await vi.waitFor(async () => expect(await readFile(marker, 'utf8')).toMatch(/^\d+/), { timeout: 4000 });
+  const blocked = await app.inject({ method: 'PUT', url: '/api/settings', headers: admin, payload: { settings: { session_pi_command: '' } } });
+  expect(blocked.statusCode).toBe(409);
   const pid = Number(await readFile(marker, 'utf8'));
   await app.close();
   expect(await request).toBe(502);

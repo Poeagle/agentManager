@@ -82,7 +82,8 @@ it('runs an administrator’s own project on the host with a private bridge and 
     for (const dir of [project, home, join(venv, 'bin')]) mkdirSync(dir, {recursive: true});
     symlinkSync(execFileSync('python3', ['-c', 'import sys;print(sys.executable)'], {encoding:'utf8'}).trim(), join(venv, 'bin/python3'));
     writeFileSync(join(venv, 'bin/freehand'), '');
-    vi.stubEnv('AGENTMANAGER_FREEHAND_HOME', venv);
+    vi.stubEnv('AGENTMANAGER_FREEHAND_HOME', join(db.dir, 'missing'));
+    getDb().prepare("INSERT INTO settings(key,value) VALUES('session_freehand_command',?)").run(join(venv, 'bin/freehand'));
     vi.stubEnv('PRIVATE_SERVER_VALUE', 'hidden');
     const actor = createUser({username:'host-owner', password:'password1', role:'admin'}).id;
     getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('host','Host',?,?)").run(project,actor);

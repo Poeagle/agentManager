@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { lt, valid } from 'semver';
 import { programsInUse, withUnusedProgram } from './program-usage.js';
 import { agentDescriptors, getAgent } from './registry.js';
-import { findExecutable, managedBin, probeCliVersion } from './management-cli.js';
+import { findExecutable, managedBin, probeCliVersion, pythonEnvironment } from './management-cli.js';
 import { shellSingleQuote } from './shell.js';
 import type { AgentDescriptor, AgentProgram } from './types.js';
 
@@ -78,11 +78,6 @@ function conflict(message: string): never {
   throw Object.assign(Error(message), { statusCode: 409 });
 }
 
-async function pythonEnvironment(dir: string) {
-  return (await lstat(join(dir, 'pyvenv.cfg')).catch(() => null))?.isFile() &&
-    !!await findExecutable(join(dir, 'bin/python3'));
-}
-
 // Match the original installer layout exactly. Never derive a recursive deletion
 // path from the resolved executable, which can point anywhere on the host.
 async function managedSource(program: AgentProgram, target: string): Promise<Source | undefined> {
@@ -101,6 +96,8 @@ async function managedSource(program: AgentProgram, target: string): Promise<Sou
 
 async function sourceOf(program: AgentProgram, executable: string): Promise<Source | undefined> {
   const target = installTarget(program);
+  // A custom environment belongs to the user, never to the package installer.
+  if (program.registry === 'pypi' && program.executable && executable !== program.executable.defaultCommand()) return;
   if (program.registry === 'pypi' || executable === target) {
     const managed = await managedSource(program, target);
     if (managed) return managed;
@@ -135,7 +132,8 @@ async function inspect(program: AgentProgram): Promise<Installation> {
     const source = await sourceOf(program, executable).catch(() => undefined);
     return { status: 'installed', version: probe.version, source };
   }
-  if (program.registry === 'npm' && command !== program.binary) {
+  const defaultCommand = program.registry === 'npm' ? program.binary : program.executable?.defaultCommand();
+  if (defaultCommand && command !== defaultCommand) {
     return { status: 'error', version: null, detail: '请检查自定义启动路径' };
   }
   const target = installTarget(program);
@@ -157,7 +155,8 @@ async function describe(agent: AgentDescriptor) {
     release(program).catch(() => unknownRelease),
   ]);
   const { source, ...state } = local;
-  return { agent, ...state, ...latest, scope: source?.scope ?? null,
+  const executable = program.executable && { defaultCommand: program.executable.defaultCommand(), hint: program.executable.hint };
+  return { agent, executable, ...state, ...latest, scope: source?.scope ?? null,
     canUpdate: !!source && newer(state.version, latest.latestVersion),
     installVersion: program.registry === 'pypi' ? program.version : null };
 }
@@ -378,5 +377,8 @@ export function createProgramOperations() {
     closing.abort();
     await Promise.allSettled([...operations.values()].map(item => item.task));
   }
-  return { start, progress, close };
+  function commandChanged() {
+    reading = undefined;
+  }
+  return { start, progress, close, commandChanged };
 }

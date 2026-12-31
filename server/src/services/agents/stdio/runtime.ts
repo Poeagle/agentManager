@@ -44,6 +44,7 @@ export class Runtime implements Events {
   private retired = false;
   private interactions = new Map<string, Pending>();
   private commands = new ActivityCommands();
+  private launchExecutable?: string;
   private activities: ConversationActivity[] = [];
   private messages: AgentMessage[];
   private output?: AgentMessage;
@@ -89,7 +90,8 @@ export class Runtime implements Events {
   }
   isBlank() {
     return !!this.rpc && !!this.remote && !this.retired && !this.stopping && !this.starting &&
-      !this.turn && !this.messages.length && !this.interactions.size && !this.failure;
+      !this.turn && !this.messages.length && !this.interactions.size && !this.failure &&
+      this.launchExecutable === this.driver.command?.();
   }
   renewBlank() {
     if (!this.isBlank()) return false;
@@ -274,6 +276,8 @@ export class Runtime implements Events {
         events: this, active: () => !!this.turn && !this.interrupted && this.gateway === gateway,
       };
       signal?.throwIfAborted();
+      // A prewarmed process can only be claimed while its launch setting still matches.
+      this.launchExecutable = this.driver.command?.();
       const program = await this.driver.program(setup);
       if (this.retired || this.gateway !== gateway) {
         await program.dispose?.();

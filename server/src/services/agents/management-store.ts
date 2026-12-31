@@ -160,6 +160,13 @@ export function configuredAgentCommand(agentId: string): string | null {
   return row?.value ?? null;
 }
 
+export function sessionExecutable(agentId: string, defaultCommand: () => string) {
+  return {
+    command: () => configuredAgentCommand(agentId)?.trim() || defaultCommand(),
+    executable: { defaultCommand, hint: '填写程序名或绝对路径，协议参数由平台添加。' },
+  };
+}
+
 /** Keep existing launch-command settings as the source of truth when present. */
 export function managedLaunchCommand(agentId: string, fallback: string): string {
   const configured = configuredAgentCommand(agentId);

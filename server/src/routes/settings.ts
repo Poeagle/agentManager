@@ -1,3 +1,6 @@
+import { stat } from 'node:fs/promises';
+import { agentDescriptors, getAgent, type SessionExecutable } from '../services/agents/index.js';
+import { findExecutable } from '../services/agents/management-cli.js';
 import { isAdmin, isBrowserInput } from '../auth.js';
 import { createProgramOperations, listAgentPrograms, programActions, programFailure } from '../services/agents/programs.js';
 import {DEFAULT_SEND_GUARD,SEND_GUARD_KEY,validateSendGuard} from '../services/send-guard-policy.js';
@@ -28,12 +31,29 @@ const COMMAND_TYPES: Record<string, CliType> = {
   session_codex_command: 'codex',
 };
 
+function executableSettings() {
+  const entries = new Map<string, { id: string; executable: SessionExecutable }>();
+  for (const { id } of agentDescriptors()) {
+    const executable = getAgent(id).management.program?.executable;
+    if (executable) entries.set(`session_${id}_command`, { id, executable });
+  }
+  return entries;
+}
+
+async function validExecutable(value: string, executable: SessionExecutable) {
+  if (!value) return true;
+  const path = await findExecutable(value);
+  if (!path || !(await stat(path).catch(() => null))?.isFile()) return false;
+  return !executable.validate || executable.validate(value);
+}
+
 export function effectiveSettings(rows: { key: string; value: string }[]): Record<string, string> {
   const settings: Record<string, string> = { ...DEFAULTS };
+  for (const key of executableSettings().keys()) settings[key] = '';
   // This endpoint is readable by every authenticated user. Keep private
   // server-only settings (for example an LLM API key) out of this response.
   for (const row of rows) {
-    if (Object.prototype.hasOwnProperty.call(DEFAULTS, row.key)) settings[row.key] = row.value;
+    if (Object.hasOwn(settings, row.key)) settings[row.key] = row.value;
   }
   for (const [key, cliType] of Object.entries(COMMAND_TYPES)) {
     settings[key] = withAllPermissions(settings[key] || cliType, cliType);
@@ -112,17 +132,38 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send({error:'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。'});
     }
 
+    const executables = executableSettings();
+    const changed = new Set<string>();
+    for (const [key, entry] of executables) {
+      if (!Object.hasOwn(settings, key)) continue;
+      if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
+        return reply.code(403).send({ error: '仅管理员可在网页修改会话程序路径' });
+      }
+      const value = settings[key];
+      if (typeof value !== 'string' || value.length > 2048 || /[\0\r\n]/.test(value) ||
+          !await validExecutable(value.trim(), entry.executable)) {
+        return reply.code(400).send({ error: `程序路径无效或不可执行。${entry.executable.hint}` });
+      }
+      changed.add(entry.id);
+    }
+    if (changed.size && operations.progress().some(job => job.state === 'running' && changed.has(job.agentId))) {
+      return reply.code(409).send({ error: '程序操作进行中，请完成后再修改路径' });
+    }
     const db = getDb();
     const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 
-    const allowed = new Set(Object.keys(DEFAULTS));
+    const allowed = new Set([...Object.keys(DEFAULTS), ...executables.keys()]);
     db.transaction(() => {
       for (const [key, value] of Object.entries(settings)) {
         if (!allowed.has(key)) continue;
-        const stringValue = String(value);
-        upsert.run(key, COMMAND_TYPES[key] ? withAllPermissions(stringValue, COMMAND_TYPES[key]) : stringValue);
+        const command = COMMAND_TYPES[key];
+        const text = String(value);
+        if (command) upsert.run(key, withAllPermissions(text.trim() || command, command));
+        else upsert.run(key, executables.has(key) ? text.trim() : text);
       }
     })();
+
+    if (changed.size) operations.commandChanged();
 
     // Return current state
     const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];

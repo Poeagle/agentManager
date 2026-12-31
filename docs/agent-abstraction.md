@@ -574,6 +574,8 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 ## Agent 程序管理
 
+「平台设置 → Agent 程序 → 操作 → 编辑」按 `session_<agent.id>_command` 单独保存普通会话命令。Claude 和 Codex 沿用原 CLI 设置与权限参数，托管 SDK 和各 Engine 使用各自的配置。适配器通过 `management.program.executable` 声明可替换的会话入口、默认值、输入提示和可选路径校验。只有具备设置写权限的网页管理员能修改这些入口，程序操作期间拒绝修改。openCode、dsh、Pi 接受程序名或绝对路径，Freehand 通过虚拟环境的 `bin/freehand` 选择同环境的 Python。协议参数和隔离由适配器负责。检测和后续新启动的进程使用相同入口，空值恢复环境变量或适配器默认值。自定义 Freehand 环境由外部管理。
+
 「平台设置 → Agent 程序」按注册表列出所有类型。适配器通过 `management.program` 声明命令、包名和安装方式，未声明时返回 `unsupported`。程序检测只读本机启动入口的 `--version`。Claude Code 行表示用于登录和诊断的 CLI，托管会话使用 SDK。最新版本和发布时间来自 npm 或 PyPI，网络失败时保留本机检测结果。
 
 管理员通过网页登录并具备设置写权限时可安装缺失程序。服务端按类型合并并发请求，在独立目录安装并验证版本，成功后才发布入口。npm 程序位于数据库同级的 `managed-tools`，入口在 `managed-tools/bin`，dsh 使用独立 Node 24。Freehand 创建兼容的 0.2.1 虚拟环境，优先用 uv 和 Python 3.11，也可使用带 venv 和 pip 的 Python 3.10 及以上版本。已有程序直接返回检测结果，路径冲突须先修正。

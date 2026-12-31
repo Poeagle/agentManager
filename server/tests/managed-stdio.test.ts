@@ -153,6 +153,21 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  if (agent !== 'freehand') it('launches the configured executable ahead of the environment default', async () => {
+    const scope = {projectId:'test',path:db.dir,environment:binding,userId:user};
+    const pool = engine.launch.idlePool!;
+    expect(await pool.warm(scope)).toBe(true);
+    const binary = join(db.dir, 'configured agent');
+    writeFileSync(binary, program, { mode: 0o700 });
+    for (const name of ['OPENCODE', 'DSH', 'PI']) vi.stubEnv(`AGENTMANAGER_${name}_BIN`, join(db.dir, 'missing'));
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(`session_${agent}_command`, binary);
+    expect(pool.claim(scope)).toBeUndefined();
+    const result = await create(binding);
+    expect(result.statusCode).toBeLessThan(300);
+    const context = agentContext({...result.json().session,project_path:db.dir});
+    expect((await engine.controls.read(context)).model).toBe('model2');
+  });
+
   it('limits a bound input lookup to the selected account and rechecks access', async () => {
     const second = {...data, id:'second', name:'Second', apiKey:'second-fixture'};
     expect((await app.inject({url:path, method:'POST', headers:write, payload:second})).statusCode).toBe(200);

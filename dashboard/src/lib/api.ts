@@ -23,6 +23,7 @@ export interface AgentProgramJob {
   error?: string;
 }
 export interface AgentProgram {
+  executable?: { defaultCommand: string; hint: string };
   agent: AgentDescriptor;
   status: 'installed' | 'missing' | 'error' | 'unsupported';
   version: string | null;

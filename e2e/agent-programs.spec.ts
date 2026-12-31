@@ -12,7 +12,8 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await page.route('**/api/settings/agent-programs', route => route.fulfill({ json: {
     programs: agents.map((agent: {id: string}) => {
       const current = agent.id === 'pi' ? version : '0.4.0-rc.1';
-      return { agent, status: current ? 'installed' : 'missing', version: current,
+      const executable = ['opencode','deepseek','pi','freehand'].includes(agent.id) ? { defaultCommand: agent.id, hint: '程序名或绝对路径。' } : undefined;
+      return { agent, executable, status: current ? 'installed' : 'missing', version: current,
         scope: current ? 'managed' : null, inUse: agent.id === 'codex', canUpdate: current === '0.4.0-rc.1',
         latestVersion: '0.4.0-rc.2', publishedAt: '2026-12-29T11:51:58.925Z' };
     }),
@@ -43,9 +44,14 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await page.getByTitle('My account', { exact: true }).click();
   const platform = page.getByRole('dialog', { name: '平台管理', exact: true });
   await platform.getByRole('button', { name: '平台设置', exact: true }).click();
-  await platform.getByRole('button', { name: 'Agent 程序', exact: true }).click();
+  await expect(platform.getByRole('button', { name: 'Agent 程序', exact: true })).toHaveAttribute('aria-current', 'page');
   const table = platform.getByRole('table', { name: 'Agent 程序版本' });
   await expect(table.getByRole('row')).toHaveCount(agents.length + 1);
+  await expect(table.getByRole('button', { name: /^编辑 / })).toHaveCount(agents.length);
+  const edit = table.getByRole('button', { name: '编辑 Codex' });
+  const editor = page.getByRole('dialog', { name: '编辑 Codex', exact: true });
+  const input = editor.getByLabel('普通会话启动命令');
+  const original = (await (await page.request.get('/api/settings')).json()).settings.session_codex_command;
   const pi = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Pi', exact: true }) });
   await expect(pi).toContainText('未安装');
   await expect(pi).toContainText('2026-12-29 19:51');
@@ -59,8 +65,35 @@ test('settings lists registered programs, checks usage and refreshes after insta
       return range.getClientRects().length;
     })).toBe(1);
     expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
+    await edit.click();
+    await expect(input).toHaveValue(original);
+    await input.fill('discarded');
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await editor.screenshot({ path: info.outputPath(`edit-${width}.png`) });
+    await input.press('Escape');
+    await expect(editor).toBeHidden();
+    await expect(edit).toBeFocused();
     await platform.screenshot({ path: info.outputPath(`programs-${width}.png`) });
   }
+  const editPi = pi.getByRole('button', { name: '编辑 Pi' });
+  const piEditor = page.getByRole('dialog', { name: '编辑 Pi', exact: true });
+  const piCommand = piEditor.getByLabel('普通会话启动命令');
+  await editPi.click();
+  await piCommand.fill('missing-fixture-pi');
+  await piCommand.press('Enter');
+  await expect(piEditor.getByRole('alert')).toContainText('程序路径无效');
+  await piCommand.fill('managed-engine.cjs');
+  await piCommand.press('Enter');
+  await expect(piEditor).toBeHidden();
+  await editPi.click();
+  await expect(piCommand).toHaveValue('managed-engine.cjs');
+  await piCommand.clear();
+  await piCommand.press('Enter');
+  await expect(piEditor).toBeHidden();
+  await edit.click();
+  await input.fill('codex --profile test --yolo');
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(editor).toBeHidden();
   await pi.getByRole('button', { name: '安装 Pi' }).press('Enter');
   await expect(pi).toContainText('已安装');
   await platform.getByRole('button', { name: '刷新', exact: true }).click();
@@ -91,8 +124,13 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await page.reload();
   await page.getByTitle('My account', { exact: true }).click();
   await platform.getByRole('button', { name: '平台设置', exact: true }).click();
-  await platform.getByRole('button', { name: 'Agent 程序', exact: true }).click();
+  await expect(platform.getByRole('button', { name: 'Agent 程序', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(progress).toContainText('12s');
+  await edit.click();
+  await expect(input).toHaveValue('codex --profile test --yolo');
+  await input.fill(original);
+  await input.press('Enter');
+  await expect(editor).toBeHidden();
   job.stage = 'verifying';
   await expect(progress).toContainText('3/3 验证结果');
   version = '0.4.0-rc.2';

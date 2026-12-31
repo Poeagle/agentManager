@@ -27,7 +27,7 @@ describe('settings', () => {
     vi.mocked(api.promptEnhancer.config).mockResolvedValue({ config: {
       enabled: false, endpoint: '', model: '', mode: 'standard', context_rounds: 3, timeout_ms: 30000, has_api_key: false,
     } });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ json: async () => ({ addresses: [], port: 42010 }) }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ clients: [], programs: [], jobs: [], addresses: [], port: 42010 })));
   });
 
   afterEach(() => { client.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
@@ -36,6 +36,49 @@ describe('settings', () => {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
+  it('edits only the selected command from the default programs page and keeps failed drafts', async () => {
+    const settings = {session_codex_command: 'codex --yolo', session_pi_command: ''};
+    vi.mocked(api.settings.get).mockResolvedValue({ settings });
+    vi.mocked(api.settings.update).mockRejectedValueOnce(Error('路径无效')).mockImplementation(async patch => ({ok:true, settings:{...settings,...patch}}));
+    const programs = [
+      {agent:{id:'codex',label:'Codex',presentation:{icon:'codex'}},status:'installed',scope:'managed',inUse:true,canUpdate:true},
+      {agent:{id:'pi',label:'Pi',presentation:{icon:'pi'}},status:'missing',executable:{defaultCommand:'pi',hint:'程序名或绝对路径'}},
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({programs,jobs:[],clients:[]})));
+    const view = (administrator: boolean, readOnly = false) => <QueryClientProvider client={client}>
+      <SettingsModal userId="alice" administrator={administrator} readOnly={readOnly} onClose={vi.fn()} />
+    </QueryClientProvider>;
+    const {rerender} = render(view(false, true));
+    expect(screen.queryByRole('button',{name:'普通会话'})).toBeNull();
+    fireEvent.click(await screen.findByRole('button',{name:'查看 Codex'}));
+    expect(screen.getByLabelText('普通会话启动命令')).toHaveAttribute('readonly');
+    fireEvent.click(screen.getByRole('button',{name:'关闭'}));
+    rerender(view(false));
+    expect(screen.queryByRole('button',{name:'更新 Codex'})).toBeNull();
+    expect(screen.getByRole('button',{name:'查看 Pi'})).toBeEnabled();
+    fireEvent.click(screen.getByRole('button',{name:'编辑 Codex'}));
+    const command = screen.getByLabelText('普通会话启动命令');
+    expect(command).toHaveValue('codex --yolo');
+    fireEvent.change(command,{target:{value:'draft'}});
+    fireEvent.click(screen.getByRole('button',{name:'取消'}));
+    expect(api.settings.update).not.toHaveBeenCalled();
+    rerender(view(true));
+    expect(screen.getByRole('button',{name:'更新 Codex'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'卸载 Codex'})).toBeDisabled();
+    const edit = screen.getByRole('button',{name:'编辑 Pi'});
+    fireEvent.click(edit);
+    const input = screen.getByLabelText('普通会话启动命令');
+    expect(input).toHaveAttribute('placeholder','pi');
+    fireEvent.change(input,{target:{value:'/opt/cli/pi'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('路径无效');
+    expect(input).toHaveValue('/opt/cli/pi');
+    fireEvent.click(screen.getByRole('button',{name:'保存'}));
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.settings.update).toHaveBeenLastCalledWith({session_pi_command:'/opt/cli/pi'});
+    fireEvent.click(edit);
+    expect(screen.getByLabelText('普通会话启动命令')).toHaveValue('/opt/cli/pi');
+  });
   it('shows program versions read-only and allows an administrator to retry an installation failure', async () => {
     const row = {
       agent: { id: 'pi', label: 'Pi', presentation: { icon: 'pi', color: '#666' } },
@@ -365,6 +408,7 @@ describe('settings', () => {
   });
   it('previews a custom font, saves it and restores the saved font after a later unsaved preview',async()=>{
     const view=render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
     await screen.findByLabelText('平台字体');
     fireEvent.click(screen.getByText('自定义字体'));fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'测试字体'}});
     expect(document.documentElement.style.getPropertyValue('--app-font-family')).toBe(appFontStack('测试字体'));fireEvent.click(screen.getByRole('button',{name:'保存设置'}));

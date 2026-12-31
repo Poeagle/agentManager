@@ -754,6 +754,7 @@ test('conversation controls share the project toolbar and rich content remains n
   const flow=chat.locator('pre code').filter({hasText:'用户输入问题'});
   await expect(flow).toBeVisible();
   await page.getByTitle('My account').click();
+  await page.route('**/api/settings/agent-programs', route => route.fulfill({ json: { programs: [] } }));
   const settings=page.getByRole('dialog',{name:'平台管理'});
   await settings.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
   await settings.getByRole('button',{name:'外观',exact:true}).click();

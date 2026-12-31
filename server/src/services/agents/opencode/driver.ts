@@ -1,10 +1,11 @@
+import { sessionExecutable } from '../management-store.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acp } from '../stdio/acp.js';
 import type { Driver } from '../stdio/protocol.js';
-const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
+const { command, executable } = sessionExecutable('opencode', () => process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode');
 export const openCode: Driver = {
-  command,
+  command, executable,
   installation: { registry: 'npm', packageName: 'opencode-ai', binary: 'opencode' },
   supportsAttachments: true,
   ...acp({modelId: (id) => 'octo/' + id, elicitation: true}),

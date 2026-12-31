@@ -12,6 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
+import { sessionExecutable } from '../management-store.js';
+import { pythonEnvironment } from '../management-cli.js';
 import { getDb } from '../../../db/index.js';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -32,10 +34,11 @@ import { acp } from '../stdio/acp.js';
 import { decision, type Driver, type ExecutionMode, type Setup } from '../stdio/protocol.js';
 
 const version = '0.2.1';
-const root = () =>
+const defaultRoot = () =>
   process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), `.local/share/octoally/freehand-${version}`);
+const { command, executable } = sessionExecutable('freehand', () => join(defaultRoot(), 'bin/freehand'));
+const root = () => dirname(dirname(command()));
 const resolveRuntimeRoot = () => existsSync(root()) ? realpathSync(root()) : root();
-const command = () => join(root(), 'bin/freehand');
 const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
 const origin = 'http://127.0.0.1:8123';
 
@@ -264,7 +267,12 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 
 export const freehand: Driver = {
   command,
-  installation: { registry: 'pypi', packageName: 'freehand-ai', version, environment: root },
+  executable: {
+    ...executable,
+    hint: '填写独立 Python 环境中 bin/freehand 的绝对路径。',
+    validate: async path => path.endsWith('/bin/freehand') && pythonEnvironment(dirname(dirname(path))),
+  },
+  installation: { registry: 'pypi', packageName: 'freehand-ai', version, environment: defaultRoot },
   browserInput(context) {
     const actor = context.actorUserId;
     if (actor && (context.session.project_id || privateWorkspace(context, actor))) return {userId:actor};

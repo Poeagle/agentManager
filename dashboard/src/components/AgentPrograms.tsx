@@ -3,6 +3,7 @@ import { useMutation, useMutationState, useQuery, useQueryClient } from '@tansta
 import { RefreshCw } from 'lucide-react';
 import { api, type AgentProgram, type AgentProgramAction, type AgentProgramJob } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
+import { Dialog } from './Dialog';
 import { AgentIcon } from './AgentIcon';
 import { TableFrame } from './table/DataTable';
 
@@ -24,7 +25,50 @@ function ProgramProgress({ job, label }: { job: AgentProgramJob; label: string }
   </div>;
 }
 
-export function AgentPrograms({ userId, canManage }: { userId: string; canManage: boolean }) {
+function CommandEditor({ row, value, editable, onClose }: {
+  row: AgentProgram; value: string; editable: boolean; onClose: () => void;
+}) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState(value);
+  const save = useMutation({
+    mutationFn: () => api.settings.update({ [`session_${row.agent.id}_command`]: draft.trim() }),
+    retry: false,
+    onSuccess: result => {
+      client.setQueryData(['settings'], { settings: result.settings });
+      if (row.executable) void client.invalidateQueries({ queryKey: ['agent-programs'] });
+      onClose();
+    },
+  });
+  const enabled = editable && !save.isPending && draft.trim() !== value;
+  return <Dialog title={`${editable ? '编辑' : '查看'} ${row.agent.label}`} appearance="manager" size="lg" width={540}
+    busy={save.isPending} onClose={onClose}>
+    <form className="space-y-3" onSubmit={event => {
+      event.preventDefault();
+      if (enabled) save.mutate();
+    }}>
+      <label className="settings-panel-field">
+        <span>普通会话启动命令</span>
+        <input type="text" className="settings-panel-control" value={draft} placeholder={row.executable?.defaultCommand}
+          autoComplete="off" spellCheck={false} readOnly={!editable} disabled={save.isPending}
+          onChange={event => { setDraft(event.target.value); save.reset(); }} />
+      </label>
+      <p className="settings-panel-help">{row.executable?.hint ?? '仅用于普通 CLI 会话。托管会话使用各自的 SDK 或 Engine 配置。'}{editable && '清空并保存可恢复默认命令。'}</p>
+      {save.error && <p role="alert" className="text-sm" style={{color:'var(--error)'}}>{save.error.message}</p>}
+      <div className="settings-panel-actions justify-end">
+        <button type="button" className="settings-panel-button" disabled={save.isPending} onClick={onClose}>{editable ? '取消' : '关闭'}</button>
+        {editable && <button type="submit" className="settings-panel-button settings-panel-button--primary" disabled={!enabled}>
+          {save.isPending ? '保存中…' : '保存'}
+        </button>}
+      </div>
+    </form>
+  </Dialog>;
+}
+
+export function AgentPrograms({ userId, canManage, settings, canEdit }: {
+  userId: string; canManage: boolean; settings?: Record<string, string>; canEdit: boolean;
+}) {
+  const [editing, setEditing] = useState<{row: AgentProgram; value: string} | null>(null);
+  const editable = (row: AgentProgram) => row.executable ? canManage : canEdit;
   const client = useQueryClient();
   const key = queryKey(userId);
   const progressKey = ['agent-program-progress', userId];
@@ -91,6 +135,7 @@ export function AgentPrograms({ userId, canManage }: { userId: string; canManage
     },
   });
   const rows = list.data?.programs;
+  const showActions = canManage || rows?.some(row => settings?.[`session_${row.agent.id}_command`] !== undefined);
   function run(row: AgentProgram, action: AgentProgramAction) {
     if (row.scope && (action === 'uninstall' || (action === 'update' && row.scope === 'global'))) {
       const target = action === 'update' ? ` 至 ${row.latestVersion}` : '';
@@ -119,10 +164,12 @@ export function AgentPrograms({ userId, canManage }: { userId: string; canManage
     })}
     {rows && <TableFrame label="Agent 程序版本" tableClassName="program-versions" loading={list.isFetching} fitWidth pagination={false} header={<>
         <th>Agent</th><th>安装状态</th><th>已装版本</th><th>最新版本</th><th>最新发布时间</th>
-        {canManage && <th className="agent-program-actions">操作</th>}
+        {showActions && <th className="agent-program-actions">操作</th>}
       </>}>
       {rows.map(row => {
         const { agent, status, detail, version, latestVersion, publishedAt } = row;
+        const command = settings?.[`session_${agent.id}_command`];
+        const editLabel = editable(row) ? '编辑' : '查看';
         const running = progress.data?.find(job => job.agentId === agent.id && job.state === 'running');
         const submitting = pending.find(item => item.row.agent.id === agent.id);
         const action = running?.action ?? submitting?.action;
@@ -132,30 +179,33 @@ export function AgentPrograms({ userId, canManage }: { userId: string; canManage
           <th scope="row"><span><AgentIcon session={{ agent }} className="h-4 w-4 shrink-0" />{agent.label}</span></th>
           <td data-status={action ? 'running' : status}>
             <span role="status">{action ? `${actions[action]}中` : (inUse ? '使用中' : labels[status])}</span>
-            {!canManage && running && <ProgramProgress job={running} label={agent.label} />}
+            {!showActions && running && <ProgramProgress job={running} label={agent.label} />}
             {!action && detail && <small>{detail}</small>}
           </td>
           <td data-label="已装版本">{version ?? '—'}</td>
           <td data-label="最新版本">{latestVersion ?? '—'}</td>
           <td data-label="最新发布时间">{publishedAt
             ? <time dateTime={publishedAt}>{formatDisplayTimestamp(publishedAt).slice(0, 16)}</time> : '—'}</td>
-          {canManage && <td className="agent-program-action">
-            {running ? <ProgramProgress job={running} label={agent.label} /> : <>
-              {status === 'missing' && <button type="button" aria-label={`安装 ${agent.label}`} disabled={!!submitting}
+          {showActions && <td className="agent-program-action">
+            {running ? <ProgramProgress job={running} label={agent.label} /> : <div>
+              {command !== undefined && <button type="button" aria-label={`${editLabel} ${agent.label}`} disabled={!!submitting}
+                onClick={() => setEditing({row, value: command})}>{editLabel}</button>}
+              {canManage && status === 'missing' && <button type="button" aria-label={`安装 ${agent.label}`} disabled={!!submitting}
                 onClick={() => run(row, 'install')}>安装{row.installVersion && ` ${row.installVersion}`}</button>}
-              {status === 'installed' && (row.scope ? <div>
+              {canManage && status === 'installed' && (row.scope ? <>
                 {row.canUpdate && <button type="button" aria-label={`更新 ${agent.label}`} disabled={!!submitting}
                   onClick={() => run(row, 'update')}>更新</button>}
                 <button type="button" className="agent-program-remove" aria-label={`卸载 ${agent.label}`}
                   title={blocked} aria-description={blocked} disabled={!!submitting || row.inUse}
                   onClick={() => run(row, 'uninstall')}>卸载</button>
-              </div> : <small>外部管理</small>)}
-            </>}
+              </> : <small>外部管理</small>)}
+            </div>}
           </td>}
         </tr>;
       })}
     </TableFrame>}
     {rows?.some(row => row.status !== 'unsupported' && !row.latestVersion) &&
       <p className="agent-program-note">部分发布信息暂时无法获取，可稍后刷新。</p>}
+    {editing && <CommandEditor row={editing.row} value={editing.value} editable={editable(editing.row)} onClose={() => setEditing(null)} />}
   </section>;
 }

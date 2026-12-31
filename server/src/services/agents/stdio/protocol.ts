@@ -55,6 +55,7 @@ export interface Driver {
   supportsAttachments?: boolean;
   canSendImages?(rpc: Rpc): boolean;
   command?():string;
+  executable?: import('../types.js').SessionExecutable;
   installation?: import('../types.js').AgentPackage;
   /** Limits applied to every custom model by this CLI profile, when known. */
   readonly modelLimits?: { contextWindow: number; maxTokens: number };

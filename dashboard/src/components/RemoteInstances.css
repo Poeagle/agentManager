@@ -75,7 +75,7 @@
   font-size: var(--text-ui-13);
   overflow-wrap: anywhere;
 }
-.remote-panel .pair-guide { margin: 0; }
+.remote-panel .pair-guide { margin: 0; padding-inline-end: .5em; }
 .remote-panel p[role=alert],.remote-panel .pair-revoke:hover { color: var(--usage-high); }
 .pair-footer { border-top: 1px solid var(--border); padding-top: 16px; gap: 20px; justify-content: space-between; }
 .pair-footer button { min-height: 36px; }

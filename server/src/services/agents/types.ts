@@ -245,7 +245,17 @@ export type AgentPackage = {
   | { registry: 'pypi'; environment: () => string; version: string }
 );
 
-export type AgentProgram = AgentPackage & { command: () => string };
+export interface SessionExecutable {
+  defaultCommand(): string;
+  hint: string;
+  validate?(path: string): Promise<boolean>;
+}
+
+export type AgentProgram = AgentPackage & {
+  command: () => string;
+  /** A replaceable executable. The adapter retains ownership of protocol arguments. */
+  executable?: SessionExecutable;
+};
 
 export interface AgentManagementPort {
   program?: AgentProgram;

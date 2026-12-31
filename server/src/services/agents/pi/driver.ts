@@ -1,3 +1,4 @@
+import { sessionExecutable } from '../management-store.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
@@ -62,9 +63,9 @@ const approval = `export default function (pi) {
 
 const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 
-const command=()=>process.env.AGENTMANAGER_PI_BIN || 'pi';
+const { command, executable } = sessionExecutable('pi', () => process.env.AGENTMANAGER_PI_BIN || 'pi');
 export const pi: Driver = {
-  command,
+  command, executable,
   installation: { registry: 'npm', packageName: '@earendil-works/pi-coding-agent', binary: 'pi' },
   supportsAttachments: true,
   modelLimits,

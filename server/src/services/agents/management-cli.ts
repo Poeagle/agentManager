@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { access, stat } from 'fs/promises';
+import { access, lstat, stat } from 'fs/promises';
 import { constants } from 'fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'path';
 import { config } from '../../config.js';
@@ -38,6 +38,11 @@ export async function findExecutable(command: string): Promise<string | null> {
     } catch { /* Try the next PATH entry. */ }
   }
   return null;
+}
+
+export async function pythonEnvironment(dir: string) {
+  return (await lstat(join(dir, 'pyvenv.cfg')).catch(() => null))?.isFile() === true &&
+    !!await findExecutable(join(dir, 'bin/python3'));
 }
 
 export function runCli(
