@@ -80,6 +80,19 @@ describe('session creation project identity', () => {
     }
   });
 
+  it.each(['codex','claude'])('rolls back repeated rejected %s launches including the saved tab name',async cli_type=>{
+    const prepare=vi.spyOn(getAgent(cli_type).launch,'prepare').mockRejectedValue(Error('fixture unavailable'));
+    for (let attempt=0; attempt<2; attempt++) {
+      const response=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie},
+        payload:{project_id:'project-1',project_path:projectPath,cli_type,tab_name:'Temporary agent'}});
+      expect(response.statusCode).toBe(409);
+      expect(response.json().error).toBe('fixture unavailable');
+      expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([]);
+      expect(getDb().prepare("SELECT key FROM user_ui_state WHERE value LIKE '%Temporary agent%'").all()).toEqual([]);
+    }
+    expect(prepare).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a lost first-input acknowledgement distinct from failed startup',async()=>{
     const {AgentSubmissionError}=await import('../src/services/agents/submission.js');
     const prepare=vi.spyOn(getAgent('claude').launch,'prepare').mockRejectedValueOnce(new AgentSubmissionError('receipt missing','unknown'));

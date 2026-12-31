@@ -384,11 +384,17 @@ describe('database schema and durable session identity', () => {
     const latest = getDb();
     latest.exec("INSERT INTO sessions(id,task,status) VALUES('old-history','old','completed')");
     latest.exec("INSERT INTO session_record_deletions(session_id,state) VALUES('old-history','pending')");
-    latest.exec('DROP INDEX idx_session_record_deletions_archive; ALTER TABLE session_record_deletions DROP COLUMN archive_tab_id; ALTER TABLE session_record_deletions DROP COLUMN close_tab; PRAGMA user_version=31');
+    latest.exec(`DROP INDEX idx_session_record_deletions_archive;
+      ALTER TABLE session_record_deletions DROP COLUMN archive_tab_id;
+      ALTER TABLE session_record_deletions DROP COLUMN close_tab;
+      ALTER TABLE session_record_deletions DROP COLUMN attempts;
+      ALTER TABLE session_record_deletions DROP COLUMN retry_at;
+      ALTER TABLE session_record_deletions DROP COLUMN last_error;
+      PRAGMA user_version=31`);
     closeDb();
     await initDb();
-    expect(getDb().prepare('SELECT session_id,state,archive_tab_id,close_tab FROM session_record_deletions').get())
-      .toEqual({session_id:'old-history',state:'pending',archive_tab_id:null,close_tab:0});
+    expect(getDb().prepare('SELECT session_id,state,archive_tab_id,close_tab,attempts,retry_at,last_error FROM session_record_deletions').get())
+      .toEqual({session_id:'old-history',state:'pending',archive_tab_id:null,close_tab:0,attempts:0,retry_at:0,last_error:null});
   });
   it('upgrades a v25 database with per-user Engine access without changing existing policies',async ()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;

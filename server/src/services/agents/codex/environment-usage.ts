@@ -1,3 +1,5 @@
+import {userCanAccessSession} from '../../../auth.js';
+import {enqueueSessionRecordDeletion} from '../../session-record-deletion.js';
 import {getDb} from '../../../db/index.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, savedSessionTabs, scheduledTabCloseConflict} from '../../session-tabs.js';
 import {nativeConversationId} from '../../session-identity.js';
@@ -38,15 +40,34 @@ export async function environmentUsage(id:string):Promise<{tabs:EnvironmentTab[]
  return {tabs,busy:tabs.some(tab=>tab.busy===true),verified:tabs.every(tab=>tab.busy!==null)};
 }
 export async function assertEnvironmentIdle(id:string):Promise<void>{const usage=await environmentUsage(id);if(usage.busy||!usage.verified)throw Object.assign(Error(usage.busy?'该 Provider 有任务正在执行，请等待完成后再调整或重启':'无法确认占用 agent 的执行状态，请先检查连接或关闭相关 agent'),{statusCode:409});}
-export function assertEnvironmentUnused(id:string):void {const tabs=environmentTabs(id);if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个 agent 被用户使用，请先关闭所有相关 agent`),{statusCode:409});}
-export async function closeEnvironmentTabs(id:string,ids:string[]):Promise<Array<{id:string;ok:boolean;error?:string}>> {
+export function assertEnvironmentUnused(id:string):void {
+ const tabs=environmentTabs(id);
+ if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个 agent 被用户使用，请先关闭所有相关 agent`),{statusCode:409});
+ // Removing a Provider can remove its entire native directory while the queue is still saving usage.
+ const cleanup=getDb().prepare(`SELECT d.state FROM session_record_deletions d JOIN sessions s ON s.id=d.session_id
+   WHERE d.platform_only=0 AND COALESCE(s.agent_id,s.cli_type)='codex'
+   AND COALESCE(s.agent_environment_id,'native')=? AND COALESCE(s.native_session_id,s.codex_session_id) IS NOT NULL
+   ORDER BY d.state LIMIT 1`).pluck().get(id);
+ if(cleanup) {
+  const message = cleanup==='failed' ? '该 Provider 仍有会话清理失败，请先在会话记录中重试' : '该 Provider 的会话正在清理，请等待清理完成后重试';
+  throw Object.assign(Error(message),{statusCode:409});
+ }
+}
+export async function closeEnvironmentTabs(id:string,ids:string[],deleteForOwner?:string) {
  const {killSession,waitForStoppedSessionLifecycle,isSessionActive}=await import('../../session-manager.js');
  const tabs=new Map(environmentTabs(id).map(tab=>[tab.id, tab]));if(ids.some(id=>!tabs.has(id)))throw Object.assign(Error('所选 agent 不属于此 Provider 或已关闭，请刷新列表'),{statusCode:409});
- const results:Array<{id:string;ok:boolean;error?:string}>=[];
+ const results:Array<{id:string;ok:boolean;error?:string;deletion?:'pending'}>=[];
  for (const sessionId of ids) {
   const blocked = {id: sessionId, ok: false, error: scheduledTabCloseConflict.error};
   if (hasEnabledScheduledTasks(sessionId)) {
    results.push(blocked);
+   continue;
+  }
+  const tab = tabs.get(sessionId)!;
+  const removeHistory = !!deleteForOwner && tab.user_id === deleteForOwner && !!tab.project_id;
+  const canDelete = () => !!deleteForOwner && userCanAccessSession(deleteForOwner, sessionId, 'delete');
+  if (removeHistory && !canDelete()) {
+   results.push({id:sessionId,ok:false,error:'无权删除此 agent'});
    continue;
   }
   try {
@@ -57,10 +78,17 @@ export async function closeEnvironmentTabs(id:string,ids:string[]):Promise<Array
     continue;
    }
    if (isSessionActive(sessionId)) throw Error('后台会话仍未停止');
-   const tab = tabs.get(sessionId)!;
+   const unchanged = getDb().prepare(`SELECT 1 FROM sessions WHERE id=? AND created_by_user_id IS ? AND project_id IS ?
+     AND COALESCE(agent_id,cli_type)='codex' AND COALESCE(agent_environment_id,'native')=?
+     AND COALESCE(native_session_id,codex_session_id,claude_session_id) IS ? AND status IN ('completed','failed','cancelled')`)
+     .get(sessionId,tab.user_id,tab.project_id,id,tab.native_id);
+   if (!unchanged || (removeHistory && (!canDelete() || !enqueueSessionRecordDeletion(sessionId)))) {
+    results.push({id:sessionId,ok:false,error:'无法确认原绑定或安排清理，请刷新后重试'});
+    continue;
+   }
    if (tab.user_id && tab.project_id) removeSessionTabs(sessionId, {userId: tab.user_id, projectId: tab.project_id});
    else removeSessionTabs(sessionId);
-   results.push({id: sessionId, ok: true});
+   results.push({id:sessionId,ok:true,...(removeHistory ? {deletion:'pending' as const} : {})});
   } catch {
    results.push({id: sessionId, ok: false, error: '停止会话失败，agent 已保留，请检查后台状态后重试'});
   }

@@ -21,7 +21,7 @@ import {withPreparingConversation} from './agent-docs.js';
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
 import {captureTabConversationMemory,finishTabConversation,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
-import {completeSessionRecordArchive,enqueueRecipientClosures,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
+import {type DeletionResult,completeSessionRecordArchive,enqueueRecipientClosures,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
@@ -613,11 +613,11 @@ export function newSessionConversation(
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
     let memoryUnavailable = false, usageIncomplete = false;
-    // Only environment changes and full history transfers keep the source binding.
-    const keepSource = !!replacement || transfer?.mode === 'full';
-    // Brief/empty transfers already prepared the handoff. The deletion queue
-    // archives the source and flushes its facts before purging either copy.
-    const archiveInBackground = !keepSource && (!!transfer || options?.deferArchive);
+    // A terminal promotion can still use the original thread as its native fork base.
+    const keepSource = !!replacement?.promoteToConversation;
+    const archiveInBackground = !replacement?.copiesHistory && !!(replacement || transfer || options?.deferArchive);
+    let queued = false;
+    let archiveTransferred = false;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     let checkHandoffAccess:(()=>void)|undefined;
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
@@ -805,6 +805,10 @@ export function newSessionConversation(
         sessionAccessChanged(sessionId);
         broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
       }
+      if(replacement?.copiesHistory) {
+        await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
+        archiveTransferred = true;
+      }
       const active=performance.now();
       const kind=options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new';
       // Commit the boundary, switch receipt and both statistics facts together.
@@ -819,12 +823,26 @@ export function newSessionConversation(
         recordNew('completed',{related_native_id:fresh},afterCommit);
         const eventStored=performance.now();
         recordSessionBinding(current,fresh!,context.nativeId,afterCommit);
+        if (replacement) {
+          const recordEnvironment = beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined});
+          recordEnvironment('completed',{},afterCommit);
+        }
+        if (checkHandoffAccess) {
+          accountHandoff={native_id:fresh!,environment_id:targetEnvironmentId!};
+          afterCommit.push(() => broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:session.project_id??undefined}));
+        }
         if (move) {
           finishProjectMove(sessionId,move,afterCommit);
           afterCommit.push(
             () => sessionAccessChanged(sessionId),
             () => broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:move.target}),
           );
+        }
+        if (!keepSource) {
+          if (!replacement) getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?')
+            .run(sessionId,context.nativeId);
+          // Commit the cleanup intent with the switch. A retry must still archive an unreadable source.
+          queued = enqueueSessionRecordDeletion(history!, archiveInBackground || memoryUnavailable ? sessionId : undefined);
         }
         return {finished,eventStored};
       })();
@@ -850,12 +868,6 @@ export function newSessionConversation(
           throughStatisticsMs:Math.round(recorded-started),
         });
       }
-      if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
-      if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
-      if(checkHandoffAccess){
-        accountHandoff={native_id:fresh,environment_id:targetEnvironmentId!};
-        broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:session.project_id??undefined});
-      }
     } catch(error) {
       recordNew('unknown');
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}
@@ -866,10 +878,18 @@ export function newSessionConversation(
           } catch {
             return {ok:false,error:'新会话启动失败，旧会话已保留在项目会话记录中，请从历史恢复。'};
           }
-          restoreConversationSnapshot(sessionId,history);await binding(nativeConversationId(session)!);
+          const targetBinding=getSession(sessionId);
+          restoreConversationSnapshot(sessionId,history);
+          if (archiveTransferred && targetBinding && context.nativeId) {
+            await transferTabConversationMemory(sessionAgentContext(targetBinding),context.nativeId,sourceEnvironment);
+          }
+          await binding(nativeConversationId(session)!);
+        } else {
+          // Nothing moved before activation. Only remove the duplicate platform row.
+          const original = getSession(sessionId);
+          if (original && nativeConversationId(original) === context.nativeId)
+            getDb().prepare('DELETE FROM sessions WHERE id=?').run(history);
         }
-        // Keep the history snapshot on pre-activation failure, including a
-        // concurrent Close. Never undo an explicit user cancellation.
         if(stopped&&!cancelledSessionLifecycles.has(sessionId))await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true).catch(()=>{});
       }
       if(fresh){
@@ -896,24 +916,12 @@ export function newSessionConversation(
     }
     const handoffReceipt=accountHandoff?{account_handoff:accountHandoff}:{};
     if(keepSource){
-      if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);
       const warnings:string[]=[];
       if (usageIncomplete) warnings.push('旧会话的区间用量尚未完整保存，原始历史已保留。');
       try{await adapter.lifecycle.release(context);}catch{warnings.push('新会话已打开，旧会话资源回收未确认，请在历史中检查。');}
       return {ok:true,history_id:history,...handoffReceipt,...warnings.length?{warning:warnings.join(' ')}:{}};
     }
-    // The old row retains its original native binding for background cleanup.
-    if (memoryUnavailable) return {ok:true,history_id:history,...handoffReceipt,previous_conversation_deletion:'failed',
-      warning:'未能读取旧会话进行归档，旧会话仍保留在项目历史中。'};
-    try {
-      const db=getDb();
-      const queued=db.transaction(()=>{
-        db.prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?')
-          .run(sessionId,context.nativeId);
-        return enqueueSessionRecordDeletion(history!, archiveInBackground ? sessionId : undefined);
-      })();
-      if(queued)return {ok:true,previous_conversation_deletion:'pending',history_id:history,...handoffReceipt};
-    } catch {/* Leave the old record available if enqueueing failed. */}
+    if(queued)return {ok:true,previous_conversation_deletion:'pending',history_id:history,...handoffReceipt};
     return {ok:true,previous_conversation_deletion:'failed',history_id:history,...handoffReceipt,
       warning:'新会话已打开，未能安排旧会话删除，请在项目会话记录中重试。'};
   },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}), options?.transfer?.agent_id);
@@ -961,7 +969,7 @@ export function canQueueSessionRecordDeletion(sessionId: string): boolean {
  * Permanently delete an ended session and its adapter-owned history. Durable
  * source cleanup runs before removing the visible record, which allows retries.
  */
-export async function purgeSessionRecord(sessionId: string, options?: {background:boolean;closeTab?:boolean}): Promise<{ ok: boolean; error?: string }> {
+export async function purgeSessionRecord(sessionId: string, options?: {background:boolean;closeTab?:boolean}): Promise<DeletionResult> {
   const db = getDb();
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'Session not found' };
@@ -969,13 +977,15 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
   if (!options?.background && sessionRecordDeletionState(sessionId) === 'pending') {
     return {ok:false,error:'会话正在后台删除'};
   }
-  if (sessionRecordArchiveState(sessionId) === 'pending') {
-    return { ok: false, error: '旧会话正在归档，请等待归档完成后再删除此 agent' };
+  const archiveState = sessionRecordArchiveState(sessionId);
+  if (archiveState) {
+    return { ok: false, error: archiveState === 'failed' ? '旧会话归档失败，请先重试归档' : '旧会话正在归档，请等待归档完成后再删除此 agent' };
   }
   if (!canQueueSessionRecordDeletion(sessionId)) return {ok:false,error:'Stop the session before deleting it'};
-  purgingSessionRecords.add(sessionId);
   const context=sessionAgentContext(session);
   const recordDelete=beginSessionAction(context,'delete');
+  purgingSessionRecords.add(sessionId);
+  let stage: DeletionResult['stage'] = 'check';
   try {
     const adapter=agentForSession(session);
     const platformOnly = options?.background && sessionRecordDeletion(sessionId)?.platform_only;
@@ -984,12 +994,17 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       const linked=db.prepare(`SELECT id,status FROM sessions WHERE id!=? AND COALESCE(agent_id,cli_type)=?
         AND COALESCE(agent_environment_id,'native')=? AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`)
         .all(sessionId,adapter.descriptor.id,session.agent_environment_id||'native',context.nativeId) as Array<{id:string;status:string}>;
-      sharedHistory = !!options?.closeTab && linked.length > 0;
-      if(!sharedHistory && linked.some(row=>sessionStatusMayHaveProcess(row.status)||isSessionActive(row.id))){
+      if (linked.some(row => purgingSessionRecords.has(row.id))) {
+        recordDelete('failed');
+        return {ok:false,stage:'check',code:'EBUSY',error:'同一原生会话正在清理，请稍后重试'};
+      }
+      sharedHistory = linked.length > 0;
+      if(!options?.closeTab && linked.some(row=>sessionStatusMayHaveProcess(row.status)||isSessionActive(row.id))){
         recordDelete('failed');
         return {ok:false,error:'同一原生会话仍在其他 agent 执行，原始历史已保留'};
       }
     }
+    stage = 'archive';
     const archiveTabId = sessionRecordArchiveTarget(sessionId);
     if (archiveTabId) {
       const target = getSession(archiveTabId);
@@ -1000,18 +1015,23 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       if (archived !== 'saved' && archived !== 'empty') throw Error('无法归档旧会话，原始历史已保留');
       completeSessionRecordArchive(sessionId, archiveTabId);
     }
-    if (!platformOnly) {
+    if (!platformOnly && context.nativeId) {
+      stage = 'facts';
       await flushSessionFactsBeforeDelete(context);
+      stage = 'account';
       await adapter.statistics.facts?.preserveAccountUsage?.(context);
     }
     if(!platformOnly && context.nativeId && !sharedHistory){
+      stage = 'native';
       try{await adapter.lifecycle.release(context);}catch{/* An unavailable runtime can still have a deletable history file. */}
       if(!adapter.identity.purgeHistory)throw Error('此 Agent 尚不支持删除原始对话');
       await adapter.identity.purgeHistory(context);
     }
     const current=getSession(sessionId);
     if(!current||sessionStatusMayHaveProcess(current.status)){recordDelete('unknown');return {ok:false,error:'会话状态已变化，原记录已保留，请确认会话已停止后重试'};}
+    stage = 'files';
     await removeTabConversationMemory(sessionId);
+    stage = 'record';
     try{adapter.identity.purge?.(context);}catch{/* non-fatal platform binding cleanup */}
     const copies=db.transaction(()=>{
       const copies=enqueueRecipientClosures(sessionId);
@@ -1039,6 +1059,10 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
     return { ok: true };
   } catch(error) {
     recordDelete('unknown');
+    if (options?.background) {
+      const failure = error as {code?:string;statusCode?:number};
+      return {ok:false,stage,code:failure?.code ?? failure?.statusCode?.toString()};
+    }
     return {ok:false,error:error instanceof Error?`删除会话原始历史失败：${error.message}`:'删除会话原始历史失败，请重试'};
   } finally {
     purgingSessionRecords.delete(sessionId);

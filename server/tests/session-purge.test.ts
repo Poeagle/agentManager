@@ -1,3 +1,4 @@
+import { createSessionRecordDeletionWorker } from '../src/services/session-record-deletion.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../src/db/index.js';
 import {
@@ -20,6 +21,68 @@ let cleanup: (() => void) | undefined;
 afterEach(() => { vi.restoreAllMocks(); cleanup?.(); });
 
 describe('session record purge safety', () => {
+  it('persists the failure stage and retries a transient failure without blocking another job', async () => {
+    cleanup = createTestDatabase().cleanup;
+    const db = getDb();
+    for (const id of ['a','b']) {
+      db.prepare("INSERT INTO sessions(id,task,status) VALUES(?,'','cancelled')").run(id);
+    }
+    const log = vi.fn();
+    const calls: string[] = [];
+    const worker = createSessionRecordDeletionWorker(async id => {
+      calls.push(id);
+      if (calls.length === 1) return {ok:false, error:'fixture sensitive message', stage:'native', code:'EBUSY'};
+      db.prepare('DELETE FROM sessions WHERE id=?').run(id);
+      return {ok:true};
+    }, log);
+    try {
+      worker.enqueue('a');
+      worker.enqueue('b');
+      await vi.waitFor(() => expect(calls).toEqual(['a','b']));
+      expect(db.prepare("SELECT last_error FROM session_record_deletions WHERE session_id='a'").pluck().get()).toContain('EBUSY');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive');
+      await vi.waitFor(() => expect(calls).toEqual(['a','b','a']), {timeout:3000});
+      expect(db.prepare('SELECT * FROM session_record_deletions').all()).toEqual([]);
+    } finally { await worker.close(); }
+  });
+
+  it('keeps the retry limit and platform-only scope across restarts and manual retries', async () => {
+    cleanup = createTestDatabase().cleanup;
+    const db = getDb();
+    db.prepare("INSERT INTO sessions(id,task,status) VALUES('retry','','failed')").run();
+    db.prepare(`INSERT INTO session_record_deletions(session_id,state,attempts,platform_only)
+      VALUES('retry','pending',2,1)`).run();
+    const read = db.prepare("SELECT state,attempts,platform_only,last_error FROM session_record_deletions WHERE session_id='retry'");
+    const purge = vi.fn(async () => ({ok:false, stage:'files' as const, code:'EBUSY'}));
+    const worker = createSessionRecordDeletionWorker(purge, vi.fn());
+    try {
+      worker.start();
+      await vi.waitFor(() => expect(read.get()).toEqual({
+        state:'failed', attempts:3, platform_only:1, last_error:'清理归档文件失败（EBUSY）',
+      }));
+      expect(purge).toHaveBeenCalledOnce();
+      expect(worker.enqueue('retry',true)).toBe(true);
+      expect(read.get()).toEqual({state:'pending',attempts:0,platform_only:1,last_error:null});
+    } finally { await worker.close(); }
+  });
+
+  it('cleans an external Provider in the same default directory as its launcher', async () => {
+    const database=createTestDatabase();
+    cleanup=database.cleanup;
+    vi.stubEnv('HOME',database.dir);
+    const id='019ff001-3434-7434-8434-343434343434';
+    const folder=join(database.dir,'.codex-fixture','sessions');
+    mkdirSync(folder,{recursive:true});
+    const path=join(folder,`rollout-${id}.jsonl`);
+    writeFileSync(path,'fixture');
+    writeAgentManagement('codex',{defaults:{},providers:[{id:'fixture',kind:'responses',name:'Fixture',enabled:true,fields:{}}]});
+    vi.spyOn(stream,'withCodexConnection').mockRejectedValue(Error('offline'));
+    try {
+      await purgeCodexHistory({session:{agent_environment_id:'provider:fixture'},nativeId:id});
+      expect(()=>readFileSync(path)).toThrow(/ENOENT/);
+    } finally {vi.unstubAllEnvs();}
+  });
+
   it('sends each thread deletion only to the session’s bound Codex engine', async () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
@@ -181,6 +244,23 @@ describe('session record purge safety', () => {
       error: '删除会话原始历史失败：source unavailable',
     });
     expect(getDb().prepare('SELECT id FROM sessions WHERE id=?').get('codex-history')).toEqual({ id: 'codex-history' });
+  });
+
+  it('keeps shared native history until the last ended binding is deleted', async () => {
+    ({ cleanup } = createTestDatabase());
+    const add = getDb().prepare(`INSERT INTO sessions (id,task,status,cli_type,mode,native_session_id)
+      VALUES (?, 'History', 'cancelled', 'codex', 'session', '019ff001-9999-7999-8999-999999999999')`);
+    add.run('old-copy');
+    add.run('remaining');
+    const purge = vi.spyOn(codexAdapter.identity, 'purgeHistory').mockResolvedValue();
+    vi.spyOn(codexAdapter.history.file!, 'locate').mockResolvedValue(null);
+    vi.spyOn(codexAdapter.statistics.facts!, 'preserveAccountUsage').mockResolvedValue();
+    const first = purgeSessionRecord('old-copy', {background:true});
+    expect(await purgeSessionRecord('remaining', {background:true})).toMatchObject({ok:false,code:'EBUSY'});
+    expect(await first).toEqual({ok:true});
+    expect(purge).not.toHaveBeenCalled();
+    expect(await purgeSessionRecord('remaining', {background:true})).toEqual({ok:true});
+    expect(purge).toHaveBeenCalledOnce();
   });
 
   it('purges the Codex rollout before removing the platform history row', async () => {

@@ -178,7 +178,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['auth_mode', 'providerId', 'groupKey', ...walletFields],
   },
   'POST /api/codex/environments/:id/close-tabs': {
-    input: {session_ids: body('string[]',true)},
+    input: {session_ids: body('string[]',true),delete_own_history:body('boolean')},
     fields: ['results'],
   },
   'GET /api/codex/environments/:id/details': {
@@ -656,13 +656,13 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'POST /api/sessions/:id/engine/prepare': {fields:['ready']},
   'POST /api/sessions/:id/engine': {
-    fields: ['ok', 'session'],
+    fields: ['ok', 'session', 'history_id', 'previous_conversation_deletion', 'warning'],
   },
   'GET /api/sessions/:id/engine-models': {
     fields: ['models'],
   },
   'POST /api/sessions/:id/environment': {
-    fields: ['ok', 'session', 'history_id'],
+    fields: ['ok', 'session', 'history_id', 'previous_conversation_deletion', 'warning'],
   },
   'GET /api/sessions/:id/environments': {
     input: {},

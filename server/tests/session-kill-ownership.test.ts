@@ -92,10 +92,10 @@ describe('session kill ownership', () => {
     vi.spyOn(adapter.lifecycle, 'release').mockResolvedValue();
     vi.spyOn(adapter.history.file!, 'locate').mockResolvedValue(null);
     const preserve = adapter.statistics.facts?.preserveAccountUsage
-      ? vi.spyOn(adapter.statistics.facts, 'preserveAccountUsage').mockRejectedValueOnce(new Error('usage unavailable')).mockResolvedValue()
+      ? vi.spyOn(adapter.statistics.facts, 'preserveAccountUsage').mockRejectedValueOnce(Object.assign(new Error('usage unavailable'),{code:'EACCES'})).mockResolvedValue()
       : undefined;
     const purge = vi.spyOn(adapter.identity, 'purgeHistory').mockImplementation(async () => {
-      if (agent === 'claude' && purge.mock.calls.length === 1) throw new Error('history unavailable');
+      if (agent === 'claude' && purge.mock.calls.length === 1) throw Object.assign(new Error('history unavailable'),{code:'EACCES'});
       if (preserve) expect(preserve).toHaveBeenCalledTimes(2);
     });
     const req = (cookie = ownerCookie) => app.inject({method:'DELETE',url:`/api/sessions/${id}/record?close_tab=true`,headers:{cookie}});
@@ -112,7 +112,7 @@ describe('session kill ownership', () => {
       expect(JSON.parse(saved.value)).toMatchObject({terminalInstances:[],activeTerminalId:null});
       expect(purge).not.toHaveBeenCalled();
       finishStop();
-      await vi.waitFor(async () => expect((await record()).json().session).toMatchObject({record_deletion:'failed',tab_closed:true}));
+      await vi.waitFor(async () => expect((await record()).json().session).toMatchObject({record_deletion:'failed',record_deletion_error:expect.stringContaining('EACCES'),tab_closed:true}));
       expect(listNotifications(ownerId).notifications).toMatchObject([{session_id:id,title:'agent 清理失败'}]);
       if (preserve) expect(purge).not.toHaveBeenCalled();
       expect((await req()).statusCode).toBe(202);
@@ -371,6 +371,24 @@ describe('session kill ownership', () => {
       expect(purge).not.toHaveBeenCalled();
     });
 
+  it('requires explicit owner confirmation and a removed Provider for single platform-only cleanup',async()=>{
+    const add=getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,agent_environment_id,native_session_id,created_by_user_id)
+      VALUES(?,'project-1','Old','cancelled','codex',?,'019ff001-3434-7434-8434-343434343434',?)`);
+    add.run('orphan','provider:removed',ownerId);
+    add.run('normal','native',ownerId);
+    const purge=vi.spyOn(getAgent('codex').identity,'purgeHistory').mockResolvedValue();
+    const remove=(id:string,cookie=ownerCookie,query='platform_only=true')=>app.inject({
+      method:'DELETE',url:`/api/sessions/${id}/record?${query}`,headers:{cookie},
+    });
+    expect([403,404]).toContain((await remove('orphan',viewerCookie)).statusCode);
+    expect((await remove('normal')).statusCode).toBe(409);
+    expect((await remove('orphan',ownerCookie,'platform_only=true&stop=true')).statusCode).toBe(400);
+    expect((await remove('orphan')).statusCode).toBe(202);
+    await vi.waitFor(()=>expect(sessionManager.getSession('orphan')).toBeNull());
+    expect(sessionManager.getSession('normal')).not.toBeNull();
+    expect(purge).not.toHaveBeenCalled();
+  });
+
   it('accepts batches across projects while native cleanup is pending and scopes each result', async () => {
     const add = getDb().prepare(`INSERT INTO sessions
       (id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
@@ -398,7 +416,7 @@ describe('session kill ownership', () => {
       if (adapter.statistics.facts?.preserveAccountUsage) vi.spyOn(adapter.statistics.facts, 'preserveAccountUsage').mockResolvedValue();
     }
     const claudeCleanup = vi.spyOn(claude.identity, 'purgeHistory').mockReturnValue(cleanupPending);
-    const codexCleanup = vi.spyOn(codex.identity, 'purgeHistory').mockRejectedValueOnce(new Error('cleanup unavailable')).mockResolvedValue();
+    const codexCleanup = vi.spyOn(codex.identity, 'purgeHistory').mockRejectedValueOnce(Object.assign(new Error('cleanup unavailable'),{code:'EACCES'})).mockResolvedValue();
     const kill = vi.spyOn(sessionManager, 'killSession');
     const events: Event[] = [];
     const unsubscribe = subscribe(event => { if (event.type === 'session.record-deletion') events.push(event); });

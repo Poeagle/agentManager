@@ -13,7 +13,10 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.89.1');
+    expect(contract.version).toBe('7.90.0');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/record')?.request).toHaveProperty('platform_only');
+    for(const path of ['/api/sessions/:id/environment','/api/sessions/:id/engine'])
+      expect(contract.endpoints.find(e=>e.path===path)?.response).toHaveProperty('previous_conversation_deletion');
     const revisions = contract.endpoints.find(e => e.path === '/api/agent-docs/knowledge/:scope/revisions');
     expect(revisions?.description).toContain('reusable decisions');
     expect(JSON.stringify(contract)).toContain('session_<agent.id>_command');

@@ -38,6 +38,17 @@ describe('Codex account environments and platform ACLs',()=>{
   await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it('requires a browser administrator to request deletion of their own Provider agents',async()=>{
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,agent_environment_id,created_by_user_id)
+    VALUES('my-tab','p','','running','codex','native',?)`).run(admin.id);
+  const submit=(cookie:string)=>app.inject({method:'POST',url:'/api/codex/environments/native/close-tabs',headers:{cookie},
+   payload:{session_ids:['my-tab'],delete_own_history:true}});
+  const internal='agentmanager_session='+createSession(admin.id,{kind:'internal',ip:null,userAgent:null});
+  expect((await submit(cookies.other)).statusCode).toBe(403);
+  expect((await submit(internal)).statusCode).toBe(403);
+  expect((await submit(cookies.admin)).json().results).toEqual([{id:'my-tab',ok:true,deletion:'pending'}]);
+  await vi.waitFor(()=>expect(getDb().prepare("SELECT id FROM sessions WHERE id='my-tab'").get()).toBeUndefined());
+ });
  it('groups shared Engine grants by upstream and credential while preserving each binding',async()=>{
   for(const [agent,id,secret,host] of [
    ['codex','first','fixture-a','one'],['opencode','oc','fixture-a','one'],

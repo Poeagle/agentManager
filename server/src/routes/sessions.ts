@@ -255,7 +255,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           ...present(s),...presentAgentSession(s),...account(s),
           ...(includeUsage && s.created_by_user_id === req.user!.id && ['completed','failed','cancelled'].includes(s.status)
             && !deletion?.close_tab && agentForSession(s).identity.providerRemoved?.(s) ? {platform_only_deletion:true} : {}),
-          ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}),
+          ...(deletion ? {record_deletion:deletion.state, ...(deletion.last_error ? {record_deletion_error:deletion.last_error} : {}), ...(deletion.close_tab ? {tab_closed:true} : {})} : {}),
           ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
           last_activity_at: lastActivityAt,
           content_summary: humanSessionTask(s.task),
@@ -443,7 +443,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const paused = memoryPausedSessions([session]).has(session.id);
     return { session: {...session,my_access_level:sessionAccessLevel(req.user!.id,session.id),can_manage_access:canManageTabAccess(req.user!.id,session), ...sessionPresenter(req.user!.id)(session), ...account,
       ...(session.private_knowledge_state==='isolated'?{shared_history:sharedHistory(session.id)}:{}),
-      ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
+      ...(deletion ? {record_deletion:deletion.state, ...(deletion.last_error ? {record_deletion_error:deletion.last_error} : {}), ...(deletion.close_tab ? {tab_closed:true} : {})} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
   });
 
   app.get<{Params: {id: string}; Querystring: {child_id?: string}}>('/sessions/:id/native-children', {
@@ -725,7 +725,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Dashboard tab closure is accepted before the worker stops the session.
-  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string; close_tab?: string} }>('/sessions/:id/record', {
+  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string; close_tab?: string; platform_only?:string} }>('/sessions/:id/record', {
     schema: { description: 'Dashboard and internal cleanup. The browser can use close_tab=true to close and permanently delete a project agent asynchronously. Other deletion modes require pausing enabled scheduled tasks first.' },
   }, async (req, reply) => {
     const { id } = req.params;
@@ -736,6 +736,20 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!session || !channelCleanup &&
         (!userCanAccessSession(req.user!.id,session.id,'delete') || !canAccessSessionByRow(req.user!.id, session))) {
       return reply.status(404).send({ error: 'Session not found' });
+    }
+    if (req.query.platform_only !== undefined) {
+      if (req.query.platform_only !== 'true' || req.query.close_tab !== undefined || req.query.stop !== undefined || req.query.background !== undefined)
+        return reply.code(400).send({error:'platform_only=true must be used by itself'});
+      if (!session.project_id || session.created_by_user_id !== req.user!.id || !userOwnsProject(req.user!.id,session.project_id))
+        return reply.code(404).send({error:'Session not found'});
+      if (!['completed','failed','cancelled'].includes(session.status) || !agentForSession(session).identity.providerRemoved?.(session)
+          || sessionRecordArchiveTarget(id) || hasEnabledScheduledTasks(id))
+        return reply.code(409).send({error:'仅可清理已移除 Provider 且无需继续归档的个人已结束会话'});
+      const existing = sessionRecordDeletion(id);
+      if (existing?.close_tab || (existing?.state === 'pending' ? !existing.platform_only : !sessionManager.canQueueSessionRecordDeletion(id)))
+        return reply.code(409).send({error:'会话状态或清理范围已变化，请刷新后重试'});
+      if (existing?.state !== 'pending' && !deletions.enqueue(id,true)) return reply.code(503).send({error:'删除请求较多，请稍后重试'});
+      return reply.code(202).send({ok:true,accepted:true});
     }
     if (req.query.close_tab !== undefined) {
       if (req.query.close_tab !== 'true' || req.query.stop !== undefined || req.query.background !== undefined) {
@@ -984,6 +998,12 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       }
       try { await launch(); }
       catch (error) {
+        const failed = sessionManager.getSession(session.id);
+        if (failed?.status === 'failed' && !nativeConversationId(failed) && sessionManager.canQueueSessionRecordDeletion(session.id)
+            && !(error instanceof AgentSubmissionError && error.submission === 'unknown')) {
+          const result = await sessionManager.purgeSessionRecord(session.id, {background:true});
+          if (!result.ok && !deletions.enqueue(session.id)) app.log.error({session_id:session.id},'Failed to queue rejected launch cleanup');
+        }
         return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败',
           ...(error instanceof AgentSubmissionError && error.submission==='unknown' && {submission:'unknown',session_id:session.id})});
       }finally{

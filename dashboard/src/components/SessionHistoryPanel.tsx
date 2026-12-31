@@ -100,7 +100,7 @@ function ProjectSessionRow({
       <td className="session-history-updated whitespace-nowrap text-ui-11 tabular-nums" style={{ color: 'var(--text-secondary)' }}>{fmtDateTime(activity)}</td>
       <td><TableActions>
         {pending && <span className="text-ui-10" role="status">后台删除中</span>}
-        {failed && <span className="text-ui-10" style={{ color: 'var(--error)' }}>删除失败，可重试</span>}
+        {failed && <span className="text-ui-10" style={{ color: 'var(--error)' }}>{session.record_deletion_error || '删除失败'}，可重试</span>}
         <TableActionButton disabled={deleting || !canDeleteRecord(session)}
         aria-label={`删除会话 ${title}`} title={pending ? '后台删除中' : canDeleteRecord(session) ? '删除会话记录' : '请先关闭 agent 后再删除'}
         style={{ color: 'var(--error)' }} onClick={() => onDelete(session)}><Trash2 className="h-3.5 w-3.5" />删除</TableActionButton></TableActions></td>

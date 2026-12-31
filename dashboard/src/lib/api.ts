@@ -409,7 +409,7 @@ export const api = {
     details:(id:string,refresh=false)=>fetchJSON<{details:CodexAccountDetails}>('/codex/environments/'+encodeURIComponent(id)+'/details'+(refresh?'?refresh=true':'')),
     remove:(id:string)=>fetchJSON<{ok:boolean}>('/codex/environments/'+encodeURIComponent(id),{method:'DELETE'}),
     usage:(id:string)=>fetchJSON<{tabs:ProviderUsageTab[];busy:boolean;verified:boolean}>('/codex/environments/'+encodeURIComponent(id)+'/usage'),
-    closeTabs:(id:string,ids:string[])=>fetchJSON<{results:Array<{id:string;ok:boolean;error?:string}>}>('/codex/environments/'+encodeURIComponent(id)+'/close-tabs',{method:'POST',body:JSON.stringify({session_ids:ids})}),
+    closeTabs:(id:string,ids:string[],deleteOwnHistory=false)=>fetchJSON<{results:Array<{id:string;ok:boolean;error?:string;deletion?:'pending'}>}>('/codex/environments/'+encodeURIComponent(id)+'/close-tabs',{method:'POST',body:JSON.stringify({session_ids:ids,delete_own_history:deleteOwnHistory})}),
     list:()=>fetchJSON<{environments:CodexEnvironment[]}>('/codex/environments'),
     management:()=>fetchJSON<{environments:CodexEnvironment[];users:Array<{id:string;username:string;display_name:string;role?:string}>}>('/codex/environments?management=true'),
     save:(input:{name:string;enabled:boolean;allowed_user_ids:string[]|null;connection?:CodexEnvironment['connection']},id?:string)=>fetchJSON<{environment:CodexEnvironment}>('/codex/environments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PUT':'POST',body:JSON.stringify(input)}),
@@ -426,7 +426,7 @@ export const api = {
     }>('/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/models',{signal}),
     sessionPreflight:(id:string,environment:string,signal:AbortSignal)=>fetchJSON<EnvironmentPreflight>(
       '/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/preflight',{method:'POST',signal}),
-    transfer:(id:string,input:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string})=>fetchJSON<{ok:boolean;session:Session;history_id?:string}>('/sessions/'+encodeURIComponent(id)+'/environment',{method:'POST',body:JSON.stringify(input)}),
+    transfer:(id:string,input:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string})=>fetchJSON<{ok:boolean;session:Session;history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}>('/sessions/'+encodeURIComponent(id)+'/environment',{method:'POST',body:JSON.stringify(input)}),
   },
   claudeEnvironments: {
     list:()=>fetchJSON<{current:string;environments:CodexEnvironment[]}>('/claude/environments'),
@@ -546,7 +546,7 @@ export const api = {
       }),
     engineModels:(id:string,agent_id:string,environment_id:string) => fetchJSON<{models:EngineModel[]}>(`/sessions/${encodeURIComponent(id)}/engine-models?${new URLSearchParams({agent_id,environment_id})}`),
     prepareEngine:(id:string,input:EngineTransfer) => fetchJSON<{ready:boolean}>(`/sessions/${encodeURIComponent(id)}/engine/prepare`,{method:'POST',body:JSON.stringify(input)}),
-    switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
+    switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
     moveProject:(id:string,source:string,target:string,native:string)=>fetchJSON<{session:Session;warning?:string}>(
       `/sessions/${encodeURIComponent(id)}/move-project`,{method:'POST',body:JSON.stringify({
         source_project_id:source,target_project_id:target,expected_native_id:native,
@@ -1097,6 +1097,7 @@ export interface Session {
   content_summary?: string | null;
   platform_only_deletion?: boolean;
   record_deletion?: 'pending' | 'failed';
+  record_deletion_error?: string;
   tab_closed?: true;
   stop_reason?: 'memory_pressure';
   cli_type?: string;

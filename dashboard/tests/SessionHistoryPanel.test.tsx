@@ -106,7 +106,10 @@ it('sums CNY and USD amounts for lifetime usage', async () => {
 });
 
 describe('project session deletion', () => {
-  it('shows background deletion and enables retry only after failure', async () => {
+  it.each([
+    [undefined, '删除失败，可重试'],
+    ['归档公开对话失败（EACCES）', '归档公开对话失败（EACCES），可重试'],
+  ])('shows background deletion and enables retry only after failure (%s)', async (reason, message) => {
     records = [{...ended,record_deletion:'pending'}];
     const user = userEvent.setup();
     await mount();
@@ -114,12 +117,12 @@ describe('project session deletion', () => {
     expect(screen.getByRole('button',{name:'删除会话 已关闭的会话'})).toBeDisabled();
     expect(screen.getByRole('button',{name:'已关闭的会话',exact:true})).toBeDisabled();
 
-    records = [{...ended,record_deletion:'failed'}];
+    records = [{...ended,record_deletion:'failed',record_deletion_error:reason}];
     await act(async () => { await client.invalidateQueries({queryKey:['project-sessions','project']}); });
-    expect(await screen.findByText('删除失败，可重试')).toBeVisible();
+    expect(await screen.findByText(message)).toBeVisible();
     await user.click(screen.getByRole('button',{name:'删除会话 已关闭的会话'}));
     await user.click(within(screen.getByRole('dialog')).getByRole('button',{name:'删除记录',exact:true}));
-    await waitFor(() => expect(screen.queryByText('删除失败，可重试')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
   });
 
   it('closes bulk confirmation on queue acceptance, keeps rejected rows selected, and allows more work', async () => {

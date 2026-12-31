@@ -18,7 +18,7 @@
 
 调用 `platform_api.call` 的 `project.list`，取项目的 `tool_access.session_clients` 和 `agents`。对允许的 `opencode`、`deepseek`、`pi` 或 `freehand`，从对应的 `launch_providers` 选择有权使用的条目。账号和 API Key 共用一个选择项，空数组表示暂无已授权且目录就绪的来源。可用 `api_key_id` 在引擎之间匹配来源，提交时始终用目标引擎返回的 `id`。
 
-调用 `session.create` 时用实际返回的项目、Provider 和模型替换下面的占位符。省略 `launch_preference` 时使用该 Provider 的默认模型。每次新建使用独立的请求 ID。
+调用 `session.create` 时用实际返回的项目、Provider 和模型替换下面的占位符。省略 `launch_preference` 时使用该 Provider 的默认模型。每次新建使用独立的请求 ID。同步启动明确失败且尚无原生绑定时自动回滚。收到 `submission=unknown` 时按 `session_id` 查状态，避免重复提交。
 
 ```json
 {"action":"call","resource":"session","operation":"create","request_id":"create-session-example","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"pi","environment_id":"<launch_providers 中的 id>","launch_preference":{"model_id":"<models 中的模型>"}}}
@@ -129,6 +129,10 @@ openCode、dsh、Pi 和 Freehand 的底栏使用当前原生会话的回执。�
 用户在 Dashboard 打开项目行的「会话记录」，勾选自己的已结束会话并确认批量删除。网页用浏览器登录状态提交 `POST /api/sessions/records/ended`，每个项目一次最多提交 1,000 个会话。HTTP 202 表示至少一条已进入后台队列，网页保留未受理的记录供核对。若队列已满可待后台清理后再次提交剩余记录。
 
 已移除 Provider 的个人已结束会话在 `GET /api/sessions?view=summary&include_usage=1` 中标记 `platform_only_deletion=true`。网页确认后在 `session_ids` 中选中该记录，并将它同时列入 `platform_only_ids`，例如 `{"project_id":"p","session_ids":["old","normal"],"platform_only_ids":["old"]}`。服务端复核归属、删除权限、结束状态及 Provider 缺失，按入队时确认的范围持久化。`old` 仅清理平台记录和保存的输出，保留原始对话文件。`normal` 继续校验环境使用权限并清理原始历史。范围不匹配时拒绝对应记录，重新打开列表确认。
+
+用户要求清理已移除 Provider 的个人记录时，逐条核对 `platform_only_deletion=true`。例如 `{"action":"call","resource":"session","operation":"delete_record","path_params":{"id":"old"},"query":{"platform_only":true},"request_id":"remove-old-1"}`。该选项独立使用。HTTP 202 后按 ID 核对是否消失。`record_deletion=failed` 时查看 `record_deletion_error`，处理原因后重试。归档未完成、仍有启用的定时任务或来源可用时返回 409。
+
+`codex_account.close_agents` 传 `session_ids` 关闭占用并保留历史。网页 Provider 管理页确认删除时额外传 `delete_own_history=true`，仅对有删除权限的本人项目 agent 排队清理，逐项核对 `deletion=pending` 或错误。其他用户及渠道的 agent 保留历史。仍有原生清理任务时删除 Provider 返回 409，需等待完成或在会话记录中重试失败项。
 
 ## 原生子会话
 

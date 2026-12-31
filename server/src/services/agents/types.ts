@@ -851,7 +851,7 @@ export interface SessionEnvironmentPort {
   models(id:string):EnvironmentModels|Promise<EnvironmentModels>;
   preflight(id:string,projectPath?:string,model?:string):Promise<{ok:boolean;checks:Array<{stage:string;ok:boolean;message:string}>;models?:AgentModel[]}>;
   switch(session:AgentSession & {id:string},user:string,id:string,preference:ModelPreference|undefined,expected?:string):
-    Promise<{ok:boolean;error?:string;submission?:string;history_id?:string}>;
+    Promise<{ok:boolean;error?:string;submission?:string;history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}>;
 }
 
 export interface AgentEnvironmentPort {

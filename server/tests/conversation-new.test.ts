@@ -73,7 +73,7 @@ function startCleanupWorker() {
     const outcome = await purgeSessionRecord(id, { background: true });
     complete(outcome);
     return outcome;
-  }, error => { throw error; });
+  }, error => { if (error instanceof Error && !error.message.startsWith('session=')) throw error; });
   worker.wake();
   return { close: worker.close, result };
 }
@@ -449,9 +449,7 @@ describe('fresh conversation in the same agent',()=>{
    const freshId=sharedCodexProvider ? ensure.mock.calls[0][0] : defaultFresh;
    expect(response.json().session).toMatchObject({id:'new-test',agent_id:'claude',cli_type:'claude',agent_environment_id:environment,
     native_session_id:freshId,claude_session_id:freshId,codex_session_id:null,status:'running'});
-   if (scenario==='full' || sharedCodexProvider) {
-    expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
-   } else {
+   {
     expect(response.json().previous_conversation_deletion).toBe('pending');
     const {history_id: historyId} = response.json();
     if (getSession(historyId)) {
@@ -873,7 +871,7 @@ describe('fresh conversation in the same agent',()=>{
   writeFileSync(rollout(defaultFresh), '{}\n');
   const original = conversationReader.readConversation;
   const reader = vi.spyOn(conversationReader, 'readConversation').mockImplementation((binding, query) => {
-    if (binding.native_session_id === native && query?.plainText) return Promise.reject(Error('fixture archive failure'));
+    if (binding.native_session_id === native && query?.plainText) return Promise.reject(Object.assign(Error('fixture archive failure'),{code:'EACCES'}));
     return original(binding, query);
   });
   const app = Fastify();
@@ -1100,6 +1098,13 @@ describe('fresh conversation in the same agent',()=>{
    } finally {await worker.close();}
   }finally{reader.mockRestore();}
  });
+ it('drops the unactivated snapshot after a failed stop without purging the source',async()=>{
+  getDb().prepare("UPDATE sessions SET status='running' WHERE id='new-test'").run();
+  vi.spyOn(getAgent('codex').lifecycle,'interrupt').mockRejectedValueOnce(Error('stop failed'));
+  const result=await newSessionConversation('new-test');
+  expect(result).toMatchObject({ok:false,error:'stop failed'});
+  expect(getDb().prepare('SELECT id,codex_session_id FROM sessions').all()).toEqual([{id:'new-test',codex_session_id:native}]);
+ });
  it('restores the original thread, file and attachments if the managed engine is unavailable',async()=>{
   vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('replacement unavailable'));
   writeFileSync(rollout(native),'{}\n');
@@ -1110,7 +1115,7 @@ describe('fresh conversation in the same agent',()=>{
   expect(existsSync(rollout(native))).toBe(true);
  });
  it('keeps a retryable old record when native deletion fails after the switch',async()=>{
-  const purge=vi.spyOn(getAgent('codex').identity,'purgeHistory').mockRejectedValueOnce(Error('filesystem unavailable'));
+  const purge=vi.spyOn(getAgent('codex').identity,'purgeHistory').mockRejectedValueOnce(Object.assign(Error('filesystem unavailable'),{code:'EACCES'}));
   const result=await newSessionConversation('new-test');
   expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
   const worker=startCleanupWorker();
@@ -1340,9 +1345,24 @@ describe('environment replacement lifecycle',()=>{
  });
  const bindingSources=()=>getDb().prepare("SELECT source FROM session_statistics_events WHERE evidence='platform' AND id=?")
   .pluck().all(factId('bind','new-test',fresh));
+ it('retires a verified account copy without duplicating its archive or deleting its new binding',async()=>{
+  target();
+  const result=await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',copiesHistory:true,prepare:async()=>fresh});
+  expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
+  const purge=vi.spyOn(getAgent('codex').identity,'purgeHistory').mockResolvedValue(undefined);
+  const worker=startCleanupWorker();
+  try {
+   expect(await worker.result).toEqual({ok:true});
+   expect(getSession(result.history_id!)).toBeNull();
+   expect(purge.mock.calls.map(([context])=>context.nativeId)).toEqual([native]);
+   expect(getSession('new-test')?.native_session_id).toBe(fresh);
+   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([{session_id:'new-test'}]);
+  } finally {await worker.close();purge.mockRestore();}
+ });
  it('commits environment and native identity together, keeping source history and attachments',async()=>{
   target();const prepare=vi.fn(async()=>fresh);const result=await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',prepare});
   expect(result.error).toBeUndefined();expect(result).toMatchObject({ok:true});expect(getSession('new-test')).toMatchObject({agent_environment_id:'account:fixture',codex_session_id:fresh,task:'Do not submit old task'});
+  expect(result.previous_conversation_deletion).toBe('pending');
   expect(getSession(result.history_id!)).toMatchObject({agent_environment_id:null,codex_session_id:native});
   expect(getDb().prepare('SELECT session_id FROM conversation_attachments ORDER BY session_id').all()).toEqual(expect.arrayContaining([{session_id:'new-test'},{session_id:result.history_id}]));
   expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
@@ -1387,7 +1407,8 @@ it('leaves the previous native binding recoverable when its history is unavailab
  const user=createUser({username:'archive-unavailable-owner',password:'password1',role:'admin'}).id;
  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user);
  const result=await newSessionConversation('new-test');
- expect(result).toMatchObject({ok:true,previous_conversation_deletion:'failed',warning:expect.stringContaining('旧会话仍保留')});
+ expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
+ expect(getDb().prepare('SELECT archive_tab_id FROM session_record_deletions WHERE session_id=?').pluck().get(result.history_id)).toBe('new-test');
  expect(getSession(result.history_id!)?.codex_session_id).toBe(native);
  expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
 });

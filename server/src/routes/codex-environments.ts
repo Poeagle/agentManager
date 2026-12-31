@@ -21,7 +21,7 @@ import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
 import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
-import {userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseToolForProject} from '../auth.js';
+import {isBrowserInput,userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment} from '../services/agents/environment-access.js';
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
@@ -369,12 +369,15 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'重建失败，原统计已保留'});}
  });
- app.post<{Params:{id:string};Body:{session_ids?:unknown}}>('/codex/environments/:id/close-tabs', {
-  schema: { description: 'Close selected agents with settings write and monitor delete permissions. Agents targeted by enabled scheduled tasks stay open with a per-agent error.' },
+ app.post<{Params:{id:string};Body:{session_ids?:unknown;delete_own_history?:boolean}}>('/codex/environments/:id/close-tabs', {
+  schema: { description: 'Close selected agents with settings write and monitor delete permissions. Only browser owners can also delete their own project history with delete_own_history=true. Agents targeted by enabled scheduled tasks stay open with a per-agent error.' },
  }, async(req,reply)=>{
   if(!requirePermission(req,reply,'settings','write')||!requirePermission(req,reply,'monitor','delete'))return;
   const ids=req.body?.session_ids;if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100))return reply.code(400).send({error:'请选择 1–100 个 agent'});
-  try{return {results:await closeEnvironmentTabs(req.params.id,[...new Set(ids)])};}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'删除 agent 失败'});}
+  const remove=req.body.delete_own_history;
+  if(remove!==undefined && typeof remove!=='boolean')return reply.code(400).send({error:'delete_own_history must be a boolean'});
+  if(remove && !isBrowserInput(req))return reply.code(403).send({error:'永久删除需要浏览器登录'});
+  try{return {results:await closeEnvironmentTabs(req.params.id,[...new Set(ids)],remove?req.user!.id:undefined)};}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'删除 agent 失败'});}
  });
  app.post('/codex/environments',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;try{return {environment:describe(await saveCodexEnvironment(req.body))};}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'保存失败'});}});
  app.put<{Params:{id:string}}>('/codex/environments/:id',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;try{return {environment:describe(await saveCodexEnvironment(req.body,req.params.id))};}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'保存失败'});}});

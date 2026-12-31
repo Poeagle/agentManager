@@ -1,3 +1,4 @@
+import {providerCodexHome} from './management.js';
 import {spawn} from 'child_process';
 import {createReadStream,createWriteStream} from 'fs';
 import {mkdir,unlink,access,copyFile,rename,stat,chmod,realpath,open} from 'fs/promises';
@@ -49,8 +50,7 @@ export async function forgetEnvironmentRollout(environmentId:string,nativeId:str
 export function localHome(e:CodexEnvironment):string {
  if(e.kind==='native')return process.env.CODEX_HOME||join(homedir(),'.codex');
  const provider=readAgentManagement('codex').providers.find(p=>p.id===e.provider);
- const value=typeof provider?.fields.codexHome==='string'?provider.fields.codexHome:join(homedir(),'.codex-agentmanager',e.provider!);
- return value.startsWith('~/')?join(homedir(),value.slice(2)):value;
+ return provider ? providerCodexHome(provider) : join(homedir(),'.codex-agentmanager',e.provider!);
 }
 function accountRoot(c:AccountConnection):string{return c.codexHome?JSON.stringify(c.codexHome):"str(pathlib.Path.home()/'.codex')";}
 

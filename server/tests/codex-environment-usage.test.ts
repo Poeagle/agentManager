@@ -32,6 +32,16 @@ describe('all-user provider occupancy and bulk close',()=>{
  it('includes idle and ended-but-open agents across all users and blocks deletion',()=>{expect(environmentTabs('account:shared').map(t=>t.id)).toEqual(['s1','s2']);expect(()=>assertEnvironmentUnused('account:shared')).toThrow('2 个 agent');});
  it('permits changes while every occupying agent is idle but rejects a running model task',async()=>{await expect(assertEnvironmentIdle('account:shared')).resolves.toBeUndefined();state.busy.add(two);await expect(assertEnvironmentIdle('account:shared')).rejects.toThrow('正在执行');const usage=await environmentUsage('account:shared');expect(usage.busy).toBe(true);expect(usage.tabs[1]).toMatchObject({busy:true,model:'fixture-model'});});
  it('closes selected tabs across users while preserving all conversation rows',async()=>{expect(await closeEnvironmentTabs('account:shared',['s1','s2'])).toEqual([{id:'s1',ok:true},{id:'s2',ok:true}]);expect(environmentTabs('account:shared')).toEqual([]);expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:2});expect(()=>assertEnvironmentUnused('account:shared')).not.toThrow();});
+ it('queues deletion only for the requesting owner when explicitly confirmed',async()=>{
+  getDb().prepare("UPDATE users SET role='admin' WHERE id='one'").run();
+  const result=await closeEnvironmentTabs('account:shared',['s1','s2'],'one');
+  expect(result).toEqual([{id:'s1',ok:true,deletion:'pending'},{id:'s2',ok:true}]);
+  expect(getDb().prepare('SELECT session_id,state FROM session_record_deletions').all()).toEqual([{session_id:'s1',state:'pending'}]);
+  expect(environmentTabs('account:shared')).toEqual([]);
+  expect(()=>assertEnvironmentUnused('account:shared')).toThrow('清理');
+  getDb().prepare("UPDATE session_record_deletions SET state='failed' WHERE session_id='s1'").run();
+  expect(()=>assertEnvironmentUnused('account:shared')).toThrow('重试');
+ });
  it('closes one selected tab and still blocks Provider deletion while another user retains a tab',async()=>{expect(await closeEnvironmentTabs('account:shared',['s1'])).toEqual([{id:'s1',ok:true}]);expect(environmentTabs('account:shared').map(t=>t.id)).toEqual(['s2']);expect(()=>assertEnvironmentUnused('account:shared')).toThrow('1 个 agent');expect(state.kill).not.toHaveBeenCalledWith('s2');});
  it('leaves a scheduled agent open while closing other selected agents', async () => {
   getDb().prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,

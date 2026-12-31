@@ -297,7 +297,7 @@ describe('persistent channel workspace', () => {
     const tabs = async () => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs;
     const recipients = () => notificationRecipients(userId).map(r=>r.id);
     expect(recipients()).toContain('manager:'+id);
-    vi.spyOn(manager,'waitForStoppedSessionLifecycle').mockRejectedValueOnce(Error('stop failed'));
+    vi.spyOn(manager,'waitForStoppedSessionLifecycle').mockRejectedValueOnce(Object.assign(Error('stop failed'),{code:'EPERM'}));
     expect((await deleteChat(id)).statusCode).toBe(202);
     expect(await tabs()).toMatchObject([{id:kept}]);
     expect(recipients()).toEqual(['manager:'+kept]);
@@ -350,7 +350,7 @@ describe('persistent channel workspace', () => {
     const stop = vi.spyOn(manager,'killSession');
     vi.spyOn(manager,'waitForStoppedSessionLifecycle').mockImplementationOnce(async () => {
       await stopping;
-      throw Error('test stop did not finish');
+      throw Object.assign(Error('test stop did not finish'),{code:'EPERM'});
     });
     try {
       const remove = await app.inject({method:'DELETE',url:endpoint+'/conversations/'+chatId,headers:{cookie}});

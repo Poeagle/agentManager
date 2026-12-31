@@ -10,8 +10,8 @@ const QUEUE_LIMIT = 2 * SESSION_RECORD_DELETION_BATCH_LIMIT;
 const activeWorkers = new Set<() => void>();
 
 export function sessionRecordDeletion(id: string) {
-  return getDb().prepare('SELECT state, close_tab, platform_only FROM session_record_deletions WHERE session_id=?').get(id) as
-    {state: DeletionState; close_tab: 0 | 1; platform_only: 0 | 1} | undefined;
+  return getDb().prepare('SELECT state, close_tab, platform_only, last_error FROM session_record_deletions WHERE session_id=?').get(id) as
+    {state: DeletionState; close_tab: 0 | 1; platform_only: 0 | 1; last_error: string | null} | undefined;
 }
 
 export function sessionRecordDeletionState(id: string): DeletionState | undefined {
@@ -24,6 +24,7 @@ export function enqueueSessionRecordDeletion(id: string, archiveTabId?: string, 
   const result = getDb().prepare(`INSERT INTO session_record_deletions(session_id, state, archive_tab_id, close_tab)
     SELECT ?, 'pending', ?, ? WHERE (SELECT count(*) FROM session_record_deletions WHERE state='pending') < ?
     ON CONFLICT(session_id) DO UPDATE SET state='pending', requested_at=excluded.requested_at,
+      attempts=0, retry_at=0, last_error=NULL,
       archive_tab_id=COALESCE(session_record_deletions.archive_tab_id,excluded.archive_tab_id),
       close_tab=max(session_record_deletions.close_tab,excluded.close_tab)`).run(id, archiveTabId ?? null, Number(closeTab), QUEUE_LIMIT);
   if (!result.changes && archiveTabId) {
@@ -63,37 +64,74 @@ export function sessionRecordArchiveState(tabId: string): DeletionState | undefi
   return row?.state;
 }
 
+const stages = {
+  stop: '停止会话', check: '核对会话状态', archive: '归档公开对话', facts: '保存会话用量',
+  account: '核对账号用量', native: '删除原生历史', files: '清理归档文件', record: '清理平台记录',
+};
+export type DeletionResult = {ok:boolean; error?:string; stage?:keyof typeof stages; code?:string};
+const retryDelays = [500, 3000];
+
+// Adapter exceptions may contain paths, credentials or conversation data.
+function failureReason(result: DeletionResult) {
+  const code = result.code && /^(?:E[A-Z]{2,16}|SQLITE_[A-Z_]{2,32}|[45]\d\d)$/.test(result.code) ? result.code : null;
+  const stage = stages[result.stage ?? 'check'];
+  return code ? `${stage}失败（${code}）` : `${stage}失败`;
+}
+
 export function createSessionRecordDeletionWorker(
-  purge: (id: string, closeTab: boolean) => Promise<{ok: boolean}>,
+  purge: (id: string, closeTab: boolean) => Promise<DeletionResult>,
   logError: (error: unknown) => void,
 ) {
   let scheduled: NodeJS.Immediate | undefined;
+  let retry: NodeJS.Timeout | undefined;
   let running: Promise<void> | undefined;
   let closing = false;
 
+  function wakeLater(delay: number) {
+    if (closing) return;
+    retry = setTimeout(wake, delay);
+    retry.unref();
+  }
+
   async function runNext(): Promise<boolean> {
     const db = getDb();
-    const job = db.prepare(`SELECT d.session_id, d.close_tab, s.created_by_user_id, s.project_id FROM session_record_deletions d
-      JOIN sessions s ON s.id=d.session_id WHERE d.state='pending' ORDER BY d.requested_at,d.session_id LIMIT 1`)
-      .get() as {session_id: string; close_tab: 0 | 1; created_by_user_id: string | null; project_id: string | null} | undefined;
+    const job = db.prepare(`SELECT d.session_id, d.close_tab, d.attempts, d.retry_at, s.created_by_user_id, s.project_id
+      FROM session_record_deletions d JOIN sessions s ON s.id=d.session_id
+      WHERE d.state='pending' AND NOT EXISTS (SELECT 1 FROM session_record_deletions source
+        WHERE source.archive_tab_id=d.session_id AND source.state='pending')
+      ORDER BY d.retry_at,d.requested_at,d.session_id LIMIT 1`)
+      .get() as {session_id:string; close_tab:0|1; attempts:number; retry_at:number;
+        created_by_user_id:string|null; project_id:string|null} | undefined;
     if (!job) return false;
-
-    const result = await purge(job.session_id, !!job.close_tab).catch(error => {
-      logError(error);
-      return {ok: false};
-    });
-    // An interrupted worker can retry from the durable queue at next startup.
-    if (!result.ok && !closing) {
+    const delay = job.retry_at - Date.now();
+    if (delay > 0) {
+      wakeLater(delay);
+      return false;
+    }
+    let result: DeletionResult;
+    try {
+      result = await purge(job.session_id, !!job.close_tab);
+    } catch (error) {
+      result = {ok:false, stage:job.close_tab ? 'stop' : 'check', code:(error as NodeJS.ErrnoException)?.code};
+    }
+    if (closing) return false;
+    if (!result.ok) {
+      const reason = failureReason(result);
+      const backoff = result.stage && !['EACCES','EPERM','403','404'].includes(result.code ?? '')
+        ? retryDelays[job.attempts] : undefined;
       db.transaction(() => {
-        db.prepare("UPDATE session_record_deletions SET state='failed' WHERE session_id=?").run(job.session_id);
-        const session = job.close_tab && notificationSession(job.session_id);
+        db.prepare(`UPDATE session_record_deletions SET state=?,attempts=attempts+1,last_error=?,retry_at=?
+          WHERE session_id=?`).run(backoff ? 'pending' : 'failed',reason,backoff ? Date.now()+backoff : 0,job.session_id);
+        const session = !backoff && job.close_tab && notificationSession(job.session_id);
         if (session) putNotification(session, {
           source_id: tabDeletionNoticeSource, kind: 'error', state: 'pending',
-          title: 'agent 清理失败', body: '后台清理未完成。可以重试，已关闭的 agent 会继续保持关闭。',
+          title: 'agent 清理失败', body: `${reason}。可以重试，已关闭的 agent 会继续保持关闭。`,
         });
       })();
+      logError(new Error(`session=${job.session_id} attempt=${job.attempts+1} ${reason}`));
+      if (backoff) return true;
     }
-    if (job.created_by_user_id && !closing) {
+    if (job.created_by_user_id) {
       const projectPending = !!db.prepare(`SELECT 1 FROM session_record_deletions d
         JOIN sessions s ON s.id=d.session_id
         WHERE d.state='pending' AND s.created_by_user_id=? AND s.project_id IS ? LIMIT 1`)
@@ -108,21 +146,27 @@ export function createSessionRecordDeletionWorker(
 
   function wake(): void {
     if (closing || scheduled || running) return;
+    clearTimeout(retry);
     scheduled = setImmediate(() => {
       scheduled = undefined;
       running = runNext().then(
         processed => { running = undefined; if (processed) wake(); },
-        error => { running = undefined; logError(error); },
+        error => { running = undefined; wakeLater(1000); logError(error); },
       );
     });
   }
 
   function enqueue(id: string, platformOnly = false): boolean {
-    if (closing || !enqueueSessionRecordDeletion(id)) return false;
-    // Persist the confirmed scope in the same transaction as the batch request.
-    getDb().prepare('UPDATE session_record_deletions SET platform_only=? WHERE session_id=?').run(Number(platformOnly), id);
-    wake();
-    return true;
+    if (closing) return false;
+    const db = getDb();
+    // A restart must never turn a platform-only request into native deletion.
+    const accepted = db.transaction(() => {
+      if (!enqueueSessionRecordDeletion(id)) return false;
+      db.prepare('UPDATE session_record_deletions SET platform_only=? WHERE session_id=?').run(Number(platformOnly), id);
+      return true;
+    })();
+    if (accepted) wake();
+    return accepted;
   }
 
   function closeTab(id: string, projectId: string | null, ownerId: string): boolean {
@@ -162,6 +206,7 @@ export function createSessionRecordDeletionWorker(
     async close() {
       activeWorkers.delete(wake);
       closing = true;
+      clearTimeout(retry);
       if (scheduled) clearImmediate(scheduled);
       await running;
     },

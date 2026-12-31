@@ -1616,7 +1616,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         try {
           const result = await platformApi(app, scope.userId, 'POST', `/api/sessions/${encodeURIComponent(id)}/environment`, selection);
           return { tab_id, status: 'applied', ...sourceExecution(result.session),
-            native_id: nativeConversationId(result.session), history_id: result.history_id };
+            native_id: nativeConversationId(result.session), history_id: result.history_id,
+            previous_conversation_deletion: result.previous_conversation_deletion, warning: result.warning };
         } catch (error) {
           if (error instanceof PlatformApiError && error.statusCode < 500) return rejected(error.message);
           throw error;

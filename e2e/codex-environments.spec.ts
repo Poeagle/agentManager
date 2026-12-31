@@ -255,7 +255,8 @@ test('idle agents appear in the Provider deletion dialog until removed',async({p
   await deletion.getByRole('checkbox',{name:'全选占用 agent'}).check();await deletion.getByRole('button',{name:'批量删除 agent（1）'}).click();await page.getByRole('button',{name:'确认删除 agent',exact:true}).click();
   await expect(deletion.getByText('当前没有用户占用此 Provider。')).toBeVisible();await expect(deletion.getByRole('button',{name:'确认删除 Provider'})).toBeEnabled();await deletion.getByRole('button',{name:'确认删除 Provider',exact:true}).click();
   await expect.poll(async()=>{const r=await(await page.request.get('/api/codex/environments?management=true')).json();return r.environments.some((e:any)=>e.id===environment.id)}).toBe(false);
-  expect((await page.request.get('/api/sessions/'+sessions[0].id)).ok()).toBeTruthy();expect((await other.get('/api/sessions/'+sessions[1].id)).ok()).toBeTruthy();
+  await expect.poll(async()=> (await page.request.get('/api/sessions/'+sessions[0].id)).status()).toBe(404);
+  expect((await other.get('/api/sessions/'+sessions[1].id)).ok()).toBeTruthy();
  }finally{await other.dispose();}
 });
 

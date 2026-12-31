@@ -225,6 +225,9 @@ function createCurrentSchema(): void {
       archive_tab_id TEXT,
       close_tab INTEGER NOT NULL DEFAULT 0,
       platform_only INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_at INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
       requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     CREATE INDEX IF NOT EXISTS idx_session_record_deletions_pending
@@ -706,6 +709,9 @@ function runMigrations(report:MigrationReport,plan:MigrationPlan):void {
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
     addColumn('session_record_deletions', 'close_tab', 'INTEGER NOT NULL DEFAULT 0');
     addColumn('session_record_deletions', 'platform_only', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('session_record_deletions', 'attempts', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('session_record_deletions', 'retry_at', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('session_record_deletions', 'last_error', 'TEXT');
     addColumn('conversation_input_links','handoff_accounts','TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_record_deletions_archive ON session_record_deletions(archive_tab_id,state) WHERE archive_tab_id IS NOT NULL');
     addColumn('auth_sessions', 'login_ip', 'TEXT');

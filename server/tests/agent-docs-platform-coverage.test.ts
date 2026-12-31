@@ -539,6 +539,7 @@ it('discovers permanent agent closure and requires a browser session for that mo
   const deletion = 'DELETE /api/sessions/:id/record';
   const stop = 'POST /api/sessions/:id/conversation/stop';
   const search = async (query: string,method:string) => JSON.parse(await python(['search-api', query, '--method',method,'--limit', '1'], {}));
+  expect(await search('清理已移除 Provider 的会话记录','DELETE')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
   expect(await search('一键关闭并永久删除 agent','DELETE')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
   expect(await search('停止当前执行后压缩','POST')).toMatchObject({endpoints:[{endpoint_id:stop}]});
   const describe = async (endpoint: string) => JSON.parse(await python(['describe-api', endpoint], {}));
