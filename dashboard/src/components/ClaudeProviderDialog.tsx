@@ -1,4 +1,4 @@
-import {WalletUsageDetails} from './WalletUsageDetails';
+import {WalletUsageButton} from './WalletUsageDetails';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
@@ -62,9 +62,8 @@ function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:Us
         ['Key 状态',status],
         ['读取时间',data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'],
         ['URL',<ProviderUrl value={data?.origin}/>],
-        ['Provider',name],
+        ['Provider',<WalletUsageButton name={name} data={data}/>],
       ]}/>
-      <WalletUsageDetails name={name} data={data}/>
     </section>
     {report.tableContent({actions})}
   </div>;

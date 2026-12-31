@@ -35,13 +35,6 @@
 .wallet-cost { font-size: var(--text-ui-11); font-weight: 400; }
 .wallet-usage td:is([data-metric=totalTokens],[data-metric=actualCost]) { font-weight: 650; }
 .wallet-usage .wallet-periods { max-height: none; }
-.wallet-usage details .wallet-usage-table tr > :first-child {
-  position: sticky;
-  left: 0;
-  background: var(--bg-primary);
-  z-index: 1;
-}
-.wallet-usage details .wallet-usage-table thead tr > :first-child { background: var(--bg-secondary); z-index: 3; }
 @container (max-width: 1120px) {
   .wallet-cost { display: block; line-height: 1.1rem; }
 }
@@ -66,5 +59,48 @@
   .wallet-fields dl { flex-basis: 100%; }
   .wallet-periods :is(th,td) { display: flex; align-items: center; }
   .wallet-periods td { justify-content: flex-end; }
-  .wallet-usage details .wallet-usage-table tr > :first-child { max-width: 10em; white-space: normal; overflow-wrap: anywhere; }
+  .manager-ui .wallet-usage .wallet-usage-table:not(.wallet-periods) tr > :is(th,td):first-child {
+    max-width: 10em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    box-shadow: 1px 0 var(--border), 6px 0 6px -4px rgb(0 0 0 / 16%);
+  }
+}
+
+.wallet-open {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.wallet-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ci-wallet-list .wallet-open { margin-inline-start: auto; }
+.manager-dialog.wallet-dialog > header { padding-block: 0; gap: 18px; }
+.wallet-dialog > header h3 { flex: 0 1 auto; }
+.wallet-dialog .ci-tabs { flex: 1; margin: 0; border: 0; gap: 14px; }
+.wallet-dialog .ci-tabs button { white-space: nowrap; min-height: 42px; }
+.wallet-dialog .ci-tabs button:focus-visible { outline-offset: -3px; border-radius: 4px; }
+.wallet-dialog .wallet-fields:empty { display: none; }
+.wallet-dialog .wallet-usage { margin: 0; gap: 12px; }
+.wallet-dialog .wallet-usage-table:not(.wallet-periods) { max-height: 62dvh; }
+.wallet-dialog .wallet-fields { gap: 8px 20px; }
+.wallet-dialog .wallet-fields dl { gap: 8px 20px; }
+.wallet-dialog .wallet-fields dd { font-weight: 500; }
+.wallet-dialog .wallet-cost { margin-inline-start: 3px; }
+.wallet-usage .wallet-usage-table:not(.wallet-periods) tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--bg-primary);
+  z-index: 1;
+}
+.wallet-usage .wallet-usage-table:not(.wallet-periods) thead tr > :first-child { background: var(--bg-secondary); z-index: 3; }
+@media (max-width: 700px) {
+  .manager-dialog.wallet-dialog > header { flex-wrap: wrap; gap: 0 8px; padding-top: 6px; }
+  .wallet-dialog > header h3 { flex: 1; }
+  .wallet-dialog .ci-tabs { order: 1; flex-basis: 100%; justify-content: space-between; gap: 0; }
+  .wallet-dialog .wallet-fields dl { gap: 6px 14px; }
 }

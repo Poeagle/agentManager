@@ -56,7 +56,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     data: { value: { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` } },
   });
 
-  const names = ['xindu', 'ds', 'luna', 'Codex account in a separate workspace', '超长账号名'.repeat(18)];
+  const names = ['xindu', 'ds', 'luna', 'demo.invalid · GPT', '超长账号名'.repeat(18)];
   let releaseAccounts!: () => void;
   const pendingAccounts = new Promise<void>(resolve => { releaseAccounts = resolve; });
   let listRequests = 0;
@@ -67,7 +67,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.routeWebSocket('**/api/stream', socket => {
     publish = type => socket.send(JSON.stringify({ type }));
   });
-  await page.route('**/api/codex/balance-groups/shared/insights**', route=>route.fulfill({
+  await page.route('**/api/codex/balance-groups/{shared,solo}/insights**', route=>route.fulfill({
     json:{usage:{initialized:true,timezone:'UTC',rows:[{date:'2026-12-30',cwd:'/demo',tokens:{total_tokens:100},
       models:[{model:'model-a',tokens:{total_tokens:60}},{model:'model-b',tokens:{total_tokens:40}}]}]}},
   }));
@@ -78,15 +78,28 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await route.fulfill({ json: { environments: names.map((name, index) => ({
       id: `provider:${index}`, name, kind: 'provider', enabled: true, auth_mode: 'api', allowed_user_ids: null,
       ...(index < 3 && {balance_group:'shared'}),
+      ...(index===3 && {balance_group:'solo'}),
     })).concat({ id: 'account:fixture', name: '测试订阅账号', kind: 'account', enabled: true, auth_mode: 'account', allowed_user_ids: null }) } });
   });
+  const models = ['demo-model','demo-b','demo-c','demo-d','demo-e'];
+  await page.route('**/api/agent-management/model-catalog', route => route.fulfill({json:{
+    models:models.map(model=>({model,api_pricing:{currency:'USD',bands:[{rates:{input:2,cached:0.1,output:10}}]}})),
+  }}));
   await page.route('**/api/codex/environments/*/balance', route => {
     const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!);
     balanceRequests.push(id);
     if (id === 'provider:0') return route.fulfill({json: {auth_mode:'api',status:'unavailable',error:'unauthorized'}});
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
       ...(['provider:1','provider:2'].includes(id) && {accountName:'xindu'}),
-      ...(id==='provider:1' && {todayRequests:470,upstreamRate:0.04,modelStats:[{model:'demo-model',requests:470}],
+      ...(id==='provider:3' && {origin:'https://demo.invalid'}),
+      ...(['provider:1','provider:3'].includes(id) && {checkedAt,upstreamRate:0.04,groupRate:0.04,
+        peakRateEnabled:false,averageDurationMs:10700,rpm:0,tpm:0,
+        todayRequests:470,todayActualCost:3.47,todayCost:86.75,todayTokens:148430000,
+        todayInputTokens:13870000,todayCacheReadTokens:134200000,todayCacheWriteTokens:0,todayOutputTokens:360000,
+        totalRequests:12996,totalActualCost:139.27,totalCost:2015.20,totalTokens:1204700000,
+        totalInputTokens:176000000,totalCacheReadTokens:1024000000,totalCacheWriteTokens:0,totalOutputTokens:4700000,
+        modelStats:models.map((model,i)=>({model,requests:10413-i,inputTokens:133950000,cacheReadTokens:850740000,
+          cacheWriteTokens:0,outputTokens:3680000,totalTokens:988370000,cost:1893.81,actualCost:121.52,accountCost:1857.18})),
         dailyUsage:[{date:'2026-12-31',requests:470,actualCost:3.47}]}),
       amount: ['provider:1','provider:2'].includes(id) ? 63.17 : 24.68, currency: 'USD'}});
   });
@@ -186,6 +199,14 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toHaveAttribute('aria-selected','true');
   const claudeWallet = claudeDialog.getByRole('table',{name:'Provider 钱包与实际扣费'});
   await expect(claudeWallet).toContainText('1.05');
+  const providerName = claudeWallet.getByRole('button',{name:'查看 Team Provider 上游用量'});
+  await providerName.click();
+  const claudeDetails = page.getByRole('dialog',{name:'Team Provider 上游用量'});
+  await expect(claudeDetails.getByRole('table')).toContainText('1.05');
+  await claudeDetails.getByRole('tab',{name:/模型用量/}).click();
+  await expect(claudeDetails).toContainText('上游未提供模型用量');
+  await claudeDetails.getByRole('button',{name:/关闭/}).click();
+  await expect(providerName).toBeFocused();
   await expect(claudeWallet.getByRole('columnheader',{name:'今日预估费用'})).toBeVisible({timeout:3000});
   await expect(claudeWallet.getByRole('cell',{name:'5.56'})).toBeVisible();
   const walletBox = (await claudeWallet.boundingBox())!;
@@ -262,18 +283,76 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(wallet).toContainText('没有余额查询权限');
   await expect(wallet).not.toContainText('63.17');
   await keyPicker.selectOption('provider:1');
-  const upstreamUsage = dialog.getByRole('region',{name:'ds 上游用量'});
+  await page.setViewportSize({width:1492,height:940});
+  await expect(dialog.getByRole('region',{name:'ds 上游用量'})).toHaveCount(0);
+  const statusGap = await wallet.getByRole('columnheader',{name:'Key 状态'}).evaluate(status=>{
+    const range=document.createRange();
+    range.selectNodeContents(status.previousElementSibling!);
+    const right=range.getBoundingClientRect().right;
+    range.selectNodeContents(status);
+    return range.getBoundingClientRect().left-right;
+  });
+  expect(statusGap).toBeGreaterThanOrEqual(28);
+  const detailsButton = wallet.getByRole('button',{name:'查看 ds 上游用量'});
+  await detailsButton.click();
+  const details = page.getByRole('dialog',{name:'ds 上游用量'});
+  const upstreamUsage = details.getByRole('region',{name:'ds 上游用量',exact:true});
   await expect(upstreamUsage).toContainText('0.04×');
-  await upstreamUsage.getByText(/模型用量 · 上游返回/).click();
-  await expect(upstreamUsage.getByText('demo-model')).toBeVisible();
-  await upstreamUsage.getByText(/每日用量 · 上游返回/).click();
+  await expect(upstreamUsage.getByText(/括号内为预估/)).toBeVisible();
+  await expect(details.getByRole('tab',{name:'概览'})).toBeFocused();
+  await details.screenshot({path:testInfo.outputPath('wallet-summary.png')});
+  await page.keyboard.press('ArrowRight');
+  await expect(details.getByRole('tab',{name:/模型用量/})).toHaveAttribute('aria-selected','true');
+  await expect(upstreamUsage.getByText('demo-e')).toBeInViewport({ratio:1});
+  expect(await upstreamUsage.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(upstreamUsage.getByRole('table')).toHaveCount(1);
+  await page.screenshot({path:testInfo.outputPath('wallet-expanded.png')});
+  for (const width of [1492,390]) {
+    await page.setViewportSize({width,height:940});
+    const box = (await details.boundingBox())!;
+    expect(Math.abs(box.x*2+box.width-width)).toBeLessThan(2);
+    expect(Math.abs(box.y*2+box.height-940)).toBeLessThan(2);
+    expect(await details.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await details.screenshot({path:testInfo.outputPath('wallet-mobile.png')});
+  await details.getByLabel('精确数值').check();
+  await expect(upstreamUsage.getByText('demo-model').locator('..')).toContainText('988,370,000');
+  const modelTable = upstreamUsage.getByRole('table',{name:'ds 模型用量'});
+  await modelTable.getByRole('columnheader',{name:'账号成本'}).scrollIntoViewIfNeeded();
+  await expect(modelTable.getByText('demo-model')).toBeInViewport({ratio:1});
+  await details.screenshot({path:testInfo.outputPath('wallet-narrow.png')});
+  await details.getByRole('tab',{name:/每日用量/}).click();
   await expect(upstreamUsage.getByRole('table',{name:'ds 每日用量'})).toContainText('470');
+  await expect(upstreamUsage.getByText('demo-model')).toHaveCount(0);
+  await expect(details.getByLabel('精确数值')).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
+  await expect(detailsButton).toBeFocused();
+  await expect(keyPicker).toHaveValue('provider:1');
+  await page.setViewportSize({width:900,height:900});
   await keyPicker.selectOption('');
-  await expect(upstreamUsage).toHaveCount(0);
+  await expect(detailsButton).toHaveCount(0);
   await expect(wallet).toContainText('63.17');
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);
   await expect(codex).toHaveCount(1);
+
+  await page.setViewportSize({width:1492,height:940});
+  await dialog.getByRole('tab',{name:'demo.invalid (24.68)'}).click();
+  const single = wallet.getByRole('button',{name:'查看 '+names[3]+' 上游用量'});
+  await expect(single).toHaveText(names[3]);
+  await expect(dialog.getByRole('button',{name:'展开 demo'})).toBeVisible();
+  await single.click();
+  const singleDetails = page.getByRole('dialog',{name:names[3]+' 上游用量'});
+  await expect(singleDetails).toContainText('$24.68');
+  await singleDetails.screenshot({path:testInfo.outputPath('wallet-solo-summary.png')});
+  await singleDetails.getByRole('tab',{name:'模型用量'}).click();
+  await expect(singleDetails.getByText('demo-e')).toBeInViewport({ratio:1});
+  await page.mouse.move(0,0);
+  await page.screenshot({path:testInfo.outputPath('wallet-provider.png')});
+  await page.keyboard.press('Escape');
+  await expect(single).toBeFocused();
+  await dialog.getByRole('tab',{name:'xindu (63.17)'}).click();
 
   const firstRow = dialog.getByRole('banner');
   const title = firstRow.getByRole('heading', {name: 'Codex'});

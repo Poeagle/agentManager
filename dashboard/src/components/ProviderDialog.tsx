@@ -4,6 +4,25 @@ import type {AgentDescriptor} from '../lib/agents';
 import {Dialog} from './Dialog';
 import './CodexAccountInsights.css';
 
+function navigateProviderTabs(event: KeyboardEvent<HTMLDivElement>) {
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const current = tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+  const count = tabs.length;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
+    : event.key === 'ArrowRight' ? (current + 1) % count
+    : event.key === 'ArrowLeft' ? (current + count - 1) % count : -1;
+  if (!tabs[next]) return;
+  event.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
+}
+
+export function ProviderTabs({label,children,className=''}: {label:string;children:ReactNode;className?:string}) {
+  return <div className={'ci-tabs '+className} role="tablist" aria-label={label} onKeyDown={navigateProviderTabs}>
+    {children}
+  </div>;
+}
+
 export function ProviderDialog<T extends {id:string; name:string}>({agent, providers, query, onClose, summary, statusFor, renderPage}: {
   agent: AgentDescriptor;
   providers: T[];
@@ -17,19 +36,7 @@ export function ProviderDialog<T extends {id:string; name:string}>({agent, provi
   const [selectedId, setSelectedId] = useState<string>();
   const selected = providers.find(provider => provider.id === selectedId) ?? providers[0];
 
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    const current = providers.findIndex(provider => provider === selected);
-    const count = providers.length;
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
-      : event.key === 'ArrowRight' ? (current + 1) % count
-      : event.key === 'ArrowLeft' ? (current + count - 1) % count : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    setSelectedId(providers[next].id);
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-  }
-
-  const tabs = selected && <div className="ci-tabs ci-provider-tabs" role="tablist" aria-label="Provider" onKeyDown={navigate}>
+  const tabs = selected && <ProviderTabs className="ci-provider-tabs" label="Provider">
     {providers.map(provider => {
       const active = provider.id === selected.id;
       const key = encodeURIComponent(provider.id);
@@ -42,7 +49,7 @@ export function ProviderDialog<T extends {id:string; name:string}>({agent, provi
         {status.value && <span className="ci-provider-tab-value" style={{color: status.color}}>({status.value})</span>}
       </button>;
     })}
-  </div>;
+  </ProviderTabs>;
 
   return <Dialog title={agent.label} appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
     className="ci-provider-dialog" onClose={onClose} actions={tabs}>

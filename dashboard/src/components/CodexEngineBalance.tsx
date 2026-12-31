@@ -1,4 +1,4 @@
-import {WalletUsageDetails} from './WalletUsageDetails';
+import {WalletUsageButton} from './WalletUsageDetails';
 import {useState} from 'react';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {formatDisplayTimestamp} from '../lib/display-clock';
@@ -82,13 +82,12 @@ export function CodexEngineBalancePage({id, name}: Provider) {
     </p>
     <section className="ci-section">
       <WalletOverview minWidth={850} fields={[
-        ['Provider',name],
+        ['Provider',<WalletUsageButton name={name} data={data}/>],
         ['URL',<ProviderUrl value={data?.origin}/>],
         ['今日实际扣费',formatWalletBalance(data?.todayActualCost,data?.currency)],
         ['Key 状态',data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'],
         ['读取时间',balanceTime(data)],
       ]}/>
-      <WalletUsageDetails name={name} data={data}/>
     </section>
   </section>;
   return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
@@ -114,11 +113,13 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
     return {name:members[index].name, status};
   });
   const title = details.map(item => item.name + ' · ' + item.status).join('\n');
-  const selector = multiple ? <select className="ci-wallet-key" aria-label="按 Key 查看用量"
+  const selector = multiple ? <div className="ci-wallet-picker"><select className="ci-wallet-key" aria-label="按 Key 查看用量"
     value={key?.id ?? ''} title={key?.name ?? title} onChange={event => setSelected(event.target.value)}>
     <option value="">{unassigned ? '按上游汇总' : '按账号汇总'} · {members.length} 个 Key</option>
     {members.map((item, i) => <option key={item.id} value={item.id}>{item.name} · {details[i].status}</option>)}
-  </select> : members[0].name;
+  </select>
+    {key && <WalletUsageButton name={key.name} data={data} compact/>}
+  </div> : allowance !== undefined ? members[0].name : <WalletUsageButton name={members[0].name} data={data}/>;
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <WalletOverview minWidth={960} fields={[
       [multiple ? '统计范围' : 'Provider',selector,title],
@@ -130,7 +131,6 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
       ['Key 状态',key ? details[index].status : valid === members.length ? '有效' : `${valid}/${members.length} 有效`,title],
       ['读取时间',balanceTime(data)],
     ]}/>
-    {(!multiple || key) && !allowance && <WalletUsageDetails name={key?.name ?? provider.name} data={data}/>}
   </section>;
   return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={key?.name ?? provider.name} groupId={key ? undefined : group} apiOverview={overview} />;
 }

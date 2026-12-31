@@ -117,12 +117,13 @@
 .ci-wallet-key{width:100%;max-width:100%;min-width:0;text-overflow:ellipsis;color:var(--accent-ink);cursor:pointer;}
 .ci-api-overview .ci-table:has(.ci-wallet-key) th:first-child{width:clamp(190px,22%,300px);}
 .ci-api-overview .ci-table td{font-variant-numeric:tabular-nums;}
-.ci-api-overview .ci-table :is(th,td)[data-number]{text-align:right;}
+.ci-api-overview .ci-table :is(th,td)[data-number]{text-align:center;}
 .ci-api-overview .ci-table td[data-balance]{font-weight:600;}
 .ci-api-overview .ci-table .ci-provider-url{color:var(--text-secondary);}
 .ci-api-overview .ci-table .ci-provider-url:hover{text-decoration:underline;color:var(--text-primary);}
 .ci-api-overview .ci-wallet-key{color:var(--text-primary);}
-.ci-api-overview .wallet-usage:has(details[open]){max-height:38vh;overflow:auto;}
+.ci-wallet-picker{display:flex;align-items:center;gap:8px;}
+.ci-wallet-picker .wallet-open{flex:none;}
 @media(max-width:800px){.ci-last-collection{margin-left:0;}.ci-snapshot{display:none;}}
 .ci-usage-breakdown{display:flex;flex-wrap:wrap;gap:4px 12px;margin:5px 0;font-size:var(--text-ui-12);}
 .ci-usage-breakdown span{white-space:nowrap;}
