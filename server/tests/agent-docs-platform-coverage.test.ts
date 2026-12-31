@@ -340,6 +340,14 @@ it('discovers public settings, ignores retired keys and rejects unauthorized upd
   const endpoint_id = 'PUT /api/settings';
   const search = await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'修改平台设置',method:'PUT',limit:'1'}),headers});
   expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  for (const method of ['GET', 'PUT']) {
+    const query = new URLSearchParams({q:'设置界面字体', method, limit:'1'});
+    const found = await app.inject({url:'/api/agent-docs/apis?' + query, headers});
+    expect(found.json().endpoints[0]).toMatchObject({
+      endpoint_id: method + ' /api/settings',
+      description: expect.stringMatching(/app_font_family.*app_font_size.*legacy.*browser/i),
+    });
+  }
   const payload = {endpoint_id, request_id:'settings-write', body:{settings:{app_font_size:'18', deepseek_harness_url:'https://old.example/'}}};
   const result = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
   expect(result.json().result.data.settings).toMatchObject({app_font_size:'18'});

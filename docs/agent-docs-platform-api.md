@@ -222,6 +222,8 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 查看原生子 Agent 状态使用 `GET /api/sessions/:id/native-children`，通过「查看 Codex 原生子 Agent」查找。使用父 agent ID，可传 `child_id` 查看已验证的后代回复。接口需要 `agent_api` 读取权限和父 agent 所属项目、环境的访问权限。原生子线程由宿主分配，不能作为平台协作接口的目标 agent。
 
+7.54.1 在 `platform.settings` 和 `platform.update_settings` 标注 `app_font_family` 与 `app_font_size` 的历史兼容用途。当前网页按账号在浏览器本地保存字体和字号，详见[外观设置](platform-appearance.md)。
+
 7.54.0 起，`agents.send` 和 `POST /api/agent-docs/messages` 的直接投递统一即时提交。旧客户端需删除 `after_current_turn` 字段，传入任何值均返回 400。查询 `agents.list` 时改用 `can_receive`，已移除 `can_queue_follow_up`。历史 `queued` 回执可继续查询。批次回传仍按批次汇总。网页输入、定时任务和渠道进线沿用各自规则。见[投递机制](../server/src/data/agent-skills/agent-docs/references/messages.md#投递机制)。
 
 协作发送请求在单实例内最多同时处理 4 条普通投递，待处理和正在处理的普通投递合计最多 32 条。向同一 agent 发送的消息按接收顺序处理。超出队列容量的目标收到明确的 `rejected` 回执。发送过程中可以查询原 `request_id`，读取已经生成的逐目标回执。
