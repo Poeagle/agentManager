@@ -6,8 +6,8 @@ import WebSocket from 'ws';
 import { config } from '../../../config.js';
 import { findExecutable } from '../management-cli.js';
 import type { AgentOperationReporter } from '../types.js';
-import { getDb } from '../../../db/index.js';
-import { deriveAgentSecret, openAgentSecret } from '../management-store.js';
+import { apiSecret } from '../api-keys.js';
+import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
 import { codexXaiBridgeLaunchArgs, isXaiResponsesHost } from './xai-responses.js';
 import { nativeEngineConfig } from './native-engine-config.js';
 import { durableProcessCommand, matchesEngineProcess, inspectProcess, socketPid, terminateDetachedProcess } from './process-lifecycle.js';
@@ -66,9 +66,7 @@ function logPath(): string {
 
 function nativeProviderApiKey(): string {
   try {
-    const row=getDb().prepare('SELECT value FROM settings WHERE key=?')
-      .get('agent_management_codex_provider_secret:native') as {value:string}|undefined;
-    return row?.value?openAgentSecret(row.value,'codex-provider:native'):'';
+    return apiSecret('codex','native');
   } catch {
     return '';
   }
@@ -290,8 +288,16 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   await terminateEngine(stalePid);
   report?.({ stage: 'prepare', message: '准备 socket、CODEX_HOME 与启动参数', progress: 30 });
   mkdirSync(engineDirectory(), { recursive: true, mode: 0o700 });
-  const log = openSync(logPath(), 'a', 0o600);
   const configured = configuredModelProvider();
+  const shared = readAgentManagement('codex').providers.find(p => p.id === 'native' && p.fields.sharedKeyId);
+  if (shared && (!shared.enabled || shared.fields.baseUrl !== configured?.baseUrl)) throw Error('原生连接与共享 Key 地址不匹配');
+  const sharedArgs:string[] = [];
+  if (shared) {
+    const catalog = join(engineDirectory(),'shared-models.json');
+    const {writeSharedNativeCatalog} = await import('./management.js');
+    await writeSharedNativeCatalog(catalog,shared);
+    sharedArgs.push('-c','model='+JSON.stringify(shared.fields.defaultModel),'-c','model_catalog_json='+JSON.stringify(catalog));
+  }
   const xaiProvider = configured && isXaiResponsesHost(configured.baseUrl) ? configured : null;
   const args = [
     'app-server',
@@ -302,11 +308,13 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
     '-c',
     'analytics.enabled=false',
     ...(xaiProvider ? codexXaiBridgeLaunchArgs(xaiProvider.id, 'native', config.port) : []),
+    ...sharedArgs,
     ...launch.extraArgs,
   ];
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 50 });
   const launchCommand = await durableProcessCommand(executable, args);
   const apiKey = xaiProvider ? deriveAgentSecret('codex-responses-bridge:native') : nativeProviderApiKey();
+  const log = openSync(logPath(), 'a', 0o600);
   const child = (() => {
     try {
       return spawn(launchCommand.command, launchCommand.args, {

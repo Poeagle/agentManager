@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
 import {
+  apiAlias,
   keyInventory,
   type KeyRef,
   apiSecret,
@@ -17,6 +18,7 @@ import {canUseApiKey} from './provider-interop.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
 import {
   readAgentManagement,
+  storedManagement,
   sealAgentSecret,
   updateAgentManagement,
   type StoredProvider,
@@ -125,7 +127,8 @@ function describeKey(members: KeyRef[]) {
   fields.protocol = first.agent === 'claude' ? 'anthropic_messages' : fields.protocol || 'responses';
   return {
     ...describe({ ...record, id: route, fields }, url),
-    sources: members.filter((m) => m.agent !== library).map((m) => m.agent + ':' + m.record.id),
+    sources: members.flatMap(m => m.agent !== library ? [m.agent + ':' + m.record.id]
+      : Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : []),
     aliases: [...new Set(members.map((m) => m.record.name))],
   };
 }
@@ -212,6 +215,82 @@ function parentFor(data: { upstreamId?: string; baseUrl?: string; id?: string })
   return parent;
 }
 
+// Explicit local maintenance only. Reuse the openCode route so its existing
+// grants, signed addresses, usage records and session bindings stay valid.
+export function migrateNativeApiKey(target: {baseUrl:string; name:string; opencode:string; deepseek:string}) {
+  const db = getDb();
+  return db.transaction(() => {
+    const id = apiAlias('opencode',target.opencode);
+    const since = Date.now();
+    const bindings = [['codex','native'],['opencode',target.opencode],['deepseek',target.deepseek]];
+    const sources = bindings.map(([agent,local]) => agent + ':' + local);
+    for (const agent of [library,'api-upstreams',...bindings.map(([agent]) => agent)]) {
+      const row = db.prepare('SELECT value FROM settings WHERE key=?').get('agent_management_'+agent) as {value:string}|undefined;
+      if (row) {
+        const data = JSON.parse(row.value);
+        if (!Array.isArray(data.providers) || data.providers.length !== storedManagement(agent).providers.length)
+          fail('配置格式异常，迁移已取消',409);
+      }
+    }
+    const records = bindings.map(([agent,local]) => {
+      const row = storedManagement(agent).providers.find(p => p.id === local);
+      if (!row?.enabled) fail('迁移来源不存在或已停用',409);
+      return row;
+    });
+    const existing = storedManagement(library).providers.find(p => p.id === id);
+    if (existing && records.every(p => p.fields.sharedKeyId === id) &&
+        JSON.stringify(existing.fields.apiBindings) === JSON.stringify(sources)) return id;
+    const [native,primary,secondary] = records;
+    if (existing || native.name !== target.name || native.kind !== 'native' ||
+        primary.kind !== 'api' || secondary.kind !== 'api' || records.some(p =>
+          p.fields.sharedKeyId || p.fields.baseUrl !== target.baseUrl ||
+          (p.fields.authMode && p.fields.authMode !== 'api') || (p.fields.protocol ?? 'responses') !== 'responses' ||
+          p.fields.providerRateMultiplier !== native.fields.providerRateMultiplier ||
+          !Array.isArray(p.fields.models) || !p.fields.models.includes(String(p.fields.defaultModel))))
+      fail('迁移来源或模型配置已变化',409);
+    const secrets = bindings.map(([agent,local]) => apiSecret(agent,local));
+    if (!secrets[0] || !secrets.every(value => value === secrets[0])) fail('迁移来源的凭据不一致',409);
+    if (keyInventory().all.some(group => group.some(m => m.url === target.baseUrl &&
+        !sources.includes(m.agent+':'+m.record.id) && (m.record.name === target.name || group.some(entry => entry.route === id)))))
+      fail('请核对同地址下的其他绑定',409);
+    const parent = parentFor({baseUrl:target.baseUrl});
+    if (!parent) fail('上游不存在',404);
+    const models = [...new Set(records.flatMap(p => modelList(p.fields.models)))];
+    const available = records.flatMap(p => Array.isArray(p.fields.availableModels) ? p.fields.availableModels : []);
+    const fields: StoredProvider['fields'] = {
+      upstreamId:parent.id, apiBindings:sources, protocol:'responses', models,
+      availableModels:[...new Set([...models,...available])], defaultModel:primary.fields.defaultModel,
+      initialize:bindings.map(([agent]) => agent),
+    };
+    for (const field of ['providerRateMultiplier','modelRateMultipliers','providerRateSource','providerBillingSnapshot',
+      'modelContextOverrides','modelImageOverrides','modelCapabilities','account','group']) {
+      if (native.fields[field] != null) fields[field] = native.fields[field];
+    }
+    // The canonical route was the primary local binding before the cutover.
+    if (primary.fields.modelRateVersions) fields.modelRateVersions = primary.fields.modelRateVersions;
+    bindings.forEach(([agent],index) => { fields['default:'+agent] = records[index].fields.defaultModel; });
+    updateAgentManagement(library,current => {
+      current.providers.push({id,name:target.name,kind:'api',enabled:true,fields});
+      return current;
+    });
+    db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(apiSecretName(library,id),sealAgentSecret(secrets[0],library+'-provider:'+id));
+    for (const [agent,local] of bindings) {
+      updateAgentManagement(agent,current => {
+        const old = current.providers.find(p => p.id === local)!.fields;
+        if (agent !== 'opencode' && typeof old.modelRateVersions === 'string') {
+          const rates = JSON.parse(old.modelRateVersions) as {at:number}[];
+          old.priorRateVersions = JSON.stringify(rates.filter(rate => rate.at < since));
+          old.sharedSince = String(since);
+        }
+        old.sharedKeyId = id;
+        return current;
+      });
+      db.prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(agent,local));
+    }
+    return id;
+  })();
+}
+
 export async function changeUpstreams(body: unknown, user: string) {
   const parsed = input.safeParse(body);
   if (!parsed.success) fail('请检查上游、Key 名称和模型配置');
@@ -257,8 +336,12 @@ export async function changeUpstreams(body: unknown, user: string) {
       initialize = data.initialize;
       return;
     }
+    if (data.action === 'save_key' && data.fields.protocol !== 'responses' && members?.some(m => Array.isArray(m.record.fields.apiBindings) && m.record.fields.apiBindings.includes('codex:native')))
+      fail('本机原生连接需要 Responses 协议',409);
     if (data.action === 'delete_key' || data.enabled === false) {
       for (const m of members ?? []) {
+        if (Array.isArray(m.record.fields.apiBindings) && m.record.fields.apiBindings.includes('codex:native'))
+          fail('本机原生连接仍引用此 Key',409);
         assertKeyUnused(m.route);
         if (
           m.local &&

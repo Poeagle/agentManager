@@ -70,7 +70,7 @@ export function storedProviderRemoved(agentId: string, providerId: string): bool
   } catch { return false; }
 }
 
-export function readAgentManagement(agentId: string): StoredAgentManagement {
+export function storedManagement(agentId: string): StoredAgentManagement {
   try {
     const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as { value: string } | undefined;
     if (!row) return empty();
@@ -84,7 +84,60 @@ export function readAgentManagement(agentId: string): StoredAgentManagement {
   }
 }
 
+export const library = 'api-library';
+
+export function storedLibraryKeys() {
+  const parents = new Map(storedManagement('api-upstreams').providers.map(p => [p.id, p]));
+  return storedManagement(library).providers.flatMap(key => {
+    const upstream = parents.get(String(key.fields.upstreamId));
+    if (!upstream) return [];
+    return [{...key, upstreamName:upstream.name, fields:{...key.fields,baseUrl:upstream.fields.baseUrl}}];
+  });
+}
+
+export function forEngine(p: StoredProvider, agent: string): StoredProvider {
+  const model = p.fields['default:' + agent];
+  if (typeof model !== 'string' || !Array.isArray(p.fields.models) || !p.fields.models.includes(model)) return { ...p };
+  return { ...p, fields: { ...p.fields, defaultModel: model } };
+}
+// Resolve compatibility bindings at read time. Persist only the binding and
+// its local access/launch settings, even when another provider is updated.
+const referenceFields = new Set(['sharedKeyId','priorRateVersions','sharedSince','legacyBinding','allowedUsers','envKey','codexHome','command','launchArgs']);
+function reference(provider: StoredProvider): StoredProvider {
+  if (!provider.fields?.sharedKeyId) return provider;
+  const fields = Object.fromEntries(Object.entries(provider.fields).filter(([key]) => referenceFields.has(key)));
+  return {...provider, name:'', fields};
+}
+
+export function readAgentManagement(agentId: string): StoredAgentManagement {
+  const current = storedManagement(agentId);
+  if (agentId === library || agentId === 'api-upstreams' || !current.providers.some(p => p.fields?.sharedKeyId)) return current;
+  const keys = new Map(storedLibraryKeys().map(key => [key.id, key]));
+  current.providers = current.providers.map(provider => {
+    const id = provider.fields?.sharedKeyId;
+    if (typeof id !== 'string') return provider;
+    const key = keys.get(id);
+    if (!key) return {...provider, enabled:false};
+    const name = key.name;
+    const {priorRateVersions, sharedSince} = provider.fields;
+    const fields = {...forEngine(key,agentId).fields,...provider.fields};
+    if (typeof priorRateVersions === 'string' && typeof sharedSince === 'string') {
+      const since = Number(sharedSince);
+      const rates = JSON.parse(String(key.fields.modelRateVersions || '[]')) as {at:number}[];
+      fields.modelRateVersions = JSON.stringify([...rates.filter(rate => rate.at >= since),...JSON.parse(priorRateVersions)]);
+    }
+    if (agentId === 'codex' && provider.id === 'native') current.defaults.nativeDisplayName = name;
+    return {...provider, name, enabled:provider.enabled && key.enabled, fields};
+  });
+  return current;
+}
+
 export function writeAgentManagement(agentId: string, value: StoredAgentManagement): void {
+  if (value.providers.some(p => p.fields?.sharedKeyId)) {
+    const defaults = {...value.defaults};
+    if (agentId === 'codex' && value.providers.some(p => p.id === 'native' && p.fields.sharedKeyId)) delete defaults.nativeDisplayName;
+    value = {defaults, providers:value.providers.map(reference)};
+  }
   getDb().prepare(
     'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
   ).run(key(agentId), JSON.stringify(value));

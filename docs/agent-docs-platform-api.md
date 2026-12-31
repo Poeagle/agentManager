@@ -140,6 +140,8 @@
 
 ## 同用户检索、工作记忆和协作验收
 
+7.77.0 起，已迁移的 `codex:native` 可作为 `upstreams[].keys[].sources` 的兼容引用。管理员通过 `upstream.update` 编辑共享 Key；原生引用存在时停用、删除或切换到非 Responses 协议返回 409。旧入口直接编辑引用也返回 409。迁移仅由本机维护流程显式执行。
+
 7.75.0 起，`upstream.update` 支持 `fields.modelContextOverrides`。`session.controls` 的模型容量和用量按绑定 Key 与当前引擎限制计算，`official_context_window` 单列。
 
 7.74.0 起，openCode、dsh、Pi 和 Freehand 的 `agents.execution_options` 返回 `environments[].default_model_id`，创建和原地修改使用同一套可用强度。在默认模型支持时，`agents.create` 可只指定 `execution.reasoning_effort`。不支持的组合在启动前拒绝。若启动后无法确认所选设置，保留新建 agent，拒绝投递首条任务。已知配置可直接提交。示例及引擎差异见[选择执行配置](../server/src/data/agent-skills/agent-docs/references/allocation.md)。

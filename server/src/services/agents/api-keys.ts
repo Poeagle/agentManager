@@ -1,10 +1,10 @@
 import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
-import { openAgentSecret, readAgentManagement, type StoredProvider } from './management-store.js';
+import { openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
 
 // Engine-local keys retain their original identity, grant, and sealed credential.
 // The alias is a routing ID only. It must never be accepted as a stored engine ID.
-export const library = 'api-library';
+export {library,forEngine} from './management-store.js';
 const localSources = new Set<string>();
 export const apiSourceAgents = () => [...localSources];
 export function registerApiSource(id: string) {
@@ -23,7 +23,15 @@ export function apiAlias(agent: string, id: string) {
 export function apiSecretName(agent: string, id: string) {
   return 'agent_management_' + agent + '_provider_secret:' + id;
 }
-function sealed(agent: string, id: string) {
+export function credentialOwner(agent: string, id: string): [string,string] {
+  if (agent !== library && (agent === 'codex' && id === 'native' || localSources.has(agent))) {
+    const ref = storedManagement(agent).providers.find(p => p.id === id)?.fields?.sharedKeyId;
+    if (typeof ref === 'string') return [library,ref];
+  }
+  return [agent,id];
+}
+export function sealed(agent: string, id: string) {
+  [agent,id] = credentialOwner(agent,id);
   const row = getDb().prepare('SELECT value FROM settings WHERE key=?').get(apiSecretName(agent, id)) as
     { value: string } | undefined;
   return row?.value ?? '';
@@ -32,6 +40,7 @@ export function sealedApiSecret(p: StoredProvider) {
   return sealed(String(p.fields.sourceAgent || library), String(p.fields.sourceId || p.id));
 }
 export function apiSecret(agent: string, id: string) {
+  [agent,id] = credentialOwner(agent,id);
   const value = sealed(agent, id);
   return value ? openAgentSecret(value, agent + '-provider:' + id) : '';
 }
@@ -45,26 +54,20 @@ export function accountLabel(source: string, name: string, fields?: StoredProvid
 }
 
 export function libraryKeys(): StoredProvider[] {
-  const urls = new Map(upstreamRows().map((p) => [p.id, p]));
-  return readAgentManagement(library).providers.flatMap((key) => {
-    const upstream = urls.get(String(key.fields.upstreamId));
-    if (!upstream) return [];
-    const name = accountLabel(upstream.name, key.name, key.fields);
-    return [{ ...key, name, fields: { ...key.fields, baseUrl: upstream.fields.baseUrl } }];
-  });
+  return storedLibraryKeys().map(key => ({...key, name:accountLabel(key.upstreamName,key.name,key.fields)}));
 }
 
-export function forEngine(p: StoredProvider, agent: string): StoredProvider {
-  const model = p.fields['default:' + agent];
-  if (typeof model !== 'string' || !Array.isArray(p.fields.models) || !p.fields.models.includes(model)) return { ...p };
-  return { ...p, fields: { ...p.fields, defaultModel: model } };
-}
 export function apiSources() {
   const keys: StoredProvider[] = libraryKeys().map((p) => ({ ...p, kind: 'shared' }));
   for (const agent of localSources) {
     for (const p of readAgentManagement(agent).providers) {
       if (p.kind !== 'api' || !p.fields.baseUrl || !Array.isArray(p.fields.models) || !p.fields.models.length) continue;
       const binding = (p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id;
+      if (p.fields.sharedKeyId === apiAlias(agent,p.id)) {
+        const canonical = keys.find(key => key.id === p.fields.sharedKeyId);
+        if (canonical) canonical.fields = {...canonical.fields, sourceBinding:binding, allowedUsers:p.fields.allowedUsers ?? null};
+        continue;
+      }
       keys.push({
         ...p,
         id: apiAlias(agent, p.id),
@@ -144,7 +147,7 @@ export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
   for (const agent of [library, 'codex', 'claude', ...localSources]) {
     for (const p of readAgentManagement(agent).providers) {
       if (
-        (agent === 'codex' && p.id === 'native' && scope === 'editable') ||
+        (scope === 'editable' && (p.fields.sharedKeyId || agent === 'codex' && p.id === 'native')) ||
         (p.fields.authMode && p.fields.authMode !== 'api') ||
         (agent === 'claude' && p.id === 'anthropic') ||
         (localSources.has(agent) && p.kind !== 'api')
@@ -166,6 +169,7 @@ export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
       const token = identity(agent, p.id);
       if (!token) continue;
       const route = agent === 'claude' ? '_claude_' + p.id : localSources.has(agent) ? apiAlias(agent, p.id) : p.id;
+      if (route === p.fields.sharedKeyId) continue;
       const local = localSources.has(agent)
         ? (p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id
         : agent === 'claude'

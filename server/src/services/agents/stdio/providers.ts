@@ -18,7 +18,7 @@ import type {
 } from '../types.js';
 import type { Driver } from './protocol.js';
 
-import {apiAlias,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName} from '../api-keys.js';
+import {apiAlias,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName,sealed as sealedCredential} from '../api-keys.js';
 import { fail, endpoint, modelList, credential } from '../api-validation.js';
 export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
@@ -27,9 +27,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   const secretName = (id: string) => apiSecretName(agent, id);
   const purpose = (id: string) => agent + '-provider:' + id;
   function sealed(id: string) {
-    const row = getDb().prepare('SELECT value FROM settings WHERE key=?').get(secretName(id)) as
-      { value: string } | undefined;
-    return row?.value;
+    return sealedCredential(agent, id);
   }
   function key(id: string) {
     return credential(apiSecret(agent, id));
@@ -180,6 +178,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (create && prior) fail('Provider ID 已存在', 409);
       if (!create && !prior) fail('Provider 不存在', 404);
       const old = prior?.fields;
+      if (old?.sharedKeyId) fail('请在上游中编辑共享 Key',409);
       const name = typeof input.name === 'string' ? input.name.trim() : (prior?.name ?? id);
       if (!name || name.length > 80 || /[\u0000-\u001f]/.test(name)) fail('显示名称无效');
       if (current.providers.some((p) => p.id !== id && p.name === name)) fail('显示名称已存在', 409);
@@ -275,6 +274,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         updateAgentManagement(agent, (current) => {
           const p = current.providers.find((item) => item.id === id);
           if (!p) fail('Provider 不存在', 404);
+          if (p.fields.sharedKeyId) fail('请在上游中管理共享 Key',409);
           if (
             getDb()
               .prepare(

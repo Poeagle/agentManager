@@ -424,3 +424,73 @@ it('collapses native API aliases for usage and authorized choices while keeping 
   expect(uniqueKeyChoices(choices('freehand')).map(p=>p.id)).toEqual(options.filter(p=>p.id!=='provider:native').map(p=>p.id));
   expect((await write(upstream)).json().upstreams[0].keys[0].sources).toEqual(['opencode:copy']);
 });
+
+it('moves only the confirmed native and local bindings to one editable library key', async () => {
+  const {apiAlias, apiSecretName} = await import('../src/services/agents/api-keys.js');
+  const {listUpstreams, migrateNativeApiKey} = await import('../src/services/agents/api-upstreams.js');
+  const {providerApiKey, providerApiKeyConfigured} = await import('../src/services/agents/codex/management.js');
+  const baseUrl = 'https://gateway.invalid/v1';
+  const models = ['astra','sol'];
+  const sources = [['codex','native'],['opencode','old'],['deepseek','other']] as const;
+  const id = apiAlias('opencode','old');
+  const alias = apiAlias('deepseek','other');
+  const insert = getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+  const seed = (agent:string, local:string, secret:string) =>
+    insert.run(apiSecretName(agent,local),sealAgentSecret(secret,agent+'-provider:'+local));
+  for (const [agent,local] of sources) {
+    const native = agent==='codex';
+    const fields = {baseUrl,modelRateVersions:JSON.stringify([{at:100,providerRate:0.04},{at:0,providerRate:native?0.35:0.1}]),models:native?models:['astra'],defaultModel:native?'sol':'astra',providerRateMultiplier:'0.04',
+      ...(native?{modelContextOverrides:JSON.stringify({astra:{context_window:250000},sol:{context_window:250000}})}:{})};
+    writeAgentManagement(agent,{defaults:{},providers:[{id:local,kind:native?'native':'api',name:native?'preferred':local,enabled:true,fields}]});
+    seed(agent,local,agent==='deepseek'?'different':'fixture-only');
+  }
+  const migrate = () => migrateNativeApiKey({baseUrl,name:'preferred',opencode:'old',deepseek:'other'});
+  expect(listUpstreams()[0].keys).toHaveLength(2);
+  expect(migrate).toThrow();
+  expect(readAgentManagement(library).providers).toHaveLength(0);
+  seed('deepseek','other','fixture-only');
+  expect(migrate()).toBe(id);
+  expect(migrate()).toBe(id);
+  expect(readAgentManagement(library).providers).toHaveLength(1);
+  const [parent] = listUpstreams();
+  expect(parent.keys).toMatchObject([{id,name:'preferred',models,aliases:['preferred'],sources:sources.map(pair=>pair.join(':'))}]);
+  for (const [agent,local] of sources) {
+    expect(getDb().prepare('SELECT 1 FROM settings WHERE key=?').get(apiSecretName(agent,local))).toBeUndefined();
+    expect(apiSecret(agent,local)==='fixture-only').toBe(true);
+  }
+  const {modelRate} = await import('../src/services/agents/provider-pricing.js');
+  expect(modelRate(modelAccounts.metadata!('provider:native'),'astra',50)).toBe(0.35);
+  expect(modelRate(modelAccounts.metadata!('provider:'+id),'astra',50)).toBe(0.1);
+  expect(providerApiKeyConfigured('native')).toBe(true);
+  expect(modelAccounts.choices(user,'provider:native','codex')[0].defaultModel).toBe('sol');
+  expect(modelAccounts.choices(user,'provider:'+id,'opencode')[0].defaultModel).toBe('astra');
+  const {writeSharedNativeCatalog} = await import('../src/services/agents/codex/management.js');
+  const {readFileSync,writeFileSync} = await import('node:fs');
+  const sourceFile = db.dir+'/existing.json';
+  const targetFile = db.dir+'/runtime.json';
+  const original = JSON.stringify({models:[{slug:'astra',context_window:1050000,default_reasoning_level:'medium',
+    supported_reasoning_levels:[],effective_context_window_percent:95,base_instructions:'fixture'}]});
+  writeFileSync(sourceFile,original);
+  await writeSharedNativeCatalog(targetFile,readAgentManagement('codex').providers[0],sourceFile);
+  expect(JSON.parse(readFileSync(targetFile,'utf8')).models).toMatchObject(models.map(slug=>({slug,context_window:250000,effective_context_window_percent:95})));
+  expect(readFileSync(sourceFile,'utf8')).toBe(original);
+  const payload = {action:'save_key',id,upstreamId:parent.id,name:'renamed',apiKey:'replacement-only',fields:{protocol:'responses',models,defaultModel:'astra'}};
+  expect((await write(payload,user)).statusCode).toBe(403);
+  expect((await write(payload)).statusCode).toBe(200);
+  expect(providerApiKey('native')==='replacement-only').toBe(true);
+  expect(readAgentManagement('codex').providers[0]).toMatchObject({name:'renamed',fields:{defaultModel:'sol',providerRateMultiplier:'0.04'}});
+  for (const route of ['native',id,alias]) {
+    const binding='provider:'+route;
+    expect(modelAccounts.route(binding).key==='replacement-only').toBe(true);
+    expect(managedProviders('freehand',modelAccounts).metadataFor(binding)('sol').context_window).toBe(250000);
+  }
+  for (const [agent,local] of sources.slice(1)) {
+    const binding='api:'+agent+':'+local;
+    const source=managedProviders(agent,modelAccounts).source;
+    expect(source.route(binding).key==='replacement-only').toBe(true);
+    getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run(binding,user);
+    expect(source.choices(user,binding)).toEqual([]);
+    expect(modelAccounts.choices(user,'provider:'+apiAlias(agent,local))).toEqual([]);
+  }
+  expect((await write({action:'delete_key',id})).statusCode).toBe(409);
+});

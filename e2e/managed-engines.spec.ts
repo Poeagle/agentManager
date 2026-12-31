@@ -715,3 +715,70 @@ test('selects a different account inside dsh and persists that binding after rel
   await editor.press('Enter');
   await expect(chat.getByText('imported',{exact:true}).last()).toBeVisible();
 });
+
+test('shows a migrated native and two local bindings as one ordinary editable Key', async ({page}) => {
+  await prepareProjects(page);
+  const {execFileSync} = await import('node:child_process');
+  const {createRequire} = await import('node:module');
+  const {readFile, writeFile, rm} = await import('node:fs/promises');
+  const root = join(process.cwd(),'.test-data','e2e');
+  const path = join(root,'agentmanager.db');
+  const home = join(root,'home','.codex');
+  const config = join(home,'config.toml');
+  const original = await readFile(config).catch(()=>null);
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(path,{fileMustExist:true});
+  const keys = ['codex','opencode','deepseek','api-library','api-upstreams','codex_provider_secret:native',
+    'opencode_provider_secret:old-open','deepseek_provider_secret:old-dsh'].map(key=>'agent_management_'+key);
+  const {createHash} = await import('node:crypto');
+  const alias = createHash('sha256').update(JSON.stringify(['opencode','old-open'])).digest('hex').slice(0,24);
+  keys.push('agent_management_api-library_provider_secret:_key_'+alias);
+  const filter = `key IN (${keys.map(()=>'?').join(',')})`;
+  const snapshot = db.prepare(`SELECT key,value FROM settings WHERE ${filter}`).all(...keys);
+  try {
+    await mkdir(home,{recursive:true});
+    await writeFile(config,'model_provider = "fixture"\nmodel = "sol"\n[model_providers.fixture]\nbase_url = "https://migration.invalid/v1"\nenv_key = "FIXTURE_ONLY"\n');
+    execFileSync(process.execPath,['--import','tsx','--input-type=module','-e',`
+      import './src/services/agents/index.ts';
+      import {openWorkerDatabase, getDb, closeDb} from './src/db/index.ts';
+      import {sealAgentSecret, writeAgentManagement} from './src/services/agents/management-store.ts';
+      import {migrateNativeApiKey} from './src/services/agents/api-upstreams.ts';
+      openWorkerDatabase(process.env.AGENTMANAGER_DB_PATH,false);
+      const baseUrl='https://migration.invalid/v1';
+      for (const [agent,id] of [['codex','native'],['opencode','old-open'],['deepseek','old-dsh']]) {
+        const native=id==='native';
+        const fields={baseUrl,models:['astra','sol'],defaultModel:native?'sol':'astra',providerRateMultiplier:'0.04',
+          modelContextOverrides:JSON.stringify({astra:{context_window:250000},sol:{context_window:250000}})};
+        writeAgentManagement(agent,{defaults:{},providers:[{id,enabled:true,kind:native?'native':'api',name:native?'single-key':id,fields}]});
+        getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('agent_management_'+agent+'_provider_secret:'+id,sealAgentSecret('fixture-only',agent+'-provider:'+id));
+      }
+      migrateNativeApiKey({baseUrl,name:'single-key',opencode:'old-open',deepseek:'old-dsh'});
+      closeDb();
+    `],{cwd:join(process.cwd(),'server'),env:{...process.env,AGENTMANAGER_DB_PATH:path,CODEX_HOME:home}});
+    await page.goto('/');
+    await showProviderSettings(page);
+    const group = page.getByRole('region',{name:'migration.invalid',exact:true});
+    await expect(group.getByRole('button',{name:'编辑 Key single-key'})).toBeVisible();
+    await expect(group.locator('tbody > tr').filter({hasText:/single-key|old-open|old-dsh/})).toHaveCount(1);
+    await group.getByRole('button',{name:'编辑 Key single-key'}).click();
+    const dialog = page.getByRole('dialog',{name:/编辑 Key/});
+    await expect(dialog.getByLabel('Codex 默认模型')).toHaveValue('sol');
+    await expect(dialog.getByLabel('openCode 默认模型')).toHaveValue('astra');
+    await expect(dialog.getByLabel('sol 上下文长度')).toHaveValue('250000');
+    await dialog.getByLabel('Key 名称').fill('updated-fixture');
+    await dialog.getByRole('button',{name:'保存 Key'}).click();
+    await expect(group.getByRole('button',{name:'编辑 Key updated-fixture'})).toBeVisible();
+    await page.reload();
+    await showProviderSettings(page);
+    await expect(group.getByRole('button',{name:'编辑 Key updated-fixture'})).toHaveCount(1);
+    await expect(group.locator('tbody > tr').filter({hasText:/updated-fixture|single-key|old-open|old-dsh/})).toHaveCount(1);
+  } finally {
+    db.transaction(()=>{
+      db.prepare(`DELETE FROM settings WHERE ${filter}`).run(...keys);
+      for (const row of snapshot) db.prepare('INSERT INTO settings(key,value) VALUES(@key,@value)').run(row);
+    })();
+    db.close();
+    if (original) await writeFile(config,original);
+    else await rm(config,{force:true});
+  }
+});

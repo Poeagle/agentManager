@@ -42,7 +42,7 @@ import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } fro
 import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from '../provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
-import {libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
+import {sealed,libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 
@@ -115,7 +115,7 @@ export function providerApiKeyConfigured(providerId:string):boolean {
     const key=apiSources().find(p=>p.id===providerId&&p.enabled);
     return !!key&&!!sealedApiSecret(key);
   }
-  return !!getDb().prepare('SELECT 1 FROM settings WHERE key=?').get(secretKeyName(providerId));
+  return !!sealed('codex',providerId);
 }
 
 function catalogPathFromConfig(config: string): string | null {
@@ -168,7 +168,7 @@ export async function readModelConfigsForProvider(providerId: string): Promise<A
 export async function migrateApiWindows() {
   for (const provider of readAgentManagement('codex').providers) {
     const { id, fields } = provider;
-    if (!fields?.baseUrl || !Array.isArray(fields.models) || !fields.models.length || fields.apiWindowsImported || (fields.authMode && fields.authMode !== 'api')) continue;
+    if (fields?.sharedKeyId || !fields?.baseUrl || !Array.isArray(fields.models) || !fields.models.length || fields.apiWindowsImported || (fields.authMode && fields.authMode !== 'api')) continue;
     if (id === 'native') {
       let native;
       try { native = nativeCodexConnectionConfig(); } catch { continue; }
@@ -206,7 +206,7 @@ async function readModelSettings(providerId:string,fields?:StoredProvider['field
       inputModalities:details.input_modalities??[],supportsImages:details.input_modalities?.length?details.input_modalities.includes('image'):null,sourceFile:null,
     };
     const imageInputOverride=modelImageOverride(fields,model);
-    const window=windows.get(model)?.context_window;
+    const window=fields?.sharedKeyId ? details.context_window : windows.get(model)?.context_window;
     return {...details,...config,...(window===undefined?{}:{contextWindow:window,maxContextWindow:window}),...(imageInputOverride===undefined?{}:{
       imageInputOverride,supportsImages:imageInputOverride,
       inputModalities:applyImageOverride(byModel.get(model)?.inputModalities??details.input_modalities,imageInputOverride),
@@ -366,6 +366,7 @@ export function nativeCodexConnectionConfig():{
   const baseUrl=section.match(/^\s*base_url\s*=\s*"([^"]+)"/m)?.[1]||'';
   const envKey=section.match(/^\s*env_key\s*=\s*"([^"]+)"/m)?.[1]||'';
   const hasAccountAuth = existsSync(join(dirname(configPath()),'auth.json'));
+  const shared = readAgentManagement('codex').providers.find(p => p.id === 'native' && p.fields.sharedKeyId && p.fields.baseUrl === baseUrl);
   const hasApiKeyInDb = providerApiKeyConfigured('native');
   // API 配置和已保存 Key 优先于遗留 auth.json。这样从账号登录切换到
   // API Provider 后，旧凭据文件不会继续把运行模式误判为账号模式。
@@ -385,8 +386,8 @@ export function nativeCodexConnectionConfig():{
 
   return {
     baseUrl,
-    models,
-    defaultModel:model,
+    models:shared ? listField(shared,'models') : models,
+    defaultModel:shared ? String(shared.fields.defaultModel) : model,
     providerId,
     envKey,
     apiKeyConfigured: hasAccountAuth || isApiKeyAvailable,
@@ -437,15 +438,23 @@ function writeNativeConfigAtomically(content:string):void {
   }
 }
 
-async function updateNativeProviderCatalog(catalog:string, settings:{models:string[];baseUrl:string}, fields:StoredProvider['fields'], resets: string[]):Promise<void> {
-  const parsed=existsSync(catalog)?JSON.parse(readFileSync(catalog,'utf8')) as {models?:Array<Record<string,unknown>>}:{};
+// A referenced native Engine consumes the current library models at launch.
+// Use its original catalog only as a template and leave that file intact.
+export async function writeSharedNativeCatalog(output:string, provider:StoredProvider, source?:string) {
+  const models = listField(provider,'models');
+  const template = source ?? (await providerCatalogSettings('native'))?.path;
+  await updateNativeProviderCatalog(output, {models,baseUrl:String(provider.fields.baseUrl)}, provider.fields, models, template ?? output);
+}
+
+async function updateNativeProviderCatalog(catalog:string, settings:{models:string[];baseUrl:string}, fields:StoredProvider['fields'], resets: string[], source=catalog):Promise<void> {
+  const parsed=existsSync(source)?JSON.parse(readFileSync(source,'utf8')) as {models?:Array<Record<string,unknown>>}:{};
   const existing=new Map((parsed.models||[]).flatMap(item=>
     typeof item.slug==='string'?[[item.slug,item] as const]:[]));
   const template=[...existing.values()].find(model=>
     typeof model.supported_reasoning_levels!=='undefined'&&typeof model.default_reasoning_level!=='undefined'
     && (typeof model.base_instructions==='string'||model.model_messages&&typeof model.model_messages==='object')
   );
-  const instructions=await catalogInstructions();
+  const instructions=fields.sharedKeyId && template ? {} : await catalogInstructions();
   const windows=storedModelCapabilities(fields.modelContextOverrides);
   parsed.models=settings.models.map((model,index)=>{
     const previous=existing.get(model);
@@ -1462,6 +1471,8 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       return inspect(false);
     },
     updateProvider: async (providerId, input, report) => {
+      if (readAgentManagement('codex').providers.some(p => p.id === providerId && p.fields.sharedKeyId))
+        throw Object.assign(Error('请在上游中编辑共享 Key'),{statusCode:409});
       if (input.name !== undefined && input.fields === undefined && input.kind === undefined && input.enabled === undefined && input.apiKey === undefined) {
         renameCodexProvider(providerId, input.name);
         return inspect();
@@ -1678,6 +1689,8 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         const providerId = providerIdFor(config);
         grouped.set(providerId, [...(grouped.get(providerId) || []), update]);
       }
+      if (grouped.has('native') && readAgentManagement('codex').providers.some(p => p.id === 'native' && p.fields.sharedKeyId))
+        throw Object.assign(Error('请在上游中编辑共享 Key'),{statusCode:409});
       if (grouped.has('native') && nativeCodexConnectionConfig().authMode === 'account') {
         throw Object.assign(Error('账号模式的模型目录只读'), {statusCode:409});
       }
