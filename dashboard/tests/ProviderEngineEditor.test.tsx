@@ -505,6 +505,38 @@ it('keeps the enabled models and default when replacing an API key and filtering
  })));
 });
 
+it('confirms deletion from the Key row and keeps the target visible on refusal',async()=>{
+ state.providers=[{...provider,id:'native',kind:'native',authentication:{...provider.authentication,mode:'api'}}];
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
+  {...provider,sources:['pi:fixture']},{...provider,id:'bound',name:'Bound',sources:['codex:native']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockRejectedValue(new Error('仍有 agent 使用此 Key，请先关闭'));
+ mount();
+ const remove=await screen.findByRole('button',{name:'删除 Key Fixture API'});
+ const bound=screen.getByRole('button',{name:'删除 Key Bound'});
+ expect(bound).toBeDisabled();
+ expect(bound).toHaveAccessibleDescription('本机 Codex 默认配置仍引用此 Key，无法删除');
+ fireEvent.click(remove);
+ const dialog=within(screen.getByRole('dialog',{name:'删除 Key'}));
+ expect(dialog.getByText(/Fixture API/)).toHaveTextContent('fixture.invalid');
+ fireEvent.click(dialog.getByRole('button',{name:'取消'}));
+ expect(save).not.toHaveBeenCalled();
+ fireEvent.click(remove);
+ fireEvent.click(screen.getByRole('button',{name:'确认删除'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('仍有 agent 使用此 Key');
+ expect(save).toHaveBeenCalledExactlyOnceWith({action:'delete_key',id:'fixture'});
+ fireEvent.click(screen.getByRole('button',{name:'取消'}));
+ expect(remove).toBeEnabled();
+});
+
+it('does not offer Key deletion to read-only viewers',async()=>{
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[{...provider,sources:['pi:fixture']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ mount(true);
+ expect(await screen.findByRole('button',{name:'查看 Key Fixture API'})).toBeVisible();
+ expect(screen.queryByRole('button',{name:/删除 Key/})).toBeNull();
+});
+
 it('edits an old shared Key once without showing or restarting the backing engine',async()=>{
  const upstream={id:'',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
   {...provider,sources:['codex:fixture','pi:extra'],aliases:['Fixture API','Other name']}]};
@@ -515,6 +547,7 @@ it('edits an old shared Key once without showing or restarting the backing engin
  expect(screen.getByText('1 / 1 启用')).toBeVisible();
  fireEvent.click(edit);
  const dialog=within(screen.getByRole('dialog',{name:/编辑 Key/}));
+ expect(dialog.queryByRole('button',{name:'删除'})).toBeNull();
  expect(dialog.queryByText(/Engine|保存并重启|Codex 设置/)).toBeNull();
  fireEvent.change(dialog.getByLabelText('Key 名称'),{target:{value:'日常'}});
  fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));

@@ -37,7 +37,9 @@ type Entry = {
   balanceId?: string;
 };
 type Group = ApiUpstream & { entries: Entry[] };
-type Editor = { type: 'upstream' | 'key'; group: Group; current?: AgentProviderState };
+type Editor =
+  | { type: 'upstream' | 'key'; group: Group; current?: AgentProviderState }
+  | { type: 'delete'; group: Group; current: UpstreamKey };
 const blank: Group = { id: '', baseUrl: '', name: '', keys: [], initialize: [], entries: [] };
 function normalize(raw: string) {
   try {
@@ -258,6 +260,7 @@ export function UpstreamLibrary({
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<UpstreamResult>();
   const groups = groupByUrl(upstreams, legacy);
+  const nativeBindings = legacy.filter((entry) => entry.provider.kind === 'native');
   const labels = [...new Set(groups.flatMap((g) => g.entries.map((e) => field(e.provider, 'group'))).filter(Boolean))];
   const filter = labels.includes(groupFilter) ? groupFilter : '';
   const save = useMutation({
@@ -304,7 +307,9 @@ export function UpstreamLibrary({
     setEditor(next);
   }
   function close() {
-    if (!busy && !save.isPending && (!dirty || window.confirm('有未保存的修改，确定丢弃吗？'))) setEditor(null);
+    if (busy || save.isPending || (dirty && !window.confirm('有未保存的修改，确定丢弃吗？'))) return;
+    save.reset();
+    setEditor(null);
   }
   const term = search.trim().toLowerCase();
   const matches = (values: string[]) => values.some((v) => v.toLowerCase().includes(term));
@@ -467,6 +472,8 @@ export function UpstreamLibrary({
                   entries={g.visible}
                   readOnly={readOnly}
                   edit={(current) => open({ type: 'key', group: g, current })}
+                  nativeBindings={nativeBindings}
+                  remove={(current) => open({ type: 'delete', group: g, current })}
                 />
               ) : (
                 <div className="library-empty">尚未添加 Key</div>
@@ -474,7 +481,29 @@ export function UpstreamLibrary({
           </section>
         );
       })}
-      {editor && (
+      {editor?.type === 'delete' ? (
+        <Dialog appearance="manager" title="删除 Key" width={420} busy={save.isPending} onClose={close}>
+          <div className="agent-provider-dialog-content">
+            <p className="text-sm [overflow-wrap:anywhere]">
+              确定从「{editor.group.name}」删除 Key「{editor.current.name}」吗？此操作将移除该 Key 的所有引擎绑定，无法撤销。
+            </p>
+            {save.isError && <p role="alert" className="agent-management-error-box">{save.error.message}</p>}
+            <div className="agent-management-actions justify-end">
+              <button type="button" className="agent-management-button" disabled={save.isPending} onClick={close}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="agent-management-button agent-management-button-danger"
+                disabled={readOnly || save.isPending}
+                onClick={() => save.mutate({ input: { action: 'delete_key', id: editor.current.id }, add: false })}
+              >
+                {save.isPending ? '正在删除…' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      ) : editor && (
         <Dialog
           appearance="manager"
           className="agent-provider-dialog"
@@ -556,7 +585,12 @@ const columns: TableColumn<KeyData & { entry: Entry }>[] = [
   { key: 'total', title: '累计费用', value: (r) => r.info?.totalActualCost, kind: 'number', filterMode: 'range' },
 ];
 export const keyColumnCount = columns.length + 2;
-type KeyActions = { readOnly: boolean; edit: (provider: UpstreamKey) => void };
+type KeyActions = {
+  readOnly: boolean;
+  edit: (provider: UpstreamKey) => void;
+  nativeBindings: Entry[];
+  remove: (provider: UpstreamKey) => void;
+};
 
 function KeyTable({ label, entries, ...actions }: KeyActions & { label: string; entries: Entry[] }) {
   const [variants, setVariants] = useState<Record<string, string>>({});
@@ -591,7 +625,7 @@ function KeyTable({ label, entries, ...actions }: KeyActions & { label: string; 
         expandable
         actions
         fitWidth
-        actionsWidth={76}
+        actionsWidth={actions.readOnly ? 76 : 110}
         empty={!table.rows.length}
         emptyMessage="没有符合筛选条件的 Key"
       >
@@ -630,6 +664,8 @@ function KeyRow({
   item,
   readOnly,
   edit,
+  nativeBindings,
+  remove,
   select,
 }: KeyActions & {
   row: KeyData;
@@ -638,6 +674,7 @@ function KeyRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const { provider: p, info, account, group, rate, status, money } = row;
+  const native = nativeBindings.find((entry) => p.sources?.includes(entry.id));
   const records = [item, ...(item.variants ?? [])];
   const binding = 'provider:' + p.id;
   const client = useQueryClient();
@@ -712,6 +749,17 @@ function KeyRow({
               {!readOnly && <Pencil size={12} />}
               {readOnly ? '查看' : '编辑'}
             </TableActionButton>
+            {!readOnly && (
+              <TableActionButton
+                aria-label={'删除 Key ' + p.name}
+                title={native ? `本机 ${native.origin} 默认配置仍引用此 Key，无法删除` : undefined}
+                disabled={!!native}
+                onClick={() => remove(p)}
+              >
+                <Trash2 size={12} />
+                删除
+              </TableActionButton>
+            )}
           </TableActions>
         </td>
       </tr>

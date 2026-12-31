@@ -330,7 +330,13 @@ test('filters, updates and reloads a long API model list without losing the defa
     await expect(row).toContainText('0.25×');
     await page.screenshot({path:testInfo.outputPath('provider-list.png')});
     const edit=row.getByRole('button',{name:/编辑 Key Pi Test/});
-    await expect(edit).toBeInViewport({ratio:1});
+    const remove=row.getByRole('button',{name:'删除 Key Pi Test'});
+    for (const width of [390,850,1280]) {
+      await page.setViewportSize({width,height:750});
+      await expect(edit).toBeInViewport({ratio:1});
+      await expect(remove).toBeInViewport({ratio:1});
+      expect((await edit.boundingBox())!.y).toBe((await remove.boundingBox())!.y);
+    }
     await edit.click();
     const dialog=page.getByRole('dialog',{name:/编辑 Key · /});
     const save=dialog.getByRole('button',{name:'保存 Key'});

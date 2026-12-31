@@ -243,9 +243,13 @@
 }
 .library-row > td:last-child .table-actions {
   justify-content: flex-end;
+  gap: 6px;
+}
+.library-row .table-button svg {
+  display: none;
 }
 .library-entries > .data-table > thead th:nth-child(2) {
-  width: 10%;
+  width: 9%;
 }
 .library-entries > .data-table > thead th:nth-child(5) {
   width: 11%;
@@ -257,7 +261,7 @@
   width: 78px;
 }
 .library-entries > .data-table > thead th:nth-child(8) {
-  width: 9%;
+  width: 8%;
 }
 .library-entries > .data-table > thead th:nth-child(n + 9):nth-child(-n + 11) {
   width: 10%;
@@ -353,7 +357,7 @@
   }
   .library-entries > .data-table > tbody > .library-row {
     display: grid;
-    grid-template-columns: 28px repeat(6, minmax(0, 1fr)) 72px;
+    grid-template-columns: 28px repeat(6, minmax(0, 1fr)) 104px;
     align-items: center;
     padding: 4px;
     border-bottom: 1px solid var(--border);
@@ -419,7 +423,7 @@
 }
 @container (max-width:700px) {
   .library-entries > .data-table > tbody > .library-row {
-    grid-template-columns: 28px repeat(6, minmax(0, 1fr)) 40px;
+    grid-template-columns: 28px repeat(6, minmax(0, 1fr)) 80px;
   }
   .library-row > :nth-child(5) {
     grid-column: 2/6;
@@ -454,9 +458,6 @@
   }
   .library-row > :nth-child(11) {
     grid-column: 6/-1;
-  }
-  .library-row .table-button svg {
-    display: none;
   }
   .library-row .table-actions .table-button {
     padding: 0 2px;

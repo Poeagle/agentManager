@@ -1316,7 +1316,7 @@ function ApiProviderForm({
   const create = useMutation({
     mutationFn: async (action:'save'|'delete'|'convert') => {
       if(shared){
-        const input=action==='delete'?{action:'delete_key',id}:{
+        const input={
           action:'save_key',...parent,id:id||undefined,name,account,group,enabled,apiKey:apiKey||undefined,
           initialize,defaults:Object.fromEntries(Object.entries(defaults).filter(([engine,model])=>initialize.includes(engine)&&selectedModels.includes(model))),
           fields:{models:selectedModels,defaultModel,protocol,availableModels:models.map(m=>m.model),
@@ -1432,7 +1432,7 @@ function ApiProviderForm({
         success={create.isSuccess}
       />
       {!readOnly&&<div className="agent-management-actions provider-save-bar">
-        {current&&<div className="flex items-center gap-2">
+        {direct&&current&&<div className="flex items-center gap-2">
           {confirmDelete&&<button type="button" className="agent-management-button" disabled={busy} onClick={()=>setConfirmDelete(false)}>取消</button>}
           <button className="agent-management-button agent-management-button-danger" type="button" disabled={busy}
             onClick={()=>confirmDelete?create.mutate('delete'):setConfirmDelete(true)}><Trash2 size={13}/>{confirmDelete?'确认删除':'删除'}</button>

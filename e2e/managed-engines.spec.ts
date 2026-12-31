@@ -127,9 +127,13 @@ test('creates one upstream and selects its API key across managed project dialog
   const group=page.getByLabel('Key 分组');
   await group.selectOption('B');
   await expect(review).toHaveCount(0);
-  await page.getByRole('button',{name:'编辑 Key nightly'}).click();
-  const nightly=page.getByRole('dialog',{name:/编辑 Key/});
-  await nightly.getByRole('button',{name:'删除',exact:true}).click();
+  const remove=page.getByRole('button',{name:'删除 Key nightly'});
+  const nightly=page.getByRole('dialog',{name:'删除 Key'});
+  await remove.click();
+  await expect(nightly).toContainText('nightly');
+  await page.keyboard.press('Escape');
+  await expect(nightly).toHaveCount(0);
+  await remove.click();
   await nightly.getByRole('button',{name:'确认删除'}).click();
   await expect(review).toBeVisible();
   await expect(page.getByRole('button',{name:'编辑 Key nightly'})).toHaveCount(0);
@@ -768,6 +772,7 @@ test('shows a migrated native and two local bindings as one ordinary editable Ke
     await showProviderSettings(page);
     const group = page.getByRole('region',{name:'migration.invalid',exact:true});
     await expect(group.getByRole('button',{name:'编辑 Key single-key'})).toBeVisible();
+    await expect(group.getByRole('button',{name:'删除 Key single-key'})).toBeDisabled();
     await expect(group.locator('tbody > tr').filter({hasText:/single-key|old-open|old-dsh/})).toHaveCount(1);
     await group.getByRole('button',{name:'编辑 Key single-key'}).click();
     const dialog = page.getByRole('dialog',{name:/编辑 Key/});
