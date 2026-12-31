@@ -393,6 +393,7 @@ export function stdioAdapter(
       },
     },
     input: {
+      supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
       supportsInitialClientIdentity: true,
       messageId,
