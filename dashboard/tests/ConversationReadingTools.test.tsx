@@ -1,6 +1,6 @@
 import {createRef} from 'react';
 import {ReadingPalette} from '../src/components/ReadingDialog';
-import {act,fireEvent,render,screen} from '@testing-library/react';
+import {act,fireEvent,render,screen,within} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {conversationOutline} from '../src/lib/reading-index';
 import {ConversationNavigator,ConversationReadingWorkspace} from '../src/components/ConversationReadingTools';
@@ -43,27 +43,31 @@ describe('conversation reading controls',()=>{
     expect(screen.getByRole('button',{name:'固定章节目录'})).toBeInTheDocument();
     expect(screen.queryByRole('separator',{name:/阅读宽度/,hidden:true})).not.toBeInTheDocument();
   });
-  it('previews titles without scrolling, cancels safely and jumps to the selected duplicate heading',()=>{
+  it('previews only sent messages and jumps to the picked occurrence even when text repeats',()=>{
     const area=document.createElement('div');
-    area.innerHTML=`<article data-chat-message-id="q">怎么做？</article>
-      <article data-chat-message-id="a"><h2 id="one" data-chat-heading="2">示例</h2>
-      <details><h3 id="two" data-chat-heading="3">示例</h3></details></article>`;
+    const messages:ConversationMessage[]=[
+      {id:'q',role:'user',text:'怎么做？',timestamp:null},
+      {id:'a',role:'assistant',text:'## 示例',timestamp:null},
+      {id:'task',role:'user',text:'自动巡检',input_source:{kind:'scheduled',label:'巡检'},timestamp:null},
+      {id:'q2',role:'user',text:'继续',timestamp:null},
+      {id:'q3',role:'user',text:'继续',timestamp:null},
+    ];
+    area.innerHTML=messages.map(m=>`<article data-chat-message-id="${m.id}">${m.role==='assistant'?'<h2 data-chat-heading="2">示例</h2>':m.text}</article>`).join('');
     Object.defineProperties(area,{scrollHeight:{value:2400},clientHeight:{value:400}});
     area.scrollTo=vi.fn();
-    area.querySelector('h2')!.getBoundingClientRect=()=>new DOMRect(0,300,100,20);
-    area.querySelector('details')!.getBoundingClientRect=()=>new DOMRect(0,850,100,20);
-    area.querySelector('h3')!.getBoundingClientRect=()=>new DOMRect(0,900,100,20);
+    [...area.children].forEach((node,i)=>{node.getBoundingClientRect=()=>new DOMRect(0,i*225,100,20);});
     const navigate=vi.fn();
-    render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
-      messages={[{id:'q',role:'user',text:'怎么做？',timestamp:null},{id:'a',role:'assistant',text:'## 示例\n### 示例',timestamp:null}]}
+    render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}} messages={messages}
       onNavigate={navigate} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>);
     const rail=screen.getByRole('slider');
     rail.getBoundingClientRect=()=>new DOMRect(0,0,30,300);
     rail.setPointerCapture=vi.fn();
+    expect(rail).toHaveAttribute('aria-valuemax','3');
     expect(rail).toHaveAttribute('aria-valuetext','怎么做？');
     fireEvent.pointerDown(rail,{clientY:10,pointerId:1});
     fireEvent.pointerMove(rail,{clientY:160,pointerId:1});
-    expect(rail).toHaveAttribute('aria-valuetext','示例');
+    expect(rail).toHaveAttribute('aria-valuetext','继续');
+    expect(rail).toHaveTextContent('怎么做？继续继续');
     fireEvent.pointerCancel(rail,{pointerId:1});
     expect(rail).toHaveAttribute('aria-valuetext','怎么做？');
     fireEvent.pointerDown(rail,{clientY:10,pointerId:2});
@@ -73,29 +77,72 @@ describe('conversation reading controls',()=>{
     fireEvent.pointerUp(rail,{clientY:290,pointerId:2});
     expect(area.scrollTo).toHaveBeenCalledTimes(1);
     expect(area.scrollTo).toHaveBeenCalledWith(expect.objectContaining({top:880}));
-    expect(area.querySelector('details')!.open).toBe(true);
     expect(navigate).toHaveBeenCalledOnce();
   });
-  it('keeps a picked title stable as new headings stream in and refreshes on release',async()=>{
+  it('never adds reply headings to the phone rail, even while streaming',async()=>{
     const area=document.createElement('div');
-    area.innerHTML='<article data-chat-message-id="a"><h2 data-chat-heading="2">开头</h2><h2 data-chat-heading="2">方法</h2></article>';
-    area.scrollTo=vi.fn();
-    area.querySelector('h2:last-child')!.getBoundingClientRect=()=>new DOMRect(0,600,100,20);
-    render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
-      messages={[{id:'a',role:'assistant',text:'## 开头\n## 方法',timestamp:null,streaming:true}]}
-      onNavigate={vi.fn()} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>);
+    area.innerHTML='<article data-chat-message-id="a"><h2 data-chat-heading="2">开头</h2></article>';
+    const reply:ConversationMessage={id:'a',role:'assistant',text:'## 开头',timestamp:null,streaming:true};
+    const workspace=(messages:ConversationMessage[])=><ConversationReadingWorkspace phone enabled active scroll={{current:area}} messages={messages}
+      onNavigate={vi.fn()} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>;
+    const view=render(workspace([reply]));
+    expect(screen.queryByRole('slider')).toBeNull();
+    area.insertAdjacentHTML('afterbegin','<article data-chat-message-id="q">看方法</article>');
+    view.rerender(workspace([{id:'q',role:'user',text:'看方法',timestamp:null},reply]));
     const rail=screen.getByRole('slider');
-    rail.getBoundingClientRect=()=>new DOMRect(0,0,30,200);
-    rail.setPointerCapture=vi.fn();
-    fireEvent.pointerDown(rail,{clientY:190,pointerId:1});
-    await act(async()=>{
-      area.firstElementChild!.insertAdjacentHTML('beforeend','<h2 data-chat-heading="2">结论</h2>');
+    await act(async()=>{area.lastElementChild!.insertAdjacentHTML('beforeend','<h2 data-chat-heading="2">结论</h2>');});
+    expect(rail).toHaveAttribute('aria-valuetext','看方法');
+    expect(rail).toHaveAttribute('aria-valuemax','1');
+  });
+  it('keeps replies, quotes and automated inputs out of the phone message list and search',()=>{
+    const messages:ConversationMessage[]=[
+      {id:'early',role:'assistant',text:'早期回复',timestamp:null},
+      {id:'q',role:'user',text:'<agentmanager_quote>\n引用自 Agent 的原消息 "early"\n> 早期回复\n</agentmanager_quote>\n\n怎么做？',timestamp:null},
+      {id:'a',role:'assistant',text:'## 示例\n回复摘要',timestamp:null},
+      {id:'task',role:'user',text:'自动巡检',input_source:{kind:'scheduled',label:'巡检'},timestamp:null},
+      {id:'handoff',role:'user',text:'代办',input_source:{kind:'agent_handoff',label:'转发'},timestamp:null},
+      {id:'q2',role:'user',text:'回复你的提问：选择方案',question_replies:[{question_id:'id',question:'选择方案',answer:'第二种'}],timestamp:null},
+    ];
+    const scroll=createRef<HTMLDivElement>();
+    render(<ConversationReadingWorkspace phone enabled active scroll={scroll} messages={messages}
+      onNavigate={vi.fn()} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>
+      <div ref={scroll}>{messages.map(m=><article key={m.id} data-chat-message-id={m.id}/>)}</div>
+    </ConversationReadingWorkspace>);
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button'));
+    const dialog=within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('status')).toHaveTextContent('共 2 项');
+    expect(dialog.getByRole('button',{name:'第二种'})).toBeInTheDocument();
+    expect(dialog.getByRole('button',{name:'怎么做？'})).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/回复摘要|早期回复|示例|巡检|代办|选择方案/);
+    fireEvent.change(dialog.getByRole('searchbox'),{target:{value:'示例'}});
+    expect(dialog.getByRole('status')).toHaveTextContent('找到 0 项');
+  });
+  it('finds a previous session input and loads its original anchor only when selected',async()=>{
+    const history=vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+      {id:'first',kind:'user',timestamp:null,text:'最初的需求'},
+      {id:'reply',kind:'final',timestamp:null,text:'## 旧标题'},
+    ]});
+    const scroll=createRef<HTMLDivElement>();
+    const load=vi.fn(async()=>{
+      scroll.current!.insertAdjacentHTML('afterbegin','<article data-chat-message-id="archive-first"/>');
+      return true;
     });
-    fireEvent.pointerMove(rail,{clientY:195,pointerId:1});
-    expect(rail).toHaveAttribute('aria-valuetext','方法');
-    fireEvent.pointerUp(rail,{clientY:195,pointerId:1});
-    expect(area.scrollTo).toHaveBeenCalledWith(expect.objectContaining({top:580}));
-    expect(rail).toHaveAttribute('aria-valuemax','3');
+    try {
+      render(<ConversationReadingWorkspace phone enabled active scroll={scroll} hasMore loadingOlder={false}
+        scope={{id:'work',project:'project',owner:true,native:'current'}} onNavigate={vi.fn()} onLoadOlder={load}
+        messages={[{id:'last',role:'assistant',text:'当前回复',timestamp:null}]}>
+        <div ref={scroll}><article data-chat-message-id="last"/></div>
+      </ConversationReadingWorkspace>);
+      scroll.current!.scrollTo=vi.fn();
+      fireEvent.click(screen.getByRole('button',{name:'我的消息'}));
+      const original=await screen.findByRole('button',{name:'最初的需求'});
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(/当前回复|旧标题/);
+      expect(load).not.toHaveBeenCalled();
+      fireEvent.click(original);
+      await vi.waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+      expect(load).toHaveBeenCalledOnce();
+      expect(scroll.current!.querySelector('[data-reading-focus]')).toHaveAttribute('data-chat-message-id','archive-first');
+    } finally {history.mockRestore();}
   });
   it('measures a long conversation with one DOM scan and skips the scan at the bottom',()=>{
     const area=document.createElement('div');

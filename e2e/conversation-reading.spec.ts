@@ -136,6 +136,8 @@ test('conversation controls share the project toolbar and rich content remains n
     const webkitGesture = (el: Element) => el.dispatchEvent(new Event('gesturestart',{bubbles:true,cancelable:true}));
     for (const target of [header, area, editor]) expect(await target.evaluate(webkitGesture)).toBe(false);
     const scale = () => mobile.evaluate(() => window.visualViewport!.scale);
+    const afterPaint = () => mobile.evaluate(() => new Promise<void>(done =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const pinch = async (direction: 'out' | 'in' | 'scroll') => {
       const fingers = touchScreen(mobile);
       const steps = direction === 'in' ? [155, 120, 90, 60, 30, 12] : [45, 60, 80, 100, 120];
@@ -150,8 +152,7 @@ test('conversation controls share the project toolbar and rich content remains n
           await send([195 - d, 400 - d], [195 + d, 400 + d]);
         }
         await fingers.end();
-        await mobile.evaluate(() => new Promise<void>(done =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+        await afterPaint();
       } finally { await fingers.detach(); }
     };
     await pinch('out');
@@ -180,8 +181,7 @@ test('conversation controls share the project toolbar and rich content remains n
         for (const d of [32, 52, 72]) {
           const shift = (d - 22) / 2;
           await fingers.move([x - d, y + shift], [x + d, y + shift]);
-          await mobile.evaluate(() => new Promise<void>(done =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          await afterPaint();
           const box = (await target.boundingBox({timeout:2000}))!;
           expect(Math.abs(box.x + u * box.width - x)).toBeLessThan(2);
           expect(Math.abs(box.y + v * box.height - y - shift)).toBeLessThan(2);
@@ -215,6 +215,8 @@ test('conversation controls share the project toolbar and rich content remains n
     await pinchAt(sheetStage,108,275);
     expect(await sheetWidth()).toBeGreaterThan(originalWidth * 1.5);
     expect(await scale()).toBe(1);
+    // End the pinch before starting a separate one-finger pan.
+    await afterPaint();
     const leftBeforeDrag = (await sheetStage.boundingBox())!.x;
     const pan = touchScreen(mobile);
     try {
@@ -237,6 +239,10 @@ test('conversation controls share the project toolbar and rich content remains n
     const source=mobile.getByRole('dialog',{name:'文件预览 · limits.conf'});
     const codeLine=source.getByText('fixture',{exact:true});
     await expect(codeLine.first()).toBeVisible({timeout:4000});
+    // The first line can paint before CodeMirror has measured the scrollable document.
+    const scroller=source.locator('.cm-scroller');
+    await expect.poll(()=>scroller.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(264);
+    await afterPaint();
     const drag=touchScreen(mobile);
     try {
       await drag.start([150,510]);
@@ -245,9 +251,10 @@ test('conversation controls share the project toolbar and rich content remains n
       await drag.end();
     } finally { await drag.detach(); }
     await expect(source).toBeVisible();
-    const scroller=source.locator('.cm-scroller');
     await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
     await scroller.evaluate(el=>el.scrollTop=264);
+    await afterPaint();
+    await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBe(264);
     const selectedLine=source.getByText('anchor-line',{exact:true});
     await expect(selectedLine).toBeInViewport();
     const lineRect=(await selectedLine.boundingBox())!;
@@ -267,14 +274,17 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(source).toBeHidden({timeout:1500});
     await expect.poll(()=>area.evaluate(el=>el.scrollTop)).toBeCloseTo(beforeFile,0);
     await expect(sheet).toBeHidden();
-    const article=mobile.getByRole('heading',{name:'第 2 部分',exact:true});
-    const chapters = mobile.getByRole('button',{name:'章节目录',exact:true});
-    await expect(chapters).toBeVisible({timeout:3000});
-    await chapters.tap();
-    const directory = mobile.getByRole('dialog',{name:'章节目录'});
+    const earlierQuestion='问题 2：分析第 2 个部分';
+    const article=area.locator('.session-chat-message.user').filter({hasText:earlierQuestion});
+    const directoryButton = mobile.getByRole('button',{name:'我的消息',exact:true});
+    await expect(directoryButton).toBeVisible({timeout:3000});
+    await directoryButton.tap();
+    const directory = mobile.getByRole('dialog',{name:'我的消息'});
     await expect(directory).toBeVisible();
     await expect(directory.getByRole('searchbox')).not.toBeFocused();
-    await directory.getByRole('button',{name:'第 2 部分',exact:true}).tap();
+    await expect(directory.getByRole('status')).toContainText('共 4 项');
+    await expect(directory).not.toContainText('重点说明');
+    await directory.getByRole('button',{name:earlierQuestion,exact:true}).tap();
     await expect(directory).toBeHidden();
     await expect(article).toHaveAttribute('data-reading-focus','true');
     await expect.poll(async()=> (await article.boundingBox())!.y).toBeCloseTo(box.y + 20, 0);
@@ -870,7 +880,7 @@ test('linked thumbnails sit eight pixels apart on wide screens and wrap by their
 
 test.describe('phone reading rail',()=>{
   test.use({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
-  test('previews titles without moving the reply and jumps to the selected heading on release',async({page:mobile})=>{
+  test('previews sent messages only and jumps to the selected user message on release',async({page:mobile})=>{
     const auth=await (await mobile.request.get('/api/auth/status')).json();
     expect((await mobile.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
@@ -886,14 +896,22 @@ test.describe('phone reading rail',()=>{
       terminalInstances:[{id:session.id,label:'长文'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[],
     }}});
     const section=(title:string,rows:number)=>`## ${title}\n\n`+Array.from({length:rows},(_,i)=>`第 ${i} 行`).join('\n\n');
-    const text=[section('长文定位',12),section('实现方法',80),section('结论',32)].join('\n\n');
-    const messages=[{id:'long-reply',role:'assistant',text,timestamp:null}];
+    const messages=['先看背景','怎么实现？','总结一下'].flatMap((text,i)=>[
+      {id:`question-${i}`,role:'user',text,timestamp:null},
+      {id:`reply-${i}`,role:'assistant',text:section(['长文定位','实现方法','结论'][i],[12,80,32][i]),timestamp:null},
+    ]);
+    const native='019ff001-9999-7999-8999-999999999998';
+    const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'),{fileMustExist:true});
+    try {db.prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run(native,session.id);} finally {db.close();}
+    let connections=0;
     await mobile.routeWebSocket('**/conversation/stream*',socket=>{
+      connections++;
       socket.send(JSON.stringify({type:'snapshot',messages,busy:false,stage:'idle'}));
     });
     await mobile.route(`**/api/sessions/${session.id}/conversation?*`,async route=>{
       const response=await route.fetch();
-      await route.fulfill({response,json:{...await response.json(),messages,has_more:false}});
+      await route.fulfill({response,json:{...await response.json(),native_id:native,messages,has_more:false}});
     });
     await mobile.goto('/');
     await mobile.getByRole('navigation',{name:'手机主导航'}).getByRole('button',{name:'Agent',exact:true}).tap();
@@ -902,8 +920,9 @@ test.describe('phone reading rail',()=>{
     const area = mobile.locator('.session-chat-scroll:visible');
     await expect(area.getByRole('heading',{name:'长文定位'})).toBeVisible();
     await mobile.evaluate(()=>document.fonts.ready);
-    const rail = mobile.getByRole('slider',{name:'按标题跳转'});
+    const rail = mobile.getByRole('slider',{name:'按我的消息跳转'});
     await expect(rail).toBeVisible();
+    await expect(rail).toHaveAttribute('aria-valuemax','3');
     const track = (await rail.boundingBox())!;
     const nav = (await mobile.getByRole('navigation',{name:'对话目录'}).boundingBox())!;
     const reading = (await area.boundingBox())!;
@@ -911,7 +930,7 @@ test.describe('phone reading rail',()=>{
     expect(track.x + track.width).toBeGreaterThanOrEqual(380);
     expect(track.height).toBeGreaterThan(140);
     const position = () => area.evaluate(el=>el.scrollTop);
-    const offset = (name:string) => area.getByRole('heading',{name}).evaluate(el=>
+    const offset = (name:string) => area.locator('.session-chat-message.user').filter({hasText:name}).evaluate(el=>
       el.getBoundingClientRect().top-el.closest('.session-chat-scroll')!.getBoundingClientRect().top);
     const before = await position();
     expect(before).toBeGreaterThan(0);
@@ -920,25 +939,39 @@ test.describe('phone reading rail',()=>{
     const scrub = touchScreen(mobile);
     try {
       await scrub.start(point(.85));
-      await expect(preview).toHaveText('结论');
+      await expect(preview).toHaveText('总结一下');
       await scrub.move(point(.15));
-      await expect(preview).toHaveText('长文定位');
+      await expect(preview).toHaveText('先看背景');
       expect(await position()).toBe(before);
       await scrub.cancel();
       await expect(preview).toBeHidden();
       expect(await position()).toBe(before);
       await scrub.start(point(.15));
       await scrub.move(point(.5));
-      await expect(preview).toHaveText('实现方法');
+      await expect(preview).toHaveText('怎么实现？');
       expect(await position()).toBe(before);
       await scrub.end();
     } finally {await scrub.detach();}
     await expect(preview).toBeHidden();
-    await expect.poll(()=>offset('实现方法')).toBeCloseTo(20,0);
-    await expect(mobile.getByRole('dialog',{name:'章节目录'})).toBeHidden();
+    await expect.poll(()=>offset('怎么实现？')).toBeCloseTo(20,0);
+    await expect(mobile.getByRole('dialog',{name:'我的消息'})).toBeHidden();
+    await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+    const previous=connections;
+    await mobile.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await expect.poll(()=>connections).toBeGreaterThan(previous);
+    await expect(mobile.locator('.session-chat-live-label[data-state=connected]')).toBeAttached();
+    await expect.poll(()=>offset('怎么实现？')).toBeCloseTo(20,0);
+    await expect(rail).toHaveAttribute('aria-valuemax','3');
     await mobile.touchscreen.tap(track.x+track.width/2,track.y+track.height*.85);
-    await expect.poll(()=>offset('结论')).toBeCloseTo(20,0);
-    await mobile.getByRole('button',{name:'章节目录',exact:true}).tap();
-    await expect(mobile.getByRole('dialog',{name:'章节目录'})).toBeVisible();
+    await expect.poll(()=>offset('总结一下')).toBeCloseTo(20,0);
+    await mobile.getByRole('button',{name:'我的消息',exact:true}).tap();
+    const directory=mobile.getByRole('dialog',{name:'我的消息'});
+    await expect(directory.locator('.reading-info strong')).toHaveText(['总结一下','怎么实现？','先看背景']);
+    await expect(directory).not.toContainText(/长文定位|实现方法|结论/);
+    await directory.getByRole('searchbox').fill('背景');
+    await expect(directory.locator('.reading-info strong')).toHaveText(['先看背景']);
+    await directory.getByRole('button',{name:'先看背景',exact:true}).tap();
+    await expect(directory).toBeHidden();
+    await expect(area.locator('[data-chat-message-id="question-0"]')).toBeInViewport();
   });
 });

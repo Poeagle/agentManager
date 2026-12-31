@@ -3,10 +3,14 @@ export const WorkspaceSearch = createContext<((query: string) => void) | null>(n
 import type { ConversationMessage } from './api';
 import { remoteMessage } from './conversation-remote';
 import { parseConversationInput } from './conversation-attachments';
-import { searchInput } from '../../../server/src/shared/history-search';
+import { parseConversationQuote } from './conversation-quote';
+import { questionReplyDisplayText } from './conversation-question-reply';
+import { isWaitingConversationInput } from './conversation-timeline';
+import { plain, searchInput } from '../../../server/src/shared/history-search';
 import { automaticConversationContext } from './conversation-context';
 
-export function readableText(message: ConversationMessage) {
+export function readableText(message: ConversationMessage, mode: 'all' | 'sent' = 'all') {
+  if (mode === 'sent' && (message.role !== 'user' || message.input_source || isWaitingConversationInput(message))) return '';
   if (
     message.queued ||
     message.presentation ||
@@ -24,12 +28,22 @@ export function readableText(message: ConversationMessage) {
             .join('\n')
         : message.text
     ).trim();
-  const input = parseConversationInput(message.text);
+  const input = parseConversationInput(mode === 'sent' ? questionReplyDisplayText(message) : message.text);
+  const remote = !message.input_source && remoteMessage(input.text);
+  if (remote) return mode === 'sent' ? '' : remote.body;
+  let text = searchInput(input.text);
+  if (mode === 'sent') text = text.slice(parseConversationQuote(text)?.prefixLength ?? 0).trim();
   return (
-    (!message.input_source && remoteMessage(input.text)?.body) || searchInput(input.text) ||
+    text ||
     (input.attachments.length ? input.attachments : message.attachments)?.map((a) => a.name).join('、') ||
     ''
   );
+}
+
+// The phone rail and its searchable list must use the same message and label.
+export function sentMessageText(message: ConversationMessage) {
+  const text = readableText(message, 'sent');
+  return text && (plain(text) || text);
 }
 
 import { parseSearch } from '../../../server/src/shared/history-search';

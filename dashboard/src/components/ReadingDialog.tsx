@@ -19,7 +19,7 @@ import {
   LoaderCircle,
 } from 'lucide-react';
 import { type AgentArtifact, type ConversationMessage } from '../lib/api';
-import { WorkspaceSearch, plain, readableText, readingMatch, type Match } from '../lib/reading-index';
+import { WorkspaceSearch, plain, readableText, sentMessageText, readingMatch, type Match } from '../lib/reading-index';
 import { ConversationFilePreview, type ConversationPreviewFile } from './ConversationFilePreview';
 import { conversationFileLocation } from './ConversationMarkdown';
 import { linkedFiles } from './reading-links';
@@ -192,6 +192,7 @@ function highlighted(text: string, match: Match) {
 
 export function ReadingDialog({
   panel,
+  messagesOnly = false,
   scope,
   messages,
   scroll,
@@ -200,6 +201,7 @@ export function ReadingDialog({
   jump,
 }: {
   panel: ReadingPanel;
+  messagesOnly?: boolean;
   scope?: ReadingScope;
   messages: ConversationMessage[];
   scroll: RefObject<HTMLDivElement | null>;
@@ -318,6 +320,13 @@ export function ReadingDialog({
       }
       return [...files.values()].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
     }
+    if (messagesOnly) {
+      for (const message of unique.values()) {
+        const name = sentMessageText(message);
+        if (name) items.push({id: message.id, message: message.id, name, timestamp: message.timestamp, category: '提问', meta: ''});
+      }
+      return items.reverse();
+    }
     const groups: Item[][] = [];
     let turn: Item | undefined;
     for (const m of unique.values()) {
@@ -364,7 +373,7 @@ export function ReadingDialog({
     const results = new Map(remote.rows.map((r) => [r.id, r]));
     for (const item of items.reverse()) if (!results.has(item.id)) results.set(item.id, item);
     return [...results.values()];
-  }, [history, messages, stored, links, revision, scroll, panel, preview, scope?.project, scope?.root, remote.rows]);
+  }, [history, messages, stored, links, revision, scroll, panel, messagesOnly, preview, scope?.project, scope?.root, remote.rows]);
   return (
     <>
       {panel === 'search' ? (
@@ -377,7 +386,7 @@ export function ReadingDialog({
         />
       ) : (
         <ReadingPalette
-          {...{ panel, jump, onClose, draft, setDraft, rows, pending, retry }}
+          {...{ panel, jump, onClose, draft, setDraft, rows, pending, retry, messagesOnly }}
           more={pending ? undefined : (linkMore ?? more)}
           problem={linkMore ? '仅显示当前批次，可继续查找历史链接' : problem}
         />
@@ -389,6 +398,7 @@ export function ReadingDialog({
 
 export function ReadingPalette({
   panel,
+  messagesOnly = false,
   rows,
   jump,
   onClose,
@@ -402,6 +412,7 @@ export function ReadingPalette({
   coverage,
 }: {
   panel: ReadingPanel | 'global';
+  messagesOnly?: boolean;
   rows: Item[];
   jump?: (id: string, node?: HTMLElement, heading?: string) => Promise<boolean>;
   draft: string;
@@ -421,7 +432,8 @@ export function ReadingPalette({
     [locating, setLocating] = useState(false),
     [error, setError] = useState('');
   // Browsing chapters on a phone should not open the software keyboard.
-  const phoneOutline = useTouchPhone() && panel === 'outline';
+  const phoneOutline = (useTouchPhone() && panel === 'outline') || messagesOnly;
+  const title = messagesOnly ? '我的消息' : labels[panel];
   const closeButton = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null),
     list = useRef<HTMLDivElement>(null);
@@ -510,7 +522,7 @@ export function ReadingPalette({
       <Dialog
         size="image"
         width={706}
-        title={labels[panel]}
+        title={title}
         hideTitle
         initialFocus={phoneOutline ? closeButton : input}
         onClose={onClose}
@@ -543,7 +555,7 @@ export function ReadingPalette({
               setDraft(e.target.value);
               reset();
             }}
-            placeholder={hints[panel]}
+            placeholder={messagesOnly ? '查找我发的消息' : hints[panel]}
             title={
               panel === 'global' || panel === 'search'
                 ? '用双引号精确匹配，支持 from:me、from:ai、after:2026-12-20'
@@ -563,11 +575,11 @@ export function ReadingPalette({
               全局搜索
             </button>
           )}
-          <button ref={closeButton} type="button" aria-label={'关闭' + labels[panel]} onClick={onClose}>
+          <button ref={closeButton} type="button" aria-label={'关闭' + title} onClick={onClose}>
             <X size={17} />
           </button>
         </div>
-        <div className="reading-filter">
+        {!messagesOnly && <div className="reading-filter">
           {filters.map((f) => (
             <button
               key={f}
@@ -583,7 +595,7 @@ export function ReadingPalette({
               {f}
             </button>
           ))}
-        </div>
+        </div>}
         <div
           className="reading-results"
           ref={list}
@@ -595,7 +607,7 @@ export function ReadingPalette({
           {shown.slice(0, limit).map(({ item, match }, i) => {
             const members = item.group ? groups.get(item.group) : undefined;
             const Glyph = icons[item.category] ?? File;
-            const detail = [item.category, date(item.timestamp), item.meta].filter(Boolean).join(' · ');
+            const detail = messagesOnly ? date(item.timestamp) : [item.category, date(item.timestamp), item.meta].filter(Boolean).join(' · ');
             return (
               <div key={item.id} className="reading-result" data-current={active === i} data-kind={item.category}>
                 <button
@@ -612,7 +624,7 @@ export function ReadingPalette({
                   </span>
                   <span className="reading-info">
                     <strong>{highlighted(item.name, match)}</strong>
-                    {item.category !== '章节' && <small>{detail}</small>}
+                    {detail && item.category !== '章节' && <small>{detail}</small>}
                   </span>
                 </button>
                 {members && members.length > 1 && members[0].item === item && (
@@ -653,7 +665,7 @@ export function ReadingPalette({
                   ? '没有匹配项，试试更短的关键词'
                   : panel === 'artifacts'
                     ? '暂无交付物'
-                    : '暂无对话'}
+                    : messagesOnly ? '暂无已发送的消息' : '暂无对话'}
             </div>
           )}
           {limit < shown.length && (

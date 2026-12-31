@@ -1,5 +1,5 @@
 import { ReadingToolButton } from './ReadingToolButton';
-import {conversationOutline,type ConversationOutlineItem} from '../lib/reading-index';
+import {conversationOutline,sentMessageText,type ConversationOutlineItem} from '../lib/reading-index';
 import {ReadingDialog,type ReadingScope,type ReadingPanel} from './ReadingDialog';
 import {memo,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
 import {WorkTracking} from './WorkTracking';
@@ -117,39 +117,41 @@ export function ConversationReadingWorkspace({ scope,enabled, phone, active, mes
       <div className="conversation-reading-main">
         {children}
         {phone && enabled && active && messages.length > 0 && <PhoneReadingRail scroll={scroll} messages={messages}
-          onNavigate={onNavigate} expanded={panel === 'outline'} open={() => setPanel('outline')} />}
+          onJump={jump} expanded={panel === 'outline'} open={() => setPanel('outline')} />}
         {!phone && enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
       </div>
       {active && enabled && scope?.owner && scope.id===tracking &&
         <WorkTracking session={tracking} onClose={()=>setTracking(undefined)} />}
       {enabled&&panel&&active&&<ReadingDialog key={panel} panel={panel} scope={scope} scroll={scroll} messages={messages}
-        revision={revision} jump={jump} onClose={close}/>}
+        messagesOnly={phone && panel === 'outline'} revision={revision} jump={jump} onClose={close}/>}
     </div>
   </>;
 }
 
 type PhoneTitle = {node: HTMLElement; label: string};
 
-function PhoneReadingRail({scroll, messages, onNavigate, expanded, open}: {
+function PhoneReadingRail({scroll, messages, onJump, expanded, open}: {
   scroll: RefObject<HTMLDivElement | null>; messages: ConversationMessage[];
-  onNavigate: () => void; expanded: boolean; open: () => void;
+  onJump: (id: string) => Promise<boolean>; expanded: boolean; open: () => void;
 }) {
   const [titles, setTitles] = useState<PhoneTitle[]>([]);
   const [current, setCurrent] = useState(0);
-  // Keep the same titles under the finger if a streaming reply adds a section.
+  // Keep the same messages under the finger while older history loads.
   const [drag, setDrag] = useState<{pointer: number; titles: PhoneTitle[]; index: number} | null>(null);
-  const prompts = useMemo(() => JSON.stringify(conversationOutline(messages.filter(m => m.role === 'user'))
-    .map(item => [item.id, item.prompt])), [messages]);
+  const prompts = useMemo(() => JSON.stringify(messages.flatMap(message => {
+    const label = sentMessageText(message);
+    return label ? [[message.id, label.slice(0, 140)]] : [];
+  })), [messages]);
   useLayoutEffect(() => {
     const area = scroll.current;
     if (!area) return;
     const questions = new Map<string, string>(JSON.parse(prompts));
-    const anchors = '[data-chat-message-id], [data-chat-heading]';
+    const anchors = '[data-chat-message-id]';
     const index = () => {
       const next: PhoneTitle[] = [];
       for (const node of area.querySelectorAll<HTMLElement>(anchors)) {
-        const label = node.hasAttribute('data-chat-heading') ? node.textContent?.trim() : questions.get(node.dataset.chatMessageId!);
+        const label = questions.get(node.dataset.chatMessageId!);
         if (label) next.push({node, label});
       }
       setTitles(old => old.length === next.length && old.every(({node, label}, i) =>
@@ -159,15 +161,14 @@ function PhoneReadingRail({scroll, messages, onNavigate, expanded, open}: {
     // Ordinary streamed body text must not trigger a scan of the transcript.
     const observer = new MutationObserver(records => {
       for (const record of records) {
-        const parent = record.target instanceof Element ? record.target : record.target.parentElement;
-        if (parent?.closest('[data-chat-heading]') || record.type === 'attributes' ||
+        if (record.type === 'attributes' ||
           [...record.addedNodes, ...record.removedNodes].some(n => n instanceof Element && (n.matches(anchors) || n.querySelector(anchors)))) {
           index();
           break;
         }
       }
     });
-    observer.observe(area, {subtree: true, childList: true, characterData: true, attributeFilter: ['data-chat-message-id', 'data-chat-heading']});
+    observer.observe(area, {subtree: true, childList: true, attributeFilter: ['data-chat-message-id']});
     return () => observer.disconnect();
   }, [prompts, scroll]);
 
@@ -207,13 +208,13 @@ function PhoneReadingRail({scroll, messages, onNavigate, expanded, open}: {
   }
   function jump(index: number) {
     const node = entries[index]?.node;
-    if (node && scroll.current?.contains(node)) jumpToConversationNode(scroll.current, node, onNavigate);
+    if (node && scroll.current?.contains(node)) void onJump(node.dataset.chatMessageId!);
   }
   return <nav className="conversation-phone-rail" aria-label="对话目录">
-    <button type="button" aria-label={readingPanels.outline.name} aria-haspopup="dialog" aria-expanded={expanded} onClick={open}>
+    <button type="button" aria-label="我的消息" aria-haspopup="dialog" aria-expanded={expanded} onClick={open}>
       <ChevronUp size={13} aria-hidden="true" />
     </button>
-    {count > 0 && <div className="conversation-phone-titles" role="slider" tabIndex={0} aria-label="按标题跳转"
+    {count > 0 && <div className="conversation-phone-titles" role="slider" tabIndex={0} aria-label="按我的消息跳转"
       aria-orientation="vertical" aria-valuemin={1} aria-valuemax={count} aria-valuenow={selected + 1}
       aria-valuetext={entries[selected].label} style={{height: Math.min(264, count * 56)}}
       onPointerDown={event => {
