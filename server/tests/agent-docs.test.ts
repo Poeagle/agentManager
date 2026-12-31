@@ -2451,8 +2451,8 @@ it.each([
   expect(platformTurnNotices(prompt)).toContain(guidance);
   expect(identityBlock).toMatch(/需要交付文件时.*绝对路径链接/);
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
-  expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
-  expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);
+  expect(identityBlock).toMatch(/下次.*无新增价值就不写.*工单.*文档或测试/);
+  expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*权限约束.*memory\.search.*原地更新.*不追加工单.*个人.*私有/m);
   expect(identityBlock).toMatch(/结论.*条件.*例外.*reason/);
   expect(identityBlock).toMatch(/一条.*问题.*标题.*描述.*首句/);
   expect(identityBlock).toContain('先在本任务内补齐并复核');
@@ -5163,4 +5163,15 @@ it('recovers budget notifications after restart without replaying an uncertain d
   await post(path+'/seal',{request_id:'recheck',wake_when:{event:'budget',remaining_seconds:20}});
   expect(await read()).toMatchObject({milestone_status:'unknown'});
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('skips transient add and update, protects explicit requests from dreams',async()=>{
+  const url=base+'/knowledge/project/revisions';
+  const post=(base_revision:number,retention:string)=>app.inject({method:'POST',url,headers:header('dev-one'),payload:{
+    operation:'write',kind:'memory',item_id:'decision',title:'用例',description:'用例',content:'单次检查',reason:'fixture',
+    request_id:retention+base_revision,base_revision,retention}});
+  expect((await post(0,'skip')).json()).toEqual({skipped:true});
+  expect((await post(0,'requested')).json()).toMatchObject({item:{revision:1}});
+  expect((await post(1,'skip')).json()).toEqual({skipped:true});
+  expect((await app.inject({url:base+'/knowledge/dreams?scope=project',headers:header('dev-one')})).json().inventory.memories).toBe(0);
 });

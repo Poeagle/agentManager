@@ -112,8 +112,8 @@ const actionContracts = {
     }),
     search: readAction([], [...knowledgeSearch.optional, 'read_match']),
     read: readAction(['item_id'], knowledgeRead),
-    add: writeAction([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'preference_signal']),
-    update: writeAction([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'preference_signal']),
+    add: writeAction([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'retention', 'base_revision', 'preference_signal']),
+    update: writeAction([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'retention', 'preference_signal']),
     working: readAction([],['tab_id']),
     replace_working: writeAction(['request_id','base_revision','notes']),
     use: writeAction([...knowledgeExisting,'scope','outcome'],['message_id','result_message_id']),
@@ -221,12 +221,13 @@ const memory = z.strictObject({
   notes:workingNotes.optional().describe('Entire working memory for this agent, up to 4000 characters. Empty clears it.'),
   result_message_id:tabId.optional().describe('use: reviewed batch result instead of archive message_id. Report passed for accepted or failed for rework/rejection.'),
   outcome:useOutcome.optional().describe('use: result for this memory revision. Add archive message_id for independent verification.'),
-  dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. pendingOnly=true resumes changed or unfinished versions. AI checks each memory and verifies edits separately. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
+  dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. run with items:[{id,revision}] limits to 1–8 memories. Or pendingOnly=true resumes pending versions in batches. AI checks each memory and verifies edits separately. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
   action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
   revision: positiveRevision.optional().describe('Restore archive, edit or pre-merge version. Inspect with history=true.'),
   history: z.boolean().optional().describe('Metadata, retained edits and pre-merge revision if available. Requires write access.'),
   keywords: metadata.keywords.describe('For add, update and merge. ' + knowledgeKeywordHelp + ' For search, pass query.'),
+  retention: z.enum(['decision','requested','skip']).optional().describe('Memory add/update only. decision for new lasting guidance, requested for explicit remember requests protected from dreams. Prefer no call for routine tickets or unchanged rules. skip returns skipped:true without writing.'),
   read_match: z.boolean().optional().describe('Return body for one exact title in one scope.'),
   preference_signal: preferenceSignal.optional().describe('Private add/update. Title is default. observe adds support/conflict without body. explicit sets/corrects it, support adds evidence, conflict suspends inference, clear unsets. Skip temporary requests.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
@@ -439,6 +440,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
   return call('POST', path, undefined, {
     ...base, operation: action === 'merge' ? 'merge' : 'write', title, description, content, keywords,
+    ...('retention' in input && {retention:input.retention}),
     ...('preference_signal' in input && { preference_signal: input.preference_signal }),
     ...(mergeSources && { merge_sources: mergeSources }),
   });
@@ -750,7 +752,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: `Search before adding. Use read_match or read the selected item_id. Update matches in place. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
+    description: `Skip routine work. Search before adding. Use read_match or read the selected item_id. Replace only changed decisions, never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

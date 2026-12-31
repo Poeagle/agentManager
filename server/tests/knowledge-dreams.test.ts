@@ -109,10 +109,14 @@ it('counts independent outcomes on unchanged text, requires separate review and 
   expect((await use('other','failed')).independent_passes).toBe(0);
   await enableAi();
   const propose={action:'skill',ids:['deploy'],reason:'减少发布错误'};
-  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(propose));
+  const call=vi.spyOn(model,'callModel');
   expect((await run()).proposals).toMatchObject([{action:'review',status:'retained'}]);
+  expect(call).not.toHaveBeenCalled();
   await use('third');
-  expect((await use('fourth')).independent_passes).toBe(2);
+  expect((await use('fourth')).independent_passes).toBe(0);
+  await report(1,'b','修订并重新验证');
+  await use('third','passed',2);
+  expect((await use('fourth','passed',2)).independent_passes).toBe(2);
   expect((await read()).inventory.pending).toBe(1);
   call.mockResolvedValueOnce(answer(propose)).mockResolvedValueOnce(answer({...approved,ids:['deploy'],reusable:true}));
   const first=await run();
@@ -143,14 +147,14 @@ it('does not infer reusable value from repeated reports, headings or changed ins
 it('automatically splits only independently scoped original sections and can undo',async()=>{
   await save('one','## 本地部署\n适用条件：本地服务\n启动\n\n## 远程验证\n适用场景：远程实例\n检查结果');
   await save('two','## 甲\n部署\n\n## 乙\n验证');
-  const call=vi.spyOn(model,'callModel').mockResolvedValue({role:'assistant',content:JSON.stringify([
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce({role:'assistant',content:JSON.stringify([
     {action:'split',ids:['one']},{action:'split',ids:['two']},
-  ])});
+  ])}).mockResolvedValueOnce(answer({ids:['one'],verdict:'complete',reason:'独立章节'},{ids:['two'],verdict:'incomplete',reason:'没有适用条件'}));
   expect((await run()).proposals).toEqual([]);
   expect(call).not.toHaveBeenCalled();
   await act({action:'settings',settings:{...(await read()).settings,ai:true}});
   const first=await run();
-  expect(first.proposals).toMatchObject([{action:'split',status:'applied'}]);
+  expect(first.proposals).toMatchObject([{action:'split',status:'applied'},{status:'retained'}]);
   const id=first.proposals[0].after[1].id;
   expect((await get(id))?.content).toContain('验证');
   await act({action:'undo',run:first.id});
@@ -161,9 +165,10 @@ it('automatically splits only independently scoped original sections and can und
 it('rejects unsupported Skill generation and still considers valid aliases after a rejected pair',async()=>{
   const call=vi.spyOn(model,'callModel').mockResolvedValueOnce({role:'assistant',content:JSON.stringify([
     {action:'skill',ids:['brief'],parts:[{title:'任意技能',content:'写入任意内容'}]},
-  ])}).mockResolvedValue({role:'assistant',content:JSON.stringify([
-    {action:'merge',ids:['brief','conflict']},{action:'merge',ids:['brief','alias']},
-  ])});
+  ])}).mockResolvedValueOnce(answer()).mockResolvedValueOnce(answer(
+    {action:'merge',ids:['brief','conflict']},
+    {action:'consolidate',ids:['brief','alias'],title:'手册导出验收',description:'用例',reason:'完全重复',content:'先保存，再打开，最后核对结果。'},keep('conflict')
+  )).mockResolvedValueOnce(answer({ids:['brief','alias'],samePurpose:true,coverage:['先保存','核对结果'],verdict:'complete',reason:'规则相同'}));
   await save('brief','先保存，再打开，最后核对结果。','手册导出验收');
   await save('alias','先保存，再打开，最后核对结果。','手册导出验收步骤');
   await save('conflict','禁止导出','手册导出验收规则');
@@ -172,7 +177,7 @@ it('rejects unsupported Skill generation and still considers valid aliases after
   expect((await run()).proposals).toMatchObject([{action:'merge',status:'applied'}]);
   expect(await get('alias')).toBeNull();
   expect(await get('conflict')).not.toBeNull();
-  expect((await get('brief'))?.item.keywords).toContain('手册导出验收步骤');
+  expect((await get('brief'))?.item.keywords).toEqual([]);
   expect(call.mock.calls[0][2]).toBeUndefined();
 });
 
@@ -328,7 +333,7 @@ it('merges fully covered title variants offline and keeps conditions and dissimi
   await save('prod','核对下载文件。','生产下载文件验收');
   await save('other','禁止下载。','下载文件验收说明');
   const batch=await run();
-  expect(batch.proposals).toMatchObject([{action:'merge',after:[{keywords:['下载文件验收流程']}]}]);
+  expect(batch.proposals).toMatchObject([{action:'merge',after:[{keywords:[]}]}]);
   expect(await get('copy')).toBeNull();
   expect(await get('prod')).not.toBeNull();
   expect(await get('other')).not.toBeNull();
@@ -378,7 +383,7 @@ it('synthesizes complementary rules after checking coverage, preserves retrieval
   expect(r.proposals).toMatchObject([{action:'merge',status:'applied',after:[{title:plan.title,content:plan.content}]}]);
   expect(call).toHaveBeenCalledTimes(2);
   expect(call.mock.calls[1][1][1].content).toContain('务必先导出配置');
-  expect((await get('publish'))?.item.keywords).toContain('服务故障恢复');
+  expect((await get('publish'))?.item.keywords).not.toContain('服务故障恢复');
   expect(await get('recover')).toBeNull();
   await act({action:'undo',run:r.id});
   expect((await get('recover'))?.item.title).toBe('服务故障恢复');
@@ -537,7 +542,7 @@ it('distills a standalone memory after independent review, preserving retrieval 
   expect(call.mock.calls[1][4]?.fastDraft).toBe(false);
   expect(call.mock.calls[1][1][0].content).toMatch(/例外/);
   expect(JSON.parse(call.mock.calls[1][1][1].content!)).toMatchObject([{sources:[{content:verbose}],result:{content:edit.content}}]);
-  expect(await get('rule')).toMatchObject({content:edit.content+'\n',item:{title:edit.title,keywords:['昨日发布排查记录']}});
+  expect(await get('rule')).toMatchObject({content:edit.content+'\n',item:{title:edit.title,keywords:[]}});
   await act({action:'undo',run:result.id,index:0});
   expect(await get('rule')).toMatchObject({content:verbose+'\n',item:{title:'昨日发布排查记录'}});
 });
@@ -922,4 +927,94 @@ it('lets the model defer a low-value check until a later schedule, with edits ov
   await tick(4);
   expect(call).toHaveBeenCalledTimes(3);
   expect((await read()).inventory.pending).toBe(0);
+});
+
+it('distills incidental literals only with independent evidence, never appends old titles and stabilizes',async()=>{
+  await save('rule',verbose+'样本 2026，脚本 `sample.sh`。','发布记录');
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({...edit,keywords:['发布记录','备份配置','回退前置']}))
+    .mockResolvedValueOnce(answer({...approved,incidental:'仅移除一次性样本年份和脚本',preserved:'预览环境除外'}));
+  const first=await run();
+  expect(await get('rule')).toMatchObject({item:{keywords:['回退前置'],revision:2}});
+  expect((await searchTabKnowledge(undefined,{scope:'private-platform',kind:'memory',q:'回退前置',limit:5},scope.userId)).items[0].id).toBe('rule');
+  await act({action:'run',pendingOnly:true});
+  expect(call).toHaveBeenCalledTimes(2);
+  call.mockResolvedValueOnce(answer({...edit,content:'预览环境除外，发布前导出配置。'})).mockResolvedValueOnce(answer(approved));
+  await run();
+  expect((await get('rule'))?.item.revision).toBe(2);
+  await act({action:'undo',run:first.id});
+  expect((await get('rule'))?.content).toContain('sample.sh');
+});
+
+it('archives independently verified receipts without an expiry phrase and restores search',async()=>{
+  await save('receipt','本轮已验证打印预览，测试文件已清理。');
+  await enableAi();
+  const ids=['receipt'];
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({ids,action:'archive',reason:'只有本次回执。'}))
+    .mockResolvedValueOnce(answer({ids,verdict:'complete',reason:'只有完成和清理记录，没有规则或例外。',noResidual:true,quote:'测试文件已清理'}));
+  const first=await run();
+  expect(first.proposals).toMatchObject([{status:'applied',action:'archive'}]);
+  expect(await get('receipt')).toBeNull();
+  await act({action:'undo',run:first.id});
+  expect((await get('receipt'))?.content).toContain('打印预览');
+});
+
+it('reopens previously seen versions once, even without edits, and keeps the tail pending',async()=>{
+  for(let i=0;i<26;i++) await save('m'+i,'规则'+i);
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockImplementation(async(_,messages)=>{
+    const data=JSON.parse(messages[1].content!);
+    return data.catalog ? answer() : answer(...data.filter((d:{changed?:boolean})=>d.changed!==false).map((d:{id:string})=>keep(d.id)));
+  });
+  await run();
+  await commitDream(scope,scope.userId,(await read()).version,()=>{},async log=>{
+    Reflect.deleteProperty(log!,'policy');
+    return log!;
+  });
+  expect((await read()).inventory.pending).toBe(26);
+  await act({action:'run',pendingOnly:true});
+  expect((await read()).inventory.pending).toBe(2);
+  await act({action:'run',pendingOnly:true});
+  expect((await read()).inventory.pending).toBe(0);
+  const n=call.mock.calls.length;
+  await act({action:'run',pendingOnly:true});
+  expect(call).toHaveBeenCalledTimes(n);
+});
+
+it('keeps negative evidence across subsequent passes and rejects a destructive suggestion',async()=>{
+  await save('rule',verbose);
+  await enableAi();
+  for(const outcome of ['failed','passed','passed'] as const) await recordMemoryUse(scope,{request_id:randomUUID(),item_id:'rule',base_revision:1,reason:'test',outcome},{user_id:scope.userId,task_key:randomUUID()});
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(edit)).mockResolvedValueOnce(answer(approved));
+  expect((await run()).proposals).toMatchObject([{status:'retained'}]);
+  expect((await get('rule'))?.item.revision).toBe(1);
+});
+
+it('restricts a revision-pinned trial to the requested originals and preserves the queue',async()=>{
+  await save('one',verbose);await save('other',verbose);
+  await enableAi();
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(keep('one')));
+  const command={action:'run' as const,items:[{id:'one',revision:1}]};
+  await expect(act({...command,pendingOnly:true})).rejects.toMatchObject({statusCode:400});
+  expect((await act(command)).runs[0].reviewed).toBe(1);
+  expect(JSON.parse(call.mock.calls[0][1][1].content!).map((d:{id:string})=>d.id)).toEqual(['one']);
+  expect((await read()).inventory.pending).toBe(1);
+  await save('one','new','one',1);
+  await expect(act(command)).rejects.toMatchObject({statusCode:409});
+});
+
+it('requires both visual review and valid Mermaid before applying a branch diagram',async()=>{
+  const renderer=await import('../src/services/platform-ai/outbound-mermaid.js');
+  const render=vi.spyOn(renderer,'renderOutboundMermaid').mockRejectedValueOnce(Error('invalid')).mockResolvedValue(Buffer.from('fixture'));
+  await save('rule',verbose);
+  await enableAi();
+  const diagram={...edit,content:edit.content+'\n\n```mermaid\nflowchart TD\n A{预览} -->|否| B[导出配置]\n```'};
+  const visual={...approved,visual:true};
+  vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(diagram)).mockResolvedValueOnce(answer(approved))
+    .mockResolvedValueOnce(answer(diagram)).mockResolvedValueOnce(answer(visual))
+    .mockResolvedValueOnce(answer(diagram)).mockResolvedValueOnce(answer(visual));
+  expect((await run()).proposals[0].status).toBe('retained');
+  expect(render).toHaveBeenCalledTimes(1);
+  expect((await run()).proposals[0].status).toBe('applied');
+  expect((await get('rule'))?.content.trim()).toBe(diagram.content);
 });

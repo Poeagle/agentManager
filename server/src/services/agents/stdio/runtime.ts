@@ -3,6 +3,7 @@ import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
 import { isAdmin } from '../../../auth.js';
 import { conversationMessageId } from '../../conversation-reader.js';
+import { platformRecordGuidance } from '../../../shared/conversation-context.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
@@ -70,9 +71,13 @@ export class Runtime implements Events {
     history?: string,
   ) {
     this.remote = remote ?? '';
-    this.messages = journal.page(context.nativeId!, { limit: 32 }).messages;
+    const page = journal.page(context.nativeId!, { limit: 32, includeContext:true });
+    this.messages = page.messages;
+    const saved = page.startup_context?.find(message=>message.id==='startup:platform')?.text;
+    const current = platformRecordGuidance(context.platformSkillInstructions ?? '');
+    // Native history already has the launch catalogue. Refresh only changed guidance on resume.
     this.prefix = this.messages.length
-      ? ''
+      ? (current && current!==platformRecordGuidance(saved ?? '') ? current : '')
       : [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');
   }
   isBlank() {

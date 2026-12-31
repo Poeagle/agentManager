@@ -16,6 +16,8 @@ export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'check
   actor?: string;
   daily?: string;
   format: 2;
+  policy?: 1;
+  cursor?: string;
   nextCheck?: Record<string,number>;
   seen: Record<string, number>;
 };
@@ -132,7 +134,10 @@ async function undoRun(log: DreamLog, cmd: Extract<DreamCommand,{action:'undo'}>
     await undo(p,write);
     // Preserve an explicit undo across later automatic checks of this scope.
     for (const d of p.after) if (!d.revision) delete log.seen[key(d)];
-    for (const d of p.before) log.seen[key(d)] = d.revision + (p.action==='archive' && d.kind==='skill' ? 0 : 2);
+    for (const d of p.before) {
+      log.seen[key(d)] = d.revision + (p.action==='archive' && d.kind==='skill' ? 0 : 2);
+      if (log.nextCheck) delete log.nextCheck[key(d)];
+    }
   }
 }
 
@@ -149,6 +154,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
     let token: string | undefined;
     let nextCheck:Record<string,number>={};
     const checked = new Map<string,boolean>();
+    let cursor:string|undefined;
     let seen: DreamLog['seen'] = {};
     const today = localDateKey(now,timezone());
     if (cmd.action === 'settings' && cmd.settings.model) {
@@ -158,6 +164,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         throw new KnowledgeError(403,'无权使用该整理模型或模型已停用');
     }
     if (cmd.action === 'run') {
+      if (cmd.items && cmd.pendingOnly) throw new KnowledgeError(400,'指定条目与增量检查不能同时使用');
       if (trigger!=='manual' || cmd.pendingOnly) {
         const {log,inventory}=await dreamInventory(scope,now);
         if ((log?.version ?? 0)!==version) throw stale();
@@ -183,22 +190,47 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
           !changed.some(d => d.kind === 'memory' && (d.content.length > 1000 || snapshot.evidence.has(d.id))) &&
           !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(scope,log);
       if (!memories.length && trigger !== 'manual' && !log) return view(scope);
-      seen = Object.fromEntries(docs.map(d => [key(d),d.revision]));
-      const full = trigger === 'manual' && !cmd.pendingOnly;
-      if (full || changed.length) {
+      const selection = cmd.items;
+      const selected = selection && memories.filter(d=>selection.some(s=>s.id===d.id && s.revision===d.revision));
+      if (selected && selected.length!==selection?.length) throw stale();
+      const full = trigger === 'manual' && !cmd.pendingOnly && !selection;
+      const all = full || changed.some(d=>d.kind==='skill');
+      // Rotate through pending IDs, so a timeout or malformed first result cannot starve the tail.
+      const queue = selected ?? (all ? memories : changed);
+      const start = Math.max(0,queue.findIndex(d=>d.id===log?.cursor));
+      const ordered = [...queue.slice(start),...queue.slice(0,start)];
+      const batch = settings.ai && !full ? ordered.slice(0,24) : ordered;
+      cursor=ordered[batch.length]?.id;
+      const outstanding = new Set(ordered.slice(batch.length).map(key));
+      seen = Object.fromEntries(docs.filter(d=>!outstanding.has(key(d))).map(d=>[key(d),d.revision]));
+      if (selected) {
+        cursor=log?.cursor;
+        for (const d of changed) if (!selected.includes(d)) delete seen[key(d)];
+      }
+      if (selected || full || changed.length) {
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
-        const incremental = !full && !changed.some(d=>d.kind==='skill')
-          ? new Set(changed.map(d => d.id)) : undefined;
-        const reviewed = incremental ? memories.filter(d=>incremental.has(d.id)) : memories;
+        const incremental = batch.length < memories.length ? new Set(batch.map(d=>d.id)) : undefined;
+        const reviewed = batch;
         nextCheck={...log?.nextCheck};
         for (const d of reviewed) delete nextCheck[key(d)];
         run.incremental = !!incremental && reviewed.length < memories.length;
         // Exact duplicates of verified Skills need no model rewrite.
-        planDream(docs,run,incremental,snapshot.validated,settings.ai);
+        const eligible = docs.filter(d=>d.kind==='skill' || ((!selected || selected.includes(d)) && !snapshot.evidence.get(d.id)?.disputed));
+        planDream(eligible,run,incremental,snapshot.validated,settings.ai);
+        for (const doc of reviewed) if (snapshot.evidence.get(doc.id)?.disputed && run.proposals.length<100)
+          run.proposals.push({action:'review',reason:'当前版本有失败、纠正或失效反馈，需核实后修订。',before:[doc],after:[],status:'retained'});
         const pending = settings.ai && memories.length
-          ? await refineDream(docs,run,userId,run.incremental ? incremental : undefined,authorize,log?.runs,settings.model,snapshot.evidence,nextCheck)
+          ? await refineDream(eligible,run,userId,run.incremental && !selected ? incremental : undefined,authorize,log?.runs,settings.model,snapshot.evidence,nextCheck)
           : new Set<string>();
         for (const id of pending) delete seen['memory:'+id];
+        for (const p of run.proposals) if (p.status!=='retained')
+          for (const d of p.before) if (d.kind==='memory' && !reviewed.includes(d)) {
+            checked.set(key(d),snapshot.validated.has(d.id));
+            seen[key(d)]=d.revision;
+          }
+        // Revisit unchanged historical material on a bounded cadence. Explicit deferrals take priority.
+        if (settings.ai) for (const d of reviewed) if (!pending.has(d.id))
+          nextCheck[key(d)] ??= now + 90*86400000;
         for (const d of reviewed) if (!pending.has(d.id)) checked.set(key(d), snapshot.validated.has(d.id));
         run.skipped = memories.length - run.proposals.filter(p=>p.status!=='retained').reduce((n,p) => n+p.before.filter(d => d.kind==='memory').length,0);
       }
@@ -224,6 +256,8 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         log.checked = new Date(now).toISOString();
         if (trigger === 'daily') log.daily = today;
         if (run) {
+          log.policy=1;
+          log.cursor=cursor;
           if (changedKeys.size) {
             const skillsChanged=[...changedKeys].some(k=>k.startsWith('skill:'));
             for (const k of changedKeys) delete seen[k];

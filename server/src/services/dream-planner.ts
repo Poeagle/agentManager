@@ -1,3 +1,4 @@
+import { memoryVisual,verifyMemoryDiagram } from './memory-diagrams.js';
 import { randomUUID } from 'node:crypto';
 import { memoryWritingRule } from '../shared/knowledge-dreams.js';
 import type { DreamDocument as Doc, DreamModel, DreamRun, DreamProposal, DreamTopic } from '../shared/knowledge-dreams.js';
@@ -117,16 +118,15 @@ export function planDream(docs: Doc[], run: DreamRun, changed?: Set<string>, val
     for (const other of candidates) {
       if (doc===other || used.has(other) || (changed && !changed.has(doc.id) && !changed.has(other.id))) continue;
       if (!covers(doc,other)) continue;
-      const alias = doc.title===other.title ? [] : [other.title];
-      if (alias.length && (other.title.length>80 || !sameTopic(doc,other))) continue;
-      const combined = [...new Set([...keywords,...other.keywords,...alias])];
+      if (!sameTopic(doc,other)) continue;
+      const combined = [...new Set([...keywords,...other.keywords])];
       if (combined.length > 12) continue;
       keywords = combined;
       before.push(other);
       if (before.length === 8) break;
     }
     if (before.length<2 || (changed && !before.some(d=>changed.has(d.id)))) continue;
-    if (!add(run,'merge','适用范围一致，正文相同或已被完整覆盖。保留原文、别名和关键词。',before,[{...doc,keywords}])) return;
+    if (!add(run,'merge','适用范围一致，正文相同或已被完整覆盖。保留原文和已有关键词。',before,[{...doc,keywords}])) return;
     before.forEach(d=>used.add(d));
   }
   for (const doc of memories) {
@@ -174,18 +174,31 @@ function batches<T>(groups:T[][], limit=64000, maxItems=2000) {
 
 const editInstructions = [
   memoryWritingRule,
-  '目标是提高下次任务成功率、减少返工和上下文消耗。按用途自主判断，依据原文与已验证的结果，可澄清条件、扩写、重组或去重。反馈是线索，不能凭空增加事实。保留权限、例外、操作数值、命令和行内代码。',
-  '每个待查 ID 只出现一次。返回 action、ids（原 ID 数组）、reason。keep 保留，defer 留待后续检查，可加 days（1 至 30）安排复查，新证据会提前触发。预算或收益不足时返回 stop 和空 ids 结束本轮。conflict 标记冲突，archive 仅用于明示失效，split 按独立原章节拆分。',
-  'simplify 改写一条，首句给出结论，consolidate 合并 2 至 8 条同一具体用途的记忆，均加 title、description、content（完整正文最多 2400 字），可附 keywords（最多12个检索别名）。独立可用的规则分开。',
+  '先判断没有这条时下次会做错什么。按具体决策跨条目归纳，主动移除工单、实现清单、界面字段、样本、脚本、版本流水和验收回执。规范或测试已覆盖时只留独特经验或必要入口。保留明确要求记住的内容、权限、否定、例外和改变做法的命令、数值与版本。不要假定外部资料存在。反馈只是线索。',
+  '每个待查 ID 只出现一次，返回 action、ids（原 ID 数组）、reason（具体收益或依据，最多300字）。keep 保留无需改变的正文，避免同义改写。archive 可恢复归档整条只有过程、过时、被替代或再无独特价值的资料，说明可核实的依据。有任何独特判断则提炼。conflict 标记冲突。defer 延后并加 days（1至30）。预算不足 stop 和空 ids。',
+  'simplify 提炼一条，首句给出结论。consolidate 合并 2 至 8 条应一起查的同用途记忆。按原有独立且自带适用条件的章节拆分可用 split。改写和合并均加 title、description、content（完整正文最多2400字）、keywords（仅真正新增检索价值的别名，最多12个，清空用[]）。标题接近但用途不同分开。不要把历史标题或同义长句当标签。已有精简结果无新证据就保留。',
   'skill 原文升级仅限 passed>=2，有独立任务复用收益、适用条件、可重复操作、失败处理和可验收结果，且现有技能未覆盖。流程长度和编号不限。',
 ].join('\n');
-const focusInstructions = '参考 feedback 独立复查未完成的原文，只允许 simplify 和 keep。';
+const focusInstructions = '参考 feedback 独立复查未完成的原文，只允许 simplify、archive 和 keep。';
 const reviewInstructions = [
   'skill 必须核实复用证据、适用性、操作、失败处理和验收标准，独立判断升级价值，合格时另填 reusable:true。改写可增可减，核对别名相关性、澄清价值和依据。',
-  '独立校对。逐个来源先找出不可删的规则，尤其是首次、次数、否定、默认值、权限、数值、命令和例外，再逐项反查结果。检查新增事实、条件改变、首句空泛或冗余。归档必须另填 expired，摘录原文中明确说明整条已失效的连续原句。遗漏或不能确认用 incomplete，矛盾用 conflict，全部通过才 complete。',
+  '复杂分支、控制、依赖、数据流或对比在图表更清楚时应辅以独立 Mermaid 代码块或表格。逐项核对图文、箭头、分支条件和原文，图表有误、重复叙述或缺关键路径则 incomplete；图文核验通过另填 visual:true。简单规则不用图。要删除已有图表需确认没有丢失关系。',
+  '从原文独立判定后续决策收益。检查明确要求记住的内容、权限、否定、次数、操作参数、例外，条件和原意不可改变。每条只答一个判断，结论在前，复杂时逐点给出条件、必要依据和例外，每点新增信息。无增益的润色、同义重复、过程堆叠、虚构因果或遗漏用 incomplete，矛盾用 conflict，全部通过才 complete。',
+  '删除样本等无关数字、代码或回执清单时，另填 incidental 解释为何全是非操作细节，并用 preserved 摘录结果中保留关键判断的连续原句。不得将执行限制当作样本。归档必须核实整条没有需保留的结论、例外、用户要求或必要入口。另填 noResidual:true、quote（原文连续证据）及具体理由。如声称失效或已替代，需有确证。外部覆盖不明时保留。',
   '另查结果标题能否区分规则，描述能否说明何时查，正文是否把来源、过程或本次交付误当长期规则。每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
   '判断合并时先分别问各来源在解决什么具体问题。只有读者需要一起查才是同一用途。报表交互、读数来源、费用分摊、对账各自独立。无法用一个具体问题涵盖时，samePurpose 必须是 false。',
 ].join('\n');
+
+function aliases(before:Doc[],title:string,replacement?:string[]) {
+  const names=[title,...before.map(d=>d.title)].map(s=>s.trim().toLowerCase());
+  const unique=new Map<string,string>();
+  for (const term of replacement ?? before.flatMap(d=>d.keywords)) {
+    const key=term.trim().toLowerCase();
+    if (names.includes(key) || names[0].includes(key) || unique.has(key)) continue;
+    unique.set(key,term);
+  }
+  return [...unique.values()].slice(0,12);
+}
 
 function listEntries(text:string) {
   return text.match(/^\s*(?:[-*+]|\d+[.)、])\s+/gm)?.length ?? 0;
@@ -203,11 +216,11 @@ function hasNarration(text:string) {
 
 // The reviewer can miss a literal even while reporting complete coverage.
 // Ignore list numbering, but keep operational numbers and inline code intact.
-function missingDetails(before:Doc[], content:string) {
+function missingDetails(before:Doc[], content:string, incidental=false) {
   const text=before.map(d=>withoutEvidenceDate(d.content)).join('\n').replace(/^\s*\d+[.)、] +/gm,'');
   const literals = [...text.matchAll(/`([^`\n]+)`|\d+(?:[.:]\d+)*%?|首次|每次|仅限|除外|不得|禁止|[一二三四五六七八九十两]+次/gu)];
   const numbers=new Set(content.match(/\d+(?:[.:]\d+)*%?/g));
-  const missing = literals.map(m=>m[1] ?? m[0]).filter(value=>
+  const missing = literals.filter(m=>!incidental || (!m[1] && !/^\d/.test(m[0]))).map(m=>m[1] ?? m[0]).filter(value=>
     /^\d/.test(value) ? !numbers.has(value) : !content.includes(value));
   return [...new Set(missing)];
 }
@@ -223,9 +236,11 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const candidates = docs.filter(d=>d.kind==='memory' && !used.has(d));
   const pending = new Set(candidates.filter(d=>!changed || changed.has(d.id)).map(d=>d.id));
   if (!pending.size) return pending;
-  const undone=history.flatMap(r=>r.proposals.filter(p=>p.status==='undone' && p.action==='merge'));
-  const repeatsUndo=(group:Doc[])=>undone.some(p=>group.filter(doc=>
-    p.before.some(old=>old.id===doc.id && old.revision+2===doc.revision)).length>=2);
+  const distilled=new Set(history.filter(r=>r.calls).flatMap(r=>r.proposals.flatMap(p=>
+    p.status==='applied' && (p.action==='simplify' || p.action==='merge')
+      ? p.after.map(d=>d.id+':'+(d.revision+1)) : [])));
+  const restored=new Set(history.flatMap(r=>r.proposals.flatMap(p=>p.status==='undone'
+    ? p.before.map(d=>d.id+':'+(d.revision+2)) : [])));
   const ids = z.array(z.string()).min(2).max(8);
   const reason = z.string().trim().min(1).max(300);
   const rewrite = {reason,keywords:z.array(z.string().trim().min(1).max(80)).max(12).optional(),title:z.string().trim().min(1).max(120),
@@ -236,14 +251,16 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     z.strictObject({action:z.literal('stop'),ids:z.tuple([]),reason}),
     z.strictObject({action:z.literal('keep'),ids:z.tuple([z.string()]),reason}),
     z.strictObject({action:z.literal('simplify'),ids:z.tuple([z.string()]),...rewrite}),
-    z.strictObject({action:z.literal('merge'),ids:z.tuple([z.string(),z.string()])}),
     z.strictObject({action:z.literal('split'),ids:z.tuple([z.string()]),reason:reason.optional()}),
     z.strictObject({action:z.literal('conflict'),ids,reason}),
     z.strictObject({action:z.literal('archive'),ids:z.tuple([z.string()]),reason}),
     z.strictObject({action:z.literal('consolidate'),ids,...rewrite}),
   ]);
   const list = z.array(z.unknown()).max(24);
-  const decision = z.strictObject({ids:z.array(z.string()).min(1).max(8),reason,expired:z.string().trim().min(3).max(300).optional(),coverage:z.array(z.string().trim().min(2).max(300)).max(8).optional(),samePurpose:z.boolean().optional(),reusable:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
+  const decision = z.strictObject({
+    visual:z.boolean().optional(),noResidual:z.boolean().optional(),quote:z.string().trim().min(3).max(300).optional(),
+    incidental:reason.optional(),preserved:z.string().trim().min(2).max(300).optional(),
+    ids:z.array(z.string()).min(1).max(8),reason,expired:z.string().trim().min(3).max(300).optional(),coverage:z.array(z.string().trim().min(2).max(300)).max(8).optional(),samePurpose:z.boolean().optional(),reusable:z.boolean().optional(),verdict:z.enum(['complete','conflict','incomplete'])});
   const skills=docs.filter(d=>d.kind==='skill');
   const sourceDoc = ({id,title,description,content,keywords}:Doc)=>{
     const feedback=evidence.get(id);
@@ -280,6 +297,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       if (messages[1].content.length>64000) throw Error('scope limit');
       deadline.throwIfAborted();
       authorize?.();
+      run.calls=(run.calls ?? 0)+1;
+      run.inputChars=(run.inputChars ?? 0)+messages.reduce((sum,m)=>sum+m.content.length,0);
       if (config?.enabled) {
         run.model=config.model || undefined;
         const result=await callModel(config,messages,undefined,deadline,{maxTokens:8000,userId,toolChoice:'none',fastDraft:phase!=='独立复核'});
@@ -314,13 +333,13 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     };
     let work=[input];
     if (input.length>itemLimit || JSON.stringify(input).length>bodyLimit) {
-      const catalogue=input.map(({id,title,description,changed})=>({id,title,description:description.slice(0,90),changed}));
+      const catalogue=input.map(({id,title,description,content,changed})=>({id,title,description:description.slice(0,90),lead:content.slice(0,80),changed}));
       const available=new Map(input.map(d=>[d.id,d]));
       const topics:typeof input[]=[];
       for (const catalog of batches(catalogue.map(d=>[d]),63980)) {
         if (changed && !catalog.some(d=>d.changed)) continue;
         const groups=await askBatch('主题分组',
-          '根据查阅用途找互补或冲突的资料，返回最多24组ID数组，每组2至8项，互不重叠。只共享主题、回答不同问题的不要分组。优先包含 changed 项。独立条目另行处理。',{catalog});
+          '根据要做的决策、描述和正文首句跨标题找重复、互补或冲突的资料，返回最多24组ID数组，每组2至8项，互不重叠。只共享主题、回答不同问题的不要分组。优先包含 changed 项。独立条目另行处理。',{catalog});
         for (const item of groups ?? []) {
           const parsed=ids.safeParse(item);
           if (!parsed.success) continue;
@@ -366,12 +385,20 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
           const before=s.ids.flatMap(id=>selectedIds.has(id) ? originals.get(id) ?? [] : []);
           if (before.length!==s.ids.length || new Set(before).size!==before.length ||
               before.some(d=>checked.has(d.id) || d.startup!==before[0].startup) ||
-              !before.some(d=>pending.has(d.id)) || (focus && s.action!=='simplify' && s.action!=='keep')) {
+              !before.some(d=>pending.has(d.id)) || (focus && s.action!=='simplify' && s.action!=='archive' && s.action!=='keep')) {
             invalid=true;
             return [];
           }
-          if (s.action==='merge' && (!covers(before[0],before[1]) || repeatsUndo(before))) return [];
           s.ids.forEach(id=>checked.add(id));
+          if (s.action!=='keep' && before.some(d=>restored.has(d.id+':'+d.revision))) {
+            if (add(run,'review','已撤销的版本保持原样。',before,[])) s.ids.forEach(id=>pending.delete(id));
+            return [];
+          }
+          if ((s.action==='simplify' || s.action==='archive') && distilled.has(before[0].id+':'+before[0].revision)
+              && !evidence.has(before[0].id)) {
+            pending.delete(s.ids[0]);
+            return [];
+          }
           if (s.action==='defer') {
             if (s.days) {
               const date=new Date(run.at);
@@ -404,7 +431,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
             const wording=(text:string)=>text.replace(/[\s\p{P}]/gu,'');
             const issue=wording(original)===wording(s.content) && !s.keywords?.length
               ? '仅微调标点。没有实际收益时保留。'
-              : listEntries(original)>=3 && listEntries(s.content)<2 ? '保留原文分点，避免把操作清单压成长段。' : '';
+              : '';
             if (issue) {
               if (!focus) {
                 retry.set(s.ids[0],issue);
@@ -420,8 +447,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
           else retry.set(d.id,'未得到该条的有效判断。');
         }
         const drafts=valid.flatMap(({suggestion:s,before})=>{
-          if (s.action!=='simplify' && s.action!=='consolidate' && s.action!=='archive' && s.action!=='skill') return [];
-          const result=s.action==='archive' || s.action==='skill' ? {[s.action]:true,reason:s.reason}
+          if (s.action!=='simplify' && s.action!=='consolidate' && s.action!=='archive' && s.action!=='skill' && s.action!=='split') return [];
+          const result=s.action==='archive' || s.action==='skill' || s.action==='split' ? {[s.action]:true,reason:s.reason}
             : {title:s.title,description:s.description,content:s.content,keywords:s.keywords};
           return [{ids:s.ids,sources:before.map(sourceDoc),result}];
         });
@@ -436,7 +463,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
         }
         for (const {suggestion,before} of valid) {
           const {action,ids}=suggestion;
-          const [doc,other]=before;
+          const [doc]=before;
           const done=()=>ids.forEach(id=>pending.delete(id));
           if (action==='conflict') {
             if (!add(run,'review',suggestion.reason,before,[])) return pending;
@@ -464,11 +491,12 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
               done();
               continue;
             }
-            if (!issue && action==='archive' && (!review.expired || !doc.content.includes(review.expired)))
-              issue='未找到原文已失效的依据。';
+            if (!issue && action==='archive' && ((memoryVisual(doc.content) && !review.visual) || doc.startup || (evidence.get(doc.id)?.passed ?? 0)>0 ||
+                !(review.noResidual && review.quote && doc.content.includes(review.quote) ||
+                  review.expired && doc.content.includes(review.expired))))
+              issue='归档依据不足，或仍有启动、复用价值。';
             if (!issue && action==='consolidate') {
-              if (repeatsUndo(before)) issue='这些来源的合并已撤销，原文尚未修改。';
-              else if (review.samePurpose!==true) issue='复核未确认所有来源服务于同一用途。';
+              if (review.samePurpose!==true) issue='复核未确认所有来源服务于同一用途。';
               else if (review.coverage?.length!==ids.length || !review.coverage.every(quote=>suggestion.content.includes(quote)))
                 issue='复核缺少逐条来源在结果中的依据。';
 
@@ -476,8 +504,16 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
             if (!issue && action!=='archive' && hasNarration(suggestion.content))
               issue='正文仍有任务回放或来源转述。';
             if (!issue && action!=='archive') {
-              const missing=missingDetails(before,suggestion.content);
+              const incidental=!!review.incidental && !!review.preserved && suggestion.content.includes(review.preserved);
+              if (!incidental && action==='simplify' && listEntries(doc.content)>=3 && listEntries(suggestion.content)<2)
+                issue='保留操作清单的结构，删除过程清单须独立确认。';
+              const missing=missingDetails(before,suggestion.content,incidental);
               if (missing.length) issue=('缺少原文中的限制、数值或代码：'+missing.join('、')).slice(0,290);
+            }
+            if (!issue && action!=='archive') {
+              if ((before.some(d=>memoryVisual(d.content)) || memoryVisual(suggestion.content)) && !review.visual)
+                issue='缺少独立的图文一致性复核。';
+              else if (!await verifyMemoryDiagram(suggestion.content)) issue='Mermaid 未通过渲染检查，请修正或改用表格。';
             }
             if (issue) {
               if (!focus && review.verdict!=='conflict' && action!=='archive') {
@@ -492,20 +528,24 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
               if (!add(run,'archive',suggestion.reason,before,[])) return pending;
             } else {
               const {title,description,content,reason}=suggestion;
-              const keywords=[...new Set([...doc.keywords,...before.map(d=>d.title),...before.flatMap(d=>d.keywords),...(suggestion.keywords ?? [])])]
-                .filter(word=>word!==title && word.length<=80).slice(0,12);
+              const keywords=aliases(before,title,suggestion.keywords);
+              if (action==='simplify' && title===doc.title && description===doc.description &&
+                  content===doc.content && JSON.stringify(keywords)===JSON.stringify(doc.keywords)) {
+                done();
+                continue;
+              }
               if (!add(run,action==='simplify'?'simplify':'merge',reason,before,[{...doc,title,description,content,keywords}])) return pending;
             }
-            run.proposals[run.proposals.length-1].verification=review.reason;
+            run.proposals[run.proposals.length-1].verification=[review.reason,review.incidental,review.quote].filter(Boolean).join(' · ');
             done();
             continue;
           }
-          if (action === 'merge') {
-            if (!covers(doc,other) || !related(terms(doc.title),terms(other.title)) || other.title.length > 80) continue;
-            const keywords = [...new Set([...doc.keywords,...other.keywords,other.title])];
-            if (keywords.length > 12) continue;
-            if (!add(run,action,'同义标题，完整保留原文和检索关键词。',before,[{...doc,keywords}])) return pending;
-          } else {
+          if (action==='split') {
+            const matches=reviews.filter(r=>JSON.stringify(r.ids)===JSON.stringify(ids));
+            if (matches.length!==1 || matches[0].verdict!=='complete') {
+              if (!add(run,'review','拆分未通过独立复核。',before,[])) return pending;
+              continue;
+            }
             if (doc.startup || !doc.content.startsWith('## ') || /^(?:\s*\x60{3}|\s*~~~)/m.test(doc.content)) continue;
             const parts = doc.content.split(/\n+(?=## )/);
             if (parts.length < 2 || parts.length > 5 || parts.some(p=>!/^## [^\n]{1,120}\n+\s*适用(?:条件|场景)[：:]\s*\S/.test(p))) continue;
@@ -513,6 +553,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
               ...(i ? {id:'part-'+randomUUID(),revision:0} : {})}));
             if (after.some(d=>!d.title) || new Set(after.map(d=>d.title)).size !== after.length) continue;
             if (!add(run,action,'各章节独立说明适用场景，按原文拆分。',before,after)) return pending;
+            run.proposals.at(-1)!.verification=matches[0].reason;
           }
           done();
         }
@@ -528,6 +569,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       : error instanceof ModelRequestError && error.httpStatus ? '请求失败（HTTP '+error.httpStatus+'）'
       : '调用失败';
     run.warning=source+'在'+stage+'阶段'+cause+'，未完成的记忆留待下次检查。';
+  } finally {
+    run.elapsedMs=Date.now()-started;
   }
   return pending;
 }

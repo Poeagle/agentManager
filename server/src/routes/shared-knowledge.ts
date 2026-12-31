@@ -1,6 +1,7 @@
 import {recordMemoryUse} from '../services/shared-knowledge.js';
 import {taskKey,reviewedTask} from '../services/agent-working-memory.js';
 import {useOutcome,tabId} from './agent-docs-inputs.js';
+import { verifyMemoryDiagram } from '../services/memory-diagrams.js';
 import { changeDream, readDream, readDreamSummary } from '../services/knowledge-dreams.js';
 import { dreamCommand } from './dream-inputs.js';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
@@ -48,7 +49,8 @@ const change = z.discriminatedUnion('operation', [
 const purge = z.strictObject({ ...knowledgeChangeFields, kind: z.literal('memory'), operation: z.literal('purge') }).omit({ message_id: true });
 const browserChange = z.discriminatedUnion('operation', [...change.options, purge]);
 const agentChange = z.discriminatedUnion('operation', [
-  ...browserChange.options,
+  change.options[0].extend({retention:z.enum(['decision','requested','skip']).optional()}),
+  change.options[1],change.options[2],purge,
   z.strictObject({...changeBase,kind:z.literal('memory'),operation:z.literal('use'),outcome:useOutcome,result_message_id:tabId.optional()}),
   z.strictObject({ ...changeBase, kind:z.literal('memory'), operation:z.literal('observe'),
     preference_signal:observationSignal }),
@@ -421,6 +423,10 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       throw new KnowledgeError(403, '当前会话无法使用个人知识');
     }
     const target = resolveKnowledgeScope(scope, projectId, userId)!;
+    if (parsed.operation==='write' && parsed.retention) {
+      if (parsed.kind!=='memory') throw new KnowledgeError(400,'retention 仅用于记忆写入');
+      if (parsed.retention==='skip') return {skipped:true};
+    }
     if (parsed.operation === 'purge') {
       if (!canPurgeMemory(userId, scope, projectId)) throw new KnowledgeError(403, '缺少记忆永久删除权限');
       return permanentlyDeleteMemory(target, parsed, userId);
@@ -440,6 +446,9 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       return {feedback:await recordMemoryUse(target,parsed,{user_id:userId,tab_id:source?.id,task_key})};
     }
     const { message_id, ...input } = parsed;
+    if ((input.operation==='write' || input.operation==='merge') && input.kind==='memory' && input.content.length<=2400) {
+      if (!await verifyMemoryDiagram(input.content)) throw new KnowledgeError(400,'Mermaid 未通过渲染检查，请核对语法或改用简表。');
+    }
     const { memory_maintenance, ...item } = await writeKnowledge(target, input satisfies KnowledgeChange, {
       user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id,...(requestMessage && {request_message_id:requestMessage}) } : {}),
     }, source?.created_at, true);

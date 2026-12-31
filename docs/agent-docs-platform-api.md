@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 记忆取舍与梦境
+
+7.55.0 的 `memory.add/update` 可传 `retention`，`requested` 保护用户指定记忆，`skip` 无写入。梦境按版本限定小批次或续查存量，在原作用域和原模式内应用。权限与撤销见[知识整理与恢复](../server/src/data/agent-skills/agent-docs/references/knowledge.md)。
+
 ## 上游账号用量
 
 7.50.0 起，`codex_account.group_insights` 按上游和账号分组。使用 `codex_account.list` 最新返回的 `balance_group`，旧分组标识失效后请重查。未标注账号的 Key 单独汇总，余额逐 Key 核对。详见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。

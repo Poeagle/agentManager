@@ -8,6 +8,7 @@ export const dreamCommand = z.discriminatedUnion('action', [
     model:z.strictObject({agentId:z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),modelId:z.string().trim().min(1).max(160)}).optional(),
     mode:z.enum(['suggest','smart','auto']),ai:z.boolean(),onChanges:z.boolean(),
   })}),
-  z.strictObject({action:z.literal('run'),pendingOnly:z.boolean().optional()}),
+  z.strictObject({action:z.literal('run'),pendingOnly:z.boolean().optional(),
+    items:z.array(z.strictObject({id:z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),revision:z.number().int().positive()})).min(1).max(8).optional()}),
   z.strictObject({action:z.literal('undo'),run,index:index.optional()}),
 ]);

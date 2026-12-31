@@ -22,7 +22,7 @@ Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operati
 
 ## 判断记忆是否值得写成 Skill
 
-普通工作步骤、产品约定和一次性经验保留为记忆，优先合并同用途的重复内容。多个独立任务已验证同一方法时再评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
+普通步骤与单次经验留在项目资料。只保留改变下次决策的结论。多个独立任务已验证同一方法时再评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
 
 1. **重要。** 服务一个值得重复处理的任务，或遗漏步骤会造成明显返工、质量问题或风险。
 2. **可标准化。** 有明确适用条件、可重复执行的步骤和可观察的验收结果，能用代表性任务复验。
@@ -50,9 +50,11 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 更换梦境整理模型时，从返回的 `availableModels` 选择一项，沿用当前设置并保存 `ai:true` 和 `model`。例如 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"03:00","mode":"smart","ai":true,"onChanges":false,"model":{"agentId":"codex","modelId":"所选模型 ID"}}}}`。以实际版本和列表项替换示例值。手动和定时执行均核验执行者权限。不可选时保存返回 403，运行中失效则未完成项保留待查。切换模型会重新检查存量。读取 `settings.model` 核对选择，执行后核对 `runs[0].model`、`reviewed` 和 `warning`。省略 `model` 恢复自动选择。
 
-保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择时使用平台辅助模型，未启用时交给执行者已授权的账号模型。AI 分批阅读正文，精简单条冗长记忆（simplify）、仅合并复核确认用途相同的互补信息、归档过时条目。按[记忆写法](knowledge-write.md)复核短文和长文。根据[使用结果](knowledge-use.md#工作笔记和使用结果)和原文按需增补条件、调整检索别名或保留。可按收益暂停或延后，指定 1 至 30 天后在计划中重查，新版本或新反馈可提前唤起。每条需要明确判断，漏答和可修正的遗漏补查一次。改写和归档须独立复核，合并要逐条核对来源。未答或复核缺失不计入 reviewed，留在 pending。同版本至少两个独立任务通过后由模型判断升级价值并单独复核。流程步数和编号由内容决定。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。runs[].modelSource 为 platform 或 account，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 解释冲突或复核缺项。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
+保存新时间时沿用其他设置。示例 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"04:30","mode":"smart","ai":false,"onChanges":false}}}`。以实际 version 替换 2。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择时使用平台辅助模型，未启用时交给执行者已授权的账号模型。AI 分批阅读正文，精简单条冗长记忆（simplify）、按同一具体用途归纳、合并，独立复核后可恢复归档无独特判断的过程回执、过时和已替代条目。权限、例外、用户明确要求、图表分支和每项独特信息须完整保留。按[记忆写法](knowledge-write.md)复核短文和长文。根据[使用结果](knowledge-use.md#工作笔记和使用结果)和原文按需增补条件、调整检索别名或保留。可按收益暂停或延后，指定 1 至 30 天后在计划中重查，新版本或新反馈可提前唤起。每条需要明确判断，漏答和可修正的遗漏补查一次。改写和归档须独立复核，合并要逐条核对来源。未答或复核缺失不计入 reviewed，留在 pending。同版本至少两个独立任务通过后由模型判断升级价值并单独复核。流程步数和编号由内容决定。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。runs[].modelSource 为 platform 或 account，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 解释冲突或复核缺项。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
 
-立即全量整理用 `{"action":"run"}` 作为 dream_command。仅续查未完成和有变化的版本用 `{"action":"dream","scope":"project","base_revision":15,"dream_command":{"action":"run","pendingOnly":true}}`，替换为最新版本。Skill 变化仍会触发全量检查。大项目可能超过 MCP 等待上限，先查版本和最近运行，执行中不要重发。已知需要长时间等待时可直接使用下方 Python 入口。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
+先查设置和版本。处理存量仅在已启用且非预览的范围内沿用原模式。试跑指定版本可传 `dream_command` 为 `{"action":"run","items":[{"id":"rule","revision":2}]}`，1 至 8 条，只处理这些记忆，会按原模式实际生效。与 `pendingOnly` 互斥，版本变化、重复或不符合条件返回 409。跨项目请在目标项目中操作。核对整理前后、检索和撤销，再逐批续查。AI 策略升级后旧版本重新排队，此后每 90 天轮查。增量每批最多 24 个目标，可一并比对相关记忆。检查 `inventory.pending`、`runs[0].reviewed` 和 `warning`。成本参考 `calls`、`inputChars`（UTF-16 输入长度）和 `elapsedMs`，不据此推断账单。
+
+立即全量整理用 `{"action":"run"}` 作为 dream_command。仅续查未完成和有变化的版本用 `{"action":"dream","scope":"project","base_revision":15,"dream_command":{"action":"run","pendingOnly":true}}`，替换为最新版本。Skill 变化会让全部记忆排队。大项目可能超过 MCP 等待上限，先查版本和最近运行，执行中不要重发。已知需要长时间等待时可直接使用下方 Python 入口。系统直接完成合并和精简，冲突或证据不足时保留原文。只有不同任务验证过、适用条件、步骤、异常处理、验收和复用收益清楚的流程才升级。旧版未执行的建议失效，无需复验或确认。
 
 按 runs 中的 id 和 proposals 从零开始的 index 撤销已生效的变更，如 `{"action":"undo","run":"运行 ID","index":0}`。整次撤销省略 index。状态为 applied、undone 或 preview。每次使用最新版本，409 或结果不明时先读回核对，切勿用新版覆盖后续编辑。
 

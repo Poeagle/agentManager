@@ -73,7 +73,7 @@ type ThresholdChange = MemoryMaintenance & { previous_threshold: number; key: st
 type ChangeMarks = { body: KnowledgeMark[]; keywords: KnowledgeMark[] };
 type CurrentBody = { kind: KnowledgeKind; id: string; content: string };
 type Revision = Summary & Body & {
-  revision: number; archived: boolean; proposal_id?: string; reason: string;
+  revision: number; archived: boolean; requested?:true; proposal_id?: string; reason: string;
   operation?: Change['operation'];
   conversation_started_at?: string;
   merged_sources?: MergeSource[];
@@ -86,7 +86,7 @@ type UseRecord = { key:string; fingerprint:string; revision:number; outcome:UseO
 type Item = { uses?:UseRecord[]; searchText?:string; edits?:BodySnapshot[]; kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
   beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
-  ({ operation: 'write' | 'merge'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords?: string[]; startup?: boolean; content: string }
+  ({ operation: 'write' | 'merge'; retention?:'decision'|'requested'|'skip'; preference_signal?: PreferenceSignal; merge_sources?: MergeSource[]; title: string; description: string; keywords?: string[]; startup?: boolean; content: string }
   | { operation: 'archive' }
   | { operation: 'restore'; revision: number });
 type Observation = Pick<Change,'item_id'|'base_revision'|'reason'> & {
@@ -1136,6 +1136,7 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
   const version: Revision = { ...summary, ...preferenceFields, revision: input.base_revision + 1, archived: input.operation === 'archive',
     operation: input.operation === 'observe' ? 'write' : input.operation,
     reason: input.reason, source, published_at: publishedAt, published_by: source.user_id,
+    ...((current?.requested || (input.operation==='write' && input.retention==='requested')) && {requested:true as const}),
     ...(input.operation === 'merge' && { merged_sources: input.merge_sources }),
     ...(conversationStartedAt && { conversation_started_at: conversationStartedAt }) };
   item.versions.push(version);
@@ -1213,7 +1214,8 @@ function useSummary(item:Item) {
     if (['failed','corrected','obsolete'].includes(r.outcome)) {tasks.clear();value=-2;}
     if (r.outcome==='passed' && r.task) {tasks.add(r.task);value=tasks.size;}
   }
-  return {value,passed:tasks.size,signals:records.slice(-6).map(({outcome,reason,at})=>({outcome,reason,at}))};
+  const disputed=records.some(r=>['failed','corrected','obsolete'].includes(r.outcome));
+  return {value:disputed ? -2 : value,disputed,passed:disputed ? 0 : tasks.size,signals:records.slice(-6).map(({outcome,reason,at})=>({outcome,reason,at}))};
 }
 
 export async function recordMemoryUse(scope: KnowledgeScope, input: {
@@ -1245,7 +1247,7 @@ export async function recordMemoryUse(scope: KnowledgeScope, input: {
 function dreamEntries(scope: KnowledgeScope, data: Catalog) {
   return data.items.flatMap(item => {
     const v = item.versions.at(-1);
-    if (!v || v.archived || v.preference || item.id === 'agent-docs') return [];
+    if (!v || v.archived || v.preference || v.requested || item.id === 'agent-docs') return [];
     if ('userId' in scope && personalKnowledgeGrantRecipients(scope.userId, {
       scope:scope.scope, kind:item.kind, itemId:item.id, projectId:'projectId' in scope ? scope.projectId : undefined,
     }).length) return [];
@@ -1257,7 +1259,7 @@ function dreamEntries(scope: KnowledgeScope, data: Catalog) {
 
 // Project lists need only metadata. Never open the bodies or send undo snapshots for a summary.
 export function needsDreamCheck(log:DreamLog|undefined,key:string,revision:number,now:number) {
-  return log?.seen[key]!==revision || (log.nextCheck?.[key] ?? Infinity)<=now;
+  return (log?.settings.ai && !log.policy && key.startsWith('memory:')) || log?.seen[key]!==revision || (log.nextCheck?.[key] ?? Infinity)<=now;
 }
 
 export function dreamInventory(scope: KnowledgeScope,now=Date.now()) {
@@ -1319,7 +1321,7 @@ export async function commitDream(scope: KnowledgeScope, userId: string, version
     const bodies: CurrentBody[] = [];
     data.dreams = await update(data.dreams, async input => {
       const item = itemFor(data,input.kind,input.item_id);
-      if (item && (item.versions.at(-1)?.preference || ('userId' in scope && personalKnowledgeGrantRecipients(scope.userId,{
+      if (item && (item.versions.at(-1)?.requested || item.versions.at(-1)?.preference || ('userId' in scope && personalKnowledgeGrantRecipients(scope.userId,{
         scope:scope.scope,kind:item.kind,itemId:item.id,projectId:'projectId' in scope ? scope.projectId : undefined,
       }).length))) throw new KnowledgeError(409,'条目偏好或授权已变更，请重新整理');
       if (input.operation === 'verify') {

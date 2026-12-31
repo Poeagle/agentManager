@@ -1,4 +1,4 @@
-export const memoryWritingRule = '一条只答一个问题。标题点明规则，描述写何时查，首句给下次可执行的结论。只留必要条件、操作和例外，多项分点。依据写入 reason，省去过程和一次性结果。';
+export const memoryWritingRule = '一条只答一个问题。标题点明规则，描述写何时查，首句给下次可执行的结论。简单规则一句即可。复杂时按条件、必要依据、改变结论的例外逐点展开，每点有新信息。删去同义反复和过程，不编造因果。复杂分支、控制流、数据流或依赖用独立 Mermaid 简图，对比用表格，仅在更清楚时配图。核对渲染和图文一致，不重复叙述。来源写入 reason。';
 
 export type DreamModel = { agentId:string; modelId:string };
 
@@ -39,6 +39,9 @@ export type DreamRun = {
   count: number;
   skipped: number;
   reviewed?: number;
+  calls?: number;
+  inputChars?: number;
+  elapsedMs?: number;
   incremental?: boolean;
   validated?: number;
   modelSource?: 'account'|'platform';
@@ -69,5 +72,5 @@ export type DreamState = {
 
 export type DreamCommand =
   | { action: 'settings'; settings: DreamSettings }
-  | { action: 'run'; pendingOnly?: boolean }
+  | { action: 'run'; pendingOnly?: boolean; items?: {id:string;revision:number}[] }
   | { action: 'undo'; run: string; index?: number };

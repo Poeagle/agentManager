@@ -38,6 +38,12 @@ it('advertises only usable platform skill entries for filesystem-isolated engine
     expect(catalog).toContain('skill.read');
     expect(catalog).toContain('freehand mcp call agent_manager');
     expect(catalog).toContain('agents_tab_identity');
+    for (const agent_id of ['freehand','opencode','deepseek','pi']) {
+      getDb().prepare("UPDATE sessions SET cli_type=? WHERE id='tab'").run(agent_id);
+      const instructions=(await sessionPlatformTools({...session,agent_id})).platformSkillInstructions;
+      expect(instructions).toContain('无新增价值就不写');
+      expect(instructions).toContain('每点有新信息');
+    }
     expect(catalog).not.toMatch(/platform_skills\.py|entry: "/);
     expect(getAgent('freehand').descriptor.capabilities.questions).toBe(false);
     getDb().prepare("UPDATE sessions SET cli_type='opencode' WHERE id='tab'").run();

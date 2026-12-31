@@ -1059,7 +1059,7 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
     const saved=await page.request.post('/api/knowledge/revisions?scope=project&project_id='+project.id,{data:{
       request_id:'dream-'+id,item_id:id,kind:'memory',base_revision:0,operation:'write',reason:'测试',
       title:id==='manual'?'手册导出验收要打开实际下载文件':'代码检查',
-      description:'修改界面时',content:id==='manual'?'先执行导出，再打开文件，最后核对结果。':'检查长历史和输入栏的相对位置。',keywords:[],
+      description:'修改界面时',content:id==='manual'?'先执行导出，再打开文件，最后核对结果。':'回执不明时先核实，避免重复提交。\n\n```mermaid\nflowchart TD\n A{"收到回执？"} -->|是| B["按结果处理"]\n A -->|否| C["核实是否受理"]\n```',keywords:[],
     }});
     expect(saved.ok()).toBeTruthy();
   }
@@ -1160,6 +1160,10 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await expect(panel.getByRole('button',{name:'重新整理'})).toBeVisible();
   await panel.getByText('已应用',{exact:true}).click();
   await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
+  const images=panel.locator('.mermaid-diagram-image');
+  await expect(images).toHaveCount(3);
+  await expect(images.last()).toBeVisible();
+  await expect(panel.locator('.markdown-preview').last()).toContainText('避免重复提交');
   for (const width of [1440,390]){
     await page.setViewportSize({width,height:850});
     await expect(panel.getByRole('button',{name:'撤销本次整理'})).toBeInViewport();
@@ -1174,6 +1178,8 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await panel.getByRole('button',{name:'记忆',exact:true}).click();
   await expect(panel.getByText('代码检查',{exact:true})).toHaveCount(2);
+  await panel.getByRole('row').filter({hasText:'代码检查'}).first().getByRole('button',{name:'详情'}).click();
+  await expect(page.getByRole('dialog',{name:'代码检查'}).locator('.mermaid-diagram-image')).toBeVisible();
 });
 
 test('ui-design offline table preserves readings, aligns amounts and confines overflow when changing density',async({page},testInfo)=>{

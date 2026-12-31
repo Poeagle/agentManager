@@ -6,6 +6,7 @@ import { ArrowLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, LoaderCircle
 import type { DreamCommand, DreamModel, DreamProposal, DreamRun, DreamSettings, DreamSummary, DreamTopic } from '../../../server/src/shared/knowledge-dreams';
 import { knowledgeApi, type KnowledgeScope } from '../lib/shared-knowledge';
 
+import { KnowledgeMarkdown } from './KnowledgeMarkdown';
 import { Dialog } from './Dialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -101,19 +102,20 @@ function Settings({value,models=[],timezone,save,busy,close,error}: {
 }
 
 function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:string;send:Send;busy:boolean}) {
+  const [expanded,setExpanded]=useState(false);
   const documents = (docs:DreamProposal['before']) => docs.map(doc=><div key={doc.kind+doc.id}>
     <p className="mb-1 font-medium">{doc.title}</p>
     <p className={muted}>{doc.description}</p>
-    <pre className="whitespace-pre-wrap font-sans leading-relaxed">{doc.content}</pre>
+    <KnowledgeMarkdown content={doc.content} />
   </div>);
-  return <details className="group border-t border-[var(--border)] [overflow-wrap:anywhere]">
+  return <details onToggle={e=>setExpanded(e.currentTarget.open)} className="group border-t border-[var(--border)] [overflow-wrap:anywhere]">
     <summary className="flex cursor-pointer list-none items-center gap-2 py-3">
       <ChevronRight className="shrink-0 group-open:rotate-90" size={13}/>
       <span className="shrink-0 font-medium">{labels[p.action]}</span>
       <span className="min-w-0 flex-1">{p.action==='merge' && p.after[0] ? p.after[0].title : [...new Set(p.before.map(d=>d.title))].join('、')}</span>
       <span className={muted}>{status[p.status]}</span>
     </summary>
-    <div className="space-y-3 pb-4">
+    {expanded && <div className="space-y-3 pb-4">
       <p>{p.reason}</p>
       {p.verification && <p className={muted}>复核依据 · {p.verification}</p>}
       <div className="grid gap-2 md:grid-cols-2">
@@ -127,7 +129,7 @@ function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:str
       <div className="flex flex-wrap gap-2">
         {p.status==='applied' && <button className={button} disabled={busy} onClick={()=>send({action:'undo',run,index})}>撤销此项</button>}
       </div>
-    </div>
+    </div>}
   </details>;
 }
 
@@ -178,7 +180,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
     (next?'新增记忆后会按计划自动检查。':'新增记忆后可手动检查。') :
     preview ? '仅生成预览，不会修改记忆或 Skill。' :
     !ready ? '暂无待整理内容。重新整理会检查全部记忆并应用变更。' :
-    settings.ai ? 'AI 会合并相关记忆、归档过时内容。可在记录中撤销。' : '使用本地规则清理重复记忆，变更可撤销。';
+    settings.ai ? '每批检查最多 24 个目标，按用途合并，归档无独特价值的内容。可在记录中撤销。' : '使用本地规则清理重复记忆，变更可撤销。';
   const topics = data.related ?? [];
   const showTopics = compare && topics.length>0;
   const changes = runs.filter(r=>r.proposals.length || r.warning);
@@ -215,7 +217,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
           </span></p>
         </div>}
         <button className={(ready || running ? primary : button)+' w-full sm:w-auto'} disabled={busy || empty || !inventory}
-          onClick={()=>send({action:'run'})}>
+          onClick={()=>send({action:'run',...(ready && {pendingOnly:true})})}>
           {running ? <LoaderCircle className="animate-spin" size={15}/> : <Play size={14}/>}
           {running ? action+'中…' : ready || empty ? '立即'+action : preview ? '重新预览' : '重新整理'}
         </button>
@@ -298,6 +300,8 @@ function Run({run,first,send,busy}:{run:DreamRun;first:boolean;send:Send;busy:bo
       <p className={muted+' pb-3 text-xs'}>{triggers[run.trigger]}
         {run.reviewed!==undefined && ' · '+(run.incremental?'增量检查 ':run.warning && run.reviewed<run.count?'已检查 ':'全量检查 ')+run.reviewed+' 条'}
         {run.modelSource && ' · '+(run.modelSource==='account'?'账号模型':'平台辅助模型')+' '+(run.model ?? '')}
+        {run.calls!==undefined && ' · '+run.calls+' 次调用'}
+        {run.elapsedMs!==undefined && ' · '+Math.ceil(run.elapsedMs/1000)+' 秒'}
       </p>
       {run.warning && <p className="pb-3 text-[var(--error)]">{run.warning}</p>}
       {run.proposals.map((p,index)=><Proposal key={index+p.status} p={p} index={index} run={run.id} send={send} busy={busy}/>)}
