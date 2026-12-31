@@ -56,13 +56,17 @@ async function build(targets:ReportTarget[]) {
       // The identity and all SQLite inputs belong to the same read snapshot.
       const report = getDb().transaction(() => withMinuteProjection(() => {
         if (usageReportTarget(target.ids, target.group).key !== target.key) return undefined;
-        const preview=combined?undefined:reportPreview(target.ids[0]);
+        const id=target.ids[0];
+        const identity=combined?undefined:usageIdentity(getCodexEnvironment(id));
+        const preview=identity===undefined?undefined:reportPreview(id,identity);
+        // Collection and publication can straddle an account change. Never
+        // merge the previous source's receipts into this generation.
+        if(preview===null)return undefined;
         if(preview)binding={token:preview.digest,rules:reportRules()};
         const context=combined||preview?undefined:restoreContext(target.ids[0],reportRules());
         if(previous?.packed)expandReport(previous);
         restored=performance.now();
-        const id=target.ids[0];
-        const shared=combined?undefined:subscriptionReport(id,usageIdentity(getCodexEnvironment(id)),
+        const shared=identity===undefined?undefined:subscriptionReport(id,identity,
           usageStoredTimezone(id),getDb().prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(id) as string|null,previous?.revisions?.subscription);
         const next:Omit<ReportResult,'bytes'>={
           key: target.key,

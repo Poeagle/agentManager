@@ -1599,8 +1599,9 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
   let prior:ReturnType<typeof buildRankingIndex>|undefined;
   const read=(expectedReuse=0)=>{
    exportUsageCsv(account,{defer:true});
-   const preview=reportPreview(account);
-   expect(preview).toBeDefined();
+   expect(reportPreview(account,'changed-source')).toBeNull();
+   const preview=reportPreview(account,usageIdentity(getCodexEnvironment(account)));
+   if(!preview)throw Error('Missing preview for the current account');
    const timings={senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
    prior=withMinuteProjection(()=>buildRankingIndex(account,[day],prior,preview,timings));
    if(engine?.updateReceiptGroups)expect(timings.reusedRows).toBe(expectedReuse);
