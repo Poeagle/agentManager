@@ -462,6 +462,12 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   await expect(group).toBeVisible();
   if(await disclosure.isVisible())await disclosure.click();
   await expect(group.locator('.session-chat-message-statistics').first()).toHaveAttribute('title',/Total 24,080;/);
+  await group.locator('summary [data-usage="total"]').first().hover();
+  const summary=page.getByRole('tooltip').filter({hasText:'24,080 Token'});
+  await expect(summary.getByText('gpt-6.1-sol',{exact:true})).toHaveCount(1);
+  await expect(summary.getByText('4 轮',{exact:true})).toBeVisible();
+  await expect(summary.getByRole('row')).toHaveCount(4);
+  await page.keyboard.press('Escape');
   const crossing=group.locator('.session-chat-progress-entry').filter({hasText:'跨段的进展'});
   await expect(crossing.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 4,020;/);
   await expect(crossing.locator('time').first()).toHaveAttribute('datetime',at(11));
@@ -496,13 +502,18 @@ test('keeps the shown Item counts and usage within their Progress across consecu
 test('reconciles live Codex API Progress costs when a shared response crosses an accepted input',async({page})=>{
   const session=await setup(page,'codex','detached');
   const turn='crossing-api-turn';
-  writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId}));
+  // The simulated stream owns this live turn. A detached history poll would trigger a competing reconnect.
+  await page.route('**'+session.api+'/conversation?*',route=>route.fulfill({json:{
+    session_id:session.id,native_id:session.nativeId,session_status:'running',session_active:true,messages:[],has_more:false,
+  }}));
   let emit:((frame:unknown)=>void)|undefined;
   await page.routeWebSocket('**/conversation/stream*',socket=>{emit=frame=>socket.send(JSON.stringify(frame));});
   await page.goto('/');
   await expect.poll(()=>!!emit).toBe(true);
   const usage=(total:number,amount:number,requests=1,calls=0)=>({tokens:{total_tokens:total},requests,tool_calls:calls,
-    tool_rounds:calls?1:0,complete:true,coverage:'complete',shared_messages:1,cost:{unit:'USD',basis:'api',amount,complete:true}});
+    tool_rounds:calls?1:0,complete:true,coverage:'complete',shared_messages:1,cost:{unit:'USD',basis:'api',amount,complete:true,
+      tariffs:[{model:'example',requests,multiplier:1,rates:{input:10,cached:0,output:20},
+        tokens:{input:amount*100000,cache:total-amount*100000,output:0,reasoning:0,write5:0,write60:0}}]}});
   const before=usage(21500,0.2),shared=usage(84800,0.6,3,7),firstLive=usage(42000,0.3,1,1);
   const old={id:'old',start_at:at(1),end_at:at(4),end_reason:'input',elapsed_ms:3000};
   const current={id:'current',start_at:at(4),end_at:null,end_reason:null,elapsed_ms:null};
@@ -531,6 +542,11 @@ test('reconciles live Codex API Progress costs when a shared response crosses an
   await expect(oldGroup.getByText(executionUsageLabel)).toHaveCount(0);
   await expect(header(active)).toHaveAttribute('title',/Total 126,800;/);
   await expect(header(active)).toContainText('126.8K (0.90)');
+  await header(active).locator('[data-usage="total"]').hover();
+  const summary=page.getByRole('tooltip').filter({hasText:'126,800 Token'});
+  await expect(summary.getByText('example',{exact:true})).toHaveCount(1);
+  await expect(summary.getByRole('row',{name:'输入 90,000 10 0.9'})).toBeVisible();
+  await page.keyboard.press('Escape');
   const step=active.getByRole('status',{name:'正在执行的进展 2'});
   await expect(step).toContainText('42K (0.30)');
   await expect(step).toContainText('1 round | 1 call');
@@ -851,9 +867,15 @@ test('shows complete estimates with default speed and uses native Fast settings 
   await page.screenshot({path:info.outputPath('usage-hover-1280.png')});
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
+  await page.setViewportSize({width:320,height:700});
+  await row.locator('[data-usage="total"]').click();
+  const details=page.getByRole('tooltip').filter({hasText:'16,621 Token'});
+  await expect(details.getByRole('row')).toHaveCount(4);
+  expect(await details.evaluate(node=>node.scrollWidth===node.clientWidth && node.scrollHeight===node.clientHeight)).toBe(true);
+  await page.keyboard.press('Escape');
   await page.setViewportSize({width:390,height:844});
   await row.locator('[data-usage="output"]').click();
-  const output=page.getByRole('tooltip').filter({hasText:'本项预估金额'});
+  const output=page.getByRole('tooltip').filter({hasText:'输出'});
   await expect(output).toContainText('0.000025 USD');
   expect(await output.evaluate(node=>node.getBoundingClientRect().left>=0 && node.getBoundingClientRect().right<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('usage-hover-390.png')});

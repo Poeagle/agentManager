@@ -1,3 +1,4 @@
+import type {UsageTariffGroup} from '../src/lib/api';
 import {ConversationBoundary} from '../src/components/ConversationBoundary';
 import {fireEvent,render,screen,within} from '@testing-library/react';
 import {describe,expect,it} from 'vitest';
@@ -166,7 +167,9 @@ it('inspects each answer field without rounding, and preserves legacy prices as 
  for(const [key,n,price,amount] of [['total','12,600','2','0.00058392'],['input','2,069','2','0.00037242'],['cache','10,400','0.1','0.0000936'],['reasoning','8','10','0.0000072'],['output','131','10','0.0001179']]){
   fireEvent.mouseEnter(field(key));
   const tip=screen.getByRole('tooltip');
-  for(const text of [n+' Token','example',price+' USD','×0.09',amount+' USD'])expect(tip).toHaveTextContent(text);
+  if(key==='total')expect(within(tip).getByRole('row',{name:'输入 2,069 2 0.00037242'})).toBeVisible();
+  else expect(tip).toHaveTextContent(price+' USD');
+  for(const text of [n+' Token','example','×0.09',amount+' USD'])expect(tip).toHaveTextContent(text);
   if(key==='reasoning')expect(tip).toHaveTextContent('已含在输出');
   fireEvent.mouseLeave(field(key));
   expect(screen.queryByRole('tooltip')).toBeNull();
@@ -181,4 +184,51 @@ it('inspects each answer field without rounding, and preserves legacy prices as 
  expect(screen.getByRole('tooltip')).toHaveTextContent('0.0001179 USD');
  fireEvent.keyDown(field('output'),{key:'Escape'});
  expect(screen.queryByRole('tooltip')).toBeNull();
+});
+
+describe('answer price summary',()=>{
+ const group=(input:number,cache:number,output:number)=>({
+  model:'grok-4.7',requests:1,multiplier:1,rates:{input:2,cached:0.5,output:6},
+  tokens:{input,cache,output,reasoning:null,write5:0,write60:0},
+ });
+ function show(tariffs:UsageTariffGroup[],total_tokens:number,amount:number){
+  render(<ConversationStatisticsLabel statistics={{...base,tokens:{total_tokens},cost:{unit:'USD',complete:true,tariffs,amount}}}/>);
+  fireEvent.mouseEnter(label().querySelector('[data-usage="total"]')!);
+  return within(screen.getByRole('tooltip'));
+ }
+ it('shows one summary for repeated model requests with exact amounts',()=>{
+  const tip=show([group(4223,105472,4492),group(6119,109568,5108),group(11639,115584,4652)],366857,0.294786);
+  expect(tip.getAllByText('grok-4.7')).toHaveLength(1);
+  expect(tip.getByText('3 轮')).toBeVisible();
+  for(const row of ['输入 21,981 2 0.043962','缓存 330,624 0.5 0.165312','输出 14,252 6 0.085512']){
+   expect(tip.getByRole('row',{name:row})).toBeVisible();
+  }
+  expect(tip.getByText('366,857 Token')).toBeVisible();
+  expect(tip.getByText('0.294786 USD')).toBeVisible();
+ });
+ it('keeps 100 rounds in one table and counts requests in pre-aggregated groups',()=>{
+  const tariffs=Array.from({length:99},()=>group(1,2,3));
+  tariffs[0]={...group(2,4,6),requests:2};
+  const tip=show(tariffs,600,0.0021);
+  expect(tip.getByText('100 轮')).toBeVisible();
+  expect(tip.getAllByRole('row')).toHaveLength(4);
+  expect(tip.getByRole('row',{name:'输入 100 2 0.0002'})).toBeVisible();
+ });
+ it('applies the original rate and multiplier before summing mixed models and cache writes',()=>{
+  const second=group(200,0,0);
+  const tip=show([group(100,0,0),{...second,model:'other',multiplier:2,
+   rates:{...second.rates,input:4,cache_write_5m:5,cache_write_1h:8},
+   tokens:{...second.tokens,write5:20,write60:10}}],330,0.00216);
+  expect(tip.getByText('grok-4.7 等 2 个模型')).toBeVisible();
+  expect(tip.getByText('倍率 ×1–2')).toBeVisible();
+  expect(tip.getByRole('row',{name:'输入 300 2–4 0.0018'})).toBeVisible();
+  expect(tip.getByRole('row',{name:'写入 5m 20 5 0.0002'})).toBeVisible();
+  expect(tip.getByRole('row',{name:'写入 1h 10 8 0.00016'})).toBeVisible();
+ });
+ it('distinguishes missing cache prices from a zero subtotal',()=>{
+  const missing=group(1,10,0);
+  const tip=show([group(1,10,0),{...missing,rates:{...missing.rates,cached:null}}],22,0.000009);
+  expect(tip.getByRole('row',{name:'缓存 20 — —'})).toBeVisible();
+  expect(tip.getByRole('row',{name:'输出 0 6 0'})).toBeVisible();
+ });
 });
