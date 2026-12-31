@@ -3193,6 +3193,24 @@ it.each([['test','claude'],['dev-two','codex']])('rejects obsolete queue options
     payload:{request_id:'bad-reply',reply_to:receipt.message_id,after_current_turn:true,text:'不排队回传'}})).statusCode).toBe(400);
 });
 
+it('returns notes and results once to the Pi agent that assigned the task', async () => {
+  tab('pi-source', owner, 'p', 'pi');
+  vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
+  const submit = vi.spyOn(getAgent('pi').input, 'submit').mockResolvedValue(true);
+  const send = async (id: string, payload: Record<string, unknown>) =>
+    (await app.inject({method:'POST', url:base + '/messages', headers:header(id), payload})).json();
+  const task = await send('pi-source', {request_id:'pi-task', target_tab_ids:['test'], intent:'task', text:'检查画面'});
+  const reply_to = task.result.results[0].message_id;
+  for (const intent of ['note', 'result']) {
+    const payload = {request_id:'pi-' + intent, reply_to, intent, text:'画面检查反馈'};
+    const receipt = await send('test', payload);
+    expect(receipt).toMatchObject({result:{results:[{tab_id:'pi-source', status:'submitted'}]}});
+    expect(await send('test', payload)).toEqual(receipt);
+  }
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls.every(call => call[4]?.immediate)).toBe(true);
+});
+
 it('never falls back to queued input when an engine cannot confirm immediate delivery', async () => {
   const { agentDescriptors } = await import('../src/services/agents/registry.js');
   const headers = header('dev-one');
