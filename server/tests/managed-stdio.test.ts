@@ -944,7 +944,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await expect(engine.telemetry.contextBreakdown!({...c,session:{...c.session,created_by_user_id:'different'}})).rejects.toThrow();
     } finally { upstream.mockRestore(); }
   });
-  it('refreshes a changed channel role on resume without resending the catalog or rewriting history', async () => {
+  it('refreshes memory guidance and channel role on resume without resending the catalog or rewriting history', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });
     await engine.input.submit(c, 'resume-check');
@@ -952,11 +952,14 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     await engine.lifecycle.release(c);
     const role = (name: string) => `<agents_channel_role>\n${name}\n</agents_channel_role>`;
     const catalog = '<agents_platform_skills>\nSkill catalog\n</agents_platform_skills>';
+    const guidance = (rule: string) => `<agents_record_guidance>\n${rule}\n</agents_record_guidance>`;
+    const startup = (rule: string, name: string) =>
+      [catalog, `<agents_tab_identity>\n${guidance(rule)}\n</agents_tab_identity>`, role(name)].join('\n\n');
     const journal = new Journal(homeFor(agent, c.nativeId!));
     try {
-      journal.saveStartup([{ id: 'startup:platform', role: 'user', timestamp: null, text: catalog + '\n\n' + role('old') }]);
+      journal.saveStartup([{ id: 'startup:platform', role: 'user', timestamp: null, text: startup('旧记忆规则', 'old') }]);
     } finally { journal.close(); }
-    await engine.launch.prepare({ ...c, platformSkillInstructions: catalog + '\n\n' + role('current') }, '', true);
+    await engine.launch.prepare({ ...c, platformSkillInstructions: startup('主动记录', 'current') }, '', true);
     const calls = vi.spyOn(Rpc.prototype, 'call');
     for (const text of ['next', 'again']) {
       await engine.input.submit(c, text);
@@ -964,9 +967,9 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     }
     const prompts = calls.mock.calls.filter(([method]) => method === 'session/prompt' || method === 'prompt')
       .map(([, params]: any) => params.message ?? (params.prompt ?? params.contentBlocks)[0].text);
-    expect(prompts).toEqual([role('current') + '\n\nnext', 'again']);
+    expect(prompts).toEqual([[guidance('主动记录'), role('current'), 'next'].join('\n\n'), 'again']);
     const page = await engine.history.read(c, { includeContext: true });
-    expect(page!.startup_context?.[0].text).toContain(role('old'));
+    expect(page!.startup_context?.[0].text).toBe(startup('旧记忆规则', 'old'));
     expect(page!.messages.filter(m => m.role === 'user').map(m => m.text)).toEqual(['resume-check', 'next', 'again']);
   });
   it('restores only the first sanitized startup context outside the transcript', async () => {

@@ -43,7 +43,7 @@ it('advertises only usable platform skill entries for filesystem-isolated engine
     for (const agent_id of ['freehand','opencode','deepseek','pi']) {
       getDb().prepare("UPDATE sessions SET cli_type=? WHERE id='tab'").run(agent_id);
       const instructions=(await sessionPlatformTools({...session,agent_id})).platformSkillInstructions;
-      expect(instructions).toContain('无新增价值就不写');
+      expect(instructions).toContain('主动记录');
       expect(instructions).toContain('knowledge-write.md');
     }
     expect(catalog).not.toMatch(/platform_skills\.py|entry: "/);

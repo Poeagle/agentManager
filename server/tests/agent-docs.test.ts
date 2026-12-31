@@ -2461,7 +2461,7 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
   expect(guidance).toMatch(/^> .+/m);
 });
 
-it('leaves planning, delegation and memory lookup to each authorized agent', async () => {
+it('prompts every authorized engine to capture reusable knowledge and review it at task completion', async () => {
   for (const { id } of agentDescriptors()) {
     if (!getAgent(id).launch.supportsPlatformTools) continue;
     const tabId = 'autonomy-' + id;
@@ -2472,7 +2472,11 @@ it('leaves planning, delegation and memory lookup to each authorized agent', asy
     expect.soft(prompt, id).not.toMatch(/复杂任务先复述|任务结束前主动反思|before proceeding/);
     expect.soft(guidance, id).toContain('自主决定');
     expect.soft(platformTurnNotices(prompt), id).toContain(guidance);
-    expect.soft(prompt, id).toContain('memory.search');
+    expect.soft(guidance, id).toMatch(/主动记录.*长期偏好.*纠正.*项目约定.*设计决策.*权限边界.*关键例外.*排障经验.*解决方案/);
+    expect.soft(guidance, id).toMatch(/任务结束前.*复盘.*无需等待用户/);
+    expect.soft(guidance, id).toMatch(/memory\.search.*memory\.update.*memory\.add/);
+    expect.soft(guidance, id).toMatch(/无新价值.*不重复写/);
+    expect.soft(guidance, id).toContain('产品需求不推断为偏好');
     expect.soft(prompt, id).toContain('agents.send');
   }
 });
@@ -2509,8 +2513,10 @@ it.each([
   expect(prompt.match(/`mermaid` 代码块/g)).toHaveLength(1);
   expect(platformTurnNotices(prompt)).toContain(guidance);
   expect(identityBlock).toMatch(/需要交付文件时.*绝对路径链接/);
-  // The user-configured artifact path varies across installations.
-  expect(identityBlock.replace(/^- \*\*产物\*\* .*$/m, '').length).toBeLessThan(1100);
+  expect(prompt.match(/<agents_record_guidance>/g)).toHaveLength(1);
+  expect(identityBlock.match(/^- \*\*记忆\*\* /gm)).toHaveLength(1);
+  expect(guidance).toMatch(/适用条件.*关键依据.*流水账.*临时状态/);
+  expect(guidance).toMatch(/核对写入回执.*无法保存时说明原因/);
   expect(guidance).toMatch(/retention=requested.*memory\.search.*原地更新.*个人.*私有/);
   expect(guidance).toContain('knowledge-write.md');
   expect(guidance).toMatch(/memory\.working.*replace_working.*未完成事项.*约束.*回执 ID/);
@@ -2597,6 +2603,10 @@ it('bounds Codex and Claude startup memory titles while keeping all entries sear
   setRoleGrants('memory-reader', { agent_api: 'read' });
   setUserRoles(other, ['memory-reader']);
   await check('different-owner', 'platformToolInstructions', active);
+  const reader = await sessionPlatformTools(manager.getSession('different-owner')!);
+  const guidance = platformRecordGuidance(reader.platformToolInstructions!);
+  expect(guidance).toContain('自主决定');
+  expect(guidance).not.toMatch(/主动记录|memory\.(add|update)|retention=requested/);
 
   const payload = {
     operation: 'defer', threshold: 40, request_id: 'project-review', reason: 'The entries have distinct uses in this fixture.',
@@ -2620,6 +2630,10 @@ it('publishes independent completion, escalation and immediate delivery in the b
   const entry = await read('SKILL.md');
   expect(entry).toMatch(/核对身份.*`agents\.whoami`.*`capabilities`/);
   expect(entry).toContain('references/mcp.md');
+  expect(entry).toContain('主动记录');
+  const writing = await read('references/knowledge-write.md');
+  expect(writing).toMatch(/任务结束前.*复盘/);
+  expect(writing).toContain('memory.use');
   expect(entry).toMatch(/汇总进展.*include_latest/);
   expect(entry).toMatch(/查项目.*`projects\.list`/);
   expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);

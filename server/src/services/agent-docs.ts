@@ -25,7 +25,7 @@ export const childAgentInstructions = () => [
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
 const recordGuidance = (includeFeedback: boolean) => [
-  '- **记忆** 无新增价值就不写。用户要求记住用 retention=requested。同用途先 memory.search 再原地更新。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
+  '- **记忆** 主动记录有长期复用价值的知识，包括用户的长期偏好与纠正、项目约定、设计决策及理由、权限边界、关键例外、已验证的排障经验和解决方案。任务结束前主动复盘，补记值得下次沿用的新结论，无需等待用户提醒。用户明确要求记住时必须用 retention=requested 保存。写入前先 memory.search 查找并读回相关条目，同用途有变化用 memory.update 原地更新，新用途用 memory.add。保留结论、适用条件和关键依据，无新价值不重复写，跳过流水账和临时状态。核对写入回执，无法保存时说明原因。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
   '- **接续** memory.working / replace_working 可保存未完成事项、约束和原文或回执 ID。笔记仅作线索。',
   '- **协作** agents.send 派工，agents.create 创建。通用流程可沉淀为 Skill。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),
