@@ -47,6 +47,7 @@ test('manage connected agents separately and paste an invitation on narrow scree
         link_id: 'third',
         label: 'Studio',
         status: connected ? 'online' : 'pairing',
+        remote_engine: connected ? 'freehand' : '',
         remote_tab_id: connected ? 'third-remote' : '',
         remote_name: connected ? '测试' : '',
       });
@@ -60,41 +61,79 @@ test('manage connected agents separately and paste an invitation on narrow scree
   await button('远程实例').click();
   await expect(platform.getByText('在线', { exact: true })).toBeVisible();
   const panel = platform.locator('.remote-panel');
-  const capture = async (name: string) => {
-    await page.evaluate(() => document.fonts.ready);
+  const table = panel.getByRole('table', { name: '远程连接' });
+  const form = page.getByRole('dialog', { name: '添加连接', exact: true });
+  const detail = page.getByRole('dialog', { name: '连接详情', exact: true });
+  async function checkList(count: number) {
+    await expect(table.locator('tbody tr')).toHaveCount(count);
+    const widths = await table.evaluate((el) => {
+      const content = el.closest('.settings-panel-content')!;
+      const style = getComputedStyle(content);
+      return {
+        table: el.clientWidth,
+        available: content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+    expect(Math.abs(widths.available - widths.table)).toBeLessThanOrEqual(3);
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await panel.screenshot({ path: info.outputPath(name + '.png') });
-  };
-  await capture('list');
-  await expect(panel.getByRole('combobox')).toHaveCount(0);
-  await button('添加配对').press('Enter');
-  await capture('create');
-  await button('已有配对码').click();
+  }
+  async function checkCenter() {
+    const offset = await form.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return Math.max(
+        Math.abs(r.left + r.right - innerWidth),
+        Math.abs(r.top + r.bottom - innerHeight),
+        el.scrollWidth - el.clientWidth,
+      );
+    });
+    expect(offset).toBeLessThanOrEqual(2);
+  }
+  await checkList(1);
+  await panel.screenshot({ path: info.outputPath('list.png') });
+  await button('添加连接').press('Enter');
+  await checkCenter();
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(button('添加连接')).toBeFocused();
+  await button('添加连接').click();
+  await page.screenshot({ path: info.outputPath('create.png') });
+  await form.getByRole('button', { name: '已有配对码' }).click();
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await capture('join-' + width);
+    await checkCenter();
+    await checkList(1);
+    await form.screenshot({ path: info.outputPath('join-' + width + '.png') });
   }
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.evaluate((text) => navigator.clipboard.writeText(text), address + '\n' + code);
-  await platform.getByLabel('配对码', { exact: true }).press('ControlOrMeta+v');
-  await expect(platform.getByLabel('对方服务地址')).toHaveValue(address);
-  await platform.getByLabel('对方设备备注').fill('Mac');
-  await panel.getByRole('checkbox').check();
-  await button('连接设备').click();
-  await expect(panel.getByText('设计', { exact: true })).toBeVisible();
-  await capture('paired');
-  await button('添加配对').click();
-  await platform.getByLabel('对方设备备注').fill('Studio');
-  await panel.getByRole('checkbox').check();
-  await button('生成配对码').click();
-  await button('复制地址和配对码').click();
+  await form.getByLabel('配对码', { exact: true }).press('ControlOrMeta+v');
+  await expect(form.getByLabel('对方服务地址')).toHaveValue(address);
+  await form.getByLabel('对方设备备注').fill('Mac');
+  await form.getByRole('checkbox').check();
+  await form.getByRole('button', { name: '连接设备' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(table.getByText('设计', { exact: true })).toBeVisible();
+  await checkList(2);
+  await expect(table.locator('tbody tr').first()).toContainText('设计');
+  await panel.screenshot({ path: info.outputPath('paired.png') });
+  await button('添加连接').click();
+  await form.getByLabel('对方设备备注').fill('Studio');
+  await form.getByRole('checkbox').check();
+  await form.getByRole('button', { name: '生成配对码' }).click();
+  await detail.getByRole('button', { name: '复制地址和配对码' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL(page.url()).origin + '\n' + code);
-  await capture('invite-320');
+  await detail.screenshot({ path: info.outputPath('invite-320.png') });
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'midnight'));
-  await capture('invite-dark');
+  await detail.screenshot({ path: info.outputPath('invite-dark.png') });
+  await detail.getByRole('button', { name: '关闭连接详情' }).click();
   connected = true;
   await button('刷新状态').click();
-  await expect(panel.getByText('测试', { exact: true })).toBeVisible();
-  await expect(platform.getByLabel('一次性配对码')).toHaveCount(0);
+  await expect(table.getByText('测试', { exact: true })).toBeVisible();
+  await checkList(3);
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+  await panel.screenshot({ path: info.outputPath('connections.png') });
+  await table.getByRole('row').filter({ hasText: '测试' }).getByRole('button', { name: '详情' }).click();
+  await expect(detail.getByLabel('一次性配对码')).toHaveCount(0);
+  await expect(detail).toContainText('third-remote');
 });

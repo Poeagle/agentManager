@@ -1,22 +1,12 @@
 import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeftRight,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Copy,
-  Eye,
-  EyeOff,
-  Link2,
-  Plus,
-  RefreshCw,
-  Unlink,
-} from 'lucide-react';
+import { ArrowRight, Check, Copy, Eye, EyeOff, Link2, Plus, RefreshCw, Unlink } from 'lucide-react';
 import { addressHelp, inviteIssue, inviteLength, wireAddress } from '../../../server/src/shared/remote-pairing';
 import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { copyConversationText } from '../lib/conversation-clipboard';
+import { Dialog } from './Dialog';
+import { TableFrame } from './table/DataTable';
 import './RemoteInstances.css';
 
 const status = { online: '在线', offline: '等待重连', pairing: '等待配对', disabled: '授权失效' };
@@ -124,11 +114,11 @@ function Invitation({ code, expires }: { code: string; expires?: number | null }
   const loopback = /^(localhost$|127\.|\[::1\]$)/.test(window.location.hostname);
   return (
     <div className="pair-invitation">
-      <strong>在另一台设备打开「设置 → 远程实例」，选择「已有配对码」</strong>
+      <strong>在另一台设备打开「设置 → 远程实例 → 添加连接」，选择「已有配对码」</strong>
       <p>
-        已有连接时先点「添加配对」。把地址和配对码一起粘贴到「配对码」栏。
+        把地址和配对码一起粘贴到「配对码」栏。
         {expires ? '北京时间 ' + formatDisplayTimestamp(expires).slice(11) + ' 失效' : '10 分钟内有效'}
-        ，离开此页后无法找回。
+        ，离开远程实例页后无法找回。
       </p>
       <div className="pair-line">
         <span>本机服务地址</span>
@@ -151,12 +141,14 @@ function PairForm({
   agents,
   busy,
   onSubmit,
+  onCancel,
   clearError,
 }: {
   agents: Agent[];
   busy: boolean;
   onSubmit: (body: PairRequest) => void;
   clearError: () => void;
+  onCancel: () => void;
 }) {
   const [join, setJoin] = useState(false);
   const [code, setCode] = useState('');
@@ -294,21 +286,38 @@ function PairForm({
           <label className="pair-trust">
             <input type="checkbox" required checked={trust} onChange={(e) => setTrust(e.target.checked)} />
             <span>
-              我信任对方，允许其查看此 agent 的名称、引擎和 ID，提交任务并接收结果。
+              我信任对方，允许其查看 agent 名称、引擎和 ID，提交任务并接收结果。
               <strong>对方可用我的权限执行命令。</strong>
             </span>
           </label>
-          <button className="settings-panel-button settings-panel-button--primary" type="submit" disabled={!ready}>
-            {join ? <ArrowRight size={16} /> : <Link2 size={16} />}
-            {busy ? '处理中…' : join ? '连接设备' : '生成配对码'}
-          </button>
+          <div className="pair-actions">
+            <button className="settings-panel-button" type="button" onClick={onCancel}>
+              取消
+            </button>
+            <button
+              className="settings-panel-button settings-panel-button--primary"
+              type="submit"
+              disabled={!ready}
+            >
+              {join ? <ArrowRight size={16} /> : <Link2 size={16} />}
+              {busy ? '处理中…' : join ? '连接设备' : '生成配对码'}
+            </button>
+          </div>
         </div>
       </fieldset>
     </form>
   );
 }
 
-function Connection({
+function ConnectionStatus({ link }: { link: Link }) {
+  return (
+    <span className="pair-status" data-state={link.status} role="status">
+      {link.status === 'pairing' && link.direction === 'outbound' ? '正在连接' : status[link.status]}
+    </span>
+  );
+}
+
+function ConnectionDetails({
   link,
   agent,
   code,
@@ -321,61 +330,43 @@ function Connection({
   busy: boolean;
   revoke: () => void;
 }) {
-  const pending = link.status === 'pairing';
-  const connecting = pending && link.direction === 'outbound';
   return (
-    <div className="pair-entry">
-      <details>
-        <summary>
-          <span className="pair-end">
-            <small>本机 agent</small>
-            <strong>{agent?.name ?? link.tab_id}</strong>
-          </span>
-          <ArrowLeftRight size={17} aria-hidden />
-          <span className="pair-end">
-            <small>远端{link.remote_name ? ' agent · ' + link.label : '设备'}</small>
-            <strong>{link.remote_name || link.label}</strong>
-          </span>
-          <span className="pair-status" data-state={link.status} role="status">
-            {connecting ? '正在连接' : status[link.status]}
-          </span>
-          <span className="pair-detail">
-            详情 <ChevronDown size={14} />
-          </span>
-        </summary>
-        <div className="pair-info">
-          <div>
-            <p>
-              本机 {agent && agent.project + ' · '}
-              {link.tab_id}
-            </p>
-            {link.remote_tab_id && (
-              <p>
-                远端 {link.remote_engine} · {link.remote_tab_id}
-              </p>
-            )}
-          </div>
-          <button type="button" disabled={busy} className="pair-link pair-revoke" onClick={revoke}>
-            <Unlink size={14} />
-            撤销配对
-          </button>
-        </div>
-      </details>
-      {connecting && <p>正在连接对方。若一直未上线，请核对地址、VPN 和配对码有效期。</p>}
-      {pending &&
-        !connecting &&
-        (code ? (
+    <div className="pair-details">
+      <dl>
+        <dt>设备备注</dt>
+        <dd>{link.label}</dd>
+        <dt>本机 agent</dt>
+        <dd>
+          {agent && agent.project + ' · ' + agent.name + ' · '}
+          {link.tab_id}
+        </dd>
+        <dt>远端 agent</dt>
+        <dd>{[link.remote_name, link.remote_engine, link.remote_tab_id].filter(Boolean).join(' · ') || '—'}</dd>
+        <dt>状态</dt>
+        <dd>
+          <ConnectionStatus link={link} />
+        </dd>
+      </dl>
+      {link.status === 'pairing' &&
+        (link.direction === 'outbound' ? (
+          <p>正在连接对方。若一直未上线，请核对地址、VPN 和配对码有效期。</p>
+        ) : code ? (
           <Invitation code={code} expires={link.expires} />
         ) : (
-          <p>等待另一台设备输入配对码。若未保留配对码，请在详情中撤销后重新配对。</p>
+          <p>等待另一台设备输入配对码。若未保留配对码，请撤销后重新添加连接。</p>
         ))}
+      <button type="button" disabled={busy} className="pair-link pair-revoke" onClick={revoke}>
+        <Unlink size={14} />
+        撤销配对
+      </button>
     </div>
   );
 }
 
 export function RemoteInstances({ userId }: { userId: string }) {
-  const [adding, setAdding] = useState(false);
-  const [created, setCreated] = useState<{ code?: string; link_id: string }>();
+  const [dialog, setDialog] = useState<'add' | { id: string }>();
+  const [latestId, setLatestId] = useState<string>();
+  const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const client = useQueryClient();
@@ -393,10 +384,18 @@ export function RemoteInstances({ userId }: { userId: string }) {
   });
   const agents = data?.agents ?? [];
   const links = data?.links ?? [];
-  const latest = links.find((link) => link.link_id === created?.link_id);
+  const latest = links.find((link) => link.link_id === latestId);
   const ordered = latest ? [latest, ...links.filter((link) => link !== latest)] : links;
-  const setup = adding || !links.length;
-  const pending = created?.code && latest?.status === 'pairing';
+  // Drop one-time codes when their connections leave the pending state.
+  const saved = Object.entries(codes);
+  const pending = saved.filter(([id]) => links.some((link) => link.link_id === id && link.status === 'pairing'));
+  if (!busy && pending.length !== saved.length) setCodes(Object.fromEntries(pending));
+  const selected = dialog && dialog !== 'add' ? links.find((link) => link.link_id === dialog.id) : undefined;
+  const localAgent = (link: Link) => agents.find((agent) => agent.id === link.tab_id);
+  function close() {
+    setDialog(undefined);
+    setError('');
+  }
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -431,23 +430,39 @@ export function RemoteInstances({ userId }: { userId: string }) {
             links: [link, ...current.links.filter((l) => l.link_id !== link.link_id)],
           },
       );
-      setCreated(result);
-      setAdding(false);
+      const { code, link_id } = result;
+      setLatestId(link_id);
+      if (code) setCodes((previous) => ({ ...previous, [link_id]: code }));
+      setDialog(code ? { id: link_id } : undefined);
     });
   }
   function revoke(link: Link) {
     if (!window.confirm('撤销与「' + link.label + '」的配对并删除本机收发记录？已提交的任务不会停止。')) return;
     void run(async () => {
       await fetchJSON(url + '/' + link.link_id, { method: 'DELETE' });
-      if (created?.link_id === link.link_id) setCreated(undefined);
+      client.setQueryData<Inventory>(
+        queryKey,
+        (current) =>
+          current && {
+            ...current,
+            links: current.links.filter((item) => item.link_id !== link.link_id),
+          },
+      );
+      close();
     });
   }
+  const alerts = (
+    <>
+      {loadError && <p role="alert">{loadError.message}</p>}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
   return (
     <section className="settings-panel-section remote-panel">
       <div className="settings-panel-section-heading">
         <div>
-          <h4>{setup && data ? '添加配对' : '远程连接'}</h4>
-          {!setup && <p>仅配对的两个 agent 可以互发加密消息。</p>}
+          <h4>远程连接</h4>
+          <p>仅配对的两个 agent 可以互发加密消息。</p>
         </div>
         <div className="pair-actions">
           <button
@@ -456,59 +471,113 @@ export function RemoteInstances({ userId }: { userId: string }) {
             title="刷新状态"
             aria-label="刷新状态"
             disabled={busy || isFetching}
-            onClick={() => {
-              setError('');
-              void refetch();
-            }}
+            onClick={() => void refetch()}
           >
             <RefreshCw size={15} />
           </button>
-          {!!links.length && !pending && (
-            <button
-              type="button"
-              className={'settings-panel-button' + (adding ? '' : ' settings-panel-button--primary')}
-              disabled={busy}
-              onClick={() => {
-                setAdding(!adding);
-                setError('');
-              }}
-            >
-              {!adding && <Plus size={15} />}
-              {adding ? '取消' : '添加配对'}
-            </button>
-          )}
+          <button
+            type="button"
+            className="settings-panel-button settings-panel-button--primary"
+            disabled={!data}
+            onClick={() => setDialog('add')}
+          >
+            <Plus size={15} />
+            添加连接
+          </button>
         </div>
       </div>
-      {loadError && <p role="alert">{loadError.message}</p>}
-      {!data && isFetching && <p role="status">正在读取本机 agent…</p>}
-      {data &&
-        (setup ? (
-          agents.length ? (
-            <PairForm agents={agents} busy={busy} clearError={() => setError('')} onSubmit={create} />
+      {!dialog && alerts}
+      {data ? (
+        <TableFrame
+          label="远程连接"
+          tableClassName="pair-table"
+          fitWidth
+          pagination={false}
+          loading={isFetching}
+          header={
+            <>
+              <th className="pair-extra">本机项目</th>
+              <th>本机 agent</th>
+              <th>远端 agent</th>
+              <th className="pair-extra">远端引擎</th>
+              <th className="pair-label">设备备注</th>
+              <th className="pair-state">状态</th>
+              <th className="pair-operation">操作</th>
+            </>
+          }
+        >
+          {links.length ? (
+            ordered.map((link) => {
+              const agent = localAgent(link);
+              return (
+                <tr key={link.link_id}>
+                  <td className="pair-extra">{agent?.project ?? '—'}</td>
+                  <td>{agent?.name ?? link.tab_id}</td>
+                  <td>{link.remote_name || '—'}</td>
+                  <td className="pair-extra">{link.remote_engine || '—'}</td>
+                  <td className="pair-label">{link.label}</td>
+                  <td>
+                    <ConnectionStatus link={link} />
+                  </td>
+                  <td className="pair-operation">
+                    <button type="button" className="pair-link" onClick={() => setDialog({ id: link.link_id })}>
+                      详情
+                    </button>
+                  </td>
+                </tr>
+              );
+            })
           ) : (
-            <p className="pair-guide">请先打开自己创建且未分享的项目 agent 或网页 superAgent，然后刷新。</p>
-          )
-        ) : (
-          <>
-            {ordered.map((link) => (
-              <Connection
-                key={link.link_id}
-                link={link}
-                agent={agents.find((a) => a.id === link.tab_id)}
-                code={link === latest ? created?.code : undefined}
-                busy={busy}
-                revoke={() => revoke(link)}
-              />
-            ))}
-            {links.some((l) => l.status === 'online') && (
-              <p className="pair-guide">可以问本机 agent「有哪些远程 agent 在线？」</p>
-            )}
-          </>
-        ))}
-      {created && !latest && !busy && !loadError && !adding && (
-        <p role="status">配对已过期或已撤销，请重新配对。</p>
+            <tr>
+              <td className="pair-empty" colSpan={7}>
+                暂无远程连接，点击「添加连接」开始配对。
+              </td>
+            </tr>
+          )}
+        </TableFrame>
+      ) : (
+        isFetching && <p role="status">正在读取本机 agent…</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {links.some((link) => link.status === 'online') && (
+        <p className="pair-guide">可以问本机 agent「有哪些远程 agent 在线？」</p>
+      )}
+      {dialog && (
+        <Dialog
+          title={dialog === 'add' ? '添加连接' : '连接详情'}
+          appearance="manager"
+          size="lg"
+          width={680}
+          onClose={close}
+          busy={busy}
+        >
+          <div className="settings-panel-section remote-panel">
+            {dialog === 'add' ? (
+              agents.length ? (
+                <PairForm
+                  agents={agents}
+                  busy={busy}
+                  clearError={() => setError('')}
+                  onSubmit={create}
+                  onCancel={close}
+                />
+              ) : (
+                <p className="pair-guide">请先打开自己创建且未分享的项目 agent 或网页 superAgent，然后刷新。</p>
+              )
+            ) : selected ? (
+              <ConnectionDetails
+                link={selected}
+                agent={localAgent(selected)}
+                code={codes[selected.link_id]}
+                busy={busy}
+                revoke={() => revoke(selected)}
+              />
+            ) : (
+              <p role="status">配对已过期或已撤销，请重新添加连接。</p>
+            )}
+            {alerts}
+          </div>
+        </Dialog>
+      )}
     </section>
   );
 }
