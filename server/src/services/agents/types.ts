@@ -927,6 +927,8 @@ export interface AgentCollaborationEnvironment {
   agent_id: string;
   environment_id: string;
   name: string;
+  /** When present, launch can resolve an omitted model_id to this model. */
+  default_model_id?: string;
   models: Array<{model_id: string; reasoning_efforts: string[]; service_tiers: string[]; default_reasoning_effort?: string}>;
   quota?: unknown;
   status?: string;

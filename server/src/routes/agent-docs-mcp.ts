@@ -325,7 +325,7 @@ const agents = z.strictObject({
   tab_id: tabId.optional().describe('Target agent ID from list, or source_tab_id for this agent. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
-  execution: create.shape.execution.describe('Optional on create. update_controls requires at least one of model_id, reasoning_effort or service_tier and accepts only those fields.'),
+  execution: create.shape.execution.describe('Omit on create for launch defaults. Create with reasoning_effort alone if the default model supports it. Codex also needs model_id. update_controls accepts one or more of model_id, reasoning_effort, service_tier.'),
   environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Enabled ID with can_control=true from environments. Pass back for models or switch_environment.'),
   expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
   model: switchTabEnvironment.shape.model.describe('Omit both to keep current settings or use model and effort from target catalog.'),
@@ -759,7 +759,7 @@ function agentCapabilityRegistry(call: TabApi) {
     }});
   };
   register('agents', {
-    description: 'Use projects.running for live work. List (include_latest=true for excerpts), dispatch, reply or manage agents. Check has_unreturned_task first. Busy non-steerable agents store task replies in inbox without waking. Project notices and schedule results allow notification only. Check uncertain writes via operation with original request_id.',
+    description: 'Use projects.running for live work. List (include_latest=true for excerpts), dispatch, reply or manage agents. Busy non-steerable agents store task replies in inbox without waking. Project notices and schedule results allow notification only. Check uncertain writes via operation with original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

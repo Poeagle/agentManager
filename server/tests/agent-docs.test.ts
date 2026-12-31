@@ -2646,7 +2646,7 @@ it('publishes independent completion, escalation and immediate delivery in the b
   expect(mcp).toMatch(/## history\s+`search` 查当前 agent 归档/);
 });
 
-it('publishes budget-aware child allocation and supported examples in the built-in skill', async () => {
+it('publishes optional execution choices without mandatory lookups or model rankings', async () => {
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   const url = '/api/integrations/agent-docs';
   const collaboration = await app.inject({ url, query: { file: 'references/collaboration.md' }, headers: { cookie } });
@@ -2655,18 +2655,27 @@ it('publishes budget-aware child allocation and supported examples in the built-
   const reference = await app.inject({ url, query: { file: 'references/allocation.md' }, headers: { cookie } });
   expect(reference.statusCode).toBe(200);
   const guidance = reference.json().content;
-  expect(guidance).toMatch(/用户授权.*预算.*agents\.meter/);
-  expect(guidance).toMatch(/`gpt-6\.2-sol`.*`high`/);
-  expect(guidance).toMatch(/`gpt-6-luna`.*`max`/);
-  expect(guidance).toContain('--reasoning-effort high --service-tier default');
-  expect(guidance).toContain('"model_id": "gpt-6.2-sol", "reasoning_effort": "high", "service_tier": "default"');
-  expect(guidance).toContain('"model_id": "gpt-6-luna", "reasoning_effort": "max", "service_tier": "default"');
+  expect(guidance).toContain('省略 `execution`');
+  expect(guidance).toContain('直接调用 `agents.update_controls`');
+  expect(guidance).toMatch(/Freehand.*仅传.*reasoning_effort/);
+  expect(guidance).toMatch(/Codex.*model_id/);
+  const lifecycle = await app.inject({ url, query: { file: 'references/lifecycle.md' }, headers: { cookie } });
+  expect(lifecycle.statusCode).toBe(200);
+  for (const content of [guidance, lifecycle.json().content])
+    expect(content).not.toMatch(/gpt-6|下调模型|显式填写按预算|会拒绝跨 Provider|先调用 `agents.execution_options`/);
 });
 
 it('finds the intended API from a task and reads only the selected definition', async () => {
   const url = base + '/apis';
   const headers = header('dev-one');
   const request = (query: Record<string, string>) => app.inject({ url, query, headers });
+  for (const [q, method, path] of [
+    ['派工默认模型和推理强度', 'GET', '/execution-options'],
+    ['只指定推理强度创建 agent', 'POST', '/tabs'],
+  ]) {
+    const found = await request({ q, method, limit: '1' });
+    expect(found.json().endpoints[0].endpoint_id).toBe(method + ' ' + base + path);
+  }
   const runs = 'GET /api/agent-docs/scheduled-tasks/:id/runs';
   for (const q of ['定时任务重启恢复', '查看定时任务最近运行记录', '定时任务 运行历史', '计划任务执行记录', 'scheduled task run history']) {
     const response = await request({ q, method: 'GET' });
@@ -3391,7 +3400,10 @@ it('never falls back to queued input when an engine cannot confirm immediate del
       expect(receipt, id).toMatchObject({result:{results:[{tab_id:target,status}]}});
       expect(await send()).toEqual(receipt);
       expect(submit).toHaveBeenCalledTimes(1);
-      expect(submit.mock.calls[0][4]).toEqual({immediate:true});
+      expect(submit.mock.calls[0][4]).toEqual({
+        immediate: true,
+        ...(input.supportsProjectAutomation && { projectAutomation: { userId: owner, projectId: 'p' } }),
+      });
     }
   }
 });

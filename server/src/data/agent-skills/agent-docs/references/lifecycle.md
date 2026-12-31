@@ -22,13 +22,11 @@ python3 scripts/platform_api.py stop-child-turn --request-id="$request_id" \
 `POST /tabs` 对应 `create-tab`。项目 agent 省略参数时继承当前项目、引擎和账号。指定 `project_id` 可在其他授权项目创建独立 agent，同项目创建的仍为子 agent。需要自选配置时按[资源分配](allocation.md#资源分配)选择授权的引擎、账号和模型。用有辨识度的任务或角色命名，例如 Jira 工单号。
 
 ```sh
-# Codex 示例。先确认当前 Provider 支持所列配置。
 : "${request_id:?先生成并记录本次请求 ID}"
 python3 scripts/platform_api.py create-tab <<JSON
 {
   "request_id": "$request_id",
   "name": "DBM-1234 排查",
-  "execution": {"model_id": "gpt-6.2-sol", "reasoning_effort": "high", "service_tier": "default"},
   "initial_message": "排查 DBM-1234。复现并记录环境、证据和影响范围，完成后回传结论。"
 }
 JSON
@@ -36,8 +34,8 @@ JSON
 
 - `request_id` 和 `name` 必填。`initial_message` 可省略，省略时创建空白 agent。首条任务附有平台生成的 `message_id` 与发起方 `source_tab_id`。接收方用原 `message_id` 作为 `reply_to`。
 - 首条任务属于 [并行协作批次](batches.md)时，同时提交 `initial_message` 和 `batch_id`。
-- 创建 Codex 子 agent 时通过 `execution` 显式填写按预算选择的 `model_id`、`reasoning_effort` 和 `service_tier`。其他 Agent 按当前 Provider 提供的能力填写。若请求仍带 `agent_id` 或 `environment_id`，其值与创建者匹配，平台会拒绝跨 Provider 或跨账号的创建。
-- 用响应 `result` 里的 `tab_id`、`launch_status`、`applied_execution` 和 `initial_message_status` 分别核对 agent、启动、配置和首条任务。返回的 `parent_tab_id` 为本次创建者。启动状态可为 `ready`、`starting`、`rejected` 或 `unknown`。未提交首条任务时其状态为 `null`。已进入投递流程的首条任务带有 `initial_message_id`。投递状态见 [消息投递](messages.md)。
+- 可省略 `execution` 使用启动默认值。需要指定引擎、账号、模型或推理强度时见[新建子 agent](allocation.md#新建子-agent)。
+- 用响应 `result` 里的 `tab_id`、`launch_status`、`applied_execution` 和 `initial_message_status` 分别核对 agent、启动、配置和首条任务。同项目子 agent 的 `parent_tab_id` 为创建者，跨项目创建时为空。启动状态可为 `ready`、`starting`、`rejected` 或 `unknown`。未提交首条任务时其状态为 `null`。已进入投递流程的首条任务带有 `initial_message_id`。投递状态见 [消息投递](messages.md)。
 - 已有 `tab_id` 且首条任务明确被拒绝时，解决原因后向这个 agent 补发。明确拒绝的启动按错误类型处理，例如权限不足、配置不可用、达到 agent 上限。启动或首条任务结果待确认时用原请求 ID 查询。
 
 ```sh

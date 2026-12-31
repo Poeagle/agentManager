@@ -922,9 +922,10 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
       const logs = {resource:'scheduled_task',operation:'logs',
         path_params:{id:created.json().task.id,runId:run.json().run.id},query:{after:0}};
       expect((await invocation(logs)).statusCode).toBe(404);
-      expect((await call({action:'call',...logs})).structuredContent).toMatchObject({
-        data:{entries:[{stream:'stdout',text:expect.stringContaining('Daily usage: 300 tokens')}]},
-      });
+      // A single print can emit the trailing newline in a separate pipe read.
+      const output = (await call({action:'call',...logs})).structuredContent as {data:{entries:{stream:string;text:string}[]}};
+      expect(output.data.entries.every(entry => entry.stream === 'stdout')).toBe(true);
+      expect(output.data.entries.map(entry => entry.text).join('').trimEnd()).toBe(report.result.summary);
     } finally { config.port = previous; }
 
     // A newly published disk generation is only visible after a background rebuild.

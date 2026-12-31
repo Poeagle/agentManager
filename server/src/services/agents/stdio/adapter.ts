@@ -1,4 +1,4 @@
-import { type ModelSource } from '../model-source.js';
+import { type ModelChoice, type ModelSource } from '../model-source.js';
 import { standbyLifetimeMs, stdioStandby } from './standby.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
@@ -34,6 +34,12 @@ export function stdioAdapter(
   registerApiSource(id);
   const { source, management, providers: available, metadataFor } = managedProviders(id, owner, driver.modelLimits);
   const providers: NonNullable<import('../types.js').AgentEnvironmentPort['choices']> = available;
+  // Use the same model capabilities for discovery, startup and in-place changes.
+  function effortsFor(selected: ModelChoice) {
+    let chat: boolean | undefined;
+    return (model: string) => controlEfforts(selected.reasoning_efforts?.[model]
+      ?? reasoningEfforts(model, chat ??= source.route(selected.id).chat));
+  }
   const descriptor: AgentDefinition['descriptor'] = {
     id,
     label,
@@ -263,18 +269,24 @@ export function stdioAdapter(
       collaborationOptions: async (user, _project, quota, env) =>
         providers(user)
           .filter((p) => !env || p.id === env)
-          .map((p) => ({
-            agent_id: id,
-            environment_id: p.id,
-            name: p.name,
-            models: p.models.map((model_id) => ({ model_id, reasoning_efforts: p.reasoning_efforts?.[model_id] ?? [], service_tiers: [] })),
-            ...(quota ? { quota: { status: 'unknown' as const, windows: [] } } : {}),
-          })),
+          .map((p) => {
+            const efforts = effortsFor(p);
+            return {
+              agent_id: id,
+              environment_id: p.id,
+              name: p.name,
+              default_model_id: p.defaultModel,
+              models: p.models.map((model_id) => ({ model_id, reasoning_efforts: efforts(model_id), service_tiers: [] })),
+              ...(quota ? { quota: { status: 'unknown' as const, windows: [] } } : {}),
+            };
+          }),
       validateCollaborationLaunch: async (user, _project, s) => {
         const p = providers(user).find((item) => item.id === s.environment_id);
-        if (!p || (s.reasoning_effort && !p.reasoning_efforts?.[s.model_id || p.defaultModel]?.includes(s.reasoning_effort)) || s.service_tier || (s.model_id && !p.models.includes(s.model_id)))
+        const model = s.model_id ?? p?.defaultModel;
+        if (!p || !model || !p.models.includes(model) || s.service_tier ||
+            (s.reasoning_effort && !effortsFor(p)(model).includes(s.reasoning_effort)))
           return { error: '无权使用所选 Provider 或模型配置不可用' };
-        return { preference: { model: s.model_id || p.defaultModel, effort: s.reasoning_effort || '' } };
+        return { preference: { model, effort: s.reasoning_effort || '' } };
       },
       prepare: async (c, task, resume, clientId, executionInput) => {
         const blank = !resume && !task && c.engineTransfer?.sourceNativeId
@@ -321,9 +333,7 @@ export function stdioAdapter(
       validate: async (c, raw) => {
         const value = raw as Partial<ModelPreference> | null;
         const selected = provider(source, c);
-        const efforts = value?.model
-          ? controlEfforts(selected.reasoning_efforts?.[value.model] ?? reasoningEfforts(value.model, source.route(selected.id).chat))
-          : [];
+        const efforts = value?.model ? effortsFor(selected)(value.model) : [];
         if (
           !value ||
           typeof value.model !== 'string' ||
@@ -362,10 +372,10 @@ export function stdioAdapter(
         const selected = provider(source, c);
         const preference = runtime ?? storedModel(id, c);
         const model = preference?.model ?? null;
-        const chat = source.route(selected.id).chat;
+        const efforts = effortsFor(selected);
         const metadata = metadataFor(selected.id);
         const choices = selected.models.map((model) => {
-          const levels = controlEfforts(selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat));
+          const levels = efforts(model);
           return {
             model,
             name: model,

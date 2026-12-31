@@ -1500,6 +1500,51 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       .rejects.toMatchObject({submission:'rejected', message:expect.stringContaining('当前模型不支持图片')});
     expect((await engine.history.read(context, {}))!.messages).toEqual([]);
   });
+  it('dispatches an effort-only first task on the provider default without a model lookup by the caller', async () => {
+    const model = 'gpt-6.3-astra';
+    const fields = { ...data.fields, defaultModel: model, models: [model, 'model2'] };
+    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
+      payload: { ...data, fields } })).statusCode).toBe(200);
+    const { session } = (await create(binding)).json();
+    const token = agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const dispatch = async (request_id: string, reasoning_effort: string) => {
+      const response = await app.inject({ method: 'POST', url: '/api/agent-docs/tabs',
+        headers: { authorization: 'Bearer ' + token },
+        payload: { request_id, name: 'Review', execution: { reasoning_effort }, initial_message: 'verify' } });
+      expect(response.statusCode).toBe(200);
+      return response.json().result;
+    };
+    expect(await dispatch('invalid-effort', 'invalid')).toMatchObject({
+      launch_status: 'rejected', initial_message_status: 'rejected',
+    });
+    const result = await dispatch('valid-effort', 'medium');
+    expect(result, result.reason).toMatchObject({
+      launch_status: 'ready', applied_execution: { agent_id: agent, model_id: model, reasoning_effort: 'medium' },
+      initial_message_status: 'submitted', initial_message_id: expect.any(String),
+    });
+    expect(await dispatch('valid-effort', 'medium')).toEqual(result);
+    const read = engine.controls.read.bind(engine.controls);
+    const controls = vi.spyOn(engine.controls, 'read').mockImplementation(async context =>
+      ({ ...await read(context), effort: 'low' }));
+    try {
+      expect(await dispatch('mismatched-effort', 'medium')).toMatchObject({
+        launch_status: 'ready', applied_execution: { model_id: model, reasoning_effort: 'low' },
+        initial_message_status: 'rejected', reason: '启动配置尚未确认',
+      });
+    } finally { controls.mockRestore(); }
+    const options = async () => (await app.inject({ url: '/api/agent-docs/execution-options',
+      headers: { authorization: 'Bearer ' + token } })).json().environments[0];
+    expect(await options()).toMatchObject({ default_model_id: model, models: [
+      { model_id: model, reasoning_efforts: ['default', 'low', 'medium', 'high'] },
+      { model_id: 'model2', reasoning_efforts: [] },
+    ] });
+    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
+      payload: { ...data, fields: { ...fields, protocol: 'chat_completions' } } })).statusCode).toBe(200);
+    expect((await options()).models[0].reasoning_efforts).toEqual([]);
+    expect(await dispatch('unsupported-effort', 'medium')).toMatchObject({
+      launch_status: 'rejected', initial_message_status: 'rejected',
+    });
+  });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
     const model = 'gpt-6.3-astra';
     const edit = (protocol: string) => app.inject({

@@ -1851,7 +1851,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const runtime = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(id)}/controls`).catch(() => null);
         state.applied_execution = { ...sourceExecution(current), model_id: runtime?.model ?? null,
           reasoning_effort: runtime?.effort ?? null, service_tier: runtime?.service_tier ?? null };
-        if (launchPreference && (!runtime || runtime.model !== model_id ||
+        if (launchPreference && (!runtime?.model || (model_id !== undefined && runtime.model !== model_id) ||
             reasoning_effort && runtime.effort !== reasoning_effort ||
             service_tier && (runtime.service_tier || 'default') !== service_tier)) {
           return { ...state, initial_message_status: input.initial_message ? 'rejected' : null, reason: '启动配置尚未确认' };

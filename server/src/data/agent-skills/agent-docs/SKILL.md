@@ -24,7 +24,7 @@ MCP 清单保留动作和字段，已知参数可直接调用。参数不确定�
 | 跨机器派工或回传 | 用 `agents.remote_list` 查当前 agent 的已配对实例，`agents.remote_send` 发送任务或回传。[远程实例](references/collaboration.md#远程实例) | 配对失败由管理员在网页核对地址和 80 字符配对码。核对连接、消息 ID、投递状态和结果证据 |
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 跨项目创建 agent、选择引擎和账号、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
-| 切换 Codex 账号或调整模型（含 openCode、dsh、Pi 或 Freehand） | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |
+| 切换 Codex 账号或调整模型（含 openCode、dsh、Pi 或 Freehand） | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 按回执核对设置，换号核对历史连续性 |
 | 跨项目移动 agent | 查 `session.move_project`，核对目标项目和当前原生标识。[移动与验收](references/engine.md#移动到项目) | 核对原 agent、目标项目、新原生标识与历史 |
 | 切换 Engine 或同引擎切换账号 | Codex、Claude Code、OpenCode、dsh、Pi、Freehand 直接查 `session.switch_engine`（预热仅限网页），按用户选择[迁移历史](references/engine.md) | 核对目标引擎、模型和对话 |
 | 查本人未读消息与项目角标 | [站内通知](references/api.md#站内通知与程序结果已读) | 用 `notification.list` 查未读和待处理项 |
