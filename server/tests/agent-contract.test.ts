@@ -121,6 +121,7 @@ describe('Agent API contract', () => {
         .toContain('archives and deletes the previous conversation');
     }
     for (const path of ['/api/sessions/:id/controls','/api/sessions/:id/conversation/stream']) {
+      expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('usage.costs');
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('last.total_tokens');
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('openCode, dsh, Pi and Freehand');
     }

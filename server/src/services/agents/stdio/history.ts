@@ -18,6 +18,7 @@ export type Binding = { owner: string; remote: string; model: string; effort?: s
 export type Receipt = {
   visible?: VisibleCounts;
   history?: VisibleCounts;
+  costs?: ConversationUsage['costs'];
   total: ConversationUsage['total'];
   last: ConversationUsage['last'];
   observed_at: string | null;
@@ -35,7 +36,22 @@ function addReceipt(previous: Receipt | undefined, message: AgentMessage, last?:
       total[key] = a === null || b === null ? null : a + b;
     }
   }
+  // Use only the closing turn snapshot. Step and conclusion statistics overlap it.
+  const costs = previous?.costs?.map(cost => ({ ...cost })) ?? [];
+  const estimate = stats.cost;
+  const amount = estimate?.amount;
+  const known = amount != null && Number.isFinite(amount) && amount >= 0;
+  const complete = (!previous || (costs.length > 0 && costs.every(cost => cost.complete)))
+    && known && estimate?.complete === true && stats.complete;
+  for (const cost of costs) cost.complete = complete;
+  if (known && estimate) {
+    const { unit, basis } = estimate;
+    const same = costs.find(cost => cost.unit === unit && cost.basis === basis);
+    if (same) same.amount = (same.amount ?? 0) + amount;
+    else costs.push({ unit, basis, amount, complete });
+  }
   return {
+    costs,
     total,
     last: publicTokenCounters(last ?? (stats.requests === 1 ? stats.tokens : null)),
     observed_at: stats.item_at ?? message.timestamp,
@@ -133,14 +149,23 @@ export class Journal {
   receipt(): Receipt | undefined {
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").get()) {
       const row = this.db.prepare('SELECT body FROM usage WHERE id=1').get() as { body: string } | undefined;
-      return row && JSON.parse(row.body);
+      if (!row) return;
+      const receipt: Receipt = JSON.parse(row.body);
+      if (!receipt.costs) receipt.costs = this.legacyReceipt()?.costs ?? [];
+      return receipt;
     }
+    return this.legacyReceipt();
+  }
+  private legacyReceipt() {
     // Old journals contain per-turn counters only. A truncated page must never
     // be presented as the whole session. New writes checkpoint totals atomically.
     const page = this.page('', { limit: 500 });
     let result: Receipt | undefined;
     for (const message of page.messages) result = addReceipt(result, message);
-    if (result && page.has_more) result.total = publicTokenCounters(null);
+    if (result && page.has_more) {
+      result.total = publicTokenCounters(null);
+      for (const cost of result.costs ?? []) cost.complete = false;
+    }
     return result;
   }
   contextReceipt(): Receipt {

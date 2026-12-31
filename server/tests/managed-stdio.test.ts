@@ -766,11 +766,12 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const check = async (state: string) => expect((await engine.runtime.read(c)).state).toBe(state);
     await check('ready');
     const log = new Journal(homeFor(agent, c.nativeId!));
-    const save = (phase?: 'commentary' | 'final' | 'error', text = 'reply') => {
+    const save = (phase?: 'commentary' | 'final' | 'error', text = 'reply', unit: string | null = 'USD') => {
       const id = randomUUID().replaceAll('-', '');
       log.save({ id, turn_id: id, role: phase ? 'assistant' : 'user', text, timestamp: new Date().toISOString(),
         phase, ...(phase === 'final' || phase === 'commentary' ? { statistics: {
           turn_id: id, message_id: id, sequence: 0, complete: true, requests: 1, tool_calls: 0, tool_rounds: 0,
+          cost: unit ? { amount: 0.125, unit, basis: 'api', complete: true } : null,
           tokens: { input_tokens: 100, cached_input_tokens: 50, output_tokens: 7, total_tokens: 107 },
         } } : {}) });
     };
@@ -782,7 +783,11 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       save('final');
       await check('idle');
       const legacy = new Database(join(log.home, 'public.sqlite'), { fileMustExist: true });
-      try { legacy.exec('DROP TABLE IF EXISTS usage'); } finally { legacy.close(); }
+      try {
+        legacy.exec("UPDATE usage SET body=json_remove(body,'$.costs')");
+        expect((await engine.controls.read(c)).usage).toMatchObject({costs:[{amount:0.125,unit:'USD',complete:true}]});
+        legacy.exec('DROP TABLE IF EXISTS usage');
+      } finally { legacy.close(); }
       expect((await engine.controls.read(c)).usage?.total.total_tokens).toBe(107);
       save('error');
       await check('failed');
@@ -792,12 +797,25 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(log.receipt()?.total.total_tokens).toBe(107);
       save('final');
       await check('idle');
-      const expected = { total: { total_tokens: 214, cached_input_tokens: 100 }, last: { total_tokens: 107 } };
+      const expected = { costs:[{amount:0.25,unit:'USD',basis:'api',complete:true}], total: { total_tokens: 214, cached_input_tokens: 100 }, last: { total_tokens: 107 } };
       expect((await engine.controls.read(c)).usage).toMatchObject(expected);
       expect((await engine.telemetry.read(c)).usage).toMatchObject(expected);
       const frames: unknown[] = [];
       engine.stream.observe(c, frame => { if (frame.type === 'usage') frames.push(frame); })();
       expect(frames).toMatchObject([{ native_id: c.nativeId, usage: expected }]);
+      const url = `/api/sessions/${session.id}/controls`;
+      expect((await app.inject({ url, headers: { cookie } })).json().usage).toMatchObject(expected);
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      const outsider = createUser({username:'other-reader',password:'password2'}).id;
+      const denied = await app.inject({url, headers:{cookie:'agentmanager_session='+createSession(outsider)}});
+      expect(denied.statusCode).toBe(404);
+      expect(denied.body).not.toContain('costs');
+      save('final','unpriced',null);
+      save('final','another currency','CNY');
+      expect(log.receipt()?.costs).toEqual([
+        {unit:'USD',basis:'api',amount:0.25,complete:false},
+        {unit:'CNY',basis:'api',amount:0.125,complete:false},
+      ]);
       await expect(engine.telemetry.read({ ...c, session: { ...c.session, created_by_user_id: 'someone-else' } })).rejects.toThrow();
     } finally {
       log.close();

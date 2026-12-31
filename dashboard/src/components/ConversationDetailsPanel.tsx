@@ -1,6 +1,6 @@
 import type { ConversationControlsData } from '../lib/api';
 import { coverageReason, intervalCoverageText, recordedCachePercent, uncachedInputTokens, type SessionMetadata } from '../lib/session-metadata';
-import { conversationCostHeading, formatConversationCost } from './estimated-token-cost';
+import { conversationCostHeading, formatConversationCost, sessionReceiptCost } from './estimated-token-cost';
 import { TableFrame } from './table/DataTable';
 import './ConversationDetailsPanel.css';
 
@@ -58,10 +58,11 @@ export function ConversationDetailsPanel({usage, model, state, statusTitle, meta
       title: context === null ? undefined : `${counts(usage?.last.total_tokens)} / ${counts(usage?.window)} Token`},
   ];
   const cost = metadata?.totals?.cost;
+  const receiptCost = !metadata && sessionReceiptCost(usage?.costs);
   const counters: ConversationDetailRow[] = [
     {label: '会话状态', value: state, title: statusTitle ?? undefined},
     {label: '当前模型', value: model},
-    {label: conversationCostHeading(cost, billingMode), value: cost?.amount == null ? '未提供' : formatConversationCost(cost), credits: true,
+    {label: conversationCostHeading(cost, billingMode), value: receiptCost || (cost?.amount == null ? '未提供' : formatConversationCost(cost)), credits: true,
       title: cost ? `费率 ${cost.rate_date ?? '未知'}${cost.complete ? '' : ' · 费率或用量覆盖不完整'}` : undefined},
     {label: '模型请求（Round）', value: counts(metadata?.totals?.requests)},
     {label: '用户输入 / 已完成问答', value: metadata ? `${counts(metadata.user_inputs)} / ${counts(metadata.completed_turns)}` : '—'},

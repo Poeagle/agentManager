@@ -9,7 +9,7 @@ import {ensureClaudeRuntime, releaseClaudeRuntime} from '../src/services/agents/
 import {saveEngineHistory} from '../src/services/engine-transfer.js';
 import {engineHistoryBlock} from '../src/shared/conversation-context.js';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-import { authHook,createSession,createUser } from '../src/auth.js';
+import { authHook,createSession,createUser,setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { saveFeatureLimits } from '../src/services/feature-permissions.js';
@@ -30,7 +30,8 @@ import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { detachManagedAgent } from '../src/services/agents/host.js';
 import { AgentAccountHandoffError, AgentSubmissionError } from '../src/services/agents/submission.js';
-import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import * as dreams from '../src/services/knowledge-dreams.js';
+import { agentDocsLaunch, agentDocsAllowed, channelRequestId, channelReportPending } from '../src/services/agent-docs.js';
 import { getAgentDocsBatch, openAgentDocsBatch } from '../src/services/agent-docs-batches.js';
 import { listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import * as manager from '../src/services/session-manager.js';
@@ -2121,4 +2122,101 @@ describe('agent notification delivery',()=>{
       expect(notices()).toMatchObject([{status:'sent'}]);
     }finally{setBotTransport(channel.id)}
   });
+});
+
+it.each(['wecom_bot','qq'] as const)('dream turn gate for a projectless superAgent (%s)',async kind=>{
+  const db=getDb();
+  db.prepare("UPDATE users SET role='member' WHERE id=?").run(userId);
+  setUserRoles(userId,['member']);
+  const channel=boundChannel(kind);
+  const incomingUser=(messageId:string)=>acceptChannelMessage(channel,{chatId:'handoff',externalUserId:'external-owner',messageId,
+    content:'查看指定项目梦境，不执行整理',replyContext:{received_at:Date.now()}});
+  const chat=incomingUser('request');
+  createProject();
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('other','目标','/test/other',?)").run(otherUserId);
+  const grant=(accessLevel:'write'|'read'|null)=>setProjectToolAccess({projectId:'other',userId,accessLevel,
+    canSession:false,canTerminal:false,sessionClients:[],grantedBy:otherUserId});
+  grant('write');
+  mockIdleChannel();
+  vi.spyOn(manager,'spawnSession').mockImplementation(async id=>{
+    db.prepare("UPDATE sessions SET native_session_id='coordinator',status='running' WHERE id=?").run(id);
+  });
+  const session=await ensureChannelSession(getConversation(chat.conversation_id)!,userId);
+  const live=()=>manager.getSession(session.id)!;
+  expect(live().project_id).toBeNull();
+  const headers=(id:string)=>({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+  const auth=headers(session.id);
+  const call=async(name:string,args:object,actor=auth)=>{
+    const res=await app.inject({method:'POST',url:'/api/agent-docs/mcp',headers:{...actor,accept:'application/json, text/event-stream'},
+      payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}});
+    expect(res.statusCode).toBe(200);
+    const body=JSON.parse(res.body.match(/^data: (.*)$/m)?.[1]??res.body);
+    return body.result;
+  };
+  const dream=()=>call('memory',{action:'dream',scope:'project',project_id:'other'});
+  const ok={structuredContent:{version:0,inventory:{memories:0}}};
+  const submit=vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+  const empty={messages:[],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'};
+  const read=vi.spyOn(reader,'readConversation').mockResolvedValue(empty);
+  const readDream=dreams.readDream;
+  const inspect=vi.spyOn(dreams,'readDream');
+  const tick=async()=>{worker.tick();await worker.drain();};
+  const settle=async(turn_id:string)=>{
+    const [,text,client_id]=submit.mock.calls.filter(c=>c[0].nativeId==='coordinator').at(-1)!;
+    read.mockResolvedValue({...empty,messages:[{id:'in'+turn_id,role:'user',client_id,turn_id,text,timestamp:null},
+      {id:'out'+turn_id,role:'assistant',phase:'final',turn_id,text:turn_id==='report'?'NO_REPLY':'已收到',timestamp:null}]});
+    wakeChannelSession(session.id);
+    await reconcileChannelSession(session.id,Date.now());
+    await tick();await tick();read.mockResolvedValue(empty);
+  };
+  setBotTransport(channel.id,{status:{state:'connected',message:'',updated_at:''},deliver:async(_chat,content)=>content});
+  try {
+    await tick();
+    expect(channelRequestId(live())).toBe(chat.message_id);
+    expect(agentDocsAllowed(live(),'write')).toBe(true);
+    expect(await dream()).toMatchObject(ok);
+    expect(inspect).toHaveBeenCalledOnce();
+    const sent=await call('agents',{action:'send',request_id:'delegate',target_tab_ids:['s-channel'],intent:'task',text:'核对结果'});
+    expect(sent).toMatchObject({structuredContent:{result:{results:[{status:'submitted'}]}}});
+    const task=sent.structuredContent.result.results[0].message_id;
+    await settle('user');
+    const reply=await call('agents',{action:'reply',request_id:'return',intent:'result',reply_to:task,text:'核对完成'},headers('s-channel'));
+    expect(reply).toMatchObject({structuredContent:{result:{results:[{status:'stored'}]}}});
+    const result=reply.structuredContent.result.results[0].message_id;
+    expect(db.prepare('SELECT id FROM platform_ai_outbox WHERE dedupe_key=?').get('channel-handoff:'+result)).toBeTruthy();
+    await tick();await tick();
+    expect(channelReportPending(live())).toBe(true);
+    expect(channelRequestId(live())).toBe(chat.message_id);
+    expect(agentDocsAllowed(live(),'collaborate')).toBe(true);
+    expect(agentDocsAllowed(live(),'write')).toBe(false);
+    const me=await call('agents',{action:'whoami'});
+    expect(me.structuredContent.operations).toContain('dream');
+    expect(me.structuredContent.operations).not.toContain('write-knowledge');
+    expect((await call('projects',{action:'list'})).structuredContent.projects).toContainEqual(expect.objectContaining({id:'other'}));
+    const refused=await dream();
+    expect(refused).toMatchObject({isError:true,structuredContent:{status_code:403}});
+    expect(JSON.stringify(refused)).toContain('agent 授权已变化');
+    expect(inspect).toHaveBeenCalledOnce();
+    await settle('report');
+    expect(channelReportPending(live())).toBe(false);
+    const next=incomingUser('again');await tick();
+    expect(channelRequestId(live())).toBe(next.message_id);
+    expect(await dream()).toMatchObject(ok);
+    expect(inspect).toHaveBeenCalledTimes(2);
+    // Revoke after the actual read but before the route returns its result.
+    inspect.mockImplementationOnce(async (scope,actor)=>{
+      const result=await readDream(scope,actor);
+      grant('read');
+      return result;
+    });
+    const revoked=await dream();
+    expect(revoked).toMatchObject({isError:true,structuredContent:{status_code:403}});
+    expect(JSON.stringify(revoked)).not.toContain('inventory');
+    const denied=await dream();
+    expect(denied).toMatchObject({isError:true,structuredContent:{status_code:403}});
+    expect(JSON.stringify(denied)).toContain('缺少知识写权限');
+    grant(null);
+    expect(await dream()).toMatchObject({isError:true,structuredContent:{status_code:404}});
+    expect(inspect).toHaveBeenCalledTimes(3);
+  } finally {setBotTransport(channel.id);}
 });
