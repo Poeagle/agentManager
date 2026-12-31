@@ -1267,9 +1267,12 @@ test.describe('mobile workspace', () => {
       await expect(tokens).toHaveCSS('font-size', '12px');
       expect((await daily.boundingBox())!.width).toBeLessThan(width * 0.4);
       const amount = daily.getByText('229.95',{exact:true});
-      for (const value of [projects.locator('strong'), agents.locator('strong'), tokens, amount,
-        daily.getByText('10.61%'), notices.locator('b')]) {
-        await expect(value).toHaveCSS('font-weight','400',{timeout:1800});
+      for (const name of [projects.locator('strong'),agents.locator('strong')]) {
+        await expect(name).toHaveCSS('font-weight','400',{timeout:1800});
+      }
+      for (const value of [tokens,amount,daily.getByText('10.61%'),notices.locator('b'),remaining,
+        projects.locator('.phone-project-counts > span').first()]) {
+        await expect(value).toHaveCSS('font-weight','600',{timeout:1800});
       }
       await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});
       for (const field of [remaining,tokens,amount]) {
@@ -1325,7 +1328,7 @@ test.describe('mobile workspace', () => {
     const plot=hourly.getByRole('slider');
     await expect(plot).toBeInViewport({ratio:1});
     await drag(plot,96);
-    await expect(hourly.getByRole('button',{name:'今日',pressed:true})).toBeVisible();
+    await expect(hourly.getByRole('button',{name:'每小时',pressed:true})).toBeVisible();
     await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
     await hourly.getByRole('button',{name:/分摊额度/}).tap();
     await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
@@ -1333,7 +1336,7 @@ test.describe('mobile workspace', () => {
     await expect(hourly.getByRole('rowheader',{name:'成员甲'})).toBeVisible();
     await hourly.getByRole('button',{name:'项目',exact:true}).tap();
     await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
-    await hourly.getByRole('button',{name:'每小时',pressed:true}).tap();
+    await hourly.getByRole('button',{name:'今日',exact:true}).tap();
     await drag(accountRanking.getByRole('rowheader').first(),96);
     await expect(accountRanking.getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（12）');

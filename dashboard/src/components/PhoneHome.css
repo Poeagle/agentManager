@@ -264,6 +264,7 @@
   color: var(--text-secondary);
   font-weight: 400;
 }
+.phone-project-counts > span { font-weight: 600; }
 .phone-project-counts { flex: none; font-size: var(--text-ui-12); }
 .phone-project-counts i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .phone-project-counts > span, .workspace-mobile-bar button .phone-project-counts > span { gap: 1px; }
@@ -312,8 +313,9 @@
 .phone-daily b, .phone-agent-usage b {
   color: color-mix(in srgb, var(--error) 80%, var(--text-primary));
 }
-.workspace-root[data-handset='true'] .workspace-mobile-bar :is(strong, b, em) {
-  font-weight: 400;
+.workspace-root[data-handset='true'] .workspace-mobile-bar strong { font-weight: 400; }
+.workspace-root[data-handset='true'] .workspace-mobile-bar :is(.phone-token-counts, b, em) {
+  font-weight: 600;
 }
 .phone-daily em {
   font-style: normal;
@@ -601,7 +603,7 @@
   min-height: 28px;
   padding: 0 2px;
   font-size: var(--text-ui-12);
-  font-weight: 400;
+  font-weight: 600;
 }
 .phone-account-slot:empty,
 .phone-account-slot:not(:empty) + .phone-account-name {
@@ -661,8 +663,8 @@
   color: color-mix(in srgb, var(--success) 77%, var(--text-primary));
   font-style: normal;
 }
-.phone-agent-usage :is(strong, b, em) {
-  font-weight: inherit;
+.phone-agent-usage :is(strong, b, em), .phone-usage-footer .phone-context-usage {
+  font-weight: 600;
 }
 .phone-agent-usage, .phone-context-usage {
   text-align: center;
@@ -1540,3 +1542,97 @@
   .ranking-toolbar .ranking-period button { padding-inline: 3px; }
 }
 .ranking-source { margin-bottom: 6px; font-size: var(--text-ui-12); color: var(--text-secondary); }
+
+.ranking-caption, .ci-reset-day { display: none; }
+@media (max-width: 580px) {
+  .account-ranking.api-ranking { height: min(90dvh, 680px); }
+  .api-ranking > header, .api-ranking > header + div { padding-inline: 12px; }
+  .api-ranking > header > button { width: 34px; height: 34px; }
+  .api-ranking .ranking-toolbar:empty { display: none; }
+  .api-ranking .ranking-source { margin: 0 0 10px; line-height: 1.5; }
+  .api-ranking:has(.ranking-hours) .ranking-source {
+    order: 1;
+    margin: 8px 0 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .api-ranking .ranking-report { min-height: 100px; }
+  .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
+  .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
+  .api-ranking .api-projects, .api-projects tbody, .api-projects tr { display: block; }
+  .api-projects thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .api-projects tr[data-depth="0"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center;
+    gap: 2px 6px;
+    border-top: 1px solid var(--border);
+    padding: 0 2px 12px;
+  }
+  .api-ranking .api-projects tr :is(th,td) {
+    padding: 0;
+    font: 600 var(--text-ui-14)/1.45 var(--app-font-family);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .api-projects tbody th { grid-column: 1 / 3; }
+  .api-ranking .api-projects th button.ci-group-label {
+    min-height: 44px;
+    margin: 0;
+    font: inherit;
+    gap: 6px;
+  }
+  .api-ranking .api-projects .ci-group-title { white-space: normal; }
+  .api-projects .ranking-caption {
+    display: block;
+    font-size: var(--text-ui-12);
+    font-weight: 400;
+    color: var(--text-secondary);
+  }
+  .api-projects .ranking-price { grid-area: 1 / 3; }
+  .api-projects .ranking-price .ranking-caption { display: inline; margin-right: 4px; }
+  .api-projects td:first-of-type { text-align: left; }
+  .api-projects .ranking-hit { text-align: center; }
+  .api-projects td[colspan] { display: block; }
+  .api-projects .ranking-breakdown { padding-block: 12px; font-weight: 400; }
+  .api-ranking .hourly-note { margin: 12px 0 6px; }
+  .api-ranking .hourly-note strong { font-size: var(--text-ui-14); }
+  .api-ranking .hourly-note span:last-child { color: var(--text-secondary); }
+  .ranking-hours .ci-metrics button { min-height: 56px; justify-content: center; font-size: var(--text-ui-12); }
+  .ranking-hours .ci-metrics strong { font-size: clamp(var(--text-ui-14),4.5vw,1.125rem); }
+  .ranking-hours .ci-metrics:has(button:nth-child(4)) strong { font-size: var(--text-ui-13); }
+  .ranking-hours .ci-trend header {
+    min-height: 54px;
+    grid-template-rows: 32px auto;
+    font-size: var(--text-ui-12);
+  }
+  .ranking-hours .ci-trend header h4 { display: none; }
+  .ranking-hours .ci-trend header > :is(.ci-select-hint,.ci-selected-time) { grid-area: 1 / 1; }
+  .ranking-hours .ci-selected-time [role=status] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .ranking-hours .ci-selected-time svg { display: none; }
+  .ranking-hours .ci-reset-day { display: inline; }
+  .ranking-hours .ci-selected-time button {
+    width: auto;
+    height: 34px;
+    padding-inline: 10px;
+    border-radius: 7px;
+    background: var(--bg-secondary);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .ranking-hours .ci-average { gap: 4px; }
+  .ranking-hours .ci-average::before { width: 12px; }
+  .ranking-hours .ci-average + span { text-align: right; }
+  .ranking-hours .ci-average, .ranking-hours .ci-average + span { font-size: var(--text-ui-11); }
+  .ranking-hours .ci-trend[data-single] header { grid-template-rows: auto; }
+  .ranking-hours .ci-trend[data-single] header h4 { display: block; font-size: var(--text-ui-13); font-weight: 600; }
+  .ranking-hours .ci-trend[data-single] header > .ci-selected-time { grid-area: 1 / 2; justify-self: end; }
+  .ranking-hours .ci-trend[data-single] :is(.ci-average,.ci-average + span,header strong,.ci-mean) { display: none; }
+}
+
+/* A short viewport needs one scroll area for both the plot and its rows. */
+@media (max-width: 580px) and (max-height: 700px) {
+  .api-ranking .ranking-report:has(.ranking-hours),
+  .api-ranking .ranking-hours,
+  .api-ranking .ranking-hours .table-wrap { flex: none; }
+}

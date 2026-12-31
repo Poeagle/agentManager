@@ -901,12 +901,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
           expect.soft(await plot.boundingBox()).toEqual(box);
         };
         await plot.click({position:{x:box.width*0.85,y:box.height/2}});
-        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('459');
         await expect(hourly.getByRole('button',{name:/预估金额/})).toContainText('36.09');
         await expect(hourly.getByText('缓存率 98.60%')).toBeVisible();
         await expect(hourly.getByTitle('62,001,996 Token')).toBeVisible();
-        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await expect(hourly.getByRole('rowheader')).toHaveCount(2);
         await checkLayout();
         await hourly.getByRole('button',{name:'展开 成员甲'}).click();
@@ -916,7 +915,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await hourly.getByRole('button',{name:'项目',exact:true}).click();
         await hourly.getByRole('button',{name:'展开 工作台'}).click();
         await expect(hourly.getByRole('rowheader',{name:'成员乙'})).toBeVisible();
-        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await expect(hourly.getByRole('table')).toHaveCount(1);
         expect(await hourly.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await hourly.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
@@ -925,10 +924,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await hourly.screenshot({path:info.outputPath(`hourly-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:/Token 总量/}).click();
         await checkLayout();
-        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await plot.press('End');
         await plot.press('Shift+ArrowLeft');
-        await expect(hourly.getByText('已选 08:00 至 09:00')).toBeVisible();
+        await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
         await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 09:42');
         await expect(hourly.locator('tr[data-depth="0"] td:nth-child(3)')).toHaveText(['351','175']);
         await hourly.getByRole('button',{name:'用户',exact:true}).click();
@@ -996,7 +995,7 @@ test.describe('personal phone ranking',()=>{
     await page.getByRole('button',{name:/查看今日项目排名/}).tap();
     const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
     await expect(dialog.getByText('今日平台用量')).toBeVisible();
-    await expect(dialog.getByText('80.00%',{exact:true})).toBeVisible();
+    await expect(dialog.getByRole('cell',{name:'80.00%',exact:true})).toBeVisible();
     await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
     await expect(dialog.getByText('已计价 842 / 844')).toBeVisible();
     await dialog.getByRole('button',{name:'展开 dolphindb_manager'}).tap();
@@ -1121,11 +1120,29 @@ test('shared API project ranking shows calls and separates retained history in P
       const bounds=(await plot.boundingBox())!;
       await plot.click({position:{x:bounds.width*.25,y:bounds.height/2}});
       await expect(hourly.getByRole('cell',{name:'2',exact:true})).toBeVisible();
+      if(width<=390){
+        await hourly.screenshot({path:info.outputPath('api-hour-'+view+'-'+width+'.png')});
+        const row=hourly.getByRole('row').filter({hasText:'Demo Project'});
+        const name=await row.getByRole('rowheader').boundingBox();
+        const calls=await row.getByRole('cell',{name:'2',exact:true}).boundingBox();
+        expect(calls!.y).toBeGreaterThanOrEqual(name!.y+name!.height-1);
+        expect(await hourly.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+        await expect(hourly.getByText(/均值|峰值/).filter({visible:true})).toHaveCount(0);
+        await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
+      }
       await hourly.getByRole('button',{name:'展开 Demo Project'}).click();
       const detail=hourly.getByRole('group',{name:'Demo Project 用量明细'});
       await expect(detail).toContainText('已计价 2 / 2');
       await expect(detail).toContainText('0.004777616');
       await expect(detail).not.toContainText('0.034821072');
+      if(width===320){
+        await page.setViewportSize({width,height:568});
+        const total=detail.getByText('合计',{exact:true});
+        await total.scrollIntoViewIfNeeded();
+        await expect(total).toBeInViewport({ratio:1});
+        expect(await hourly.locator('.table-wrap').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+        await page.setViewportSize({width,height:844});
+      }
       await hourly.getByRole('button',{name:'收起 Demo Project'}).click();
       await expect(hourly.getByRole('button',{name:/Token 总量/})).toContainText('22.84K');
       await expect(hourly.getByRole('button',{name:/分摊额度/})).toHaveCount(0);

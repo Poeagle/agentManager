@@ -210,9 +210,10 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.locator('.phone-account-choice select')).toHaveValue('native');
   await expect(bar).not.toContainText('研发账号');
   await expect(remaining).not.toContainText('无关账号');
-  await expect(remaining).toHaveCSS('font-weight', '400');
+  await expect(remaining).toHaveCSS('font-weight', '600');
+  await expect(context).toHaveCSS('font-weight', '600');
   await expect(accountName).toHaveCSS('font-weight', '400');
-  expect(await today.locator('strong,b,em').evaluateAll(items => items.map(el => getComputedStyle(el).fontWeight))).toEqual(['400','400','400']);
+  expect(await today.locator('strong,b,em').evaluateAll(items => items.map(el => getComputedStyle(el).fontWeight))).toEqual(['600','600','600']);
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(remaining.getByText('73% (22.56)')).toBeInViewport({ratio:1});
   expect(await today.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);

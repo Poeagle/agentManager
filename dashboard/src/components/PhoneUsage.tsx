@@ -425,6 +425,7 @@ function useRankingSwipe(onPeriod?: (cycle:boolean)=>void):ComponentProps<typeof
 }
 
 function RankingNumbers({metrics,requests,partial,pricing}:{metrics:Metrics;pricing?:ApiPricing;requests?:number;partial:boolean}){
+  const caption=(text:string)=>pricing && <span className="ranking-caption" aria-hidden="true">{text}</span>;
   const hit=recordedCachePercent(metrics.tokens);
   const [input,cache,,,output,total]=tokenMetrics(metrics,!!pricing?.useApiCost,pricing?.currency);
   const cell=({key,count,cost,amount}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
@@ -432,12 +433,12 @@ function RankingNumbers({metrics,requests,partial,pricing}:{metrics:Metrics;pric
     <span className="ranking-cost" style={{color:rankingColor('usd',amount)}}>({cost})</span>
   </td>;
   return <>
-    <td style={{color:rankingColor('requests',requests)}}>{exact(requests)}</td>
+    <td style={{color:rankingColor('requests',requests)}}>{caption('调用次数')}{exact(requests)}</td>
     {cell(input)}{cell(cache)}
-    <td className={pricing?undefined:"ranking-detail"} style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+    <td className={pricing?"ranking-hit":"ranking-detail"} style={{color:hit==null?undefined:usedColor(hit)}}>{caption('缓存率')}{hit==null?'—':hit.toFixed(2)+'%'}</td>
     {cell(output)}{cell(total)}
-    <td className="ranking-compact" style={{color:rankingColor('tokens',total.count)}} title={exact(total.count)}>{formatUsageTokens(total.count)}</td>
-    <td className="ranking-compact" style={{color:rankingColor('usd',total.amount)}}>{formatEstimatedTokenCost(total.amount,pricing?.currency??'USD',partial)}</td>
+    <td className="ranking-compact" style={{color:rankingColor('tokens',total.count)}} title={exact(total.count)}>{caption('Token')}{formatUsageTokens(total.count)}</td>
+    <td className="ranking-compact ranking-price" style={{color:rankingColor('usd',total.amount)}}>{caption(pricing?.currency??'USD')}{formatEstimatedTokenCost(total.amount,pricing?.currency??'USD',partial)}</td>
     {!pricing&&<td style={{color:rankingColor('quota',metrics.actual_quota)}}>{dailyQuotaText(metrics.actual_quota)??'—'}</td>}
   </>;
 }
@@ -504,7 +505,7 @@ function AccountTable({rows,dimension,cycle,title,hourly=false,pricing}:{
   rows:Row[];dimension:RankingDimension;cycle?:boolean;title:string;hourly?:boolean;
 }){
   const levels=pricing?[dimension]:rankingOrder(dimension);
-  return <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
+  return <TableFrame label={title} fitWidth pagination={false} tableClassName={pricing?"phone-ranking-table api-projects":"phone-ranking-table"}
     header={<><th>{labels[dimension]}<span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span></th>
       {!pricing&&<th className="ranking-activity">活跃时间</th>}<th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
       <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
@@ -639,7 +640,7 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   const dialogClass=personal?'phone-ranking account-ranking personal-ranking':accountRanking?'phone-ranking account-ranking':'phone-ranking';
   const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota}/>{actions}</>:actions;
   return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
-    touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
+    touchHandlers={touchHandlers} className={apiRanking?dialogClass+' api-ranking':dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
     {accountRanking && <div className="ranking-toolbar">{dimensions}
       {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}
@@ -653,10 +654,16 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   </Dialog>;
 }
 
-export function PhoneContextUsage({usage,sessionId,controls,observedAt}:{usage:ConversationControlsData['usage'];sessionId:string;controls?:ConversationControlsData;observedAt?:string|null}) {
-  const [open,setOpen]=useState(false);
+type PhoneContextProps={usage:ConversationControlsData['usage'];sessionId:string;controls?:ConversationControlsData;observedAt?:string|null};
+
+export function PhoneContextUsage(props:PhoneContextProps) {
+  const {controls,sessionId}=props;
   const canInspect=controls?.agent?.capabilities.contextBreakdown===true;
-  useEffect(()=>setOpen(false),[sessionId,controls?.native_id,canInspect]);
+  return <ContextReadout key={JSON.stringify([sessionId,controls?.native_id,canInspect])} {...props} canInspect={canInspect}/>;
+}
+
+function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneContextProps & {canInspect:boolean}) {
+  const [open,setOpen]=useState(false);
   if (!usage?.window || usage.window < 0) return null;
   const percent = contextUsedPercent(usage);
   const ratio = percent == null ? '—' : percent + '%';
