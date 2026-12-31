@@ -20,7 +20,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 例如用户要求只允许某成员查看 Git，先读取个人限制，保留其他项并把 `git` 设为 `read`。用 `PUT /api/rbac/users/:id/features` 提交 `path_params` 中目标 `id`、唯一 `request_id` 和完整 `body`，原限制为空时可用 `{"feature_limits":{"git":"read"}}`。写入需要用户查看和角色修改权。清除单项时移除对应键，空对象清除全部个人限制。管理员目标返回 409，无效键或级别返回 400。创建或更新自定义角色也可提交 `feature_limits`，更新时省略会保留已有设置。
 
-用 `GET /api/users/:id/codex-environments` 查询各引擎注册的可独立授权环境，需用户和设置查看权。路径保留历史名称，以每行的 `agent_id` 判断归属。例如调用 `user.codex_accounts`，传 `path_params: {"id":"<用户 ID>"}`。共享 Key 按 `key_group_id` 合并展示，缺失时按 `id` 单列。用 `source_agent_id` 区分绑定来源，逐条核对 `access`、`effective` 与 `can_control`。修改时使用 `grant_id` 指向的原绑定，缺失时用本行 `id`，不能按组推断授权。同路径 `PUT`（`user.update_codex_accounts`）需用户和设置修改权，额外角色还需角色修改权。仅提交变更项，例如 `{"entries":[{"id":"native","access":"use"}]}`。`inherit` 继承，`deny` 禁止，`use` 仅使用，`allow` 允许使用和控制。
+用 `GET /api/users/:id/codex-environments` 查询各引擎注册的可独立授权环境，需用户和设置查看权。路径保留历史名称，以每行的 `agent_id` 判断归属。例如调用 `user.codex_accounts`，传 `path_params: {"id":"<用户 ID>"}`。共享 Key 按 `key_group_id` 合并展示，缺失时按 `id` 单列。用 `source_agent_id` 区分绑定来源，逐条核对 `access`、`effective` 与 `can_control`。修改时使用 `grant_id` 指向的原绑定，缺失时用本行 `id`，不能按组推断授权。直接提交带有 grant_id 的转发行自身 ID 将返回 400。同路径 `PUT`（`user.update_codex_accounts`）需用户和设置修改权，额外角色还需角色修改权。仅提交变更项，例如 `{"entries":[{"id":"native","access":"use"}]}`。`inherit` 继承，`deny` 禁止，`use` 仅使用，`allow` 允许使用和控制。
 
 平台功能角色、项目权限、agent 直授和 Engine 使用权共同决定最终权限。项目与 agent 级别为 `read < write < delete`，项目级别限制直授上限。项目可写时创建者可删除自己的普通 agent。成员需有项目和 Engine 权限。创建者或管理员查 `agent.access` 和 `agent.grant`，用 `GET /api/sessions/:id/access` 查看候选成员、授予级别、有效级别、授权人和时间。用 `PUT /api/sessions/:id/access/:userId` 授权，`DELETE` 撤销。变更写入事件历史。
 

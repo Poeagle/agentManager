@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import {posix} from 'node:path';
 import {ConversationRetryManager} from '../src/services/conversation-retry.js';
-import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
+import {engineAccessRoutes} from '../src/routes/engine-access.js';
 import {effectiveSettings} from '../src/routes/settings.js';
 import {targetSupportsQuota} from '../src/services/agents/scheduling.js';
 import {attachManagedAgent,observeAgentConversation,detachManagedAgents,isManagedAgentActive} from '../src/services/agents/host.js';
@@ -89,7 +89,7 @@ describe('provider-neutral agent features',()=>{
   const files=[
    '../src/services/session-tab-usage.ts','../../dashboard/src/lib/websocket.ts','../../dashboard/src/components/AgentGuide.tsx',
    '../src/services/usage-queries.ts','../src/services/usage-query-worker.ts',
-   ...['sessions','session-environments','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
+   ...['sessions','engine-access','session-environments','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
    ...['agent-launch','ai-source','ai-source-discovery','ai-sandbox','provider-report-worker','scheduled-task-runner','agents/scheduling','engine-transfer','platform-ai/channel-session',
     'platform-ai/channel-tabs','platform-ai/agents','user-daily-usage'].map(name=>'../src/services/'+name+'.ts'),
    '../../dashboard/src/App.tsx',
@@ -348,7 +348,7 @@ it('lists and updates registered grants with user and settings permissions',asyn
   const member=createUser({username:'grant-user',password:'password2',role:'member'});
   const headers={cookie:'agentmanager_session='+createSession(admin.id)};
   const url='/api/users/'+member.id+'/codex-environments';
-  app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  app.addHook('onRequest',authHook);await app.register(engineAccessRoutes,{prefix:'/api'});
   const read=async()=> (await app.inject({url,headers})).json().environments.find((row:any)=>row.id===id);
   expect(await read()).toMatchObject({agent_id:'fixture_agent',effective:false});
   const payload={entries:[{id,access:'use'}]};
@@ -375,7 +375,7 @@ it('prevents shared modules and other adapters from importing native implementat
 });
 it('keeps provider HTTP operations, native events and initial input policy out of shared controls',()=>{
  for(const [path,pattern] of [
-  ['../../dashboard/src/components/AgentManagementPanel.tsx',/api\.\w+Environments\b|\/codex\/environments|useCodexAccountQuota/],
+  ['../../dashboard/src/components/AgentManagementPanel.tsx',/api\.\w+Environments\b|\/codex\/environments|useCodexAccountQuota|Grok 订阅|Gemini 订阅|\.authentication\.method\.startsWith/],
   ['../../dashboard/src/components/launch-widgets.ts',/initialClientId/],
   ['../src/services/conversation-interactions.ts',/item\/tool\/|request_user_input_async/],
   ['../src/services/conversation-question-reply.ts',/My request for Codex/],

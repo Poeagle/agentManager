@@ -11,7 +11,7 @@ import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {useCodexAccountQuota} from './codex-account-status';
 import {ConfigFileTable} from './ConfigFileTable';
-import type {CodexEngineBalance} from '../lib/api';
+import type {CodexEngineBalance, CodexEnvironment} from '../lib/api';
 import {BalanceSummary} from './CodexEngineBalance';
 import {useEffect, useRef, useState} from "react";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
@@ -1055,9 +1055,29 @@ function GrokAllowanceSummary({id}:{id:string}) {
 }
 
 
+type AccountMode = CodexEnvironment['auth_mode'];
+
+function accountStatus(provider:AgentProviderState,environment?:CodexEnvironment) {
+  const {mode,method}=provider.authentication;
+  if(mode==='grok'||method.startsWith('Grok 订阅'))return {mode:'grok',label:'Grok 订阅'} as const;
+  if(mode==='gemini'||method.startsWith('Gemini 订阅')||environment?.auth_mode==='gemini')
+    return {mode:'gemini',label:'Gemini 订阅'} as const;
+  const nativeKey=provider.id==='native'&&!mode&&provider.fields.some(field=>field.key==='envKey'&&field.configured)
+    && !!valueText(provider.fields.find(field=>field.key==='baseUrl')?.value);
+  return {mode:environment?.auth_mode??(nativeKey?'api':undefined),label:undefined} as const;
+}
+
+function AccountBalance({mode,id,phone,readOnly}:{mode:AccountMode;id:string;phone:boolean;readOnly:boolean}) {
+  if(mode==='gemini')return phone?null:<>订阅</>;
+  if(mode==='account'||mode==='grok')return <>{phone&&'周额度剩余 '}
+    {mode==='account'?<CodexQuotaSummary id={id}/>:<GrokAllowanceSummary id={id}/>}</>;
+  return mode==='api'&&!readOnly?<BalanceSummary id={id} phone={phone}/>:null;
+}
+
 export const accountManagement = {
-  ProviderEditor, BalanceSummary, Quota:CodexQuotaSummary, Allowance:GrokAllowanceSummary,
-  logins:{grok:GrokSubscriptionLogin,gemini:GeminiSubscriptionLogin},
+  ProviderEditor, AccountBalance, accountStatus,
+  environmentId:(id:string)=>id==='native'?'native':'provider:'+id,
+  login:(kind:string)=>kind==='grok'?GrokSubscriptionLogin:kind==='gemini'?GeminiSubscriptionLogin:undefined,
   options:[['account','Codex 登录账号'],['grok','Grok 订阅'],['gemini','Gemini 订阅']],
   catalog:()=>queryOptions({
     queryKey:['codex-environment-management'],

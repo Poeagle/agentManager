@@ -30,6 +30,17 @@ const open=async (name='Fixture API',readOnly=false)=>{
  fireEvent.click(await screen.findByRole('button',{name:`${readOnly?'查看':'编辑'} ${name} · Codex`}));
  return screen.findByRole('dialog',{name:`${readOnly?'查看':'编辑'} Provider · ${name}`});
 };
+it('uses an unrelated engine’s declared auth mode even when its method resembles a subscription',async()=>{
+ provider={...provider,id:'native',name:'Fixture identity',kind:'native',fields:[],
+  authentication:{status:'authenticated',method:'Grok 订阅兼容',mode:'account'}};
+ state={...state,agent:{...state.agent,id:'fixture_agent',label:'Fixture'},providers:[provider]};
+ mount();
+ fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));
+ const row=await screen.findByRole('row',{name:/Fixture identity/});
+ expect(within(row).getByText('账号')).toBeVisible();
+ expect(api.codexEnvironments.management).not.toHaveBeenCalled();
+ expect(screen.queryByRole('button',{name:'添加官方账号'})).not.toBeInTheDocument();
+});
 it('shows the native API engine in the Provider layout using runtime settings',async()=>{
  provider={...provider,id:'native',name:'Native API',kind:'native',fields:[
   {key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://fixture.invalid/v1'},

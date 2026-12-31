@@ -1,3 +1,4 @@
+import {engineAccessRoutes} from '../src/routes/engine-access.js';
 import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -144,7 +145,7 @@ async function testApp() {
   await app.register(agentRoutes, { prefix: '/api' });
   await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
   await app.register(sessionRoutes, { prefix: '/api' });
-  await app.register(codexEnvironmentRoutes, { prefix: '/api' });
+  await app.register(engineAccessRoutes,{prefix:'/api'});await app.register(codexEnvironmentRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
   await app.register(skillsRoutes, { prefix: '/api' });
   await app.register(sharedKnowledgeRoutes, { prefix: '/api' });

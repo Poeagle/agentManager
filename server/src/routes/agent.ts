@@ -1165,7 +1165,7 @@ export function getAgentApiContract() {
       },
     ],
     tips: [
-      'Engine permissions: use user.codex_accounts with path_params.id for all registered grant targets. Read agent_id from each entry. Display shared API Keys once per key_group_id. Edit each binding by grant_id when present, otherwise id.',
+      'Engine permissions: use user.codex_accounts with path_params.id for all registered grant targets. Read agent_id from each entry. Display shared API Keys once per key_group_id. Edit each binding by grant_id when present, otherwise id. Forwarded IDs are rejected with 400.',
       'Reviewed sharing: GET /api/sessions/:id/access. For requires_review=true, confirm the excerpt with the creator, then PUT /api/sessions/:id/access/:userId with '+JSON.stringify({level:'read',shared_history:'Approved excerpt'})+'. The recipient opens shared_session_id.',
       'Agent Docs lookup: a launched agent can discover the exact contract with GET /api/agent-docs/apis?resource=scheduled_task&operation=runs. Use the credential stated for the selected operation.',
       'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',

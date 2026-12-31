@@ -16,11 +16,11 @@ interface NativeEditors {
     Details:typeof CodexAccountProvider;
     Models:typeof CodexAccountModelExpansion;
   };
-  messages?:typeof ClaudeProviderEditor;
+  messages?:{label:string;Editor:typeof ClaudeProviderEditor};
 }
 const nativeEditors=new Map<string,NativeEditors>([
   ['codex',{management:accountManagement,imagesInNativeConfig:true,accounts:{Editor:CodexAccountProviderEditor,Details:CodexAccountProvider,Models:CodexAccountModelExpansion}}],
-  ['claude',{messages:ClaudeProviderEditor}],
+  ['claude',{messages:{label:'Anthropic Messages',Editor:ClaudeProviderEditor}}],
 ]);
 export function providerEditors(agent?:{id:string}){
   return agent && nativeEditors.get(agent.id);
