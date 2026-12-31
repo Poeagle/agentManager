@@ -9,6 +9,8 @@ export const AGENT_FEATURES = [
   "history",
   "runtime",
   "input",
+  "immediateInput",
+  "followUpInput",
   "cancelQueuedInput",
   "stream",
   "controls",

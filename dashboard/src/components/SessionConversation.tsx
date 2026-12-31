@@ -871,6 +871,8 @@ export function SessionConversation({
       ? liveBusy
       : page?.runtime?.state === "running" ||
         (!page?.runtime && page?.interaction?.processState === "busy"));
+  // Older descriptors did not publish delivery modes. Leave them to the server.
+  const waitForTurnEnd = busy && session.agent?.capabilities.immediateInput === false;
   useEffect(() => {
     if (!active || (!busy && !compaction.running)) return;
     setNow(estimatedServerNow());
@@ -1700,6 +1702,7 @@ export function SessionConversation({
       resuming ||
       sendGuard.blocking ||
       !canSend ||
+      (waitForTurnEnd && (!fromQuestion || fromBatch) && !brief && !retryTurn) ||
       !page?.session_active ||
       ended ||
       waiting
@@ -2423,7 +2426,7 @@ export function SessionConversation({
   const pendingDraftId = pendingQuestion ? questionDraftId(pendingQuestion) : null;
   const canEditDraft = canWrite && !ended && (!waiting || childAgent) && !sendGuard.blocking;
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
-  const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
+  const sendHint = childAgent ? "请在协调 agent 发送" : waitForTurnEnd ? "本轮结束后可发送" : undefined;
   // Never discard an existing batch on rotation. New phone drafts send directly.
   const batchMode = composer.mode === 'batch' && (!touchPhone || !!composer.entries.length || !!composer.pending);
   const composerPlaceholder = holding?.kind==="new"&&!holding.target&&canEditDraft
@@ -3078,7 +3081,7 @@ export function SessionConversation({
 
   // Checking and sending must not wrap the toolbar onto another line.
   const sendMessage = sendGuard.checking ? '检查中…' : sending ? '正在发送…'
-    : resuming && !childSendHint ? '会话连接后可以发送' : null;
+    : resuming && !sendHint ? '会话连接后可以发送' : null;
   const sendStatus = !batchMode && sendMessage && (
     <span className="session-chat-send-status" role="status">{sendMessage}</span>
   );
@@ -3537,9 +3540,9 @@ export function SessionConversation({
               </button>}
               {!touchPhone&&notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
               {!touchPhone&&(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
-              {!sending && !sendGuard.checking && (childSendHint || batchMode) && (
+              {!sending && !sendGuard.checking && (sendHint || batchMode) && (
                 <span className="session-chat-send-hint">
-                  {childSendHint ?? (touchPhone ? '点上箭头暂存消息' : 'Enter 加入批量 · Ctrl+Enter 发送')}
+                  {sendHint ?? (touchPhone ? '点上箭头暂存消息' : 'Enter 加入批量 · Ctrl+Enter 发送')}
                 </span>
               )}
               <div className="session-chat-send-actions" data-pending={sending||sendGuard.checking||undefined}>
@@ -3564,9 +3567,9 @@ export function SessionConversation({
                 </button>}
                 {!questionActive&&stopButton}
                 <ConversationSendButton label={batchMode?'加入批量':'发送消息'}
-                  title={batchMode?undefined:childSendHint} pending={sending || sendGuard.checking}
+                  title={batchMode?undefined:sendHint} pending={sending || sendGuard.checking}
                   disabled={savingPhoneModel || sending || (resuming && !batchMode) || attachments.uploading || attachments.failed ||
-                    (!draft.trim() && !attachments.items.length) || !page?.session_active || !canEditDraft || (!batchMode && !canSend)}
+                    (!draft.trim() && !attachments.items.length) || !page?.session_active || !canEditDraft || (!batchMode && (!canSend || waitForTurnEnd))}
                 />
               </div>
             </div>
@@ -3625,7 +3628,7 @@ export function SessionConversation({
             }):<div className="session-batch-empty"><span>暂未添加消息</span><p>在输入框编写内容，按 Enter 加入这里，整理完成后一起发送。</p></div>}
           </div>
           {composer.pending&&<p role="status">发送结果待确认。恢复连接后自动核对，请勿重复发送。</p>}
-          <footer className="session-batch-footer"><button type="button" className="session-batch-send" aria-label="发送批量内容" title={childSendHint} aria-keyshortcuts={canSend?"Control+Enter Meta+Enter":undefined} onKeyDown={event=>{if(active&&event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.nativeEvent.isComposing){event.preventDefault();if(!event.repeat)void sendBatch();}}} onClick={()=>void sendBatch()} disabled={!composer.entries.length||!!composer.pending||sending||resuming||sendGuard.blocking||!canSend||!page?.session_active||ended||waiting}>{sending||sendGuard.checking?<Loader2 size={15} className="animate-spin"/>:<ArrowUp size={15}/>}<span>{sendGuard.checking?'检查中…':sending?'正在发送…':'发送批量内容'}</span>{canSend&&<kbd title="输入框为空时使用">Ctrl ↵</kbd>}</button></footer>
+          <footer className="session-batch-footer"><button type="button" className="session-batch-send" aria-label="发送批量内容" title={sendHint} aria-keyshortcuts={canSend?"Control+Enter Meta+Enter":undefined} onKeyDown={event=>{if(active&&event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.nativeEvent.isComposing){event.preventDefault();if(!event.repeat)void sendBatch();}}} onClick={()=>void sendBatch()} disabled={!composer.entries.length||!!composer.pending||sending||resuming||sendGuard.blocking||!canSend||waitForTurnEnd||!page?.session_active||ended||waiting}>{sending||sendGuard.checking?<Loader2 size={15} className="animate-spin"/>:<ArrowUp size={15}/>}<span>{sendGuard.checking?'检查中…':sending?'正在发送…':'发送批量内容'}</span>{canSend&&<kbd title="输入框为空时使用">Ctrl ↵</kbd>}</button></footer>
         </aside>}
       </div></div>
       {sendGuard.dialog}

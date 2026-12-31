@@ -28,9 +28,19 @@
 
 选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的额度能力保持不可用。
 
+### 运行中能否插话或排队
+
+先查询目标 agent 的发送能力：
+
+```json
+{"action":"call","resource":"session","operation":"controls","path_params":{"id":"<目标 agent ID>"}}
+```
+
+查看 `agent.capabilities`。运行中只在 `immediateInput=true` 时调用 `session.input` 插话，否则等空闲后再发送。仅当明确要下一轮发送且 `followUpInput=true` 时传 `source=conversation, after_current_turn=true`。取消原生排队另看 `cancelQueuedInput`。能力不能代替写权限或回执；结果未知先核对原消息，不自动重发。
+
 ### 发送图片和文件附件
 
-先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 运行中的同一发送者追问也支持。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
+先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 和 Freehand 在运行中也接受同一发送者的带图追问。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"attach-example-01","body":{"source":"conversation","client_id":"attach-message-01","input":"检查截图","attachments":[{"kind":"image","name":"截图.png","path":"<本会话上传返回的路径>"}]}}
@@ -46,11 +56,11 @@
 {"action":"call","resource":"session","operation":"create","request_id":"new-freehand-1","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"freehand","environment_id":"<目标环境 ID>"}}
 ```
 
-核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 隔离环境可写项目和本 agent 的产物目录，不能直接上网。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止和恢复，不支持运行中插话或原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
+核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 隔离环境可写项目和本 agent 的产物目录，不能直接上网。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
 
-## Pi 运行中插话
+## Pi 和 Freehand 运行中插话
 
-同一发送者可用 `session.input` 补充当前任务。仅登录网页在运行中立即追加时跳过自动操作。Agent API 和显式轮后投递仍检查自动规则，遇到 `409` 且 `submission=rejected` 时核对 `send_guard.required_action`。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。如需立即停止，使用下表中的停止操作。
+同一发送者可用 `session.input` 补充当前任务。仅登录网页在运行中立即追加时跳过自动操作。Agent API 和显式轮后投递仍检查自动规则，遇到 `409` 且 `submission=rejected` 时核对 `send_guard.required_action`。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。Freehand 将文字和图片交给当前运行轮，原轮已结束时拒绝插话。如需立即停止，使用下表中的停止操作。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"pi-steer-example-01","body":{"source":"conversation","client_id":"pi-steer-message-01","expected_native_id":"<原生会话 ID>","input":"先汇报已查到的资料"}}

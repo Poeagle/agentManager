@@ -5,7 +5,16 @@ import { UnsupportedAgentFeature, type AgentAdapter, type AgentDefinition, type 
 export function resolveAgent(definition: AgentDefinition): AgentAdapter {
     const id = definition.descriptor.id, unsupported = (feature: AgentFeature): never => { throw new UnsupportedAgentFeature(id, feature); };
     return {
-        descriptor: definition.descriptor, identity: definition.identity ?? { read: session => session.native_session_id ?? null },
+        // Derive public delivery modes from the same ports used by the dispatcher.
+        descriptor: {
+            ...definition.descriptor,
+            capabilities: {
+                ...definition.descriptor.capabilities,
+                immediateInput: definition.input?.supportsImmediate === true,
+                followUpInput: definition.input?.supportsFollowUp === true,
+            },
+        },
+        identity: definition.identity ?? { read: session => session.native_session_id ?? null },
         history: { read: async () => null, ...definition.history }, runtime: { subscribe: () => () => { }, ...definition.runtime },
         input: definition.input, stream:sharedAgentStream(definition.stream),
         controls: { read: async () => unsupported('controls'), validate: async () => unsupported('model'), apply: async () => unsupported('model'), ...definition.controls },

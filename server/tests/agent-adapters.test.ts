@@ -63,6 +63,7 @@ describe('provider-neutral agent features',()=>{
    expect(getAgent('fixture_agent').commands).not.toHaveProperty('build');
    await manager.spawnSession('adapter-s',database.dir,'Fixture task', 'fixture_agent');expect(isManagedAgentActive('adapter-s')).toBe(true);
    const read=await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie}});expect(read.statusCode).toBe(200);expect(read.json()).toMatchObject({agent:{id:'fixture_agent'},native_id:'opaque/thread:1',can_edit:true});
+   expect(read.json().agent.capabilities).toMatchObject({immediateInput:false,followUpInput:false});
    const update=await app.inject({method:'PUT',url:'/api/sessions/adapter-s/controls',headers:{cookie},payload:{model:'future-model',effort:'standard'}});expect(update.statusCode).toBe(200);expect(adapter.controls.apply).toHaveBeenCalledOnce();
    const sent=await app.inject({method:'POST',url:'/api/sessions/adapter-s/input',headers:{cookie},payload:{input:'Continue',source:'conversation',client_id:'fixture-client'}});expect(sent.statusCode).toBe(202);expect(adapter.input.submit).toHaveBeenCalledOnce();
    expect(getDb().prepare('SELECT client_id FROM conversation_input_links WHERE session_id=?').get('adapter-s')).toEqual({client_id:'fixture-client'});
@@ -71,6 +72,8 @@ describe('provider-neutral agent features',()=>{
    const linked=linkConversationInputs('adapter-s','opaque/thread:1',[{id:'native-image',sequence:0,role:'user',text:'[Image #1]确认',timestamp:null}]);expect(linked[0].client_id).toBe('image-client');
    const sessions=(await app.inject({url:'/api/sessions',headers:{cookie}})).json().sessions;expect(sessions[0]).toMatchObject({agent_id:'fixture_agent',native_session_id:'opaque/thread:1',agent_runtime:{source:'fixture_events',state:'idle'}});
    const providers=(await app.inject({url:'/api/agent/capabilities?view=agents',headers:{cookie}})).json().agents;expect(providers.some((agent:any)=>agent.id==='fixture_agent')).toBe(true);
+   expect(sessions[0].agent.capabilities).toEqual(read.json().agent.capabilities);
+   expect(providers.find((agent:any)=>agent.id==='fixture_agent').capabilities).toEqual(read.json().agent.capabilities);
    const other=createUser({username:'adapter-other',password:'password1'});expect((await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie:`agentmanager_session=${createSession(other.id)}`}})).statusCode).toBe(404);
   }finally{await app.close();database.cleanup();}
  });
@@ -143,4 +146,28 @@ describe('provider-neutral agent features',()=>{
    expect(canControlEnvironment('future-env:one','other','fixture_agent')).toBe(false);
   }finally{database.cleanup();}
  });
+});
+
+describe('input capabilities', () => {
+  it('publishes each registered adapter’s immediate and after-turn paths independently', () => {
+    const registered = agentDescriptors();
+    expect(registered.map(a => a.id)).toEqual(expect.arrayContaining(['codex','claude','pi','opencode','deepseek','freehand']));
+    for (const { id, capabilities } of registered) {
+      const { input } = getAgent(id);
+      expect(capabilities.immediateInput, id).toBe(input.supportsImmediate === true);
+      expect(capabilities.followUpInput, id).toBe(input.supportsFollowUp === true);
+      if (capabilities.cancelQueuedInput) expect(input.cancelQueued, id).toBeTypeOf('function');
+    }
+  });
+  it('rejects an advertised cancellation without an implementation', () => {
+    const adapter = fixture('/unused');
+    adapter.descriptor.capabilities.cancelQueuedInput = true;
+    expect(() => { unregister = registerAgent(adapter); }).toThrow('input.cancelQueued');
+  });
+  it('rejects effort controls without an apply port', () => {
+    const adapter = fixture('/unused');
+    adapter.descriptor.capabilities = capabilities(['history','runtime','input','stream','controls','effort']);
+    const definition: AgentDefinition = { ...adapter, controls: {read: adapter.controls.read, validate: adapter.controls.validate} };
+    expect(() => { unregister = registerAgent(definition); }).toThrow('controls.apply');
+  });
 });

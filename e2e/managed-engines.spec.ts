@@ -153,6 +153,14 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   const chat = page.getByRole('region', {name:'会话对话'}).filter({visible:true});
   const editor = chat.getByRole('textbox', {name:'发送给当前 Agent 的消息'});
   await expect(editor).toBeEditable();
+  if (cli === 'freehand') {
+    await expect(chat.getByText('Event stream connected')).toBeVisible();
+    await editor.fill('partial');
+    const first = page.waitForResponse(r => r.url().endsWith('/input') && r.request().method() === 'POST');
+    await chat.getByRole('button', {name:'发送消息', exact:true}).click();
+    expect((await first).status()).toBe(202);
+    await expect(chat.getByText('working', {exact:true})).toBeVisible();
+  }
   await editor.evaluate(node => {
     const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0));
     const clipboardData = new DataTransfer();
@@ -166,6 +174,10 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   await expect(attachment).toHaveCount(1);
   await page.reload();
   await expect(attachment).toHaveCount(1);
+  if (cli === 'freehand') {
+    await expect(chat.getByText('working', {exact:true})).toHaveCount(1);
+    await expect(chat.getByText('image received', {exact:true})).toHaveCount(1);
+  }
   await attachment.click();
   await expect(page.getByRole('dialog', {name:'图片预览 · 截图.png'})).toBeVisible();
 });
