@@ -75,17 +75,19 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
         coverage.covered);
     }
   }
-  if(!groups.size){
-    if(partial)day.partial=hourly.partial=true;
-    return;
+  if(groups.size){
+    const merge=usageMerger(day,hourly,usageDirectoryPresenter(),limit);
+    for(const group of groups.values())merge.add(group.date,group);
+    merge.finish();
   }
-  const merge=usageMerger(day,hourly,usageDirectoryPresenter(),limit);
-  for(const group of groups.values())merge.add(group.date,group);
-  merge.finish();
+  // A Key used by Codex alone still needs API pricing on its daily report.
   for(const report of [day,hourly]){
-    report.partial ||= partial||!report.initialized;
-    report.initialized=true;
-    report.checked_at??=new Date().toISOString();
+    report.partial ||= partial;
+    if(groups.size){
+      report.partial ||= !report.initialized;
+      report.initialized=true;
+      report.checked_at??=new Date().toISOString();
+    }
     const timezone=('api_pricing' in report&&report.api_pricing?.timezone)||report.timezone;
     const date=usageDay(Date.now(),timezone);
     const todayRows=report.rows.filter(row=>row.date===date);

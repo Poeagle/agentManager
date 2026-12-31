@@ -788,24 +788,27 @@ function accountApiEstimate(id:string,model:string|null,at:string|null,tokens:Re
  if(!pricing||!at||!model||!tokens)return null;
  return codexApiEstimate(pricing,pricing.provider,model,null,at,tokens);
 }
-function accountRequestEventEstimates(id:string,days:Set<string>){
+function accountRequestEventEstimates(id:string,days:Set<string>,directoryFor:ReturnType<typeof usageDirectoryPresenter>){
  const groups=new Map<string,ApiCost>(),models=new Map<string,ApiCost>();
  const authMode=id==='native'?cachedEngineBalance(id).auth_mode:null;
  if(!id.startsWith('provider:')&&authMode!=='api'||!days.size)return {groups,models};
  const pricing=codexApiPricing(id,authMode),providerId=pricing?.provider;
  if(!pricing||!providerId)return {groups,models};
  const query=id==='native'
-  ?getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at')
-  :getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND provider=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at');
+  ?getDb().prepare('SELECT day,cwd,model,tier,at,tokens FROM codex_usage_dedup_events WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at')
+  :getDb().prepare('SELECT day,cwd,model,tier,at,tokens FROM codex_usage_dedup_events WHERE account=? AND provider=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at');
  const selected=JSON.stringify([...days]);
- const events=(id==='native'?query.iterate(id,selected,id):query.iterate(id,providerId,selected,id)) as Iterable<{day:string;cwd:string;model:string|null;at:string|null;tokens:string}>;
+ const events=(id==='native'?query.iterate(id,selected,id):query.iterate(id,providerId,selected,id)) as Iterable<{day:string;cwd:string;model:string|null;tier:string|null;at:string|null;tokens:string}>;
  for(const event of events){
   if(!days.has(event.day))continue;
   const eventTokens=JSON.parse(event.tokens) as Record<string,number|null>;
-  const cost=codexApiEstimate(pricing,providerId,event.model,null,event.at,eventTokens);
-  const contribution={amount:cost.amount,coverage:{covered:cost.amount===null?0:typeof eventTokens.requests==='number'?eventTokens.requests:1,total:typeof eventTokens.requests==='number'?eventTokens.requests:1},...(cost.breakdown?{breakdown:cost.breakdown}:{})};
-  const groupKey=JSON.stringify([event.day,event.cwd]),group=groups.get(groupKey)??emptyApiCost();addApiCost(group,contribution);groups.set(groupKey,group);
-  const modelKey=JSON.stringify([event.day,event.cwd,event.model]),model=models.get(modelKey)??emptyApiCost();addApiCost(model,contribution);models.set(modelKey,model);
+  const requests=eventTokens.requests??1;
+  const cost=requests===1&&Number.isFinite(Date.parse(event.at??''))
+   ?codexApiEstimate(pricing,providerId,event.model,event.tier,event.at,eventTokens):null;
+  const contribution={amount:cost?.amount??null,coverage:{covered:cost?.amount!=null?1:0,total:requests},breakdown:cost?.breakdown};
+  const cwd=directoryFor(event.cwd).cwd;
+  const groupKey=JSON.stringify([event.day,cwd]),group=groups.get(groupKey)??emptyApiCost();addApiCost(group,contribution);groups.set(groupKey,group);
+  const modelKey=JSON.stringify([event.day,cwd,event.model]),model=models.get(modelKey)??emptyApiCost();addApiCost(model,contribution);models.set(modelKey,model);
  }
  return {groups,models};
 }
@@ -838,7 +841,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor,fileBreakdown&&csv?csv:undefined);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
  const dayRows=[...groups.values()].sort((a,b)=>b.day.localeCompare(a.day)||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit+1);
- const apiRows=accountRequestEventEstimates(id,new Set(dayRows.map(row=>row.day)));
+ const apiRows=accountRequestEventEstimates(id,new Set(dayRows.map(row=>row.day)),directoryFor);
  const estimates=new Map<string,{value:number;covered:number;requests:number}>();
  const models=new Map<string,Map<string,ModelUsage>>();
  for(const row of breakdown){
@@ -871,10 +874,12 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const initialized=!!db.prepare('SELECT account FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(id);
  const report={quota_basis:"period",quota_segments:summary.segments,storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
 
-  const estimate=estimates.get(JSON.stringify([row.day,row.cwd]));
-  const modelRows=[...(models.get(JSON.stringify([row.day,row.cwd]))?.values()||[])];
+  const key=JSON.stringify([row.day,row.cwd]);
+  const estimate=estimates.get(key);
+  const api_cost=apiRows.groups.get(key);
+  const modelRows=[...(models.get(key)?.values()||[])];
   const knownUsd=modelRows.filter(model=>model.estimated_usd!==null),usdCoverage={covered:modelRows.reduce((sum,model)=>sum+model.usd_coverage.covered,0),total:modelRows.reduce((sum,model)=>sum+model.usd_coverage.total,0)};
-  return {...referenceSummary(knownUsd),date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:null as number|null})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
+  return {...referenceSummary(knownUsd),api_cost,date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:null as number|null})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
  })};
  hourlyEstimates.set(report,officialApi.hourly);
  if(!input?.deferQuota)applyReportQuota(report,false,dayRows.length>rowLimit);
@@ -977,8 +982,9 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(single)singleAccountUsage=snapshot;
   const ready=db.prepare('SELECT ready FROM codex_usage_dedup_status WHERE account=?').get(id) as {ready:number}|undefined;
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
-  // Shared Messages billing needs each request and its cache-write count, which the hourly CSV aggregates away.
-  const fileRows=input&&snapshot.checked_at&&!id.startsWith('provider:_claude_')?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
+  // CSV buckets lose provider, exact time and per-request pricing bands. API
+  // reports need the same individual receipts as accountRequestEventEstimates.
+  const fileRows=input&&snapshot.checked_at&&!currency?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
   const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
   for(const {event_key,...raw} of rows){

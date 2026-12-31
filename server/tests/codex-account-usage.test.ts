@@ -80,7 +80,7 @@ function response(input:string,rows:any[],options:Record<string,unknown>={}){
  return JSON.stringify({...request,rows:fresh,event_keys:Object.fromEntries(Object.entries(eventKeys).map(([day,keys])=>[day,Buffer.concat(keys).toString('base64')])),events:[],events_truncated:false,partial:false,errors:0,...options});
 }
 function respond(rows:any[]=[row],options:Record<string,unknown>={}){vi.mocked(localCommandInput).mockImplementation(async(_script,input)=>response(input,rows,options));}
-beforeEach(()=>{vi.stubEnv('TZ','UTC');fixture=createTestDatabase();initModelPricing();initAccountUsage();respond();vi.mocked(accountCommandInput).mockImplementation(async(_c,_s,input)=>response(input,[row]));});
+beforeEach(()=>{vi.stubEnv('TZ','UTC');fixture=createTestDatabase();vi.stubEnv('HOME',fixture.dir);initModelPricing();initAccountUsage();respond();vi.mocked(accountCommandInput).mockImplementation(async(_c,_s,input)=>response(input,[row]));});
 afterEach(async()=>{await stopAccountUsage();await stopUsageScans();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.useRealTimers();vi.unstubAllEnvs();});
 
 function runUsageScanner(script: string, input: string): Promise<string> {
@@ -846,13 +846,33 @@ it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %
  respond([],{events:[event]});
  await collectAccountUsage('provider:xindu');
  if(id.endsWith('-uncensored'))vi.setSystemTime(new Date('2026-11-23T12:30:00Z'));
- const model=cachedAccountUsage('provider:xindu').rows[0].models[0];
+ exportUsageCsv('provider:xindu');
+ const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
+ const {appendApiUsage}=await import('../src/services/agents/codex/api-usage-report.js');
+ const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+ const account='provider:xindu';
+ const {day,hour}=buildAccountUsageReports(account,100);
+ const daily=day.rows[0];
+ const model=daily.models[0];
  expect(model.model).toBe(id);
  expect(model.estimated_usd).toBeCloseTo(1.82);
  expect(model.api_cost).toMatchObject({amount:0.455,coverage:{covered:1,total:1}});
  expect(model.api_cost?.breakdown?.input).toBeCloseTo(0.25,10);
  expect(model.api_cost?.breakdown?.cache).toBeCloseTo(0.005,10);
  expect(model.api_cost?.breakdown?.output).toBeCloseTo(0.2,10);
+ expect(hour.rows[0].api_cost).toEqual(model.api_cost);
+ expect(daily.api_cost).toEqual(model.api_cost);
+ appendApiUsage([account],day,hour,100);
+ expect(day).toMatchObject({api_pricing:{currency:'CNY',today:model.api_cost}});
+ const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+ initSubscriptionUsage(getDb());
+ recordApiReceipt(account,Date.parse(event.at)+3600000,event.cwd,undefined,id,tokens,'other-engine',{unit:'CNY',amount:0.05});
+ const mixed=buildAccountUsageReports(account,100);
+ appendApiUsage([account],mixed.day,mixed.hour,100);
+ for(const report of [mixed.day,mixed.hour]){
+  expect(report).toMatchObject({api_pricing:{today:{amount:expect.closeTo(0.505,8),coverage:{covered:2,total:2}}}});
+ }
+ expect(mixed.hour.rows).toHaveLength(2);
 });
 
 it('keeps the old generation through interruption, resumes a replay, and rejects a replaced input',async()=>{
