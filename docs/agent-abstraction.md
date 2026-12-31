@@ -89,6 +89,8 @@ API 上游按规范化 URL 唯一，Key 记录引用上游 ID，分别保存账�
 
 Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。Claude Code 可在顶层 `system` 外追加 `role: system` 消息，首轮和恢复时分别可能为文本块数组和字符串。本机桥接将系统文本按出现顺序分段合并为一条 Responses `developer` 或 Chat Completions `system` 消息，保持对话和工具调用顺序。未知角色和非文本系统块在本机返回 400。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
 
+共享 API 钱包按请求时间和原绑定的历史倍率计价。独立宿主启动时读取本机价目表，转发请求时检查价目版本。日报和小时报表为缺价的单笔回执补算，价格修复任务分批保存结果。缺少模型、缓存用量或适用价格时保留未知。Claude 通过共享 Responses 或 Chat Completions 桥取得的用量也写入钱包，按原生统计来源和消息 ID 与会话回执去重。工具结果可能早于同一消息的其他内容块，下一条 `api-request` 可结算上一组工具调用。
+
 Claude Code 通过本机 Messages 桥直连共享 API 时，平台根据已授权的来源账号、用户、agent、原生会话和请求模型生成稳定的会话标识。旧会话缺少通用原生 ID 时读取 `claude_session_id`。Responses 与 Chat Completions 请求使用同一组会话头（`session-id`、`session_id`、`conversation_id`），Responses 同时使用相同的 `prompt_cache_key`。同一对话在工具调用、SDK 重启和恢复后复用标识，新开对话和切换模型分别隔离。缓存命中数取自上游用量回执。
 
 Claude Code 流式接收工具时，Responses 在 `response.output_item.done` 提供完整调用后逐个校验并交付，按调用 ID 去重，终帧补齐仅在快照出现的调用。Chat Completions 在 `finish_reason` 确认调用结束后交付，截断参数不执行。文本和工具块按流中顺序发出。用量复用同一遍事件解析，每次请求最多记一次有效回执。尾帧失败仍报告错误。

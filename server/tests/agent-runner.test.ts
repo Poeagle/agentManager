@@ -21,6 +21,9 @@ afterEach(() => Object.assign(config, original));
 it('finishes an in-flight model stream with no platform attached, without replaying the request', async () => {
   const db = createTestDatabase();
   (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  getDb().prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)').run('openai', 1, 1,
+    JSON.stringify({models:{'gpt-fixture':{bands:[{rates:{input:8,cached:0.4,output:40}}]}}}));
   const socket = endpoint().path;
   const binary = join(db.dir, 'fixture.cjs');
   const program = readFileSync(new URL('./helpers/managed-engine.cjs', import.meta.url), 'utf8');
@@ -71,8 +74,8 @@ it('finishes an in-flight model stream with no platform attached, without replay
           fields: {
             baseUrl: 'http://127.0.0.1:' + port + '/v1',
             protocol: 'responses',
-            models: ['model1'],
-            defaultModel: 'model1',
+            models: ['gpt-fixture'],
+            defaultModel: 'gpt-fixture',
           },
         },
       ],
@@ -92,7 +95,7 @@ it('finishes an in-flight model stream with no platform attached, without replay
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 5000 });
     await first.close();
     stream!.end(
-      'data: {"type":"response.output_text.delta","delta":"after"}\n\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":2}}}\n\ndata: [DONE]\n\n',
+      'data: {"type":"response.output_text.delta","delta":"after"}\n\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":1,"cached_tokens":0,"output_tokens":2}}}\n\ndata: [DONE]\n\n',
     );
     // Race the first Web history read with
     // receipt persistence in the other process, without reconnecting first.
@@ -104,6 +107,7 @@ it('finishes an in-flight model stream with no platform attached, without replay
       { timeout: 5000 },
     );
     expect(getDb().prepare('SELECT COUNT(*) FROM subscription_receipts').pluck().get()).toBe(1);
+    expect(getDb().prepare("SELECT json_extract(estimate,'$.amount') FROM subscription_receipts").pluck().get()).toBeCloseTo(0.000088, 10);
     expect((await after.runtime.read(c)).state).toBe('idle');
     expect(await after.input.submit(c, 'stream', 'one')).toBe(true);
     expect(calls).toBe(1);

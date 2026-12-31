@@ -576,6 +576,10 @@ describe('Codex account environments and platform ACLs',()=>{
   for(let i=0;i<2;i++)recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,'same-response',{unit:'USD',amount:0});
   db.prepare("INSERT INTO session_statistics_sources VALUES('claude-api','claude','thread',?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')").run('claude-provider:_codex_shared');
   db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,project_id,owner_id) VALUES('tab','claude-api','p',?)").run(owner.id);
+  // One receipt later appears in native history. An auxiliary request never does.
+  for(const message of ['false','auxiliary','auxiliary']){
+    recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,message,{unit:'USD',amount:0.01},'claude-api');
+  }
   for(const inherited of [true,false]){
     db.prepare("INSERT INTO session_statistics_requests VALUES('claude-api',?,'generation',0,NULL,0,?)")
       .run(String(inherited),JSON.stringify({id:String(inherited),at,tokens,inherited,dimensions:{model:'m'},
@@ -600,8 +604,8 @@ describe('Codex account environments and platform ACLs',()=>{
         const result=await app.inject({url:endpoint+'&granularity='+granularity,headers:{cookie:cookies.admin}});
         expect(result.statusCode).toBe(200);
         expect(result.json().sources).toHaveLength(2);
-        if(day===time.usageDay())expect(result.json().usage.api_pricing.today).toMatchObject({coverage:{total:16,covered:14}});
-        expect(result.json().usage.rows).toMatchObject([{project_name:'Project',usd_coverage:{total:16,covered:14},tokens:{total_tokens:960},estimated_usd:0.1}]);
+        if(day===time.usageDay())expect(result.json().usage.api_pricing.today).toMatchObject({coverage:{total:17,covered:15}});
+        expect(result.json().usage.rows).toMatchObject([{project_name:'Project',usd_coverage:{total:17,covered:15},tokens:{total_tokens:1080},estimated_usd:expect.closeTo(0.11,8)}]);
       }
     }
     expect((await app.inject({url,headers:{cookie:cookies.owner}})).statusCode).toBe(403);

@@ -15,6 +15,17 @@ let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
 
+it('reloads the gateway price history after a Web price sync without losing older rates',async()=>{
+ const {refreshGatewayPricing}=await import('../src/services/agents/model-pricing.js');
+ const save=getDb().prepare('INSERT INTO agent_model_pricing VALUES(?,?,?,?)');
+ for(const time of [1,2]){
+  save.run('openai',time,time,JSON.stringify({models:{'gpt-fixture':{bands:[{rates:{input:time,cached:0,output:0}}]}}}));
+  refreshGatewayPricing();
+  expect(pricingSnapshot('openai')?.from).toBe(time);
+  expect(pricingSnapshot('openai',1)?.from).toBe(1);
+ }
+});
+
 it('only decodes price versions used by the report and revalidates them on refresh',async()=>{
  const {loadModelPricing}=await import('../src/services/agents/model-pricing.js');
  const db=getDb(),save=db.prepare('INSERT OR REPLACE INTO agent_model_pricing VALUES(?,?,?,?)');

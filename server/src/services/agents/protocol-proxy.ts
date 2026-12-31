@@ -1,3 +1,6 @@
+import {recordApiReceipt} from './gateway-receipts.js';
+import {factId} from './session-fact-values.js';
+import {estimateProviderApiCost} from './provider-pricing.js';
 import { once } from 'node:events';
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
@@ -39,6 +42,8 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
+    const requestedAt = Date.now();
+    let journal: {source:string;cwd:string;actor?:string} | undefined;
     let sessionKey: string | undefined;
     let authorizedSource: ReturnType<typeof authorizedApiProvider>;
     const runtime=runtimeBinding(String(request.headers['x-api-key']??''),request.headers['x-octo-runtime']);
@@ -63,6 +68,9 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         } else {
           authorizedSource = authorizedApiProvider(user, binding, request.body?.model, runtime.originalAccount);
           if (!authorizedSource) return failure(reply,403,'账号不可用');
+          const native = row.native_session_id ?? row.claude_session_id;
+          journal = {source:native ? factId('claude','claude-provider:'+alias,native) : '',
+            cwd:row.cwd ?? '',actor:row.shared ? undefined : user};
           // Claude renews its runtime handle on resume. Scope routing to the authorized conversation instead.
           sessionKey = keyDigest(JSON.stringify([
             'claude', runtime.originalAccount, user, tab, row.native_session_id ?? row.claude_session_id, request.body.model,
@@ -161,6 +169,8 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       const delay = retryAfter(response);
       if (delay) reply.header('retry-after',delay);
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
+      const billing = source.fields;
+      let messageId: string | undefined;
       let recorded = false;
       function recordUsage(usage: Json) {
         if (!runtime || recorded) return;
@@ -169,6 +179,10 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         recorded = true;
         const writeAt = performance.now();
         try {
+          if (journal && messageId) {
+            const estimate = estimateProviderApiCost(billing.baseUrl,billing,model,new Date(requestedAt).toISOString(),tokens);
+            recordApiReceipt('provider:'+id,requestedAt,journal.cwd,journal.actor,model,tokens,messageId,estimate ?? undefined,journal.source);
+          }
           recordModelUsage('internal', runtime.account, tokens);
         } catch {
           request.log.warn('Claude bridge usage recording failed');
@@ -183,7 +197,6 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         reply.hijack();
         reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' });
         let toolOpen = false;
-        let messageId: string | undefined;
         for await (const event of toClaudeStream(response, model, chat, recordUsage, reads)) {
           const writable = reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
           if (event.type === 'message_start') messageId = event.message.id;
@@ -246,8 +259,10 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
           reads.waitMs = performance.now() - start;
         }
         const payload = JSON.parse(raw);
+        const message = chat ? chatToMessages(payload, model) : responseToMessages(payload, model);
+        messageId = message.id;
         recordUsage(payload.usage);
-        reply.send(chat ? chatToMessages(payload, model) : responseToMessages(payload, model));
+        reply.send(message);
       }
       outcome = 'ok';
       return reply;

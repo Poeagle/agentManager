@@ -483,6 +483,15 @@ async function download(url:string,fetcher:typeof fetch,signal:AbortSignal,until
  }
 }
 
+// The independent host can outlive several pricing syncs in the Web process.
+export function refreshGatewayPricing(){
+ const db=getDb();
+ const versions=db.prepare('SELECT catalog,MAX(valid_from) AS latest FROM agent_model_pricing GROUP BY catalog')
+   .all() as {catalog:Catalog;latest:number}[];
+ const latest=new Map(versions.map(row=>[row.catalog,row.latest]));
+ if(catalogs.some(id=>latest.get(id)!==pricingSnapshot(id)?.from))loadModelPricing();
+}
+
 /** A long-lived worker does not share the server's in-memory catalog. */
 export function refreshStoredPricing(catalog:Catalog){
  const db=getDb();

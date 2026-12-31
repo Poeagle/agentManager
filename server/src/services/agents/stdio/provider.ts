@@ -4,6 +4,7 @@ import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { reasoningEfforts, ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import type {TurnUsage} from './usage.js';
+import {estimateProviderApiCost} from '../provider-pricing.js';
 import {monitorModelUsage} from '../model-usage.js';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -171,7 +172,7 @@ export async function openGateway(
           }
         }
       }
-      if (chat && accounting && payload.stream === true) {
+      if (chat && (accounting || account.kind==='API') && payload.stream === true) {
         payload.stream_options = { ...payload.stream_options, include_usage: true };
         changed = true;
       }
@@ -237,9 +238,11 @@ export async function openGateway(
       if (stream) res.flushHeaders();
       const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost)=>{
         recordModelUsage('internal',accountId,tokens);
-        if(account.kind==='API'&&selected.api_key_id)
+        if(account.kind==='API'&&selected.api_key_id){
+          if(!accounting)estimate=estimateProviderApiCost(route.baseUrl,route.billing,model,requestedAt,tokens)??undefined;
           recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
             context.projectPath??'',sender,model,tokens,id,estimate);
+        }
       };
       const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record,
         events ? countRequest(payload, chat, bytes) : undefined)

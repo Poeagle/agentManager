@@ -6,15 +6,56 @@ import type {AgentCostEstimate} from '../types.js';
 import {usageDirectoryPresenter} from './account-usage.js';
 import {localHour} from './quota-ledger.js';
 import {cachedEngineBalance} from './engine-balance.js';
-import {codexApiPricing} from './statistics-cost.js';
+import {priceRepairBatchSize,yieldPriceRepair} from '../session-fact-values.js';
+import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import {usageDay} from './usage-time.js';
 import {usageMerger} from './subscription-report.js';
 import type {UsageReport} from './usage-reports.js';
 
-type Receipt={at:number;cwd:string;model:string|null;tokens:string;requests:number;estimate:string|null};
+type Receipt={account:string;at:number;cwd:string;model:string|null;tokens:string;requests:number;estimate:string|null};
 
-// Codex receipts are already in the base report. Claude's native projection
-// excludes inherited messages. Only the stdio engines write the API journal.
+// Resolve each original binding independently, even in a merged wallet.
+function receiptPricer(){
+  const prices=new Map<string,ReturnType<typeof codexApiPricing>>();
+  return (row:Receipt,tokens:Metrics['tokens'])=>{
+    if(row.estimate)return JSON.parse(row.estimate) as AgentCostEstimate;
+    // Legacy turn totals lack individual request sizes and model identities.
+    if(!row.model||row.requests!==1)return null;
+    if(!prices.has(row.account))prices.set(row.account,codexApiPricing(row.account));
+    const price=prices.get(row.account);
+    if(!price)return null;
+    const cost=codexApiEstimate(price,price.provider,row.model,null,new Date(row.at).toISOString(),tokens);
+    return cost.complete?cost:null;
+  };
+}
+
+export async function repairApiReceipts(signal:AbortSignal){
+  const db=getDb();
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return 0;
+  const read=db.prepare(`SELECT seq,account,at,model,tokens,requests,estimate FROM subscription_receipts
+    WHERE seq>? AND identity='api' AND estimate IS NULL AND requests=1 AND model IS NOT NULL
+    ORDER BY seq LIMIT ${priceRepairBatchSize}`);
+  const save=db.prepare('UPDATE subscription_receipts SET estimate=? WHERE seq=? AND estimate IS NULL');
+  const price=receiptPricer();
+  let cursor=0,changed=0;
+  while(!signal.aborted){
+    const rows=read.all(cursor) as (Receipt & {seq:number})[];
+    const updates=rows.flatMap(row=>{
+      cursor=row.seq;
+      const cost=price(row,JSON.parse(row.tokens));
+      return cost?[{seq:row.seq,estimate:JSON.stringify(cost)}]:[];
+    });
+    db.transaction(()=>{
+      for(const row of updates)changed+=save.run(row.estimate,row.seq).changes;
+    })();
+    if(rows.length<priceRepairBatchSize)break;
+    await yieldPriceRepair(updates.length>0);
+  }
+  return changed;
+}
+
+// Codex is already in the base report. A Claude bridge receipt supplements
+// the native projection only until its matching message has been indexed.
 export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number){
   const accounts=new Set(ids.filter(id=>id.startsWith('provider:')));
   if(ids.includes('native')&&cachedEngineBalance('native').auth_mode==='api')accounts.add('provider:native');
@@ -56,10 +97,16 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     }
   }
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()){
-    const rows=db.prepare(`SELECT at,cwd,model,tokens,requests,estimate FROM subscription_receipts
-      WHERE account IN (SELECT value FROM json_each(?)) AND identity='api' ORDER BY at DESC`);
+    const price=receiptPricer();
+    const rows=db.prepare(`SELECT account,at,cwd,model,tokens,requests,estimate FROM subscription_receipts j
+      WHERE account IN (SELECT value FROM json_each(?)) AND identity='api'
+      AND CASE WHEN event GLOB 'claude:*' THEN NOT EXISTS(
+        SELECT 1 FROM statistics_receipts r WHERE r.source=json_extract(substr(j.event,8),'$[0]')
+          AND r.request_id=json_extract(substr(j.event,8),'$[1]') AND r.inherited IS NOT 1
+      ) ELSE 1 END ORDER BY at DESC`);
     for(const row of rows.iterate(JSON.stringify([...accounts])) as Iterable<Receipt>){
-      add(hourAt(row.at),row.cwd,row.model,JSON.parse(row.tokens),row.requests,row.estimate?JSON.parse(row.estimate):null,undefined,row.at);
+      const tokens=JSON.parse(row.tokens);
+      add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,price(row,tokens),undefined,row.at);
     }
   }
   if(db.prepare("SELECT 1 FROM session_statistics_sources WHERE agent='claude' AND environment IN (SELECT value FROM json_each(?)) LIMIT 1")

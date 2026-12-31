@@ -9,9 +9,11 @@ export const insertReceipt = `INSERT INTO subscription_receipts(account,identity
 export const receiptDigest = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 export function recordApiReceipt(account:string, at:number, cwd:string, actor:string|undefined, model:string,
-  tokens:Record<string,number|null>, id?:string, estimate?:ReceiptCost){
+  tokens:Record<string,number|null>, id?:string, estimate?:ReceiptCost, claudeSource?:string){
   try {
-    getDb().prepare(insertReceipt).run(account,'api',receiptDigest('response',id||randomUUID()),at,cwd,actor??null,
+    // The bridge's message ID also appears in the native Claude transcript.
+    const event=claudeSource && id ? 'claude:'+JSON.stringify([claudeSource,id]) : receiptDigest('response',id||randomUUID());
+    getDb().prepare(insertReceipt).run(account,'api',event,at,cwd,actor??null,
       model,1,JSON.stringify(tokens),estimate?JSON.stringify(estimate):null,null);
   } catch {
     console.warn('Unable to persist shared API receipt');

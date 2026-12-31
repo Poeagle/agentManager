@@ -1,3 +1,4 @@
+import { loadModelPricing } from '../model-pricing.js';
 import { config } from '../../../config.js';
 import { openWorkerDatabase, closeDb } from '../../../db/index.js';
 import { serveRunner } from './host.js';
@@ -5,6 +6,7 @@ import { runnerGateway } from './gateway.js';
 
 async function main() {
   openWorkerDatabase(config.dbPath, false);
+  loadModelPricing();
   const app = await runnerGateway();
   const stop = await serveRunner(async () => {
     setTimeout(() => process.exit(1), 5000).unref();

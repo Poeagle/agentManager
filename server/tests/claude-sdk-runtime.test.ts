@@ -631,6 +631,7 @@ describe('Claude Agent SDK runtime',()=>{
     try {
       await runtime.prewarm();
       expect(sdk.queries).toHaveLength(1);
+      expect(sdk.queries[0].options.title).toBe('AgentManager ' + session.slice(0, 8));
       expect(runtime.executionState()).toBe('idle');
       expect(runtime.snapshot().messages).toHaveLength(0);
       await runtime.submit('first');
@@ -649,6 +650,7 @@ describe('Claude Agent SDK runtime',()=>{
       expect(sdk.queries).toHaveLength(2);
       expect(sdk.queries[0].closed).toBe(true);
       expect(sdk.queries[1].options.resume).toBe(session);
+      expect(sdk.queries[1].options).not.toHaveProperty('title');
       runtime.configure({...provider, runtimeScope:'new-account'});
       await runtime.submit('changed binding');
       await runtime.waitForIdle();

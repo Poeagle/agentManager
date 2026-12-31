@@ -87,6 +87,7 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
 
 it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across SDK runs on %s', async protocol => {
   const { app, fetchMock, codexId, timings, firstTexts } = await setup();
+  (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
   const model = 'codex-model';
   const chat = protocol === 'chat_completions';
   updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(provider => ({
@@ -143,6 +144,7 @@ it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across S
   expect(await ask()).toMatchObject({ cache_read_input_tokens: 0 });
   expect(db.prepare('SELECT requests, receipts, input_tokens, cached_tokens FROM internal_model_usage').all())
     .toEqual([{ requests: 5, receipts: 5, input_tokens: 150000, cached_tokens: 48000 }]);
+  expect(db.prepare("SELECT count(*) FROM subscription_receipts WHERE identity='api' AND account=?").pluck().get('provider:'+codexId)).toBe(5);
   expect(new Set(keys).size).toBe(3);
   expect(timings[0]).toMatchObject({inputReqId:'req-test',inputToSdkMs:25,sdkPrepareMs:20});
   expect(timings[0].sdkToBridgeMs).toBeGreaterThanOrEqual(79);

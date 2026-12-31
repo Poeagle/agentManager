@@ -689,6 +689,21 @@ describe('persisted session statistics',()=>{
     expect(readChangedSessionStatistics(codex,0)[0]).toMatchObject({interval:{complete:true},segment:{end_reason:'interrupted',tool_calls:1}});
   });
 
+  it('settles Claude tool usage when the next API request has no response',async()=>{
+    const line=(time:number,record:object)=>JSON.stringify({timestamp:stamp(time),...record})+'\n';
+    const usage={input_tokens:50000,cache_read_input_tokens:900,cache_creation_input_tokens:0,output_tokens:40};
+    await writeFile(file,line(1,{type:'user',uuid:'one',message:{role:'user',content:'First'}})+
+      line(2,{type:'assistant',message:{id:'tool',role:'assistant',model:'gpt-fixture',usage,stop_reason:'tool_use',content:[{type:'tool_use',id:'call'}]}})+
+      line(3,{type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:'call'}]}}));
+    await updateSessionFacts(claude,file);
+    await appendFile(file,line(4,{type:'api-request'}));
+    await updateSessionFacts(claude,file);
+    expect(readSessionMetadataDetails(claude,true)?.summary.totals).toMatchObject({requests:1,tool_calls:1,tokens:{total_tokens:50940}});
+    await appendFile(file,line(5,{type:'result',subtype:'error'}));
+    await updateSessionFacts(claude,file);
+    expect(readSessionMetadataDetails(claude,true)?.summary.totals.requests).toBe(1);
+  });
+
   it('deduplicates Claude content blocks and uses native cache write/read semantics',async()=>{
     const assistant=(time:number,id:string,content:unknown[],usage:object,stop_reason:string|null)=>
       JSON.stringify({timestamp:stamp(time),type:'assistant',message:{id,role:'assistant',model:'claude-test',content,usage,stop_reason}})+'\n';

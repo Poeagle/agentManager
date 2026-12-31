@@ -85,7 +85,7 @@ async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environm
   return changed;
 }
 export const claudeSessionFacts: AgentSessionFactsPort = {
-  revision: 6,
+  revision: 7,
   repairPrices: repairClaudePrices,
   providerEnvironment:id=>['native','anthropic','claude-provider:anthropic'].includes(id)?'anthropic':id,
   async *discover() {
@@ -113,6 +113,12 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
     const result = () => ({state, facts});
     const message = record.message;
     if (record.isSidechain === true || record.isMeta === true || message?.model === '<synthetic>') return result();
+    // The next request closes the previous block group even if it is cancelled
+    // before an assistant reply. Tool results alone can precede sibling blocks.
+    if (record.type === 'api-request') {
+      if (state.assistant?.tools.length) settle();
+      return result();
+    }
     if (record.type !== 'user' && record.type !== 'assistant' && record.type !== 'system' && record.type !== 'result') return result();
 
     function settle(phase: 'progress' | 'final' | 'unknown' = 'unknown') {

@@ -868,12 +868,17 @@ it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %
  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
  initSubscriptionUsage(getDb());
  recordApiReceipt(account,Date.parse(event.at)+3600000,event.cwd,undefined,id,tokens,'other-engine',{unit:'CNY',amount:0.05});
+ recordApiReceipt(account,Date.parse(event.at)+3600000,event.cwd,undefined,id,tokens,'unpriced');
  const mixed=buildAccountUsageReports(account,100);
  appendApiUsage([account],mixed.day,mixed.hour,100);
  for(const report of [mixed.day,mixed.hour]){
-  expect(report).toMatchObject({api_pricing:{today:{amount:expect.closeTo(0.505,8),coverage:{covered:2,total:2}}}});
+  expect(report).toMatchObject({api_pricing:{today:{amount:expect.closeTo(0.96,8),coverage:{covered:3,total:3}}}});
  }
  expect(mixed.hour.rows).toHaveLength(2);
+ const {repairApiReceipts}=await import('../src/services/agents/codex/api-usage-report.js');
+ expect(await repairApiReceipts(AbortSignal.abort())).toBe(0);
+ expect(await repairApiReceipts(new AbortController().signal)).toBe(1);
+ expect(await repairApiReceipts(new AbortController().signal)).toBe(0);
  const native={...provider,id:'native',kind:'native',fields:{...provider.fields,codexHome:fixture.dir,providerRateMultiplier:'0.50'}};
  updateAgentManagement('codex',()=>({defaults:{},providers:[provider,native]}));
  vi.spyOn(engineBalance,'cachedEngineBalance').mockReturnValue({auth_mode:'api',status:'unavailable'});

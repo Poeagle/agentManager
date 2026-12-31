@@ -1386,6 +1386,9 @@ export class ClaudeRuntime {
         abortController: abort,
         hooks: { PreToolUse: [{matcher:'AskUserQuestion', timeout:3600,
           hooks:[this.questions.handler(() => this.abort === abort ? this.turnId : null, abort.signal)]}] },
+        // Use a local native title instead of sending the first prompt to the
+        // shared provider a second time for the CLI's automatic title.
+        ...(grant && !this.resumeOnNextQuery && { title: 'AgentManager ' + this.id.slice(0, 8) }),
         ...(this.resumeOnNextQuery ? { resume: this.id } : { sessionId: this.id }),
       } });
       return { options, scope: this.provider?.runtimeScope, grant, input, abort,

@@ -1,3 +1,4 @@
+import { refreshGatewayPricing } from '../model-pricing.js';
 import Fastify from 'fastify';
 import { request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -76,6 +77,8 @@ export async function runnerGateway() {
       )
     )
       return reply.code(403).send();
+    if (req.method === 'POST' && (path.startsWith('/api/v1/') || path.startsWith('/api/claude-providers/')))
+      refreshGatewayPricing();
     if (req.method === 'POST' && (path === '/api/v1/responses' || path === '/api/v1/chat/completions')) {
       reply.hijack();
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
