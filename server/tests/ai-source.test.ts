@@ -15,6 +15,16 @@ it.each(['claude','codex'] as const)('keeps %s refresh credentials out of dispos
  expect(JSON.stringify(input)).toContain('rotate');
 });
 
+it('supplies a missing login timestamp to isolated Codex without rewriting an existing one',async()=>{
+ const {codexClient}=await import('../src/services/agents/codex/auxiliary.js');
+ const tokens={access_token:'test',refresh_token:'omit'};
+ const last_refresh='2026-01-02T03:04:05.000Z';
+ const isolate=codexClient.sandbox.accessOnly;
+ expect(isolate({tokens})).toMatchObject({last_refresh:expect.any(String),tokens:{refresh_token:''}});
+ expect(isolate({tokens,last_refresh})).toMatchObject({last_refresh,tokens:{refresh_token:''}});
+ expect(isolate({OPENAI_API_KEY:'test'})).toEqual({OPENAI_API_KEY:'test'});
+});
+
 sandboxIt('supports generic adapters through JSON stdin without shell interpolation',async()=>{
  const file=script(`let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{const data=JSON.parse(input);console.log(JSON.stringify({content:data.messages[0].content,tool_calls:[]}));});`);
  const message=await runAiClient({kind:'command',executable:process.execPath,arguments_json:JSON.stringify([file])},{messages:[{role:'user',content:'literal $(touch should-not-exist)'}]},3000);expect(message.content).toBe('literal $(touch should-not-exist)');

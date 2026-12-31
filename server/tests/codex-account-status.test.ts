@@ -225,6 +225,10 @@ it('runs automatic background work with the authorized subscription only and rec
  const [,input,,,account]=invoke.mock.calls[0];
  expect(input).toMatchObject({tool_choice:'none',model:'fixture-default'});
  expect(account).toMatchObject({background:true,credentials:{tokens:{access_token:'fixture-only',refresh_token:''}}});
+ const {codexClient}=await import('../src/services/agents/codex/auxiliary.js');
+ const login=codexClient.sandbox.accessOnly(account?.credentials) as {last_refresh:string};
+ const issued=login.last_refresh;
+ expect(new Date(issued).toISOString()).toBe(issued);
  invoke.mockRejectedValueOnce(new client.AiClientQuotaError());
  await expect(ask()).rejects.toThrow('账号模型额度已用完');
  invoke.mockRejectedValueOnce(new client.AiClientUnavailableError('PRIVATE_FIXTURE'));

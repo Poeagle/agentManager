@@ -27,7 +27,12 @@ export const codexClient: AuxiliaryClient = {
   sandbox: {
     variable:'CODEX_HOME',directory:'.codex',sessions:'sessions',acceptProvided:true,
     executable:nativeCodexExecutable,
-    accessOnly: value=>value.tokens ? {...value,tokens:{...value.tokens,refresh_token:''}} : value,
+    // The CLI requires a timestamp even on an access-only login. Timestamp
+    // the disposable copy if absent, without changing the source or token expiry.
+    accessOnly: value=>value.tokens ? {
+      ...value,last_refresh:value.last_refresh ?? new Date().toISOString(),
+      tokens:{...value.tokens,refresh_token:''},
+    } : value,
   },
   home: () => process.env.CODEX_HOME || join(homedir(),'.codex'),
   credentialFile: 'auth.json',
