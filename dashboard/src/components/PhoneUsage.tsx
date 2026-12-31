@@ -568,7 +568,7 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
         hit={walletRow({inputTokens:upstream.todayInputTokens,cacheReadTokens:upstream.todayCacheReadTokens,
           cacheWriteTokens:upstream.todayCacheWriteTokens,outputTokens:upstream.todayOutputTokens,totalTokens:upstream.todayTokens},'今日').cacheRate}/>
     </tr>}
-    {narrow&&<tr><td colSpan={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></td></tr>}
+    {narrow&&<tr><TableSpanningCell columnCount={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></TableSpanningCell></tr>}
   </TableFrame>;
 }
 
