@@ -1678,7 +1678,7 @@ it('publishes explicit input locations for every JSON action, including paramete
     }
   }finally{probeDispatch=false;}
   const input=async (resource:string,operation:string)=>(await api('resource='+resource+'&operation='+operation)).endpoints[0].request;
-  expect(await input('session','check_input')).toMatchObject({input:{type:'string',in:'body'},batch:{type:'array'}});
+  expect(await input('session','check_input')).toMatchObject({input:{type:'string',in:'body',required:true},batch:{type:'array'}});
   expect(await input('project','update')).toMatchObject({color:{required:false},id:{in:'path_params'}});
   expect(await input('file','move')).toMatchObject({project_id:{in:'query'},src:{required:true,in:'body'},new_name:{required:false}});
   expect(await input('scheduled_task','pause')).toEqual({id:{in:'path_params',type:'string',required:true}});

@@ -5190,6 +5190,27 @@ it('guides memory.add recovery without echoing user values or executing the exam
   } finally { await clients.close(); }
 });
 
+it('checks the default context policy through the published skill without submitting input',async()=>{
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect('dev-one');
+    const source=await readFile(new URL('../src/data/agent-skills/agent-docs/references/sessions.md',import.meta.url),'utf8');
+    const example=JSON.parse(source.split('\n').find(line=>line.includes('"operation":"check_input"'))!);
+    const check=(id:string)=>client.callTool({name:'platform_api',arguments:{...example,path_params:{id},request_id:'check-'+id}});
+    const submit=vi.spyOn(getAgent('codex').input,'submit');
+    expect((await check('dev-two')).structuredContent).toMatchObject({result:{data:{
+      enabled:false,needs_confirmation:false,required_action:null,context_tokens:null,
+    }}});
+    const member=createUser({username:'guard-member',password:'isolated-password'}).id;
+    setProjectToolAccess({projectId:'p',userId:member,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+    tab('guard-source',member);
+    const restricted=await clients.connect('guard-source');
+    const denied=await restricted.callTool({name:'platform_api',arguments:{...example,path_params:{id:'different-project'},request_id:'guard-denied'}});
+    expect(denied.structuredContent).toMatchObject({result:{status:'rejected',status_code:404}});
+    expect(submit).not.toHaveBeenCalled();
+  } finally {await clients.close();}
+});
+
 it('lists compact signatures and defers action rules without weakening direct calls', async () => {
   const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
   try {

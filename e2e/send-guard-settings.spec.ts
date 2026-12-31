@@ -15,6 +15,11 @@ test('shows complete rules per row and edits Provider scope in the centered edit
  await platform.getByRole('button',{name:'平台设置',exact:true}).click();
  await platform.getByRole('button',{name:'发送保护',exact:true}).click();
 
+ const master=platform.getByLabel('启用发送保护');
+ await expect(master).not.toBeChecked();
+ await expect(platform.getByText(/关闭时由引擎管理上下文/)).toBeVisible();
+ await master.check();
+ await expect(platform.getByText(/首条命中的自动规则/)).toBeVisible();
  const table=platform.getByRole('table',{name:'发送保护规则'});
  await expect(platform.getByRole('table')).toHaveCount(1);
  await expect(table.getByRole('row')).toHaveCount(2);
@@ -81,6 +86,7 @@ test('shows complete rules per row and edits Provider scope in the centered edit
  await expect(platform.getByText('发送保护规则已保存')).toBeVisible();
  const saved=await (await page.request.get('/api/settings')).json();
  const policy=JSON.parse(saved.settings.conversation_send_guard);
+ expect(policy.enabled).toBe(true);
  expect(policy.rules[0]).toEqual({action:'brief',provider_ids:['codex:backup'],conditions:{operator:'and',conditions:[{type:'idle_minutes',value:30}]}});
  expect(policy.rules[1]).toMatchObject({action:'remind',provider_ids:['codex:native','claude:anthropic'],conditions:{operator:'or'}});
  expect(policy.rules[1].conditions.conditions).toHaveLength(5);

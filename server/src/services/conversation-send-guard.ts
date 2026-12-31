@@ -40,7 +40,11 @@ export function validGuardToken(token:unknown,session:AgentSession,userId:string
 export async function inspectSendGuard(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy(),browserInput=false){
  const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId});
  let usage:Awaited<ReturnType<typeof adapter.telemetry.read>>|null=null,runtime:Awaited<ReturnType<typeof adapter.runtime.read>>|null=null;
- if(policy.enabled&&context.nativeId){
+ const provider=sessionProviderKey(session,adapter);
+ const applicable=policy.enabled?policy.rules.filter(rule=>
+  (rule.action!=='remind'||policy.reminder_enabled!==false)&&appliesToProvider(rule,provider)
+ ):[];
+ if(applicable.length&&context.nativeId){
   const prepared=await adapter.telemetry.indexedGuard?.(context).catch(()=>undefined);
   if(prepared){
    usage=prepared;
@@ -56,11 +60,8 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const tokens=finite(usage?.usage?.last.total_tokens),window=finite(usage?.usage?.window),percent=tokens!==null&&window&&window>0?Math.min(100,tokens/window*100):null;
  const idle=!!runtime&&['idle','interrupted','failed'].includes(runtime.state),last=idle&&runtime?.last_turn_ended_at?Date.parse(runtime.last_turn_ended_at):NaN;
  const idleMinutes=Number.isFinite(last)&&last<=now?(now-last)/60000:null;
- const provider=sessionProviderKey(session,adapter);
- const applicable=policy.enabled?policy.rules.filter(rule=>appliesToProvider(rule,provider)):[];
  // Input sent during a turn continues the active conversation.
- const skipReminder=policy.reminder_enabled===false||runtime?.state==='running';
- const reminders=skipReminder?[]:applicable.filter(rule=>rule.action==='remind');
+ const reminders=runtime?.state==='running'?[]:applicable.filter(rule=>rule.action==='remind');
  const automatic=applicable.filter((rule):rule is SendGuardRule&{action:SendGuardAction}=>rule.action!=='remind');
  const values={context_percent:percent,context_tokens:tokens,idle_minutes:runtime&&['running','waiting_for_input'].includes(runtime.state)?0:idleMinutes};
  // A live browser correction belongs to the current turn. Recheck the runtime

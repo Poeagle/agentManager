@@ -434,6 +434,8 @@ agent 负责理解自然语言。服务端只对结构化标识做精确匹配�
 
 ## 网页创建和简要压缩
 
+7.71.0 起，未配置的[发送保护](conversation-send-guard.md)默认关闭，已保存的规则和开关继续生效。普通输入直接提交。按需调用 `session.check_input` 时，`enabled` 表示总开关，无适用的启用规则时跳过原生用量和运行状态读取，窗口和闲置读数为空。参数、返回和调用示例见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#发送保护)。
+
 `POST /api/sessions/prepare`、创建的 `require_prepared` 及简要压缩的 `brief_check_input` 仅供已登录网页使用。能力目录描述参数和边界，服务端拒绝 API Key 和托管 agent 代调。项目目录以 `idle_prepare` 声明是否支持预备。Codex 支持批量，OpenCode、dsh、Pi 按当前用户、项目、Provider 和模型预备一条。普通创建和独立的发送检查保持原有调用方式。详见内置 [会话操作指引](../server/src/data/agent-skills/agent-docs/references/sessions.md)。
 
 ## 引擎切换预热

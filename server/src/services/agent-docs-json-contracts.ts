@@ -679,7 +679,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['guard_action', 'native_id', 'id', 'status'],
   },
   'POST /api/sessions/:id/input-check': {
-    input: {input: body(), attachments: body('array'), batch: body('array')},
+    input: {input: body('string',true), attachments: body('array'), batch: body('array')},
     fields: ['needs_confirmation', 'required_action', 'cache_miss_estimate', 'matched', 'enabled', 'context_tokens', 'context_window', 'context_percent', 'idle_minutes', 'last_completed_at', 'observed_at', 'native_id', 'checked_at', 'can_compact', 'can_new', 'token'],
   },
   'POST /api/sessions/:id/move-project': {

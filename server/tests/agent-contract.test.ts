@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.70.0');
+    expect(contract.version).toBe('7.71.0');
+    const guard = contract.endpoints.find(endpoint => endpoint.path === '/api/sessions/:id/input-check');
+    expect(guard?.keywords).toContain('原生上下文管理');
+    expect(guard?.description).toContain('off by default');
+    expect(guard?.response?.enabled).toContain('switch');
     const mcp = contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/mcp');
     expect(mcp?.description).toContain('describe_tool without tool_action');
     expect(mcp?.response?.result).toContain('typed fields');

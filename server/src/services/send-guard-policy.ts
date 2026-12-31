@@ -9,7 +9,7 @@ const afterIdle = (minutes: number, percent: number): SendGuardGroup => ({
  ],
 });
 export const DEFAULT_SEND_GUARD: LegacySendGuardPolicy = {
- enabled: true,
+ enabled: false,
  conditions: {
   operator: 'or',
   conditions: [

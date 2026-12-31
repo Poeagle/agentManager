@@ -100,7 +100,7 @@ export function SendGuardSettings({value,canEdit}:{value:string|undefined;canEdi
     <div className="settings-panel-section-heading">
       <div>
         <h4 className="text-sm font-semibold">发送保护</h4>
-        <p className="mt-1 text-xs leading-5" style={{color:'var(--text-secondary)'}}>按当前 Provider 应用上下文和闲置规则。首条命中的自动规则优先执行。</p>
+        <p className="mt-1 text-xs leading-5" style={{color:'var(--text-secondary)'}}>{policy.enabled?'按当前 Provider 应用上下文和闲置规则。首条命中的自动规则优先执行。':'关闭时由引擎管理上下文。下方规则和提醒暂停，仍可手动压缩或新开会话。'}</p>
       </div>
     </div>
     {!canEdit&&<p className="mb-3 text-xs" style={{color:'var(--text-muted)'}}>只有管理员可以修改此平台规则。</p>}

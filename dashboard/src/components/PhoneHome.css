@@ -1322,6 +1322,7 @@
 
 .phone-model-tools {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   gap: 4px;
   align-items: center;
@@ -1355,6 +1356,7 @@
   opacity: .6;
 }
 .phone-model-tools .phone-model-choice {
+  flex: 1 1 44px;
   max-width: 148px;
 }
 .phone-model-tools label span {

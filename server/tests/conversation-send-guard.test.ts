@@ -78,13 +78,17 @@ it('requires brief before the first idle input after a Codex resume with a missi
   expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+function enableReminders(){
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,enabled:true}));
+}
 it('requires confirmation before dispatch and binds tokens to the exact user/native/policy/payload',async()=>{
+ enableReminders();
  const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(check.statusCode).toBe(200);expect(check.json()).toMatchObject({needs_confirmation:true,context_percent:80,can_compact:true,can_new:true});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  const denied=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});expect(denied.statusCode).toBe(409);expect(denied.json()).toMatchObject({submission:'rejected',send_guard:{needs_confirmation:true}});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  const changed=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,input:'different',guard_token:check.json().token}});expect(changed.statusCode).toBe(409);
  const accepted=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,guard_token:check.json().token}});expect(accepted.statusCode).toBe(202);expect(stream.submitStreamingCodexInput).toHaveBeenCalledOnce();
  const session=manager.getSession('s')!,payload={input:'hello',attachments:[],batch:null},token=guardToken(session,userId,payload);expect(validGuardToken(token,session,userId,payload)).toBe(true);expect(validGuardToken(token,session,'someone',payload)).toBe(false);expect(validGuardToken(token,{...session,native_session_id:'other',codex_session_id:'other'},userId,payload)).toBe(false);expect(validGuardToken(token,session,userId,payload,Date.now()+6*60000)).toBe(false);
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,conditions:{operator:'and',conditions:[{type:'context_percent',value:99}]}}));expect(validGuardToken(token,session,userId,payload)).toBe(false);
+ getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,enabled:true,conditions:{operator:'and',conditions:[{type:'context_percent',value:99}]}}));expect(validGuardToken(token,session,userId,payload)).toBe(false);
 });
 it('only permits administrators to update rules even when a member has settings-write permission',async()=>{
  const member=createUser({username:'member',password:'password1'});getDb().prepare("INSERT INTO rbac_roles(id,name,builtin) VALUES('settings-writer','writer',0)").run();setRoleGrants('settings-writer',{settings:'write'});setUserRoles(member.id,['settings-writer']);const headers={cookie:`agentmanager_session=${createSession(member.id)}`};
@@ -92,17 +96,44 @@ it('only permits administrators to update rules even when a member has settings-
  const invalid=await app.inject({method:'PUT',url:'/api/settings',headers:{cookie},payload:{settings:{[SEND_GUARD_KEY]:JSON.stringify({enabled:true,conditions:{operator:'or',conditions:[]}})}}});expect(invalid.statusCode).toBe(400);
  const saved=await app.inject({method:'PUT',url:'/api/settings',headers:{cookie},payload:{settings:{[SEND_GUARD_KEY]:JSON.stringify({...DEFAULT_SEND_GUARD,enabled:false})}}});expect(saved.statusCode).toBe(200);expect(JSON.parse(saved.json().settings[SEND_GUARD_KEY]).enabled).toBe(false);
 });
-it('shows the effective defaults and confirms an input that matches a combined branch',async()=>{
+it('keeps the reminder preset dormant until an administrator enables it',async()=>{
  const settings=await app.inject({url:'/api/settings',headers:{cookie}});
- expect(JSON.parse(settings.json().settings[SEND_GUARD_KEY])).toEqual(DEFAULT_SEND_GUARD);
+ const preset=JSON.parse(settings.json().settings[SEND_GUARD_KEY]);
+ expect(preset.enabled).toBe(false);
+ const saved=await app.inject({method:'PUT',url:'/api/settings',headers:{cookie},payload:{settings:{[SEND_GUARD_KEY]:JSON.stringify({...preset,enabled:true})}}});
+ expect(saved.statusCode).toBe(200);
  vi.mocked(codexAdapter.telemetry.read).mockResolvedValue({usage:{total:{},last:{total_tokens:300},window:1000},observed_at:null});
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  expect(response.json()).toMatchObject({needs_confirmation:true,context_percent:30});
 });
-it.each(agentDescriptors().map(agent=>agent.id))('allows one live browser correction on %s and checks brief again when idle',async id=>{
+function bindEngine(id:string){
  const adapter=getAgent(id);
  getDb().prepare("UPDATE sessions SET cli_type=?,agent_id=?,mode='session',native_session_id='native',codex_session_id=?,claude_session_id=? WHERE id='s'").run(id,id,id==='codex'?'native':null,id==='claude'?'native':null);
  setProjectToolAccess({projectId:'p',userId,canSession:true,canTerminal:true,sessionClients:[id],grantedBy:userId});
+ return adapter;
+}
+
+it.each(agentDescriptors().map(agent=>agent.id))('continues the original %s session without reading guard telemetry by default',async id=>{
+ const adapter=bindEngine(id);
+ const now=new Date().toISOString();
+ if(adapter.telemetry.indexedGuard)vi.spyOn(adapter.telemetry,'indexedGuard').mockResolvedValue(undefined);
+ const usage=vi.spyOn(adapter.telemetry,'read').mockResolvedValue({usage:{total:{},last:{total_tokens:950},window:1000},observed_at:now});
+ const runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({source:'fixture',session_id:'native',state:'idle',
+   last_turn_ended_at:new Date(Date.now()-60*60000).toISOString(),last_activity_at:now,observed_at:now,reason:'fixture'});
+ const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+ const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:input.input}});
+ expect(check.json()).toMatchObject({enabled:false,needs_confirmation:false,required_action:null,native_id:'native',context_tokens:null});
+ const sent=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,expected_native_id:'native'}});
+ expect(sent.statusCode,sent.body).toBe(202);
+ expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'native'}),input.input,input.client_id,[],
+  adapter.input.browserInput?{directBrowser:{userId}}:undefined);
+ if(adapter.telemetry.indexedGuard)expect(adapter.telemetry.indexedGuard).not.toHaveBeenCalled();
+ expect(usage).not.toHaveBeenCalled();
+ expect(runtime).not.toHaveBeenCalled();
+});
+
+it.each(agentDescriptors().map(agent=>agent.id))('allows one live browser correction on %s and checks brief again when idle',async id=>{
+ const adapter=bindEngine(id);
  const conditions={operator:'and',conditions:[{type:'context_percent',value:80}]};
  const policy={enabled:true,rules:[{action:'brief',conditions}]};
  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
@@ -117,7 +148,8 @@ it.each(agentDescriptors().map(agent=>agent.id))('allows one live browser correc
  expect(check.json()).toMatchObject({context_percent:86,can_new:false,needs_confirmation:false,required_action:null,token:expect.any(String)});
  const sent=await send(input);
  expect(sent.statusCode,sent.body).toBe(202);
- expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'native'}),input.input,input.client_id,[],undefined);
+ expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'native'}),input.input,input.client_id,[],
+  adapter.input.browserInput?{directBrowser:{userId}}:undefined);
  state.mockResolvedValue({...runtime,state:'idle',last_turn_ended_at:now});
  const idle=await send({...input,client_id:'idle',guard_token:check.json().token});
  expect(idle.statusCode).toBe(409);
@@ -126,30 +158,35 @@ it.each(agentDescriptors().map(agent=>agent.id))('allows one live browser correc
 });
 
 it('does not fabricate idle time while a turn is running',async()=>{
+ enableReminders();
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({source:'fixture',session_id:'native',state:'running',last_activity_at:new Date(Date.now()-99999999).toISOString(),observed_at:new Date().toISOString(),reason:'fixture'});
  const result=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(result.json()).toMatchObject({idle_minutes:null,can_compact:false,can_new:false});
 });
 
 it('invalidates checks when policy changes during telemetry collection',async()=>{
+ enableReminders();
  let release!:(value:any)=>void;vi.mocked(codexAdapter.telemetry.read).mockReturnValueOnce(new Promise(resolve=>{release=resolve;}));
  const session=manager.getSession('s')!,payload={input:'hello',attachments:[],batch:null};const pending=inspectSendGuard(session,userId,payload);
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:true,conditions:{operator:'or',conditions:[{type:'context_percent',value:10}]}}));
+ getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:true,conditions:{operator:'or',conditions:[{type:'context_percent',value:10}]}}));
  release({usage:{last:{total_tokens:200},total:{total_tokens:200},window:1000},observed_at:null});const result=await pending;
  expect(result.needs_confirmation).toBe(false);expect(validGuardToken(result.token,session,userId,payload)).toBe(false);
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,guard_token:result.token}});expect(response.statusCode).toBe(409);expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
 });
-it('asks for confirmation on unknown history metrics without substituting activity for turn-end time',async()=>{
+it('skips reminders for unknown history metrics without substituting activity for turn-end time',async()=>{
+ enableReminders();
  vi.mocked(codexAdapter.telemetry.read).mockResolvedValue({usage:{total:{},last:{total_tokens:600},window:1000},observed_at:null});
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({source:'fixture',session_id:'native',state:'idle',last_activity_at:new Date(Date.now()-60*60000).toISOString(),observed_at:new Date().toISOString(),reason:'no end event'});
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(response.json()).toMatchObject({needs_confirmation:false,idle_minutes:null,last_completed_at:null});
 });
 it('does not warn before the first turn of a newly created session',async()=>{
+ enableReminders();
  vi.mocked(codexAdapter.telemetry.read).mockRejectedValue(Error('no usage yet'));
  vi.mocked(codexAdapter.runtime.read).mockRejectedValue(Error('runtime not connected yet'));
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({needs_confirmation:false,matched:null,context_tokens:null,context_window:null,last_completed_at:null});
 });
 it('does not warn when usage exists but the provider omits its context window',async()=>{
+ enableReminders();
  vi.mocked(codexAdapter.telemetry.read).mockResolvedValue({usage:{total:{total_tokens:35564},last:{total_tokens:35564},window:null},observed_at:new Date().toISOString()});
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({source:'fixture',session_id:'native',state:'idle',last_activity_at:new Date().toISOString(),observed_at:new Date().toISOString(),reason:'fixture'});
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
@@ -232,7 +269,7 @@ it('submits on the current account at zero quota without checking backup account
 
 it('ignores legacy quota-only rules and rules requiring quota alongside context',async()=>{
  const quota={type:'account_remaining_percent',value:0};
- const policy={...DEFAULT_SEND_GUARD,reminder_enabled:false,automatic_rules:[{
+ const policy={...DEFAULT_SEND_GUARD,enabled:true,reminder_enabled:false,automatic_rules:[{
   action:'brief',target:'available_account',conditions:{operator:'and',conditions:[quota]},
  },{
   action:'new',conditions:{operator:'and',conditions:[{type:'context_percent',value:80},{operator:'or',conditions:[quota]}]},
@@ -533,6 +570,7 @@ it('rejects automatic compaction when the original conversation was replaced',as
 });
 
 it.each(['codex','claude'] as const)('estimates the cached input at risk for the %s reminder from neutral telemetry',async agentId=>{
+ enableReminders();
  const adapter=getAgent(agentId);
  if(agentId==='claude'){
   getDb().prepare("UPDATE sessions SET cli_type='claude',codex_session_id=NULL,claude_session_id='native' WHERE id='s'").run();
@@ -547,7 +585,7 @@ it.each(['codex','claude'] as const)('estimates the cached input at risk for the
   expect((await check()).json()).toMatchObject({needs_confirmation:true,cache_miss_estimate:null});
  }
  vi.mocked(adapter.telemetry.read).mockResolvedValue(telemetry(540,760));
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,reminder_enabled:false}));
+ getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,enabled:true,reminder_enabled:false}));
  expect((await check()).json()).toMatchObject({needs_confirmation:false,cache_miss_estimate:null});
 });
 
@@ -584,7 +622,11 @@ it.each(['codex','claude'] as const)('matches whole rules only for selected Prov
  expect(denied.json()).toMatchObject({submission:'rejected',send_guard:{required_action:'new'}});
  expect(submit).not.toHaveBeenCalled();
  bind('other');
- expect((await check()).json()).toMatchObject({needs_confirmation:false,required_action:null});
+ vi.mocked(adapter.telemetry.read).mockClear();
+ vi.mocked(adapter.runtime.read).mockClear();
+ expect((await check()).json()).toMatchObject({needs_confirmation:false,required_action:null,context_tokens:null});
+ expect(adapter.telemetry.read).not.toHaveBeenCalled();
+ expect(adapter.runtime.read).not.toHaveBeenCalled();
 });
 
 it('avoids repeating native telemetry after an acknowledged reminder', async () => {

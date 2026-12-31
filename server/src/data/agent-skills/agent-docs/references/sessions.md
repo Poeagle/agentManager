@@ -147,6 +147,16 @@ openCode、dsh、Pi 和 Freehand 的底栏使用当前原生会话的回执。�
 {"action":"call","endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"reload-agent-1"}
 ```
 
+## 发送保护
+
+平台默认由引擎管理上下文。已保存的发送保护设置继续生效。普通消息直接发送，需核对规则时用实际会话 ID 和待发送正文检查。每次新检查换用独立的 `request_id`，从 `result.data` 读取结果。检查不会提交输入。
+
+```json
+{"action":"call","resource":"session","operation":"check_input","request_id":"check-input-1","path_params":{"id":"<会话 ID>"},"body":{"input":"继续处理"}}
+```
+
+`enabled` 是平台总开关。关闭或当前 Provider 没有启用的适用规则时，`needs_confirmation` 为假，`required_action` 和上下文、闲置读数为空。手动压缩和新开仍由各自接口判断权限与可用性。
+
 ## 网页简要压缩的发送复核
 
 仅网页登录的所有者管理员可在 `POST /api/sessions/:id/new-conversation` 中附加纯文本复核，例如 `{"brief":true,"expected_native_id":"原会话标识","brief_check_input":"简要历史与本次草稿的完整文本"}`。文本最多 64 KiB。切换成功后可带回 `send_guard`，只检查新绑定，不提交消息。缺少复核结果时单独调用 `input-check`，不要重复切换。身份变化、自动规则仍命中或未取得确认时保留草稿并停止发送。附件、批量输入和 agent 调用沿用独立检查。未授权的附加复核返回 403，参数无效返回 400。

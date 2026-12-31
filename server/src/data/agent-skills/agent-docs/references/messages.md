@@ -38,7 +38,7 @@ python3 scripts/platform_api.py send-message
 
 Agent 间消息沿用「平台设置 → 发送保护」中适用于目标 Provider 的上下文及闲置规则。目标正在执行时跳过普通发送提醒；明确配置的自动规则仍在提交前检查，无法执行要求的操作时返回未投递。目标空闲且允许接续时，命中提醒或自动规则可在同一 agent 内自动简要压缩，归档并删除旧对话。发送时先使用当前账号。Codex 原生接口明确因订阅额度耗尽或当前 ChatGPT 账号不支持所选模型而拒绝提交后，平台整理历史并按顺序尝试备用订阅账号，再用同一消息 ID 投递。切换保留原模型，核对环境权限、官方订阅身份和路由。提交再次收到同类账号拒绝时继续尝试，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。逐个核对目标的提交回执。批次中的普通回传立即入箱，实际唤醒父 agent 时应用发送保护。
 
-网页的 `POST /api/sessions/:id/input-check` 使用同一套规则。目标正在执行且未命中自动规则时，检查返回 `needs_confirmation: false` 和 `cache_miss_estimate: null`。
+[发送保护](sessions.md#发送保护)默认关闭。网页的 `POST /api/sessions/:id/input-check` 使用同一套规则。目标正在执行且未命中自动规则时，检查返回 `needs_confirmation: false` 和 `cache_miss_estimate: null`。
 
 ## 收件箱与回传
 

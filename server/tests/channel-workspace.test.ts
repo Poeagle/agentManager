@@ -18,7 +18,7 @@ import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { projectChannelInputs } from '../src/services/platform-ai/channel-inputs.js';
 import { decodeQqMessage, saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
-import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
+import { DEFAULT_SEND_GUARD, SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
 import { authorizeProjectNotice, completionNotice, notificationRecipients, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
@@ -912,6 +912,7 @@ describe('persistent channel workspace', () => {
   });
 
   it('briefly compacts a channel report after a reminder and keeps the normal web confirmation', async () => {
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({...DEFAULT_SEND_GUARD,enabled:true}));
     const channel = boundChannel();
     const chat = incoming(channel,'delegate-chat','Jira 还有哪些待测试？');
     createProject();
@@ -1791,7 +1792,7 @@ describe('persistent channel workspace', () => {
     }
   });
 
-  it.each(['remind QQ','remind WeCom','remind member','remind history retry','brief','busy','revoked','new','compact','expired claim','submit unavailable','brief submit unavailable'] as const)('handles guarded channel input with %s', async scenario => {
+  it.each(['default','remind QQ','remind WeCom','remind member','remind history retry','brief','busy','revoked','new','compact','expired claim','submit unavailable','brief submit unavailable'] as const)('handles guarded channel input with %s', async scenario => {
     if (scenario === 'remind member') {
       userId = createUser({username:'channel-member',password:'test-password',role:'member'}).id;
       getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-member-writer','Channel writer')").run();
@@ -1849,7 +1850,7 @@ describe('persistent channel workspace', () => {
       metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test',
     });
     if (scenario === 'remind history retry') read.mockRejectedValueOnce(new Error('暂时读不到历史'));
-    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
+    if (scenario !== 'default') getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
       enabled:true,rules:[{action:scenario.startsWith('remind') ? 'remind' : scenario === 'new' || scenario === 'compact' ? scenario : 'brief',conditions:{operator:'and',conditions:[
         {type:'context_percent',value:50},...(scenario === 'busy' ? [] : [{type:'idle_minutes',value:20}]),
       ]}}],
@@ -1866,6 +1867,15 @@ describe('persistent channel workspace', () => {
     worker.tick(); await worker.drain();
     const receipt = () => getDb().prepare(`SELECT status,error,json_extract(reply_context,'$.native_submission.native_id') native
       FROM platform_ai_messages WHERE id=?`).get(message_id);
+    if (scenario === 'default') {
+      expect(receipt()).toEqual({status:'native_pending',error:null,native:'native-qq'});
+      expect(replace).not.toHaveBeenCalled();
+      expect(compact).not.toHaveBeenCalled();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(submit.mock.calls[0].slice(1,3)).toEqual(['111',message_id]);
+      expect(getAgentDocsBatch(batch.batch_id,sessionId)?.native_id).toBe('native-qq');
+      return;
+    }
     if (scenario === 'revoked') {
       expect(receipt()).toMatchObject({status:'failed',native:null,error:expect.stringContaining('渠道会话不可访问')});
       expect(manager.getSession(sessionId)?.native_session_id).toBe('native-qq');
