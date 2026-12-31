@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.85.0 起，用户环境授权沿用 `user.codex_accounts` 和 `user.update_codex_accounts`。列表来自所有注册了独立授权目标的适配器，按 `agent_id` 识别来源。用户及设置读写权限保持不变。会话切换按返回的模型记录保留 Provider 标识。
+
 7.84.0 起，`agent_program.list` 同时提供安装来源、占用和可更新状态。`agent_program.install`、`agent_program.update` 和 `agent_program.uninstall` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/engine.md#agent-程序管理)。
 
 7.82.0 起，`codex_account.insights` 和 `codex_account.group_insights` 在项目占比和目录明细中提供可选的 `last_active_ms`。它表示选区内最近一笔已知请求的 Unix 毫秒时间。见[项目占比查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。

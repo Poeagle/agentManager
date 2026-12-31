@@ -102,12 +102,11 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const mutation = useMutation({
     mutationFn: async ({ cli, name }: { name:string; cli: string }) => {
       if (!projectOpenModes(project).some((option) => option.cli === cli)) throw new Error('该打开方式未获授权');
-      const clientId=widget?.initialClientId?initialClientId.current:undefined;
       const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode: 'session',
         ...(phone && name ? {tab_name:name} : {}),
         ...(selected?{environment_id:selected.id,launch_preference:{model_id:activeModel!,...effort&&{reasoning_effort:effort}}}:{}),
         ...(!providers && model.trim() && environmentId ? {launch_preference:{model_id:model.trim(),...effort&&{reasoning_effort:effort}}} : {}),
-        ...(clientId?{client_id:clientId}:{}),
+        client_id:initialClientId.current,
         ...(!providers&&environmentId?{environment_id:environmentId}:{}),
         cli_type: cli, ...(prepare&&!coldStart&&{require_prepared:true}), ...(!allowPrivateKnowledge && { allow_private_knowledge: false }),
       });

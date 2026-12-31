@@ -2,7 +2,7 @@ import { open } from "fs/promises";
 import { isClaudeInterruption } from "./text.js";
 import { tokenFields } from "../../conversation-usage.js";
 import type { SessionTokens } from "../session-facts.js";
-import { claudeRequestUsage } from "./usage.js";
+import { messagesRequestUsage } from "../messages-usage.js";
 import { conversationMessageId } from "../../conversation-reader.js";
 import type {
   AgentProgressStatistics,
@@ -96,7 +96,7 @@ export async function readClaudeStatistics(
         : 0;
       const usage =
         entry.type === "assistant"
-          ? claudeRequestUsage(entry.message?.usage)
+          ? messagesRequestUsage(entry.message?.usage)
           : null;
       const key =
         entry.type === "assistant" && typeof entry.message?.id === "string"

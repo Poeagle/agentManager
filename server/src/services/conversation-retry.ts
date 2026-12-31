@@ -4,8 +4,6 @@ import {randomUUID} from 'crypto';
 import type {AgentStreamFrame as ConversationStreamFrame} from './agents/events.js';
 import {agentForSession} from './agents/index.js';
 import {sessionAgentContext} from './agents/session.js';
-import {retryableConversationError} from './conversation-error.js';
-export {retryableConversationError} from './conversation-error.js';
 import {broadcastEphemeral} from './event-store.js';
 
 const DELAYS=[10_000,20_000,40_000] as const;
@@ -19,11 +17,11 @@ export interface ConversationRetry {
 }
 export type ConversationRetryFrame={type:'retry';retry:ConversationRetry};
 export type Inspect=AgentRetrySnapshot;
-export type AgentRetryObserver=(nativeId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure?:(turnId:string,error:unknown,willRetry:boolean)=>void)=>{():void;respond(id:string,answer:unknown):unknown};
+export type AgentRetryObserver=(nativeId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure:((turnId:string,error:unknown,willRetry:boolean)=>void)|undefined,sessionId:string)=>{():void;respond(id:string,answer:unknown):unknown};
 export interface RetryDependencies {
   allowed:(sessionId:string,userId:string,nativeId:string)=>boolean;
-  inspect?:(nativeId:string)=>Promise<Inspect>;
-  retryable?:(nativeId:string,error:unknown)=>boolean;
+  inspect?:(nativeId:string,sessionId:string)=>Promise<Inspect>;
+  retryable?:(nativeId:string,error:unknown,sessionId:string)=>boolean;
   start?:(nativeId:string,failedTurnId:string,clientId:string,job:ConversationRetry,sourceClients:Array<string|null>)=>Promise<string>;
   observe?:AgentRetryObserver;
   quotaHandoff?: {
@@ -35,6 +33,14 @@ export interface RetryDependencies {
 export const instruction='<task_notification>\n上一次执行因模型服务暂时繁忙而中断。请在当前会话中继续用户尚未完成的任务。先核对已经完成或结果未确认的操作，避免重复执行；不要重新开始已经完成的工作。\n</task_notification>';
 
 export class RetrySuperseded extends Error {constructor(readonly reason:string){super(reason);}}
+
+export function retryTarget(db:Database.Database,id:string,native:string) {
+  const session=db.prepare('SELECT * FROM sessions WHERE id=?').get(id) as import('./agents/types.js').AgentSession|undefined;
+  if(!session)throw new RetrySuperseded('access_changed');
+  const adapter=agentForSession(session),context=sessionAgentContext(session);
+  if(!adapter.descriptor.capabilities.retry||context.nativeId!==native)throw new RetrySuperseded('access_changed');
+  return {adapter,context};
+}
 
 /** One durable budget for an entire failure chain, shared by all browser tabs.
  * Active jobs retain their observer when a browser disconnects. */
@@ -56,10 +62,19 @@ export class ConversationRetryManager {
       session_id TEXT NOT NULL, native_id TEXT NOT NULL, root_turn_id TEXT NOT NULL,
       data TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY(session_id,native_id,root_turn_id));`);
-    const provider=(nativeId:string)=>{const sessions=db.prepare('SELECT * FROM sessions WHERE native_session_id=? OR codex_session_id=? OR claude_session_id=?').all(nativeId,nativeId,nativeId) as import('./agents/types.js').AgentSession[];
-      if(!sessions.length||new Set(sessions.map(session=>agentForSession(session).descriptor.id)).size!==1)throw Error('重试目标不明确');const session=sessions[0];return {adapter:agentForSession(session),context:sessionAgentContext(session)};};
-    this.retryable=deps.retryable??(deps.inspect?(_native,error)=>retryableConversationError(error):(native,error)=>provider(native).adapter.retry.retryable(error));
-    this.inspect=deps.inspect??(native=>provider(native).adapter.retry.inspect(native));this.start=deps.start??((native,failed,client)=>provider(native).adapter.retry.start(native,failed,client));this.observe=deps.observe??((native,emit,onFailure)=>{const {adapter,context}=provider(native);return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);});
+    this.retryable=deps.retryable??((native,error,id)=>this.target(id,native).adapter.retry.retryable(error));
+    this.inspect=deps.inspect??((native,id)=>{
+      const {adapter,context}=this.target(id,native);
+      return adapter.retry.inspect(context);
+    });
+    this.start=deps.start??((native,failed,client,job)=>{
+      const {adapter,context}=this.target(job.session_id,native);
+      return adapter.retry.start(context,failed,client);
+    });
+    this.observe=deps.observe??((native,emit,onFailure,id)=>{
+      const {adapter,context}=this.target(id,native);
+      return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);
+    });
     for(const row of db.prepare('SELECT data FROM conversation_retries ORDER BY updated_at').all() as {data:string}[]) {
       try {const job=JSON.parse(row.data) as ConversationRetry;
         if(!['waiting','submitting','running'].includes(job.status))continue;
@@ -71,6 +86,9 @@ export class ConversationRetryManager {
         if(job.status==='waiting')this.arm(job);else void this.reconcile(job);
       }catch{/* A corrupt entry must never authorize another execution. */}
     }
+  }
+  private target(id:string,native:string) {
+    return retryTarget(this.db,id,native);
   }
   /** Avoid a burst of simultaneous engine connections on server restart.
    * Live subscriptions and active retry jobs never wait behind this backlog. */
@@ -108,7 +126,7 @@ export class ConversationRetryManager {
           this.monitors.set(sessionId,{...entry,nativeId:''});
         }
       }
-    },(turnId,error,willRetry)=>this.failure(sessionId,userId,nativeId,turnId,error,willRetry));
+    },(turnId,error,willRetry)=>this.failure(sessionId,userId,nativeId,turnId,error,willRetry),sessionId);
     this.monitors.set(sessionId,{nativeId,stop});
   }
   unmonitor(sessionId:string) {
@@ -130,7 +148,7 @@ export class ConversationRetryManager {
         this.handoffQuotaFailure(sessionId,userId,nativeId,turnId);
         return;
       }
-      if(!this.retryable(nativeId,error))return;
+      if(!this.retryable(nativeId,error,sessionId))return;
     }catch{return;}
     const active=this.jobs.get(sessionId);
     if(active) {
@@ -229,7 +247,7 @@ export class ConversationRetryManager {
         const timer=setTimeout(()=>{if(this.current(job)){this.watch(job);if(job.status==='running'||job.status==='submitting')void this.reconcile(job);}},2500);timer.unref?.();return;
       }
       this.frame(job,frame);
-    },(turnId,error,willRetry)=>this.failure(job.session_id,job.user_id,job.native_id,turnId,error,willRetry));
+    },(turnId,error,willRetry)=>this.failure(job.session_id,job.user_id,job.native_id,turnId,error,willRetry),job.session_id);
     this.observers.set(job.session_id,stop);
   }
   private frame(job:ConversationRetry,frame:ConversationStreamFrame) {
@@ -245,7 +263,7 @@ export class ConversationRetryManager {
   }
   private async reconcile(job:ConversationRetry) {
     try {
-      const snapshot=await this.inspect(job.native_id);
+      const snapshot=await this.inspect(job.native_id,job.session_id);
       if(!this.current(job)||!['running','submitting'].includes(job.status))return;
       if(!this.authorized(job)){this.finish(job,'cancelled','access_changed');return;}
       const turn=snapshot.turn;
@@ -266,7 +284,7 @@ export class ConversationRetryManager {
     if(!this.current(job)||job.status!=='waiting')return;
     if(!this.authorized(job)){this.finish(job,'cancelled','access_changed');return;}
     try {
-      const snapshot=await this.inspect(job.native_id);
+      const snapshot=await this.inspect(job.native_id,job.session_id);
       if(!this.current(job)||job.status!=='waiting')return;
       const turn=snapshot.turn;
       const reason=!this.authorized(job)?'access_changed':disqualified(snapshot,job.failed_turn_ids.at(-1)!);

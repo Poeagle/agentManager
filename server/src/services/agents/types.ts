@@ -771,6 +771,7 @@ export type AgentContextBreakdown = import('../../shared/context-breakdown.js').
 export type SettledTurn = Pick<AgentStatistics,'item_at'|'tokens'|'requests'|'cost'|'tool_calls'|'tool_rounds'>;
 
 export interface AgentStatisticsPort {
+  repairReceipts?(signal:AbortSignal):Promise<number>;
   /** For adapters with a separate per-turn journal instead of the native request ledger.
    * Return only final settlements, never progress. null means ownership could not be verified. */
   settledTurns?(context:AgentContext): SettledTurn[] | null;
@@ -816,9 +817,9 @@ export interface AgentRetrySnapshot {
 }
 export interface AgentRetryPort {
   retryable(error: unknown): boolean;
-  inspect(nativeId: string): Promise<AgentRetrySnapshot>;
+  inspect(context: AgentContext): Promise<AgentRetrySnapshot>;
   start(
-    nativeId: string,
+    context: AgentContext,
     failedTurnId: string,
     clientId: string,
   ): Promise<string>;
@@ -845,6 +846,8 @@ export interface SessionEnvironmentPort {
 }
 
 export interface AgentEnvironmentPort {
+  /** Independently grantable accounts. IDs share the platform grant namespace. */
+  grantTargets?(): Array<{id:string;name:string;kind:string;enabled:boolean}>;
   /** Account changes on the bound engine. Cross-engine migration has a separate lifecycle. */
   session?: SessionEnvironmentPort;
   choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string;reasoning_efforts?:Record<string,string[]>}>;

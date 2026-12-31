@@ -5,7 +5,7 @@ import {
   writeAgentManagement,
   sealAgentSecret,
 } from '../src/services/agents/management-store.js';
-import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
+import { protocolProxyPlugin } from '../src/services/agents/index.js';
 import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
 import { refreshStoredProviderBilling } from '../src/services/agents/provider-billing.js';
 import { library, apiSecret, uniqueKeyChoices, apiSourceById } from '../src/services/agents/api-keys.js';

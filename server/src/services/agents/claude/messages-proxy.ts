@@ -1,22 +1,21 @@
-import {recordApiReceipt} from './gateway-receipts.js';
-import {factId} from './session-fact-values.js';
-import {estimateProviderApiCost} from './provider-pricing.js';
+import {recordApiReceipt} from '../gateway-receipts.js';
+import {factId} from '../session-fact-values.js';
+import {estimateProviderApiCost} from '../provider-pricing.js';
 import { once } from 'node:events';
-import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
-import {getDb} from '../../db/index.js';
-import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError,keyDigest,upstreamSessionHeaders} from './model-gateway.js';
-import {modelAccounts} from './model-accounts.js';
-import {retryAfter} from './model-source.js';
-import {modelReceipt} from './response-usage.js';
-import {providerApiUrl} from './provider-probe.js';
+import {getDb} from '../../../db/index.js';
+import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError,keyDigest,upstreamSessionHeaders} from '../model-gateway.js';
+import {modelAccounts,sharedLoginProviders} from '../model-accounts.js';
+import {retryAfter} from '../model-source.js';
+import {modelReceipt} from '../response-usage.js';
+import {providerApiUrl} from '../provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
-import { config } from '../../config.js';
-import {deriveAgentSecret} from './management-store.js';
-import {apiProviders} from './provider-interop.js';
-import { authorizedApiProvider } from './shared-api.js';
-import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
-import { routeSecret } from './api-keys.js';
-import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
+import { config } from '../../../config.js';
+import {deriveAgentSecret} from '../management-store.js';
+import {apiProviders} from '../provider-interop.js';
+import { authorizedApiProvider } from '../shared-api.js';
+import {responsesBridgeKey,responsesBridgeUrl,isXaiResponsesHost} from '../responses-endpoint.js';
+import { routeSecret } from '../api-keys.js';
+import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from '../protocol-bridge.js';
 
 type Json = Record<string, any>;
 const loopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || address.startsWith('::ffff:127.');
@@ -80,16 +79,16 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
-    const source = authorizedSource ?? (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : apiProviders()).find(item => item.id === id && item.enabled);
+    const source = authorizedSource ?? (ticket ? sharedLoginProviders() : apiProviders()).find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     if ((ticket || id.startsWith('_key_')) && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
       return failure(reply,403,'Key 或模型不可用');
     const messages = source.fields.protocol==='anthropic_messages';
     const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : source.fields.protocol === 'gemini' ? 'gemini' : 'responses';
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
-    const useCodexBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
-    const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
-    const apiKey = ticket ? undefined : useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : routeSecret(id);
+    const useResponsesBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
+    const baseUrl = useResponsesBridge ? responsesBridgeUrl(id,config.port) : source.fields.baseUrl;
+    const apiKey = ticket ? undefined : useResponsesBridge ? responsesBridgeKey(id) : routeSecret(id);
     if (!ticket && !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     const convertStart = performance.now();
     let body: Json;
@@ -112,7 +111,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     runtime?.active.add(controller);
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useCodexBridge || ticket ? 600_000 : 120_000);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, useResponsesBridge || ticket ? 600_000 : 120_000);
     timeout.unref();
     try {
       if(runtime)internalRequest(runtime.account);
@@ -133,7 +132,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         timing.sdkPrepareMs = run.queryAt - run.runAt;
         timing.sdkToBridgeMs = started - run.queryAt;
       }
-      const affinity = useCodexBridge ? undefined : sessionKey;
+      const affinity = useResponsesBridge ? undefined : sessionKey;
       if (affinity && protocol === 'responses') body.prompt_cache_key = affinity;
       const send = () => {
         const url = endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses');
@@ -158,7 +157,9 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         attempts++;
         sentAt = performance.now();
       }
-      let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal,ticket,{sdk}) : await send();
+      const dispatch=ticket && modelAccounts.route(modelAccounts.bindingFor(id)).send;
+      if(ticket&&!dispatch)return failure(reply,403,'账号不支持代理请求');
+      let response = ticket ? await dispatch!(ticket.user,ticket.conversation,body,controller.signal,ticket,{sdk}) : await send();
       if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
         delete body.stream_options;
         response = await send();

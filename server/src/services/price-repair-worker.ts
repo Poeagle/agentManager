@@ -1,4 +1,3 @@
-import {repairApiReceipts} from './agents/codex/api-usage-report.js';
 import {parentPort, receiveMessageOnPort, workerData} from 'node:worker_threads';
 import {closeDb, getDb, openWorkerDatabase} from '../db/index.js';
 import {refreshDailyStatistics} from '../db/statistics-daily.js';
@@ -20,10 +19,11 @@ async function repair() {
   // A short wait for a competing writer also bounds shutdown during a batch.
   db.pragma('busy_timeout = 500');
   loadModelPricing();
-  let changed = await repairApiReceipts(controller.signal);
+  let changed = 0;
   for (const {id} of agentDescriptors()) {
     if (controller.signal.aborted) break;
-    const facts = getAgent(id).statistics.facts;
+    const {facts,repairReceipts} = getAgent(id).statistics;
+    if (repairReceipts) changed += await repairReceipts(controller.signal);
     if (!facts?.repairPrices) continue;
     changed += await facts.repairPrices(controller.signal, environment => {
       port.postMessage({agent:id, environment} satisfies PriceRepairReply);

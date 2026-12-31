@@ -1,3 +1,4 @@
+import {isXaiResponsesHost} from '../responses-endpoint.js';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
@@ -8,7 +9,7 @@ import { findExecutable } from '../management-cli.js';
 import type { AgentOperationReporter } from '../types.js';
 import { apiSecret } from '../api-keys.js';
 import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
-import { codexXaiBridgeLaunchArgs, isXaiResponsesHost } from './xai-responses.js';
+import { codexXaiBridgeLaunchArgs } from './xai-responses.js';
 import { nativeEngineConfig } from './native-engine-config.js';
 import { durableProcessCommand, matchesEngineProcess, inspectProcess, socketPid, terminateDetachedProcess } from './process-lifecycle.js';
 

@@ -16,6 +16,7 @@ import { conversationMessageId } from "../../conversation-reader.js";
 import { rememberConversationInputMessage } from "../../conversation-input-links.js";
 import { listClaudeSessions,resolveClaudeDir } from "./archive.js";
 import { existsSync } from 'node:fs';
+import {readAgentManagement} from '../management-store.js';
 import {claudePermissions} from "./commands.js";
 import {
   capabilities,
@@ -63,6 +64,7 @@ async function pendingTransfer(sessionId: string | undefined, nativeId: string, 
 const descriptor: AgentDefinition['descriptor'] = {
     sessionHost: "managed",
     id: "claude",
+    launchCommand:'claude --dangerously-skip-permissions',
     label: "Claude",
     presentation: { icon: "claude", order: 10, color: "#D97757" },
     capabilities: capabilities([
@@ -144,6 +146,9 @@ export const claudeAdapter: AgentDefinition = {
     apply: applyClaudeControls,
   },
   environment: {
+    grantTargets:()=>readAgentManagement('claude').providers.map(({id,name,enabled})=>({
+      id:'claude-provider:'+id,name,enabled,kind:id==='anthropic'?'native':'provider',
+    })),
     session:sessionEnvironment,
     storageId: claudeEnvironmentId,
     canUseDefault: user => canUseClaudeEnvironment("", user),

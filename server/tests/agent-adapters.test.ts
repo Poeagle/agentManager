@@ -1,3 +1,8 @@
+import ts from 'typescript';
+import {posix} from 'node:path';
+import {ConversationRetryManager} from '../src/services/conversation-retry.js';
+import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
+import {effectiveSettings} from '../src/routes/settings.js';
 import {targetSupportsQuota} from '../src/services/agents/scheduling.js';
 import {attachManagedAgent,observeAgentConversation,detachManagedAgents,isManagedAgentActive} from '../src/services/agents/host.js';
 import {afterEach,describe,expect,it,vi} from 'vitest';
@@ -64,6 +69,7 @@ describe('provider-neutral agent features',()=>{
    const engines=agentDescriptors().map(agent=>agent.id).join('|');
    const dispatch=new RegExp("(?:[!=]==?|case|\\?\\?|\\|\\|)\\s*['\"](?:"+engines+")['\"]");
    for(const path of ['../src/services/agents/management-store.ts','../src/services/agents/api-keys.ts',
+     '../src/services/agents/provider-interop.ts','../src/services/agents/shared-api.ts',
      '../src/services/agents/api-upstreams.ts','../../dashboard/src/lib/websocket.ts',
      ...['SettingsModal','AiSourceFields','AgentManagementPanel'].map(file=>'../../dashboard/src/components/'+file+'.tsx')]){
      const source=readFileSync(new URL(path,import.meta.url),'utf8');
@@ -289,4 +295,172 @@ it('requires the resume preparation method even for a reload-only adapter', () =
   try {
     expect(() => { dispose = registerAgent({...candidate, launch: {}}); }).toThrow(/launch.prepare/);
   } finally { dispose?.(); }
+});
+
+it('classifies retry failures using the registered adapter even with a custom inspector',()=>{
+ const database=createTestDatabase();
+ let retries:ConversationRetryManager|undefined;
+ try{
+  const candidate=fixture('/unused');
+  candidate.descriptor.capabilities.retry=true;
+  candidate.retry.retryable=error=>error==='transient';
+  unregister=registerAgent(candidate);
+  const db=getDb();
+  for(const engine of ['claude','fixture_agent'])db.prepare("INSERT INTO sessions(id,task,status,agent_id,cli_type,native_session_id) VALUES(?,'Test','running',?,?,'same')").run(engine,engine,engine);
+  retries=new ConversationRetryManager(db,{allowed:()=>true,inspect:vi.fn()});
+  retries.failure('fixture_agent','user','same','first','transient',false);
+  expect(db.prepare("SELECT session_id FROM conversation_retries").all()).toEqual([{session_id:'fixture_agent'}]);
+ }finally{retries?.close();database.cleanup();}
+});
+it('observes the correct session even with another engine using the same native id',()=>{
+ const database=createTestDatabase();
+ let retries:ConversationRetryManager|undefined;
+ try{
+  const candidate=fixture('/unused'),observed:string[]=[];
+  candidate.descriptor.capabilities.retry=true;
+  candidate.stream.observe=context=>{observed.push(context.session.id!);return Object.assign(()=>{},{respond:()=>{}});};
+  unregister=registerAgent(candidate);
+  const db=getDb();
+  for(const engine of ['claude','fixture_agent'])db.prepare("INSERT INTO sessions(id,task,status,agent_id,cli_type,native_session_id) VALUES(?,'Test','running',?,?,'same')").run(engine,engine,engine);
+  retries=new ConversationRetryManager(db,{allowed:()=>true});
+  retries.monitor('fixture_agent','user','same');
+  expect(observed).toEqual(['fixture_agent']);
+ }finally{retries?.close();database.cleanup();}
+});
+it('discovers registered command settings and drops unknown keys',()=>{
+ const candidate=fixture('/unused');
+ candidate.descriptor.launchCommand='fixture-runner';
+ candidate.commands={permissions:command=>command};
+ unregister=registerAgent(candidate);
+ const settings=effectiveSettings([{key:'session_unknown_command',value:'ignored'}]);
+ expect(settings.session_fixture_agent_command).toBe('fixture-runner');
+ expect(settings).not.toHaveProperty('session_unknown_command');
+});
+it('lists and updates registered grants with user and settings permissions',async()=>{
+ const database=createTestDatabase(),app=Fastify();
+ try{
+  const candidate=fixture('/unused'),id='fixture:account';
+  const {environmentUserOverride}=await import('../src/services/agents/environment-access.js');
+  candidate.environment={grantTargets:()=>[{id,name:'Fixture',enabled:true,kind:'account'}],
+   canUse:(_,u)=>environmentUserOverride(id,u)??false,canControl:(_,u)=>environmentUserOverride(id,u,'control')??false};
+  unregister=registerAgent(candidate);
+  const admin=createUser({username:'grant-admin',password:'password1',role:'admin'});
+  const member=createUser({username:'grant-user',password:'password2',role:'member'});
+  const headers={cookie:'agentmanager_session='+createSession(admin.id)};
+  const url='/api/users/'+member.id+'/codex-environments';
+  app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  const read=async()=> (await app.inject({url,headers})).json().environments.find((row:any)=>row.id===id);
+  expect(await read()).toMatchObject({agent_id:'fixture_agent',effective:false});
+  const payload={entries:[{id,access:'use'}]};
+  expect((await app.inject({url,method:'PUT',headers:{cookie:'agentmanager_session='+createSession(member.id)},payload})).statusCode).toBe(403);
+  expect((await app.inject({url,method:'PUT',headers,payload})).statusCode).toBe(200);
+  expect(await read()).toMatchObject({effective:true,can_control:false});
+ }finally{await app.close();database.cleanup();}
+});
+
+it('prevents shared modules and other adapters from importing native implementations, including via helpers',()=>{
+ const root=new URL('../src/services/agents/',import.meta.url);
+ const engines=new Set(agentDescriptors().map(a=>a.id));
+ const violations:string[]=[];
+ for(const file of readdirSync(root,{recursive:true,encoding:'utf8'})){
+  if(!file.endsWith('.ts')||['index.ts','auxiliary-clients.ts'].includes(file))continue;
+  const source=readFileSync(new URL(file,root),'utf8');
+  for(const {fileName} of ts.preProcessFile(source,true,true).importedFiles){
+   if(!fileName.startsWith('.'))continue;
+   const [owner]=posix.join(posix.dirname(file),fileName).split('/');
+   if(engines.has(owner)&&file.split('/')[0]!==owner)violations.push(file+' -> '+fileName);
+  }
+ }
+ expect(violations).toEqual([]);
+});
+it('keeps provider HTTP operations, native events and initial input policy out of shared controls',()=>{
+ for(const [path,pattern] of [
+  ['../../dashboard/src/components/AgentManagementPanel.tsx',/api\.\w+Environments\b|\/codex\/environments|useCodexAccountQuota/],
+  ['../../dashboard/src/components/launch-widgets.ts',/initialClientId/],
+  ['../src/services/conversation-interactions.ts',/item\/tool\/|request_user_input_async/],
+  ['../src/services/conversation-question-reply.ts',/My request for Codex/],
+  ['../src/services/conversation-retry.ts',/codex_session_id|retryableConversationError/],
+ ] as const) expect(readFileSync(new URL(path,import.meta.url),'utf8'),path).not.toMatch(pattern);
+});
+
+it('runs a registered engine through creation, input, account selection, retry, reload, compaction and deletion',async()=>{
+ const database=createTestDatabase(),app=Fastify();
+ let retries:ConversationRetryManager|undefined;
+ try {
+  const path=join(database.dir,'seventh.log'),native='opaque/thread:1';
+  writeFileSync(path,'');
+  const adapter=fixture(path),engine=adapter.descriptor.id;
+  const {unlinkSync}=await import('node:fs');
+  const attempts:string[]=[];
+  Object.assign(adapter.descriptor.capabilities,{retry:true,reload:true,compact:true,statistics:true});
+  adapter.identity.purgeHistory=async()=>unlinkSync(path);
+  adapter.input.submit=async(_ctx,text)=>{
+   writeFileSync(path,JSON.stringify({speaker:'user',body:text,when:'2026-11-04T00:00:00Z'})+'\n'+
+    JSON.stringify({speaker:'assistant',body:'done',when:'2026-11-04T00:00:01Z'})+'\n');
+   return true;
+  };
+  adapter.environment={canUse:()=>true,canControl:()=>true,session:{
+   selector:'provider',historyMode:'copy',
+   list:()=>[{id:'target',kind:'provider',name:'Fixture',enabled:true,can_control:true}],
+   models:()=>({models:controls(native).models,state:'ready',default_model:'future-model',checked_at:null}),
+   preflight:async()=>({ok:true,checks:[]}),
+   switch:async(session,_user,id,preference)=>{
+    if(preference?.provider!=='selected')throw Error('Missing model provider');
+    getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(id,session.id);
+    return {ok:true};
+   },
+  }};
+  adapter.launch.boundEnvironmentId=session=>session.agent_environment_id??'original';
+  adapter.lifecycle.compact=vi.fn(async()=>{});
+  adapter.statistics.read=vi.fn(async()=>[]);
+  let retried:string|undefined;
+  adapter.retry={
+   retryable:error=>error==='temporary',
+   inspect:async()=>({state:'idle',queued:false,turn:{id:retried?'again':'failed',status:retried?'completed':'failed',
+    retryable:!retried,has_final:!!retried,user_client_ids:retried?[retried]:[]}}),
+   start:async(context,_failed,client)=>{
+    attempts.push(context.session.id!);retried=client;return 'again';
+   },
+  };
+  unregister=registerAgent(adapter);
+  const user=createUser({username:'lifecycle-admin',password:'password1',role:'admin'});
+  const headers={cookie:'agentmanager_session='+createSession(user.id)};
+  const db=getDb();
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('life','Lifecycle',?,?)").run(database.dir,user.id);
+  app.addHook('onRequest',authHook);
+  for(const plugin of [sessionRoutes,agentRoutes,sessionEnvironmentRoutes])await app.register(plugin,{prefix:'/api'});
+  const create=await app.inject({method:'POST',url:'/api/sessions',headers,payload:{
+   project_id:'life',project_path:database.dir,mode:'session',cli_type:engine,client_id:'initial'}});
+  expect(create.statusCode,create.body).toBe(200);
+  const id=create.json().session.id,url='/api/sessions/'+id;
+  const post=(suffix:string,payload:object)=>app.inject({method:'POST',url:url+suffix,headers,payload});
+  const send=await post('/input',{source:'conversation',client_id:'question',input:'hello'});
+  expect(send.statusCode,send.body).toBe(202);
+  const change=await post('/environment',{environment_id:'target',expected_native_id:native,provider:'selected',model:'future-model',effort:''});
+  expect(change.statusCode,change.body).toBe(200);
+  expect(manager.getSession(id)?.agent_environment_id).toBe('target');
+  const reload=await post('/reload',{});
+  expect(reload.statusCode,reload.body).toBe(200);
+  const history=await app.inject({url:url+'/conversation',headers});
+  expect(history.statusCode,history.body).toBe(200);
+  expect(history.json().messages.map((m:any)=>m.text)).toEqual(['hello','done']);
+  expect(adapter.statistics.read).toHaveBeenCalled();
+  const compact=await post('/compact',{expected_native_id:native});
+  expect(compact.statusCode,compact.body).toBe(200);
+  expect(adapter.lifecycle.compact).toHaveBeenCalledOnce();
+  db.prepare("INSERT INTO sessions(id,task,status,agent_id,cli_type,native_session_id) VALUES('other','Test','completed','claude','claude',?)").run(native);
+  retries=new ConversationRetryManager(db,{allowed:()=>true});
+  vi.useFakeTimers();
+  retries.failure(id,user.id,native,'failed','temporary',false);
+  await vi.advanceTimersByTimeAsync(10001);
+  vi.useRealTimers();
+  expect(attempts).toEqual([id]);
+  retries.close();
+  await manager.killSession(id);
+  const removed=await manager.purgeSessionRecord(id);
+  expect(removed).toMatchObject({ok:true});
+  expect(manager.getSession(id)).toBeFalsy();
+  expect(manager.getSession('other')).toBeTruthy();
+  expect(()=>readFileSync(path)).toThrow();
+ }finally{vi.useRealTimers();retries?.close();await app.close();database.cleanup();}
 });

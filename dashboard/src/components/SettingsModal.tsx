@@ -11,7 +11,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type PromptEnhancerMode } from '../lib/api';
 import { X, Package, Settings, Check, Loader2, Zap, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
-import { ClaudeIcon, CodexIcon } from './CliIcons';
+import {AgentIcon} from './AgentIcon';
+import {sessionAgent} from '../lib/agents';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {FontPreview} from './FontPreview';
 import {FontPicker} from './FontPicker';
@@ -90,8 +91,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
     queryFn: () => api.settings.get(),
   });
 
-  const [sessionClaudeCmd, setSessionClaudeCmd] = useState('');
-  const [sessionCodexCmd, setSessionCodexCmd] = useState('');
+  const [commands,setCommands]=useState<Record<string,string>>({});
   const [appFontSize, setAppFontSize] = useState('16');
   const [manualFont, setManualFont] = useState(false);
   const [fontInput,setFontInput]=useState('');
@@ -108,8 +108,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
     if (data?.settings) {
       const s = data.settings;
       // Query data is the external source that hydrates this editable form.
-      setSessionClaudeCmd(s.session_claude_command || '');
-      setSessionCodexCmd(s.session_codex_command || '');
+      setCommands(Object.fromEntries(Object.entries(s).filter(([key])=>/^session_[a-z][a-z0-9_-]{0,63}_command$/.test(key))));
       const font = clientFont(userId);
       persistedSizeRef.current = font.size;
       persistedFontRef.current = font.family;
@@ -175,8 +174,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
     if (appFontError || !data) return;
     const changes: Record<string, string> = {};
     if (!readOnly) {
-      if (sessionClaudeCmd !== (data.settings.session_claude_command || '')) changes.session_claude_command = sessionClaudeCmd;
-      if (sessionCodexCmd !== (data.settings.session_codex_command || '')) changes.session_codex_command = sessionCodexCmd;
+      for(const [key,value] of Object.entries(commands))if(value!==data.settings[key])changes[key]=value;
       if (theme !== persistedThemeRef.current) changes.app_theme = theme;
     }
     mutation.mutate({changes, font: {family: appFontFamily, size: appFontSize}});
@@ -281,20 +279,13 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
                 {/* Session Commands */}
                 <SettingsSection title="普通会话" description="启动普通会话时使用的 CLI 命令。" className={activePage === 'session' ? '' : 'hidden'}>
                   <div className="settings-panel-commands">
-                    <CommandInput
-                      label="Claude"
-                      icon={<ClaudeIcon className="w-3.5 h-3.5" style={{ color: '#60a5fa' }} />}
-                      value={sessionClaudeCmd}
-                      onChange={setSessionClaudeCmd}
-                      placeholder="claude --dangerously-skip-permissions"
-                    />
-                    <CommandInput
-                      label="Codex"
-                      icon={<CodexIcon className="w-3.5 h-3.5" style={{ color: '#60a5fa' }} />}
-                      value={sessionCodexCmd}
-                      onChange={setSessionCodexCmd}
-                      placeholder="codex --dangerously-bypass-approvals-and-sandbox"
-                    />
+                    {Object.entries(commands).map(([key,value])=>{
+                      const agent_id=key.slice('session_'.length,-'_command'.length);
+                      return <CommandInput key={key} label={sessionAgent({agent_id}).label}
+                        icon={<AgentIcon session={{agent_id}} className="w-3.5 h-3.5" />}
+                        value={value} placeholder={agent_id}
+                        onChange={next=>setCommands(current=>({...current,[key]:next}))}/>;
+                    })}
                   </div>
                 </SettingsSection>
 

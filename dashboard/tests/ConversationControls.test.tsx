@@ -74,7 +74,7 @@ describe('compact conversation controls',()=>{
   expect(select).toBeEnabled();
   expect(saving.mock.calls).toEqual([[true],[false]]);
   expect(transfer).toHaveBeenCalledWith('s',{environment_id:'provider:provider-b',model:'model-b',
-   effort:agent==='codex'?'low':'',...(agent==='codex'?{provider:'provider-b'}:{}),expected_native_id:'native'});
+   effort:agent==='codex'?'low':'',provider:'provider-b',expected_native_id:'native'});
   fireEvent.click(screen.getByRole('button',{name:'关闭'}));
   expect(screen.queryByRole('alert')).toBeNull();
  });
@@ -149,7 +149,7 @@ describe('compact conversation controls',()=>{
   const select=await screen.findByRole('combobox',{name:'选择 Claude Provider'});
   fireEvent.change(select,{target:{value:'provider:provider-b'}});
   await waitFor(()=>expect(transfer).toHaveBeenCalledWith('s',{
-    environment_id:'provider:provider-b',model:'model-b',effort:'',expected_native_id:'native',
+    environment_id:'provider:provider-b',provider:'provider-b',model:'model-b',effort:'',expected_native_id:'native',
   }));
  });
  it.each(['compact', 'brief', 'account'] as const)('waits for the active turn to settle before %s', async action => {

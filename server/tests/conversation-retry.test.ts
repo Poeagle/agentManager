@@ -2,7 +2,8 @@ import {normalizeCodexRetry} from '../src/services/agents/codex/retry.js';
 import {codexQuotaExhausted} from '../src/services/agents/codex/quota-error.js';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import Database from 'better-sqlite3';
-import {ConversationRetryManager,RetrySuperseded,retryableConversationError,type ConversationRetryFrame,type RetryDependencies} from '../src/services/conversation-retry.js';
+import {retryableConversationError} from '../src/services/agents/codex/conversation-error.js';
+import {ConversationRetryManager,RetrySuperseded,type ConversationRetryFrame,type RetryDependencies} from '../src/services/conversation-retry.js';
 import type {ConversationStreamFrame,observeCodexConversation} from '../src/services/agents/codex/stream.js';
 const quota={message:"You've hit your usage limit. Try again later.",codexErrorInfo:'UsageLimitExceeded'};
 const capacity={message:'Selected model is at capacity. Please try a different model.',codexErrorInfo:'ServerOverloaded'};
@@ -10,7 +11,7 @@ let db:Database.Database,manager:ConversationRetryManager,allowed:boolean;
 let native:{state:string;turn:any;queued:boolean};
 let emit:((frame:ConversationStreamFrame)=>void),failed:((turnId:string,error:unknown,willRetry:boolean)=>void)|undefined;
 let start:ReturnType<typeof vi.fn>,frames:ConversationRetryFrame[],stops:ReturnType<typeof vi.fn>,inspect:ReturnType<typeof vi.fn>;
-function create(retryable?:RetryDependencies['retryable'],quotaHandoff?:RetryDependencies['quotaHandoff']){return new ConversationRetryManager(db,{retryable,quotaHandoff,allowed:()=>allowed,inspect,start,observe:((_id,callback,onFailure)=>{emit=callback;failed=onFailure;return Object.assign(stops,{respond:vi.fn()});}) as typeof observeCodexConversation});}
+function create(retryable?:RetryDependencies['retryable'],quotaHandoff?:RetryDependencies['quotaHandoff']){return new ConversationRetryManager(db,{retryable:retryable??((_native,error)=>retryableConversationError(error)),quotaHandoff,allowed:()=>allowed,inspect,start,observe:((_id,callback,onFailure)=>{emit=callback;failed=onFailure;return Object.assign(stops,{respond:vi.fn()});}) as typeof observeCodexConversation});}
 const failure=()=>manager.failure('session','user','native','initial',capacity,false);
 const status=()=>frames.at(-1)?.retry;
 const readJob=()=>JSON.parse((db.prepare('SELECT data FROM conversation_retries ORDER BY rowid DESC LIMIT 1').get() as {data:string}).data);

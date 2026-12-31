@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { config } from '../../../config.js';
 import { agentDocsApiPath } from '../../agent-docs-mcp.js';
 import { dispatchAgentRequest } from '../model-gateway.js';
-import { protocolProxyPlugin } from '../protocol-proxy.js';
+import { protocolProxyPlugin } from '../index.js';
 import { modelBridge } from '../index.js';
 
 // A platform tool can wait for a new listener. Only a refused TCP connection

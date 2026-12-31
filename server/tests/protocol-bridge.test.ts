@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeRequestUsage } from '../src/services/agents/claude/usage.js';
+import { messagesRequestUsage } from '../src/services/agents/messages-usage.js';
 import { messagesResult, toClaudeStream, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toCodexStream } from '../src/services/agents/protocol-bridge.js';
 
 describe('provider protocol conversion', () => {
@@ -100,7 +100,7 @@ it('splits inclusive input and preserves reasoning inside output in both directi
   expect(responseToMessages({usage: responsesUsage}, 'model').usage).toMatchObject(messagesUsage);
   expect(chatToMessages({choices:[{message:{}}], usage: chatUsage}, 'model').usage).toMatchObject(messagesUsage);
   expect(messagesResult({content: [], usage: messagesUsage}).usage).toEqual(responsesUsage);
-  expect(claudeRequestUsage(messagesUsage)).toEqual({input_tokens:28425, cached_input_tokens:24000,
+  expect(messagesRequestUsage(messagesUsage)).toEqual({input_tokens:28425, cached_input_tokens:24000,
     output_tokens:643, reasoning_output_tokens:13, total_tokens:29068});
 });
 
@@ -130,7 +130,7 @@ it('preserves initial Claude counters through partial usage updates on the final
 });
 
 it('distinguishes explicit zero, full cache hits and unknown or malformed detail after CLI zero filling', () => {
-  const project = (usage:object) => claudeRequestUsage({input_tokens:0,output_tokens:0,cache_read_input_tokens:0,
+  const project = (usage:object) => messagesRequestUsage({input_tokens:0,output_tokens:0,cache_read_input_tokens:0,
     output_tokens_details:{thinking_tokens:0},...responseToMessages({usage}, 'model').usage});
   for (const cached of [0,10]) {
     expect(project({input_tokens:10,input_tokens_details:{cached_tokens:cached},output_tokens:2,output_tokens_details:{reasoning_tokens:0}}))
@@ -145,7 +145,7 @@ it('distinguishes explicit zero, full cache hits and unknown or malformed detail
 
 it('uses native aggregate counters when Claude includes a sampling iteration', () => {
   const usage = {...messagesUsage, iterations:[{type:'message',...messagesUsage,output_tokens:1}]};
-  expect(claudeRequestUsage(usage)).toMatchObject({output_tokens:643,reasoning_output_tokens:13,total_tokens:29068});
+  expect(messagesRequestUsage(usage)).toMatchObject({output_tokens:643,reasoning_output_tokens:13,total_tokens:29068});
 });
 
 const firstCall = { type: 'function_call', id: 'item-1', call_id: 'call-1', name: 'read', arguments: '{"key":1}' };

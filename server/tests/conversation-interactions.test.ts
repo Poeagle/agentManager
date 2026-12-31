@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import {nativeInteraction,nativeInteractionAnswer,conversationAsyncQuestions,conversationQuestionReply} from '../src/services/conversation-interactions.js';
+import {nativeInteraction,nativeInteractionAnswer,conversationAsyncQuestions,conversationQuestionReply} from '../src/services/agents/codex/interactions.js';
+import {conversationQuestionReply as platformReply} from '../src/services/conversation-question-reply.js';
 import {nativeConversationInput} from '../src/services/conversation-attachments.js';
 const request=(method:string,params:any)=>({id:'request',method,params:{threadId:'thread',turnId:'turn',...params}});
 describe('structured human requests',()=>{
@@ -21,6 +22,9 @@ describe('structured human requests',()=>{
     const body={questionItemId:q[0].id,question:'去哪？',answer:'测试'};
     const envelope='<send_user_message_question_reply>'+JSON.stringify([body])+'</send_user_message_question_reply>';
     expect(conversationQuestionReply(envelope)).toEqual({text:'回复你的提问：\n1. 去哪？\n我的回答：测试',answers:[{question_id:q[0].id,question:'去哪？',answer:'测试'}]});
+    const ide='# Context from my IDE setup:\nfile\n## My request for Codex:\n'+envelope;
+    expect(platformReply(ide)).toBeUndefined();
+    expect(conversationQuestionReply(ide)).toEqual(platformReply(envelope));
     expect(conversationQuestionReply('quoted '+envelope)).toBeUndefined();expect(conversationQuestionReply(envelope+' trailing')).toBeUndefined();
   });
   it('recognizes actual nonblocking AgentMessage metadata without inferring questions from text',()=>{

@@ -36,6 +36,12 @@ describe('settings', () => {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
+  it('renders a registered command without fixed engine fields',async()=>{
+    vi.mocked(api.settings.get).mockResolvedValue({settings:{session_fixture_agent_command:'fixture-runner'}});
+    await mount();
+    expect(await screen.findByDisplayValue('fixture-runner')).toBeVisible();
+    expect(document.querySelectorAll('.settings-panel-commands input')).toHaveLength(1);
+  });
   it('shows program versions read-only and allows an administrator to retry an installation failure', async () => {
     const row = {
       agent: { id: 'pi', label: 'Pi', presentation: { icon: 'pi', color: '#666' } },

@@ -20,7 +20,7 @@ import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { openGateway } from '../src/services/agents/stdio/provider.js';
 import { modelAccounts } from '../src/services/agents/model-accounts.js';
 import { claudeRuntimeProvider, visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
-import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
+import { protocolProxyPlugin } from '../src/services/agents/index.js';
 import Fastify from 'fastify';
 import { WebSocketServer } from 'ws';
 import { createServer } from 'node:http';

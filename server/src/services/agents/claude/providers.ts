@@ -1,6 +1,6 @@
 import {modelAccounts} from '../model-accounts.js';
 import {issueModelSecret,bindModelGateway} from '../model-gateway.js';
-import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} from '../codex/subscription.js';
+import {sharedLoginProviders,loginUsageProviders,loginAccountName} from '../model-accounts.js';
 import {apiSourceById,assertKeyUnused,forEngine} from '../api-keys.js';
 import { config } from '../../../config.js';
 import {deriveAgentSecret} from '../management-store.js';
@@ -204,6 +204,9 @@ function adaptiveThinkingField(
 }
 
 // An exact API binding does not need catalogs for unrelated subscription engines.
+function subscriptionProviders(){
+  return sharedLoginProviders().map(provider=>({...provider,id:'_codex_'+provider.id}));
+}
 function configuredProvider(id: string) {
   if (id.startsWith('_codex__key_')) {
     const source = apiSourceById(id.slice(7));
@@ -834,7 +837,7 @@ export function claudeProviderIdForSession(
 
 export function claudeSessionAccountLabel(session: { agent_environment_id?: string | null }): string | undefined {
   const id = claudeProviderIdForSession({ agent_environment_id: claudeEnvironmentId(session.agent_environment_id ?? '') });
-  if (id?.startsWith('_codex__sub_')) return subscriptionAccounts(undefined, id.slice('_codex_'.length))[0]?.accountName;
+  if (id?.startsWith('_codex__sub_')) return loginAccountName(modelAccounts.bindingFor(claudeKeyRoute(id)));
   return id ? configuredProvider(id)?.name : undefined;
 }
 
@@ -861,7 +864,7 @@ export function visibleClaudeEnvironments(userId: string) {
 export function claudeProviderAccess(providerId: string, userId: string): boolean {
   if (providerId.startsWith('_codex_')) {
     const sourceId = providerId.slice('_codex_'.length);
-    if(sourceId.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===sourceId);
+    if(sourceId.startsWith('_sub_'))return modelAccounts.choices(userId,modelAccounts.bindingFor(sourceId)).length>0;
     return canUseApiKey(sourceId, userId);
   }
   return hasClaudeAccess(claudeEnvironmentName(providerId), userId);
@@ -878,15 +881,15 @@ export function claudeUsageEngines(userId: string) {
     return [{id, name:provider.name, enabled:provider.id !== 'anthropic' || !!native,
       aliases:provider.id === 'anthropic' ? ['native','anthropic'] : []}];
   });
-  return visible.concat(subscriptionUsageProviders(userId).map(({id,name}) => ({
-    id:claudeEnvironmentName(id), name, enabled:true, aliases:[],
+  return visible.concat(loginUsageProviders(userId).map(({id,name}) => ({
+    id:claudeEnvironmentName('_codex_'+id), name, enabled:true, aliases:[],
   })));
 }
 
 function hasClaudeAccess(environmentId: string, userId: string) {
   if (environmentId.startsWith('claude-provider:_codex_')) {
     const id = environmentId.slice('claude-provider:_codex_'.length);
-    if(id.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===id);
+    if(id.startsWith('_sub_'))return modelAccounts.choices(userId,modelAccounts.bindingFor(id)).length>0;
     const source = id === 'native' ? id : `provider:${id}`;
     return environmentRecord(source)?.enabled !== 0 && canUseApiKey(id, userId);
   }

@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
-import { conversationAsyncQuestions, conversationQuestionReply } from '../../conversation-interactions.js';
-import { conversationErrorMessage } from '../../conversation-error.js';
+import { conversationAsyncQuestions, conversationQuestionReply } from './interactions.js';
+import { conversationErrorMessage } from './conversation-error.js';
 import { conversationImagePaths } from '../../conversation-attachments.js';
 import { displayablePlatformDeveloperContext, isEngineHistory } from '../../../shared/conversation-context.js';
 import type { AgentHistoryRecord } from '../types.js';

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { toolPath } from '../management-cli.js';
 import { ActivityCommands, redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { encodeConversationImages, formatConversationInput, type ConversationAttachment, type ConversationImage } from '../../conversation-attachments.js';
-import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
+import { questionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
 import type { AgentContext, VerifiedExecutionInput, AgentMessage, AgentRuntime, ModelPreference } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
@@ -509,7 +509,7 @@ export class Runtime implements Events {
   respond(id: string, value: unknown) {
     const pending = this.interactions.get(id);
     if (!pending || !this.rpc) throw Error('交互已结束');
-    const answer = nativeInteractionAnswer(pending.card, {}, value);
+    const answer = questionAnswer(pending.card, value);
     const result = pending.interaction.answer(answer as Record<string, any>);
     if (pending.interaction.reply) pending.interaction.reply(result);
     else this.rpc.send({ id: pending.rpcId, result });

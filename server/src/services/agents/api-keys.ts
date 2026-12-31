@@ -1,4 +1,4 @@
-import { legacyBinding, legacySources, legacyOwner } from './legacy-provider-bindings.js';
+import { legacyRouteBindings, legacyBinding, legacySources, legacyOwner } from './legacy-provider-bindings.js';
 import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
 import { openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
@@ -135,9 +135,9 @@ export function assertKeyUnused(id: string) {
   if (
     getDb()
       .prepare(
-        "SELECT 1 FROM sessions WHERE agent_environment_id IN (?,?) AND status IN ('pending','launching','running','detached','released') LIMIT 1",
+        "SELECT 1 FROM sessions WHERE agent_environment_id IN (SELECT value FROM json_each(?)) AND status IN ('pending','launching','running','detached','released') LIMIT 1",
       )
-      .get('provider:' + id, 'claude-provider:_codex_' + id)
+      .get(JSON.stringify(legacyRouteBindings(id)))
   )
     throw Object.assign(Error('仍有 agent 使用此 Key，请先关闭'), { statusCode: 409 });
 }

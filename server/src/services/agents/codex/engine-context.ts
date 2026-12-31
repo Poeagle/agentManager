@@ -94,7 +94,7 @@ export function engineForProvider(provider?:string):CodexEngine {
 }
 // Reuse the query plan, never a prior binding or its authorization.
 function bindingQuery(db:ReturnType<typeof getDb>){
- return db.prepare<[string,string],{id:string}>("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE native_session_id=? OR codex_session_id=?");
+ return db.prepare<[string,string],{id:string}>("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE COALESCE(agent_id,cli_type,'codex')='codex' AND (native_session_id=? OR (native_session_id IS NULL AND codex_session_id=?))");
 }
 const bindings=new WeakMap<ReturnType<typeof getDb>,ReturnType<typeof bindingQuery>>();
 export function boundCodexEnvironment(threadId:string) {

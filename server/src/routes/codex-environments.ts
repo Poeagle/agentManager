@@ -25,7 +25,7 @@ import {userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseToolFo
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
-import {readAgentManagement} from '../services/agents/management-store.js';
+import {managedEnvironments} from '../services/agents/environment-access.js';
 import {getSession,killSession} from '../services/session-manager.js';
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
 
@@ -141,15 +141,6 @@ const resetCreditRequest=z.strictObject({
  expected_email:z.string().trim().min(1).max(320),
  request_id:z.uuid(),
 });
-
-function managedEnvironments() {
-  const codex = allCodexEnvironments().map(({id,name,kind,enabled}) => ({id,name,kind,enabled,agent_id:'codex'}));
-  const claude = readAgentManagement('claude').providers.map(provider => ({
-    id:`claude-provider:${provider.id}`, name:provider.name, enabled:provider.enabled,
-    kind:provider.id==='anthropic'?'native':'provider', agent_id:'claude',
-  }));
-  return [...codex,...claude];
-}
 
 // Group for display only. Grants still belong to the original environment IDs.
 function engineAccessBindings() {

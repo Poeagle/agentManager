@@ -1,6 +1,7 @@
 import {readReceiptTurns,withReceiptConnection} from './receipt-pages.js';
 import {codexAccountHandoffReason} from './quota-error.js';
-import { disqualified, RetrySuperseded, instruction,retryableConversationError } from '../../conversation-retry.js';
+import { disqualified, RetrySuperseded, instruction } from '../../conversation-retry.js';
+import {retryableConversationError} from './conversation-error.js';
 export async function inspectRetryThread(nativeId: string): Promise<{state:string;turn:any;queued:boolean}> {
     return withReceiptConnection(async (request,paged) => {
         const current = await request('thread/read', { threadId: nativeId });

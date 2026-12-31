@@ -15,6 +15,7 @@ import {
 } from './api-keys.js';
 import { getAgent, agentDescriptors } from './registry.js';
 import {environmentAccessChanged} from './environment-access.js';
+import {hasNativeBinding} from './legacy-provider-bindings.js';
 import {canUseApiKey} from './provider-interop.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
 import {
@@ -338,11 +339,11 @@ export async function changeUpstreams(body: unknown, user: string) {
       initialize = data.initialize;
       return;
     }
-    if (data.action === 'save_key' && data.fields.protocol !== 'responses' && members?.some(m => Array.isArray(m.record.fields.apiBindings) && m.record.fields.apiBindings.includes('codex:native')))
+    if (data.action === 'save_key' && data.fields.protocol !== 'responses' && members?.some(m => hasNativeBinding(m.record.fields.apiBindings)))
       fail('本机原生连接需要 Responses 协议',409);
     if (data.action === 'delete_key' || data.enabled === false) {
       for (const m of members ?? []) {
-        if (Array.isArray(m.record.fields.apiBindings) && m.record.fields.apiBindings.includes('codex:native'))
+        if (hasNativeBinding(m.record.fields.apiBindings))
           fail('本机原生连接仍引用此 Key',409);
         assertKeyUnused(m.route);
         if (

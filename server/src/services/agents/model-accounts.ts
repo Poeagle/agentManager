@@ -14,6 +14,10 @@ function resolve(binding: string) {
   return source;
 }
 
+export const sharedLoginProviders=()=>sources().flatMap(s=>s.sharedProviders?.()??[]);
+export const loginUsageProviders=(user:string)=>sources().flatMap(s=>s.usageProviders?.(user)??[]);
+export const loginAccountName=(binding:string)=>resolve(binding).accountName?.(binding);
+
 export const modelAccounts: ModelSource = {
   gatewayAliases: () => gatewayAliases(),
   bindingFor: (id) => 'provider:' + id,

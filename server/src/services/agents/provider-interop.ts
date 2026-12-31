@@ -1,62 +1,71 @@
 import {environmentRecord,environmentUserOverride,isRetiredEnvironment} from './environment-access.js';
 import {apiSources, apiSourceById, forEngine} from './api-keys.js';
+import {apiGrantOwner,legacyOwner,legacyBinding,legacySources} from './legacy-provider-bindings.js';
 import {getDb} from '../../db/index.js';
 import {readAgentManagement, storedProviderRemoved, type StoredProvider} from './management-store.js';
 
 // Explicit bridge between the two legacy provider namespaces. New agents bind
 // through ModelSource and do not need to interpret these stored aliases.
 // Stored IDs start with a letter. Runtime aliases cannot shadow a saved provider.
-export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
-  if (target === 'codex') return apiProviders().map(provider => forEngine(provider, target));
-  return [...readAgentManagement(target).providers, ...sharedProviders('codex'),
-    ...apiSources().map(key => ({...key, id:'_codex_' + key.id}))].map(provider => forEngine(provider, target));
+export function runtimeProviders(target:string): StoredProvider[] {
+  const binding=legacyBinding(target);
+  if(!binding)throw Error('引擎未声明历史 Provider 命名空间');
+  const prefix=binding.imports??'';
+  return [...readAgentManagement(target).providers,
+    ...Array.from(legacySources()).filter(source=>source!==target).flatMap(sharedProviders),
+    ...apiSources().map(key=>({...key,id:prefix+key.id}))]
+    .map(provider=>forEngine(provider,target));
 }
 
-// Preserve historical route IDs and sealed storage namespaces without using
-// a consuming engine's defaults, runtime files or initialization state.
 export function apiProviders(): StoredProvider[] {
-  return [...readAgentManagement('codex').providers, ...sharedProviders('claude'), ...apiSources()];
+  return [...readAgentManagement(apiGrantOwner).providers,
+    ...Array.from(legacySources()).filter(source=>source!==apiGrantOwner).flatMap(sharedProviders),
+    ...apiSources()];
 }
 
 function sharedProviders(source: string): StoredProvider[] {
+  const binding=legacyBinding(source)!;
   return readAgentManagement(source).providers.flatMap(provider => {
     const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides } = provider.fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
-    if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
+    if (provider.id === binding.native && provider.fields.authMode === 'account') return [];
     return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
       fields: { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides,
         ...Object.fromEntries(Object.entries(provider.fields).filter(([key]) => key.startsWith('default:'))),
         ...(provider.fields.account ? {account:provider.fields.account} : {}),
         providerRateMultiplier: provider.fields.providerRateMultiplier,
-        ...(source === 'claude' ? { contextWindow: provider.fields.contextWindow } : {}),
-        protocol: source === 'claude' ? 'anthropic_messages' : provider.fields.protocol } }];
+        ...(binding.protocol ? { contextWindow: provider.fields.contextWindow } : {}),
+        protocol: binding.protocol ?? provider.fields.protocol } }];
   });
 }
 
 export function providerRemoved(agentId: string, providerId: string): boolean {
-  if (agentId === 'claude' && providerId.startsWith('_codex_')) return providerRemoved('codex', providerId.slice(7));
-  if (agentId === 'codex' && providerId.startsWith('_claude_')) return providerRemoved('claude', providerId.slice(8));
-  if (agentId==='codex' && providerId.startsWith('_sub_')) {
+  const prefix=legacyBinding(agentId)?.imports;
+  if(prefix&&providerId.startsWith(prefix))return providerRemoved(apiGrantOwner,providerId.slice(prefix.length));
+  if(agentId!==apiGrantOwner)return storedProviderRemoved(agentId,providerId);
+  const [source,id]=legacyOwner(providerId);
+  if(source!==agentId)return storedProviderRemoved(source,id);
+  if (providerId.startsWith('_sub_')) {
     if (providerId==='_sub_native') return false;
-    return !getDb().prepare("SELECT 1 FROM agent_environments WHERE agent_id='codex' AND id=?")
-      .get(providerId.slice(5).replace('account_', 'account:'));
+    return !getDb().prepare("SELECT 1 FROM agent_environments WHERE agent_id=? AND id=?")
+      .get(apiGrantOwner,providerId.slice(5).replace('account_', 'account:'));
   }
-  if (agentId==='codex' && providerId.startsWith('_key_')) return !apiSources().some(key=>key.id===providerId);
+  if (providerId.startsWith('_key_')) return !apiSources().some(key=>key.id===providerId);
   return storedProviderRemoved(agentId,providerId);
 }
 
 // Historical API grants retain their original storage namespace independently of the consuming engine.
-export const apiGrantOwner='codex';
 export function canUseApiKey(route: string, userId: string, operation: 'use'|'control' = 'use'): boolean {
   const id = route === 'native' ? route : 'provider:' + route;
   if (isRetiredEnvironment(id)) return false;
-  if (route === 'native' && !readAgentManagement('codex').providers.some(p => p.id === route && p.enabled && p.fields.authMode !== 'account')) return false;
+  if (route === 'native' && !readAgentManagement(apiGrantOwner).providers.some(p => p.id === route && p.enabled && p.fields.authMode !== 'account')) return false;
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   if (!user) return false;
-  if (route.startsWith('_claude_')) {
-    const source = route.slice(8);
-    const provider = readAgentManagement('claude').providers.find(p => p.id === source);
-    const binding = 'claude-provider:' + source;
+  const [owner,source]=legacyOwner(route);
+  const bindingPrefix=legacyBinding(owner)?.bindingPrefix;
+  if (bindingPrefix) {
+    const provider = readAgentManagement(owner).providers.find(p => p.id === source);
+    const binding = bindingPrefix + source;
     return !!provider?.enabled && (user.role === 'admin' || (environmentUserOverride(binding,userId,operation) ?? operation === 'use'));
   }
   if (route.startsWith('_key_')) {

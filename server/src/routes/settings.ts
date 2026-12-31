@@ -8,34 +8,35 @@ import { join, dirname } from 'path';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { requirePermission } from '../services/rbac.js';
-import { withAllPermissions, type CliType } from '../services/cli-command.js';
+import {agentDescriptors} from '../services/agents/index.js';
+import { withAllPermissions } from '../services/cli-command.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** Default values for all settings */
 const DEFAULTS: Record<string, string> = {
   [SEND_GUARD_KEY]:JSON.stringify(DEFAULT_SEND_GUARD),
-  session_claude_command: 'claude --dangerously-skip-permissions',
-  session_codex_command: 'codex --dangerously-bypass-approvals-and-sandbox',
   app_font_size: '16',
   app_font_family: '',
   app_theme: 'midnight',           // UI theme id (see dashboard/src/lib/themes.ts)
   statusline_prompted: 'false',    // whether we've asked the user about statusline install
 };
 
-const COMMAND_TYPES: Record<string, CliType> = {
-  session_claude_command: 'claude',
-  session_codex_command: 'codex',
-};
+function commandSettings() {
+  return agentDescriptors().flatMap(({id,launchCommand})=>launchCommand
+    ? [{id,key:'session_'+id+'_command',command:launchCommand}] : []);
+}
 
 export function effectiveSettings(rows: { key: string; value: string }[]): Record<string, string> {
   const settings: Record<string, string> = { ...DEFAULTS };
+  const commands=commandSettings();
+  for (const {key,command} of commands) settings[key]=command;
   // This endpoint is readable by every authenticated user. Keep private
   // server-only settings (for example an LLM API key) out of this response.
   for (const row of rows) {
-    if (Object.prototype.hasOwnProperty.call(DEFAULTS, row.key)) settings[row.key] = row.value;
+    if (Object.prototype.hasOwnProperty.call(settings, row.key)) settings[row.key] = row.value;
   }
-  for (const [key, cliType] of Object.entries(COMMAND_TYPES)) {
+  for (const {key,id:cliType} of commands) {
     settings[key] = withAllPermissions(settings[key] || cliType, cliType);
   }
   return settings;
@@ -44,7 +45,7 @@ export function effectiveSettings(rows: { key: string; value: string }[]): Recor
 export function getSetting(key: string): string {
   const db = getDb();
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  return row?.value ?? DEFAULTS[key] ?? '';
+  return row?.value ?? DEFAULTS[key] ?? commandSettings().find(c=>c.key===key)?.command ?? '';
 }
 
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
@@ -107,12 +108,14 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     const db = getDb();
     const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 
-    const allowed = new Set(Object.keys(DEFAULTS));
+    const commands=new Map(commandSettings().map(({key,id})=>[key,id]));
+    const allowed = new Set([...Object.keys(DEFAULTS),...commands.keys()]);
     db.transaction(() => {
       for (const [key, value] of Object.entries(settings)) {
         if (!allowed.has(key)) continue;
         const stringValue = String(value);
-        upsert.run(key, COMMAND_TYPES[key] ? withAllPermissions(stringValue, COMMAND_TYPES[key]) : stringValue);
+        const agent=commands.get(key);
+        upsert.run(key, agent ? withAllPermissions(stringValue, agent) : stringValue);
       }
     })();
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { claudeRequestUsage, tokenCount } from './claude/usage.js';
+import { messagesRequestUsage, tokenCount } from './messages-usage.js';
 
 type Json = Record<string, any>;
 
@@ -224,7 +224,7 @@ export function messagesResult(message: Json): Json {
     if (block.type === 'tool_use') output.push({id:block.id,type:'function_call',status:'completed',call_id:block.id,name:block.name,arguments:JSON.stringify(parseArguments(block.input))});
   }
   const incomplete = message.stop_reason === 'max_tokens';
-  const tokens = claudeRequestUsage(message.usage);
+  const tokens = messagesRequestUsage(message.usage);
   const written = tokenCount(message.usage?.cache_creation_input_tokens);
   const usage = tokens && tokens.total_tokens !== null ? {
     input_tokens: tokens.input_tokens,
