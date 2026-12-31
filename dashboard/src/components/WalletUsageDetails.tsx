@@ -8,6 +8,8 @@ import {walletRates,walletRow,type WalletRow} from './wallet-usage';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Dialog} from './Dialog';
 import {ProviderTabs} from './ProviderDialog';
+import {DailyUsageTrend} from './UsageAnalysis';
+import type {UsageSelection} from './usage-date-range';
 import {TableFrame} from './table/DataTable';
 import './WalletUsageDetails.css';
 
@@ -104,6 +106,8 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
 function WalletTable({name,content,page}: {name:string;content:Content;page:Page}) {
   const {data,currency,money,fields,periods,models,days} = content;
   const [exact,setExact] = useState(false);
+  const [expanded,setExpanded] = useState(true);
+  const [range,setRange] = useState<UsageSelection|null>(null);
   const catalog = useQuery({queryKey:['agent-model-catalog'],queryFn:()=>api.agentManagement.modelCatalog(),
     enabled:!!models.length,staleTime:5*60_000,retry:false});
   const {byModel,blended} = walletRates(models,catalog.data?.models ?? [],data.currency);
@@ -137,9 +141,14 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
   const rows = overview ? periods.map(row=>walletRow(row,row.label,blended))
     : page==='模型用量' ? models.map(row=>walletRow(row,row.model,byModel.get(row.model)))
     : days.map(row=>walletRow(row,row.date,blended)).sort((a,b)=>b.label.localeCompare(a.label));
+  const daily = page==='每日用量' && rows.length>1 ? dailyMetrics(rows) : null;
+  const hasChart = !!daily?.available.length;
+  const selection = range && daily?.available.some(m=>m.points.some(p=>p.at>=range.from && p.at<=range.to)) ? range : null;
+  const visible = selection && daily ? daily.dates.filter(d=>d.at>=selection.from && d.at<=selection.to).map(d=>d.row) : rows;
   const estimated = rows.some(row=>row.estimates);
   const canExpand = rows.some(row=>columns.some(([key])=>key !== 'requests' && row[key] != null));
-  return <section className="wallet-usage" aria-label={name+' 上游用量'}>
+  return <section className="wallet-usage" aria-label={name+' 上游用量'}
+    data-long-report={hasChart && expanded && rows.length>8 || undefined}>
     <div className="wallet-fields">
       {(data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
       {overview && (fields.length>0 || data.checkedAt) && <dl>
@@ -147,6 +156,8 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
         {data.checkedAt && <div><dt>读取时间</dt><dd>{formatDisplayTimestamp(data.checkedAt)}</dd></div>}
       </dl>}
       {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
+      {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}
+        onClick={()=>{setRange(null);setExpanded(!expanded);}}>{expanded?'收起趋势图':'展开趋势图'}</button>}
       {estimated && <details className="wallet-method">
         <summary>括号内为预估分项费用（{data.currency}）</summary>
         各项按 Token 数和模型基础单价分摊该行实际扣费。总输入含缓存读取、非缓存输入和缓存写入，缓存率为缓存读取占总输入的比例。
@@ -154,6 +165,24 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
       </details>}
       {canExpand && <label><input type="checkbox" checked={exact} onChange={event=>setExact(event.target.checked)}/>精确数值</label>}
     </div>
-    {table(overview?'用量':page,overview?'周期':page==='模型用量'?'模型':'日期',rows)}
+    {hasChart && expanded && <DailyUsageTrend metrics={daily.available} currency={data.currency}
+      selection={selection} onSelect={setRange}/>}
+    {table(overview?'用量':page,overview?'周期':page==='模型用量'?'模型':'日期',visible)}
   </section>;
+}
+
+function dailyMetrics(rows:WalletRow[]) {
+  // The table is newest first. Plot the same upstream calendar dates from left to right.
+  const dates = rows.map(row=>({row,at:Date.parse(row.label+'T00:00:00Z')}));
+  const points = (field:'actualCost'|'cost'|'totalTokens'|'requests') => dates.flatMap(({row,at})=>{
+    const value = row[field];
+    return value!=null && Number.isFinite(at) ? [{at,value}] : [];
+  }).reverse();
+  const actual = points('actualCost');
+  const metrics = [
+    {key:'amount',label:actual.length?'实际扣费':'标准费用',points:actual.length?actual:points('cost')},
+    {key:'tokens',label:'Token 总量',points:points('totalTokens')},
+    {key:'requests',label:'请求次数',points:points('requests')},
+  ] as const;
+  return {dates,available:metrics.filter(metric=>metric.points.length)};
 }

@@ -182,3 +182,56 @@ it('omits empty wallet pages, rows and columns but keeps real zero readings',()=
   expect(screen.queryByRole('dialog')).toBeNull();
  } finally {view.unmount();client.clear();}
 });
+
+it('charts daily wallet readings by metric and filters the table without filling in missing dates',()=>{
+ const client=new QueryClient();
+ const data={currency:'USD',dailyUsage:[
+  {date:'2026-12-05',actualCost:9,totalTokens:900,requests:35},
+  {date:'2026-12-01',actualCost:0,totalTokens:0,requests:0},
+  {date:'2026-12-03',cost:40,totalTokens:300,requests:12},
+  {date:'2026-12-04',actualCost:3,requests:9},
+ ]};
+ const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={data}/></QueryClientProvider>);
+ try {
+  fireEvent.click(screen.getByRole('button',{name:'每日用量 · 4 天'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Key 上游用量'}));
+  const trend=()=>dialog.getByRole('region',{name:'消耗趋势'});
+  expect(dialog.getByRole('button',{name:/实际扣费.*12.00/})).toHaveAttribute('aria-pressed','true');
+  expect(trend()).toHaveTextContent('均值 $4.00 · 3 天');
+  expect(trend()).toHaveTextContent('峰值 $9.00 · 2026-12-05');
+  const slider=dialog.getByRole('slider');
+  expect(slider).toHaveAttribute('aria-valuemax','3');
+  fireEvent.keyDown(slider,{key:'Home'});
+  expect(slider).toHaveAttribute('aria-valuetext','2026-12-01 · $0.00');
+  fireEvent.keyDown(slider,{key:'ArrowRight'});
+  expect(slider).toHaveAttribute('aria-valuetext','2026-12-04 · $3.00');
+  fireEvent.keyDown(slider,{key:'ArrowRight',shiftKey:true});
+  expect(dialog.getAllByRole('row')).toHaveLength(3);
+  expect(dialog.getByRole('table')).not.toHaveTextContent('2026-12-03');
+  fireEvent.click(dialog.getByRole('button',{name:/Token 总量/}));
+  expect(trend()).toHaveTextContent('均值 900 · 1 天');
+  fireEvent.click(dialog.getByRole('button',{name:'清除选区'}));
+  expect(dialog.getAllByRole('row')).toHaveLength(5);
+  fireEvent.click(dialog.getByRole('button',{name:/请求次数/}));
+  expect(trend()).toHaveTextContent('均值 14 · 4 天');
+  fireEvent.click(dialog.getByRole('button',{name:'收起趋势图'}));
+  expect(dialog.queryByRole('slider')).toBeNull();
+  expect(dialog.getAllByRole('row')).toHaveLength(5);
+ } finally {view.unmount();client.clear();}
+});
+
+it('labels standard cost separately and falls back to requests if no costs are provided',()=>{
+ const client=new QueryClient();
+ const report=(cost?:number)=><QueryClientProvider client={client}><WalletUsageDetails name="Key"
+  data={{currency:'CNY',dailyUsage:[{date:'2026-12-01',requests:0,cost},{date:'2026-12-02',requests:0}]}}/></QueryClientProvider>;
+ const view=render(report(2));
+ try {
+  fireEvent.click(screen.getByRole('button',{name:'每日用量 · 2 天'}));
+  expect(screen.getByRole('button',{name:/标准费用/})).toHaveTextContent('¥2.00');
+  expect(screen.queryByRole('button',{name:/实际扣费|Token 总量/})).toBeNull();
+  view.rerender(report());
+  expect(screen.getByRole('button',{name:/请求次数/})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('均值 0 · 2 天');
+  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-12-02 · 0');
+ } finally {view.unmount();client.clear();}
+});

@@ -17,12 +17,13 @@ const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractio
 const axis = new Intl.NumberFormat('en-US',{notation:'compact',maximumSignificantDigits:4});
 const quotaPoints = new Intl.NumberFormat('en-US',{maximumFractionDigits:4});
 
-function format(key:Metric, value:number|null, currency?:string) {
+function format(key:Metric|'requests', value:number|null, currency?:string) {
  if (value==null) return '—';
  if (key==='amount') {
   const prefix=currency==='USD'?'$':currency==='CNY'?'¥':currency?currency+' ':'';
   return value>0 && value<0.01 ? '<'+prefix+'0.01' : prefix+money.format(value);
  }
+ if (key==='requests') return value.toLocaleString('en-US',{maximumFractionDigits:2});
  if (key==='quota') return (value>0 && value<0.0001 ? '<0.0001' : quotaPoints.format(value))+' 点';
  return compact.format(value);
 }
@@ -125,11 +126,17 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
  </section>;
 }
 
-type Rate=ReturnType<typeof summarize>['rates'][number];
+type Point={at:number;value:number};
+type Rate={key:Metric|'requests';points:Point[];peak:Point;mean:number};
+type Overview=Rate&{
+ firstAt:number;lastAt:number;
+ series?:Map<number,Partial<Record<Rate['key'],number|null>>>;
+ referenced?:Set<number>;partialAmounts?:Set<number>;
+};
 type RangeProps={selection:UsageSelection|null;onSelect:(range:UsageSelection|null)=>void};
 type Drag={pointer:number;anchor:number;offsetX:number;previous:UsageSelection|null};
-function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:RangeProps&{
- rate:Rate;overview:Rate;currency?:string;hourly:boolean;timezone:string;
+function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}:RangeProps&{
+ rate:Rate;overview:Overview;currency?:string;hourly:boolean;timezone:string;title?:string;
 }) {
  const {key:metric,peak,mean}=rate;
  const {points}=overview;
@@ -147,7 +154,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
    const target=event.target;
    if (event.button!==0||drag.current||!(target instanceof Element)||plot.current?.contains(target)) return;
    // Switching metrics and inspecting a ranking both use the selected range.
-   if (target.closest('.ci-analysis button, .ci-ranking-dialog')) return;
+   if (target.closest('.ci-analysis button, .ci-ranking-dialog, .wallet-fields, .wallet-usage-table')) return;
    setCursor(null);
    onSelect(null);
   }
@@ -167,7 +174,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  // Only materialize one page, even when years separate two observations.
  const visible=hourly?Array.from({length:end-start},(_,i)=>{
   const at=latest-(count-1-start-i)*hour;
-  return {at,value:overview.series.get(at)?.[metric]??null};
+  return {at,value:overview.series?.get(at)?.[metric]??null};
  }):points.slice(start,end);
  const size=visible.length;
  const first=selection?visible.findIndex(p=>p.at>=selection.from):-1;
@@ -180,9 +187,9 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  const maximum=overview.peak.value;
  const scale=10**Math.floor(Math.log10(maximum||1));
  const top=Math.ceil((maximum||1)/scale*2)/2*scale;
- const reading=value==null?(!overview.series.has(at)?'无记录':metric==='amount'?'未计价':'无读数'):format(metric,value,currency);
- const reference=metric==='amount'&&overview.referenced.has(at);
- const partial=metric==='amount'&&value!==null&&overview.partialAmounts.has(at);
+ const reading=value==null?(!overview.series?.has(at)?'无记录':metric==='amount'?'未计价':'无读数'):format(metric,value,currency);
+ const reference=metric==='amount'&&overview.referenced?.has(at);
+ const partial=metric==='amount'&&value!==null&&overview.partialAmounts?.has(at);
  const label=date.format(at)+' · '+reading+(reference?' · 含参考估价':'')+(partial?' · 仅已计价部分':'');
  const ticks=Math.min(size,5);
  const clamp=(slot:number)=>Math.max(0,Math.min(size-1,slot));
@@ -221,7 +228,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
  const rangeLabel=selection&&(selection.from===selection.to?date.format(selection.from)
   :date.format(selection.from)+' 至 '+date.format(selection.to));
  return <section className="ci-trend" aria-label="消耗趋势">
-  <header><h4>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</h4>
+  <header><h4>{title ?? <>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</>}</h4>
    <span className="ci-average">均值 {format(metric,mean,currency)} · {rate.points.length} {hourly?'小时':'天'}</span>
    <span>峰值 {format(metric,peak.value,currency)} · {date.format(peak.at)}</span>
    {count>capacity&&<div className="ci-period">
@@ -232,7 +239,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
    {!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
    {selection?<span className="ci-selected-time">
     <span role="status">已选 {rangeLabel}</span>
-    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{setCursor(null);onSelect(null);}}><X size={14}/></button>
+    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}><X size={14}/></button>
    </span>:<span className="ci-select-hint">拖动选择时段</span>}
    <strong>{label}</strong>
   </header>
@@ -269,8 +276,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
     }}>
     {[0,25,50,75,100].map(n=><i key={n} style={{bottom:n+'%'}}/>)}
     {visible.map(({at,value},slot)=>value==null?
-     <span key={at} className="ci-hour-gap" data-unpriced={overview.series.has(at)} style={{left:100*(slot+.5)/size+'%'}}/>:
-     <b key={at} data-reference={metric==='amount'&&overview.referenced.has(at)} data-current={slot===index} data-muted={highlighted&&(slot<first||slot>last)} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
+     <span key={at} className="ci-hour-gap" data-unpriced={overview.series?.has(at)} style={{left:100*(slot+.5)/size+'%'}}/>:
+     <b key={at} data-reference={metric==='amount'&&overview.referenced?.has(at)} data-current={slot===index} data-muted={highlighted&&(slot<first||slot>last)} data-zero={value===0} style={{left:100*(slot+.5)/size+'%',width:76/size+'%',height:100*value/top+'%'}}/>
     )}
     {hourly&&<span aria-hidden="true" className="ci-hour-value" style={{left:'clamp(38px, '+100*(index+.5)/size+'%, 100% - 38px)',bottom:100*(value??0)/top+'%'}}>{reading}</span>}
     {highlighted&&<div className="ci-brush" aria-hidden="true"
@@ -287,6 +294,40 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect}:Range
    </div>
   </div>
  </section>;
+}
+
+type DailyMetric = {key:'amount'|'tokens'|'requests';label:string;points:Point[]};
+
+// Each metric has its own observed dates. A missing charge must never become a zero.
+export function DailyUsageTrend({metrics,currency,selection,onSelect}:RangeProps&{
+ metrics:DailyMetric[];currency?:string;
+}) {
+ const [selected,setMetric]=useState<DailyMetric['key']>('amount');
+ const peak=(values:Point[])=>values.reduce((best,p)=>p.value>best.value?p:best);
+ const rates=metrics.flatMap(metric=>{
+  const points=selection?metric.points.filter(p=>p.at>=selection.from&&p.at<=selection.to):metric.points;
+  if(!points.length)return [];
+  const total=points.reduce((sum,p)=>sum+p.value,0);
+  const rate={key:metric.key,points,peak:peak(points),mean:total/points.length};
+  const overview={...rate,points:metric.points,peak:selection?peak(metric.points):rate.peak,
+   firstAt:metric.points[0].at,lastAt:metric.points[metric.points.length-1].at};
+  return [{rate,overview,label:metric.label,total}];
+ });
+ const current=rates.find(item=>item.rate.key===selected)??rates[0];
+ if(!current)return null;
+ const {rate,overview,label}=current;
+ const title=rate.key==='tokens'?'每日 Token 总量':'每日'+label+(rate.key==='amount'&&currency?' · '+currency:'');
+ return <div className="ci-analysis" data-metric={rate.key}>
+  <div className="ci-metrics">
+   {rates.map(({rate:item,label,total})=><button type="button" key={item.key}
+    aria-pressed={item.key===rate.key} onClick={()=>setMetric(item.key)}>
+    <span>{label}</span><strong>{format(item.key,total,currency)}</strong>
+    <span>日均 {format(item.key,item.mean,currency)}</span>
+   </button>)}
+  </div>
+  <Trend key={rate.key} rate={rate} overview={overview} selection={selection} onSelect={onSelect}
+   hourly={false} timezone="UTC" currency={currency} title={title}/>
+ </div>;
 }
 
 export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{

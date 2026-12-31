@@ -113,3 +113,26 @@
   .wallet-dialog .ci-tabs { order: 1; flex-basis: 100%; justify-content: space-between; gap: 0; }
   .wallet-dialog .wallet-fields dl { gap: 6px 14px; }
 }
+
+.wallet-toggle { color: var(--accent-ink); cursor: pointer; }
+.wallet-toggle:hover { text-decoration: underline; }
+.wallet-usage .ci-analysis[data-metric=requests] { --series: light-dark(#08766e,#40cbb9); }
+.wallet-usage .ci-trend { padding-top: 8px; }
+.wallet-usage .ci-chart { margin-block: 16px 24px; }
+.wallet-usage .ci-plot { height: clamp(100px,18dvh,190px); }
+.wallet-usage .ci-trend h4 { font-weight: 600; }
+.wallet-usage:has(.ci-analysis) {
+  gap: 8px;
+  grid-template-rows: auto auto minmax(112px,1fr);
+  max-height: min(760px,calc(100dvh - 122px));
+}
+/* Keep the plot stationary while dragging a selection over a long report. */
+.wallet-usage[data-long-report] { height: min(760px,calc(100dvh - 122px)); }
+.wallet-usage .ci-analysis + .wallet-usage-table { max-height: none; }
+@container (max-width: 580px) {
+  .wallet-dialog .wallet-fields:has(.wallet-toggle) { gap: 2px 12px; }
+  .wallet-dialog .wallet-toggle { min-height: 32px; }
+  .wallet-dialog .wallet-fields:has(.wallet-toggle) .wallet-method { order: 1; }
+  .wallet-usage .ci-select-hint { display:none; }
+  .wallet-usage .ci-trend header strong { margin-left: 0; }
+}

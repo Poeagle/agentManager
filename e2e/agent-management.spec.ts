@@ -380,9 +380,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       auth_mode:'api',status:'available',amount:route.request().url().includes('refresh=1')?86.25:87.45,currency:'USD',
       groupName:'通用模型',accountName:'研发团队',keyName:'开发环境',todayActualCost:1.55,totalActualCost:119.13,todayRequests:58,
       modelStats:[{model:'demo',inputTokens:230250,cacheReadTokens:929946,cacheWriteTokens:0,outputTokens:16991,actualCost:1.55}],
-      dailyUsage:Array.from({length:30},(_,i)=>({date:'2026-12-'+String(i+1).padStart(2,'0'),
-        requests:2*i,inputTokens:8000*i,cacheReadTokens:32000*i,cacheWriteTokens:0,outputTokens:500*i,
-        totalTokens:40500*i,cost:1.25*i,actualCost:0.05*i})),
+      dailyUsage:[0,4,6,2,14,8,5,1,3,9,1,6,18,21,3,1,2,12,5,7,8,4,19,26,9,14,5,4,11,15].map((n,i)=>({
+        date:'2026-12-'+String(i+1).padStart(2,'0'),requests:2*n,inputTokens:8000*n,cacheReadTokens:32000*n,
+        cacheWriteTokens:0,outputTokens:500*n,totalTokens:40500*n,cost:1.25*n,actualCost:0.05*n})),
       todayCost:38.75,totalCost:1965.791645,todayCacheWriteTokens:0,totalCacheWriteTokens:0,
       todayTokens:1177187,todayInputTokens:230250,todayOutputTokens:16991,todayCacheReadTokens:929946,
       totalRequests:11349,totalTokens:1018405949,totalInputTokens:158551758,totalOutputTokens:4206567,totalCacheReadTokens:855647624,
@@ -432,6 +432,23 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(details.getByText(/括号内为预估分项费用/)).toBeVisible();
     await page.mouse.move(0,0);
     await page.screenshot({path:testInfo.outputPath('key-daily.png')});
+    const plot=details.getByRole('slider');
+    await expect(plot).toHaveAttribute('aria-valuemax','30');
+    await expect(plot).toHaveAttribute('aria-valuetext','2026-12-30 · $0.75');
+    const bounds=(await plot.boundingBox())!;
+    await page.mouse.move(bounds.x+bounds.width*20.5/30,bounds.y+40);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+bounds.width*24.5/30,bounds.y+40,{steps:6});
+    await page.mouse.up();
+    await expect(days.getByRole('row')).toHaveCount(6);
+    await expect(details.getByRole('region',{name:'消耗趋势'})).toContainText('峰值 $1.30 · 2026-12-24');
+    await details.getByRole('button',{name:/Token 总量/}).click();
+    await expect(details.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-12-25 · 364.5K');
+    await expect(days.getByRole('row')).toHaveCount(6);
+    await page.screenshot({path:testInfo.outputPath('key-brush.png')});
+    await details.getByRole('button',{name:'清除选区'}).click();
+    await expect(plot).toBeFocused();
+    await expect(days.getByRole('row')).toHaveCount(31);
     const oldest=days.getByRole('row').last();
     await oldest.getByText('2026-12-01').scrollIntoViewIfNeeded();
     await expect(oldest.getByRole('cell',{name:'$0.00',exact:true})).toHaveCount(2);
@@ -472,6 +489,11 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     expect(Math.abs(box.y*2+box.height-1040)).toBeLessThan(2);
     expect(await details.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await details.screenshot({path:testInfo.outputPath('key-mobile-daily.png')});
+    await expect(details.getByRole('slider')).toBeInViewport({ratio:1});
+    await details.getByRole('button',{name:/请求次数/}).click();
+    await expect(details.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-12-30 · 30');
+    await details.getByRole('button',{name:'收起趋势图'}).click();
+    await expect(details.getByRole('slider')).toHaveCount(0);
     await oldest.getByRole('cell').last().scrollIntoViewIfNeeded();
     await expect(oldest.getByText('2026-12-01')).toBeInViewport({ratio:1});
     await details.getByRole('button',{name:'关闭研发组 上游用量'}).click();
