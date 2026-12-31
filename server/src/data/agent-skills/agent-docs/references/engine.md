@@ -66,7 +66,15 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 `scope` 指安装来源，managed 为平台独立目录，local 为平台本地 npm 包，global 为服务器全局 npm 包，environment 为 Python 虚拟环境。已安装但来源未知时显示「外部管理」。`inUse` 表示有 agent 绑定或正在启动，`canUpdate` 表示能确认有更高版本且来源可管理。
 
-有设置写权限的管理员在网页「平台设置 → Agent 程序 → 操作」执行变更。网页向 `POST /api/settings/agent-programs/:agentId/:action` 提交请求，`agentId` 取自 `programs[].agent.id`。
+有设置写权限的管理员在网页「平台设置 → Agent 程序 → 操作」执行变更。网页向 `POST /api/settings/agent-programs/:agentId/:action` 提交请求，`agentId` 取自 `programs[].agent.id`。网页用请求头 `Prefer: respond-async` 取得 HTTP 202 和 `{job}`，关闭页面后后台继续。省略该请求头时等待下表中的最终结果。
+
+查询更新、安装和卸载进度用 `GET /api/settings/agent-programs/progress`，沿用设置读权限。
+
+```json
+{"action":"call","resource":"agent_program","operation":"progress"}
+```
+
+`jobs` 每种程序只列最近一次操作。按 `agentId` 和任务 `id` 核对 `action`、`elapsedMs` 和 `state`。`running` 时 `stage` 依次为可选的 queued、checking、applying、verifying。`succeeded` 查验证后的 `version`，卸载后为 null。`failed` 查 `error` 并重新检查列表。结果在内存保留五分钟，服务重启后清除。回执缺失时先核对 `agent_program.list`，避免重复提交。
 
 | 操作 | action | 请求体与条件 | 成功结果 |
 |---|---|---|---|

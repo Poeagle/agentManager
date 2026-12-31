@@ -1,5 +1,5 @@
 import { isAdmin, isBrowserInput } from '../auth.js';
-import { changeAgentProgram, listAgentPrograms } from '../services/agents/programs.js';
+import { createProgramOperations, listAgentPrograms, programActions, programFailure } from '../services/agents/programs.js';
 import {DEFAULT_SEND_GUARD,SEND_GUARD_KEY,validateSendGuard} from '../services/send-guard-policy.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { getDb } from '../db/index.js';
@@ -48,15 +48,18 @@ export function getSetting(key: string): string {
 }
 
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
-  const closing = new AbortController();
-  app.addHook('preClose', async () => closing.abort());
+  const operations = createProgramOperations();
+  app.addHook('preClose', operations.close);
+  app.get('/settings/agent-programs/progress', async (req, reply) => {
+    if (!requirePermission(req, reply, 'settings', 'read')) return;
+    return reply.header('Cache-Control', 'private, no-store').send({ jobs: operations.progress() });
+  });
   app.get('/settings/agent-programs', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'read')) return;
     return { programs: await listAgentPrograms() };
   });
 
-  const actions = { install: '安装', update: '更新', uninstall: '卸载' } as const;
-  for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
+  for (const action of Object.keys(programActions) as (keyof typeof programActions)[]) {
     app.post<{ Params: { agentId: string }; Body: { scope?: string } }>(`/settings/agent-programs/:agentId/${action}`, async (req, reply) => {
       if (!requirePermission(req, reply, 'settings', 'write')) return;
       if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
@@ -69,12 +72,17 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(400).send({ error: '程序操作参数无效' });
       }
       try {
-        return await changeAgentProgram(req.params.agentId, action, body.scope, closing.signal);
+        const { job, task } = operations.start(req.params.agentId, action, body.scope);
+        if (req.headers.prefer === 'respond-async') {
+          // The operation records its terminal error for the progress endpoint.
+          void task.catch(() => {});
+          return reply.code(202).send({ job });
+        }
+        return await task;
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
         if (status === 400) return reply.code(400).send({ error: '未知的 Agent 类型' });
-        if (status === 409) return reply.code(409).send({ error: (error as Error).message });
-        return reply.code(502).send({ error: `${actions[action]}或验证失败，请刷新并检查网络、安装工具和目录权限` });
+        return reply.code(status === 409 ? 409 : 502).send({ error: programFailure(action, error) });
       }
     });
   }

@@ -12,6 +12,16 @@ function fileEndpoint(url: string, projectId?: string): string {
 }
 
 export type AgentProgramAction = 'install' | 'update' | 'uninstall';
+export interface AgentProgramJob {
+  id: string;
+  agentId: string;
+  action: AgentProgramAction;
+  state: 'running' | 'succeeded' | 'failed';
+  stage: 'queued' | 'checking' | 'applying' | 'verifying';
+  elapsedMs: number;
+  version?: string | null;
+  error?: string;
+}
 export interface AgentProgram {
   agent: AgentDescriptor;
   status: 'installed' | 'missing' | 'error' | 'unsupported';
@@ -861,10 +871,12 @@ export const api = {
   },
   settings: {
     agentPrograms: () => fetchJSON<{ programs: AgentProgram[] }>('/settings/agent-programs'),
+    programProgress: (signal: AbortSignal) => fetchJSON<{ jobs: AgentProgramJob[] }>('/settings/agent-programs/progress', { signal }),
     changeAgentProgram: ({ row, action }: { row: AgentProgram; action: AgentProgramAction }) =>
-      fetchJSON<Pick<AgentProgram, 'status' | 'version'>>(
+      fetchJSON<{ job: AgentProgramJob } | Pick<AgentProgram, 'status' | 'version'>>(
         `/settings/agent-programs/${encodeURIComponent(row.agent.id)}/${action}`,
-        { method: 'POST', body: JSON.stringify(action === 'install' ? {} : { scope: row.scope }) },
+        { method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'respond-async' },
+          body: JSON.stringify(action === 'install' ? {} : { scope: row.scope }) },
       ),
     get: async () => {
       const started=performance.now();

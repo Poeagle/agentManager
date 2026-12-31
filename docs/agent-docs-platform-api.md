@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.85.0 起，网页管理员可用 `Prefer: respond-async` 后台安装、更新或卸载程序。具备设置读权限的用户通过 `agent_program.progress` 查询阶段、耗时和结果。见[后台操作与进度](../server/src/data/agent-skills/agent-docs/references/engine.md#agent-程序管理)。
+
 7.84.0 起，`agent_program.list` 同时提供安装来源、占用和可更新状态。`agent_program.install`、`agent_program.update` 和 `agent_program.uninstall` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/engine.md#agent-程序管理)。
 
 7.82.0 起，`codex_account.insights` 和 `codex_account.group_insights` 在项目占比和目录明细中提供可选的 `last_active_ms`。它表示选区内最近一笔已知请求的 Unix 毫秒时间。见[项目占比查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。

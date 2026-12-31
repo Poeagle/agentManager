@@ -275,3 +275,90 @@ it('removes a legacy local package and its dangling bin link, preserving adjacen
   expect((await change('pi', 'uninstall', 'local')).json()).toMatchObject({ status: 'missing' });
   expect(await readdir(managedBin())).toEqual(['other']);
 });
+
+it('accepts updates in the background, shares progress across clients and returns verified results without probing on each read', async () => {
+  const npm = join(fixture.dir, 'npm');
+  const publish = (version: string, delay = '') => executable(npm, `
+    ${delay}
+    /bin/mkdir -p node_modules/.bin
+    printf '#!/bin/sh\\necho ${version}\\n' > node_modules/.bin/pi
+    /bin/chmod +x node_modules/.bin/pi
+  `);
+  await publish('1.0.0');
+  await install('pi');
+  const headers = { ...admin, prefer: 'respond-async' };
+  const start = () => change('pi', 'update', 'managed', headers);
+  const progress = () => app.inject({ url: `${url}/progress`, headers: member });
+  const current = async () => (await progress()).json().jobs.find((job: any) => job.agentId === 'pi');
+  await publish('2.0.1', '/bin/sleep 0.6');
+  const reply = await start();
+  expect(reply.statusCode).toBe(202);
+  const { job } = reply.json();
+  expect(job).toMatchObject({ agentId: 'pi', action: 'update', state: 'running', stage: 'checking' });
+  expect((await start()).json().job.id).toBe(job.id);
+  expect((await change('pi', 'uninstall', 'managed', headers)).statusCode).toBe(409);
+  await vi.waitFor(async () => expect(await current()).toMatchObject({ id: job.id, stage: 'applying', state: 'running' }));
+  expect((await current()).elapsedMs).toBeGreaterThanOrEqual(0);
+  await vi.waitFor(async () => expect(await current()).toMatchObject({ id: job.id, state: 'succeeded', version: '2.0.1' }), { timeout: 3000 });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await program('pi')).toMatchObject({ version: '2.0.1', canUpdate: false });
+  expect((await change('pi', 'update', 'managed', { ...member, prefer: 'respond-async' })).statusCode).toBe(403);
+  setUserRoles(memberId, []);
+  expect((await progress()).statusCode).toBe(403);
+});
+
+it('reports safe background failures, permits retry and drains detached work during shutdown', async () => {
+  const npm = join(fixture.dir, 'npm');
+  const headers = { ...admin, prefer: 'respond-async' };
+  await executable(npm, 'echo private-diagnostic >&2; exit 1');
+  const first = await install('pi', headers);
+  expect(first.statusCode).toBe(202);
+  await vi.waitFor(async () => {
+    const response = await app.inject({ url: `${url}/progress`, headers: admin });
+    expect(response.json().jobs).toMatchObject([{ id: first.json().job.id, state: 'failed', error: expect.stringContaining('安装') }]);
+    expect(response.body).not.toContain('private-diagnostic');
+  });
+  const marker = join(fixture.dir, 'started');
+  await executable(npm, `echo $$ > '${marker}'\nexec /bin/sleep 20`);
+  expect((await install('pi', headers)).json().job.id).not.toBe(first.json().job.id);
+  await vi.waitFor(async () => expect(await readFile(marker, 'utf8')).toMatch(/^\d+/));
+  const pid = Number(await readFile(marker, 'utf8'));
+  await app.close();
+  expect(() => process.kill(pid, 0)).toThrow();
+  expect(await readdir(join(fixture.dir, 'managed-tools'))).toEqual(['bin']);
+});
+
+it('queues shared npm writes, rechecks usage at execution and lets independent installs finish', async () => {
+  const headers = { ...admin, prefer: 'respond-async' };
+  const prefix = join(fixture.dir, 'global');
+  await mkdir(join(prefix, 'bin'), { recursive: true });
+  vi.stubEnv('PATH', `${prefix}/bin:${fixture.dir}`);
+  for (const [bin, name] of [['pi', '@earendil-works/pi-coding-agent'], ['dsh', '@deepseek-ai/dsh']]) {
+    const dir = join(prefix, 'lib/node_modules', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name, bin: { [bin]: 'cli' } }));
+    await executable(join(dir, 'cli'), 'echo 1.0.0');
+    await symlink(join(dir, 'cli'), join(prefix, 'bin', bin));
+  }
+  await executable(join(fixture.dir, 'npm'), `
+    case "$*" in
+      install*'--global'*)
+        while [ ! -f '${fixture.dir}/release' ]; do /bin/sleep 0.05; done
+        printf '#!/bin/sh\\necho 2.0.1\\n' > '${prefix}/lib/node_modules/@deepseek-ai/dsh/cli' ;;
+      install*'@openai/codex@latest')
+        /bin/mkdir -p node_modules/.bin
+        printf '#!/bin/sh\\necho 2.0.1\\n' > node_modules/.bin/codex
+        /bin/chmod +x node_modules/.bin/codex ;;
+      *) exit 2 ;;
+    esac`);
+  expect((await change('deepseek', 'update', 'global', headers)).statusCode).toBe(202);
+  expect((await change('pi', 'uninstall', 'global', headers)).json().job.stage).toBe('queued');
+  expect((await install('codex')).statusCode).toBe(200);
+  createAgent('', 'bound while queued', undefined, 'pi');
+  await writeFile(join(fixture.dir, 'release'), 'ok');
+  await vi.waitFor(async () => {
+    const { jobs } = (await app.inject({ url: `${url}/progress`, headers: member })).json();
+    expect(jobs).toContainEqual(expect.objectContaining({ agentId: 'deepseek', state: 'succeeded' }));
+    expect(jobs).toContainEqual(expect.objectContaining({ agentId: 'pi', state: 'failed', error: expect.stringContaining('使用') }));
+  });
+});

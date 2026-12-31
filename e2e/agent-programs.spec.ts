@@ -18,12 +18,25 @@ test('settings lists registered programs, checks usage and refreshes after insta
     }),
   } }));
   const requests: string[] = [];
+  let running = false;
+  let completed = false;
+  const job = { agentId: 'pi', id: 'update-pi', action: 'update', state: 'running', stage: 'applying', elapsedMs: 12000 };
+  await page.route('**/api/settings/agent-programs/progress', route => {
+    const jobs = running ? [job] : completed ? [{ ...job, state: 'succeeded', stage: 'verifying', version }] : [];
+    return route.fulfill({ json: { jobs } });
+  });
   await page.route('**/api/settings/agent-programs/pi/*', route => {
     const action = route.request().url().split('/').pop()!;
     requests.push(action);
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toEqual(action === 'install' ? {} : { scope: 'managed' });
-    version = action === 'install' ? '0.4.0-rc.1' : action === 'update' ? '0.4.0-rc.2' : null;
+    expect(route.request().headers().prefer).toBe('respond-async');
+    if (action === 'update') {
+      running = true;
+      return route.fulfill({ status: 202, json: { job } });
+    }
+    completed = false;
+    version = action === 'install' ? '0.4.0-rc.1' : null;
     return route.fulfill({ json: { status: version ? 'installed' : 'missing', version } });
   });
   await page.goto('/');
@@ -60,6 +73,32 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await expect(update).toBeInViewport();
   await expect(remove).toBeInViewport();
   await update.click();
+  const progress = pi.getByRole('progressbar', { name: 'Pi 更新进度' });
+  await expect(progress).toContainText('2/3 安装程序');
+  await expect(table.getByRole('button', { name: '更新 Codex' })).toBeEnabled();
+  await expect(remove).toHaveCount(0);
+  for (const width of [1280, 320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(progress).toBeInViewport();
+    expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
+    expect(await progress.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      el.children[0].getBoundingClientRect().right <= el.children[1].getBoundingClientRect().left + 1)).toBe(true);
+    const status = await pi.getByRole('status').boundingBox();
+    expect((await progress.boundingBox())!.x).toBeGreaterThan(status!.x + status!.width + 5);
+    await platform.screenshot({ path: info.outputPath(`progress-${width}.png`) });
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.reload();
+  await page.getByTitle('My account', { exact: true }).click();
+  await platform.getByRole('button', { name: '平台设置', exact: true }).click();
+  await platform.getByRole('button', { name: 'Agent 程序', exact: true }).click();
+  await expect(progress).toContainText('12s');
+  job.stage = 'verifying';
+  await expect(progress).toContainText('3/3 验证结果');
+  version = '0.4.0-rc.2';
+  completed = true;
+  running = false;
+  await expect(progress).toHaveCount(0);
   await expect(update).toHaveCount(0);
   await expect(pi).not.toContainText('0.4.0-rc.1');
   page.once('dialog', dialog => dialog.dismiss());

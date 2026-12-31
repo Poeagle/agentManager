@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -12,7 +13,19 @@ type Release = { latestVersion: string | null; publishedAt: string | null };
 type Source =
   | { scope: 'managed'; dir: string; link: string }
   | { scope: 'global' | 'local' | 'environment'; dir: string };
-type ProgramAction = 'install' | 'update' | 'uninstall';
+export const programActions = { install: '安装', update: '更新', uninstall: '卸载' } as const;
+type ProgramAction = keyof typeof programActions;
+type ProgramJob = {
+  id: string;
+  agentId: string;
+  action: ProgramAction;
+  stage: 'queued' | 'checking' | 'applying' | 'verifying';
+  state: 'running' | 'failed' | 'succeeded';
+  startedAt: number;
+  finishedAt?: number;
+  version?: string | null;
+  error?: string;
+};
 type Installation = {
   source?: Source;
   status: 'installed' | 'missing' | 'error' | 'unsupported';
@@ -216,7 +229,7 @@ async function prepare(program: AgentProgram, dir: string, signal: AbortSignal, 
   return wrapper;
 }
 
-async function publish(program: AgentProgram, signal: AbortSignal, version: string | null,
+async function publish(program: AgentProgram, job: ProgramJob, signal: AbortSignal, version: string | null,
   previous?: Extract<Source, { scope: 'managed' }>) {
   const target = installTarget(program);
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
@@ -225,6 +238,7 @@ async function publish(program: AgentProgram, signal: AbortSignal, version: stri
   let installedVersion: string;
   try {
     const executable = await prepare(program, dir, signal, version);
+    job.stage = 'verifying';
     const result = await probeCliVersion(executable, ['--version'], true);
     if (!result.ok || !result.version || (version && result.version !== version)) throw Error('Unexpected package version');
     signal.throwIfAborted();
@@ -246,9 +260,9 @@ async function publish(program: AgentProgram, signal: AbortSignal, version: stri
   return { status: 'installed', version: installedVersion };
 }
 
-async function changePackage(program: AgentProgram, source: Source, version: string | null, signal: AbortSignal) {
+async function changePackage(program: AgentProgram, job: ProgramJob, source: Source, version: string | null, signal: AbortSignal) {
   if (source.scope === 'managed') {
-    if (version) return publish(program, signal, version, source);
+    if (version) return publish(program, job, signal, version, source);
     const target = installTarget(program);
     if (await readlink(target) !== source.link) conflict('程序入口已变更，请刷新');
     await unlink(target);
@@ -271,45 +285,98 @@ async function changePackage(program: AgentProgram, source: Source, version: str
       if (!await findExecutable(target)) await unlink(target);
     }
   }
+  job.stage = 'verifying';
   const result = await inspect(program);
   const expectedStatus = version ? 'installed' : 'missing';
   if (result.status !== expectedStatus || result.version !== version) throw Error('Package verification failed');
   return { status: result.status, version: result.version };
 }
 
-async function change(id: string, program: AgentProgram, action: ProgramAction, scope: string | undefined, signal: AbortSignal) {
+async function change(job: ProgramJob, program: AgentProgram, scope: string | undefined, signal: AbortSignal) {
+  signal.throwIfAborted();
+  job.stage = 'checking';
+  const { agentId, action } = job;
   const latest = action === 'update' ? await release(program).catch(() => unknownRelease) : null;
   const current = await inspect(program);
+  signal.throwIfAborted();
   const source = current.source;
   if (action === 'install') {
     if (current.status === 'installed') return { status: current.status, version: current.version };
     if (current.status !== 'missing') conflict(current.detail ?? '安装路径冲突');
+    job.stage = 'applying';
     const version = program.registry === 'pypi' ? program.version : null;
-    return source ? changePackage(program, source, version, signal) : publish(program, signal, version);
+    return source ? changePackage(program, job, source, version, signal) : publish(program, job, signal, version);
   }
   if (current.status !== 'installed' || !source || scope !== source.scope) conflict('安装来源无法确认或已变更，请刷新');
   if (action === 'uninstall') {
-    signal.throwIfAborted();
-    return withUnusedProgram(id, () => changePackage(program, source, null, signal));
+    return withUnusedProgram(agentId, () => {
+      job.stage = 'applying';
+      return changePackage(program, job, source, null, signal);
+    });
   }
   const latestVersion = latest?.latestVersion;
   if (!latestVersion || !newer(current.version, latestVersion)) conflict('没有可确认的更高版本，请刷新');
-  return changePackage(program, source, latestVersion, signal);
+  job.stage = 'applying';
+  return changePackage(program, job, source, latestVersion, signal);
 }
 
-const pending = new Map<string, { action: ProgramAction; scope?: string; task: ReturnType<typeof change> }>();
-export function changeAgentProgram(id: string, action: ProgramAction, scope: string | undefined, signal: AbortSignal) {
-  const existing = pending.get(id);
-  if (existing) {
-    if (existing.action !== action || scope !== existing.scope) conflict('此程序正在执行其他操作，请稍后刷新');
-    return existing.task;
+function snapshot({ startedAt, finishedAt, ...job }: ProgramJob) {
+  return { ...job, elapsedMs: Math.max(0, (finishedAt ?? Date.now()) - startedAt) };
+}
+
+export function programFailure(action: ProgramAction, error: unknown) {
+  if ((error as { statusCode?: number })?.statusCode === 409) return (error as Error).message;
+  return `${programActions[action]}或验证失败，请刷新并检查网络、安装工具和目录权限`;
+}
+
+export function createProgramOperations() {
+  const closing = new AbortController();
+  // One slot per registered program. A reconnect can recover the latest result for five minutes.
+  const operations = new Map<string, { job: ProgramJob; scope?: string; task: ReturnType<typeof change> }>();
+
+  function start(agentId: string, action: ProgramAction, scope?: string) {
+    closing.signal.throwIfAborted();
+    const existing = operations.get(agentId);
+    if (existing?.job.state === 'running') {
+      if (existing.job.action !== action || scope !== existing.scope) conflict('此程序正在执行其他操作，请稍后刷新');
+      return { job: snapshot(existing.job), task: existing.task };
+    }
+    const program = getAgent(agentId).management.program;
+    if (!program) conflict('此 Agent 不支持程序管理');
+    const job: ProgramJob = { id: randomUUID(), agentId, action, state: 'running', stage: 'queued', startedAt: Date.now() };
+    // npm mutates a shared dependency tree. Recheck versions and usage after earlier writes settle.
+    const writers = scope === 'global' || scope === 'local'
+      ? [...operations.values()].filter(item => item.scope === scope && item.job.state === 'running') : [];
+    const execute = async () => {
+      try {
+        if (writers.length) await Promise.allSettled(writers.map(item => item.task));
+        const result = await change(job, program, scope, closing.signal);
+        job.state = 'succeeded';
+        job.version = result.version;
+        return result;
+      } catch (error) {
+        job.state = 'failed';
+        job.error = programFailure(action, error);
+        throw error;
+      } finally {
+        job.finishedAt = Date.now();
+        reading = undefined;
+      }
+    };
+    const task = execute();
+    operations.set(agentId, { job, scope, task });
+    return { job: snapshot(job), task };
   }
-  const program = getAgent(id).management.program;
-  if (!program) conflict('此 Agent 不支持程序管理');
-  const task = change(id, program, action, scope, signal).finally(() => {
-    pending.delete(id);
-    reading = undefined;
-  });
-  pending.set(id, { action, scope, task });
-  return task;
+
+  function progress() {
+    const cutoff = Date.now() - 300_000;
+    return [...operations.values()].filter(({ job }) => !job.finishedAt || job.finishedAt > cutoff)
+      .map(({ job }) => snapshot(job));
+  }
+
+  async function close() {
+    closing.abort();
+    await Promise.allSettled([...operations.values()].map(item => item.task));
+  }
+  return { start, progress, close };
 }
