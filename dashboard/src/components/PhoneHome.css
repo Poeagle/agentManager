@@ -1553,52 +1553,29 @@
 }
 .ranking-source { margin-bottom: 6px; font-size: var(--text-ui-12); color: var(--text-secondary); }
 
-.ranking-caption { display: none; }
+.account-ranking.api-today:not(.personal-ranking) { height: auto; }
+.account-ranking.api-today:not(.personal-ranking) > header + div,
+.api-today .ranking-report { flex: 0 1 auto; }
+.api-ranking .api-projects { font-variant-numeric: tabular-nums; }
+.api-ranking .api-projects tr > :not(:first-child) { text-align: right; white-space: nowrap; }
+.api-ranking .api-projects tr > :first-child { text-align: left; }
+.api-ranking .api-projects .api-total > * { font-weight: 600; }
+.api-ranking .api-projects .api-total + tr[data-depth] > * { border-top: 1px solid var(--border); }
+.api-ranking .api-projects th button.ci-group-label { min-height: 34px; font: inherit; gap: 2px; }
+.api-ranking .api-projects .ci-group-title { white-space: normal; overflow-wrap: anywhere; }
+.api-ranking .api-status { margin-left: auto; font-size: var(--text-ui-11); }
+.api-ranking .ranking-range .ranking-info { min-width: 28px; min-height: 28px; }
 @media (max-width: 580px) {
   .account-ranking.api-ranking { height: min(90dvh, 680px); }
-  .api-ranking > header, .api-ranking > header + div { padding-inline: 12px; }
+  .api-ranking > header, .api-ranking > header + div { padding-inline: 8px; }
   .api-ranking > header > button { width: 34px; height: 34px; }
-  .api-ranking .ranking-toolbar:empty { display: none; }
-  .api-ranking .ranking-source { margin: 0 0 10px; line-height: 1.5; }
   .api-ranking .ranking-report { min-height: 100px; }
   .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
-  .api-ranking .api-projects, .api-projects tbody, .api-projects tr { display: block; }
-  .api-projects thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .api-projects tr[data-depth="0"] {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: center;
-    gap: 2px 6px;
-    border-top: 1px solid var(--border);
-    padding: 0 2px 12px;
-  }
-  .api-ranking .api-projects tr :is(th,td) {
-    padding: 0;
-    font: 600 var(--text-ui-14)/1.45 var(--app-font-family);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .api-projects tbody th { grid-column: 1 / 3; }
-  .api-ranking .api-projects th button.ci-group-label {
-    min-height: 44px;
-    margin: 0;
-    font: inherit;
-    gap: 6px;
-  }
-  .api-ranking .api-projects .ci-group-title { white-space: normal; }
-  .api-projects .ranking-caption {
-    display: block;
-    font-size: var(--text-ui-12);
-    font-weight: 400;
-    color: var(--text-secondary);
-  }
-  .api-projects .ranking-price { grid-area: 1 / 3; }
-  .api-projects .ranking-price .ranking-caption { display: inline; margin-right: 4px; }
-  .api-projects td:first-of-type { text-align: left; }
-  .api-projects .ranking-hit { text-align: center; }
-  .api-projects td[colspan] { display: block; }
-  .api-projects .ranking-breakdown { padding-block: 12px; font-weight: 400; }
+  .api-ranking .api-projects tr :is(th,td) { padding: 7px 2px; font-size: clamp(11px,3.3vw,13px); }
+  .api-ranking .api-projects tr > :not(:first-child) { padding-left: clamp(6px, calc(10vw - 26px), 16px); }
+  .api-ranking .api-projects .ci-group-label > svg { display: none; }
+  .api-projects .ranking-breakdown { padding-block: 6px; font-weight: 400; }
   .compact-ranking .ci-metrics > * { min-height: 48px; justify-content: center; font-size: var(--text-ui-12); }
   .ranking-hours .ci-metrics strong { font-size: clamp(var(--text-ui-14),4.5vw,1.125rem); }
   .compact-ranking .ci-metrics:has(> :nth-child(4)) strong { font-size: var(--text-ui-14); }

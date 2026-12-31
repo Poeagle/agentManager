@@ -1060,7 +1060,7 @@ test.describe('personal phone ranking',()=>{
     await dialog.getByRole('button',{name:/关闭当前账号今日项目排名/}).tap();
     await expect(dialog).toBeHidden();
     await ranking.tap();
-    await expect(dialog.getByText('今日平台用量')).toBeVisible();
+    await expect(dialog.getByRole('rowheader',{name:'平台预估'})).toBeVisible();
     await expect(dialog.getByRole('cell',{name:'80.00%',exact:true})).toBeVisible();
     await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
     await expect(dialog.getByText('已计价 842 / 844')).toBeVisible();
@@ -1160,28 +1160,29 @@ test('shared API project ranking shows calls and separates retained history in P
       await scope.getByRole('button',{name:/查看今日项目排名/}).click();
       const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
       await expect(dialog.getByText('Demo Project')).toBeVisible();
-      await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeInViewport();
-      await expect(dialog.getByText('今日平台用量')).toBeVisible();
-      await expect(dialog.locator('.ranking-summary').getByText('12 次请求')).toBeVisible();
-      const estimate=dialog.getByText('0.0348* USD');
-      await expect(estimate).toBeVisible();
-      const infoButton=dialog.getByRole('button',{name:'统计说明'});
-      const priceBounds=(await estimate.boundingBox())!;
-      const infoBounds=(await infoButton.boundingBox())!;
-      expect(Math.abs(priceBounds.y+priceBounds.height/2-infoBounds.y-infoBounds.height/2)).toBeLessThan(4);
+      const platform=dialog.getByRole('row',{name:/平台预估/});
+      const actual=dialog.getByRole('row',{name:/上游实扣/});
+      const project=dialog.getByRole('row',{name:/Demo Project/});
+      for(const row of [platform,project]){
+        await expect(row.getByRole('cell',{name:'12',exact:true})).toBeInViewport();
+        await expect(row.getByRole('cell',{name:'0.0348*',exact:true})).toBeInViewport({ratio:1});
+      }
+      await expect(actual.getByRole('cell',{name:'1,655'})).toBeVisible();
       await expect(dialog.getByText(/4 次未计价/)).toBeVisible();
-      await expect(dialog.getByText(/上游今日实际扣费/)).toContainText('1,655 次请求');
+      const infoButton=dialog.getByRole('button',{name:'统计说明'});
+      await expect(dialog.getByText(/历史回执/)).toHaveCount(0);
+      await infoButton.click();
       await expect(dialog.locator('.ranking-range')).toContainText('00:00 至 11:20');
       await expect(dialog.getByRole('button',{name:'本轮'})).toHaveCount(0);
       await expect(dialog.getByText(/历史回执/)).toBeVisible();
+      await infoButton.click();
       expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       await dialog.screenshot({path:info.outputPath('api-ranking-'+view+'-'+width+'.png')});
       const frame=await dialog.boundingBox();
       await dialog.getByRole('button',{name:'每小时'}).click();
       const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
-      await expect(hourly.getByText(/仅显示平台已记录的请求/)).toBeVisible({visible:width>580});
-      await expect(hourly.getByText(/上游今日实际扣费/)).toHaveCount(0);
+      await expect(hourly.getByText(/上游实扣/)).toHaveCount(0);
       const plot=hourly.getByRole('slider');
       const bounds=(await plot.boundingBox())!;
       await plot.click({position:{x:bounds.width*.25,y:bounds.height/2}});
@@ -1191,7 +1192,7 @@ test('shared API project ranking shows calls and separates retained history in P
         const row=hourly.getByRole('row').filter({hasText:'Demo Project'});
         const name=await row.getByRole('rowheader').boundingBox();
         const calls=await row.getByRole('cell',{name:'2',exact:true}).boundingBox();
-        expect(calls!.y).toBeGreaterThanOrEqual(name!.y+name!.height-1);
+        expect(Math.abs(calls!.y-name!.y)).toBeLessThan(1);
         expect(await hourly.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
         await expect(hourly.getByText(/均值|峰值/).filter({visible:true})).toHaveCount(0);
         await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
@@ -1212,12 +1213,13 @@ test('shared API project ranking shows calls and separates retained history in P
       await hourly.getByRole('button',{name:'收起 Demo Project'}).click();
       await expect(hourly.getByRole('button',{name:/Token 总量/})).toContainText('22.84K');
       await expect(hourly.getByRole('button',{name:/分摊额度/})).toHaveCount(0);
-      expect(await hourly.boundingBox()).toEqual(frame);
+      expect((await hourly.boundingBox())!.width).toEqual(frame!.width);
+      expect(frame!.height).toBeLessThan(350);
       expect(await plot.boundingBox()).toEqual(bounds);
       await hourly.getByRole('button',{name:'清除选区'}).click();
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
       await hourly.getByRole('button',{name:'每小时',exact:true}).click();
-      await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeVisible();
+      await expect(platform.getByRole('cell',{name:'12',exact:true})).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
     }

@@ -525,7 +525,7 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   }]}});
   fireEvent.click(within(host).getByRole('button',{name:/查看今日项目排名/}));
   expect(await screen.findByText('文档')).toBeVisible();
-  expect(screen.getByText('1.25')).toBeVisible();
+  expect(screen.getByRole('row',{name:/文档/})).toHaveTextContent('1.2500');
   vi.mocked(fetchJSON).mockImplementationOnce(async path=>{
     const date=new URL(path,'http://localhost').searchParams.get('from');
     const metrics={tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:8,total:8}}};
@@ -969,11 +969,13 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   const dialog=within(await screen.findByRole('dialog'));
   expect(await dialog.findByText('Project')).toBeVisible();
   expect(dialog.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
-  expect(dialog.getByRole('cell',{name:'12'})).toBeVisible();
-  expect(dialog.getByRole('columnheader',{name:/Token.*CNY/})).toBeVisible();
-  expect(dialog.getByText(/0.0348\* CNY/)).toBeVisible();
-  expect(dialog.getByText('今日平台用量')).toBeVisible();
-  expect(dialog.getByText('缓存率 80.00%')).toBeVisible();
+  const table=within(dialog.getByRole('table'));
+  const values=(name:RegExp)=>within(table.getByRole('row',{name})).getAllByRole('cell').map(cell=>cell.textContent);
+  expect(values(/平台预估/)).toEqual(['12','80.00%','249.61K','0.0348*']);
+  expect(values(/上游实扣/)).toEqual(['1,655','—','—','8.5234 USD']);
+  expect(table.getByRole('columnheader',{name:'CNY'})).toBeVisible();
+  expect(table.getByRole('row',{name:/Project/})).toHaveTextContent('80.00%');
+  expect(dialog.queryByText(/历史回执/)).toBeNull();
   fireEvent.click(dialog.getByRole('button',{name:'展开 Project'}));
   const detail=dialog.getByRole('group',{name:'Project 用量明细'});
   expect(detail).toHaveTextContent('49,800');
@@ -984,8 +986,7 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   fireEvent.click(dialog.getByRole('button',{name:'收起 Project'}));
   expect(detail).not.toBeInTheDocument();
   expect(dialog.getByText(/4 次未计价/)).toBeVisible();
-  expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('8.5234 USD');
-  expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('1,655 次请求');
+  fireEvent.click(dialog.getByRole('button',{name:'统计说明'}));
   expect(dialog.queryByText(/0.19/)).toBeNull();
   expect(dialog.queryByRole('button',{name:'本轮'})).toBeNull();
   expect(dialog.getByText(/历史回执/)).toBeVisible();
