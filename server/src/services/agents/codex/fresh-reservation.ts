@@ -13,6 +13,7 @@ type Reservation = {
   effort?:string;
   release:(used:boolean)=>void;
   expires:number;
+  checkedAt:number;
   claiming?:boolean;
   request:CodexRequest;
   probe?:{started:number; pending:Promise<boolean>};
@@ -23,6 +24,7 @@ const reserved=new Map<string,Reservation>();
 const followUps=new Map<string,Reservation>();
 const limits={threads:16,followUps:2,parallel:2,queued:16,lifetime:30*60_000};
 let managed=new Set<string>();
+let onGap:(()=>void)|undefined;
 // Keep only the last attempted stage for managed sources. Diagnostics
 // expose aggregate counts, never thread IDs or engine error text.
 type Stage = 'source'|'recovery'|'settings'|'model'|'start'|'validation';
@@ -45,7 +47,8 @@ const leaseLimit=()=>capacity()+limits.followUps+limits.parallel;
 
 // A live managed binding owns its slot. The LRU only applies to unregistered
 // requests arriving between reconciliations, never to another live agent.
-export function syncStandbySources(sources:Set<string>){
+export function syncStandbySources(sources:Set<string>,notifyGap?:()=>void){
+  onGap=notifyGap;
   for(const id of managed)if(!sources.has(id))forgetFreshCodexConversation(id);
   managed=sources;
 }
@@ -122,6 +125,14 @@ function remove(pool:Map<string,Reservation>,source:string) {
   pool.delete(source);
   slot?.release(false);
 }
+function promoteSpare(source:string){
+  const spare=touch(followUps,source);
+  if(!spare)return false;
+  followUps.delete(source);
+  spare.expires=Date.now()+limits.lifetime;
+  reserved.set(source,spare);
+  return true;
+}
 function touch(pool:Map<string,Reservation>,source:string) {
   const slot=pool.get(source);
   if(!slot)return;
@@ -144,6 +155,7 @@ export function forgetFreshCodexConversation(threadId:string) {
 }
 
 export async function closeFreshCodexConversations(){
+  onGap=undefined;
   managed.clear();
   stages.clear();
   for(const key of queued.keys())cancelJob(key);
@@ -173,7 +185,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
     let release!:(used:boolean)=>void;
     const released=new Promise<boolean>(resolve=>{release=resolve;});
     const effort=params.config.model_reasoning_effort;
-    const slot:Reservation={id,release,request,fingerprint:key,effort,expires:Date.now()+limits.lifetime};
+    const slot:Reservation={id,release,request,fingerprint:key,effort,checkedAt:Date.now(),expires:Date.now()+limits.lifetime};
     let timer:ReturnType<typeof setTimeout>|undefined;
     const expire=()=>{
       const remaining=slot.expires-Date.now();
@@ -205,7 +217,7 @@ function hold(source:string,params:StartParams,current:()=>boolean,job:Job):Prom
       clearTimeout(timer);
       for(const [owner,item] of reserved)if(item===slot){
         reserved.delete(owner);
-        remove(followUps,owner);
+        if(!promoteSpare(owner)&&managed.has(owner))onGap?.();
       }
       if(followUps.get(source)===slot)followUps.delete(source);
     }
@@ -238,7 +250,8 @@ function drain(){
 
 export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,burst=false) {
   const existing=touch(reserved,threadId);
-  if(existing&&(!burst||touch(followUps,threadId)))return Promise.resolve();
+  const check=existing&&managed.has(threadId)&&Date.now()-existing.checkedAt>=30_000;
+  if(existing&&!check&&(!burst||touch(followUps,threadId)))return Promise.resolve();
   const pending=preparing.get(threadId)??queued.get(threadId);
   if(pending){
     pending.burst ||= burst;
@@ -259,6 +272,20 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
     standbyStage(threadId,'source');
     await runInCodexEngine(engine,()=>plan(async(_,params)=>{
       if(!current())return;
+      if(check&&reserved.get(threadId)===existing&&!existing.claiming){
+        const matches=existing.fingerprint===await fingerprint(params)&&
+          existing.effort===params.config.model_reasoning_effort;
+        const healthy=matches&&await blank(existing.request,existing.id,params,existing.effort).catch(()=>false);
+        // A concurrent claim or settings change owns the slot from here on.
+        if(!current()||reserved.get(threadId)!==existing||existing.claiming)return;
+        if(healthy){
+          existing.checkedAt=Date.now();
+          stages.delete(threadId);
+        }else{
+          remove(reserved,threadId);
+          remove(followUps,threadId);
+        }
+      }
       const start=()=>hold(threadId,params,current,job);
       if(!reserved.has(threadId)){
         // A stale launch from a previous setting can occupy one lane. Start
@@ -286,11 +313,17 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
   return done;
 }
 
-export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams,timing?:{probeLeadMs:number;turnsMs:number}) {
+export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams,timing?:{probeLeadMs:number;turnsMs:number}):Promise<string|undefined> {
   const starting=preparing.get(threadId)?.starting;
   // Join an already dispatched matching launch. Never wait for the backlog
   // or a speculative model lookup before starting a foreground operation.
-  if(!reserved.has(threadId)&&starting&&starting.key===await fingerprint(params))await starting.ready;
+  if(!reserved.has(threadId)&&starting&&starting.key===await fingerprint(params)){
+    // A hung speculative launch must not consume the entire native RPC timeout.
+    let timer:NodeJS.Timeout|undefined;
+    try{
+      await Promise.race([starting.ready,new Promise<void>(resolve=>{timer=setTimeout(resolve,250);})]);
+    }finally{clearTimeout(timer);}
+  }
   const slot=reserved.get(threadId);
   if(!slot){forgetFreshCodexConversation(threadId);return;}
   if(slot.claiming)return;
@@ -330,5 +363,10 @@ export async function takeFresh(threadId:string,request:CodexRequest,params:Star
       return slot.id;
     }
   } catch { /* The normal launch path retains the original binding. */ }
-  if(reserved.get(threadId)===slot)forgetFreshCodexConversation(threadId);
+  if(reserved.get(threadId)!==slot)return;
+  cancelJob(threadId);
+  remove(reserved,threadId);
+  if(!promoteSpare(threadId))return;
+  // Promotion consumes the only spare. Recheck it against the current plan.
+  return takeFresh(threadId,request,params,timing);
 }

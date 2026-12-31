@@ -64,6 +64,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
   const extra:string[]=[];
   const blanks=new Set<string>();
   const switchBlanks=new Set<string>();
+  const staleBlanks=new Set<string>();
   const created:string[]=[], sent:Array<{threadId:string;input:Array<{text:string}>}>=[];
   let forkHasPlatformTools=false;
   sockets.on('connection',socket=>socket.on('message',raw=>{
@@ -109,6 +110,7 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       forkHasPlatformTools=!!params.config?.['mcp_servers.agent_manager']&&!!params.config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION;
     }
     const thread={id:threadId,model:'model-a',reasoningEffort:'high',modelProvider:'openai',status:{type:'idle'},cwd:workspaces.get(threadId)??projectPath};
+    if (method==='thread/read'&&staleBlanks.has(threadId))thread.status.type='active';
     if (method==='initialize') result={userAgent:'codex/0.166.0'};
     if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
     if (method==='model/list') result={data:[{model:'model-a',displayName:'Fixture model',
@@ -286,8 +288,14 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       await (await workspace!).finished();
       await refreshApp(page);
       await expect(composer).toHaveText('新会话里的草稿');
+      await composer.press('End');
+      await expect.poll(()=>switchBlanks.size).toBeGreaterThan(0);
+      // Reproduce a loss of availability between the last hint and the click.
+      for(const id of switchBlanks)staleBlanks.add(id);
       await chat.getByRole('button',{name:'简要压缩',exact:true}).click();
       await expect.poll(()=>sent.length).toBe(1);
+      expect(staleBlanks.has(sent[0].threadId)).toBe(false);
+      expect(created).toHaveLength(2);
       expect(sent[0].input[0].text).toContain('归档前的回答 24');
       expect(sent[0].input[0].text).toContain('</agentmanager_brief_context>\n\n当前需求：\n新会话里的草稿');
       await expect(chat.getByRole('separator',{name:'简要压缩'})).toBeVisible();
@@ -465,10 +473,12 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
     }
     const open=page.getByRole('button',{name:'新开',exact:true});
     await open.hover();
-    await expect.poll(()=>blanks.size).toBe(2);
+    // Count only this agent’s two switch slots. The project creation pool is independent.
+    const available=()=>[...switchBlanks].filter(id=>blanks.has(id));
+    await expect.poll(available).toHaveLength(2);
     expect(created).toHaveLength(1);
     expect(sent).toEqual([]);
-    const prepared=new Set(blanks);
+    const prepared=new Set(available());
     await open.click();
     await expect(page.getByRole('img',{name:/Codex 新会话已就绪/}).first()).toBeVisible();
     expect(created).toHaveLength(2);

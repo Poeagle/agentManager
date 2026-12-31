@@ -8,10 +8,6 @@ import {type CodexRequest,CodexRpcError,withCodexConnection,recoverManagedCodexT
 import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
-export class StandbyUnavailable extends AgentSubmissionError {
-  constructor(){super('备用线程正在重新准备，原会话已保留，请稍后重试','rejected');}
-}
-
 export async function compactCodexConversation(threadId:string) {
   let dispatched=false;
   await withCodexConnection(async request=>{
@@ -120,8 +116,8 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     };
     // Source-specific roots and prewarmed threads cannot cross project boundaries.
     const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params,timings);
-    if(!warm&&!environmentEngine&&projectMoveBrief===undefined&&hasDedicatedStandbySource(threadId))
-      throw new StandbyUnavailable();
+    // A pool miss is still before any input or binding change. Use the same
+    // verified launch path as a new source, on the already open connection.
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
       if(error instanceof CodexRpcError){
         if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);

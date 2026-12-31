@@ -67,7 +67,7 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
         const tools=agentDocsAllowed(binding)&&agentDocsEnvironment(binding);
         if(!tools)return;
         const preference=requested===undefined ? readModelPreference(actorUserId,binding.id!) : requested;
-        await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch',preference??undefined);
+        await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch'||reason==='active',preference??undefined);
     });
 }
 
@@ -247,11 +247,7 @@ export const codexAdapter: AgentAdapter = {
             }
             return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(
                 requireNative(context),context.projectPath!,preference,undefined,context.platformToolEnvironment,
-                context.platformSkillInstructions,context.projectMoveBrief)).catch(async error=>{
-                if(error instanceof AgentSubmissionError && error instanceof (await import('./actions.js')).StandbyUnavailable)
-                    void warmFresh({...context,actorUserId:context.session.created_by_user_id??undefined},'input',preference??null).catch(()=>{});
-                throw error;
-            });
+                context.platformSkillInstructions,context.projectMoveBrief));
         },
         prepareFreshInEnvironment: async (context, environmentId, preference) => {
             const environments=await import('./environments.js');

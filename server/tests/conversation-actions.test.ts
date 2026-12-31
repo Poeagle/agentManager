@@ -162,10 +162,99 @@ it('renews active blanks beyond their initial expiry without restarting them',as
  expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
 });
 
-it('does not start a foreground native thread on a managed standby miss', async()=>{
+it('continues a managed switch once when startup has not filled the pool', async()=>{
  syncStandbySources(new Set([old]));
- await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).rejects.toThrow('备用线程');
- expect(calls.some(call=>call.method==='thread/start'||call.method==='turn/start')).toBe(false);
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(1);
+ expect(calls.filter(c=>c.method==='thread/inject_items')).toHaveLength(1);
+ expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+});
+
+it.each(['changed','settings','tools'] as const)('repairs a stale managed blank before input after %s',async change=>{
+ const now=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(now);
+ syncStandbySources(new Set([old]));
+ await warmFreshCodexConversation(old,'/work',{});
+ clock.mockReturnValue(now+60_000);
+ uniqueStarts=true;
+ if(change==='changed')reservedState='changed';
+ if(change==='settings')tier='default';
+ const tools:Record<string,string>=change==='tools'?{TEST_SCOPE:'new'}:{};
+ await warmFreshCodexConversation(old,'/work',tools);
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(2);
+ expect(calls.some(c=>c.method==='thread/inject_items')).toBe(false);
+ startRejection='unexpected foreground launch';
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,tools)).not.toBe(fresh);
+ expect(calls.filter(c=>c.method==='thread/inject_items')).toHaveLength(1);
+});
+
+it('uses a healthy second blank when the first changes after the background check',async()=>{
+ syncStandbySources(new Set([old]));
+ await warmFreshCodexConversation(old,'/work',{});
+ uniqueStarts=true;
+ await warmFreshCodexConversation(old,'/work',{},()=>true,true);
+ reservedState='changed';
+ startRejection='unexpected foreground launch';
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).not.toBe(fresh);
+ expect(calls.filter(c=>c.method==='thread/inject_items')).toHaveLength(1);
+ expect(calls.some(c=>c.method==='thread/delete'&&c.params.threadId===fresh)).toBe(false);
+});
+
+it('signals a lost subscription before any foreground interaction',async()=>{
+ const lost=vi.fn();
+ syncStandbySources(new Set([old]),lost);
+ await warmFreshCodexConversation(old,'/work',{});
+ await vi.waitFor(()=>expect(wss.clients.size).toBe(1));
+ for(const client of wss.clients)client.terminate();
+ await vi.waitFor(()=>expect(lost).toHaveBeenCalledTimes(1));
+ expect(standbyCoverage()).toEqual({target:1,ready:0});
+ await warmFreshCodexConversation(old,'/work',{});
+ startRejection='unexpected foreground launch';
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
+ expect(lost).toHaveBeenCalledTimes(1);
+});
+
+it('does not block a claim on a pending background inspection or retire the claimed thread',async()=>{
+ const now=Date.now(),clock=vi.spyOn(Date,'now').mockReturnValue(now);
+ syncStandbySources(new Set([old]));
+ await warmFreshCodexConversation(old,'/work',{});
+ clock.mockReturnValue(now+60_000);
+ blockBlankRead=true;
+ const inspection=warmFreshCodexConversation(old,'/work',{});
+ try{
+  await vi.waitFor(()=>expect(releaseBlankRead).toBeDefined());
+  blockBlankRead=false;
+  startRejection='unexpected foreground launch';
+  expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,{})).toBe(fresh);
+ }finally{
+  blockBlankRead=false;
+  releaseBlankRead?.();releaseBlankRead=undefined;
+  await inspection;
+ }
+ expect(calls.filter(c=>c.method==='thread/start')).toHaveLength(1);
+ expect(calls.filter(c=>c.method==='thread/inject_items')).toHaveLength(1);
+ expect(calls.some(c=>c.method==='thread/delete')).toBe(false);
+});
+
+it('finishes a switch before a stalled speculative launch and releases its late blank',async()=>{
+ uniqueStarts=true;
+ syncStandbySources(new Set([old]));
+ const held:Array<()=>void>=[];
+ blockedStarts=held;
+ const preparing=warmFreshCodexConversation(old,'/work',{});
+ try{
+  await vi.waitFor(()=>expect(held).toHaveLength(1));
+  blockedStarts=undefined;
+  const next=await prepareFreshCodexConversation(old,'/work',undefined,undefined,{});
+  expect(calls.filter(c=>c.method==='thread/inject_items').map(c=>c.params.threadId)).toEqual([next]);
+  held.shift()!();
+  await preparing;
+  await vi.waitFor(()=>expect(calls.filter(c=>c.method==='thread/delete')).toHaveLength(1));
+  expect(calls.some(c=>c.method==='thread/delete'&&c.params.threadId===next)).toBe(false);
+ }finally{
+  blockedStarts=undefined;
+  for(const unblock of held)unblock();
+  await preparing;
+ }
 });
 
 it('holds one dedicated blank per active agent above the old ceiling and retires only removed sources',async()=>{
@@ -386,11 +475,10 @@ it('never wakes an unregistered source or adopts a changed recovery receipt',asy
  expect(standbyGaps()).toEqual({});
 });
 
-it('prepares an explicitly selected model in the background after a managed miss',async()=>{
+it('prepares an explicitly selected model in the background before a managed switch',async()=>{
  syncStandbySources(new Set([old]));
  const preference={model:'model-a',provider:'openai',effort:'high'};
  const start=()=>prepareFreshCodexConversation(old,'/work',preference,undefined,{});
- await expect(start()).rejects.toThrow('备用线程');
  const starts=calls.filter(call=>call.method==='thread/start').length;
  expect(starts).toBe(0);
  await warmFreshCodexConversation(old,'/work',{},()=>true,false,preference);

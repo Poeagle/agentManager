@@ -12,7 +12,7 @@ import {standbyGaps,standbyCoverage,syncStandbySources,forgetFreshCodexConversat
 
 // Reconcile after lifecycle changes and periodically after a lost engine
 // connection. Resolve the existing account before recovering a cold source.
-export async function reconcileStandbys(signal:AbortSignal,previousProjects=new Set<string>()){
+export async function reconcileStandbys(signal:AbortSignal,previousProjects=new Set<string>(),onGap?:()=>void){
   const rows=getDb().prepare(`SELECT id,project_id,created_by_user_id,agent_id,cli_type,native_session_id,codex_session_id,
       agent_session_host,agent_environment_id,status,mode,private_knowledge_state
     FROM sessions WHERE COALESCE(agent_id,cli_type)='codex' AND status IN ('running','detached')
@@ -24,7 +24,7 @@ export async function reconcileStandbys(signal:AbortSignal,previousProjects=new 
     return isAdmin(owner)&&userHasPermission(owner,'agent_api','write')&&
       userCanUseSessionTool(owner,row.id!,'codex','session','write')&&canControlEnvironment(sessionEnvironmentId(row),owner);
   });
-  syncStandbySources(new Set(eligible.map(row=>(row.native_session_id??row.codex_session_id)!)));
+  syncStandbySources(new Set(eligible.map(row=>(row.native_session_id??row.codex_session_id)!)),onGap);
   const projects=new Set(eligible.map(row=>row.project_id).filter((id):id is string=>!!id));
   async function warmProjects(){
     if(!previousProjects.size&&projects.size)await warmSharedIndex({scope:'platform'});
@@ -55,6 +55,13 @@ export function startStandbys(maintain:(signal:AbortSignal)=>Promise<void>){
   let timer:NodeJS.Timeout;
   let last='';
   const projects=new Set<string>();
+  let nextRepair=0;
+  function repair(){
+    // Coalesce a daemon restart across all subscriptions and bound reconnect churn.
+    if(performance.now()<nextRepair)return;
+    nextRepair=performance.now()+5_000;
+    schedule(250);
+  }
   function schedule(delay:number){
     if(controller.signal.aborted)return;
     if(current){again=true;return;}
@@ -68,7 +75,7 @@ export function startStandbys(maintain:(signal:AbortSignal)=>Promise<void>){
         void maintain(controller.signal).catch(()=>console.warn('Automatic switch preparation failed'))
           .finally(()=>{maintaining=false;});
       }
-      current=reconcileStandbys(controller.signal,projects).then(coverage=>{
+      current=reconcileStandbys(controller.signal,projects,repair).then(coverage=>{
         const key=JSON.stringify(coverage);
         if(last!==key&&!controller.signal.aborted)console.info('[Codex standby]',coverage);
         last=key;
