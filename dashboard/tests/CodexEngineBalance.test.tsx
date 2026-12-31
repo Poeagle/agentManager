@@ -2,6 +2,7 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent,render,screen,within} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
 import {CodexEngineBalanceGroupPage,CodexEngineBalancePage} from '../src/components/CodexEngineBalance';
+import {WalletUsageDetails} from '../src/components/WalletUsageDetails';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'stale',accountName:'Shared',amount:url.includes('/rounded/')?12.5418:42,currency:'USD',todayActualCost:1.25,error:'timeout',checkedAt:'2026-01-01T00:00:00Z',origin:'https://api.example.invalid'}:{usage:{rows:[],partial:false,initialized:true,checked_at:null}})}));
 it('rounds the wallet balance to two decimal places',async()=>{
@@ -31,19 +32,19 @@ it('shows a shared upstream wallet with the common statistics view',async()=>{
  expect(screen.queryByText('重置卡')).not.toBeInTheDocument();view.unmount();client.clear();
 });
 it('uses the latest successful upstream reading including a zero balance',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',accountName:'Shared',...(url.includes('provider%3Aa')?{amount:18,checkedAt:'2026-01-01T00:00:00Z'}:{amount:0,checkedAt:'2026-01-02T00:00:00Z'}),currency:'USD'} as any:{usage:{rows:[],partial:false}} as any);
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',accountName:'Shared',...(url.includes('provider%3Aa')?{amount:18,checkedAt:'2026-01-01T00:00:00Z'}:{amount:0,checkedAt:'2026-01-02T00:00:00Z'}),currency:'USD'}:{usage:{rows:[],partial:false}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'provider:a',name:'API A'}} members={[{id:'native',name:'Host'},{id:'provider:a',name:'API A'}]}/></QueryClientProvider>);
  const dialog=view.container;expect(await within(dialog).findByText('0.00')).toBeVisible();expect(within(dialog).queryByText(/18\.00/)).toBeNull();view.unmount();client.clear();vi.restoreAllMocks();
 });
 
 it('does not turn an unsafe upstream URL into a link',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',amount:42,currency:'USD',origin:'javascript:alert(1)'} as any:{usage:{rows:[],partial:false}} as any);
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',amount:42,currency:'USD',origin:'javascript:alert(1)'}:{usage:{rows:[],partial:false}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'native',name:'Host'}} members={[{id:'native',name:'Host'}]}/></QueryClientProvider>);
  const dialog=view.container;await screen.findByText('42.00');expect(within(dialog).queryByRole('link',{name:'javascript:alert(1)'})).not.toBeInTheDocument();expect(dialog).toHaveTextContent('未提供');view.unmount();client.clear();
 });
 it('shows the Beijing daily estimate and coverage alongside the official wallet',async()=>{
  const api_cost={amount:2.73,coverage:{covered:2,total:3}};
- vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')?{auth_mode:'api',status:'available',amount:12.34,currency:'CNY',origin:'https://api.deepseek.com'} as any:{usage:{initialized:true,partial:false,timezone:'Asia/Shanghai',api_pricing:{currency:'CNY',today:{...api_cost,date:'2026-11-22',partial:true}},rows:[{date:'2026-11-22',cwd:'/project',tokens:{total_tokens:1100000},api_cost,models:[{model:'deepseek-flash',tokens:{total_tokens:1100000},api_cost}]}]}} as any);
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')?{auth_mode:'api',status:'available',amount:12.34,currency:'CNY',origin:'https://api.deepseek.com'}:{usage:{initialized:true,partial:false,timezone:'Asia/Shanghai',api_pricing:{currency:'CNY',today:{...api_cost,date:'2026-11-22',partial:true}},rows:[{date:'2026-11-22',cwd:'/project',tokens:{total_tokens:1100000},api_cost,models:[{model:'deepseek-flash',tokens:{total_tokens:1100000},api_cost}]}]}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="deepseek" provider={{id:'provider:ds',name:'ds'}} members={[{id:'provider:ds',name:'ds'}]}/></QueryClientProvider>);
  const dialog=view.container;
@@ -80,8 +81,8 @@ it('offers hourly analysis for API providers without a wallet group',async()=>{
 it('keeps unassigned wallet readings separate and switches both wallet and report when selecting a Key',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')
-   ? {auth_mode:'api',status:'available',amount:String(url).includes('/first/')?12:56,currency:'USD',todayActualCost:7} as any
-   : {usage:{rows:[],initialized:true,partial:false}} as any);
+   ? {auth_mode:'api',status:'available',amount:String(url).includes('/first/')?12:56,currency:'USD',todayActualCost:7}
+   : {usage:{rows:[],initialized:true,partial:false}});
  const members=[{id:'first',name:'Key A'},{id:'second',name:'Key B'}];
  const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="unassigned" provider={members[0]} members={members}/></QueryClientProvider>);
  try {
@@ -98,4 +99,64 @@ it('keeps unassigned wallet readings separate and switches both wallet and repor
   expect(screen.queryByText('56.00')).toBeNull();
   expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>String(url).includes('/codex/balance-groups/unassigned/insights'))).toBe(true);
  }finally{view.unmount();client.clear();}
+});
+
+it('shows upstream cache hits and apportions the recorded charge by model prices across periods, days and models', () => {
+ const client=new QueryClient();
+ const rates={input:2,cached:0.2,output:10,cache_write_5m:2.5};
+ client.setQueryData(['agent-model-catalog'],{models:[{model:'demo',api_pricing:{currency:'USD',bands:[{rates}]}}]});
+ const counters={inputTokens:1000000,cacheReadTokens:8000000,cacheWriteTokens:1000000,outputTokens:100000,totalTokens:10100000};
+ const data={currency:'USD',upstreamRate:0.04,todayInputTokens:1000000,todayCacheReadTokens:8000000,todayCacheWriteTokens:1000000,
+  todayOutputTokens:100000,todayTokens:10100000,todayActualCost:3.55,todayCost:7.1,
+  totalInputTokens:0,totalCacheReadTokens:0,totalCacheWriteTokens:0,totalOutputTokens:0,totalTokens:0,totalActualCost:0,
+  modelStats:[{model:'demo',...counters,actualCost:7.1}],dailyUsage:[{date:'2026-12-29',...counters,actualCost:1.42}]};
+ const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={data}/></QueryClientProvider>);
+ try {
+  const table=within(screen.getByRole('table',{name:'Key 用量'}));
+  expect(table.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['周期','总输入','缓存读取','非缓存输入','缓存写入','缓存率','输出','总量','标准费用','实际扣费']);
+  expect(table.getAllByRole('row')[1].textContent).toContain('10M (3.05)8M (0.80)1M (1.00)1M (1.25)80.0%100K (0.50)10.1M$7.10$3.55');
+  expect(table.getByTitle('8,000,000 Token')).toBeVisible();
+  expect(table.getAllByRole('row')[2]).toHaveTextContent('—');
+  fireEvent.click(screen.getByText(/每日用量 ·/));
+  expect(screen.getByRole('table',{name:'Key 每日用量'})).toHaveTextContent('8M (0.32)');
+  fireEvent.click(screen.getByText(/模型用量 ·/));
+  expect(screen.getByRole('table',{name:'Key 模型用量'})).toHaveTextContent('8M (1.60)');
+ } finally {view.unmount();client.clear();}
+});
+
+it('keeps unknown amounts unknown and derives missing writes only when token totals reconcile', () => {
+ const client=new QueryClient();
+ const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={{currency:'USD',
+  todayInputTokens:20,todayOutputTokens:3,todayCacheReadTokens:80,todayTokens:103,todayActualCost:0.45,
+  totalInputTokens:20,totalCacheReadTokens:80,totalTokens:190}}/></QueryClientProvider>);
+ try {
+  const rows=within(screen.getByRole('table',{name:'Key 用量'})).getAllByRole('row');
+  expect(rows[1]).toHaveTextContent('100802080.0%3103$0.45');
+  expect(rows[2]).toHaveTextContent('—8020——190—');
+  expect(rows[1].textContent).not.toContain('(');
+ } finally {view.unmount();client.clear();}
+});
+
+it('blends unit prices by component and leaves unpriced model charges unsplit', () => {
+ const client=new QueryClient();
+ const models=[{model:'a',input:2,cached:1},{model:'b',input:6,cached:3}].map(({model,input,cached})=>({
+  model,api_pricing:{currency:'USD',bands:[{rates:{input,cached,output:10}}]},
+ }));
+ client.setQueryData(['agent-model-catalog'],{models});
+ const data={currency:'USD',todayInputTokens:100,todayCacheReadTokens:100,todayCacheWriteTokens:0,todayOutputTokens:0,
+  todayActualCost:5.5,modelStats:[
+   {model:'a',inputTokens:75,cacheReadTokens:25,cacheWriteTokens:0,outputTokens:0,actualCost:1.75},
+   {model:'b',inputTokens:25,cacheReadTokens:75,cacheWriteTokens:0,outputTokens:0,actualCost:3.75},
+   {model:'unknown',inputTokens:10,cacheReadTokens:90,cacheWriteTokens:0,outputTokens:0,actualCost:1.11},
+  ]};
+ const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="Key" data={data}/></QueryClientProvider>);
+ try {
+  const table=screen.getByRole('table',{name:'Key 用量'});
+  expect(table).toHaveTextContent('200 (5.50)100 (2.50)100 (3.00)');
+  fireEvent.click(screen.getByText(/模型用量 ·/));
+  const unknown=screen.getByRole('row',{name:/unknown/});
+  expect(unknown).toHaveTextContent('90.0%');
+  expect(unknown).toHaveTextContent('$1.11');
+  expect(unknown.textContent).not.toContain('(');
+ } finally {view.unmount();client.clear();}
 });

@@ -373,9 +373,14 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       expect(created.ok()).toBeTruthy();
       saved.push(endpoint+'/'+id);
     }
+    await page.route('**/api/agent-management/model-catalog',route=>route.fulfill({json:{models:[{
+      model:'demo',api_pricing:{currency:'USD',bands:[{rates:{input:2,cached:0.1,output:10}}]},
+    }]}}));
     await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{
       auth_mode:'api',status:'available',amount:route.request().url().includes('refresh=1')?86.25:87.45,currency:'USD',
       groupName:'通用模型',accountName:'研发团队',keyName:'开发环境',todayActualCost:1.55,totalActualCost:119.13,todayRequests:58,
+      modelStats:[{model:'demo',inputTokens:230250,cacheReadTokens:929946,cacheWriteTokens:0,outputTokens:16991,actualCost:1.55}],
+      todayCost:38.75,totalCost:1965.791645,todayCacheWriteTokens:0,totalCacheWriteTokens:0,
       todayTokens:1177187,todayInputTokens:230250,todayOutputTokens:16991,todayCacheReadTokens:929946,
       totalRequests:11349,totalTokens:1018405949,totalInputTokens:158551758,totalOutputTokens:4206567,totalCacheReadTokens:855647624,
       upstreamRate:0.1,concurrency:0,planName:'钱包余额',rpm:0,tpm:0,checkedAt:'2026-12-29T04:53:57Z',
@@ -391,6 +396,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(group).toContainText('86.25');
     await group.getByRole('button',{name:'研发组 用量与详情'}).click();
     await expect(group).toContainText('当前并发0');
+    await expect(group.getByText(/括号内为预估分项费用/)).toBeVisible();
     await page.mouse.move(0,0);
     const tableArea=async (name:string) => {
       const box=await group.boundingBox();
@@ -411,8 +417,11 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     }
     await expect(keys.getByRole('button',{name:'今日费用排序'})).toBeVisible();
     const usage=keys.getByRole('table',{name:'研发组 用量'});
-    await expect(usage.getByRole('row').filter({hasText:'今日'}).getByRole('cell')).toHaveText(['今日','58','230,250','929,946','16,991','1,177,187','$1.55']);
-    await expect(usage.getByRole('row').filter({hasText:'累计'})).toContainText('1,018,405,949');
+    const today=usage.getByRole('row').filter({hasText:'今日'});
+    await expect(today).toContainText('80.2%');
+    await expect(today.locator('[data-metric=cacheReadTokens]')).toHaveText('929.95K (0.20)');
+    await expect(today.locator('[data-metric=actualCost]')).toHaveText('$1.55');
+    expect(await usage.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({path:testInfo.outputPath('shared-usage.png')});
     await page.setViewportSize({width:390,height:800});
     expect(await group.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
@@ -420,6 +429,14 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     expect(await usage.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
     await page.setViewportSize({width:390,height:1040});
     await tableArea('shared-phone');
+    const aligned=await usage.evaluate(table=>Array.from(table.querySelectorAll('th')).every((th,i)=>
+      Array.from(table.querySelectorAll('tbody tr')).every(tr=>Math.abs(th.getBoundingClientRect().top-tr.children[i].getBoundingClientRect().top)<1)));
+    expect(aligned).toBe(true);
+    await group.getByLabel('精确数值').check();
+    await expect(usage.getByRole('row').filter({hasText:'累计'})).toContainText('1,018,405,949');
+    await expect(today.locator('[data-metric=cacheReadTokens]')).toContainText('929,946');
+    expect(await usage.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
+    await group.getByLabel('精确数值').uncheck();
     await page.setViewportSize({width:1280,height:720});
     await group.getByRole('button',{name:'编辑 Key 研发组'}).click();
     const dialog=page.getByRole('dialog',{name:/编辑 Key/});
