@@ -364,7 +364,12 @@ test('model controls use native capabilities and a docked file stays readable wh
      overflow: row.scrollWidth - row.clientWidth,
     };
    });
-   if(width > 390) expect(Math.abs(longBounds.width - contentWidth / 2)).toBeLessThan(1);
+   if(width > 390) {
+    // Desktop cards have a 35rem minimum within the 85% user bubble cap.
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    const expectedWidth = Math.min(contentWidth * .85, Math.max(contentWidth / 2, 35 * rem));
+    expect(Math.abs(longBounds.width - expectedWidth)).toBeLessThan(1);
+   }
    expect(overflow).toBeLessThanOrEqual(1);
    for(const card of [sentBatch,longBatch]){
     const article=card.locator('xpath=ancestor::article');
