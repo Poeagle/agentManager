@@ -57,6 +57,7 @@ test('renders each native delta before the item completes and keeps one progress
     if(new URL(socket.url()).pathname.endsWith('/conversation/stream')) connections++;
   });
   await page.route('**/conversation/archive?*',route=>route.fulfill({json:{state:'ready',before:null,rows:[
+    {id:'old-handoff',kind:'user',timestamp:'2026-11-01T05:35:00Z',text:'[Agent Manager handoff · source_tab_id=dev-1 · message_id=98765432-abcd-4567-8123-123456789abc]\n已完成部署，仅通知。'},
     {id:'old-input',kind:'user',timestamp:null,text:'归档前的提问'},
     {id:'old-reply',kind:'final',timestamp:null,text:'归档前的答复'},
     {id:'old-end',kind:'brief',timestamp:null},
@@ -150,6 +151,16 @@ test('renders each native delta before the item completes and keeps one progress
   await quote.getByRole('button',{name:'移除引用'}).tap();
   await expect(editor).toHaveText('保留这条草稿');
   await expect(quote).toHaveCount(0);
+  const handoff=chat.getByRole('button',{name:'交接消息',exact:true});
+  await expect(handoff).toBeInViewport();
+  await expect(chat).not.toContainText(/source_tab_id|message_id|已完成部署/);
+  await page.screenshot({path:info.outputPath('phone-handoff.png')});
+  await handoff.tap();
+  const detail=page.getByRole('dialog',{name:'交接消息'});
+  await expect(detail).toContainText('已完成部署，仅通知。');
+  await expect(detail).not.toContainText(/Agent Manager handoff|source_tab_id|message_id/);
+  await detail.getByRole('button',{name:/关闭/}).tap();
+  await expect(detail).not.toBeVisible();
   const archiveTouch=touchScreen(page);
   try {
     for (const text of ['归档前的提问','归档前的答复']) {

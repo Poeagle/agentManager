@@ -1,3 +1,4 @@
+import {asHistory} from '../src/lib/use-conversation-archive';
 import * as phoneWorkspace from '../src/lib/phone-workspace';
 import {readWaitingInputs,waitingInputKey} from '../src/lib/conversation-timeline';
 import { mockBriefRead } from './brief-preparation-fixture';
@@ -1741,10 +1742,23 @@ it.each(['claude','codex'] as const)('shows the current %s phone context separat
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });
 
+it('only folds a complete handoff header at the start of archived user input',()=>{
+  const header='[Agent Manager handoff · source_tab_id=dev-1 · message_id=98765432-abcd-4567-8123-123456789abc · reply_to=task-2 · closeout=完成后关闭]\r\n';
+  const row={id:'1',timestamp:null,kind:'user' as const,text:header+'回复'};
+  expect(asHistory(row)).toMatchObject({text:'回复',input_source:{kind:'agent_handoff'}});
+  for (const example of [{...row,kind:'final' as const},{...row,text:'示例：'+row.text},
+    {...row,text:row.text.replace('message_id','other')},{...row,text:header}]) {
+    const message=asHistory(example);
+    expect(message).toMatchObject({text:example.text});
+    expect(message).not.toHaveProperty('input_source');
+  }
+});
+
 it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('opens the %s phone reader on recent messages and defers archived turns',async cli_type=>{
   const phone = vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
   const read = vi.spyOn(api.agent,'previousConversations').mockResolvedValue({state:'ready',before:null,rows:[
+    {id:'1-h',timestamp:null,kind:'user',text:'[Agent Manager handoff · source_tab_id=dev-1 · message_id=98765432-abcd-4567-8123-123456789abc]\n按要求同步：部署已完成。'},
     {id:'1-q',timestamp:null,kind:'user',text:'更早的问题'},
     {id:'1-a',timestamp:null,kind:'final',text:'更早的归档'},
   ]});
@@ -1769,6 +1783,13 @@ it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('open
     area.scrollTop=0;
     fireEvent.scroll(area);
     await screen.findByText('更早的归档');
+    const card=screen.getByRole('button',{name:'交接消息'});
+    expect(view.container).not.toHaveTextContent(/source_tab_id|message_id|按要求同步/);
+    fireEvent.click(card);
+    const detail=screen.getByRole('dialog',{name:'交接消息'});
+    expect(detail).toHaveTextContent('按要求同步：部署已完成。');
+    expect(detail).not.toHaveTextContent(/Agent Manager handoff|source_tab_id|message_id/);
+    fireEvent.click(within(detail).getByRole('button',{name:/关闭/}));
     const draft=input('我的草稿');
     for (const text of ['更早的问题','更早的归档']) {
       const message=screen.getByText(text).closest<HTMLElement>('article')!;

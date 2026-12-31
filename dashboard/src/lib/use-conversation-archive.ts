@@ -5,9 +5,18 @@ import { api, type ConversationArchivePage, type ConversationMessage } from './a
 type ArchiveRow = ConversationArchivePage['rows'][number];
 type HistoryItem = ConversationMessage | Exclude<ArchiveRow, {text:string}>;
 
+// Project archives retain the handoff envelope, not a verified sender label.
+// Recognize it for display only; never infer a sender from the embedded IDs.
+const handoffHeader = /^\[Agent Manager handoff · source_tab_id=[\w-]+ · message_id=[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?: · reply_to=[\w-]+)?(?: · (?:child_tab|closeout)=[^\r\n]+)?\]\r?\n/;
+
 export function asHistory(row: ArchiveRow): HistoryItem {
   const id = 'archive-' + row.id;
   if (!('text' in row)) return {...row,id};
+  const header = row.kind === 'user' && handoffHeader.exec(row.text);
+  if (header && row.text.length > header[0].length) {
+    return {id, role:'user', text:row.text.slice(header[0].length), timestamp:row.timestamp, client_id:row.client_id,
+      input_source:{kind:'agent_handoff', label:'交接消息'}};
+  }
   return {id, text:row.text, timestamp:row.timestamp, client_id:row.client_id, statistics:row.statistics,
     role:row.kind === 'user' ? 'user' : 'assistant',
     phase:row.kind === 'progress' ? 'commentary' : row.kind === 'final' ? 'final' : undefined};
