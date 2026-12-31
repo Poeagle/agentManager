@@ -26,7 +26,7 @@ export const FEATURES = [
   ['knowledge_access', '知识与 Skill 授权', '知识与集成', 'write'],
   ['agent_docs', 'agent-docs 与 MCP', '知识与集成', 'write'],
   ['api_keys', '个人 API Key 管理', '知识与集成', 'delete'],
-  ['platform_ai', 'superAgent 与辅助模型', 'AI 与渠道', 'delete'],
+  ['platform_ai', 'superAgent', 'AI 与渠道', 'delete'],
   ['channel_config', '渠道连接与绑定', 'AI 与渠道', 'delete'],
   ['channel_notifications', '项目通知与接收目标', 'AI 与渠道', 'delete'],
   ['prompt_enhance', '提示词增强', 'AI 与渠道', 'execute'],
@@ -134,7 +134,6 @@ export function featureRequirement(method: string, path: string) {
   if (family === 'platform-ai') {
     if (['channels','bindings'].includes(action)) features.push('channel_config');
     if (['project-notifications','notification-targets'].includes(action)) features.push('channel_notifications');
-    if (action === 'config') features.push('ai_sources');
   }
   if (family === 'agent-management' && /\/(action|action-stream|detect-models|detect-provider)$/.test(path)) features.push('engine_control');
   if (family === 'agent-management' && sub === 'config-file' && method === 'POST') level='read';

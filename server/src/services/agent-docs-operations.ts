@@ -248,16 +248,12 @@ const entries = [
     ['POST /api/skills/:tool/:scope', 'skill.create', '新建项目或个人 Skill', 'Body: project_id, name, description?, content?'],
     ['DELETE /api/skills/:tool/:scope/:name', 'skill.uninstall', '移除项目或个人 Skill', 'Query: project_id'],
   ]),
-  ...operations('辅助模型与消息渠道', [
+  ...operations('superAgent 与消息渠道', [
     ['GET /api/ai-sources', 'ai_source.list', '读取平台可用的 AI 供应商和来源'],
     ['GET /api/prompt-enhancer/config', 'prompt.config', '读取输入润色模型配置'],
     ['PUT /api/prompt-enhancer/config', 'prompt.update_config', '保存输入润色模型配置', 'Body: partial configuration. Omit unchanged fields.'],
     ['POST /api/prompt-enhancer/test', 'prompt.test', '测试输入润色服务配置', 'Tests saved configuration. Omit body.'],
     ['POST /api/prompt-enhancer/models', 'prompt.models', '探测输入润色服务可用模型', 'Body: endpoint?, api_key?'],
-    ['GET /api/platform-ai/config', 'channel.config', '查看辅助模型和服务配置', undefined, 'user'],
-    ['PUT /api/platform-ai/config', 'channel.update_config', '保存辅助模型配置', 'Body: enabled?, source?, endpoint?, model?, api_key?, clear_api_key?, timeout_ms?', 'user'],
-    ['POST /api/platform-ai/config/models', 'channel.models', '探测辅助模型服务模型列表', 'Body: AI connection configuration', 'user'],
-    ['POST /api/platform-ai/config/test', 'channel.test_config', '测试辅助模型连接和文本响应（checks.connection、checks.response）', 'Body: AI connection configuration', 'user'],
     ['POST /api/scheduled-tasks/:id/deliveries/:delivery/retry','scheduled_task.retry_delivery', '重试定时任务渠道通知，不重新执行任务','Owned failed delivery ID from runs.delivery_details only. Rechecks authorization before delivery.'],
     ['PUT /api/platform-ai/project-notifications','project_notification.configure', '项目默认通知渠道、单个或批量 agent 标签页通知设置','Body: {scope:"project",project_id,recipient_ids} or {scope:"agents",project_id,session_ids,mode:"inherit"|"custom"|"off",policy?:"always"|"smart"|"alerts",recipient_ids?,chats?}. Browser owner only for chats: single session, replace with up to 100 {conversation_id,receive,reply,send}. Reply requires receive. One receiver per chat. Omit to preserve. Empty array revokes. Select one or more authorized targets only for custom. Returns {ok:true}.'],
     ['GET /api/platform-ai/project-notifications', 'project_notification.list', '列出项目消息通知规则和当前用户可绑定的自有项目', 'Query: agents=true includes agent selection, policy and custom_rules. Browser owners with agents=true and scope=owned also receive chats.targets and chats.grants. scope=owned filters projects and rules to projects owned by the current user. Default: accessible.'],

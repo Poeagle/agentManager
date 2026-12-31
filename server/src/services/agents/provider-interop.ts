@@ -99,7 +99,9 @@ export function canUseApiKey(route: string, userId: string, operation: 'use'|'co
 export function storedAccountAccess(id:string,userId:string,operation:'use'|'control') {
   const row=environmentRecord(id);
   if(row && row.agent_id!==apiGrantOwner)return false;
-  const admin=(getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined)?.role==='admin';
+  const user=getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
+  if(!user)return false;
+  const admin=user.role==='admin';
   if(!row && id!=='native' && !id.startsWith('provider:'))return false;
   if(id.startsWith('provider:')&&!id.startsWith('provider:_key_')) {
     const provider=apiSourceById(id.slice(9), apiGrantOwner);

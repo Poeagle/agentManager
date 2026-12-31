@@ -199,8 +199,7 @@ function aliases(before:Doc[],title:string,replacement?:string[]) {
 // The model sees only eligible memories. The platform resolves identities, verifies revisions and owns every write.
 export async function refineDream(docs: Doc[], run: DreamRun, userId: string, changed?: Set<string>, authorize?:()=>void, history:DreamRun[]=[], selected?:DreamModel,
   evidence = new Map<string,{passed:number;signals:{outcome:string;reason:string;at:string}[]}>(),nextCheck:Record<string,number>={}) {
-  const { readAiConfig } = await import('./platform-ai/config.js');
-  const { callModel, ModelRequestError } = await import('./platform-ai/model.js');
+  const { requestAccountModel, AccountModelError } = await import('./agents/background-model.js');
   const { z } = await import('zod');
   const {AiClientUnavailableError} = await import('./ai-source.js');
   const used = new Set(run.proposals.flatMap(p=>p.before));
@@ -245,12 +244,11 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
   const started=Date.now();
   const deadline = AbortSignal.timeout(900000);
   const timedOut=(error:unknown)=>error instanceof Error && (error.name==='TimeoutError' ||
-    ((error instanceof ModelRequestError || error instanceof AiClientUnavailableError) && error.message.includes('超时')));
+    ((error instanceof AccountModelError || error instanceof AiClientUnavailableError) && error.message.includes('超时')));
   try {
-    const config = selected ? undefined : readAiConfig();
-    run.modelSource = config?.enabled ? 'platform' : 'account';
-    const {agentDescriptors,getAgent} = await import('./agents/registry.js');
+    run.modelSource = 'account';
     if (selected) {
+      const {getAgent} = await import('./agents/registry.js');
       const adapter = getAgent(selected.agentId);
       if (!(await adapter.backgroundModels?.(userId))?.includes(selected.modelId)) {
         run.warning='所选整理模型不可用，请检查账号权限或重新选择模型。';
@@ -267,20 +265,10 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       authorize?.();
       run.calls=(run.calls ?? 0)+1;
       run.inputChars=(run.inputChars ?? 0)+messages.reduce((sum,m)=>sum+m.content.length,0);
-      if (config?.enabled) {
-        run.model=config.model || undefined;
-        const result=await callModel(config,messages,undefined,deadline,{maxTokens:8000,userId,toolChoice:'none'});
-        return result.content ?? '';
-      }
-      for (const {id} of selected ? [{id:selected.agentId}] : agentDescriptors()) {
-        const result = await getAgent(id).backgroundModel?.(userId,messages,deadline,selected?.modelId);
-        if (selected && result?.model !== selected.modelId) throw Error('所选模型不可用');
-        if (result) {
-          run.model=result.model;
-          return result.content;
-        }
-      }
-      throw Error('no account');
+      const result=await requestAccountModel(userId,messages,deadline,selected);
+      if (!result) throw new AccountModelError('无可用账号模型');
+      run.model=result.model;
+      return result.content;
     };
 
     const completed=new Set<string>();
@@ -305,7 +293,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
       try {
         reply=JSON.parse(await ask(result,feedback));
       } catch (error) {
-        const truncated=error instanceof ModelRequestError && error.message.includes('截断');
+        const truncated=error instanceof AccountModelError && error.message.includes('截断');
         if (deadline.aborted || !(timedOut(error) || truncated || error instanceof SyntaxError)) throw error;
         feedback=timedOut(error)?'上次请求超时。':'上次未返回完整 JSON 数组。';
         if (++stalled>=2) { run.warning=feedback+'未完成的记忆留待下次检查。'; break; }
@@ -408,9 +396,10 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     }
     if (pending.size) run.warning??='已达到本轮调用预算，未完成的记忆留待下次检查。';
   } catch (error) {
-    const cause=deadline.aborted || timedOut(error) ? '超时'
-      : error instanceof ModelRequestError && error.httpStatus ? '请求失败（HTTP '+error.httpStatus+'）':'调用失败';
-    run.warning=(run.modelSource==='account'?'账号模型':'辅助模型')+cause+'，未完成的记忆留待下次检查。';
+    const cause=deadline.aborted || timedOut(error) ? '账号模型超时'
+      : error instanceof AccountModelError && error.httpStatus ? '账号模型请求失败（HTTP '+error.httpStatus+'）'
+      : error instanceof AccountModelError ? error.message : '账号模型调用失败';
+    run.warning=cause+'，未完成的记忆留待下次检查。';
   } finally {
     run.elapsedMs=Date.now()-started;
   }

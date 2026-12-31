@@ -175,6 +175,34 @@ it('keeps account selection independent of weekly usage, including the initial C
  expect(read).not.toHaveBeenCalled();
 });
 
+it('runs automatic background work with the authorized subscription only and rechecks the actor before returning',async()=>{
+ const {writeFileSync}=await import('node:fs');
+ const {join}=await import('node:path');
+ const {runAccountModel}=await import('../src/services/agents/codex/background-model.js');
+ const controls=await import('../src/services/agents/codex/controls.js');
+ const client=await import('../src/services/ai-source.js');
+ const owner=createUser({username:'background-owner',password:'test-password',role:'admin'});
+ vi.stubEnv('CODEX_HOME',fixture.dir);
+ writeFileSync(join(fixture.dir,'auth.json'),JSON.stringify({tokens:{access_token:'fixture-only',refresh_token:'omit'}}));
+ const db=getDb();
+ db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)')
+   .run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'owner@example.invalid'}}),new Date().toISOString());
+ vi.spyOn(controls,'loadEnvironmentModelCatalog').mockResolvedValue({models:[],default_model:'fixture-default'});
+ const invoke=vi.spyOn(client,'runAiClient').mockResolvedValue({role:'assistant',content:'标题'});
+ const ask=()=>runAccountModel(owner.id,[{role:'user',content:'示例'}],AbortSignal.timeout(5000));
+ expect(await ask()).toEqual({model:'fixture-default',content:'标题'});
+ const [,input,,,account]=invoke.mock.calls[0];
+ expect(input).toMatchObject({tool_choice:'none',model:'fixture-default'});
+ expect(account).toMatchObject({background:true,credentials:{tokens:{access_token:'fixture-only',refresh_token:''}}});
+ invoke.mockImplementationOnce(async()=>{
+   db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(owner.id);
+   return {role:'assistant',content:'已撤权'};
+ });
+ await expect(ask()).rejects.toMatchObject({statusCode:403});
+ expect(await ask()).toBeUndefined();
+ expect(invoke).toHaveBeenCalledTimes(2);
+});
+
 it('limits handoff to confirmed official subscriptions regardless of quota capacity',async()=>{
  const owner=createUser({username:'official-quota-test',password:'test-password',role:'admin'});
  vi.stubEnv('CODEX_HOME',fixture.dir);

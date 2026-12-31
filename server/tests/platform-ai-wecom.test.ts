@@ -21,7 +21,6 @@ import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { getBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { compactText, decodeCallback, deliverMessage, getChannel, saveChannel } from '../src/services/platform-ai/channels.js';
-import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { publishMessage } from '../src/services/platform-ai/live.js';
 import { enqueueNotice, receiveMessage, getConversation, trackTask } from '../src/services/platform-ai/store.js';
 import { WecomBotManager } from '../src/services/platform-ai/wecom-bot.js';
@@ -58,7 +57,6 @@ beforeEach(async () => {
   other = createUser({username: 'other', password: 'password1'}).id;
   adminCookie = `agentmanager_session=${createSession(admin)}`;
   memberCookie = `agentmanager_session=${createSession(member)}`;
-  updateAiConfig({enabled: true, endpoint: 'https://model.example/v1', model: 'test', api_key: 'model-secret'});
   app = Fastify(); app.addHook('onRequest', authHook);
   await app.register(websocket);
   await app.register(agentRoutes,{prefix:'/api'});
@@ -267,13 +265,6 @@ describe('project notification classification through the native adapter and WeC
       }
       throw Error('Unexpected fixture API '+url);
     });
-    const adapter = join(databaseDir, 'classifier.cjs');
-    writeFileSync(adapter, `let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{
-      const request=JSON.parse(input);
-      const structured=request.response_schema.properties.kind && JSON.parse(request.messages.at(-1).content).agent_final_reply;
-      console.log(JSON.stringify(structured?{kind:'input',evidence:'有什么需要我帮忙的？'}:{content:'你好！有什么需要我帮忙的？',tool_calls:[]}));
-    });`);
-    updateAiConfig({enabled:true,model:'fixture',source:{kind:'command',executable:process.execPath,arguments_json:JSON.stringify([adapter])}});
     vi.stubGlobal('fetch', vi.fn(() => {throw Error('No external HTTP expected');}));
     const deliverAfterGrace=async()=>{
       const clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+11_000);

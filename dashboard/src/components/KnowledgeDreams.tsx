@@ -64,7 +64,7 @@ function Settings({value,models=[],timezone,save,busy,close,error}: {
           <p className={'mt-1.5 text-xs leading-relaxed '+muted}>
             {unavailable?'请选择可用模型或切回自动选择。'
               : draft.ai && draft.model?'手动和自动整理均使用所选模型。调用失败时，未完成的记忆留待下次检查。'
-              : draft.ai?'优先使用平台辅助模型，未启用时使用已授权账号的默认模型。'
+              : draft.ai?'使用执行者已授权账号的默认模型。没有可用账号时，记忆保留待查。'
               : draft.mode==='auto'?'合并重复记忆，并清理正文中的重复段落和多余空行。':'合并重复记忆，清理相邻的重复段落。'}
           </p>
         </div>
@@ -273,7 +273,7 @@ function QuietChecks({checks,checked}:{checks:DreamRun[];checked?:string}) {
       <ChevronRight size={15} className={'group-open:rotate-90 '+muted}/>
     </summary>
     {checks.map(r=><p key={r.id} className={'flex justify-between gap-3 pb-3 pl-6 pr-6 text-xs '+muted}>
-      <span>{triggers[r.trigger]}{r.modelSource && (r.modelSource==='account'?' · 账号模型':' · 平台辅助模型')}
+      <span>{triggers[r.trigger]}{r.modelSource && (r.modelSource==='account'?' · 账号模型':' · 旧平台模型')}
         {r.reviewed!==undefined && ' · 检查 '+r.reviewed+' 条'} · 无变更</span><time className="shrink-0" dateTime={r.at}>{time(r.at)}</time>
     </p>)}
   </details>;
@@ -301,7 +301,7 @@ function Adjustments({runs,send,busy}:{runs:DreamRun[];send:Send;busy:boolean}) 
         {!!delta && <span>记忆 {current.count} → {current.count+delta}</span>}
         <span className={muted+' text-xs'}>{[
           current.reviewed!==undefined && '检查 '+current.reviewed+' 条',
-          current.model ?? (current.modelSource==='account'?'账号模型':current.modelSource?'平台辅助模型':''),
+          current.model ?? (current.modelSource==='account'?'账号模型':current.modelSource?'旧平台模型':''),
           current.calls!==undefined && current.calls+' 次调用',
           current.elapsedMs!==undefined && Math.ceil(current.elapsedMs/1000)+' 秒',
         ].filter(Boolean).join(' · ')}</span>

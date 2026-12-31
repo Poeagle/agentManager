@@ -4,15 +4,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelConnections, ChannelUserBinding } from '../src/components/ChannelConnections';
 import { CHANNEL_DIRECTORIES } from '../src/lib/channel-directories';
-import {AuxiliaryModel} from '../src/components/AuxiliaryModel';
 import {ChannelRecords} from '../src/components/ChannelRecords';
 import { platformAiApi } from '../src/lib/platform-ai';
 import { api} from '../src/lib/api';
 
 vi.mock('../src/lib/platform-ai', () => ({channelTabsKey: ['platform-ai-channel-tabs'], platformAiApi: {
-  config: vi.fn(), saveConfig: vi.fn(), conversations: vi.fn(), conversation: vi.fn(),
+  conversations: vi.fn(), conversation: vi.fn(),
   tasks: vi.fn(), deliveries: vi.fn(), channels: vi.fn(), saveChannel: vi.fn(), saveBinding: vi.fn(), deleteBinding: vi.fn(),
-  discoverModels: vi.fn(), testConnection: vi.fn(),
   testChannel: vi.fn(), revealBotSecret: vi.fn(), reconnectChannel: vi.fn(), saveNotificationTarget: vi.fn(), deleteNotificationTarget: vi.fn(), deleteChannel: vi.fn(),
   projectNotifications: vi.fn(),
 }}));
@@ -24,16 +22,12 @@ beforeEach(() => {
   client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
   vi.mocked(platformAiApi.conversations).mockResolvedValue({conversations:[]});
   vi.mocked(platformAiApi.conversation).mockResolvedValue({conversation:{id:'chat-1',title:'项目查询',channel_id:null},messages:[{id:'m1',role:'assistant',content:'有一个项目可供访问。',status:'done',error:null,created_at:'2026-10-19'}]});
-  vi.mocked(platformAiApi.config).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'test-model',api_key_configured:true,timeout_ms:45000}});
   vi.mocked(platformAiApi.tasks).mockResolvedValue({tasks:[]});
   vi.mocked(platformAiApi.deliveries).mockResolvedValue({deliveries:[]});
   vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[],bindings:[]});
   vi.mocked(api.users.list).mockResolvedValue({users:[{id:'u1',username:'member',display_name:'成员',role:'member'}]});
 });
 afterEach(() => { client.clear(); vi.unstubAllGlobals(); });
-function mount() {
-  render(<QueryClientProvider client={client}><AuxiliaryModel /></QueryClientProvider>);
-}
 function records(label:string) {
   render(<QueryClientProvider client={client}><ChannelRecords /></QueryClientProvider>);
   fireEvent.click(screen.getByRole('button',{name:'通知记录'}));
@@ -64,7 +58,7 @@ function mountConnections(channelId?: string, section: 'connection' | 'access' =
     canBindOtherUsers={canBindOtherUsers} /></QueryClientProvider>);
 }
 
-describe('auxiliary model and channel records', () => {
+describe('channel records and connections', () => {
   it('shows received images, pending downloads and failed media while keeping image URLs authenticated', async () => {
     vi.mocked(platformAiApi.conversations).mockResolvedValue({conversations: [{id: 'chat-1', title: '截图需求', channel_id: 'bot-1'}]});
     vi.mocked(platformAiApi.conversation).mockResolvedValue({conversation: {id: 'chat-1', title: '截图需求', channel_id: 'bot-1'}, messages: [{
@@ -100,65 +94,6 @@ describe('auxiliary model and channel records', () => {
     expect(screen.getByRole('region',{name:'横向滚动表格'})).toContainElement(screen.getByRole('table'));
     expect(screen.getByRole('button',{name:'复制代码'})).toBeVisible();
     expect(screen.getByText('保留原文 **项目**')).toBeVisible();
-  });
-  it('saves model changes without resubmitting or exposing a saved API key', async () => {
-    vi.mocked(platformAiApi.saveConfig).mockResolvedValue({config:{enabled:true,endpoint:'https://model.example/v1',model:'changed-model',api_key_configured:true,timeout_ms:45000}});
-    mount();
-    const model=await screen.findByLabelText('模型名称');
-    fireEvent.change(model,{target:{value:'changed-model'}});
-    expect(screen.getByLabelText('API Key')).toHaveValue('');
-    fireEvent.click(screen.getByRole('button',{name:'保存模型配置'}));
-    await screen.findByRole('status');
-    expect(platformAiApi.saveConfig).toHaveBeenCalledWith(expect.objectContaining({model:'changed-model'}));
-    expect(vi.mocked(platformAiApi.saveConfig).mock.calls[0][0]).not.toHaveProperty('api_key');
-    expect(vi.mocked(platformAiApi.saveConfig).mock.calls[0][0]).not.toHaveProperty('api_key_configured');
-  });
-  it('discovers models from the current draft and selects one without saving first', async () => {
-    vi.mocked(platformAiApi.discoverModels).mockResolvedValue({models:['alpha-model','tools-model']});
-    mount();
-    fireEvent.change(await screen.findByLabelText('模型 API 地址'),{target:{value:'https://new.example/v1'}});
-    fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'unsaved-key'}});
-    fireEvent.click(screen.getByRole('button',{name:'获取模型列表'}));
-    const select = await screen.findByLabelText('选择探测到的模型');
-    fireEvent.change(select,{target:{value:'tools-model'}});
-    expect(screen.getByLabelText('模型名称')).toHaveValue('tools-model');
-    expect(platformAiApi.discoverModels).toHaveBeenCalledWith(expect.objectContaining({endpoint:'https://new.example/v1',api_key:'unsaved-key'}));
-    expect(platformAiApi.saveConfig).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('模型 API 地址'),{target:{value:'https://other.example/v1'}});
-    expect(screen.queryByLabelText('选择探测到的模型')).not.toBeInTheDocument();
-  });
-  it('keeps manual model input available if the provider has no model listing endpoint', async () => {
-    vi.mocked(platformAiApi.discoverModels).mockRejectedValue(new Error('模型请求失败 (HTTP 404)'));
-    mount();
-    fireEvent.click(await screen.findByRole('button',{name:'获取模型列表'}));
-    expect(await screen.findByRole('alert')).toHaveTextContent('可手动填写模型名称');
-    fireEvent.change(screen.getByLabelText('模型名称'),{target:{value:'manual-model'}});
-    expect(screen.getByRole('button',{name:'测试连通性'})).toBeEnabled();
-  });
-  it('tests with a stored key, displays each check and clears stale results when the model changes', async () => {
-    vi.mocked(platformAiApi.testConnection).mockResolvedValue({ok:true,model:'test-model',elapsed_ms:250,checks:{connection:{status:'passed',message:'接口可达'},response:{status:'passed',message:'回复有效'}}});
-    mount();
-    fireEvent.click(await screen.findByRole('button',{name:'测试连通性'}));
-    expect(await screen.findByRole('status')).toHaveTextContent('测试通过');
-    expect(screen.getByText('接口连接：通过')).toBeVisible();
-    expect(screen.getByText('模型响应：通过')).toBeVisible();
-    expect(platformAiApi.testConnection).toHaveBeenCalledWith({endpoint:'https://model.example/v1',model:'test-model',timeout_ms:45000});
-    expect(platformAiApi.saveConfig).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('模型名称'),{target:{value:'other-model'}});
-    expect(screen.queryByRole('region',{name:'模型连通性测试结果'})).not.toBeInTheDocument();
-  });
-  it('prevents duplicate requests and configuration changes while a test is running', async () => {
-    let finish!: () => void;
-    vi.mocked(platformAiApi.discoverModels).mockImplementation(() => new Promise(resolve => {finish = () => resolve({models:[]});}));
-    mount();
-    fireEvent.click(await screen.findByRole('button',{name:'获取模型列表'}));
-    expect(screen.getByRole('button',{name:'正在获取模型…'})).toBeDisabled();
-    expect(screen.getByLabelText('模型 API 地址')).toBeDisabled();
-    expect(screen.getByRole('button',{name:'测试连通性'})).toBeDisabled();
-    expect(screen.getByRole('button',{name:'保存模型配置'})).toBeDisabled();
-    finish();
-    await screen.findByText('接口返回的模型列表为空，可手动填写模型名称。');
-    expect(screen.getByLabelText('模型 API 地址')).toBeEnabled();
   });
   it('shows the sole QQ channel type as text and explains setup before saving', async () => {
     const directory = CHANNEL_DIRECTORIES.find(item => item.id === 'qq')!;

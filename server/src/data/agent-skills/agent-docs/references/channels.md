@@ -46,7 +46,7 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 删除平台 agent 时，在 SuperAgent 的平台目录点对应行的「删除 agent」。外部群聊和私聊点「删除会话」。仅归属用户可在网页确认，需 `agent_api` 写权限及 `platform_ai` 删除权限，外部聊天还需有效绑定。网页用 `GET /api/platform-ai/channel-tabs` 返回的 `conversations[].id` 调用 `DELETE /api/platform-ai/conversations/:id`。未关联原生会话时返回 `200`，已关联时返回 `202`，表示已关闭并排队清理。核对侧栏、项目订阅和指向它的定时任务，清理失败从网页通知重试。其他 agent、机器人连接和用户绑定保留。
 
-SuperAgent 的「通知记录」可查本人历史。旧网页对话只读，`GET /api/platform-ai/conversations` 传 `query:{"scope":"platform"}`。旧任务用 `GET /api/platform-ai/tasks`。用户在「平台设置 → 辅助模型」测试文本响应和配置自动命名、记忆整理。
+SuperAgent 的「通知记录」可查本人历史。旧网页对话只读，`GET /api/platform-ai/conversations` 传 `query:{"scope":"platform"}`。旧任务用 `GET /api/platform-ai/tasks`。未命名的外部渠道会话在首轮完成后由会话创建者的授权账号模型生成标题。账号不可用时沿用默认名称。
 
 QQ、企微从已绑定的原聊天进线。网页「SuperAgent」输入走原生会话流程。普通进线和后台项目汇报命中发送提醒时平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `native_client_id` 匹配原生历史中的 `client_id`，仅确认输入。每个普通渠道轮次投递一条最终回复，分段写在同一份回复中。QQ 正文超过 1850 字节时优先按换行分条编号，全部确认才记为 `sent`。中断时先核对原聊天已收到的编号。
 

@@ -357,6 +357,7 @@ it('saves a scoped dream model together with the existing schedule and restores 
   const select=await open();
   expect(select).toHaveDisplayValue('test · chosen');
   await user.selectOptions(select,'自动选择');
+  expect(screen.getByText(/执行者已授权账号的默认模型/)).toBeVisible();
   await user.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(state.settings).toEqual(settings));
   client.clear();

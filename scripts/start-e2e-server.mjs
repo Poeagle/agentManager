@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'url';
@@ -70,6 +70,16 @@ async function startFixtureServer(testRoot, scratch) {
   });
 
   await import('../server/src/index.ts');
+  // Keep background requests inside the browser fixture, even if a CLI is installed.
+  const {getAgent} = await import('../server/src/services/agents/registry.ts');
+  const accountFile = join(testRoot, 'background-account.json');
+  getAgent('codex').backgroundModel = async (userId, messages, signal) => {
+    if (signal.aborted || !existsSync(accountFile)) return;
+    const account = JSON.parse(readFileSync(accountFile, 'utf8'));
+    if (userId !== account.userId) return;
+    appendFileSync(accountFile + '.requests', JSON.stringify({userId, messages}) + '\n');
+    return {content:account.content, model:'account-fixture'};
+  };
   // Substitute the ACP process for both host and sandbox execution in this fixture server.
   const { freehand, freehandCodec } = await import('../server/src/services/agents/freehand/driver.ts');
   freehand.command = () => managedEngine;

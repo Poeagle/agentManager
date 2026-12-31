@@ -1,7 +1,6 @@
 import {isNativeClient} from '../lib/ai-source';
 import {RemoteInstances} from './RemoteInstances';
 import {useTouchPhone} from '../lib/phone-workspace';
-import {AuxiliaryModel} from './AuxiliaryModel';
 import {StatusToggle} from './StatusToggle';
 import { AgentPrograms } from './AgentPrograms';
 import {SendGuardSettings} from './SendGuardSettings';
@@ -19,7 +18,6 @@ import './SettingsPanel.css';
 
 interface SettingsModalProps {
   userId: string;
-  auxiliary?: boolean;
   onClose: () => void;
   embedded?: boolean;
   administrator?:boolean;
@@ -52,7 +50,7 @@ function SettingsSection({
   );
 }
 
-export function SettingsModal({ userId, onClose, readOnly = false, embedded = false, administrator=false, auxiliary=false }: SettingsModalProps) {
+export function SettingsModal({ userId, onClose, readOnly = false, embedded = false, administrator=false }: SettingsModalProps) {
   const handset=useTouchPhone();
   const queryClient = useQueryClient();
   const { data, isLoading, error } = useQuery({
@@ -65,7 +63,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   const [fontInput,setFontInput]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'programs' | 'appearance' | 'enhancer' | 'guard' | 'remote' | 'auxiliary'>('programs');
+  const [activePage, setActivePage] = useState<'programs' | 'appearance' | 'enhancer' | 'guard' | 'remote'>('programs');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
@@ -146,7 +144,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   const navigation = [
     { id: 'programs' as const, label: 'Agent 程序', icon: Package },
     { id: 'appearance' as const, label: '外观', icon: Type },
-    ...(auxiliary && !readOnly ? [{id:'auxiliary' as const,label:'辅助模型',icon:PlugZap}] : []),
     { id: 'enhancer' as const, label: '提示词增强', icon: Sparkles },
     ...(administrator&&!readOnly?[{id:'remote' as const,label:'远程实例',icon:PlugZap}]:[]),
     { id:'guard' as const,label:'发送保护',icon:LockKeyhole },
@@ -228,7 +225,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
           {error && <p role="alert" style={{color:'var(--error)'}}>设置加载失败，{error.message}</p>}
           {activePage === 'programs' && <AgentPrograms userId={userId} canManage={administrator && !readOnly}
             settings={data?.settings} canEdit={!readOnly} />}
-          {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
           {activePage==='remote'&&administrator&&!readOnly&&<RemoteInstances userId={userId}/>}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
           <fieldset disabled={mutation.isPending || (readOnly && activePage !== 'appearance')} className="block" onChange={()=>setSaved(false)}>

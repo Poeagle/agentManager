@@ -1,16 +1,5 @@
-import type {AiSource} from './ai-source';
 import { fetchJSON } from './api';
 
-export interface PlatformAiConfig {
-  source?:AiSource;
-  enabled: boolean; endpoint: string; model: string; api_key_configured: boolean;
-  timeout_ms: number;
-}
-export interface ModelConnectionDraft { source?:AiSource; endpoint: string; model?: string; api_key?: string; timeout_ms: number }
-export interface ModelProbeResult {
-  ok: boolean; model: string; elapsed_ms: number;
-  checks: Record<'connection' | 'response', {status: 'passed' | 'failed' | 'skipped'; message: string}>;
-}
 export type ChannelKind = 'webhook' | 'wecom' | 'wecom_bot' | 'wecom_webhook' | 'wechat' | 'qq';
 export interface AiChannel {
   id: string; name: string; kind: ChannelKind; enabled: number; config: Record<string, string>;
@@ -48,10 +37,6 @@ const base = '/platform-ai';
 export const platformAiApi = {
   projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications?scope=owned&agents=true`),
   setNotification:(value:{project_id:string;recipient_ids:string[];scope:'agents'|'project';session_ids?:string[];chats?:ChatGrant[];mode?:AgentNotice['mode'];policy?:AgentNotice['policy']})=>fetchJSON<{ok:true}>(`${base}/project-notifications`,json('PUT',value)),
-  config: () => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`),
-  saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
-  discoverModels: (value: ModelConnectionDraft) => fetchJSON<{models: string[]}>(`${base}/config/models`, json('POST', value)),
-  testConnection: (value: ModelConnectionDraft) => fetchJSON<ModelProbeResult>(`${base}/config/test`, json('POST', value)),
   openChannelSession: (id: string, activate: boolean) => fetchJSON<{session_id:string}>(`${base}/channel-tabs/conversations/${encodeURIComponent(id)}/session`, json('POST', {activate})),
   channelTabs: () => fetchJSON<{tabs: ChannelTab[]}>(`${base}/channel-tabs`),
   saveChannelTab: (value: {

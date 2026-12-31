@@ -1235,7 +1235,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间',method:'POST'},headers});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
-  for(const [q,endpoint_id] of [['跨项目查询梦境','GET '+url],['跨项目整理记忆','POST '+url],['梦境自主整理','POST '+url],
+  for(const [q,endpoint_id] of [['跨项目查询梦境','GET '+url],['跨项目整理记忆','POST '+url],['梦境自主整理','POST '+url],['梦境账号模型','POST '+url],
       ['跨项目更新记忆和 Skill','POST /api/agent-docs/knowledge/:scope/revisions']]) {
     const results=await app.inject({url:'/api/agent-docs/apis',query:{q,method:endpoint_id.split(' ')[0]},headers});
     expect(results.json().endpoints[0]).toMatchObject({endpoint_id,access:'tab'});
@@ -1246,6 +1246,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const modelSearch=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境整理模型',method:'POST'},headers});
   expect(modelSearch.json().endpoints[0].endpoint_id).toBe('POST '+url);
   expect(detail.json().endpoint.request.command.description).toContain('availableModels');
+  expect(detail.json().endpoint.request.command.description).toContain('authorized default account model');
   const append=await app.inject({url:'/api/agent-docs/apis',query:{q:'防止整段追加记忆',method:'POST'},headers});
   expect(append.json().endpoints[0].endpoint_id).toBe('POST /api/agent-docs/knowledge/:scope/revisions');
   const history=await app.inject({url:'/api/agent-docs/apis',query:{q:'按版本分批整理旧记忆',method:'POST'},headers});

@@ -1,22 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import { readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { z } from 'zod';
 import { config as serverConfig } from '../../config.js';
 import { getDb } from '../../db/index.js';
-
-import {aiSourceSchema,isClientSource} from '../ai-source.js';
-const configSchema = z.object({
-  source: aiSourceSchema.optional(),
-  enabled: z.boolean().default(false),
-  endpoint: z.string().trim().max(2048).default(''),
-  model: z.string().trim().max(160).default(''),
-  api_key: z.string().max(4096).optional(),
-  clear_api_key: z.boolean().optional(),
-  timeout_ms: z.number().int().min(1000).max(120000).default(45000),
-}).strict();
-
-export type AiConfig = Omit<z.infer<typeof configSchema>, 'clear_api_key'> & { api_key: string };
 
 function keyPath(): string { return join(dirname(serverConfig.dbPath), '.platform-ai.key'); }
 
@@ -65,38 +51,6 @@ export function validateHttpUrl(value: string): string {
     throw new Error('URL must use HTTP(S) without credentials or a fragment');
   }
   return url.toString();
-}
-
-export function readAiConfig(): AiConfig {
-  const rows = getDb().prepare("SELECT key,value FROM settings WHERE key IN ('platform_ai_config','platform_ai_api_key')").all() as Array<{key: string; value: string}>;
-  const values = new Map(rows.map(row => [row.key, row.value]));
-  // Stored configs may still include retired dispatch and observation intervals.
-  const config = configSchema.strip().parse(JSON.parse(values.get('platform_ai_config') || '{}'));
-  return { ...config, api_key: openSecret(values.get('platform_ai_api_key') || '', 'model-api-key') };
-}
-
-export function safeAiConfig() {
-  const { api_key, ...config } = readAiConfig();
-  return { ...config, api_key_configured: !!api_key };
-}
-
-export function updateAiConfig(input: unknown) {
-  const patch = configSchema.partial().parse(input);
-  const previous = readAiConfig();
-  const next = configSchema.parse({ ...previous, ...patch });
-  if (next.endpoint) next.endpoint = validateHttpUrl(next.endpoint);
-  const apiKey = patch.clear_api_key ? '' : patch.api_key || previous.api_key;
-  if (next.enabled && !isClientSource(next.source) && (!next.endpoint || !next.model || !apiKey)) {
-    throw new Error('启用辅助模型 前，请配置模型地址、模型名称和 API Key');
-  }
-  const { api_key: _key, clear_api_key: _clear, ...publicConfig } = next;
-  const sealed = sealSecret(apiKey, 'model-api-key');
-  getDb().transaction(() => {
-    const upsert = getDb().prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
-    upsert.run('platform_ai_config', JSON.stringify(publicConfig));
-    upsert.run('platform_ai_api_key', sealed);
-  })();
-  return safeAiConfig();
 }
 
 /** Never persist upstream error bodies: providers may echo authorization data. */
