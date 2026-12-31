@@ -1,15 +1,15 @@
 export interface AgentCompaction {id:string;status:'running'|'completed'|'failed'|'interrupted';started_at:string|null;completed_at:string|null;duration_ms:number|null}
-export type AgentFeature='history'|'runtime'|'input'|'cancelQueuedInput'|'stream'|'controls'|'serviceTier'|'model'|'effort'|'compact'|'newConversation'|'reload'|'interrupt'|'stopTurn'|'questions'|'usage'|'statistics'|'retry'|'launch'|'resume'|'attachments'|'quota'|'nativeChildren';
+export type AgentFeature='history'|'runtime'|'input'|'immediateInput'|'followUpInput'|'cancelQueuedInput'|'stream'|'controls'|'serviceTier'|'model'|'effort'|'compact'|'newConversation'|'reload'|'interrupt'|'stopTurn'|'questions'|'usage'|'contextBreakdown'|'statistics'|'retry'|'launch'|'resume'|'attachments'|'quota'|'nativeChildren';
 export interface AgentDescriptor {freshInterestIntervalMs?:number;idle_prepare?:boolean;launch_providers?:Array<{id:string;api_key_id?:string;name:string;models:string[];defaultModel:string;reasoning_efforts?:Record<string,string[]>}>;environmentSelector?:'account'|'provider';sessionHost?:'terminal'|'managed';id:string;label:string;capabilities:Record<AgentFeature,boolean>;presentation:{icon:string;color:string}}
 export interface AgentSessionInfo {agent?:AgentDescriptor;agent_id?:string|null;cli_type?:string|null;native_session_id?:string|null;codex_session_id?:string|null;claude_session_id?:string|null}
-const all:AgentFeature[]=['history','runtime','input','cancelQueuedInput','stream','controls','serviceTier','model','effort','compact','newConversation','reload','interrupt','stopTurn','questions','usage','statistics','retry','launch','resume','attachments','quota','nativeChildren'];
+const all:AgentFeature[]=['history','runtime','input','immediateInput','followUpInput','cancelQueuedInput','stream','controls','serviceTier','model','effort','compact','newConversation','reload','interrupt','stopTurn','questions','usage','contextBreakdown','statistics','retry','launch','resume','attachments','quota','nativeChildren'];
 const capabilities=(supported:AgentFeature[])=>Object.fromEntries(all.map(feature=>[feature,supported.includes(feature)])) as AgentDescriptor['capabilities'];
 // Compatibility for saved browser state and older servers. Live descriptors
 // come from the provider registry in every session response; unknown agents
 // never inherit another provider's capabilities or native conversation ID.
 const legacy:Record<string,AgentDescriptor>={
- codex:{environmentSelector:'account',sessionHost:'managed',id:'codex',label:'Codex',capabilities:capabilities(all.filter(feature=>!['stopTurn','nativeChildren'].includes(feature))),presentation:{icon:'codex',color:'#60a5fa'}},
- claude:{environmentSelector:'provider',sessionHost:'managed',id:'claude',label:'Claude',capabilities:capabilities(all.filter(feature=>!['stopTurn','cancelQueuedInput','serviceTier','runtime','effort','questions','statistics','retry','quota','nativeChildren'].includes(feature))),presentation:{icon:'claude',color:'#D97757'}},
+ codex:{environmentSelector:'account',sessionHost:'managed',id:'codex',label:'Codex',capabilities:capabilities(all.filter(feature=>!['contextBreakdown','stopTurn','nativeChildren'].includes(feature))),presentation:{icon:'codex',color:'#60a5fa'}},
+ claude:{environmentSelector:'provider',sessionHost:'managed',id:'claude',label:'Claude',capabilities:capabilities(all.filter(feature=>!['contextBreakdown','stopTurn','cancelQueuedInput','serviceTier','runtime','effort','questions','statistics','retry','quota','nativeChildren'].includes(feature))),presentation:{icon:'claude',color:'#D97757'}},
 };
 export function environmentSelector(agent?:AgentDescriptor) {
   return agent?.environmentSelector ?? (agent && legacy[agent.id]?.environmentSelector);

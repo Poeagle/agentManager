@@ -1,4 +1,5 @@
 import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
+import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
@@ -208,7 +209,8 @@ export async function openGateway(
           recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
             context.projectPath??'',sender,model,tokens,id,estimate);
       };
-      const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record)
+      const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record,
+        events ? countRequest(payload, chat, bytes) : undefined)
         ?? monitorModelUsage(stream,record);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
       else await pipeline(upstream,meter,res);

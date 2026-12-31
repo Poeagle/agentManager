@@ -101,6 +101,15 @@ require('node:readline')
     if (method === 'session/new') return send({ id, result: { sessionId: 'opaque/remote:1' } });
     if (method === 'session/resume' && !sdk && p.sessionId !== 'opaque/remote:1') process.exit(4);
     if (method === 'session/cancel') return send({ id: turn, result: { stopReason: 'cancelled' } });
+    if (load && method === '_octoally/steer') {
+      if (!turn || p.sessionId !== sessionId || p.promptId !== turn) process.exit(6);
+      const [body, ...images] = p.prompt;
+      if (body.text === 'lost-steer') process.exit(5);
+      if (body.text === 'late') finish('original');
+      send({ id, result: { disposition: body.text === 'refuse' ? 'rejected' : 'queued' } });
+      if (['refuse', 'hold', 'late'].includes(body.text)) return;
+      return finish(images.length ? promptMode(body.text, images) : 'received ' + body.text);
+    }
     if (method === 'session/prompt') {
       sessionId = p.sessionId;
       const [body, ...images] = sdk ? p.contentBlocks : p.prompt;
@@ -109,6 +118,7 @@ require('node:readline')
       if (sdk) return send({ id, result: { messageId: 'receipt' } });
     } else if (method !== 'session/wait') return send({ id, result: {} });
     turn = id;
+    if (load && mode === 'partial') return output('working');
     if (mode === 'image received' || mode === 'image and file received') return finish(mode);
     if (mode === 'imported' || mode === 'missing') return finish(mode);
     if (mode === 'wait') return;

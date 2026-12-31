@@ -7,10 +7,17 @@ import {api,type ConversationControlsData} from '../src/lib/api';
 import type {SessionMetadata} from '../src/lib/session-metadata';
 vi.mock('../src/lib/api',()=>({api:{codexEnvironments:{forSession:vi.fn(async()=>({current:'provider:provider-a',environments:[{id:'provider:provider-a',kind:'provider',provider:'provider-a',name:'A',auth_mode:'account',can_control:true},{id:'provider:provider-b',kind:'provider',provider:'provider-b',name:'B',can_control:true}]})),sessionModels:vi.fn(async()=>({state:'ready',models:[{model:'model-b',name:'B',provider:'provider-b',efforts:[{value:'low'}],defaultEffort:'low'}]})),transfer:vi.fn(async()=>({ok:true}))},agent:{tabUsage:vi.fn(async()=>({usage:null})),controls:vi.fn(),setControls:vi.fn(),contextBreakdown:vi.fn(),conversationMetadata:vi.fn(async()=>({metadata:null})),conversationUsageReport:vi.fn(async()=>({report:null})),conversationUsageIntervals:vi.fn(async()=>({intervals:null}))},sessions:{compactConversation:vi.fn().mockResolvedValue({ok:true})}}}));
 let client:QueryClient,data:ConversationControlsData;
-beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}});data={agent:sessionAgent({cli_type:'codex'}),engine_version:'0.166.0',git:{branch:'main',changes:2},state:'active',model:'model-a',effort:'high',provider:'openai',cwd:'/project',cli_version:'0.test',permission:'workspace-write',approval:'never',service_tier:null,usage:{total:{total_tokens:400000},last:{total_tokens:12000,input_tokens:11000,cached_input_tokens:9000,output_tokens:1000},window:40000},limits:[{used_percent:25,minutes:10080,resets_at:1900000000}],models:[{model:'model-a',name:'Model A',description:'默认',efforts:[{value:'high',description:''}],defaultEffort:'high'},{model:'model-b',name:'Model B',description:'另一模型',efforts:[{value:'low',description:''},{value:'medium',description:''}],defaultEffort:'low'}],can_edit:true,loaded:true,pending:null,warning:null,native_id:'native',checked_at:'2026-10-31T02:00:00Z',usage_observed_at:'2026-10-31T01:59:00Z'};vi.mocked(api.agent.controls).mockImplementation(async()=>data);vi.mocked(api.agent.setControls).mockImplementation(async(_id,value)=>({ok:true,pending:null,...value}));});
+beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}});data={agent:{...sessionAgent({cli_type:'codex'}),capabilities:{...sessionAgent({cli_type:'codex'}).capabilities,contextBreakdown:true}},engine_version:'0.166.0',git:{branch:'main',changes:2},state:'active',model:'model-a',effort:'high',provider:'openai',cwd:'/project',cli_version:'0.test',permission:'workspace-write',approval:'never',service_tier:null,usage:{total:{total_tokens:400000},last:{total_tokens:12000,input_tokens:11000,cached_input_tokens:9000,output_tokens:1000},window:40000},limits:[{used_percent:25,minutes:10080,resets_at:1900000000}],models:[{model:'model-a',name:'Model A',description:'默认',efforts:[{value:'high',description:''}],defaultEffort:'high'},{model:'model-b',name:'Model B',description:'另一模型',efforts:[{value:'low',description:''},{value:'medium',description:''}],defaultEffort:'low'}],can_edit:true,loaded:true,pending:null,warning:null,native_id:'native',checked_at:'2026-10-31T02:00:00Z',usage_observed_at:'2026-10-31T01:59:00Z'};vi.mocked(api.agent.controls).mockImplementation(async()=>data);vi.mocked(api.agent.setControls).mockImplementation(async(_id,value)=>({ok:true,pending:null,...value}));});
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it('keeps native occupancy without requesting unsupported breakdowns',async()=>{
+  data.agent={...data.agent!,capabilities:{...data.agent!.capabilities,contextBreakdown:false}};
+  vi.mocked(api.agent.contextBreakdown).mockClear();
+  mount();fireEvent.click(await screen.findByText('Context 40K | 30%'));
+  expect(api.agent.contextBreakdown).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button',{name:'View context token details'})).toBeNull();
+ });
  it('shows the upstream alongside the selected API Key without changing the provider ID',async()=>{
   data.agent={...data.agent!,id:'deepseek',label:'dsh',environmentSelector:undefined};
   data.provider='gpt';
@@ -577,4 +584,19 @@ describe('compact conversation controls',()=>{
  it('does not invent percentages or editable options for missing or read-only telemetry',async()=>{
   data={...data,can_edit:false,loaded:false,models:[],limits:[],usage:null,model:null,effort:null};mount();expect(await screen.findByRole('combobox',{name:'选择模型'})).toBeDisabled();expect(screen.queryByRole('button',{name:'View context token details'})).not.toBeInTheDocument();expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
  });
+});
+
+it.each(['pi','deepseek','opencode','freehand'])('keeps %s live counters without offering unindexed history tabs',async cli_type=>{
+  data.agent=sessionAgent({cli_type});
+  mount();
+  fireEvent.click(await screen.findByRole('button',{name:'Details'}));
+  const dialog=within(screen.getByRole('dialog',{name:'会话详情'}));
+  expect(dialog.getByText('12,000')).toBeVisible();
+  expect(dialog.getByText('400,000')).toBeVisible();
+  expect(dialog.queryByRole('tab',{name:'缓存异常'})).toBeNull();
+  expect(dialog.queryByRole('tab',{name:'会话详情'})).toBeNull();
+  const overview=dialog.getByRole('tab');
+  fireEvent.keyDown(overview,{key:'ArrowRight'});
+  expect(overview).toHaveFocus();
+  expect(dialog.getByText('12,000')).toBeVisible();
 });

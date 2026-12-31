@@ -43,13 +43,14 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHour
  const totals=blank(), incomplete=new Set<Metric>();
  const referenced=new Set<number>(),partialAmounts=new Set<number>();
  const references=apiMode?undefined:referenceSummary(rows).usd_references;
- const available:Metric[]=accountHours?[...metrics,'requests']:metrics.filter(key=>!apiMode||key!=='quota');
+ const available=metrics.filter(key=>!apiMode||key!=='quota');
+ if(accountHours)available.push('requests');
  let undated=false;
  const withoutTime=blank();
  for (const row of rows) {
   // Subscription periods count every request in the denominator, even without a price.
   const values:Totals={
-   requests:accountHours?row.usd_coverage?.total??null:null,
+   requests:accountHours?(apiMode?row.api_cost?.coverage.total:undefined)??row.usd_coverage?.total??null:null,
    amount:(apiMode?row.api_cost?.amount:row.estimated_usd)??null,
    quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null,
   };
@@ -389,7 +390,7 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
    {metric==='amount'&&summary.references?.map(r=><span key={r.reason+r.model}>
     {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}
-  <Trend timeOnly={accountHours} title={accountHours?'每小时'+labels[metric]+(metric==='amount'?' · USD':''):undefined}
+  <Trend timeOnly={accountHours} title={accountHours?'每小时'+labels[metric]+(metric==='amount'?' · '+currency:''):undefined}
    selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {!accountHours&&<>

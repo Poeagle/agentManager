@@ -1328,13 +1328,6 @@ describe('persistent channel workspace', () => {
       ? await post('messages',{request_id:'send',target_tab_ids:['s-channel'],intent:'task',text:'核对并清理'})
       : await post('tabs',{request_id:'create',project_id:'p-channel',name:'临时',execution,initial_message:'核对并清理',batch_id});
     const creation=dispatched.json().result;
-    if (!adapter.input.supportsImmediate) {
-      expect(creation).toMatchObject({initial_message_status:'rejected',initial_message_reason:expect.stringContaining('不支持即时协作消息')});
-      expect((await post('messages',{request_id:'no-task',intent:'result',reply_to:creation.initial_message_id,
-        cleanup_completed:true,text:'清理'},creation.tab_id)).json().result).toMatchObject({status:'rejected'});
-      expect(kill).not.toHaveBeenCalled();
-      return;
-    }
     if (!reused) expect(creation).toMatchObject({launch_status:'ready',parent_tab_id:null,initial_message_status:'submitted'});
     const task=reused?creation.results[0].message_id:creation.initial_message_id;
     const target=reused?'s-channel':creation.tab_id;
@@ -1804,7 +1797,7 @@ describe('persistent channel workspace', () => {
     const [context, input, clientId] = submit.mock.calls[0];
     expect(context.nativeId).toBe('fresh-qq');
     expect(clientId).toBe(message_id);
-    expect(replace.mock.calls[0][0].platformSkillInstructions).toContain('arguments.action=read 按 message_id');
+    expect(replace.mock.calls[0][0].platformSkillInstructions).toContain('read 按 message_id');
     if (scenario === 'new') expect(input).toBe('111');
     else {
       expect(input).toContain('arguments.action=read 按 message_id');

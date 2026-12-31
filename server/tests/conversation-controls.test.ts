@@ -137,6 +137,17 @@ describe('native conversation controls',()=>{
  it('reads context category counters without submitting or resuming a model turn',async()=>{
   const response=await app.inject({url:'/api/sessions/s/context-breakdown',headers:{cookie}});expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({context:{source:'jsonl',exact:false,usage:{last:{total_tokens:12000}}}});expect(response.body).not.toContain('PRIVATE');expect(methods).not.toContain('thread/resume');expect(methods).not.toContain('turn/start');expect(methods).not.toContain('model/list');expect(methods).not.toContain('account/rateLimits/read');
  });
+ it('distinguishes failed and busy context reads without exposing provider details',async()=>{
+  const read=vi.spyOn(getAgent('codex').telemetry,'contextBreakdown')
+   .mockRejectedValueOnce(Error('PRIVATE')).mockRejectedValueOnce(Object.assign(Error('PRIVATE'),{statusCode:429}));
+  try {
+   for(const status of [503,429]) {
+    const result=await app.inject({url:'/api/sessions/s/context-breakdown',headers:{cookie}});
+    expect(result.statusCode).toBe(status);
+    expect(result.body).not.toContain('PRIVATE');
+   }
+  } finally {read.mockRestore();}
+ });
  it('protects context statistics with session permissions and validates refresh flags',async()=>{
   const other=createUser({username:'context-member',password:'password1'}),otherCookie='agentmanager_session='+createSession(other.id);
   expect((await app.inject({url:'/api/sessions/s/context-breakdown',headers:{cookie:otherCookie}})).statusCode).toBe(404);

@@ -153,6 +153,14 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   const chat = page.getByRole('region', {name:'会话对话'}).filter({visible:true});
   const editor = chat.getByRole('textbox', {name:'发送给当前 Agent 的消息'});
   await expect(editor).toBeEditable();
+  if (cli === 'freehand') {
+    await expect(chat.getByText('Event stream connected')).toBeVisible();
+    await editor.fill('partial');
+    const first = page.waitForResponse(r => r.url().endsWith('/input') && r.request().method() === 'POST');
+    await chat.getByRole('button', {name:'发送消息', exact:true}).click();
+    expect((await first).status()).toBe(202);
+    await expect(chat.getByText('working', {exact:true})).toBeVisible();
+  }
   await editor.evaluate(node => {
     const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0));
     const clipboardData = new DataTransfer();
@@ -166,6 +174,10 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   await expect(attachment).toHaveCount(1);
   await page.reload();
   await expect(attachment).toHaveCount(1);
+  if (cli === 'freehand') {
+    await expect(chat.getByText('working', {exact:true})).toHaveCount(1);
+    await expect(chat.getByText('image received', {exact:true})).toHaveCount(1);
+  }
   await attachment.click();
   await expect(page.getByRole('dialog', {name:'图片预览 · 截图.png'})).toBeVisible();
 });
@@ -301,6 +313,13 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(footer).toContainText('240');
     await expect(chat.getByLabel('Cache hit rate 60%')).toBeVisible();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
+    await chat.getByLabel('View context token details').click();
+    const details=page.getByRole('dialog',{name:'上下文 Token 详情'});
+    await expect(details).toContainText('最近有回执的主请求');
+    await expect(details.getByRole('rowheader',{name:'用户消息'})).toBeVisible();
+    await expect(details).not.toContainText('hide-me');
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
     await page.screenshot({path:info.outputPath(cli+'-ordinary.png')});
     await assertSettled();
     const models=chat.getByLabel('选择模型',{exact:true});

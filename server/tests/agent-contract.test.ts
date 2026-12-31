@@ -15,6 +15,10 @@ describe('Agent API contract', () => {
     expect(new Set(keys).size).toBe(keys.length);
     expect(contract.version).toBe('7.60.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/environment')?.description).toContain('session.preflight');
+    const breakdown=contract.endpoints.find(e=>e.path==='/api/sessions/:id/context-breakdown');
+    expect(breakdown?.operations).toContain('context');
+    expect(breakdown?.response?.context).toContain('model_request');
+    expect(breakdown?.response?.context).toContain('journal');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.keywords).toContain('共享 API Key 全引擎项目用量');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {
@@ -184,11 +188,12 @@ describe('Agent API contract', () => {
     expect(handoff?.keywords).toContain('向运行中的 agent 即时发送消息');
     expect(handoff?.description).not.toContain('after_current_turn');
     expect(handoff?.description).toContain('guard_action=brief');
+    expect(handoff?.description).toContain('wake_status=not_attempted');
     expect(handoff?.description).toContain('an advisory send reminder allows immediate delivery');
     expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent agent');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child agents is rejected with 403');
-    expect(contract.endpoints.find(e=>e.keywords?.includes('Pi 运行中插话')))
+    for (const keyword of ['Pi 运行中插话', 'Freehand 运行中插话']) expect(contract.endpoints.find(e=>e.keywords?.includes(keyword)))
       .toMatchObject({path:'/api/sessions/:id/input',method:'POST',description:expect.stringContaining('same-writer steering')});
     for (const keyword of ['dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图']) {
       const input = contract.endpoints.find(e => e.keywords?.includes(keyword));
@@ -196,6 +201,9 @@ describe('Agent API contract', () => {
       expect(input?.request?.attachments?.description).toContain('native images and file references');
       expect(input?.request?.attachments?.description).toContain('Freehand');
     }
+    const inputModes = contract.endpoints.find(e=>e.keywords?.includes('运行中能否插话'));
+    expect(inputModes).toMatchObject({path:'/api/sessions/:id/controls',method:'GET'});
+    for (const key of ['immediateInput','followUpInput','cancelQueuedInput']) expect(inputModes?.response?.agent).toContain(key);
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
     expect(sendDescription).toContain('Immediate browser input');
     expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
