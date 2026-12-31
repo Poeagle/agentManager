@@ -13,6 +13,7 @@ const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 const command=()=>process.env.AGENTMANAGER_DSH_BIN || 'dsh';
 export const deepSeek: Driver = {
   command,
+  installation: { registry: 'npm', packageName: '@deepseek-ai/dsh', binary: 'dsh', nodeMajor: 24 },
   supportsAttachments: true,
   modelLimits,
   completedMessagesOnly: true,

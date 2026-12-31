@@ -237,7 +237,18 @@ export interface AgentProviderDetection {
     efforts?: Array<{ value: string; description: string }>;
   }>;
 }
+/** Only trusted adapters declare package names and launch targets. */
+export type AgentPackage = {
+  packageName: string;
+} & (
+  | { registry: 'npm'; binary: string; nodeMajor?: number }
+  | { registry: 'pypi'; environment: () => string; version: string }
+);
+
+export type AgentProgram = AgentPackage & { command: () => string };
+
 export interface AgentManagementPort {
+  program?: AgentProgram;
   /** An adapter can register its protocol probe for the upstream editor. */
   apiKeyProbe?: {
     mode: 'anthropic_messages';

@@ -170,6 +170,7 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
   };
   return {
     ...base,
+    program: { registry: 'npm', packageName: '@anthropic-ai/claude-code', binary: 'claude', command: () => 'claude' },
     apiKeyProbe:{
       mode:'anthropic_messages',
       async detect(endpoint,apiKey){

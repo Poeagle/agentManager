@@ -25,6 +25,10 @@ const entries = [
     ['DELETE /api/remote-instances/:id','remote.revoke','管理员网页撤销配对',undefined,'user'],
     ['WS /api/remote-instances/socket','remote.connect','实例间认证长连接',undefined,'internal'],
   ]),
+  ...operations('Agent 程序管理', [
+    ['GET /api/settings/agent-programs', 'agent_program.list', '列出支持的 Agent 程序、检查 Agent 安装状态、已装版本、最新版本和发布时间', 'Settings read. Returns programs with agent, status (installed, missing, error, unsupported), version, latestVersion, publishedAt (latest release ISO timestamp), optional installVersion (pinned version) and detail. Unknown values are null.'],
+    ['POST /api/settings/agent-programs/:agentId/install', 'agent_program.install', '一键安装 Agent 程序', 'Browser administrator with settings write. Path agentId from programs[].agent.id, body {}. Returns status and verified version. 400 invalid, 403 forbidden, 409 unsupported or conflicting path, 502 installation or verification failed.', 'user'],
+  ]),
   ...operations('平台版本', [
     ['GET /api/version-check','platform.version', '检查平台版本更新','Query: channel? (stable, beta or canary). Compare current and latest only when unavailable is absent.'],
     ['GET /api/update-command','platform.update_command', '查看更新命令','Returns command as text only. Does not install or restart anything.'],

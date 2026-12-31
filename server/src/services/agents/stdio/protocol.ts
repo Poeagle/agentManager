@@ -53,6 +53,7 @@ export interface Driver {
   supportsAttachments?: boolean;
   canSendImages?(rpc: Rpc): boolean;
   command?():string;
+  installation?: import('../types.js').AgentPackage;
   /** Limits applied to every custom model by this CLI profile, when known. */
   readonly modelLimits?: { contextWindow: number; maxTokens: number };
   /** The driver sends complete public messages only, with no native deltas. */

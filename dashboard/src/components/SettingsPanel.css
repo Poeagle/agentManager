@@ -321,3 +321,62 @@
 .table-wrap.send-guard-rule-table .table-button {
   padding-inline: 4px;
 }
+
+.agent-programs { container-type: inline-size; font-size: var(--text-ui-13); }
+.agent-programs-heading, .agent-programs h4, .agent-programs button, .agent-programs tbody th span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-programs-heading { justify-content: space-between; margin-bottom: 10px; }
+.agent-programs h4 { font-size: 1rem; font-weight: 600; flex-wrap: wrap; }
+.agent-programs h4 span, .agent-program-note { color: var(--text-secondary); font-size: var(--text-ui-13); font-weight: 400; }
+.agent-programs button {
+  padding: 4px 10px;
+  min-height: var(--ops-control-height);
+  border-radius: 7px;
+  color: var(--accent-ink);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+.agent-programs button:enabled:hover { background: var(--bg-tertiary); }
+.agent-programs button:disabled { opacity: .65; }
+.agent-programs table { width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.agent-programs :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.agent-programs th { font-weight: 500; }
+.agent-programs thead { color: var(--text-secondary); background: var(--bg-secondary); }
+.agent-programs [data-status] span { display: inline-flex; align-items: center; gap: 6px; }
+.agent-programs [data-status] span::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.agent-programs [data-status=installed] span::before { background: var(--success, #16a34a); }
+.agent-programs [data-status=error] span::before { background: var(--error); }
+.agent-programs small { display: block; max-width: 14em; font-size: var(--text-ui-12); color: var(--text-secondary); }
+.agent-programs p { padding-block: 8px; }
+.agent-programs [role=alert] { color: var(--error); }
+@container (max-width: 690px) {
+  .agent-programs :is(table, tbody) { display: block; }
+  .agent-programs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .agent-programs tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr);
+    gap: 7px;
+    align-items: center;
+    border-top: 1px solid var(--border);
+    padding-block: 10px;
+  }
+  .agent-programs :is(th, td) { padding: 0; border: 0; }
+  .agent-programs tbody th { grid-column: 1 / 3; grid-row: 1; font-size: var(--text-ui-14); font-weight: 600; }
+  .agent-programs [data-status] { grid-column: 3; grid-row: 1; text-align: right; }
+  .agent-programs [data-label] { align-self: start; }
+  .agent-programs [data-label]::before { display: block; content: attr(data-label); font-size: var(--text-ui-12); color: var(--text-secondary); }
+  .agent-programs tr:has(button) th { grid-column: 1; }
+  .agent-programs tr:has(button) [data-status] { grid-column: 2; text-align: center; }
+  .agent-programs .agent-program-action { grid-column: 3; grid-row: 1; justify-self: end; }
+  .agent-programs .agent-program-action:empty { display: none; }
+  .agent-programs .agent-program-action button { min-height: 36px; }
+}

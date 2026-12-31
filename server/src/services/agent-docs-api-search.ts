@@ -99,6 +99,7 @@ function indexOperations(app: FastifyInstance) {
       grant = ('userPermission' in definition ? definition.userPermission : undefined)
         ?? ['agent_api', method === 'GET' || agentDocsDispatcherPaths.has(path) ? 'read' : 'write'];
     }
+    if (path.startsWith('/api/settings/agent-programs')) grant = ['settings', method === 'GET' ? 'read' : 'write'];
     if (path === '/api/tasks' || path === '/api/tasks/:id') grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path.startsWith('/api/diagrams/')) grant = ['agent_api',method === 'GET' ? 'read' : 'write'];
     if (path === '/api/agent-docs/projects' && method==='GET') grant = undefined;

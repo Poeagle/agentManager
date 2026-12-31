@@ -1,7 +1,14 @@
 import { execFile } from 'child_process';
 import { access, stat } from 'fs/promises';
 import { constants } from 'fs';
-import { delimiter, isAbsolute, join } from 'path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'path';
+import { config } from '../../config.js';
+
+export const managedBin = () => resolve(dirname(config.dbPath), 'managed-tools', 'bin');
+
+export function toolPath() {
+  return [...new Set([managedBin(), ...(process.env.PATH || '').split(delimiter).filter(Boolean)])].join(delimiter);
+}
 
 export interface CliResult {
   ok: boolean;
@@ -23,7 +30,7 @@ export async function findExecutable(command: string): Promise<string | null> {
   if (!/^[A-Za-z0-9._+-]+$/.test(command) && !isAbsolute(command)) return null;
   const candidates = isAbsolute(command)
     ? [command]
-    : (process.env.PATH || '').split(delimiter).filter(Boolean).map(directory => join(directory, command));
+    : toolPath().split(delimiter).map(directory => join(directory, command));
   for (const candidate of candidates) {
     try {
       await access(candidate, constants.X_OK);

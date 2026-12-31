@@ -31,8 +31,9 @@ import type { RpcCodec } from '../stdio/rpc.js';
 import { acp } from '../stdio/acp.js';
 import { decision, type Driver, type ExecutionMode, type Setup } from '../stdio/protocol.js';
 
+const version = '0.2.1';
 const root = () =>
-  process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), '.local/share/octoally/freehand-0.2.1');
+  process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), `.local/share/octoally/freehand-${version}`);
 const resolveRuntimeRoot = () => existsSync(root()) ? realpathSync(root()) : root();
 const command = () => join(root(), 'bin/freehand');
 const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
@@ -263,6 +264,7 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 
 export const freehand: Driver = {
   command,
+  installation: { registry: 'pypi', packageName: 'freehand-ai', version, environment: root },
   browserInput(context) {
     const actor = context.actorUserId;
     if (actor && (context.session.project_id || privateWorkspace(context, actor))) return {userId:actor};

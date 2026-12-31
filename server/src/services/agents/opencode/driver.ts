@@ -5,6 +5,7 @@ import type { Driver } from '../stdio/protocol.js';
 const command=()=>process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode';
 export const openCode: Driver = {
   command,
+  installation: { registry: 'npm', packageName: 'opencode-ai', binary: 'opencode' },
   supportsAttachments: true,
   ...acp({modelId: (id) => 'octo/' + id, elicitation: true}),
   program({ env, gateway: { chat, model, url, token, headers } }) {

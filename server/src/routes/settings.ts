@@ -1,4 +1,5 @@
-import {isAdmin} from '../auth.js';
+import { isAdmin, isBrowserInput } from '../auth.js';
+import { installAgentProgram, listAgentPrograms } from '../services/agents/programs.js';
 import {DEFAULT_SEND_GUARD,SEND_GUARD_KEY,validateSendGuard} from '../services/send-guard-policy.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { getDb } from '../db/index.js';
@@ -47,6 +48,31 @@ export function getSetting(key: string): string {
 }
 
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
+  const closing = new AbortController();
+  app.addHook('preClose', async () => closing.abort());
+  app.get('/settings/agent-programs', async (req, reply) => {
+    if (!requirePermission(req, reply, 'settings', 'read')) return;
+    return { programs: await listAgentPrograms() };
+  });
+
+  app.post<{ Params: { agentId: string } }>('/settings/agent-programs/:agentId/install', async (req, reply) => {
+    if (!requirePermission(req, reply, 'settings', 'write')) return;
+    if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
+      return reply.code(403).send({ error: '仅管理员可在网页安装 Agent 程序' });
+    }
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length) {
+      return reply.code(400).send({ error: '安装请求只接受空对象' });
+    }
+    try {
+      return await installAgentProgram(req.params.agentId, closing.signal);
+    } catch (error) {
+      const status = (error as { statusCode?: number }).statusCode;
+      if (status === 400) return reply.code(400).send({ error: '未知的 Agent 类型' });
+      if (status === 409) return reply.code(409).send({ error: (error as Error).message });
+      return reply.code(502).send({ error: '安装或版本验证失败，请检查服务器网络、安装工具和目录权限后重试' });
+    }
+  });
+
   // Get all settings
   app.get('/settings', async () => {
     const db = getDb();

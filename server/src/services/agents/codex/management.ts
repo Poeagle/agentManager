@@ -1417,6 +1417,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
   };
 
   return {
+    program: { registry: 'npm', packageName: '@openai/codex', binary: 'codex', command: () => nativeEngineConfig().command },
     async initializeApiKey(id) {
       await ensureSharedEngine(id);
       return 'started';

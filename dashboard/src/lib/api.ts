@@ -11,6 +11,16 @@ function fileEndpoint(url: string, projectId?: string): string {
   return projectId ? `${url}${url.includes('?') ? '&' : '?'}project_id=${encodeURIComponent(projectId)}` : url;
 }
 
+export interface AgentProgram {
+  agent: AgentDescriptor;
+  status: 'installed' | 'missing' | 'error' | 'unsupported';
+  version: string | null;
+  latestVersion: string | null;
+  publishedAt: string | null;
+  installVersion?: string | null;
+  detail?: string;
+}
+
 export interface SendGuardCheck {
   needs_confirmation: boolean;
   required_action: SendGuardAction | null;
@@ -844,6 +854,10 @@ export const api = {
       fetchJSON<SessionStateResponse>(`/sessions/${sessionId}/state`),
   },
   settings: {
+    agentPrograms: () => fetchJSON<{ programs: AgentProgram[] }>('/settings/agent-programs'),
+    installAgentProgram: (id: string) => fetchJSON<{ status: 'installed'; version: string | null }>(
+      `/settings/agent-programs/${encodeURIComponent(id)}/install`, { method: 'POST', body: '{}' },
+    ),
     get: async () => {
       const started=performance.now();
       const result=await fetchJSON<{ settings: Record<string, string>;server_time?:number }>('/settings');

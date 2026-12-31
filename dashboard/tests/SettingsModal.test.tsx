@@ -36,6 +36,40 @@ describe('settings', () => {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
+  it('shows program versions read-only and allows an administrator to retry an installation failure', async () => {
+    const row = {
+      agent: { id: 'pi', label: 'Pi', presentation: { icon: 'pi', color: '#666' } },
+      status: 'missing', version: null, latestVersion: '1.12.0', publishedAt: '2026-12-25T18:49:48.034Z',
+    };
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/settings/agent-programs/pi/install') {
+        attempts++;
+        if (attempts === 1) return Response.json({ error: '安装失败' }, { status: 502 });
+        return Response.json({ status: 'installed', version: '1.12.0' });
+      }
+      return Response.json(url === '/api/settings/agent-programs' ? { programs: [row] } : { clients: [] });
+    }));
+    const view = (admin: boolean) => <QueryClientProvider client={client}>
+      <SettingsModal userId="alice" administrator={admin} readOnly={!admin} onClose={vi.fn()} />
+    </QueryClientProvider>;
+    const { rerender } = render(view(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
+    await screen.findByText('2026-12-26 02:49');
+    expect(screen.queryByRole('button', { name: '安装 Pi' })).toBeNull();
+    expect(screen.getByText('未安装')).toBeVisible();
+    rerender(view(true));
+    const button = screen.getByRole('button', { name: '安装 Pi' });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pi 安装失败');
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText('已安装');
+    expect(screen.getAllByText('1.12.0')).toHaveLength(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(attempts).toBe(2);
+  });
+
   it('pairs only through an administrator action, shows the complete invitation by default and revokes after confirmation',async()=>{
     let paired=false;
     const calls:string[]=[];

@@ -5,8 +5,8 @@ import { isAdmin } from '../../../auth.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { platformChannelRole, platformRecordGuidance } from '../../../shared/conversation-context.js';
 import { randomUUID } from 'node:crypto';
-import { dirname, join, delimiter } from 'node:path';
-import { config } from '../../../config.js';
+import { join } from 'node:path';
+import { toolPath } from '../management-cli.js';
 import { ActivityCommands, redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { encodeConversationImages, formatConversationInput, type ConversationAttachment, type ConversationImage } from '../../conversation-attachments.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
@@ -19,11 +19,6 @@ import type { Driver, Events, ExecutionMode, Interaction, ToolUpdate } from './p
 import { Rpc } from './rpc.js';
 
 const now = () => new Date().toISOString();
-export function toolPath() {
-  return [join(dirname(config.dbPath), 'managed-tools', 'bin'), process.env.PATH]
-    .filter(Boolean)
-    .join(delimiter);
-}
 type Pending = { card: ConversationInteraction; interaction: Interaction; rpcId: string | number };
 function initialPrompt(context: AgentContext, history?: string) {
   return [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');

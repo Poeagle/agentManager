@@ -757,6 +757,10 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {settings: body('object',true)},
     fields: ['ok', 'settings'],
   },
+  'GET /api/settings/agent-programs': {
+    input: {},
+    fields: ['programs'],
+  },
   'GET /api/settings/statusline': {
     input: {},
     fields: ['installed'],

@@ -30,7 +30,7 @@ it('validates published MCP and call-api examples against the platform invocatio
   await registerApiRoutes(app);
   await app.ready();
   const catalog=buildAgentDocsApiSearch(app);
-  const grants={agent_api:'write',users:'write',roles:'write'} as const;
+  const grants={agent_api:'write',users:'write',roles:'write',settings:'read'} as const;
   const refs = join(import.meta.dirname, '../src/data/agent-skills/agent-docs/references');
   const checked = new Set<string>();
   const definitions = new Map(getAgentApiContract().endpoints.map(e=>[e.method+' '+e.path.split('?')[0],e]));

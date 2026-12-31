@@ -65,6 +65,7 @@ const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 const command=()=>process.env.AGENTMANAGER_PI_BIN || 'pi';
 export const pi: Driver = {
   command,
+  installation: { registry: 'npm', packageName: '@earendil-works/pi-coding-agent', binary: 'pi' },
   supportsAttachments: true,
   modelLimits,
   program({ context, env, home, remote, gateway: { model, url, chat, token, headers } }) {

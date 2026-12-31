@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.81.0 起，可用 `agent_program.list` 查询服务器支持的 Agent、程序安装状态、已装版本与最新发布时间。`agent_program.install` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/api.md#agent-程序管理)。
+
 ## 知识与梦境的目标项目
 
 `knowledge.dream_settings`、`knowledge.dream` 和 `knowledge.revise` 的 `project_id` 是查询参数。MCP `memory.dream` 与记忆、Skill 的修订动作使用同名顶层字段。`project`、`private-project` 默认来源项目，无项目 superAgent 须指定项目；平台范围拒绝该参数。来源会话只提供身份，不授予目标项目权限。服务端以调用用户、来源委托和功能权限为上限，编辑及梦境读取需项目写权限，永久删除共享记忆另需删除权。个人条目只按本人解析，授权阅读不能整理。执行期间复核权限，目标不可见返回 404，权限不足返回 403，版本冲突返回 409。各项目和范围独立取版本，不在出错时改写来源项目。工作记忆、渠道回执、文件和沙箱不随 `project_id` 切换。示例见 [知识整理](../server/src/data/agent-skills/agent-docs/references/knowledge.md)。

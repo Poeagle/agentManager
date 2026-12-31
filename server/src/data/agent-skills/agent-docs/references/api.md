@@ -68,6 +68,18 @@ JSON
 
 写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
 
+## Agent 程序管理
+
+有平台设置读权限时，用 `platform_api` 查询服务器上注册的所有 Agent 程序。
+
+```json
+{"action":"call","resource":"agent_program","operation":"list","select":["programs.agent.label","programs.status","programs.version","programs.latestVersion","programs.publishedAt"]}
+```
+
+`version` 是本机程序版本，`publishedAt` 是 `latestVersion` 的发布时间。未知值为 null。`status` 为 installed、missing、error 或 unsupported。检测失败时查 `detail`，安装目标固定时查 `installVersion`。
+
+有设置写权限的管理员在网页「平台设置 → Agent 程序」点击「安装」。网页向 `POST /api/settings/agent-programs/:agentId/install` 提交 `{}`，`agentId` 取自 `programs[].agent.id`。成功返回 installed 和验证过的版本。400 检查参数，403 检查登录与权限，409 检查程序支持和目录冲突，502 检查服务端安装环境。连接中断后先重新查询状态。
+
 ## 站内通知与程序结果已读
 
 调用 `platform_api.call` 查询本人的站内通知。可按项目筛选列表，`unread_by_project` 和 `unread_by_session` 分别给出项目和 agent 的未读数。关闭 agent 后普通通知退出列表和计数，关闭不代表已读。删除失败时仍保留清理重试提醒。折叠或任务执行结束不算关闭。实时审批和提问失效后自动退出列表和计数。断连或卡片尚未加载时请等待状态恢复，勿代替用户确认或忽略。

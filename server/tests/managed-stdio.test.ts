@@ -129,7 +129,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   afterEach(async () => {
     detachManagedAgents();
     await engine.stream.shutdown?.();
-    await app.close();
+    await app?.close();
     vi.unstubAllEnvs();
     db.cleanup();
   });

@@ -219,6 +219,7 @@ export function stdioAdapter(
       canControl: () => false,
     },
     management: {
+      program: driver.installation && driver.command ? { ...driver.installation, command: driver.command } : undefined,
       async initializeApiKey(keyId,user){
         const binding=owner.bindingFor(keyId);
         const choice=providers(user).find(p=>p.id===binding||p.api_key_id===keyId);

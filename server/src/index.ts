@@ -16,7 +16,9 @@ process.env.UV_THREADPOOL_SIZE = '16';
 // Interactive shells load nvm/fnm/volta via .bashrc/.zshrc, but desktop-launched
 // processes inherit the bare session environment which typically lacks these.
 import {enrichProcessPath} from './utils/enrich-path.js';
+import { toolPath } from './services/agents/management-cli.js';
 enrichProcessPath();
+process.env.PATH = toolPath();
 
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
