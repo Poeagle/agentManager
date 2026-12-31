@@ -14,7 +14,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { captureTabConversationMemory, listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
-import { tabFileDirectory, tabStoragePath } from '../src/services/tab-storage.js';
+import { ensureSuperAgentWorkspace, tabFileDirectory, tabStoragePath } from '../src/services/tab-storage.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
@@ -1803,27 +1803,68 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       .filter(setup=>setup.context.nativeId===c.nativeId);
     expect(launches().at(-1)?.executionMode).toBe('host');
     await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
-    expect(await engine.input.submit(c,'continue')).toBe(true);
+    const follow = await app.inject({method:'POST',url:'/api/sessions/'+session.id+'/input',headers:{cookie},
+      payload:{source:'conversation',client_id:'continue',input:'continue'}});
+    expect(follow.statusCode,follow.body).toBe(202);
     await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
     expect(launches()).toHaveLength(1);
+    expect(await engine.input.submit(c,'background')).toBe(true);
+    await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect(launches().at(-1)?.executionMode).toBe('sandbox');
+  });
+  if (agent === 'freehand') it('auto-approves private browser commands across turns but prompts a worker with the same actor', async () => {
+    const sql = getDb();
+    sql.prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    sql.prepare("INSERT INTO sessions(id,task,cli_type,created_by_user_id) VALUES('web','','freehand',?)").run(user);
+    sql.prepare("INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id) VALUES('chat',?,'manager:chat','user','web')").run(user);
+    sql.prepare("INSERT INTO platform_ai_channel_tabs(id,user_id,conversation_id) VALUES('web',?,'chat')").run(user);
+    const c = agentContext({id:'web',agent_id:agent,created_by_user_id:user,agent_environment_id:binding,
+      project_path:ensureSuperAgentWorkspace('web')}, {actorUserId:user});
+    c.nativeId = (await engine.launch.prepare(c, '')).nativeId!;
+    let frame: AgentStreamSnapshot | undefined;
+    const watch = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+    const mode = () => vi.mocked(freehand.program).mock.calls.at(-1)?.[0].executionMode;
+    try {
+      expect(mode()).toBe('sandbox');
+      for (const count of [1,2]) {
+        expect(await engine.input.submit(c,'approve',undefined,[],{directBrowser:engine.input.browserInput!(c)})).toBe(true);
+        await vi.waitFor(()=>expect(frame?.messages.filter(m=>m.text==='approved')).toHaveLength(count),{timeout:5000});
+        expect(frame?.interactions).toHaveLength(0);
+        expect(mode()).toBe('host');
+      }
+      const browser = {directBrowser:engine.input.browserInput!(c)};
+      expect(await engine.input.submit(c,'partial','active',[],browser)).toBe(true);
+      await vi.waitFor(()=>expect(frame?.messages.at(-1)?.text).toBe('working'),{timeout:5000});
+      expect(await engine.input.submit(c,'worker steering')).toBe(false);
+      expect(await engine.input.submit(c,'finish','follow',[],browser)).toBe(true);
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(await engine.input.submit(c,'approve')).toBe(true);
+      await vi.waitFor(()=>expect(frame?.interactions).toHaveLength(1),{timeout:5000});
+      expect(mode()).toBe('sandbox');
+      await watch.respond(frame!.interactions[0].id,{decision:'decline'});
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+    } finally {
+      watch();
+      await engine.identity.purgeHistory!(c);
+    }
   });
   if (agent === 'freehand') it('isolates browser directory access from steering, recovery and later inputs', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
     const scoped = `sandbox-read:${db.dir}/Sample` as const;
-    const options = {directBrowser: {readDirectory:'Sample'}};
+    const options = {directBrowser: {userId:user}};
     vi.spyOn(freehand,'executionMode').mockImplementation((_c,actor,request) =>
-      actor === user && request?.readDirectory === 'Sample' ? scoped : 'sandbox');
+      actor === user && request?.userId === user ? scoped : 'sandbox');
     const launches = () => vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
       .filter(setup=>setup.context.nativeId===c.nativeId);
     let frame: AgentStreamSnapshot | undefined;
     const detach = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
     try {
       expect(await engine.input.submit(c,'partial','private',[],options)).toBe(true);
-      await vi.waitFor(()=>expect(frame?.messages.at(-1)?.text).toBe('working'));
+      await vi.waitFor(()=>expect(frame?.messages.at(-1)?.text).toBe('working'),{timeout:5000});
       expect(launches().at(-1)?.executionMode).toBe(scoped);
       expect(await engine.input.submit(c,'same account via worker')).toBe(false);
-      expect(await engine.input.submit(c,'normal browser','ordinary',[],{directBrowser:{}})).toBe(false);
+      expect(await engine.input.submit(c,'normal browser','ordinary',[],{directBrowser:{userId:'other'}})).toBe(false);
       expect(await engine.input.submit(c,'finish','follow',[],options)).toBe(true);
       await vi.waitFor(()=>expect(frame?.busy).toBe(false));
       const count = launches().length;
@@ -1843,7 +1884,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     let frame: AgentStreamSnapshot | undefined;
     const watch = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
     const send = async (actorUserId:string, expected:string) => {
-      expect(await engine.input.submit({...c,actorUserId}, 'hello')).toBe(true);
+      expect(await engine.input.submit({...c,actorUserId}, 'hello',undefined,[],{directBrowser:{userId:actorUserId}})).toBe(true);
       await vi.waitFor(()=>expect(frame?.busy).toBe(false),{timeout:5000});
       const calls = vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
         .filter(setup=>setup.context.nativeId===c.nativeId);
@@ -1868,7 +1909,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const watch = engine.stream.observe(c, f => { if(f.type === 'snapshot') frame = f; });
     try {
       for (const count of [1,2]) {
-        expect(await engine.input.submit(c,'approve')).toBe(true);
+        expect(await engine.input.submit(c,'approve',undefined,[],{directBrowser:{userId:user}})).toBe(true);
         await vi.waitFor(()=>expect(frame?.messages.filter(m=>m.text==='approved')).toHaveLength(count),{timeout:5000});
         expect(frame?.interactions).toHaveLength(0);
       }

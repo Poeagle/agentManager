@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url);
 import * as sessionManager from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
 import {inspectSendGuard} from '../services/conversation-send-guard.js';
-import {browserOwner,managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {isBrowserInput,browserOwner,managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
 import {deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
@@ -1110,8 +1110,10 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       ).catch(()=>{});
     }
     {
+      const sender = initialTask.trim() && !parent && getAgent(cliType).input.browserInput && isBrowserInput(req)
+        ? {userId} : userId;
       const launch = () => sessionManager.spawnSession(
-        session.id, canonicalProjectPath, initialTask, cliType, client_id, prepared, userId,
+        session.id, canonicalProjectPath, initialTask, cliType, client_id, prepared, sender,
       );
       const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
         WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;

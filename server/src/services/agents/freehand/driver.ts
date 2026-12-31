@@ -139,22 +139,14 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
   req.on('error', () => upstream.destroy()).pipe(upstream);
 }
 
-// Only the service operator can name an additional directory. A user's
-// message, a command approval or a notification binding cannot grant access.
-export function desktopReadRoot(context: Setup['context'], actor: string, desktop: string, directBrowser?: DirectBrowserInput) {
-  const { session, projectPath } = context;
+// Resolve the current binding again on each submit, including a warm process
+// or a steering request. A conversation owned by an admin alone is insufficient.
+function privateWorkspace(context: Setup['context'], actor: string) {
+  const {session, projectPath} = context;
   const id = session.id;
-  const raw = process.env.AGENTMANAGER_FREEHAND_DESKTOP_READ;
-  if (!directBrowser || !raw || raw.length > 16384 || !id || session.project_id ||
-      session.created_by_user_id !== actor || session.private_knowledge_state === 'isolated' ||
-      projectPath !== join(superAgentWorkspaceRoot(), id)) return;
+  if (!id || session.project_id || session.created_by_user_id !== actor ||
+      session.private_knowledge_state === 'isolated' || projectPath !== join(superAgentWorkspaceRoot(), id)) return;
   try {
-    const grants = JSON.parse(raw);
-    if (!grants || typeof grants !== 'object' || Array.isArray(grants)) return;
-    const grant = grants[id];
-    const web = typeof grant === 'string';
-    const name = web ? grant : grant?.directory;
-    if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || /[\/\\\x00-\x1f]/.test(name)) return;
     const db = getDb();
     const owner = db.prepare(`
       SELECT c.id, c.channel_id FROM sessions s JOIN users u ON u.id=s.created_by_user_id
@@ -162,41 +154,60 @@ export function desktopReadRoot(context: Setup['context'], actor: string, deskto
       WHERE s.id=? AND u.id=? AND u.role='admin' AND u.disabled=0
         AND s.project_id IS NULL AND s.parent_session_id IS NULL
     `).get(id, actor) as {id:string; channel_id:string|null} | undefined;
-    if (!owner || !canUsePrivateKnowledgeTab(id, actor)) return;
-    if (web) {
-      if (owner.channel_id !== null || !db.prepare(`
+    if (!owner || !canUsePrivateKnowledgeTab(id, actor) || realpathSync(projectPath) !== projectPath) return;
+    if (owner.channel_id === null) {
+      if (!db.prepare(`
         SELECT 1 FROM platform_ai_conversations c JOIN platform_ai_channel_tabs t ON t.conversation_id=c.id
         WHERE c.id=? AND t.user_id=c.user_id AND t.channel_id IS NULL AND c.external_chat_id='manager:'||c.id
       `).get(owner.id)) return;
-    } else {
-      // The browser principal, the bot's C2C identity and the local operator's
-      // allowlist are independent. A channel callback never supplies browser intent.
-      if (!owner.channel_id || directBrowser.readDirectory !== name ||
-          typeof grant.binding_id !== 'string' || !grant.binding_id.trim() ||
-          typeof grant.app_id !== 'string' || !grant.app_id.trim() ||
-          !personalChannelIds(actor, owner.channel_id).includes(owner.channel_id)) return;
-      if (!db.prepare(`
-        SELECT 1 FROM platform_ai_conversations c JOIN platform_ai_channels ch ON ch.id=c.channel_id
-        JOIN platform_ai_bindings b ON b.channel_id=ch.id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
-        WHERE c.id=? AND ch.kind='qq' AND ch.enabled=1 AND ch.owner_id=c.user_id
-          AND trim(c.external_user_id)<>'' AND c.external_chat_id=c.external_user_id
-          AND json_extract(c.reply_context,'$.kind')='c2c'
-          AND b.id=? AND json_extract(ch.config,'$.app_id')=?
-      `).get(owner.id, grant.binding_id, grant.app_id)) return;
+      return {id, binding: null};
     }
-    if (realpathSync(projectPath) !== projectPath) return;
+    if (!personalChannelIds(actor, owner.channel_id).includes(owner.channel_id)) return;
+    const binding = db.prepare(`
+      SELECT b.id, json_extract(ch.config,'$.app_id') AS app FROM platform_ai_conversations c
+      JOIN platform_ai_channels ch ON ch.id=c.channel_id
+      JOIN platform_ai_bindings b ON b.channel_id=ch.id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
+      WHERE c.id=? AND ch.kind='qq' AND ch.enabled=1 AND ch.owner_id=c.user_id
+        AND trim(c.external_user_id)<>'' AND c.external_chat_id=c.external_user_id
+        AND json_extract(c.reply_context,'$.kind')='c2c'
+    `).get(owner.id) as {id:string; app:string} | undefined;
+    if (binding?.id.trim() && binding.app?.trim()) return {id, binding};
+  } catch {
+    // A missing workspace or malformed channel record must not confer privileges.
+  }
+}
+
+// Existing explicit desktop restrictions remain upper bounds. A stale or
+// malformed restriction must never fall through to full host access.
+export function workspaceMode(context: Setup['context'], actor: string, directBrowser?: DirectBrowserInput,
+  desktop = process.platform === 'darwin' ? join(userInfo().homedir, 'Desktop') : undefined): ExecutionMode {
+  if (directBrowser?.userId !== actor) return 'sandbox';
+  const workspace = privateWorkspace(context, actor);
+  if (!workspace) return 'sandbox';
+  const {id, binding} = workspace;
+  const raw = process.env.AGENTMANAGER_FREEHAND_DESKTOP_READ;
+  try {
+    if (raw && raw.length > 16384) return 'sandbox';
+    const grants = raw ? JSON.parse(raw) : {};
+    if (!grants || typeof grants !== 'object' || Array.isArray(grants)) return 'sandbox';
+    if (!Object.hasOwn(grants, id)) return claimPrivateKnowledgeTab(id, actor) ? 'host' : 'sandbox';
+    if (!desktop) return 'sandbox';
+    const grant = grants[id];
+    if (binding && (grant?.binding_id !== binding.id || grant?.app_id !== binding.app)) return 'sandbox';
+    const name = binding ? grant.directory : grant;
+    if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || /[\/\\\x00-\x1f]/.test(name)) return 'sandbox';
     const path = join(desktop, name);
     const root = realpathSync(path);
     const info = lstatSync(path);
     if (!info.isDirectory() || info.uid !== process.getuid?.() || root.normalize() !== path.normalize() ||
-        privateResourcePath(root, true)) return;
+        privateResourcePath(root, true)) return 'sandbox';
     for (const excluded of [realpathSync(dirname(platformConfig.dbPath)), resolveRuntimeRoot()]) {
-      if (root === excluded || excluded.startsWith(root + '/') || root.startsWith(excluded + '/')) return;
+      if (root === excluded || excluded.startsWith(root + '/') || root.startsWith(excluded + '/')) return 'sandbox';
     }
     // Keep future readers of this transcript subject to the private-tab gate.
-    return claimPrivateKnowledgeTab(id, actor) ? root : undefined;
+    return claimPrivateKnowledgeTab(id, actor) ? `sandbox-read:${root}` : 'sandbox';
   } catch {
-    // A missing folder or invalid grant must leave the ordinary sandbox usable.
+    return 'sandbox';
   }
 }
 
@@ -206,8 +217,7 @@ function macAccess(mode: ExecutionMode) {
   const sandbox = '沙箱使用临时 HOME，命令审批不扩大目录权限。';
   if (mode.startsWith('sandbox-read:'))
     return sandbox + '桌面仅额外授权只读目录 ' + JSON.stringify('$HOME/Desktop/' + basename(mode)) + '。' + privacy;
-  return sandbox + '请从工作目录访问已授权项目。未额外授权桌面，勿改用其他工具尝试越界。' +
-    '可将目标子目录登记为项目，或由服务管理员按 agent-docs 的 sessions.md 设置 AGENTMANAGER_FREEHAND_DESKTOP_READ 并重启服务。本人自有 QQ 私聊还需管理员本人从网页直接发送，首行写「/读取桌面 子目录名」。';
+  return sandbox + '请从工作目录访问已授权项目。管理员本人可在网页中直接使用自有项目、私人网页会话或独享 QQ 私聊。';
 }
 
 const steerMethod = '_octoally/steer';
@@ -253,21 +263,18 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 
 export const freehand: Driver = {
   command,
-  browserInput(firstLine) {
-    const readDirectory = /^\/读取桌面 (.+)$/u.exec(firstLine)?.[1];
-    return readDirectory ? { readDirectory } : {};
+  browserInput(context) {
+    const actor = context.actorUserId;
+    if (actor && (context.session.project_id || privateWorkspace(context, actor))) return {userId:actor};
   },
   executionMode(context, actor, directBrowser) {
     const { session, projectPath } = context;
-    if (!actor || session.private_knowledge_state === 'isolated' || actor !== session.created_by_user_id || !projectPath)
-      return 'sandbox';
-    if (!session.project_id) {
-      const root = process.platform === 'darwin' && desktopReadRoot(context, actor, join(userInfo().homedir, 'Desktop'), directBrowser);
-      return root ? `sandbox-read:${root}` : 'sandbox';
-    }
+    if (!actor || directBrowser?.userId !== actor || session.private_knowledge_state === 'isolated' ||
+        actor !== session.created_by_user_id || !projectPath) return 'sandbox';
+    if (!session.project_id) return workspaceMode(context, actor, directBrowser);
     const owner = getDb().prepare(`
       SELECT 1 FROM projects p JOIN users u ON u.id=p.owner_id
-      WHERE p.id=? AND p.path=? AND p.owner_id=? AND u.role='admin'
+      WHERE p.id=? AND p.path=? AND p.owner_id=? AND u.role='admin' AND u.disabled=0
     `).get(session.project_id, projectPath, actor);
     return owner ? 'host' : 'sandbox';
   },

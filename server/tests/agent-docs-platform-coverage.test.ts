@@ -253,13 +253,14 @@ it('finds external gateway keys separately from agent creation and personal plat
   }
 });
 
-it('finds the local browser boundary when looking up QQ desktop reads', async () => {
+it.each(['Freehand QQ 私聊读取桌面','Freehand 默认授权','Freehand 免审批'])('finds the browser boundary for %s', async (q) => {
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/input';
-  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'Freehand QQ 私聊读取桌面',method:'POST'},headers});
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'POST'},headers});
   expect(catalog.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
   const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
   expect(JSON.stringify(detail.json().endpoint)).toContain('direct browser session of the owning admin');
+  expect(JSON.stringify(detail.json().endpoint)).toContain('automatic command approval');
 });
 
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{

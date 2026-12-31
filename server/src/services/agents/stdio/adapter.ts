@@ -4,7 +4,7 @@ import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { capabilities, type AgentContext, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
+import { capabilities, type AgentContext, type DirectBrowserInput, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
 import { contextDetails } from './context-breakdown.js';
 import { Journal, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
@@ -126,7 +126,7 @@ export function stdioAdapter(
     await release(c);
     purge(id, c);
   }
-  async function launch(c: AgentContext, resume = false, requested?: ModelPreference, signal?: AbortSignal) {
+  async function launch(c: AgentContext, resume = false, requested?: ModelPreference, signal?: AbortSignal, directBrowser?: DirectBrowserInput) {
     if (draining) throw Error('服务正在关闭，未启动会话');
     if (!c.projectPath || !c.session.id || !c.session.created_by_user_id)
       throw Error('缺少会话身份或工作目录');
@@ -174,7 +174,7 @@ export function stdioAdapter(
         for (const changed of changes.get(k) ?? []) changed();
       });
       live.set(handle, runtime);
-      await runtime.start(signal, c.actorUserId);
+      await runtime.start(signal, c.actorUserId, directBrowser);
       return runtime;
     } catch (error) {
       if (live.get(handle) === runtime) live.delete(handle);
@@ -276,16 +276,16 @@ export function stdioAdapter(
           return { error: '无权使用所选 Provider 或模型配置不可用' };
         return { preference: { model: s.model_id || p.defaultModel, effort: s.reasoning_effort || '' } };
       },
-      prepare: async (c, task, resume, clientId) => {
+      prepare: async (c, task, resume, clientId, directBrowser) => {
         const blank = !resume && !task && c.engineTransfer?.sourceNativeId
           ? await standby.fresh(c, c.engineTransfer.preference) : undefined;
-        const runtime = blank ?? await launch(c, resume, c.engineTransfer?.preference);
+        const runtime = blank ?? await launch(c, resume, c.engineTransfer?.preference, undefined, directBrowser);
         const nativeId = runtime.context.nativeId!;
         if (!resume && task.trim()) {
           const identity = clientId ?? randomUUID();
           const initialMessageId = messageId(identity);
           try {
-            await runtime.submit(task, initialMessageId, identity, c.actorUserId);
+            await runtime.submit(task, initialMessageId, identity, c.actorUserId, [], directBrowser);
           } catch (e) {
             await discard(runtime.context);
             throw e;
@@ -419,7 +419,7 @@ export function stdioAdapter(
           get(c) ??
           (await launch(
             { ...c, ...(await (await import('../session.js')).sessionPlatformTools(c.session)) },
-            true,
+            true, undefined, undefined, options?.directBrowser,
           ));
         const identity = clientId ?? randomUUID();
         if (attachments?.some(item => item.kind === 'image')) {

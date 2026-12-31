@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.68.0');
+    expect(contract.version).toBe('7.69.0');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');
@@ -59,6 +59,7 @@ describe('Agent API contract', () => {
     expect(create?.request?.environment_id?.description).toContain('launch_providers');
     expect(create?.keywords).toEqual(expect.arrayContaining(['Pi Coding Agent', 'Freehand ACP', 'Freehand 宿主机', 'Freehand 沙箱']));
     expect(create?.request?.cli_type?.description).toContain('submitting administrator owns both the project and the agent');
+    expect(create?.request?.cli_type?.description).toContain('direct browser input');
     expect(create?.request?.cli_type?.description).toContain('sandbox without direct network access');
     expect(create?.request?.environment_id?.description).toContain('opencode, deepseek, pi, freehand');
     expect(contract.endpoints.find(e=>e.path==='/api/projects'&&e.method==='GET')?.response?.agents).toContain('launch_providers');

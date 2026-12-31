@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest';
 import { getDb } from '../src/db/index.js';
 import { createUser } from '../src/auth.js';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
-import { freehand, freehandCodec, desktopReadRoot } from '../src/services/agents/freehand/driver.js';
+import { freehand, freehandCodec, workspaceMode } from '../src/services/agents/freehand/driver.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import type { Interaction, Setup } from '../src/services/agents/stdio/protocol.js';
 import { ensureSuperAgentWorkspace, tabFileDirectory } from '../src/services/tab-storage.js';
@@ -87,14 +87,16 @@ it('runs an administrator’s own project on the host with a private bridge and 
     const actor = createUser({username:'host-owner', password:'password1', role:'admin'}).id;
     getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('host','Host',?,?)").run(project,actor);
     const context = agentContext({id:'tab', agent_id:'freehand',project_id:'host',project_path:project,created_by_user_id:actor}, {actorUserId:actor});
-    const mode = freehand.executionMode?.(context,actor);
+    const browser = {userId:actor};
+    expect(freehand.executionMode?.(context,actor)).toBe('sandbox');
+    const mode = freehand.executionMode?.(context,actor,browser);
     expect(mode).toBe('host');
     expect(freehand.executionMode?.(context,undefined)).toBe('sandbox');
-    expect(freehand.executionMode?.({...context,sharedAccess:true},actor)).toBe('host');
-    expect(freehand.executionMode?.({...context,session:{...context.session,private_knowledge_state:'isolated'}},actor)).toBe('sandbox');
-    expect(freehand.executionMode?.({...context,projectPath:db.dir},actor)).toBe('sandbox');
+    expect(freehand.executionMode?.({...context,sharedAccess:true},actor,browser)).toBe('host');
+    expect(freehand.executionMode?.({...context,session:{...context.session,private_knowledge_state:'isolated'}},actor,browser)).toBe('sandbox');
+    expect(freehand.executionMode?.({...context,projectPath:db.dir},actor,browser)).toBe('sandbox');
     getDb().prepare("UPDATE projects SET owner_id=NULL WHERE id='host'").run();
-    expect(freehand.executionMode?.(context,actor)).toBe('sandbox');
+    expect(freehand.executionMode?.(context,actor,browser)).toBe('sandbox');
     getDb().prepare("UPDATE projects SET owner_id=? WHERE id='host'").run(actor);
     program = await freehand.program({context,home,executionMode:mode,env:{PATH:process.env.PATH},
       gateway:{model:'test',token:'model-fixture'},active:()=>false} as unknown as Setup);
@@ -138,33 +140,39 @@ it('restricts a desktop grant to the named private web workspace and its current
     const root = join(desktop,'样例 folder');
     mkdirSync(root);
     symlinkSync(root, join(desktop, 'alias'));
-    const grant = () => desktopReadRoot(context, actor, desktop, {});
-    for (const value of ['', '{', '{"other":"样例 folder"}', ...['.', '..', '../other', 'alias', 'missing', root].map(web=>JSON.stringify({web}))]) {
+    const browser = {userId:actor};
+    vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', '');
+    expect(freehand.executionMode?.(context, actor, browser)).toBe('host');
+    expect(freehand.executionMode?.(context, actor)).toBe('sandbox');
+    expect(freehand.executionMode?.(context, actor, {userId:'someone-else'})).toBe('sandbox');
+    const grant = () => workspaceMode(context, actor, browser, desktop);
+    for (const value of ['{', 'null', ...['.', '..', '../other', 'alias', 'missing', root].map(web=>JSON.stringify({web}))]) {
       vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', value);
-      expect(grant()).toBeUndefined();
+      expect(grant()).toBe('sandbox');
     }
     vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', JSON.stringify({web:'样例 folder'}));
-    expect(grant()).toBe(root);
-    expect(desktopReadRoot(context, actor, desktop)).toBeUndefined();
-    expect(desktopReadRoot(context, 'delegate', desktop, {})).toBeUndefined();
+    expect(grant()).toBe('sandbox-read:'+root);
+    expect(workspaceMode(context, actor, undefined, desktop)).toBe('sandbox');
+    expect(workspaceMode(context, 'delegate', browser, desktop)).toBe('sandbox');
     // An administrator can manage shared accounts without sharing this tab.
-    expect(desktopReadRoot({...context,sharedAccess:true}, actor, desktop, {})).toBe(root);
+    expect(workspaceMode({...context,sharedAccess:true}, actor, browser, desktop)).toBe('sandbox-read:'+root);
+    vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', '');
     const other = createUser({username:'guest',password:'password1'}).id;
     sql.prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('web',?,'read')").run(other);
-    expect(grant()).toBeUndefined();
+    expect(grant()).toBe('sandbox');
     sql.exec("DELETE FROM session_user_access");
     sql.prepare("INSERT INTO session_share_links VALUES('link','web',?,'sample','read',0,?,NULL)").run(actor, Date.now()+60000);
-    expect(grant()).toBeUndefined();
+    expect(grant()).toBe('sandbox');
     sql.exec("DELETE FROM session_share_links");
-    expect(grant()).toBe(root);
-    expect(desktopReadRoot({...context,projectPath:desktop}, actor, desktop, {})).toBeUndefined();
+    expect(grant()).toBe('host');
+    expect(workspaceMode({...context,projectPath:desktop}, actor, browser, desktop)).toBe('sandbox');
     sql.prepare("UPDATE users SET role='member' WHERE id=?").run(actor);
-    expect(grant()).toBeUndefined();
+    expect(grant()).toBe('sandbox');
     sql.prepare("UPDATE users SET role='admin' WHERE id=?").run(actor);
     sql.exec("UPDATE sessions SET private_knowledge_state='isolated'");
-    expect(grant()).toBeUndefined();
+    expect(grant()).toBe('sandbox');
     sql.exec("UPDATE sessions SET private_knowledge_state='available'; UPDATE platform_ai_conversations SET external_chat_id='group'");
-    expect(grant()).toBeUndefined();
+    expect(grant()).toBe('sandbox');
   } finally {
     vi.unstubAllEnvs();
     rmSync(desktop,{recursive:true,force:true});
@@ -179,7 +187,7 @@ it('explains the actual Mac filesystem boundary on a new or resumed prompt', () 
     const text = codec.encode(input)!.params.prompt[0].text;
     expect(text).toContain('list files');
     expect(text).toContain(mode === 'host' ? '宿主机' : '临时 HOME');
-    expect(text).toContain(mode === 'sandbox' ? 'AGENTMANAGER_FREEHAND_DESKTOP_READ' : '文件与文件夹');
+    expect(text).toContain(mode === 'sandbox' ? '管理员本人' : '文件与文件夹');
     if (mode.startsWith('sandbox-read')) expect(text).toContain('$HOME/Desktop/sample');
     expect(input.params.prompt[0].text).toBe('list files');
   }

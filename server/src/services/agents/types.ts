@@ -809,11 +809,11 @@ export interface AgentEnvironmentPort {
 }
 /** Per-submit intent from a verified browser user. Never restore it from history or a request body. */
 export interface DirectBrowserInput {
-  readonly readDirectory?: string;
+  readonly userId: string;
 }
 export interface AgentInputPort {
-  /** Interpret only the original first line, before any platform-generated context. */
-  browserInput?(firstLine: string): DirectBrowserInput;
+  /** Derive a per-submit identity only for verified browser input. Keep its channel reply on the web. */
+  browserInput?(context: AgentContext): DirectBrowserInput | undefined;
   /** Submit preserves platform-generated UUIDs in live and durable message identities. */
   supportsClientIdentity?: boolean;
   /** A client identity can be attached before the native transcript exists. */
@@ -974,6 +974,7 @@ export interface AgentLaunchPort {
     task: string,
     resume?: boolean,
     initialClientId?: string,
+    directBrowser?: DirectBrowserInput,
   ): Promise<AgentLaunchPlan>;
 }
 export interface AgentCommandPort {

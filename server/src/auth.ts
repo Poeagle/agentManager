@@ -23,7 +23,7 @@ import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
 import {agentHistoryAllowed, authenticatedPlatformTab} from './services/agent-docs.js';
 import {dashboardOperations, directOperation} from './services/agent-docs-operations.js';
-import {matchesInvocation,pendingInvocation} from './services/platform-ai/api-registry.js';
+import {matchesInvocation,pendingInvocation,platformInvocationRoute} from './services/platform-ai/api-registry.js';
 import type {AgentSession} from './services/agents/types.js';
 
 export interface User {
@@ -888,6 +888,10 @@ export function getSessionAccess(sessionId: string): {
   return getDb().prepare('SELECT project_id, mode, cli_type, created_by_user_id FROM sessions WHERE id = ?').get(sessionId) as
     | { project_id: string | null; mode: string | null; cli_type: string | null; created_by_user_id: string | null }
     | null;
+}
+
+export function isBrowserInput(req: import('fastify').FastifyRequest) {
+  return !platformInvocationRoute.getStore() && !req.headers.authorization && browserOwner(req);
 }
 
 export function browserOwner(req:import('fastify').FastifyRequest){

@@ -47,7 +47,7 @@ export type Setup = {
 export interface Driver {
   /** A change of execution privileges requires a fresh process before the next input. */
   executionMode?(context: AgentContext, actor?: string, directBrowser?: DirectBrowserInput): ExecutionMode;
-  browserInput?(firstLine: string): DirectBrowserInput;
+  browserInput?(context: AgentContext): DirectBrowserInput | undefined;
   /** Receives validated files by reference and raster images as native blocks. */
   supportsAttachments?: boolean;
   canSendImages?(rpc: Rpc): boolean;

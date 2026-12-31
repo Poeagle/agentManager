@@ -1,4 +1,4 @@
-import type {IdleLaunch} from './agents/types.js';
+import type {DirectBrowserInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
@@ -141,14 +141,16 @@ export function createSession(
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,actorUserId?:string): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | DirectBrowserInput): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
+  const actorUserId = typeof sender === 'string' ? sender : sender?.userId;
   const context=sessionAgentContext(session,{projectPath,actorUserId,sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id),
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
-  const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined);
+  const launch=prepared ? await prepared.activate(context) : await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined,
+    typeof sender === 'object' ? sender : undefined);
   if (cancelledSessionLifecycles.has(sessionId)) {
     if (launch.nativeId) await adapter.lifecycle.discardFresh?.({...context,nativeId:launch.nativeId}).catch(()=>{});
     throw Error('会话启动已取消');
@@ -171,10 +173,10 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,actorUserId?:string): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | DirectBrowserInput): Promise<void> {
   return runSessionLifecycle(
     sessionId,
-    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,actorUserId),
+    () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,sender),
     () => undefined,
   );
 }

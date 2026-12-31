@@ -469,13 +469,15 @@ export class Runtime implements Events {
   }
   ask(rpcId: number | string, interaction: Interaction) {
     if (!this.turn || this.interactions.size >= 20) throw Error('没有可交互的任务');
-    // Only the authenticated administrator's own project input gets
-    // automatic, per-call tool approval. Native questions stay interactive.
+    // A sandboxed worker may have the same platform actor as a browser user.
+    // Drivers without execution modes retain their project approval policy.
     if (
       interaction.card.kind === 'command' &&
       this.rpc &&
       this.actor &&
-      this.context.session.project_id &&
+      (this.driver.executionMode
+        ? this.executionMode === 'host' || this.executionMode?.startsWith('sandbox-read:')
+        : this.context.session.project_id) &&
       this.actor === this.context.session.created_by_user_id &&
       isAdmin(this.actor)
     ) {
@@ -651,7 +653,8 @@ export class Runtime implements Events {
     // A late queue acknowledgement belongs to this process only. Retire it
     // before a subsequent prompt can accidentally consume the pending input.
     // A process with extra filesystem access must never idle between turns.
-    if (this.steering || this.executionMode?.startsWith('sandbox-read:')) void this.disconnect();
+    if (this.steering || this.executionMode?.startsWith('sandbox-read:') ||
+        (this.executionMode === 'host' && !this.context.session.project_id)) void this.disconnect();
     clearTimeout(this.interruptTimer);
     this.progress = undefined;
     this.endSummary();
