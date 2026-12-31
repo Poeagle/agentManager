@@ -312,6 +312,22 @@ it('keeps the latest dream actions visible when new memories await checking',asy
   client.clear();
 });
 
+it('shows the last applied count after recovery and keeps historical warnings out of current status',async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const at='2026-12-28T19:00:00.000Z';
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.includes('/knowledge/dreams')?
+    {inventory:{memories:74,pending:0},checked:at,lastApplied:at,settings:{enabled:true,ai:true},
+      latest:{at,applied:1,retained:1,warning:"部分返回不完整"}}:{items:[],can_write:true});
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  await user.click(await screen.findByRole('button',{name:'共享知识'}));
+  await user.click(await screen.findByRole('button',{name:'梦境'}));
+  const table=await screen.findByRole('table',{name:'项目梦境'});
+  expect(await within(table).findByText(/已应用 1 项.*保留 1 组/)).toBeVisible();
+  expect(within(table).queryByText(/有提示/)).toBeNull();
+  client.clear();
+});
+
 it('saves a scoped dream model together with the existing schedule and restores automatic selection',async()=>{
   const user=userEvent.setup();
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -343,5 +359,37 @@ it('saves a scoped dream model together with the existing schedule and restores 
   await user.selectOptions(select,'自动选择');
   await user.click(screen.getByRole('button',{name:'保存设置'}));
   await waitFor(()=>expect(state.settings).toEqual(settings));
+  client.clear();
+});
+
+it('shows one row per dream adjustment and undoes the original index after sorting',async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const at='2026-12-28T19:00:00.000Z';
+  const proposals=['Zeta','Alpha'].map(title=>({action:'simplify',reason:'去除重复',status:'applied',
+    before:[{title,kind:'memory',id:title,content:'原文'}],after:[{title,kind:'memory',id:title,content:'新内容'}]}));
+  const state={version:1,settings:{enabled:true,ai:true},checked:at,inventory:{memories:2,pending:0,skills:0},
+    runs:[{id:'latest',at,trigger:'daily',count:2,reviewed:2,proposals}]};
+  const sent=vi.fn();
+  vi.mocked(fetchJSON).mockImplementation(async (url,init)=>{
+    if(!url.includes('/knowledge/dreams')) return {items:[],can_write:true};
+    if(init?.method==='POST') sent(JSON.parse(String(init.body)).command);
+    return state;
+  });
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  await user.click(await screen.findByRole('button',{name:'共享知识'}));
+  await user.click(await screen.findByRole('button',{name:'梦境'}));
+  await user.click((await screen.findAllByRole('button',{name:'查看详情'}))[0]);
+  const table=await screen.findByRole('table',{name:'梦境调整记录'});
+  expect(within(table).getAllByRole('row')).toHaveLength(3);
+  await user.click(within(table).getByText('记忆标题'));
+  const first=within(table).getAllByRole('row')[1];
+  expect(first).toHaveTextContent('Alpha');
+  await user.click(within(first).getByRole('button',{name:'详情'}));
+  const dialog=await screen.findByRole('dialog',{name:/Alpha/});
+  expect(dialog).toHaveTextContent('整理前');
+  expect(dialog).toHaveTextContent('整理后');
+  await user.click(within(dialog).getByRole('button',{name:'撤销此项'}));
+  await waitFor(()=>expect(sent).toHaveBeenCalledWith({action:'undo',run:'latest',index:1}));
   client.clear();
 });

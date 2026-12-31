@@ -1,9 +1,6 @@
 // Restrict automatic diagram generation to standalone fenced blocks.
 // No browser is started for ordinary prose or comparison tables.
 const opening = /^ {0,3}(?:```|~~~)mermaid\b/im;
-export function memoryVisual(content:string) {
-  return opening.test(content) || /^\s*\|?\s*:?-{3,}:?\s*\|\s*:?-{3,}/m.test(content);
-}
 let rendering=0;
 export async function verifyMemoryDiagram(content:string) {
   if (!opening.test(content)) return true;

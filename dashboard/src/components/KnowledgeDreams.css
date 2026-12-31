@@ -1,0 +1,17 @@
+.dream-adjustments { container-type: inline-size; }
+.dream-adjustments .data-table th:nth-child(2),
+.dream-adjustments .data-table th:nth-child(5) { width: 100px; }
+.dream-adjustments .data-table th:nth-child(3) { width: 36%; }
+.dream-adjustments .data-table th:nth-child(4) { width: 144px; }
+.dream-adjustments .data-table .table-actions-column { min-width: 0; }
+@container (max-width: 850px) {
+  .dream-adjustments .data-table tr > :nth-child(3),
+  .dream-adjustments .data-table tr > :nth-child(4) { display: none; }
+}
+.dream-mobile-action { display: none; }
+@container (max-width: 480px) {
+  .dream-mobile-action { display: inline; margin-right: 8px; color: var(--text-secondary); font-weight: 400; }
+  .dream-adjustments .data-table tr > :nth-child(2),
+  .dream-adjustments .data-table tr > :nth-child(6) { display: none; }
+  .dream-adjustments .data-table td:first-child button { color: var(--accent-ink); min-height: 32px; }
+}

@@ -1092,6 +1092,7 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await open();
   await expect(panel.getByRole('button',{name:'立即整理'})).toBeVisible();
   await expect(panel.getByRole('heading',{name:'98 条记忆待整理'})).toBeVisible({timeout:3000});
+  await expect(panel.getByText(/AI 会通读待查记忆/)).toBeVisible();
   await expect(panel.getByText('12 月 28 日 03:00 自动整理')).toBeVisible();
   await expect(panel.getByText(/无需手动操作/)).toBeVisible();
   await expect(panel.getByText(/新增或更新 98|旧记录仅保存|上次检查没有新增/)).toHaveCount(0);
@@ -1126,6 +1127,34 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await dialog.getByLabel('每天自动预览').uncheck();
   await expect(clock).toBeDisabled();
   await dialog.getByRole('button',{name:'取消'}).click();
+  await page.setViewportSize({width:1600,height:850});
+  const sample=[
+    ['消息投递失败时保留草稿','精简排查过程，保留可重试条件。'],
+    ['跨设备配对的权限边界','合并两条描述相同授权范围的记忆。'],
+    ['项目用量按任务发起人归属','统计范围暂有分歧，保留两份原文。'],
+    ['连接恢复时核对任务回执','保留断线重连时的核验顺序。'],
+    ['图表时间统一使用北京时间','移除已完成的验证步骤。'],
+    ['临时预览验收记录','只含一次性验收结果，已归档。'],
+  ].map(([title,reason],i)=>{
+    const doc={id:'sample'+i,kind:'memory',title,description:'测试',content:'测试正文',revision:1,keywords:[]};
+    return {action:['simplify','merge','review','simplify','simplify','archive'][i],reason,
+      before:i===1?[doc,{...doc,id:'second'}]:[doc],after:i===2||i===5?[]:[doc],status:i===2?'retained':'applied'};
+  });
+  await page.unroute(detailUrl);
+  await page.route(detailUrl,route=>route.fulfill({json:{...fixture,inventory:{...fixture.inventory,memories:96,pending:0},
+    runs:[{...fixture.runs[0],id:'sample',at:fixture.checked,reviewed:98,proposals:sample,model:'测试模型',calls:1},...fixture.runs]}}));
+  await open();
+  const sampleTable=panel.getByRole('table',{name:'梦境调整记录'});
+  await expect(sampleTable.getByRole('row')).toHaveCount(7);
+  for (const width of [1600,390]) {
+    await page.setViewportSize({width,height:850});
+    expect(await sampleTable.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await panel.getByRole("heading",{name:"记忆已检查"}).click();
+    await panel.screenshot({path:testInfo.outputPath('dream-records-'+width+'.png')});
+    await sampleTable.getByRole('button',{name:/消息投递失败/}).click();
+    await expect(page.getByRole('dialog',{name:'消息投递失败时保留草稿'})).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
   await page.unroute(detailUrl);
   await page.setViewportSize({width:1600,height:850});
   await open();
@@ -1158,12 +1187,17 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
   await expect(panel.getByText('已应用',{exact:true})).toBeVisible();
   await expect(panel.getByText(/记忆 3 → 2/)).toBeVisible();
   await expect(panel.getByRole('button',{name:'重新整理'})).toBeVisible();
-  await panel.getByText('已应用',{exact:true}).click();
-  await expect(panel.getByText('整理前',{exact:true})).toBeVisible();
-  const images=panel.locator('.mermaid-diagram-image');
+  const records=panel.getByRole('table',{name:'梦境调整记录'});
+  await expect(records.getByRole('row')).toHaveCount(2);
+  await records.getByRole('button',{name:'详情'}).click();
+  const detail=page.getByRole('dialog',{name:'代码检查'});
+  await expect(detail.getByText('整理前',{exact:true})).toBeVisible();
+  const images=detail.locator('.mermaid-diagram-image');
   await expect(images).toHaveCount(3);
   await expect(images.last()).toBeVisible();
-  await expect(panel.locator('.markdown-preview').last()).toContainText('避免重复提交');
+  await expect(detail.locator('.markdown-preview').last()).toContainText('避免重复提交');
+  await page.keyboard.press('Escape');
+  await expect(detail).toBeHidden();
   for (const width of [1440,390]){
     await page.setViewportSize({width,height:850});
     await expect(panel.getByRole('button',{name:'撤销本次整理'})).toBeInViewport();
@@ -1171,6 +1205,7 @@ test('梦境 saves daily time, isolates scopes and undoes consolidation on narro
     await panel.screenshot({path:testInfo.outputPath('dream-'+width+'.png')});
   }
   await panel.getByRole('button',{name:'撤销本次整理'}).click();
+  await page.getByRole('button',{name:'确认撤销'}).click();
   await expect(panel.getByText('已撤销',{exact:true}).first()).toBeVisible();
   await panel.getByRole('button',{name:'返回总表'}).click();
   const table=panel.getByRole('table',{name:'项目梦境'});

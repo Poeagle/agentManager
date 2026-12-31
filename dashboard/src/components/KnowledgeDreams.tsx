@@ -1,3 +1,4 @@
+import './KnowledgeDreams.css';
 import {dreamQueries} from '../lib/workspace-queries';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
@@ -11,13 +12,13 @@ import { Dialog } from './Dialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
-const labels = { simplify:'精简', merge:'合并', split:'拆分', skill:'升级 Skill', archive:'归档', review:'分歧与遗漏' };
+const labels = { simplify:'精简', merge:'合并', split:'拆分', skill:'升级 Skill', archive:'归档', review:'保留' };
 function methodLabel(settings:DreamSettings) {
-  const method = settings.ai ? 'AI 按主题整理' : settings.mode==='auto' ? '本地深度去重' : '本地去重';
+  const method = settings.ai ? 'AI 自主整理' : settings.mode==='auto' ? '本地深度去重' : '本地去重';
   return settings.mode==='suggest' ? method+' · 仅预览' : method;
 }
 const triggers = { manual:'手动整理', daily:'每日整理', changes:'变更触发' };
-const status = { preview:'预览', applied:'已应用', undone:'已撤销', retained:'保留来源' };
+const status = { preview:'预览', applied:'已应用', undone:'已撤销', retained:'原文未变' };
 const field = 'rounded-md border border-[var(--border)] bg-[var(--bg-primary)] px-2 py-1.5 disabled:opacity-50';
 const button = field+' inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-tertiary)] whitespace-nowrap';
 const primary = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-4 py-2 font-medium text-white hover:brightness-95 disabled:opacity-50 whitespace-nowrap';
@@ -47,7 +48,7 @@ function Settings({value,models=[],timezone,save,busy,close,error}: {
                 if(!ai) setLocalMode(local);
                 set({...draft,ai,model:ai?draft.model:undefined,mode:preview?'suggest':ai?'smart':local});
               }}>
-              <option value="ai">AI 按主题整理</option>
+              <option value="ai">AI 自主整理</option>
               <option value="smart">本地去重</option>
               {!preview && <option value="auto">本地深度去重</option>}
             </select>
@@ -101,21 +102,30 @@ function Settings({value,models=[],timezone,save,busy,close,error}: {
   </Dialog>;
 }
 
-function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:string;send:Send;busy:boolean}) {
-  const [expanded,setExpanded]=useState(false);
+type Adjustment = {run:DreamRun; index:number; p:DreamProposal; title:string};
+const adjustmentColumns:TableColumn<Adjustment>[]=[
+  {key:'title',title:'记忆标题',value:r=>r.title,filterMode:'text'},
+  {key:'type',title:'类型',value:r=>labels[r.p.action],filterMode:'enum'},
+  {key:'reason',title:'调整原因',value:r=>r.p.reason,filterMode:'text'},
+  {key:'time',title:'整理时间',value:r=>r.run.at,kind:'date',format:v=>time(String(v))},
+  {key:'status',title:'状态',value:r=>status[r.p.status],filterMode:'enum'},
+];
+
+function Proposal({row,send,busy,close}:{row:Adjustment;send:Send;busy:boolean;close:()=>void}) {
+  const {run,index,p,title}=row;
   const documents = (docs:DreamProposal['before']) => docs.map(doc=><div key={doc.kind+doc.id}>
     <p className="mb-1 font-medium">{doc.title}</p>
     <p className={muted}>{doc.description}</p>
     <KnowledgeMarkdown content={doc.content} />
   </div>);
-  return <details onToggle={e=>setExpanded(e.currentTarget.open)} className="group border-t border-[var(--border)] [overflow-wrap:anywhere]">
-    <summary className="flex cursor-pointer list-none items-center gap-2 py-3">
-      <ChevronRight className="shrink-0 group-open:rotate-90" size={13}/>
-      <span className="shrink-0 font-medium">{labels[p.action]}</span>
-      <span className="min-w-0 flex-1">{p.action==='merge' && p.after[0] ? p.after[0].title : [...new Set(p.before.map(d=>d.title))].join('、')}</span>
-      <span className={muted}>{status[p.status]}</span>
-    </summary>
-    {expanded && <div className="space-y-3 pb-4">
+  return <Dialog title={title} size="lg" busy={busy} onClose={close}>
+    <div className="space-y-3 text-ui-13 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-3">
+        <strong>{labels[p.action]} · {status[p.status]}</strong>
+        <time className={muted} dateTime={run.at}>{time(run.at)}</time>
+        {p.status==='applied' && <button className={button+' ml-auto'} disabled={busy}
+          onClick={()=>{send({action:'undo',run:run.id,index});close();}}>撤销此项</button>}
+      </div>
       <p>{p.reason}</p>
       {p.verification && <p className={muted}>复核依据 · {p.verification}</p>}
       <div className="grid gap-2 md:grid-cols-2">
@@ -126,11 +136,8 @@ function Proposal({p,index,run,send,busy}: {p:DreamProposal;index:number;run:str
           {p.action==='archive' && !p.after.length ? '归档该条记忆，可从整理记录撤销。' : documents(p.after)}
         </div></>}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {p.status==='applied' && <button className={button} disabled={busy} onClick={()=>send({action:'undo',run,index})}>撤销此项</button>}
-      </div>
-    </div>}
-  </details>;
+    </div>
+  </Dialog>;
 }
 
 function DreamDetails({scope,projectId,userId,name,back}:{
@@ -168,19 +175,19 @@ function DreamDetails({scope,projectId,userId,name,back}:{
   const preview = settings.mode==='suggest';
   const pending = inventory?.pending;
   const empty = inventory?.memories===0;
-  const warning = runs[0]?.warning;
+  const warning = runs[0]?.warning && !!(pending || inventory?.changedSkills) && checked===runs[0].at;
   const error = mutation.error && mutation.error.message+' 请刷新核对结果。';
   const action = preview?'预览':'整理';
   const title = running ? (preview?'正在生成预览':'正在整理记忆') : empty ? '暂无可整理的记忆' :
-    warning ? '上次整理未完整执行' : pending ? pending+' 条记忆待'+action :
+    pending ? pending+' 条记忆待'+action :
     inventory?.changedSkills ? 'Skill 已更新，等待检查' : preview ? '预览已完成' : '记忆已检查';
-  const ready = !!pending || !!inventory?.changedSkills || !!warning;
+  const ready = !!pending || !!inventory?.changedSkills;
   const schedule = !next ? '自动'+action+'已关闭' : scheduled(next)+' 自动'+(ready?action:'检查');
   const description = running ? '完成后会在下方显示结果。' : empty ?
     (next?'新增记忆后会按计划自动检查。':'新增记忆后可手动检查。') :
     preview ? '仅生成预览，不会修改记忆或 Skill。' :
     !ready ? '暂无待整理内容。重新整理会检查全部记忆并应用变更。' :
-    settings.ai ? '每批检查最多 24 个目标，按用途合并，归档无独特价值的内容。可在记录中撤销。' : '使用本地规则清理重复记忆，变更可撤销。';
+    settings.ai ? 'AI 会通读待查记忆，按需合并、改写或归档。变更可撤销。' : '使用本地规则清理重复记忆，变更可撤销。';
   const topics = data.related ?? [];
   const showTopics = compare && topics.length>0;
   const changes = runs.filter(r=>r.proposals.length || r.warning);
@@ -199,7 +206,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
         onClick={()=>{mutation.reset();setSettingsOpen(true);}}><Settings2 size={15}/>整理设置</button>
     </div>
     <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-primary)]">
-      <div className="flex flex-wrap items-center gap-x-9 gap-y-3 px-4 py-5 sm:px-6 sm:py-6">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6 sm:py-4">
         <div className="min-w-0 flex-[1_1_320px]">
           <h3 className="flex items-center gap-2 text-[1.125rem] font-semibold leading-7" aria-live="polite">
             {running ? <LoaderCircle className="animate-spin text-[var(--accent)]" size={20}/> :
@@ -241,7 +248,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
         </> : <>
           {!runs.length && !checked && <p className={'py-8 text-center '+muted}>暂无整理记录</p>}
           {quietFirst && quiet}
-          {changes.map((run,i)=><Run key={run.id} run={run} first={!i} send={send} busy={busy}/>)}
+          {changes.length>0 && <Adjustments key={changes[0].id} runs={changes} send={send} busy={busy}/>}
           {!quietFirst && quiet}
         </>}
       </div>
@@ -272,40 +279,58 @@ function QuietChecks({checks,checked}:{checks:DreamRun[];checked?:string}) {
   </details>;
 }
 
-function Run({run,first,send,busy}:{run:DreamRun;first:boolean;send:Send;busy:boolean}) {
-  const [open,setOpen] = useState(first);
-  const applied = run.proposals.filter(p=>p.status==='applied');
-  const delta = applied.reduce((sum,p)=>sum+p.after.filter(d=>d.kind==='memory').length-p.before.filter(d=>d.kind==='memory').length,0);
-  const counts = new Map<string,number>();
-  for (const p of applied) counts.set(labels[p.action],(counts.get(labels[p.action]) ?? 0)+1);
-  const effects = Array.from(counts,([label,n])=>label+' '+n+(label==='合并'?' 组':' 项'));
-  const retained = run.proposals.filter(p=>p.status==='retained').length;
-  const previews = run.proposals.filter(p=>p.status==='preview').length;
-  if (previews) effects.push('预览 '+previews+' 项');
-  if (retained) effects.push('保留原文 '+retained+' 组');
-  if (run.proposals.some(p=>p.status==='undone')) effects.push('已撤销');
-  return <section>
-    <div className="flex flex-wrap items-center gap-x-4 py-2.5">
-      <button aria-expanded={open} className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1 py-1 text-left"
-        onClick={()=>setOpen(!open)}>
-        <ChevronRight size={15} className={open?'rotate-90':''}/>
-        <span className="font-semibold">{effects.join(' · ') || '整理未完成'}</span>
-        {!!delta && <span className={muted}>记忆 {run.count} → {run.count+delta}</span>}
-        <time dateTime={run.at} className={muted+' ml-auto text-xs tabular-nums'}>{time(run.at)}</time>
-      </button>
-      {!!applied.length && <button disabled={busy} className={'inline-flex items-center gap-1 py-1 text-xs hover:text-[var(--accent)] '+muted}
-        onClick={()=>send({action:'undo',run:run.id})}><RotateCcw size={13}/>撤销本次整理</button>}
+function Adjustments({runs,send,busy}:{runs:DreamRun[];send:Send;busy:boolean}) {
+  const [id,select]=useState(runs[0].id);
+  const [detail,show]=useState<Adjustment>();
+  const [confirm,setConfirm]=useState(false);
+  const current=runs.find(r=>r.id===id);
+  const rows=(current?[current]:runs).flatMap(run=>run.proposals.map((p,index)=>({
+    run,index,p,title:p.action==='merge' && p.after[0] ? p.after[0].title : [...new Set(p.before.map(d=>d.title))].join('、'),
+  })));
+  const model=useTableModel(rows,adjustmentColumns);
+  const applied=rows.filter(r=>r.p.status==='applied');
+  const delta=applied.reduce((n,{p})=>n+p.after.filter(d=>d.kind==='memory').length-p.before.filter(d=>d.kind==='memory').length,0);
+  return <section className="dream-adjustments py-3">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3">
+      <select className={field+' max-w-full'} aria-label="整理批次" value={id} disabled={busy} onChange={e=>select(e.target.value)}>
+        <option value="">全部整理记录</option>
+        {runs.map(r=><option key={r.id} value={r.id}>{time(r.at)} · {triggers[r.trigger]}</option>)}
+      </select>
+      <span className="font-medium">{rows.length} 项记录 · 已应用 {applied.length} 项</span>
+      {current && <>
+        {!!delta && <span>记忆 {current.count} → {current.count+delta}</span>}
+        <span className={muted+' text-xs'}>{[
+          current.reviewed!==undefined && '检查 '+current.reviewed+' 条',
+          current.model ?? (current.modelSource==='account'?'账号模型':current.modelSource?'平台辅助模型':''),
+          current.calls!==undefined && current.calls+' 次调用',
+          current.elapsedMs!==undefined && Math.ceil(current.elapsedMs/1000)+' 秒',
+        ].filter(Boolean).join(' · ')}</span>
+        {!!applied.length && <button disabled={busy} className={button+' ml-auto'} onClick={()=>setConfirm(true)}>
+          <RotateCcw size={13}/>撤销本次整理</button>}
+      </>}
     </div>
-    {open && <div className="pb-2 sm:pl-6">
-      <p className={muted+' pb-3 text-xs'}>{triggers[run.trigger]}
-        {run.reviewed!==undefined && ' · '+(run.incremental?'增量检查 ':run.warning && run.reviewed<run.count?'已检查 ':'全量检查 ')+run.reviewed+' 条'}
-        {run.modelSource && ' · '+(run.modelSource==='account'?'账号模型':'平台辅助模型')+' '+(run.model ?? '')}
-        {run.calls!==undefined && ' · '+run.calls+' 次调用'}
-        {run.elapsedMs!==undefined && ' · '+Math.ceil(run.elapsedMs/1000)+' 秒'}
-      </p>
-      {run.warning && <p className="pb-3 text-[var(--error)]">{run.warning}</p>}
-      {run.proposals.map((p,index)=><Proposal key={index+p.status} p={p} index={index} run={run.id} send={send} busy={busy}/>)}
-    </div>}
+    {current?.warning && <p className={'mb-3 flex items-start gap-2 text-xs '+muted}>
+      <CircleAlert size={14} className="shrink-0"/>{current.warning}</p>}
+    {rows.length>0 && <DataTable label="梦境调整记录" model={model} fitWidth actions actionsWidth={68}
+      resetPageKey={id} empty={!model.rows.length} emptyMessage="暂无匹配的调整记录">
+      {model.rows.map(row=><tr key={row.run.id+':'+row.index}>
+        <td><button className="block w-full truncate text-left font-medium hover:underline" title={row.title}
+          onClick={()=>show(row)}><span className="dream-mobile-action">{labels[row.p.action]}</span>{row.title}</button></td>
+        <td>{labels[row.p.action]}</td>
+        <td className={'truncate '+muted} title={row.p.reason}>{row.p.reason}</td>
+        <td className={muted}><time dateTime={row.run.at}>{time(row.run.at)}</time></td>
+        <td className={row.p.status==='applied'?'text-[var(--usage-low)]':muted}>{status[row.p.status]}</td>
+        <td><button type="button" className="py-1 text-[var(--accent-ink)] hover:underline" onClick={()=>show(row)}>详情</button></td>
+      </tr>)}
+    </DataTable>}
+    {detail && <Proposal row={detail} send={send} busy={busy} close={()=>show(undefined)}/>}
+    {confirm && current && <Dialog title="撤销本次整理" onClose={()=>setConfirm(false)}>
+      <p>将撤销 {time(current.at)} 的全部 {applied.length} 项已应用调整，包括被筛选隐藏的条目。</p>
+      <div className="mt-4 flex justify-end gap-2">
+        <button className={button} onClick={()=>setConfirm(false)}>取消</button>
+        <button className={primary} disabled={busy} onClick={()=>{send({action:'undo',run:current.id});setConfirm(false);}}>确认撤销</button>
+      </div>
+    </Dialog>}
   </section>;
 }
 
@@ -315,10 +340,11 @@ type Row = ProjectRef & {data?:DreamSummary;result:string;error?:string};
 function resultText(data:DreamSummary) {
   const {inventory,latest,checked,settings} = data;
   if (!inventory.memories && !latest?.applied) return '暂无可整理记忆';
-  if (latest?.warning) return latest.applied ? '已应用 '+latest.applied+' 项 · 有提示' : '检查有提示';
   if (!checked) return settings.enabled ? '待首次检查' : '尚未检查';
   if (!latest) return inventory.pending ? '待检查' : '已检查';
   if (checked>latest.at) return '无新增或更新';
+  if (latest.warning && (inventory.pending || inventory.changedSkills))
+    return latest.applied ? '已应用 '+latest.applied+' 项 · 待继续' : '待继续检查';
   if (latest.retained) return (latest.applied?'已应用 '+latest.applied+' 项 · ':'')+'保留 '+latest.retained+' 组';
   if (latest.applied) return '已应用 '+latest.applied+' 项';
   if (latest.preview) return '仅预览 '+latest.preview+' 项';
@@ -348,7 +374,7 @@ export function KnowledgeDreams({scope,projects,userId}:{
   }));
   const model = useTableModel<Row>(rows,columns,{key:'memories',direction:'desc'});
   const active = projects.find(p=>p.id===selected);
-  if (platform || active) return <DreamDetails scope={scope} projectId={active?.id ?? ''} userId={userId}
+  if (platform || active) return <DreamDetails key={JSON.stringify([scope,active?.id,userId])} scope={scope} projectId={active?.id ?? ''} userId={userId}
     name={active?.name ?? '全平台'} back={active ? ()=>setSelected(undefined) : undefined}/>;
   return <>
     <DataTable label="项目梦境" model={model} minWidth={890} empty={!model.rows.length}

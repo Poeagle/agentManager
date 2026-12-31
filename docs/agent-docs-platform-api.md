@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.89.0 起，`memory.dream` 定时整理与 `pendingOnly=true` 同轮处理所有待查版本，模型按需读取关联正文。指定 `items` 的试跑仍严格限制在所选版本内。未处理的记忆保持待查，参见[梦境](tab-memory-and-knowledge.md#梦境)。
+
 7.87.0 起，用户环境授权沿用 `user.codex_accounts` 和 `user.update_codex_accounts`。列表来自所有注册了独立授权目标的适配器，按 `agent_id` 识别来源。用户及设置读写权限保持不变。提交转发行自身 ID 返回 400，改用该行的 grant_id 更新来源授权。会话切换按返回的模型记录保留 Provider 标识。
 
 7.85.0 起，网页管理员可用 `Prefer: respond-async` 后台安装、更新或卸载程序。具备设置读权限的用户通过 `agent_program.progress` 查询阶段、耗时和结果。见[后台操作与进度](../server/src/data/agent-skills/agent-docs/references/engine.md#agent-程序管理)。

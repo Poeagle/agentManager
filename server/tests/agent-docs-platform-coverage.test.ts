@@ -1235,7 +1235,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间',method:'POST'},headers});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
-  for(const [q,endpoint_id] of [['跨项目查询梦境','GET '+url],['跨项目整理记忆','POST '+url],
+  for(const [q,endpoint_id] of [['跨项目查询梦境','GET '+url],['跨项目整理记忆','POST '+url],['梦境自主整理','POST '+url],
       ['跨项目更新记忆和 Skill','POST /api/agent-docs/knowledge/:scope/revisions']]) {
     const results=await app.inject({url:'/api/agent-docs/apis',query:{q,method:endpoint_id.split(' ')[0]},headers});
     expect(results.json().endpoints[0]).toMatchObject({endpoint_id,access:'tab'});
@@ -1253,7 +1253,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   expect(detail.json().endpoint.request.command.description).toContain('items:[{id,revision}]');
   const edit=await app.inject({url:'/api/agent-docs/apis',query:{q:'逐条精简记忆',method:'POST'},headers});
   expect(edit.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
-  expect(detail.json().endpoint.request.command.description).toContain('coverage per source');
+  expect(detail.json().endpoint.request.command.description).toContain('all pending versions in one run');
   expect(detail.json().endpoint.request.command.description).toContain('pendingOnly=true');
   for (const action of ['apply','dismiss']) {
     const payload={version:0,command:{action,run:'00000000-0000-4000-a000-000000000000',index:0}};

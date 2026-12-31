@@ -17,7 +17,6 @@ export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'check
   daily?: string;
   format: 2;
   policy?: 1|2;
-  cursor?: string;
   nextCheck?: Record<string,number>;
   seen: Record<string, number>;
 };
@@ -154,7 +153,6 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
     let token: string | undefined;
     let nextCheck:Record<string,number>={};
     const checked = new Map<string,boolean>();
-    let cursor:string|undefined;
     let seen: DreamLog['seen'] = {};
     const today = localDateKey(now,timezone());
     if (cmd.action === 'settings' && cmd.settings.model) {
@@ -196,29 +194,18 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
       if (selected && selected.length!==selection?.length) throw stale();
       const full = trigger === 'manual' && !cmd.pendingOnly && !selection;
       const all = full || changed.some(d=>d.kind==='skill');
-      // Rotate through pending IDs, so a timeout or malformed first result cannot starve the tail.
-      const queue = selected ?? (all ? memories : changed);
-      const start = log?.policy===2 ? Math.max(0,queue.findIndex(d=>d.id===log.cursor)) : 0;
-      const ordered = [...queue.slice(start),...queue.slice(0,start)];
-      const batch = settings.ai && !full ? ordered.slice(0,24) : ordered;
-      cursor=ordered[batch.length]?.id;
-      const outstanding = new Set(ordered.slice(batch.length).map(key));
-      seen = Object.fromEntries(docs.filter(d=>!outstanding.has(key(d))).map(d=>[key(d),d.revision]));
-      if (selected) {
-        cursor=log?.cursor;
-        for (const d of changed) if (!selected.includes(d)) delete seen[key(d)];
-      }
+      const reviewed = selected ?? (all ? memories : changed.filter(d=>d.kind==='memory'));
+      seen = Object.fromEntries(docs.map(d=>[key(d),d.revision]));
+      if (selected) for (const d of changed) if (!selected.includes(d)) delete seen[key(d)];
       if (selected || full || changed.length) {
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
-        const incremental = batch.length < memories.length ? new Set(batch.map(d=>d.id)) : undefined;
-        const reviewed = batch;
-        run.targets=batch.map(({id,revision})=>({id,revision}));
+        const incremental = reviewed.length < memories.length ? new Set(reviewed.map(d=>d.id)) : undefined;
+        run.targets=reviewed.map(({id,revision})=>({id,revision}));
         nextCheck={...log?.nextCheck};
         for (const d of reviewed) delete nextCheck[key(d)];
         run.incremental = !!incremental && reviewed.length < memories.length;
-        // Exact duplicates of verified Skills need no model rewrite.
         const eligible = docs.filter(d=>d.kind==='skill' || ((!selected || selected.includes(d)) && !snapshot.evidence.get(d.id)?.disputed));
-        planDream(eligible,run,incremental,snapshot.validated,settings.ai);
+        if (!settings.ai) planDream(eligible,run,incremental,snapshot.validated);
         for (const doc of reviewed) if (snapshot.evidence.get(doc.id)?.disputed && run.proposals.length<100)
           run.proposals.push({action:'review',reason:'当前版本有失败、纠正或失效反馈，需核实后修订。',before:[doc],after:[],status:'retained'});
         const pending = settings.ai && memories.length
@@ -259,7 +246,6 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         if (trigger === 'daily') log.daily = today;
         if (run) {
           log.policy=2;
-          log.cursor=cursor;
           if (changedKeys.size) {
             const skillsChanged=[...changedKeys].some(k=>k.startsWith('skill:'));
             for (const k of changedKeys) delete seen[k];
