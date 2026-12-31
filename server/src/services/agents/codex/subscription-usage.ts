@@ -27,11 +27,14 @@ export function initSubscriptionUsage(db: Database.Database) {
       FROM sessions s JOIN projects p ON p.id=s.project_id
       WHERE s.agent_id IN ('deepseek','opencode','pi') AND s.agent_environment_id GLOB 'provider:_sub_*'
         AND s.native_session_id IS NOT NULL;`);
-  // Take one migration snapshot before the gateway starts recording
-  // individual API calls. A journal row must still match its original binding.
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_usage_import') WHERE name='api_account'").get()) {
+  // Snapshot once, before the gateway starts. Older installations already
+  // metered local/linked routes, but skipped direct provider: requests. The
+  // import index marks that second cutoff; journal sequence dedupes old rows.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='subscription_import_account'").get()) {
     db.transaction(()=>{
-      db.exec('ALTER TABLE subscription_usage_import ADD COLUMN api_account TEXT');
+      const upgrade=!!db.prepare("SELECT 1 FROM pragma_table_info('subscription_usage_import') WHERE name='api_account'").get();
+      if(!upgrade)db.exec('ALTER TABLE subscription_usage_import ADD COLUMN api_account TEXT');
+      db.exec('CREATE INDEX subscription_import_account ON subscription_usage_import(api_account)');
       const aliases=apiSources().flatMap(p=>typeof p.fields.sourceBinding==='string'
         ? [{binding:p.fields.sourceBinding,account:'provider:'+p.id}] : []);
       db.prepare(`INSERT INTO subscription_usage_import
@@ -43,12 +46,13 @@ export function initSubscriptionUsage(db: Database.Database) {
             ELSE s.agent_environment_id END) AS target_account
           FROM sessions s LEFT JOIN json_each(@aliases) a ON a.value->>'$.binding'=s.agent_environment_id
           WHERE s.native_session_id IS NOT NULL AND s.agent_id IN (SELECT value FROM json_each(@agents))
+            AND (NOT @upgrade OR s.agent_environment_id GLOB 'provider:*')
         )
         SELECT s.agent_id,s.native_session_id,s.agent_environment_id,s.created_by_user_id,p.path,0,@cutoff,
           EXISTS(SELECT 1 FROM session_user_access a WHERE a.session_id=s.id),s.target_account
         FROM bindings s JOIN projects p ON p.id=s.project_id
         WHERE s.target_account GLOB 'provider:*' AND s.target_account NOT GLOB 'provider:_sub_*'`)
-        .run({agents:JSON.stringify(apiSourceAgents()),aliases:JSON.stringify(aliases),cutoff:Date.now()});
+        .run({upgrade:Number(upgrade),agents:JSON.stringify(apiSourceAgents()),aliases:JSON.stringify(aliases),cutoff:Date.now()});
     })();
   }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_receipts') WHERE name='customer_key_id'").get()) {

@@ -451,6 +451,46 @@ describe('Codex account environments and platform ACLs',()=>{
    }
   }finally{await usageReports.stopUsageReports();}
  },30000);
+ it('recovers only missing direct shared-key turns after the first API import, once',async()=>{
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {homeFor,Journal}=await import('../src/services/agents/stdio/history.js');
+  const db=getDb(),env='provider:shared';
+  // Simulate an installation which already completed the original migration.
+  const write=(id:string,name:string,offset=-60000)=>{
+    const log=new Journal(homeFor('freehand',id));
+    try{
+      const at=new Date(Date.now()+offset).toISOString();
+      log.save({id:name,role:'assistant',phase:'final_answer',timestamp:at,statistics:{
+        tokens:{total_tokens:110},requests:2,complete:true,item_at:at,
+      }} as any);
+    }finally{log.close();}
+  };
+  const direct=randomUUID(),linked=randomUUID();
+  for(const [id,binding] of [[direct,env],[linked,'linked:freehand:shared']]){
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+      VALUES(?,'p','test','released','session','freehand','freehand',?,?,?)`).run(id,id,owner.id,binding);
+    const log=new Journal(homeFor('freehand',id),true);
+    try{log.bind({owner:owner.id,remote:'test',environment:binding,model:'m'});}finally{log.close();}
+    write(id,'original');
+  }
+  db.exec('DROP TABLE IF EXISTS subscription_usage_import');
+  initAccountStatus();
+  importSubscriptionUsage(env);
+  const count=()=>db.prepare(`SELECT sum(requests) FROM subscription_receipts WHERE account=?`).pluck().get(env);
+  expect(count()).toBe(4);
+  db.exec('DROP INDEX IF EXISTS subscription_import_account');
+  write(direct,'missing');
+  write(linked,'already-metered');
+  initAccountStatus();
+  write(direct,'after-cutoff',60000);
+  importSubscriptionUsage(env);
+  expect(count()).toBe(6);
+  write(direct,'metered-live');
+  initAccountStatus();
+  importSubscriptionUsage(env);
+  expect(count()).toBe(6);
+ });
  it('combines API key usage across engines without re-counting imported turns or crossing credentials',async()=>{
   const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
   const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
