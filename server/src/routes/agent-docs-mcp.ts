@@ -726,7 +726,7 @@ const tabIdentityFields = new Set(['tabs.tab_id','tabs.project_id','tabs.agent_i
 function agentCapabilityRegistry(call: TabApi) {
   const tools = new Map<string, AgentCapability>();
   const register = <Schema extends z.ZodObject>(name: keyof typeof actionContracts, config: {
-    description: string; inputSchema: Schema; annotations: ToolAnnotations;
+    description: string; summary?: string; inputSchema: Schema; annotations: ToolAnnotations;
   }, invoke: (input: z.output<Schema>) => Promise<CallToolResult> | CallToolResult) => {
     const contract: Record<string, ActionFields> = actionContracts[name];
     tools.set(name, { name, ...config, contract, invoke: async input => {
@@ -764,6 +764,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
+    summary: `Search with query or read the selected item_id. Use project_id for another authorized project. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision.`,
     description: `Use project_id to target an authorized project, including dream reads, runs, settings and undo. Skip routine work. Search before adding. Use read_match or read the selected item_id. Replace only changed decisions. Wrapping the prior body with new paragraphs returns 409. Never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
@@ -774,6 +775,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
+    summary: 'Record evidence of recurring issues or reusable fixes. Review only on request. Delete only with authorization.',
     description: 'Complete and check the current delivery first. Record recurring impact, verified reusable improvements or a concrete workflow, prompt, tool or Skill defect even on its first occurrence. Resolved cases qualify under the same criteria. Skip one-off omissions fixed after one reminder. Review only on request. Delete only with authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
@@ -856,6 +858,7 @@ function agentCapabilityRegistry(call: TabApi) {
 interface AgentCapability {
   name: keyof typeof actionContracts;
   description: string;
+  summary?: string;
   inputSchema: z.ZodObject;
   annotations: ToolAnnotations;
   contract: Record<string, ActionFields>;
@@ -978,8 +981,10 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
 
 // Only static tool definitions are reusable. The registry, authorization
 // closures, requests and results remain local to the caller.
-const schemas = new WeakMap<AgentCapability['inputSchema'], Map<string,Tool['inputSchema']>>();
-function toolInputSchema(tool: AgentCapability, action?: string): Tool['inputSchema'] {
+const listing = Symbol('tools/list');
+type SchemaKey = string | typeof listing;
+const schemas = new WeakMap<AgentCapability['inputSchema'], Map<SchemaKey,Tool['inputSchema']>>();
+function toolInputSchema(tool: AgentCapability, action?: SchemaKey): Tool['inputSchema'] {
   let cached=schemas.get(tool.inputSchema);
   if(!cached)schemas.set(tool.inputSchema,cached=new Map());
   const key=action??'';
@@ -991,14 +996,25 @@ function toolInputSchema(tool: AgentCapability, action?: string): Tool['inputSch
   return schema;
 }
 
-function buildInputSchema(tool: AgentCapability, action?: string): Tool['inputSchema'] {
+// Expose every argument and its type to clients that generate function signatures.
+// Keep routing, consent and retry hints in the list. Detailed help uses the original schema.
+const listedHints = new Set([
+  'action', 'request_id', 'select', 'query', 'query_text', 'read_match', 'item_id', 'base_revision', 'keywords',
+  'reply_to', 'intent', 'target_tab_ids', 'direct_reply', 'cleanup_completed', 'reviewed_result_id',
+  'scope', 'owner_id', 'tool_action', 'arguments', 'limit',
+]);
+function buildInputSchema(tool: AgentCapability, action?: SchemaKey): Tool['inputSchema'] {
   const schema = tool.inputSchema;
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
     // Keep field constraints inline for clients except recursive schedule conditions.
     reused: schema === scheduledTasks ? 'ref' : 'inline',
+    override({path, jsonSchema}) {
+      if (action === listing && !listedHints.has(String(path.at(-1)))) delete jsonSchema.description;
+    },
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
+  if (action === listing) return { ...parameters, type: 'object', properties };
   // Draft 7 dependencies keep the root object flat for function-calling clients.
   // The same action table drives runtime validation and discoverable requirements.
   function constraints(name:string): Record<string, unknown> & {properties?: Record<string,unknown>} {
@@ -1128,7 +1144,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: visibleTools(tools).map(([name, tool]) => ({
-        name, description: tool.description, annotations: tool.annotations, inputSchema: toolInputSchema(tool),
+        name, description: tool.summary ?? tool.description, annotations: tool.annotations, inputSchema: toolInputSchema(tool, listing),
       })),
     }));
     server.setRequestHandler(CallToolRequestSchema, ({ params: { name, arguments: args } }) => {

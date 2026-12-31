@@ -432,8 +432,12 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
   try {
     const client = await clients.connect('dev-two');
     const call = (action: string, args: object) => client.callTool({name:'feedback',arguments:{action,...args}});
-    const feedbackTool = (await client.listTools()).tools.find(tool=>tool.name==='feedback');
-    expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
+    const listed = (await client.listTools()).tools.find(tool=>tool.name==='feedback')!;
+    expect(listed.description).toContain('Delete only with authorization');
+    const feedbackTool = (await client.callTool({ name:'platform_api', arguments:{
+      action:'describe_tool', tool:'feedback', tool_action:'record',
+    }})).structuredContent as unknown as typeof listed;
+    expect(listed.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
     expect(feedbackTool?.description).toContain('Complete and check the current delivery first');
     expect(feedbackTool?.description).toContain('Skip one-off omissions fixed after one reminder');
     expect(feedbackTool?.description).toContain('a concrete workflow, prompt, tool or Skill defect even on its first occurrence');
@@ -1329,7 +1333,10 @@ it.each(['memory', 'skill'])('preserves omitted %s keywords and clears only an e
     expect((await write(2, [])).structuredContent).toMatchObject({ item: { revision: 3, keywords: [] } });
     expect((await write(3, ['新词'])).structuredContent).toMatchObject({ item: { revision: 4, keywords: ['新词'] } });
     const tool = (await client.listTools()).tools.find(tool => tool.name === name)!;
-    if (name === 'memory') expect(tool.description).toMatch(/12.*80.*omit.*keep.*\[\].*clear/i);
+    if (name === 'memory') {
+      const help = await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:name,tool_action:'add'}});
+      expect(help.structuredContent!.description).toMatch(/12.*80.*omit.*keep.*\[\].*clear/i);
+    }
     expect(tool.inputSchema.properties?.keywords).toMatchObject({
       maxItems: 12, description: expect.stringMatching(/12.*80.*omit.*keep.*\[\].*clear/i),
     });
@@ -1364,7 +1371,9 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(memoryTool.inputSchema.properties?.keywords).toMatchObject({description:expect.stringContaining('add, update and merge')});
     expect(await first.callTool({name:'memory',arguments:{action:'search',scope:'project',keywords:['推送']}}))
       .toMatchObject({isError:true,structuredContent:{status_code:400,fields:['keywords']}});
-    expect(memoryTool.inputSchema.properties?.content).toMatchObject({
+    expect(memoryTool.inputSchema.properties?.content).not.toHaveProperty('description');
+    const help = await first.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'memory',tool_action:'add'}});
+    expect((help.structuredContent!.inputSchema as typeof memoryTool.inputSchema).properties?.content).toMatchObject({
       description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
     });
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
@@ -1382,8 +1391,8 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents','switch_environment',['tab_id','request_id','environment_id','expected_native_id']],
       ['memory','read',['item_id']],['platform_api','search',['query_text']],['projects','read',['project_id']],
     ] as const) {
-      const rules=tools.find(tool=>tool.name===name)!.inputSchema.dependencies as {action:{oneOf:Array<{properties:{action:{const:string}};required?:string[]}>}};
-      expect(rules.action.oneOf.find(rule=>rule.properties.action.const===action)?.required).toEqual(required);
+      const detail = await first.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:name,tool_action:action}});
+      expect(detail.structuredContent!.inputSchema).toMatchObject({required:['action',...required]});
     }
     expect(tools.find(t=>t.name==='skill')!.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('catalog Skill with source and skill_id')});
     expect(tools.find(t=>t.name==='feedback')!.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('happened, impact and evidence')});
@@ -4941,17 +4950,17 @@ it('validates action-specific requirements in published schemas and on deferred 
   try {
     const client=await clients.connect('dev-one');
     const validate=(schema:object)=>new AjvJsonSchemaValidator().getValidator(schema);
-    const agents=validate((await client.listTools()).tools.find(t=>t.name==='agents')!.inputSchema);
+    const describe=async(tool:string,tool_action?:string)=>validate((await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool,tool_action}})).structuredContent!.inputSchema as object);
+    const agents=await describe('agents');
     expect.soft(agents({action:'read'}).valid).toBe(false);
     expect(agents({action:'read',tab_id:'dev-one',project_id:'p'}).valid).toBe(false);
     expect(agents({action:'read',tab_id:'dev-one'}).valid).toBe(true);
-    const describe=async(tool:string,tool_action?:string)=>validate((await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool,tool_action}})).structuredContent!.inputSchema as object);
     for (const check of [await describe('history'),await describe('history','search')]) {
       expect.soft(check({action:'search',query:'word',regex:'word'}).valid).toBe(false);
       expect(check({action:'search',query:'  ',regex:'word'}).valid).toBe(true);
     }
     const scheduled=await describe('scheduled_tasks');
-    const platform=validate((await client.listTools()).tools.find(t=>t.name==='platform_api')!.inputSchema);
+    const platform=await describe('platform_api');
     for(const file of ['mcp','run-results']){
       const source=await readFile(new URL('../src/data/agent-skills/agent-docs/references/'+file+'.md',import.meta.url),'utf8');
       const examples=[...source.matchAll(/^```jsonl\n([\s\S]*?)^```/gm)].flatMap(match=>match[1].trim().split('\n'));
@@ -4988,7 +4997,6 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
   const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
   try {
     const client=await clients.connect('dev-one');
-    const tools=(await client.listTools()).tools;
     for(const [name,bad,good] of [
       ['memory',[{action:'access',scope:'project',item_id:'example'},
         {action:'grant',scope:'private-platform',project_id:'p',item_id:'example',recipient_id:'me'}],
@@ -5032,7 +5040,7 @@ it('matches conditional selectors, read/write arguments and blank strings in pub
       ],[{action:'call',endpoint_id:'get /api/scheduled-tasks'}, {action:'call',endpoint_id:'PATCH /api/scheduled-tasks/:id',request_id:'write'}]],
     ] as const) {
       {
-        const schema=tools.find(t=>t.name===name)!.inputSchema;
+        const schema=(await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:name}})).structuredContent!.inputSchema as object;
         const check=new AjvJsonSchemaValidator().getValidator(schema);
         for(const sample of bad) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(false);
         for(const sample of good) expect.soft(check(sample).valid,JSON.stringify(sample)).toBe(true);
@@ -5179,6 +5187,40 @@ it('guides memory.add recovery without echoing user values or executing the exam
     expect(nested.structuredContent).toMatchObject({usage:{tool:'history',example:{action:'read',message_id:expect.any(String)}}});
     const unknown = await client.callTool({name:'memory',arguments:{action:'__proto__'}});
     expect(unknown.structuredContent).toMatchObject({usage:{actions:expect.arrayContaining(['add'])}});
+  } finally { await clients.close(); }
+});
+
+it('lists compact signatures and defers action rules without weakening direct calls', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const {tools} = await client.listTools();
+    const validator = new AjvJsonSchemaValidator();
+    const api = (args:Record<string,unknown>) => client.callTool({name:'platform_api', arguments:args});
+    let detailedBytes = 0;
+    for (const {name:tool,inputSchema} of tools) {
+      const full = (await api({action:'describe_tool',tool})).structuredContent!;
+      const schema = full.inputSchema as typeof inputSchema;
+      detailedBytes += Buffer.byteLength(JSON.stringify(schema));
+      expect(schema.dependencies,tool).toHaveProperty('action.oneOf');
+      expect.soft(inputSchema,tool).not.toHaveProperty('dependencies');
+      expect(inputSchema.required,tool).toEqual(schema.required);
+      expect(Object.keys(inputSchema.properties!),tool).toEqual(Object.keys(schema.properties!));
+      const check = validator.getValidator(inputSchema);
+      const actions = (schema.properties!.action as {enum:string[]}).enum;
+      for (const tool_action of actions) {
+        const detail = (await api({action:'describe_tool',tool,tool_action,select:['example','via']})).structuredContent!;
+        expect(check(detail.example).valid,tool+'.'+tool_action).toBe(true);
+        expect(detail.via).toBe('direct');
+      }
+    }
+    const bytes = Buffer.byteLength(JSON.stringify(tools));
+    expect(bytes).toBeLessThan(detailedBytes * 0.55);
+    expect((await client.listTools()).tools).toEqual(tools);
+    const missing = await client.callTool({name:'agents',arguments:{action:'read'}});
+    expect(missing).toMatchObject({isError:true,structuredContent:{status_code:400,fields:['tab_id'],usage:{example:{action:'read',tab_id:expect.any(String)}}}});
+    const direct = await client.callTool({name:'agents',arguments:{action:'read',tab_id:'dev-two'}});
+    expect(direct.isError).not.toBe(true);
   } finally { await clients.close(); }
 });
 

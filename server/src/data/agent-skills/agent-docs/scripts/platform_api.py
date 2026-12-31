@@ -38,9 +38,9 @@ def parse_args():
     search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
     describe = commands.add_parser("describe-api", help="Read one API definition by endpoint ID")
     describe.add_argument("endpoint_id")
-    tool = commands.add_parser("describe-tool", help="Read the live MCP schema and example for one action")
+    tool = commands.add_parser("describe-tool", help="Read the full MCP tool schema or a single action with its example")
     tool.add_argument("tool")
-    tool.add_argument("tool_action")
+    tool.add_argument("tool_action", nargs="?")
     for command in ("list-projects", "list-scheduled-tasks"):
         listing = commands.add_parser(command)
         listing.add_argument("--query", help="Filter by name")
@@ -275,7 +275,9 @@ def make_request(args):
         if args.method:
             query["method"] = args.method
     elif command == "describe-tool":
-        arguments = {"action": "describe_tool", "tool": args.tool, "tool_action": args.tool_action}
+        arguments = {"action": "describe_tool", "tool": args.tool}
+        if args.tool_action is not None:
+            arguments["tool_action"] = args.tool_action
         payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": "platform_api", "arguments": arguments}}
         return "/mcp", "", json.dumps(payload).encode()

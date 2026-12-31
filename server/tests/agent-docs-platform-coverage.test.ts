@@ -1099,6 +1099,10 @@ it.each(agentDescriptors().map(agent=>agent.id))('exposes live tool help and val
       action:'search',query_text:'查询 memory.add 必填参数',method:'POST',limit:1,
     }});
     expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id:'POST /api/agent-docs/mcp'}]});
+    const full = JSON.parse(await python(['describe-tool','memory'],{}));
+    expect(full.inputSchema.dependencies.action.oneOf).toEqual(expect.arrayContaining([
+      expect.objectContaining({properties:expect.objectContaining({action:{const:'add'}})}),
+    ]));
     const help = JSON.parse(await python(['describe-tool','memory','add'],{}));
     expect(help.via).toBe('direct');
     const {request_id,item_id,...incomplete} = help.example;

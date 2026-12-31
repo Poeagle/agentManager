@@ -19,7 +19,7 @@
 | `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己有权控制的 agent。 |
 | `tab-environments` | `GET /tabs/{tab_id}/environments` | 查看 Codex 当前账号、可切换账号和目标模型。 |
 | `switch-tab-environment` | `POST /tabs/{tab_id}/environments` | 切换自己有权控制的空闲 Codex agent，保留原生历史及原模型和推理强度。可成对显式覆盖模型和推理强度。 |
-| `describe-tool memory add` | `POST /mcp` | 查询任一工具的指定动作，读取参数、示例和调用方式。 |
+| `describe-tool memory add` | `POST /mcp` | 查询指定动作的参数、示例和调用方式。省略动作名可读取整个工具的完整定义。 |
 | `call-batch` | `POST /invoke-batch` | 批量调用受支持的工具动作，读每项的接口及业务结果。 |
 | `channel-update` | `POST /channel-update` | 从标准输入读取 request_id、channel-notices 返回的 message_id 和 text，回复当前 QQ 或企微聊天。 |
 | `channel-notices`、`continue-channel-notice` | `GET /channel-notices`、`POST /channel-notices/continue` | 查企微通知候选并用返回的消息和路由 ID 续接。 |

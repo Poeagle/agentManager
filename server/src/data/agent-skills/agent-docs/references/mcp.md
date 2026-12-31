@@ -8,15 +8,21 @@
 
 ## 按需加载工具
 
-任一平台工具都可以按动作查用法。已知参数直接调用。比如保存项目记忆前，向 `platform_api` 传入
+`tools/list` 提供动作、参数类型和关键提示。已知参数直接调用。需要了解组合限制或写法时，按动作查用法。例如向 `platform_api` 查询保存项目记忆的参数。
+
+```json
+{"action":"describe_tool","tool":"memory","tool_action":"add","select":["example","via"]}
+```
+
+需要这项操作的完整参数和约束时，省略 `select`。
 
 ```json
 {"action":"describe_tool","tool":"memory","tool_action":"add"}
 ```
 
-只缺调用写法时，加 `"select":["example","via"]`。只缺某个字段的格式时，可传 `"select":["inputSchema.properties.item_id"]`。一次查询即可，不需要先列工具。省略 `select` 获取完整定义。
+只缺某个字段的格式时，可传 `"select":["inputSchema.properties.item_id"]`。一次查询即可，不需要先列工具。需要在客户端预先校验整个工具时，用 `{"action":"describe_tool","tool":"memory"}` 读取包含 `dependencies` 的完整定义。服务端始终校验动作、参数和权限。
 
-`inputSchema.required` 列出必填字段，`properties` 给出类型和格式，组合条件见 `allOf`。`example` 是目标工具的参数示例，替换其中的值再用。按 `via` 调用，`direct` 直接传给目标工具，`platform_api.invoke_tool` 则放入 `arguments`。备用命令为 `python3 scripts/platform_api.py describe-tool memory add`。
+`inputSchema.required` 列出必填字段，`properties` 给出类型和格式，组合条件见 `allOf`。`example` 是目标工具的参数示例，替换其中的值再用。按 `via` 调用，`direct` 直接传给目标工具，`platform_api.invoke_tool` 则放入 `arguments`。备用命令为 `python3 scripts/platform_api.py describe-tool memory add`，省略 `add` 可查整个工具。
 
 参数错误时，按 `fields` 和 `usage.hints` 修正原参数，对照 `usage.example` 补缺。未知动作查 `usage.actions`。保留用户原意和真实目标，不照抄示例 ID。权限拒绝、写入结果未知时按[回执与恢复](#回执与恢复)处理。
 

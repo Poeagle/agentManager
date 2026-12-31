@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.69.0');
+    expect(contract.version).toBe('7.70.0');
+    const mcp = contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/mcp');
+    expect(mcp?.description).toContain('describe_tool without tool_action');
+    expect(mcp?.response?.result).toContain('typed fields');
+    expect(contract.tips.join(' ')).toContain('"tool_action":"add"');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');
