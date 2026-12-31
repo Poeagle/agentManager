@@ -24,9 +24,9 @@ it('opens a centered dialog with the original tool input and result',()=>{
   expect(within(header).getByText('完成',{exact:true})).toBeVisible();
   expect(within(dialog).getAllByText('Read',{exact:true})).toHaveLength(1);
   const args=within(dialog).getByRole('region',{name:'传入参数'});
-  expect(args).toHaveTextContent('文件路径');
+  expect(args).not.toHaveTextContent('文件路径');
   expect(args).toHaveTextContent('/project/README.md');
-  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
+  expect(within(args).queryByRole('button',{name:'原文'})).toBeNull();
   expect(args).toHaveTextContent('"file_path": "/project/README.md"');
   expect(within(dialog).getByRole('region',{name:'输出结果'})).toHaveTextContent('# Project');
   fireEvent.keyDown(dialog,{key:'Escape'});
@@ -68,44 +68,35 @@ it('shows a clipped live Write preview as inert multiline code with its separate
   const args=screen.getByRole('region',{name:'传入参数'});
   expect(args).toHaveTextContent('预览已截断');
   expect(args).toHaveTextContent('/tmp/demo.html');
-  expect(args.querySelector('code')?.textContent).toBe(source);
   expect(args.querySelector('script')).toBeNull();
-  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
-  expect(args.querySelector('pre')?.textContent).toBe(input);
-  fireEvent.click(within(args).getByRole('button',{name:'结构化'}));
-  expect(args.querySelector('code')?.textContent).toBe(source);
+  expect(args.querySelector('code')?.textContent).toBe(input);
+  expect(within(args).getByRole('button',{name:'复制参数预览'})).toBeVisible();
 });
 
-it('keeps the file path above long content and presents matching records as a table',()=>{
+it('shows arguments and records directly as indented JSON, without labels or tables',()=>{
   const input={content:'  line 1\nline 2\n',file_path:'/tmp/demo.txt'};
   const result='[{"id":0,"ok":false},{"id":2,"ok":null}]';
   render(<ToolCallDialog name="Write" input={input} status="completed" result={result} onClose={()=>{}}/>);
-  const args=screen.getByRole('region',{name:'传入参数'});
-  expect(args.textContent!.indexOf(input.file_path)).toBeLessThan(args.textContent!.indexOf('line 1'));
-  expect(args.querySelector('code')?.textContent).toBe(input.content);
-  const table=screen.getByRole('table');
-  expect(within(table).getAllByRole('columnheader').map(th=>th.textContent)).toEqual(['id','ok']);
-  expect(within(table).getAllByRole('cell').map(td=>td.textContent)).toEqual(['0','false','2','null']);
+  const code=(name:string)=>screen.getByRole('region',{name}).querySelector('code')?.textContent;
+  expect(code('传入参数')).toBe(JSON.stringify(input,null,2));
+  expect(code('输出结果')).toBe(JSON.stringify(JSON.parse(result),null,2));
+  expect(screen.queryByRole('table')).toBeNull();
 });
 
-it.each(['\\','\\u00'])('only decodes complete characters if the preview ends inside %s',suffix=>{
+it.each(['\\','\\u00'])('keeps a truncated escape exactly as received: %s',suffix=>{
   const input='{\n  "content": "line 1\\nline 2'+suffix+'\n…';
   render(<ToolCallDialog input={input} status="running" onClose={()=>{}}/>);
-  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe('line 1\nline 2');
+  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe(input);
 });
 
-it('keeps mixed rows and malformed output readable and updates the same dialog',()=>{
+it('preserves plain output and cut fragments, formatting complete JSON lines without changing literals',()=>{
   const view=render(<ToolCallDialog status="running" result={'[in progress]\njob started'} onClose={()=>{}}/>);
   const output=screen.getByRole('region',{name:'输出结果'});
   expect(output.querySelector('pre')?.textContent).toBe('[in progress]\njob started');
-  const result='{"data":[{"path":"a.txt"},{"error":"offline"}]}';
-  view.rerender(<ToolCallDialog status="completed" result={result} onClose={()=>{}}/>);
-  fireEvent.click(within(output).getByRole('button',{name:/data/}));
-  expect(within(output).queryByRole('table')).toBeNull();
-  fireEvent.click(within(output).getByRole('button',{name:/\[1\]/}));
-  expect(output).toHaveTextContent('offline');
-  fireEvent.click(within(output).getByRole('button',{name:'原文'}));
-  expect(output.querySelector('pre')?.textContent).toBe(result);
+  const result='…orm","private-project"],"dream_command":{}\n{"id":9007199254740993,"id":1e+7,"n":"a, b: { }"}\n  bash: line 1: not found\n';
+  view.rerender(<ToolCallDialog status="failed" result={result} onClose={()=>{}}/>);
+  expect(output).toHaveTextContent('预览已截断');
+  expect(output.querySelector('pre')?.textContent).toBe('…orm","private-project"],"dream_command":{}\n{\n  "id": 9007199254740993,\n  "id": 1e+7,\n  "n": "a, b: { }"\n}\n  bash: line 1: not found\n');
 });
 
 it.each(['command','cmd'])('keeps %s, working directory and numbered mixed output independently readable',async key=>{
@@ -137,7 +128,7 @@ it.each(['command','cmd'])('keeps %s, working directory and numbered mixed outpu
 it('keeps extra command options and stderr accessible',()=>{
   render(<ToolCallDialog input={{cmd:'pwd',timeout:250}} status="failed"
     result={'{"stderr":"missing","exit_code":1}'} onClose={()=>{}}/>);
-  expect(screen.getByRole('region',{name:'传入参数'})).toHaveTextContent('250');
+  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe(JSON.stringify({cmd:'pwd',timeout:250},null,2));
   expect(screen.getByRole('region',{name:'输出结果'})).toHaveTextContent('missing');
 });
 

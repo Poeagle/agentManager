@@ -73,7 +73,14 @@ test('live progress owns tool updates and result previews while public history s
     const row=(await timing.boundingBox())!;
     expect(row.x+row.width).toBeLessThanOrEqual((await connection.boundingBox())!.x);
   };
-  await expect(timing).toContainText(/Step 1m \d+s.*calling: \d+s/);
+  // A cold browser can spend over 20 seconds loading the project after the fixture is stamped.
+  const expectElapsed=async (node:typeof timing, pattern:RegExp, started:number)=>{
+    await expect.poll(async()=>{
+      const match=(await node.textContent())?.match(pattern);
+      return match ? Math.abs(+match[1]*60 + +match[2] - (Date.now()-started)/1000) : Infinity;
+    }).toBeLessThan(4);
+  };
+  await expectElapsed(timing,/Step (\d+)m (\d+)s.*calling: \d+s/,Date.parse(runningBuild.started_at));
   const heading=chat.locator('.session-chat-progress-toggle');
   const progress=chat.locator('.session-chat-progress');
   const checkColumns=async()=>{
@@ -89,7 +96,7 @@ test('live progress owns tool updates and result previews while public history s
     }
   };
   await checkColumns();
-  await expect(heading).toContainText('Elapsed: 3m');
+  await expectElapsed(heading,/Elapsed: (\d+)m (\d+)s/,now-180000);
   const usage=(await heading.locator('.session-chat-message-statistics').boundingBox())!;
   const steps=(await heading.locator('.session-chat-progress-count').boundingBox())!;
   const spinner=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
@@ -183,8 +190,8 @@ test('live progress owns tool updates and result previews while public history s
   const args=details.getByRole('region',{name:'传入参数'});
   await expect(args).toContainText(file_path);
   await expect(args).toContainText('预览已截断');
-  await expect(args.locator('code')).toContainText('<html lang="zh-CN">');
-  await expect(args.locator('code .tok-string').first()).toBeVisible();
+  expect(await args.locator('code').textContent()).toBe(write.arguments_preview);
+  await expect(args.getByRole('button',{name:'原文'})).toHaveCount(0);
   for (const width of [960,390]) {
     await page.setViewportSize({width,height:760});
     expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
@@ -192,17 +199,14 @@ test('live progress owns tool updates and result previews while public history s
     await details.screenshot({path:testInfo.outputPath('tool-write-'+width+'.png')});
   }
   await page.context().grantPermissions(['clipboard-read','clipboard-write']);
-  await args.getByRole('button',{name:'复制内容'}).click();
+  await args.getByRole('button',{name:'复制参数预览'}).click();
   const copied=await page.evaluate(()=>navigator.clipboard.readText());
   expect(copied).toBe(await args.locator('code').textContent());
-  expect(content.startsWith(copied)).toBe(true);
-  const foldArgs=args.getByRole('button',{name:'传入参数',exact:true});
+  expect(copied).toBe(write.arguments_preview);
+  const foldArgs=args.getByRole('button',{name:/^传入参数/});
   await foldArgs.click();
   expect((await args.boundingBox())!.height).toBeLessThan(50);
   await foldArgs.click();
-  await args.getByRole('button',{name:/内容.*HTML/}).click();
-  await expect(args.locator('code')).toBeHidden();
-  await args.getByRole('button',{name:'原文'}).click();
   expect(await args.locator('pre').textContent()).toBe(write.arguments_preview);
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
@@ -296,17 +300,35 @@ test('live progress owns tool updates and result previews while public history s
   await details.screenshot({path:testInfo.outputPath('command-full-dark.png')});
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
   await page.keyboard.press('Escape');
+  const inputText=JSON.stringify({command:'node -v; echo "tool result" | head',description:'检查命令结果',timeout_s:10});
+  const mixed='…orm","private-project"],"dream_command":{}\n{"status":"failed","items":[1,2]}\nbash: command not found';
+  push?.(frame([{...activity('shell-options','检查命令结果'),tool_name:'bash',arguments_preview:inputText,
+    status:'failed',completed_at:stamp(0),result_preview:mixed}]));
+  await ticker.getByRole('button',{name:/检查命令结果/}).click();
+  expect(await args.locator('code').textContent()).toBe(JSON.stringify(JSON.parse(inputText),null,2));
+  await expect(output).toContainText('预览已截断');
+  await expect(output.locator('code')).toContainText('bash: command not found');
+  await args.getByRole('button',{name:'复制传入参数'}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(inputText);
+  for(const width of [1280,390]) {
+    await page.setViewportSize({width,height:820});
+    expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
+    await details.screenshot({path:testInfo.outputPath('tool-original-'+width+'.png')});
+  }
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1280,height:720});
   const files=[{name:'index.html',size:1024,modified:'2026-12-14'},{name:'style.css',size:512,modified:'2026-12-13'},
     {name:'main.js',size:2048,modified:'2026-12-12'}];
   push?.(frame([{...activity('list','列出文件'),tool_name:'list_files',arguments_preview:'{"path":"/project/public"}',
     status:'completed',completed_at:stamp(0),result_preview:JSON.stringify({files})}]));
   await ticker.getByRole('button',{name:/列出文件/}).click();
-  await expect(details.getByRole('row')).toHaveCount(4);
-  await details.screenshot({path:testInfo.outputPath('tool-table.png')});
+  await expect(details.getByRole('table')).toHaveCount(0);
+  expect(await output.locator('code').textContent()).toBe(JSON.stringify({files},null,2));
+  await output.getByRole('button',{name:'复制输出结果'}).click();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(JSON.stringify({files}));
+  await details.screenshot({path:testInfo.outputPath('tool-json.png')});
   await page.setViewportSize({width:390,height:844});
   expect(await details.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
-  await details.getByRole('button',{name:/files.*3 项/}).click();
-  await expect(details.getByRole('table')).toBeHidden();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
   const publicPage=await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json();
