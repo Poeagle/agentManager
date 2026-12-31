@@ -336,8 +336,7 @@
   background: var(--bg-primary);
   pointer-events: none;
 }
-.ranking-period[data-dimension="user"]::before,
-.ranking-period[data-period="today"]::before { transform: translateX(100%); }
+.ranking-period[data-dimension="user"]::before { transform: translateX(100%); }
 .ranking-period button {
   position: relative;
   padding: 5px 10px;
@@ -388,6 +387,15 @@
 .ranking-account b, .ranking-summary b { font-weight: 600; }
 .ranking-toolbar { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .ranking-toolbar .ranking-period button { padding-inline: 8px; }
+.ranking-views { display: flex; }
+.ranking-views button { padding-inline: 6px; }
+@media (min-width: 880px) and (max-width: 1150px) {
+  .ranking-account { font-size: var(--text-ui-12); }
+  .ranking-account, .ranking-account > div { column-gap: 8px; }
+}
+.ranking-views::before { display: none; }
+.ranking-views button[aria-pressed=true] { background: var(--bg-primary); }
+.ranking-chart-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ranking-toolbar .ranking-reset { display: flex; flex-wrap: wrap; max-width: 100%; }
 .ranking-reset::before { display: none; }
 .ranking-reset button[aria-pressed=true] { background: var(--bg-primary); }
@@ -414,6 +422,7 @@
   .ranking-account > div, .ranking-account p { grid-column: 1 / -1; column-gap: 8px; }
   .account-ranking > header > .ranking-period { grid-area: 1 / 2; }
   .account-ranking > header > button { grid-area: 1 / 3; }
+  .ranking-views button { min-height: 34px; padding-inline: 8px; }
   .ranking-toolbar { column-gap: 6px; }
   .ranking-toolbar .ranking-period button { padding-inline: 5px; font-size: var(--text-ui-12); }
   /* Keep the name out of the table's intrinsic width so only it can ellipsize. */

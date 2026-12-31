@@ -3,7 +3,7 @@ import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
 import { contextUsedPercent, recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
-import { ChevronRight, Info } from 'lucide-react';
+import { ChartColumn, ChevronRight, Info } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -240,7 +240,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
   const [hourly,setHourly]=useState(false);
   const view=hourly?'hour':dimension;
   function changePeriod(next:boolean){
-    if(next)setHourly(false);
+    setHourly(false);
     setCycle(next);
   }
   const [selectedStart,setSelectedStart]=useState<number|string|null>(null);
@@ -261,9 +261,14 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     const timer=setTimeout(()=>void refetch(),Math.max(0,deadline-estimatedServerNow()));
     return ()=>clearTimeout(timer);
   },[deadline,refetch]);
-  const actions=subscription && <div className="ranking-period" data-period={cycle?'cycle':'today'} role="group" aria-label="统计范围">
+  const chartButton=<button className="ranking-chart-toggle" type="button" aria-pressed={hourly}
+    title="查看今日每小时柱状图" onClick={()=>{setCycle(false);setHourly(subscription || !hourly);}}>
+    <ChartColumn aria-hidden="true" size={15}/>每小时
+  </button>;
+  const actions=subscription && <div className="ranking-period ranking-views" role="group" aria-label="统计范围">
     <button type="button" aria-pressed={cycle} onClick={()=>changePeriod(true)}>本轮</button>
-    <button type="button" aria-pressed={!cycle} onClick={()=>changePeriod(false)}>今日</button>
+    <button type="button" aria-pressed={!cycle&&!hourly} onClick={()=>changePeriod(false)}>今日</button>
+    {chartButton}
   </div>;
   const segments=subscription&&!cycle&&!query.isError?splitRanking(query.data):undefined;
   const segment=segments?.find(s=>(s.start_ms??s.start)===selectedStart);
@@ -275,9 +280,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     {rankingDimensions.map(key=><button key={key} type="button" aria-pressed={dimension===key}
       onClick={()=>setDimension(key)}>{labels[key]}</button>)}
   </div>}
-  {!cycle&&<div className="ranking-period ranking-reset">
-    <button type="button" aria-pressed={hourly} onClick={()=>setHourly(!hourly)}>每小时</button>
-  </div>}
+  {!subscription&&<div className="ranking-period ranking-reset">{chartButton}</div>}
   {segments && <div className="ranking-period ranking-reset" role="group" aria-label="今日时段">
     {segments.map((item,index)=><button type="button" key={item.start_ms??item.start}
       aria-pressed={segment===item} title={item.start+'–'+item.end}

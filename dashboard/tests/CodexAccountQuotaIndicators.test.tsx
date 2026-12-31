@@ -848,11 +848,13 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   render(codexHeader('a'));
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   const dialog=within(screen.getByRole('dialog'));
-  expect(dialog.queryByRole('button',{name:'每小时'})).toBeNull();
-  fireEvent.click(dialog.getByRole('button',{name:'今日'}));
-  await dialog.findByText('今天暂无项目用量');
+  const periods=within(dialog.getByRole('group',{name:'统计范围'}));
+  const chart=periods.getByRole('button',{name:'每小时'});
+  expect(chart).toHaveAttribute('aria-pressed','false');
   expect(hourly).toHaveLength(0);
-  fireEvent.click(dialog.getByRole('button',{name:'每小时'}));
+  fireEvent.click(chart);
+  expect(chart).toHaveAttribute('aria-pressed','true');
+  expect(periods.getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','false');
   expect(await dialog.findByRole('alert')).toHaveTextContent('无法读取每小时用量');
   fireEvent.click(dialog.getByRole('button',{name:'重试'}));
   const plot=await dialog.findByRole('slider');

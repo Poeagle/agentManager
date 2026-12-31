@@ -845,6 +845,9 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await ranking.getByRole('button',{name:'今日'}).click();
       const periods=ranking.getByRole('group',{name:'今日时段'});
       await expect(periods.getByRole('button',{name:'总计',pressed:true})).toBeVisible();
+      const chartButton=ranking.getByRole('group',{name:'统计范围'}).getByRole('button',{name:'每小时'});
+      await expect(chartButton).toBeInViewport({ratio:1});
+      await expect(chartButton.locator('svg')).toBeVisible();
       const dimension=ranking.getByRole('group',{name:'排名维度'});
       expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
       for(const [name,time,amount,share,calls] of [
@@ -937,7 +940,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(hourly.getByRole('rowheader')).toHaveCount(1);
         await checkLayout();
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
-        await hourly.getByRole('button',{name:'每小时',exact:true}).click();
+        await expect(hourly.getByRole('group',{name:'统计范围'}).getByRole('button',{name:'每小时'})).toHaveAttribute('aria-pressed','true');
+        await hourly.getByRole('button',{name:'今日',exact:true}).click();
         await expect(users.getByRole('rowheader')).toHaveCount(1);
       }
       await page.keyboard.press('Escape');
