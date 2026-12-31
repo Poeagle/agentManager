@@ -24,7 +24,7 @@ npm run dev:platform-ai
 
 ### superAgent 如何处理请求
 
-角色提示词由 `server/src/services/platform-ai/channel-tabs.ts` 中的 `SUPER_AGENT_PROMPT` 统一提供。网页、QQ 和企微共用这份职责与工具说明。superAgent 自己查办平台事务，项目实施交给项目 agent。短查询直接答，耗时工作先说明进展，派工后按实际回执及时答复。用户追问时先核对原任务，避免再次派发。
+角色提示词由 `server/src/services/platform-ai/channel-tabs.ts` 中的 `SUPER_AGENT_PROMPT` 统一提供。网页、QQ 和企微共用这份职责与工具说明。superAgent 自己查办平台事务，项目实施交给项目 agent。按用户目标和现场情况选择回复时机、协作和核实方式，派工后按实际回执及时答复。用户只问进度时查已有记录。普通项目通知和定时结果不授权派工。渠道回复和派工示例见 [agent-docs](../server/src/data/agent-skills/agent-docs/references/messages.md#中途回复与派工)。
 
 项目回传和开启回传的定时任务沿用用户的通知选择。superAgent 结合目标、风险、已读状态和验收证据判断下一步。消息先给结论，只补充影响用户判断的证据、下一步或需要决定的事项。是否通知由角色提示和当次上下文引导。
 

@@ -105,7 +105,7 @@ export async function knowledgeMemoryContext(projectId?: string | null, userId?:
         MEMORY_TITLE_NOTICE,
         ...(unavailable ? ['部分记忆暂不可用，请按需重试。'] : []),
         ...(truncated ? ['目录已节选，更多记忆请按主题搜索。'] : []),
-        'For relevant titles use memory.search(scope, query=title, read_match=true) before proceeding. If content is absent, then read the matching item_id, scope and owner_id if returned. Search other topics by keyword.',
+        '按需用 memory.search(scope, query, read_match=true) 查标题或关键词。缺正文时用 memory.read，带 scope、item_id 和返回的 owner_id。',
         ...(hasProfile ? ['preferences 是本人偏好摘要，按当前任务情境选择适用项，仅作默认参考。以当前要求为准，项目偏好优先，冲突时按 scope 和 id 读取最新版。'] : []),
         ...(canMaintainProject && projectMaintenance ? [
             `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。常规维护由梦境处理。手动整理后没有可安全合并的条目时，可用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,

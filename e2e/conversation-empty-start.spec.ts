@@ -94,7 +94,9 @@ test('new empty Codex session survives its creation connection, reload and first
   expect(startup()[0].match(/<agents_platform_skills>/g)).toHaveLength(1);
   expect(startup()[0]).toContain('agent-docs');
   expect(startup()[0]).not.toContain('8–12 个');
-  expect(startup()[0]).toContain('未验收项');
+  expect(startup()[0]).toContain('未完成事项');
+  expect(startup()[0]).toContain('自主决定');
+  expect(startup()[0]).not.toMatch(/复杂任务先复述|任务结束前主动反思|before proceeding/);
   expect(startup()[0].match(/<agents_knowledge>/g)).toHaveLength(1);
   const check=async()=>{
    const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);

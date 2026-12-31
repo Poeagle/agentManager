@@ -120,13 +120,24 @@ function createProject() {
 
 // Exercise the actual examples with fixture IDs through the existing channel tests.
 function coordinatorExample(action:'send'|'channel_update') {
-  const examples = SUPER_AGENT_PROMPT.split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+  const guide = readFileSync(new URL('../src/data/agent-skills/agent-docs/references/messages.md', import.meta.url), 'utf8');
+  const examples = guide.split('## 中途回复与派工')[1].split('\n## ')[0]
+    .split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
   const example = examples.find(item=>item.action===action);
   expect(example,action).toBeDefined();
   expect(example).toMatchObject({request_id:'<request_id>',text:expect.any(String)});
   const {action:_, ...payload}=example;
   return payload;
 }
+
+it('keeps channel controls without prescribing a script for each reply', () => {
+  expect(SUPER_AGENT_PROMPT).not.toMatch(/最后问一个具体问题|能马上派工就先派|第一句就回答/);
+  expect(SUPER_AGENT_PROMPT).toContain('自主判断');
+  expect(SUPER_AGENT_PROMPT).toContain('messages.md');
+  expect(SUPER_AGENT_PROMPT).not.toContain('<request_id>');
+  expect(SUPER_AGENT_PROMPT).toContain('仅用户明确要求直发');
+  expect(SUPER_AGENT_PROMPT).toContain('重试沿用原 ID 和参数');
+});
 
 describe('persistent channel workspace', () => {
   it('keeps a visible QQ private chat separate from web message submission', async () => {
@@ -678,8 +689,8 @@ describe('persistent channel workspace', () => {
     expect(instructions).toMatch(/先说结论|结论先行/);
     expect(instructions).toContain('只有用户通过渠道');
     expect(instructions).toContain('普通项目通知');
-    expect(instructions).toContain('先确认消息来源');
-    expect(instructions).toContain('不要让 UI 核对');
+    expect(instructions).toContain('以平台标明的来源为准');
+    expect(instructions).toContain('禁止联系任何 agent、追加验收或转派');
     expect(instructions).toContain('不得换工具');
     expect(instructions).toContain('只问进度');
     expect(instructions).toContain('派工和补充均即时投递');
@@ -689,9 +700,9 @@ describe('persistent channel workspace', () => {
       expect(instructions).toContain(tool);
     for (const receipt of ['submitted','accepted','queued','rejected','unknown'])
       expect(instructions).toContain(receipt);
-    expect(instructions).not.toContain('明确任务直接做');
+    expect(instructions).toContain('自主决定');
     const project=await sessionPlatformSkills(manager.getSession('s-channel')!);
-    expect(project).toContain('明确任务直接做');
+    expect(project).toContain('自主决定');
     expect(project).not.toMatch(/<(agents|octoally)_channel_role>/);
     const authorization='Bearer '+agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
     const submit=vi.spyOn(getAgent('codex').input,'submit');
@@ -751,8 +762,8 @@ describe('persistent channel workspace', () => {
     for (const parameter of ['query_text','endpoint_id','target_tab_ids','initial_message','message_id','task_id','request_id'])
       expect(instructions).toContain(parameter);
     expect(instructions).toContain('channel_update');
-    expect(instructions).toContain('优先用 platform_api.batch');
-    expect(instructions).not.toContain('明确任务直接做');
+    expect(instructions).toContain('platform_api.batch');
+    expect(instructions).toContain('自主决定');
     expect(instructions).not.toContain('项目源码和配置在项目目录修改');
     expect(instructions).toContain('通知用户或保持静默');
     const {sessionPlatformSkills} = await import('../src/services/agents/session.js');
@@ -2087,7 +2098,7 @@ describe('persistent channel workspace', () => {
     expect(submit).toHaveBeenCalledOnce();
     const readOnlyPrompt = agentDocsLaunch(manager.getSession(session.id)!)!.instructions;
     expect(readOnlyPrompt).toContain('`mermaid` 代码块');
-    expect(readOnlyPrompt).not.toContain('## 重要记录');
+    expect(readOnlyPrompt).not.toContain('memory.purge');
     expect(readOnlyPrompt).not.toContain('feedback.record');
     expect(await operations()).not.toContain('record-feedback');
     expect(await operations()).not.toContain('send-message');

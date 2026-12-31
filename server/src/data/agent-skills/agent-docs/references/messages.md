@@ -100,9 +100,16 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 ## 中途回复与派工
 
-仅在本人绑定的 QQ 或企微机器人原聊天处理当前输入时，superAgent 可调用 `agents.channel_notices` 取得 `message_id`，再调用 `agents.channel_update`（目录动作 `channel_notice.send_update`）。例如 `{"action":"channel_update","request_id":"update-01","message_id":"当前输入ID","text":"已交给开发项目的测试 agent，正在核对失败用例。"}`。备用命令 `python3 scripts/platform_api.py channel-update` 从标准输入读同一 JSON，去掉 action。对应 `POST /api/agent-docs/channel-update`。
+仅在本人绑定的 QQ 或企微机器人原聊天处理当前输入时，superAgent 可调用 `agents.channel_notices` 取得 `message_id`，再调用 `agents.channel_update`（目录动作 `channel_notice.send_update`）。备用命令 `python3 scripts/platform_api.py channel-update` 从标准输入读同一 JSON，去掉 action。对应 `POST /api/agent-docs/channel-update`。
 
 正文 1 至 600 字，无需指定收件人。仅当前有写权限的渠道 agent 可用。无当前输入、已结束、跨聊天或绑定失效时不可用。返回 `result.status=queued` 和 `delivery_id`，按投递 ID 核对。结果未知查原 request_id，不要换标识重发。平台也会尝试展示首条完整公开进展，避免重复发送相同内容。
+
+用户直接交办修复时，按需用 `agents` 回复原聊天或派给项目 agent。以下各行独立调用，替换消息、目标和请求 ID。
+
+```jsonl
+{"action":"channel_update","message_id":"<message_id>","request_id":"<request_id>","text":"订单库备份失败了。我正在核对最近一次可恢复的备份。"}
+{"action":"send","target_tab_ids":["<tab_id>"],"intent":"task","request_id":"<request_id>","text":"昨晚订单库备份超时。请查明原因并修复，保留现有备份。在隔离环境验证能否恢复，回传验证结果和剩余风险。"}
+```
 
 派工或封批后立即把接手人和提交状态告诉用户，结束本轮，无需等结果。仅用户明确要求该任务回传直达原聊天时，在 `agents.send` 的 task 或 `agents.create` 的 initial_message 上附 `direct_reply:true`。例如 `{"action":"send","intent":"task","target_tab_ids":["目标ID"],"text":"核实测试结果","request_id":"check-01","direct_reply":true}`。项目 agent 不能用 reply 改写直发设置或目标。
 

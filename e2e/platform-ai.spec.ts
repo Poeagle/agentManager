@@ -204,7 +204,8 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     expect(context).toContain('<agents_channel_role>');
     expect(context).not.toContain('<octoally_');
     expect(context).toContain('平台已有信息或 API 能解决的事');
-    expect(context).not.toContain('明确任务直接做');
+    expect(context).toContain('自主判断');
+    expect(context).not.toMatch(/能马上派工就先派|最后问一个具体问题/);
     const usage = {input_tokens:850,output_tokens:50,total_tokens:900};
     engine.record(originalThread,'event_msg',{type:'token_count',info:{
       total_token_usage:usage,last_token_usage:usage,model_context_window:1000,

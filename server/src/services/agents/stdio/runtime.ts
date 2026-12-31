@@ -3,7 +3,7 @@ import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
 import { isAdmin } from '../../../auth.js';
 import { conversationMessageId } from '../../conversation-reader.js';
-import { platformRecordGuidance } from '../../../shared/conversation-context.js';
+import { platformChannelRole, platformRecordGuidance } from '../../../shared/conversation-context.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, delimiter } from 'node:path';
 import { config } from '../../../config.js';
@@ -78,12 +78,17 @@ export class Runtime implements Events {
     this.remote = remote ?? '';
     const page = journal.page(context.nativeId!, { limit: 32, includeContext:true });
     this.messages = page.messages;
-    const saved = page.startup_context?.find(message=>message.id==='startup:platform')?.text;
-    const current = platformRecordGuidance(context.platformSkillInstructions ?? '');
-    // Native history already has the launch catalogue. Refresh only changed guidance on resume.
-    this.prefix = this.messages.length
-      ? (current && current!==platformRecordGuidance(saved ?? '') ? current : '')
-      : initialPrompt(context,history);
+    // Native history has the launch catalog. Send only revised guidance and channel role on resume.
+    if (this.messages.length) {
+      const saved = page.startup_context?.find(message => message.id === 'startup:platform')?.text ?? '';
+      const current = context.platformSkillInstructions ?? '';
+      this.prefix = [platformRecordGuidance, platformChannelRole].map(read => {
+        const value = read(current);
+        return value && value !== read(saved) ? value : '';
+      }).filter(Boolean).join('\n\n');
+    } else {
+      this.prefix = initialPrompt(context, history);
+    }
   }
   isBlank() {
     return !!this.rpc && !!this.remote && !this.retired && !this.stopping && !this.starting &&

@@ -5,11 +5,8 @@ import { config } from '../config.js';
 import {getDb,mainWrite} from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 
-export const AGENT_FEEDBACK_PROMPT = [
-  '## 任务结束前主动反思',
-  '先在本任务内补齐并复核。仅对反复且有影响的遗漏、有证据的具体缺陷或已验证的通用解法调用 feedback.record，填 happened、impact、evidence。单次普通修订跳过。详见 agent-docs 的 agent-feedback.md。',
-  '仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。',
-].join('\n');
+export const AGENT_FEEDBACK_PROMPT =
+  '- **反馈** 有证据的可复用改进可用 feedback.record，见 agent-docs 的 agent-feedback.md。仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。';
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');
 

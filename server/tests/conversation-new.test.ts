@@ -607,7 +607,8 @@ describe('fresh conversation in the same agent',()=>{
    expect(instructions).toContain(identity);
    expect(instructions).not.toContain(CONVERSATION_HISTORY_HINT);
    expect(instructions).toContain(notes);
-   expect(instructions).toContain('只问会改变交付的事项');
+   expect(instructions).toContain('自主决定');
+   expect(instructions).not.toContain('复杂任务先复述');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
     const archived = await previousTabConversations(sessionAgentContext(current));

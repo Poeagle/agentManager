@@ -1,13 +1,13 @@
 ---
 name: agent-docs
-description: Use Agents tools for agents, Codex accounts, history and platform APIs. 查项目与对话、派工验收、换号、管理定时任务、记忆与 Skill、核对权限和用量。先查摘要，按 ID 取证。验收后记录可复用改进，按需查反馈。
+description: Use Agents tools for agents, Codex accounts, history and platform APIs. 查项目与对话、派工验收、换号、管理定时任务、记忆与 Skill、核对权限和用量、查询或记录反馈。
 ---
 
 # Agents 工具指引
 
 ## 调用原则
 
-处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。网页和渠道 superAgent 都沿用当前会话身份。能通过平台直接处理的请求先查办，需项目实施时再派工。
+处理平台任务时按当前用户权限操作。核对身份用 `agents.whoami`，备用命令为 `capabilities`。网页和渠道 superAgent 都沿用当前会话身份。渠道 superAgent 可直接查办平台事务，项目实施交给相应项目 agent。
 
 平台工具参数不确定时用 `platform_api.describe_tool` 传 `tool` 和 `tool_action` 查当前示例。按 `fields` 和 `usage` 修正参数。已知 JSON 操作用 `platform_api.call` 传 `resource` 与 `operation`。参数不明才用 `discover`。反馈直接用 `feedback`，归档和定时任务用 `platform_api.invoke_tool`。[按需调用](references/mcp.md#按需加载工具)。先查少量摘要，只要部分字段时用 [select](references/mcp.md#按需取字段)，凭返回的 ID 取详情。查定时状态用 `runs` 加 `view: "summary"` 和 `limit`，跨页沿用原筛选条件。
 
@@ -20,8 +20,8 @@ description: Use Agents tools for agents, Codex accounts, history and platform A
 | 查项目或汇总进展 | 问哪些项目或 agent 在跑，直接用 `projects.running`。查项目用 `projects.list`，查具体进度用 `agents.list` 加 `include_latest:true`。单个用 `agents.read`。[状态](references/tabs.md#读取进展) | 区分执行中、阻塞、待验收和已完成 |
 | [配置上游、跨引擎使用账号和 API Key、内部共享和手动签发模型 Key、Codex SDK 转发方式、常驻预热与并发、OpenAI 兼容调用、图片能力检测、Codex 回合状态、输出上限、旧版函数调用、限流等待、工具返回内嵌图片、413 请求体过大、计费倍率和 Sub2API 用量](references/providers.md) | 用 `upstream.detect` 探测上游模型。管理员用 `customer_key.list` 查账号、连接和用量，用 `customer_key.calls` 查逐次调用、客户端 Agent、首字分段耗时、失败原因、缓存会话、Token 和速度，签发管理员用 `customer_key.call_content` 查调用正文和模型回复，用 `customer_key.clients` 查 IP 汇总，`customer_key.create` 私密签发，`customer_key.update` 编辑请求、Token 和金额日限，签发人通过 `customer_key.reveal` 私密取回，`customer_key.delete` 永久删除已作废的手动 Key 和记录，查 `agent_config.list` 的 `upstreams` 和 `apiEngines`，API 选项显示「上游 · Key」，重复绑定查 `sources`，同名 Key 核对 `variants`，用 `upstream.update` 保存或重试初始化，`codex_account.balance` 或 `claude_account.balance` 按 Key 查余额、倍率与每日和模型用量 | 以项目 `launch_providers` 核对可用模型与推理强度 |
 | 新建 agent、查看运行状态或判断能否插话 | [会话接口](references/sessions.md)含 openCode、dsh、Pi 或 Freehand 的 Provider 选择、Freehand 默认授权、免审批、沙箱权限和 QQ 私聊读取桌面、可见思考摘要、逐轮用量和会话累计用量核对，只创建托管对话，传 `mode=session`。运行程序用定时程序入口 | 核对会话 ID 和运行状态，启动中不重复创建 |
-| 跨机器派工或回传 | 用 `agents.remote_list` 查当前 agent 的已配对实例，`agents.remote_send` 发送任务或回传。[远程实例](references/collaboration.md#远程实例) | 配对失败由管理员在网页核对地址和 80 字符配对码。核对连接、消息 ID、投递状态和结果证据 |
 | 派工、追问或验收 | [派工与验收](references/collaboration.md#派工与验收)用 `agents.send` 或 `agents.create`。[即时投递](references/messages.md#投递机制) | 忙碌且无法插话时原任务回复仅入箱。在 `agents.inbox` 定位回传，`agents.read_message` 核实结果和交付物 |
+| 跨机器派工或回传 | 用 `agents.remote_list` 查当前 agent 的已配对实例，`agents.remote_send` 发送任务或回传。[远程实例](references/collaboration.md#远程实例) | 配对失败由管理员在网页核对地址和 80 字符配对码。核对连接、消息 ID、投递状态和结果证据 |
 | 多项任务集中验收 | [开批、派工、封批](references/batches.md) | `agents.read_batch` 逐项查结果和未完成项 |
 | 跨项目创建 agent、选择引擎和账号、停止或关闭 agent | [生命周期](references/lifecycle.md) | 分别确认首条任务、轮次停止或历史保留状态 |
 | 切换 Codex 账号或调整模型（含 openCode、dsh、Pi 或 Freehand） | `agents.switch_environment` 或 `agents.update_controls`。[配置与换号](references/allocation.md) | 读回绑定和生效设置，换号核对历史连续性 |

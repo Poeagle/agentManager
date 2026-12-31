@@ -24,10 +24,9 @@ export const childAgentInstructions = () => [
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
 const recordGuidance = (includeFeedback: boolean) => [
-  '## 重要记录',
-  '- **记忆** 无新增价值就不写。用户指定记住用 retention=requested。长期偏好与纠正、权限约束和关键例外先 memory.search，同用途原地更新，核对回执。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
-  '- **交接** 有未完成事项需跨会话接续时，用 memory.working / replace_working 保留目标、硬约束、未验收项和原文或回执 ID。按最新用户纠正更新，归档未就绪标待查。摘要和笔记仅作线索，验收须回查原文。',
-  '- **技能** 可复验的通用流程先查同范围 Skill，再按需创建或更新。',
+  '- **记忆** 无新增价值就不写。用户要求记住用 retention=requested。同用途先 memory.search 再原地更新。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
+  '- **接续** memory.working / replace_working 可保存未完成事项、约束和原文或回执 ID。笔记仅作线索。',
+  '- **协作** agents.send 派工，agents.create 创建。通用流程可沉淀为 Skill。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
@@ -282,10 +281,11 @@ export function authenticatedPlatformTab<T extends AgentSession>(header: string 
 export function agentDocsRecordGuidance(session: AgentSession) {
   const canRecord = agentDocsAllowed(session, 'write');
   if (!canRecord && !agentDocsAllowed(session)) return;
-  // Both adapters refresh this block on follow-up turns, including after a resume.
+  // Keep changeable guidance inside the block refreshed on follow-up or resume.
   return [
     '<agents_record_guidance>',
-    '- **回复** 默认在对话正文用 Markdown 直接回答。架构图、流程图、时序图等优先用独立的 `mermaid` 代码块展示，简述关键关系。用户未要求文件或网页时，不另建 .md 文件或 HTML 页面。用户指定格式时按要求交付。',
+    '- **工作** 在用户授权和项目约定内自主决定执行、协作和验证方式。扩大范围由用户决定，如实说明未确认项。',
+    '- **回复** 默认在对话正文用 Markdown，架构图、流程图、时序图优先用独立的 `mermaid` 代码块。用户未要求文件或网页时不另建 .md 或 HTML。用户指定格式时按要求交付。',
     ...(canRecord ? [recordGuidance(!deniedFeature(featureLimits(session.created_by_user_id!), ['feedback'], 'write'))] : []),
     '</agents_record_guidance>',
   ].join('\n');
@@ -301,19 +301,11 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '<agents_tab_identity>',
     `Platform agent identity: ${identity}`,
     ...(guidance ? [guidance] : []),
-    ...(session.project_id ? [
-      '## 工作要求',
-      '- **范围** 先查上下文和项目约定。明确任务直接做，复杂任务先复述目标和验收标准。发现更有价值的方向可说明收益，扩大范围由用户决定。',
-      '- **澄清** 只问会改变交付的事项，说明影响和建议，继续可独立推进的工作。',
-      '- **交付** 查一手材料，完成关键检查。为影响决策或验收的结论提供证据，待验事项写明进展和缺项。',
-      ...(session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
-    ] : []),
-    '## 平台操作',
-    '- **身份** source_tab_id 指当前 agent，project_id 指当前项目。定时任务默认留在发消息的 agent，仅用户另指定时设置 target_session_id。渠道程序用 program.execution_project_id 指定执行项目。',
+    ...(session.project_id && session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
+    '- 定时任务默认留在当前 agent，仅用户另指定时传 target_session_id。渠道程序用 program.execution_project_id。',
     ...(artifactDirectory ? [`- **产物** 需要交付文件时，保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。` + (session.project_id ? '项目源码和配置在项目目录修改。' : '')] : []),
-    '- **工具** MCP 直接调用，反馈用独立 feedback。仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数不明用 platform_api.describe_tool 查示例，按 fields、usage 纠错。备用见 agent-docs。',
-    '- **历史** history 用 global 跨项目检索，search 查归档，read 按 message_id 读原文，artifacts / artifact 查制品。',
-    '- **自主协作** 按任务和预算选择分工与模型。agents.meter 查用量、上下文和验收记录。memory.use 反馈采用、成效或纠正。',
+    '- **工具** 直接调用 MCP，仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数见 platform_api.describe_tool，备用见 agent-docs。',
+    '- history 用 global 跨项目检索，search 查归档，read 按 message_id 读原文。agents.meter 查用量。',
     '</agents_tab_identity>',
   ].join('\n');
 }

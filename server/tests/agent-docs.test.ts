@@ -362,9 +362,9 @@ it('discovers feedback over MCP and reviews resolved and repeated clues with the
     });
     expect((await claude.listTools()).tools).toContainEqual(definition);
     const instructions = agentDocsLaunch(manager.getSession('feedback-limited')!)!.instructions;
-    expect(instructions).toContain('明确任务直接做');
+    expect(instructions).toContain('用户授权');
     expect(instructions).not.toContain('superAgent');
-    expect(instructions).not.toContain('任务结束前主动反思');
+    expect(instructions).not.toContain('feedback.record');
     expect(platformTurnNotices(instructions)).toContain('mermaid');
     const call = (client: McpClient, action: string, args: object) =>
       client.callTool({ name: 'feedback', arguments: { action, ...args } });
@@ -472,7 +472,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     ] as const) {
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
-      expect(context[instructions]).toContain('## 任务结束前主动反思');
+      expect(context[instructions]).toContain('删除须经用户授权');
       expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中按授权读取反馈');
       expect(context[instructions]).not.toMatch(/每日整理|前一天的反馈|立即报告确实无法排除的外部阻塞/);
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
@@ -667,7 +667,7 @@ it('enforces profile, project, shared-context and write permissions when reviewi
   const readOnly = await sessionPlatformTools(manager.getSession('feedback-member')!);
   const instructions = readOnly.platformToolInstructions ?? readOnly.platformSkillInstructions;
   expect(instructions).toContain('target_session_id');
-  expect(instructions).not.toMatch(/重要记录|feedback\.record|memory\.purge/);
+  expect(instructions).not.toMatch(/agents\.send|feedback\.record|memory\.purge/);
   expect((await write('feedback-member', 'read-only')).statusCode).toBe(403);
   expect((await remove('feedback-member', own)).statusCode).toBe(403);
   const revokedCredential = header('feedback-member');
@@ -1669,7 +1669,7 @@ it('creates, revises, archives and restores shared memory and Skills through MCP
       if (name === 'memory') {
         const context = await sessionPlatformTools(manager.getSession('mcp-writer-tab')!);
         expect(context.platformToolInstructions).toContain(JSON.stringify({ platform: [], project: [change.title] }));
-        expect(context.platformToolInstructions).toContain('before proceeding');
+        expect(context.platformToolInstructions).toContain('read_match=true');
         expect(context.platformToolInstructions).not.toContain(change.content);
         const matches = await call('memory', 'search', { scope: 'project', query: change.title });
         expect(matches.structuredContent).toMatchObject({ items: [{ id: item_id, title: change.title, agent_read_count: 0 }] });
@@ -2427,6 +2427,22 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
   expect(guidance).toMatch(/^> .+/m);
 });
 
+it('leaves planning, delegation and memory lookup to each authorized agent', async () => {
+  for (const { id } of agentDescriptors()) {
+    if (!getAgent(id).launch.supportsPlatformTools) continue;
+    const tabId = 'autonomy-' + id;
+    tab(tabId, owner, 'p', id);
+    const context = await sessionPlatformTools(manager.getSession(tabId)!);
+    const prompt = context.platformSkillInstructions ?? context.platformToolInstructions ?? '';
+    const guidance = platformRecordGuidance(prompt);
+    expect.soft(prompt, id).not.toMatch(/复杂任务先复述|任务结束前主动反思|before proceeding/);
+    expect.soft(guidance, id).toContain('自主决定');
+    expect.soft(platformTurnNotices(prompt), id).toContain(guidance);
+    expect.soft(prompt, id).toContain('memory.search');
+    expect.soft(prompt, id).toContain('agents.send');
+  }
+});
+
 it.each([
   ['dev-one', 'p', 'platformToolInstructions'],
   ['dev-two', 'p', 'platformSkillInstructions'],
@@ -2459,17 +2475,16 @@ it.each([
   expect(prompt.match(/`mermaid` 代码块/g)).toHaveLength(1);
   expect(platformTurnNotices(prompt)).toContain(guidance);
   expect(identityBlock).toMatch(/需要交付文件时.*绝对路径链接/);
-  expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
-  expect(identityBlock.length).toBeLessThan(1800);
-  expect(guidance).toMatch(/retention=requested.*长期偏好.*纠正.*权限约束.*memory\.search.*原地更新.*个人.*私有/);
+  // The user-configured artifact path varies across installations.
+  expect(identityBlock.replace(/^- \*\*产物\*\* .*$/m, '').length).toBeLessThan(1100);
+  expect(guidance).toMatch(/retention=requested.*memory\.search.*原地更新.*个人.*私有/);
   expect(guidance).toContain('knowledge-write.md');
-  expect(guidance).toMatch(/memory\.working.*replace_working.*目标.*硬约束.*未验收.*回执 ID.*回查原文/);
-  expect(guidance).toMatch(/先在本任务内补齐并复核.*feedback\.record.*agent-feedback\.md/);
-  expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新/m);
-  expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*独立 feedback.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);
-  expect(identityBlock).not.toMatch(/8–12|专业词|一次追问只算一次|每点有新信息/);
+  expect(guidance).toMatch(/memory\.working.*replace_working.*未完成事项.*约束.*回执 ID/);
+  expect(guidance).toMatch(/可复用改进.*feedback\.record.*agent-feedback\.md/);
+  expect(guidance).toContain('Skill');
+  expect(identityBlock).toMatch(/MCP.*history.*scheduled_tasks.*platform_api\.invoke_tool.*describe_tool.*agent-docs/);
   const memoryNotice = prompt.match(/<agents_knowledge>\nLatest published shared memory titles[\s\S]*?<\/agents_knowledge>/)?.[0];
-  expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
+  expect(memoryNotice).toMatch(/按需.*memory\.search.*read_match=true.*memory\.read.*scope.*item_id.*owner_id/);
   expect(identityBlock).toContain('memory.purge');
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
