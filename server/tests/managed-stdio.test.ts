@@ -890,6 +890,35 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
     });
   }
+  if (!engine.input.supportsImmediate) it('stores a busy reply and resumes an idle assignment owner exactly once over the managed transport',async()=>{
+    const {session:owner}=(await create(binding)).json();
+    const {session:peer}=(await create(binding)).json();
+    const current=agentContext({...owner,project_path:db.dir});
+    const send=async(id:string,payload:object)=>{
+      const auth=agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+      const response=await app.inject({method:'POST',url:'/api/agent-docs/messages',headers:{authorization:'Bearer '+auth},payload});
+      expect(response.statusCode,response.body).toBe(200);
+      return response.json().result.results[0];
+    };
+    await engine.input.submit(current,'wait');
+    const task=await send(owner.id,{request_id:'dispatch',target_tab_ids:[peer.id],intent:'task',text:'verify'});
+    expect(task).toMatchObject({status:'submitted'});
+    const reply_to=task.message_id;
+    expect(await send(peer.id,{request_id:'status',intent:'progress',reply_to,text:'stored progress'}))
+      .toMatchObject({status:'stored',wake_status:'not_attempted'});
+    expect((await engine.runtime.read(current)).state).toBe('running');
+    await engine.lifecycle.stopTurn(current);
+    await vi.waitFor(async()=>expect((await engine.runtime.read(current)).state).not.toBe('running'));
+    await engine.lifecycle.release(current);
+    const result={request_id:'deliver',intent:'result',reply_to,text:'verified once'};
+    const receipt=await send(peer.id,result);
+    expect(receipt).toMatchObject({status:'submitted'});
+    expect(await send(peer.id,result)).toEqual(receipt);
+    await vi.waitFor(async()=>expect((await engine.runtime.read(current)).state).toBe('idle'));
+    const messages=(await engine.history.read(current,{}))!.messages;
+    expect(messages.filter(item=>item.text.includes('verified once'))).toHaveLength(1);
+    expect(messages.some(item=>item.text.includes('stored progress'))).toBe(false);
+  });
   it('drains an active turn before server shutdown and respects the deadline', async () => {
     const {session} = (await create(binding)).json();
     const c = agentContext({...session, project_path:db.dir});

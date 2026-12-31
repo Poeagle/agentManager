@@ -8,8 +8,6 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
-import { memoryWritingRule } from '../shared/knowledge-dreams.js';
-import { CONVERSATION_HISTORY_HINT } from '../shared/conversation-brief.js';
 import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
@@ -27,10 +25,9 @@ export const childAgentInstructions = () => [
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
 const recordGuidance = (includeFeedback: boolean) => [
   '## 重要记录',
-  '- **时机** 先问下次会改变什么判断。无新增价值就不写。实现、字段、工单、单次验收和临时状态留在项目资料。文档或测试已覆盖时只留独特结论或必要入口。',
-  '- **记忆** 保留用户明确要求记住的内容（retention=requested）、长期偏好与纠正、权限约束、关键例外和难再得的经验。先 memory.search 查读，同用途有变化才 memory.update 原地更新，不追加工单。新用途 memory.add。核对回执，失败说明原因。' + memoryWritingRule + '个人信息用私有范围。产品需求不推断为个人偏好。偏好用 preference_signal，证据不追加到正文，临时例外跳过，仅本人 explicit 或 stable 作默认。',
-  '- **技能** 重要做法能标准化、可复验且比短记忆更便于复用时，先查同范围技能，再创建或更新 Skill，写清适用条件、步骤和验收标准。',
-  '- **记忆整理** Skill 经复验、完整覆盖且原读者可访问时归档冗余记忆。梦境负责常规整理，手动整理可用 memory.defer。仅在用户明确要求永久删除指定记忆时用 memory.purge。',
+  '- **记忆** 无新增价值就不写。用户指定记住用 retention=requested。长期偏好与纠正、权限约束和关键例外先 memory.search，同用途原地更新，核对回执。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
+  '- **交接** 有未完成事项需跨会话接续时，用 memory.working / replace_working 保留目标、硬约束、未验收项和原文或回执 ID。按最新用户纠正更新，归档未就绪标待查。摘要和笔记仅作线索，验收须回查原文。',
+  '- **技能** 可复验的通用流程先查同范围 Skill，再按需创建或更新。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
@@ -307,7 +304,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     ...(session.project_id ? [
       '## 工作要求',
       '- **范围** 先查上下文和项目约定。明确任务直接做，复杂任务先复述目标和验收标准。发现更有价值的方向可说明收益，扩大范围由用户决定。',
-      '- **澄清** 只问会改变交付的事项。独立问题合并，依赖问题按顺序问，说明影响和建议，继续可独立推进的工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',
+      '- **澄清** 只问会改变交付的事项，说明影响和建议，继续可独立推进的工作。',
       '- **交付** 查一手材料，完成关键检查。为影响决策或验收的结论提供证据，待验事项写明进展和缺项。',
       ...(session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
     ] : []),
@@ -315,8 +312,8 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '- **身份** source_tab_id 指当前 agent，project_id 指当前项目。定时任务默认留在发消息的 agent，仅用户另指定时设置 target_session_id。渠道程序用 program.execution_project_id 指定执行项目。',
     ...(artifactDirectory ? [`- **产物** 需要交付文件时，保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。` + (session.project_id ? '项目源码和配置在项目目录修改。' : '')] : []),
     '- **工具** MCP 直接调用，反馈用独立 feedback。仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数不明用 platform_api.describe_tool 查示例，按 fields、usage 纠错。备用见 agent-docs。',
-    `- **历史** ${CONVERSATION_HISTORY_HINT} artifacts 列目录，artifact 读文件。`,
-    '- **自主协作** 按任务和预算选择分工与模型。agents.meter 查用量、上下文和验收记录。memory.working / replace_working 管理笔记，memory.use 反馈采用、成效或纠正。',
+    '- **历史** history 用 global 跨项目检索，search 查归档，read 按 message_id 读原文，artifacts / artifact 查制品。',
+    '- **自主协作** 按任务和预算选择分工与模型。agents.meter 查用量、上下文和验收记录。memory.use 反馈采用、成效或纠正。',
     '</agents_tab_identity>',
   ].join('\n');
 }

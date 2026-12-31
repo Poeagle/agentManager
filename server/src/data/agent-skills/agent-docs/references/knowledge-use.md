@@ -79,7 +79,7 @@ UTF-8 文本预览直接返回 `content`。二进制文件或超过 256 KiB 的�
 
 ## 工作笔记和使用结果
 
-- `memory.working` 读当前 revision 和 notes，可选本人其他 `tab_id` 只读。更新本 agent 用 `{"action":"replace_working","request_id":"notes-1","base_revision":0,"notes":"已定位锁竞争，待复验重启"}`。整份覆盖，最多 4000 字符，空字符串清空，版本冲突重新读取。笔记随 agent 跨会话接续。压缩或移出细节后仍可按需回查归档。
+- `memory.working` 读当前 revision 和 notes，可选本人其他 `tab_id` 只读。更新本 agent 用 `{"action":"replace_working","request_id":"notes-1","base_revision":0,"notes":"已定位锁竞争，待复验重启"}`。整份覆盖，最多 4000 字符，空字符串清空，版本冲突重新读取。笔记限本人同一项目内接续。仅在有未完事项需要交接时记录目标、硬约束、未验收项和已核实的归档消息 ID 或协作回执 ID。例如“目标为导出 PDF。约束为只读。待验收中文字体。依据见回执 MESSAGE_ID”。归档未就绪标待查。版本冲突先重读，保留用户最新纠正，验收后移除已结事项。用 history.read 或 agents.read_message 核对原文，摘要和笔记仅作线索。
 - `memory.search` 支持中文问句、空格组合和 `推送|发布` 候选词。`match` 说明命中字段和词。本人拥有且可写的其他项目可在 `read` 时带 `history:true` 查看保留版本。
 - 采用经验后可用 `{"action":"use","scope":"project","item_id":"deploy","base_revision":3,"outcome":"passed","reason":"重启后验收通过","request_id":"use-01"}`。结果可选 `adopted`、`passed`、`failed`、`obsolete`、`corrected`、`irrelevant`、`missed`。检索遗漏时写明查询词和适用情境。依据须适合所在范围的读者。
 - 可传 `message_id` 引用本 agent 归档，或用已验收的 `result_message_id` 引用批次结果，accepted 对应 passed，rework 或 rejected 对应 failed。省略时尝试定位当前用户请求。同源委派只计一次，来源无法确认时只记录信号。核对 `feedback.independent_passes`。备用命令 `read-working`、`replace-working` 和 `write-knowledge --scope project`，后者传 `kind: "memory"`、`operation: "use"`。

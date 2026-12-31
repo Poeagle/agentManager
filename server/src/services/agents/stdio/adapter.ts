@@ -403,6 +403,7 @@ export function stdioAdapter(
       },
     },
     input: {
+      supportsIdleHandoff: true,
       supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
       supportsInitialClientIdentity: true,

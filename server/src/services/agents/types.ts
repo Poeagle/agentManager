@@ -807,7 +807,9 @@ export interface AgentInputPort {
   supportsInitialClientIdentity?: boolean;
   /** This adapter can submit a follow-up without interrupting or steering the active turn. */
   supportsFollowUp?: boolean;
-  /** Can submit immediately or reject without placing input in a queue. */
+  /** Accept a new handoff turn when idle. If another turn wins the race, reject without queueing. */
+  supportsIdleHandoff?: boolean;
+  /** Can also accept an immediate handoff during an active turn without queueing. */
   supportsImmediate?: boolean;
   /** Whether the current conversation has pending follow-ups that must finish before rotation. */
   hasQueuedFollowUp?(context: AgentContext): Promise<boolean>;

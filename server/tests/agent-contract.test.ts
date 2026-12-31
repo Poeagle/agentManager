@@ -187,6 +187,7 @@ describe('Agent API contract', () => {
     expect(handoff?.keywords).toContain('向运行中的 agent 即时发送消息');
     expect(handoff?.description).not.toContain('after_current_turn');
     expect(handoff?.description).toContain('guard_action=brief');
+    expect(handoff?.description).toContain('wake_status=not_attempted');
     expect(handoff?.description).toContain('an advisory send reminder allows immediate delivery');
     expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent agent');
