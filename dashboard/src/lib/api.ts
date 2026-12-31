@@ -552,8 +552,8 @@ export const api = {
         source_project_id:source,target_project_id:target,expected_native_id:native,
       })}),
     newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string,brief?:boolean,preparationMs?:number,briefCheckInput?:string)=>fetchJSON<{ok:boolean;session:Session;send_guard?:SendGuardCheck;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId,brief,preparation_ms:preparationMs,brief_check_input:briefCheckInput})}),
-    compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
-      method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
+    compactConversation:(id:string,expectedNativeId?:string,beforeSend=false)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
+      method:'POST',...(expectedNativeId||beforeSend?{body:JSON.stringify({expected_native_id:expectedNativeId,...beforeSend?{before_send:true}:{}})}:{}),
     }),
     reload:(id:string)=>fetchJSON<{ok:boolean;session:Session;client_version?:string;scheduled?:boolean;warning?:string}>(`/sessions/${encodeURIComponent(id)}/reload`,{method:'POST'}),
     queueRecordDeletion: (id: string) =>

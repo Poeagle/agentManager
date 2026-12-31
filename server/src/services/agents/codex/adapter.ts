@@ -47,7 +47,7 @@ function managedRecoveryBinding(session: AgentSession, threadId: string): AgentS
     return current;
 }
 
-async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch',requested?:import('../types.js').ModelPreference | null){
+async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch'|'automatic'|'compaction',requested?:import('../types.js').ModelPreference | null){
     const {actorUserId,projectPath,session,nativeId}=context;
     if(!nativeId||!projectPath||!actorUserId||session.created_by_user_id!==actorUserId||
        session.agent_session_host!=='managed'||session.mode!=='session'||session.parent_session_id||
@@ -69,7 +69,11 @@ async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings
         if(reason==='settings')forgetFreshCodexConversation(nativeId);
         const tools=agentDocsAllowed(binding)&&agentDocsEnvironment(binding);
         if(!tools)return;
-        const preference=requested===undefined ? readModelPreference(actorUserId,binding.id!) : requested;
+        if(reason==='compaction'){
+            // Load the checkpoint reader while the engine is summarizing.
+            void import('./compaction-handoff.js').catch(()=>{});
+        }
+        const preference=reason==='compaction'?null:requested===undefined ? readModelPreference(actorUserId,binding.id!) : requested;
         await warmFreshCodexConversation(nativeId,projectPath,tools,()=>!!current(),reason==='switch'||reason==='active',preference??undefined);
     });
 }
@@ -247,8 +251,8 @@ export const codexAdapter: AgentAdapter = {
             return prepare();
         },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
-        prepareCompacted: (context,event) => inCodexThread(requireNative(context),async()=>
-            (await import('./compaction-handoff.js')).prepareCompacted(context,event)),
+        prepareCompacted: (context,event,lifetime) => inCodexThread(requireNative(context),async()=>
+            (await import('./compaction-handoff.js')).prepareCompacted(context,event,lifetime)),
         prepareFresh: async (context, preference) => {
             if (context.projectMoveBrief !== undefined && context.session.agent_environment_id) {
                 const target = getCodexEnvironment(context.session.agent_environment_id);
@@ -348,6 +352,11 @@ async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boole
             return {nativeId,sessionHost:'managed'};
         }
         const nativeId=requireNative(context);
+        // The staging RPC already resumed this exact idle thread and checked
+        // its model, workspace, provider, effort and tier. A saved override
+        // still needs the normal recovery path before activation.
+        if(context.verifiedCompaction&&!preference&&context.platformToolEnvironment)
+            return {nativeId,sessionHost:'managed'};
         // Reconfigure the saved thread on its own engine before publishing readiness.
         try {
             await inCodexThread(nativeId,async()=>{

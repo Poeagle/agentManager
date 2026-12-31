@@ -1099,7 +1099,7 @@ describe('fresh conversation in the same agent',()=>{
    await waitForSessionLifecycle('new-test');
    expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
    expect(prepareFreshCodexConversation).toHaveBeenCalledTimes(1);
-   const seed=vi.mocked(prepareFreshCodexConversation).mock.calls[0].at(-1);
+   const seed=vi.mocked(prepareFreshCodexConversation).mock.calls[0][7]?.items;
    expect(seed).toMatchObject([{type:'compaction',encrypted_content:'sealed-context'},{id:'later'}]);
    expect(JSON.stringify(seed)).not.toMatch(/987654|仅旧记录/);
    expect(submitStreamingCodexInput).not.toHaveBeenCalled();
@@ -1124,9 +1124,10 @@ describe('fresh conversation in the same agent',()=>{
   const app=Fastify();
   app.addHook('onRequest',authHook);
   await app.register(sessionRoutes,{prefix:'/api'});
-  const compact=(user:string,expected_native_id:string)=>app.inject({method:'POST',url:'/api/sessions/new-test/compact',
-   payload:{expected_native_id},headers:{cookie:'agentmanager_session='+createAuthSession(user)}});
+  const compact=(user:string,expected_native_id:string,before_send?:unknown)=>app.inject({method:'POST',url:'/api/sessions/new-test/compact',
+   payload:{expected_native_id,before_send},headers:{cookie:'agentmanager_session='+createAuthSession(user)}});
   try{
+   expect((await compact(owner.id,native,'yes')).statusCode).toBe(400);
    expect((await compact(other.id,native)).statusCode).toBe(404);
    expect((await compact(owner.id,defaultFresh)).statusCode).toBe(409);
    expect(compactCodexConversation).not.toHaveBeenCalled();
@@ -1155,8 +1156,12 @@ describe('fresh conversation in the same agent',()=>{
   });
   writeFileSync(rollout(native),before.join('\n'));
   const adapter=getAgent('codex');
-  const staged=await adapter.lifecycle.prepareCompacted!(sessionAgentContext(getSession('new-test')!),compaction);
-  const items=vi.mocked(prepareFreshCodexConversation).mock.calls[0].at(-1) as any[];
+  const context=sessionAgentContext(getSession('new-test')!);
+  const scope=new AbortController();
+  const stage=await adapter.lifecycle.prepareCompacted!(context,compaction,scope.signal);
+  expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+  const staged=await stage(context);
+  const items=vi.mocked(prepareFreshCodexConversation).mock.calls[0][7]!.items as any[];
   expect(items.map(item=>item.type)).toEqual(['message','function_call','message']);
   expect(items[0].content[0].text).toBe(text);
   const records=items.map(item=>codexRecord('response_item',item));
@@ -1168,6 +1173,55 @@ describe('fresh conversation in the same agent',()=>{
   expect(extractCodexPromptContext(records.map(line=>JSON.parse(line)),5)).toEqual([]);
   expect((await readCodexRuntime(defaultFresh,{executionOnly:true})).state).toBe('ready');
   await staged.discard();
+  scope.abort();
+ });
+ it('prepares one standby while compacting and switches on the idle event without a timer',async()=>{
+  const {compaction}=compactionFixture();
+  const {watchCompaction}=await import('../src/services/agents/compaction-handoff.js');
+  const monitor=watchCompaction(getSession('new-test')!,native);
+  const replace=vi.spyOn(await import('../src/services/session-manager.js'),'newSessionConversation').mockResolvedValue({ok:true});
+  const warm=vi.spyOn(getAgent('codex').lifecycle,'warmFresh').mockResolvedValue();
+  const probe=vi.spyOn(getAgent('codex').lifecycle,'probeFresh').mockImplementation(()=>{});
+  try{
+   const state={type:'snapshot' as const,busy:true,connected:true as const,turn_id:'t',started_at:null,
+    completed_at:null,stage:'tools' as const,messages:[],activities:[],interactions:[],
+    compaction:{...compaction,status:'running' as const,completed_at:null}};
+   monitor.observe({...state,baseline:true});
+   expect(warm).not.toHaveBeenCalled();
+   monitor.observe(state);monitor.observe(state);
+   await vi.advanceTimersByTimeAsync(0);
+   expect(warm).toHaveBeenCalledTimes(1);
+   expect(warm).toHaveBeenCalledWith(expect.objectContaining({actorUserId:getSession('new-test')!.created_by_user_id}),'compaction');
+   expect(replace).not.toHaveBeenCalled();
+   const idle={...state,busy:false,stage:'idle' as const,compaction:{...compaction,completed_at:new Date().toISOString()}};
+   monitor.observe({...idle,busy:true,stage:'tools'});
+   expect(probe).toHaveBeenCalledTimes(1);
+   expect(replace).not.toHaveBeenCalled();
+   monitor.observe(idle);monitor.observe(idle);
+   await vi.advanceTimersByTimeAsync(0);
+   expect(replace).toHaveBeenCalledTimes(1);
+  }finally{monitor.stop();replace.mockRestore();warm.mockRestore();probe.mockRestore();}
+ });
+ it('protects a declared send after compaction and switches immediately once its turn ends',async()=>{
+  const {compaction}=compactionFixture();
+  const {watchCompaction}=await import('../src/services/agents/compaction-handoff.js');
+  const monitor=watchCompaction(getSession('new-test')!,native);
+  const replace=vi.spyOn(await import('../src/services/session-manager.js'),'newSessionConversation').mockResolvedValue({ok:true});
+  try{
+   monitor.beforeSend();
+   const state={type:'snapshot' as const,busy:false,connected:true as const,turn_id:'t',started_at:null,
+    completed_at:null,stage:'idle' as const,messages:[],activities:[],interactions:[],
+    compaction:{...compaction,completed_at:new Date().toISOString()}};
+   monitor.observe(state);
+   await vi.advanceTimersByTimeAsync(500);
+   expect(replace).not.toHaveBeenCalled();
+   monitor.observe({...state,busy:true,stage:'tools',compaction:null,turn_id:'next'});
+   await vi.advanceTimersByTimeAsync(1000);
+   expect(replace).not.toHaveBeenCalled();
+   monitor.observe({...state,compaction:null,turn_id:'next'});
+   await vi.advanceTimersByTimeAsync(0);
+   expect(replace).toHaveBeenCalledOnce();
+  }finally{monitor.stop();replace.mockRestore();}
  });
  it('ignores a replay and warns the owner when a live checkpoint cannot be transferred safely',async()=>{
   const {compaction}=compactionFixture();

@@ -1,5 +1,5 @@
 import {realpathSync} from 'node:fs';
-import {standbyStage,hasDedicatedStandbySource,forgetFreshCodexConversation,reserveFresh,takeFresh,type StartParams} from './fresh-reservation.js';
+import {standbyStage,hasDedicatedStandbySource,forgetFreshCodexConversation,reserveFresh,takeFresh,joinFreshProbe,type StartParams} from './fresh-reservation.js';
 import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
@@ -23,8 +23,8 @@ export async function compactCodexConversation(threadId:string) {
 
 async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPreference|undefined,
   environmentEngine:CodexEngine|undefined,toolEnvironment:Record<string,string>|undefined,
-  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background?:()=>boolean,moving=false) {
-  return withCodexConnection(async request=>{
+  prepare:(request:CodexRequest,params:StartParams)=>Promise<T>,background?:()=>boolean,moving=false,connection?:CodexRequest) {
+  const plan=async(request:CodexRequest)=>{
     let current=await request('thread/read',{threadId});
     let recovered:Awaited<ReturnType<typeof recoverManagedCodexThread>>;
     if(background){
@@ -84,7 +84,8 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
     // connection instead of paying for a second handshake on every fresh tab.
     return runInCodexEngine(targetEngine,()=>targetEngine.socket===engine.socket?create(request):withCodexConnection(create));
     });
-  });
+  };
+  return connection?plan(connection):withCodexConnection(plan);
 }
 
 export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Record<string,string>,stillCurrent:()=>boolean=()=>true,burst=false,preference?:ModelPreference) {
@@ -92,8 +93,10 @@ export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Reco
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
-export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string,projectMoveBrief?:string,compactedItems?:object[]) {
+export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string,projectMoveBrief?:string,checkpoint?:{items:object[];request?:CodexRequest;joined?:ReturnType<typeof joinFreshProbe>}) {
+  const compactedItems=checkpoint?.items;
   const started=performance.now();
+  const joined=checkpoint?(checkpoint.joined??joinFreshProbe(threadId)):undefined;
   return withFreshPlan(threadId,cwd,preference,environmentEngine,toolEnvironment,async(target,params)=>{
     const prepared=performance.now();
     // Parallel probes overlap. Record only elapsed times, never RPC parameters,
@@ -115,7 +118,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       }
     };
     // Source-specific roots and prewarmed threads cannot cross project boundaries.
-    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params,timings);
+    const warm=environmentEngine||projectMoveBrief!==undefined?undefined:await takeFresh(threadId,measured,params,timings,joined);
     // A pool miss is still before any input or binding change. Use the same
     // verified launch path as a new source, on the already open connection.
     const result=warm?{thread:{id:warm}}:await target('thread/start',params).catch(error=>{
@@ -159,7 +162,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;
     }
-  },undefined,projectMoveBrief!==undefined);
+  },undefined,projectMoveBrief!==undefined,checkpoint?.request);
 }
 
 /** Stop old background shells and release our subscription. Native app-server

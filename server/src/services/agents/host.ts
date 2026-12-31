@@ -10,8 +10,12 @@ import {canUseSessionEnvironment} from './environment-access.js';
 import type {AgentSession,AgentConnection} from './types.js';
 import type {AgentStreamFrame} from './events.js';
 import { PendingKnowledgeNotices, type KnowledgeNotice } from '../../shared/knowledge-notice.js';
-type Host={agentId:string;nativeId:string;stop:AgentConnection};
+type Host={agentId:string;nativeId:string;stop:AgentConnection;compaction?:ReturnType<typeof watchCompaction>};
 const hosts=new Map<string,Host>();
+export function expectCompactionInput(id:string,nativeId:string) {
+ const host=hosts.get(id);
+ if(host?.nativeId===nativeId)return host.compaction?.beforeSend();
+}
 export function isManagedAgentActive(id:string){return hosts.has(id);}
 
 function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativeId: string) {
@@ -111,7 +115,7 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
  try{connection=adapter.stream.observe({...context,streamFormat:'state'},notify);}
  catch(error){compaction?.stop();knowledge?.stop();throw error;}
  const stop=Object.assign(()=>{closed=true;clearTimeout(timer);compaction?.stop();knowledge?.stop();connection();},{respond:connection.respond});
- hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
+ hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop,compaction});
  try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,started_at=COALESCE(started_at,datetime('now')),completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();
 }

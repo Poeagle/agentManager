@@ -13,10 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.92.0');
+    expect(contract.version).toBe('7.93.0');
     const compact=contract.endpoints.find(e=>e.path==='/api/sessions/:id/compact');
     expect(compact?.keywords).toContain('压缩后清理旧会话');
     expect(compact?.description).toContain('new native ID');
+    expect(compact?.request?.before_send?.type).toBe('boolean');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/record')?.request).toHaveProperty('platform_only');
     for(const path of ['/api/sessions/:id/environment','/api/sessions/:id/engine'])
       expect(contract.endpoints.find(e=>e.path===path)?.response).toHaveProperty('previous_conversation_deletion');

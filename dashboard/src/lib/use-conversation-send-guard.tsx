@@ -21,7 +21,7 @@ function cacheMissWarning(estimate: SendGuardCheck['cache_miss_estimate']) {
 
 interface Confirmation {token:string|undefined;nativeId:string|null;payload:SendGuardPayload}
 interface Pending {sessionId:string;payload:SendGuardPayload;resolve:(result:Confirmation|null)=>void;reject:(error:unknown)=>void;controller:AbortController;check:SendGuardCheck|null;phase:'checking'|'choice'|'preparing'|'compacting'|'new'|'unknown';action?:SendGuardAction;automatic?:SendGuardAction;preferredBrief?:boolean;error?:string;startedAt?:number}
-export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean,preparationMs?:number,briefCheck?:BriefCheck)=>Promise<string|void>){
+export function useConversationSendGuard(sessionId:string,active:boolean,compaction:{state:CompactionPresentation|null;start:(expectedNativeId?:string,beforeSend?:boolean)=>Promise<void>},onNew?:(expectedNativeId?:string,brief?:boolean,preparationMs?:number,briefCheck?:BriefCheck)=>Promise<string|void>){
  const current=useRef<Pending|null>(null),[view,setView]=useState<Pending|null>(null);
  const activeRef=useRef(active);activeRef.current=active;
  const publish=useCallback((p:Pending)=>{if(current.current===p)setView({...p});},[]);
@@ -84,7 +84,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
   const originalPayload=p.payload,originalNativeId=p.check.native_id;
   p.action=action;p.phase=action==='compact'?'compacting':action==='brief'?'preparing':'new';p.error=undefined;p.startedAt=action==='brief'&&preparing?startedAt:estimatedServerNow();publish(p);
   try{
-   if(action==='compact')await (p.automatic&&originalNativeId?compaction.start(originalNativeId):compaction.start());
+   if(action==='compact')await compaction.start(originalNativeId??undefined,true);
    else {
     if(action==='brief'){
      if(!originalNativeId)throw Error('原生会话身份未知，无法读取历史。');

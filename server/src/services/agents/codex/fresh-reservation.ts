@@ -313,7 +313,17 @@ export function reserveFresh(threadId:string,stillCurrent:()=>boolean,plan:Plan,
   return done;
 }
 
-export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams,timing?:{probeLeadMs:number;turnsMs:number}):Promise<string|undefined> {
+// Join before reading source settings. A completed probe is never available
+// to a later operation. Only this exact live slot may use the in-flight read.
+export function joinFreshProbe(threadId:string) {
+  const slot=reserved.get(threadId),probe=slot?.probe;
+  if(!slot||slot.claiming||!probe)return;
+  return (current:Reservation)=>current===slot&&performance.now()-probe.started<50
+    ?probe:undefined;
+}
+
+export async function takeFresh(threadId:string,request:CodexRequest,params:StartParams,
+  timing?:{probeLeadMs:number;turnsMs:number},joined?:ReturnType<typeof joinFreshProbe>):Promise<string|undefined> {
   const starting=preparing.get(threadId)?.starting;
   // Join an already dispatched matching launch. Never wait for the backlog
   // or a speculative model lookup before starting a foreground operation.
@@ -334,7 +344,7 @@ export async function takeFresh(threadId:string,request:CodexRequest,params:Star
     const effort=params.config.model_reasoning_effort;
     const matches=slot.expires>Date.now() && slot.fingerprint===await fingerprint(params) &&
       (!slot.effort||slot.effort===effort);
-    const early=slot.probe;
+    const early=slot.probe??joined?.(slot);
     const start=performance.now();
     const probe=early && start-early.started<250 ? early.pending.then(value=>{
       if(timing){

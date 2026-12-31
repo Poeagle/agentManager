@@ -43,7 +43,7 @@ async function start(batch=false){
   if(batch){fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});input('first');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));input('second');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));fireEvent.click(screen.getByRole('button',{name:'发送批量内容'}));}
   else{input('source draft');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));}
   fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));
-  await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledExactlyOnceWith('source'));
+  await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledExactlyOnceWith('source','source-native',true));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 }
 function complete(socket:Socket){act(()=>socket.emit({type:'snapshot',messages:[],busy:false,stage:'idle',compaction:{id:'current-compaction',status:'completed',started_at:new Date(Date.now()-500).toISOString(),completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:1000}}));}
@@ -143,7 +143,7 @@ it('submits after a configured native compaction finishes and the rule clears',a
  await mount();
  input('压缩后继续');
  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
- await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledExactlyOnceWith('source','source-native'));
+ await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledExactlyOnceWith('source','source-native',true));
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
  complete(Socket.sessions.get('source')!);

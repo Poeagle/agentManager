@@ -331,7 +331,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
         await observeSendGuardCompaction(session,conversation.user_id,Date.now(),signal,async()=>{
           guardDispatched=true;
           await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/compact`,
-            {expected_native_id:expectedNative});
+            {expected_native_id:expectedNative,before_send:true});
         });
         await verifyOriginal();
       } else {

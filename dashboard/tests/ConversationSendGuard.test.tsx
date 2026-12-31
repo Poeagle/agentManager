@@ -161,7 +161,7 @@ it('waits for automatic native compaction and does not loop when an automatic ru
  vi.mocked(api.agent.checkSend).mockResolvedValue(automatic);
  const view=render(<Harness/>);
  fireEvent.click(screen.getByRole('button',{name:'发送'}));
- await waitFor(()=>expect(start).toHaveBeenCalledExactlyOnceWith('native'));
+ await waitFor(()=>expect(start).toHaveBeenCalledExactlyOnceWith('native',true));
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(done).not.toHaveBeenCalled();
  view.rerender(<Harness state={{id:'compact',status:'completed',started_at:null,completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:100,before:80,after:75}}/>);

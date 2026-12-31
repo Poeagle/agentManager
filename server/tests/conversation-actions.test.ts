@@ -7,7 +7,7 @@ import {join} from 'path';
 import {standbyGaps,standbyCoverage,syncStandbySources,closeFreshCodexConversations,forgetFreshCodexConversation} from '../src/services/agents/codex/fresh-reservation.js';
 import {warmFreshCodexConversation,compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexModelRecovery, readCodexModels, refreshCodexLaunchCatalogs, validateModelPreference} from '../src/services/agents/codex/controls.js';
-import {createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
+import {createStreamingCodexThread,withCodexConnection} from '../src/services/agents/codex/stream.js';
 import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {AgentAccountHandoffError} from '../src/services/agents/submission.js';
 let server:Server,wss:WebSocketServer,dir:string,calls:{method:string;params:any}[],active:boolean,systemError:boolean;
@@ -52,11 +52,24 @@ if(f.method==='thread/start'){
 }
 ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
 afterEach(async()=>{await closeFreshCodexConversations();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
+it('uses one connection for a staged handoff and releases it when the scope ends',async()=>{
+ const scope=new AbortController();
+ try {
+  const request=await withCodexConnection(async rpc=>rpc,scope.signal);
+  await request('thread/read',{threadId:old});
+  await request('thread/queue/list',{threadId:old,limit:1});
+  expect(wss.clients.size).toBe(1);
+  scope.abort();
+  await vi.waitFor(()=>expect(wss.clients.size).toBe(0));
+  await expect(request('thread/read',{threadId:old})).rejects.toThrow('关闭');
+ }finally{scope.abort();}
+});
+
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
 it('injects the native checkpoint and tail into a distinct idle thread without another model turn',async()=>{
  const items=[{type:'compaction',encrypted_content:'x'.repeat(700000)},
    {type:'message',role:'assistant',content:[{type:'output_text',text:'y'.repeat(500000)}]}];
- expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,undefined,'catalog',undefined,items)).toBe(fresh);
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,undefined,'catalog',undefined,{items})).toBe(fresh);
  const blocks=calls.filter(call=>call.method==='thread/inject_items');
  expect(blocks.map(block=>block.params.threadId)).toEqual([fresh,fresh]);
  expect(blocks.flatMap(block=>block.params.items)).toMatchObject([{role:'developer'},...items]);
@@ -66,7 +79,7 @@ it('injects the native checkpoint and tail into a distinct idle thread without a
 it('discards only a staged checkpoint if the settings receipt is inconsistent',async()=>{
  differentReceipt=true;
  await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,undefined,undefined,undefined,
-   [{type:'compaction',encrypted_content:'context'}])).rejects.toThrow('设置');
+   {items:[{type:'compaction',encrypted_content:'context'}]})).rejects.toThrow('设置');
  expect(calls.filter(call=>call.method==='thread/delete').map(call=>call.params.threadId)).toEqual([fresh]);
 });
 it('loads one platform context on fresh startup without a user turn', async () => {
@@ -363,6 +376,25 @@ it('joins only a pending reservation probe, and still checks identity and queue 
   for(const send of pending)send();
   if(work)expect(await work).toBe(fresh);
  }
+});
+
+it('joins the pending probe when staging begins even if settings arrive later',async()=>{
+ const {probeFresh}=await import('../src/services/agents/codex/fresh-reservation.js');
+ await warmFreshCodexConversation(old,'/work',{});
+ const clock=vi.spyOn(performance,'now').mockReturnValue(42);
+ try {
+  holdTurns=[];
+  const pending=probeFresh(old);
+  await vi.waitFor(()=>expect(holdTurns).toHaveLength(1));
+  const [respond]=holdTurns;
+  holdTurns=undefined;
+  const stage=prepareFreshCodexConversation(old,'/work',undefined,undefined,{},undefined,undefined,
+    {items:[{type:'compaction',encrypted_content:'checkpoint'}]});
+  respond();await pending;
+  expect(await stage).toBe(fresh);
+  expect(calls.filter(c=>c.method==='thread/turns/list')).toHaveLength(1);
+  expect(calls.some(c=>c.method==='thread/queue/list'&&c.params.threadId===fresh)).toBe(true);
+ }finally{clock.mockRestore();holdTurns=undefined;}
 });
 
 it('does not reuse a completed empty-thread probe after materialization',async()=>{

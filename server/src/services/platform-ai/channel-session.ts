@@ -264,7 +264,7 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
         await observeSendGuardCompaction(target,userId,startedAt,signal,previous?.native_id === nativeId ? undefined : async () => {
           await verifySource();
           if (!remember().changes) throw new ChannelInputRetry('等待重新认领渠道消息');
-          const result = await compactSessionConversation(session.id,nativeId);
+          const result = await compactSessionConversation(session.id,nativeId,true);
           if (!result.ok) throw new AgentSubmissionError(result.error || '原生压缩尚未完成',result.submission ?? 'rejected');
         });
       } catch (error) {

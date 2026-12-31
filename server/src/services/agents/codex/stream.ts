@@ -88,7 +88,10 @@ export async function recoverManagedCodexThread(request: CodexRequest, threadId:
 type ReasoningParts={summary:string[];content:string[]};
 type StreamItem={message:ConversationMessage;phase:string|null;reasoning?:ReasoningParts};
 
-export async function withCodexConnection<T>(action:(request:CodexRequest,server:{userAgent:string|null;closed:Promise<void>})=>Promise<T>):Promise<T> {
+// Normally the callback owns the socket. A staged switch can extend its
+// lifetime through commit/rollback, scoped to that one native engine.
+export async function withCodexConnection<T>(action:(request:CodexRequest,server:{userAgent:string|null;closed:Promise<void>})=>Promise<T>,keepUntil?:AbortSignal):Promise<T> {
+  keepUntil?.throwIfAborted();
   const path=currentCodexEngine().socket;
   if(!path) throw new Error('Codex stream socket is not configured');
   const socket=new WebSocket(`ws+unix://${path}:/`,{maxPayload:2*1024*1024,handshakeTimeout:4000});
@@ -126,13 +129,24 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
     const waiting=!frame.method?pending.get(frame.id):undefined;if(!waiting)return;pending.delete(frame.id);clearTimeout(waiting.timer);
     if(frame.error) waiting.reject(new CodexRpcError(typeof frame.error.message==='string'?frame.error.message.slice(0,1000):'',frame.error.data));else {if(frame.result?.thread)rememberCodexThread(frame.result.thread);waiting.resolve(frame.result);}
   });
+  const close=()=>{
+    rejectPending(new Error('Codex 连接已关闭'));
+    if(socket.readyState===WebSocket.CONNECTING)socket.terminate();else socket.close();
+  };
+  let retained=false;
   try {
     await opened;
     const initialized=await request('initialize',{clientInfo:{name:'octoally-terminal',version:'1.0.0'},capabilities:{experimentalApi:true,optOutNotificationMethods:['item/commandExecution/outputDelta','item/fileChange/outputDelta','item/reasoning/textDelta','item/reasoning/summaryTextDelta','item/reasoning/summaryPartAdded']}});
     socket.send(JSON.stringify({method:'initialized'}));
     const closed=new Promise<void>(resolve=>socket.once('close',()=>resolve()));
-    return await action(request,{closed,userAgent:typeof initialized?.userAgent==='string'?initialized.userAgent:null});
-  } finally {rejectPending(new Error('Codex 连接已关闭'));if(socket.readyState===WebSocket.CONNECTING)socket.terminate();else socket.close();}
+    keepUntil?.throwIfAborted();
+    const result=await action(request,{closed,userAgent:typeof initialized?.userAgent==='string'?initialized.userAgent:null});
+    if(keepUntil&&!keepUntil.aborted){
+      keepUntil.addEventListener('abort',close,{once:true});
+      retained=true;
+    }
+    return result;
+  } finally {if(!retained)close();}
 }
 
 /** Flush native storage without a user message or a model turn so the agent

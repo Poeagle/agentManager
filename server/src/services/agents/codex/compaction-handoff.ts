@@ -5,6 +5,7 @@ import {currentCodexEngine, runInCodexEngine} from './engine-context.js';
 import {environmentRollout,forgetEnvironmentRollout} from './account-files.js';
 import {withCodexConnection} from './stream.js';
 import {prepareFreshCodexConversation} from './actions.js';
+import {joinFreshProbe} from './fresh-reservation.js';
 import {inheritedTurn} from './compaction.js';
 
 const MAX_TAIL=32*1024*1024;
@@ -94,38 +95,38 @@ async function checkpoint(path:string,id:string,event:AgentCompaction) {
   } finally {await file.close();}
 }
 
-export async function prepareCompacted(context:AgentContext,event:AgentCompaction) {
+export async function prepareCompacted(context:AgentContext,event:AgentCompaction,lifetime:AbortSignal) {
   const engine=currentCodexEngine(),threadId=context.nativeId!;
+  const joined=joinFreshProbe(threadId);
+  const request=await withCodexConnection(async rpc=>rpc,lifetime);
   async function source(){
-    const [path]=await Promise.all([
+    const [path,{thread},queue]=await Promise.all([
       environmentRollout(context,engine,true),
-      withCodexConnection(async request=>{
-        const [{thread},queue]=await Promise.all([
-          request('thread/read',{threadId}),request('thread/queue/list',{threadId,limit:1}),
-        ]);
-        if(thread?.id!==threadId||thread.status?.type!=='idle'||!Array.isArray(queue?.data)||queue.data.length||queue.nextCursor)
-          throw Error('原生会话未空闲或仍有排队输入');
-      }),
+      request('thread/read',{threadId}),request('thread/queue/list',{threadId,limit:1}),
     ]);
+    if(thread?.id!==threadId||thread.status?.type!=='idle'||!Array.isArray(queue?.data)||queue.data.length||queue.nextCursor)
+      throw Error('原生会话未空闲或仍有排队输入');
     if(!path)throw failed();
     return path;
   }
   const path=await source();
   const {seed,version}=await checkpoint(path,threadId,event);
-  const skills=context.platformSkillInstructions;
-  const items=skills?seed.filter(item=>!(item.type==='message'&&item.role==='developer'&&
-    item.content?.length===1&&item.content[0]?.text===skills)):seed;
-  const verifySource=()=>runInCodexEngine(engine,async()=>{
-    if(await source()!==path||signature(await stat(path))!==version)throw failed();
+  return (launch:AgentContext)=>runInCodexEngine(engine,async()=>{
+    const skills=launch.platformSkillInstructions;
+    const items=skills?seed.filter(item=>!(item.type==='message'&&item.role==='developer'&&
+      item.content?.length===1&&item.content[0]?.text===skills)):seed;
+    const verifySource=()=>runInCodexEngine(engine,async()=>{
+      if(await source()!==path||signature(await stat(path))!==version)throw failed();
+    });
+    const nativeId=await prepareFreshCodexConversation(threadId,context.projectPath!,undefined,undefined,
+      launch.platformToolEnvironment,skills,undefined,{items,request,joined});
+    // After a rollback there is no database route for the staged ID. Retain
+    // the preparing engine so cleanup cannot cross accounts or providers.
+    const discard=()=>runInCodexEngine(engine,()=>withCodexConnection(async request=>{
+      if(nativeId===threadId)throw failed();
+      await request('thread/delete',{threadId:nativeId});
+      await forgetEnvironmentRollout(engine.environmentId??context.session.agent_environment_id??'native',nativeId);
+    }));
+    return {nativeId,verifySource,discard};
   });
-  const nativeId=await prepareFreshCodexConversation(threadId,context.projectPath!,undefined,undefined,
-    context.platformToolEnvironment,skills,undefined,items);
-  // After a rollback there is no database route for the staged ID. Retain
-  // the preparing engine so cleanup cannot cross accounts or providers.
-  const discard=()=>runInCodexEngine(engine,()=>withCodexConnection(async request=>{
-    if(nativeId===threadId)throw failed();
-    await request('thread/delete',{threadId:nativeId});
-    await forgetEnvironmentRollout(engine.environmentId??context.session.agent_environment_id??'native',nativeId);
-  }));
-  return {nativeId,verifySource,discard};
 }

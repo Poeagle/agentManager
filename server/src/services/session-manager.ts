@@ -1,6 +1,6 @@
 import type {VerifiedExecutionInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
-import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
+import {isManagedAgentActive,attachManagedAgent,detachManagedAgent,expectCompactionInput} from './agents/host.js';
 import {assertProgramAvailable, withProgramUse} from './agents/program-usage.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors,defaultProjectAgent} from './agents/index.js';
@@ -325,7 +325,7 @@ export function startPendingSessionWatchdog(): void {
   }, 30_000); // check every 30s
 }
 
-async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: string, skipCircuitBreaker = false, fresh = false, catalogInjected = false): Promise<void> {
+async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: string, skipCircuitBreaker = false, fresh = false, catalogInjected = false, staged?:import('./agents/types.js').StagedCompaction): Promise<void> {
   const db = getDb();
   const sessionId = staleSession.id;
   if(isManagedAgentActive(sessionId))return;
@@ -335,7 +335,8 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
   const context=sessionAgentContext(staleSession,{projectPath,sharedAccess:!staleSession.created_by_user_id||isAdmin(staleSession.created_by_user_id),
     // An explicit reload stops the old worker before preparing the new launch.
     // Always reauthorize tool access, even for a thread we just prepared.
-    ...await sessionPlatformTools({...staleSession,status:'launching'},!catalogInjected)});
+    ...await sessionPlatformTools({...staleSession,status:'launching'},!catalogInjected),
+    ...(catalogInjected&&staged?.nativeId===nativeSessionId?{verifiedCompaction:true}:{})});
   const launch=await adapter.launch.prepare(context,'',true);
   if (cancelledSessionLifecycles.has(sessionId)) throw Error('会话恢复已取消');
   const task = staleSession.task;
@@ -511,21 +512,23 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
 }
 
 /** Explicit operations on this tab only; share the existing lifecycle lock. */
-export function compactSessionConversation(sessionId:string,expectedNativeId?:string):Promise<SessionReloadResult> {
+export function compactSessionConversation(sessionId:string,expectedNativeId?:string,beforeSend=false):Promise<SessionReloadResult> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再压缩',submission:'rejected'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
+    let clearGuard:(()=>void)|undefined;
     const recordCompact=beginSessionAction(context,'compact');
     try {
       await captureTabConversationMemory(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('压缩已取消');
+      if(beforeSend)clearGuard=expectCompactionInput(sessionId,context.nativeId!);
       await adapter.lifecycle.compact(context);
       recordCompact('accepted');return {ok:true};
     }
-    catch(error){const submission=(error as {submission?:'rejected'|'unknown'})?.submission||'rejected';recordCompact(submission==='unknown'?'unknown':'failed');return {ok:false,error:error instanceof Error?error.message:'压缩请求失败',submission};}
+    catch(error){const submission=(error as {submission?:'rejected'|'unknown'})?.submission||'rejected';if(submission!=='unknown')clearGuard?.();recordCompact(submission==='unknown'?'unknown':'failed');return {ok:false,error:error instanceof Error?error.message:'压缩请求失败',submission};}
   },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }
 
@@ -616,13 +619,13 @@ export function newSessionConversation(
       const runtime=await adapter.runtime.read(stateContext);
       return compaction ? runtime?.state==='idle' : canReplaceAgentConversation(runtime);
     };
-    if(expectedNativeId){
+    const sourceReadyForSwitch=async()=>await sourceIdle() &&
+      (!checkFollowUps || !await adapter.input.hasQueuedFollowUp?.(context));
+    const busyMessage='原会话尚未结束，请等待当前任务完成后再新开';
+    if(expectedNativeId&&!compaction){
       try{
-        if(!await sourceIdle() ||
-          checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
-          return {ok:false,error:'原会话尚未结束，请等待当前任务完成后再新开'};
-      }
-      catch{return {ok:false,error:'无法确认原会话状态，请稍后再试'};}
+        if(!await sourceReadyForSwitch())return {ok:false,error:busyMessage};
+      }catch{return {ok:false,error:'无法确认原会话状态，请稍后再试'};}
     }
     const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
@@ -633,7 +636,8 @@ export function newSessionConversation(
     // A terminal promotion can still use the original thread as its native fork base.
     const keepSource = !!replacement?.promoteToConversation;
     const archiveInBackground = !replacement?.copiesHistory && !!(compaction || replacement || transfer || options?.deferArchive);
-    let checkpoint:Awaited<ReturnType<NonNullable<typeof adapter.lifecycle.prepareCompacted>>>|undefined;
+    const compactionScope=compaction?new AbortController():undefined;
+    let checkpoint:import('./agents/types.js').StagedCompaction|undefined;
     let queued = false;
     let archiveTransferred = false;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
@@ -655,9 +659,11 @@ export function newSessionConversation(
         ?{...session,status:'launching'}:session;
       const launchSession=movingSession ?? targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
       const checking=performance.now();
-      const [engineReady,{platformTools,toolsReady}]=await Promise.all([
+      const [engineReady,{platformTools,toolsReady},stageCompacted]=await Promise.all([
         target.lifecycle.preflight(destination).then(()=>performance.now()),
         sessionPlatformTools(launchSession).then(platformTools=>({platformTools,toolsReady:performance.now()})),
+        compaction?adapter.lifecycle.prepareCompacted!(destination,compaction,compactionScope!.signal):undefined,
+        compaction?sourceReadyForSwitch().then(idle=>{if(!idle)throw Error(busyMessage);}):undefined,
       ]);
       if((promote||move)&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
       const launchContext={...destination,session:launchSession,projectPath:move?.path ?? project.path,...platformTools};
@@ -679,7 +685,7 @@ export function newSessionConversation(
         }
         if(compaction){
           checkSource();
-          checkpoint=await adapter.lifecycle.prepareCompacted!(launchContext,compaction);
+          checkpoint=await stageCompacted!(launchContext);
           prepared=checkpoint.nativeId;
         } else if (transfer && preference) {
           imported = await prepareEngineHistory(context, transfer.mode);
@@ -743,8 +749,8 @@ export function newSessionConversation(
       if(environmentChange)checkTarget();
       checkSource();
       if(expectedNativeId){
-        if(!await sourceIdle() ||
-          checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
+        const [idle]=await Promise.all([sourceReadyForSwitch(),checkpoint?.verifySource()]);
+        if(!idle)
           throw Error('准备期间原会话开始运行，未发送简要历史');
         checkSource();
       }
@@ -755,7 +761,6 @@ export function newSessionConversation(
       const reading = !adapter.statistics.facts && !replacement?.copiesHistory
         ? await adapter.telemetry.read(context).catch(() => null) : null;
       const before = reading?.usage;
-      if(checkpoint)await checkpoint.verifySource();
       checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -823,7 +828,7 @@ export function newSessionConversation(
       // prepareFresh. Directory-based agents need their launch instructions.
       const catalogInjected=!!session.project_id && !move && !transfer && !replacement && !environmentChange &&
         target.launch.platformSkillDiscovery==='catalog' && !!platformTools.platformSkillInstructions;
-      await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true,catalogInjected);
+      await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true,catalogInjected,checkpoint);
       if(checkpoint){
         await checkpoint.verifySource();
         if(cancelledSessionLifecycles.has(sessionId))throw Error('压缩后切换已取消');
@@ -940,6 +945,7 @@ export function newSessionConversation(
       return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留',
         ...(error instanceof AgentSubmissionError&&error.submission==='unknown'?{submission:'unknown' as const}:{})};
     } finally {
+      compactionScope?.abort();
       if(history){
         sessionLifecyclePromises.delete(history);
         cancelledSessionLifecycles.delete(history);

@@ -335,6 +335,8 @@ export interface AgentSession {
 // Only acknowledge after the native context has accepted the notice.
 export type AgentTurnNotice = () => {text:string; acknowledge():void} | undefined;
 export interface AgentContext {
+  /** Activating the just-verified native compaction target, with its catalog already injected. */
+  verifiedCompaction?: boolean;
   /** Monotonic timing for a local input request, never sent to the model. */
   inputTiming?: { requestId: string; receivedAt: number; toolsMs?: number; providerMs?: number };
   /** State subscribers skip token-only updates; legacy snapshot consumers remain supported. */
@@ -936,6 +938,11 @@ export interface AgentStreamSeed {
   messages: AgentMessage[];
   generation: string | null;
 }
+export interface StagedCompaction {
+  nativeId:string;
+  verifySource():Promise<void>;
+  discard():Promise<void>;
+}
 export interface AgentLifecyclePort {
   /** An in-process adapter can be hosted outside the Web service. Include pending questions and accepted follow-ups. */
   hasActiveTurns?(): boolean;
@@ -947,7 +954,7 @@ export interface AgentLifecyclePort {
   warmOnAutomaticSwitch?: boolean;
   /** Best-effort only. No input, binding change or durable history is allowed.
    * Foreground preparation still validates the actual settings and ownership. */
-  warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'|'automatic'): Promise<void>;
+  warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'|'automatic'|'compaction'): Promise<void>;
   /** Prepare the currently bound idle conversation without sending input or changing history.
    * Recheck the foreground owner and binding after asynchronous preparation. */
   warmInput?(context: AgentContext, stillCurrent: () => boolean | Promise<boolean>): Promise<void>;
@@ -959,10 +966,10 @@ export interface AgentLifecyclePort {
   promoteTerminalConversation?(context: AgentContext): Promise<{ok:boolean;error?:string;warning?:string}>;
   bind(context: AgentContext, nativeId: string): Promise<void>;
   compact(context: AgentContext): Promise<void>;
-  /** Stage a distinct, resumable thread from a completed native checkpoint.
-   * Revalidate the idle source and its exact revision before switching. */
-  prepareCompacted?(context: AgentContext, event: import('./events.js').AgentCompaction):
-    Promise<{nativeId:string; verifySource:()=>Promise<void>; discard:()=>Promise<void>}>;
+  /** Read the idle checkpoint in parallel with launch checks. Only the returned
+   * function may stage a new thread, after the platform authorizes the launch. */
+  prepareCompacted?(context: AgentContext, event: import('./events.js').AgentCompaction, lifetime:AbortSignal):
+    Promise<(launch:AgentContext)=>Promise<StagedCompaction>>;
   prepareFresh(
     context: AgentContext,
     preference?: ModelPreference,
