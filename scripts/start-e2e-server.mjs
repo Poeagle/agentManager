@@ -73,8 +73,11 @@ async function startFixtureServer(testRoot, scratch) {
   // Substitute the ACP process for both host and sandbox execution in this fixture server.
   const { freehand, freehandCodec } = await import('../server/src/services/agents/freehand/driver.ts');
   freehand.command = () => managedEngine;
-  freehand.program = ({ env }) => ({
-    command: managedEngine, args: ['acp'], codec: freehandCodec(), env: { ...env, FAKE_ACP_LOAD: '{}' },
+  freehand.program = ({ env, gateway, contextWindow }) => ({
+    command: managedEngine, args: ['acp'], codec: freehandCodec(),
+    env: { ...env, FAKE_ACP_LOAD: JSON.stringify({
+      model: gateway.model, baseURL: gateway.url, headers: gateway.headers, apiKey: gateway.token, contextWindow,
+    }) },
   });
   process.off('SIGINT', interruptSetup);
   process.off('SIGTERM', interruptSetup);

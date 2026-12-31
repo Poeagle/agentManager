@@ -27,6 +27,7 @@ function initialPrompt(context: AgentContext, history?: string) {
 export class Runtime implements Events {
   private rpc?: Rpc;
   private executionMode?: ExecutionMode;
+  private contextWindow?: number | null;
   private gateway?: Gateway;
   private disposeProgram?: () => Promise<void>;
   private remote = '';
@@ -67,6 +68,7 @@ export class Runtime implements Events {
     public effort: string,
     private onIdle: () => void,
     private usageFrame: (context: AgentContext) => ConversationUsageFrame | undefined,
+    private resolveWindow?: (model: string) => number | null,
     remote?: string,
     history?: string,
   ) {
@@ -265,7 +267,9 @@ export class Runtime implements Events {
       () => this.actor,
     ));
     try {
+      this.contextWindow = this.resolveWindow?.(gateway.model);
       const setup = {
+        contextWindow: this.contextWindow,
         context: this.context, home, env, gateway, executionMode: this.executionMode, remote: this.remote || undefined,
         events: this, active: () => !!this.turn && !this.interrupted && this.gateway === gateway,
       };
@@ -590,10 +594,11 @@ export class Runtime implements Events {
     try {
       if (!provider(this.source, this.context).models.includes(this.model))
         throw Error('模型已停用，请切换到可用模型');
-      // A prepared or resumed process may belong to a different sender. Never
-      // dispatch through it after a change of role or project ownership.
+      // Steering stays on the live turn. Before a new turn, a prepared or resumed
+      // process must still match the sender's privileges and the model settings.
       const mode = this.driver.executionMode?.(this.context, actor, executionInput);
-      if (this.gateway && !this.starting && (this.gateway.model !== this.model || this.executionMode !== mode))
+      if (this.gateway && !this.starting && (this.gateway.model !== this.model || this.executionMode !== mode ||
+          this.contextWindow !== this.resolveWindow?.(this.model)))
         await this.disconnect();
       await this.start(undefined, actor, executionInput);
       if (this.executionMode !== this.driver.executionMode?.(this.context, actor, executionInput)) {

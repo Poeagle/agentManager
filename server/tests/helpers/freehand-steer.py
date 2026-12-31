@@ -22,6 +22,9 @@ class Agent:
 
 
 class Conversation:
+    def replay(self):
+        raise AssertionError("ACP would retransmit old messages and images during session/load")
+
     def prompt(self, rid, blocks, finish):
         self.active = True
 
@@ -59,6 +62,7 @@ agent.meta = {"turn": 0}
 agent._inbox_lock, agent._inbox = threading.Lock(), []
 ctl = SimpleNamespace(agent=agent, lock=threading.RLock(), busy=True, closed=False, stopping=False, send=send)
 conv = acp.Conversation()
+conv.replay()
 conv.ctl, conv.lock, conv.active, conv.cancelled = ctl, threading.RLock(), False, False
 server.initialized, server.sessions = True, {"one": conv}
 conv.prompt(10, [], server.finish)
