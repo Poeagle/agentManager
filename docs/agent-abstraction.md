@@ -95,9 +95,9 @@ Claude Code 通过本机 Messages 桥直连共享 API 时，平台根据已授�
 
 Claude Code 流式接收工具时，Responses 在 `response.output_item.done` 提供完整调用后逐个校验并交付，按调用 ID 去重，终帧补齐仅在快照出现的调用。Chat Completions 在 `finish_reason` 确认调用结束后交付，截断参数不执行。文本和工具块按流中顺序发出。用量复用同一遍事件解析，每次请求最多记一次有效回执。尾帧失败仍报告错误。
 
-Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。管理员所有者在前台操作时，网页通过 `fresh_interest` 提示 `lifecycle.warmInput` 预热当前已绑定会话。Claude 只在共享账号、已有运行时且原生历史确认上一轮结束时恢复空输入流。异步准备后复核浏览器会话、权限和绑定。预热不提交输入或修改对话历史。网页可见且持续连接时每 4 分钟续期。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
+Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。受管共享账号新建原生会话时通过 SDK `title` 指定 `AgentManager` 和原生 ID 前八位，避免自动标题额外发送首轮提示。恢复已有会话沿用其原生标题。管理员所有者在前台操作时，网页通过 `fresh_interest` 提示 `lifecycle.warmInput` 预热当前已绑定会话。Claude 只在共享账号、已有运行时且原生历史确认上一轮结束时恢复空输入流。异步准备后，宿主通过原连接请 Web 端复核浏览器会话、权限和绑定。核验超时或连接关闭时放弃预热。预热不提交输入或修改对话历史。网页可见且持续连接时每 4 分钟续期。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
 
-`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
+`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。独立宿主将输入时间转换到宿主时钟，提交回执带回工具和账号计时。代理和首字计时通过宿主连接送回 Web 日志，首字计时截至宿主发布，未含浏览器接收和渲染。Web 断开或宿主通道积压时可缺少对应日志。
 
 `Claude first text timing` 在写出首字时冻结本次请求的读写计数。`inputToFirstTextMs` 分解为 `inputToSdkMs`、`sdkToBridgeMs`、`upstreamWaitMs`、`backpressureMs`、`bridgeProcessMs`、`bridgeToSdkMs` 和 `sdkPublishMs`。`upstreamWaitMs` 累加响应头等待和到首字为止的流读取等待，含网络、上游网关、模型和本地异步唤醒时间。`bridgeProcessMs` 包括首字之前的鉴权、转换、流事件处理和写出。遇到多次模型调用时，`sdkToBridgeMs` 包含此前的调用和工具执行时间。
 

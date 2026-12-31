@@ -7,7 +7,7 @@ import { runnerGateway } from './gateway.js';
 async function main() {
   openWorkerDatabase(config.dbPath, false);
   loadModelPricing();
-  const app = await runnerGateway();
+  const app = await runnerGateway(record => stop.reportTiming(record));
   const stop = await serveRunner(async () => {
     setTimeout(() => process.exit(1), 5000).unref();
     await app.close();

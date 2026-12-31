@@ -140,7 +140,7 @@ async function start() {
   }
   tlog(`[STARTUP] initProjects: ${Date.now() - t}ms`);
   t = Date.now();
-  if (process.env.NODE_ENV !== 'test' && !process.env.AGENTMANAGER_TEST_INLINE_AGENTS) detachRunner = installRunner();
+  if (process.env.NODE_ENV !== 'test' && !process.env.AGENTMANAGER_TEST_INLINE_AGENTS) detachRunner = installRunner(app.log);
   await cleanupStaleRunningSessions();
   tlog(`[STARTUP] cleanupStale: ${Date.now() - t}ms`);
   t = Date.now();

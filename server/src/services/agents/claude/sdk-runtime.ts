@@ -1466,13 +1466,14 @@ export class ClaudeRuntime {
     return false;
   }
 
-  async prewarm(stillCurrent?: () => boolean, platform?: Partial<AgentContext>, prefix?: string) {
+  async prewarm(stillCurrent?: () => boolean | Promise<boolean>, platform?: Partial<AgentContext>, prefix?: string) {
     const provider = this.provider;
     if (!provider?.runtimeScope || !this.needsPrewarm()) return;
     const model = this.model;
     const env = await (await import('./providers.js')).claudeProviderEnvironment(provider, model);
+    if (stillCurrent && !await stillCurrent()) return;
     if (runtimes.get(this.id) !== this || this.busy || idleQueries.has(this) ||
-        this.provider !== provider || this.model !== model || draining || (stillCurrent && !stillCurrent())) return;
+        this.provider !== provider || this.model !== model || draining) return;
     // Derive the same options as submission without committing speculative catalog changes.
     const connection = this.connect(this.sdkOptions(model, env, platform, prefix), new AbortController());
     if (!this.keepIdle(connection)) this.disposeConnection(connection);

@@ -681,6 +681,7 @@ describe('Claude Agent SDK runtime',()=>{
       await Promise.all([runtime.prewarm(), runtime.prewarm()]);
       expect(sdk.queries).toHaveLength(1);
       expect(sdk.queries[0].options.resume).toBe(session);
+      expect(sdk.queries[0].options).not.toHaveProperty('title');
       expect(runtime.snapshot().messages).toEqual([]);
       const grant = bindMessages.mock.results[0].value;
       expect(runtimeBinding(grant.token, grant.headers['x-octo-runtime'])).toBeUndefined();

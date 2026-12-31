@@ -62,7 +62,7 @@ async function platformTool(req: IncomingMessage, res: ServerResponse, port: num
   }
 }
 
-export async function runnerGateway() {
+export async function runnerGateway(reportTiming?: (record: import('./protocol.js').RunnerTiming) => void) {
   const platform = config.port;
   const hostname = config.host.includes(':') && config.host !== '::' ? '::1' : '127.0.0.1';
   const app = Fastify({ maxRequestsPerSocket: 1000 });
@@ -93,7 +93,7 @@ export async function runnerGateway() {
       return reply;
     }
   });
-  await app.register(protocolProxyPlugin, { prefix: '/api' });
+  await app.register(protocolProxyPlugin, { prefix: '/api', reportTiming });
   await app.register(modelBridge, { prefix: '/api' });
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   config.port = Number(new URL(address).port);

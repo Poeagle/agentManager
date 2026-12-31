@@ -938,7 +938,7 @@ export interface AgentLifecyclePort {
   warmFresh?(context: AgentContext, reason: 'active'|'input'|'settings'|'switch'|'automatic'): Promise<void>;
   /** Prepare the currently bound idle conversation without sending input or changing history.
    * Recheck the foreground owner and binding after asynchronous preparation. */
-  warmInput?(context: AgentContext, stillCurrent: () => boolean): Promise<void>;
+  warmInput?(context: AgentContext, stillCurrent: () => boolean | Promise<boolean>): Promise<void>;
   /** Overlap a read-only check of an existing reservation with foreground work.
    * No creation, binding changes or cached authorization. */
   probeFresh?(context: AgentContext): void;

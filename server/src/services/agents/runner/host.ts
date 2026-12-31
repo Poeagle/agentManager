@@ -6,7 +6,7 @@ import type { AgentConnection, AgentContext, IdleLaunch, IdleLaunchScope } from 
 import { canUseSessionEnvironment } from '../environment-access.js';
 import { AgentQueueOccupiedError, AgentSubmissionError } from '../submission.js';
 import { modelLinks } from '../model-gateway.js';
-import { endpoint, limit, methods, send, type Call, type Method } from './protocol.js';
+import { endpoint, limit, methods, send, type Call, type Method, type RunnerTiming } from './protocol.js';
 
 function restore(c: AgentContext) {
   // Authority is evaluated against the current database on every model call.
@@ -27,6 +27,21 @@ function restore(c: AgentContext) {
 function bind(socket: WebSocket, busy: (delta: number) => void) {
   const subscriptions = new Map<number, AgentConnection | (() => void)>();
   const leases = new Map<string, IdleLaunch>();
+  // Browser credentials stay in the Web process. Recheck the binding after
+  // asynchronous preparation on the host and before opening an SDK stream.
+  const checks = new Map<number, (current: boolean) => void>();
+  function checkInterest(id: number) {
+    return new Promise<boolean>(resolve => {
+      const finish = (current: boolean) => {
+        clearTimeout(timer);
+        checks.delete(id);
+        resolve(current);
+      };
+      const timer = setTimeout(() => finish(false), 3000).unref();
+      checks.set(id, finish);
+      if (!send(socket, { id, checkInterest: true })) finish(false);
+    });
+  }
   function release(id: string) {
     leases.get(id)?.release();
     leases.delete(id);
@@ -35,6 +50,7 @@ function bind(socket: WebSocket, busy: (delta: number) => void) {
   socket.on('close', () => {
     for (const stop of subscriptions.values()) stop();
     subscriptions.clear();
+    for (const finish of checks.values()) finish(false);
     for (const id of leases.keys()) release(id);
   });
   async function execute({ id, agent, op, args, context }: Call) {
@@ -42,6 +58,7 @@ function bind(socket: WebSocket, busy: (delta: number) => void) {
     if (op === 'links') return modelLinks();
     const adapter = getAgent(agent);
     if (!adapter.lifecycle.hasActiveTurns) throw Error('引擎不支持独立宿主');
+    if (op === 'interestResult') return checks.get(Number(args[0]))?.(args[1] === true);
     if (op === 'unsubscribe') {
       subscriptions.get(Number(args[0]))?.();
       subscriptions.delete(Number(args[0]));
@@ -60,6 +77,7 @@ function bind(socket: WebSocket, busy: (delta: number) => void) {
     if (op === 'release') return release(String(args[0]));
     if (!context) throw Error('缺少会话身份');
     const c = restore(context);
+    if (op === 'warmInput') return adapter.lifecycle.warmInput?.(c, () => checkInterest(id));
     if (op === 'activate') {
       const lease = leases.get(c.session.id!);
       if (!lease) throw Error('预备会话已释放');
@@ -111,7 +129,11 @@ function bind(socket: WebSocket, busy: (delta: number) => void) {
     inflight++;
     try {
       const value = await execute(call);
-      if (call.id && !['observe', 'runtime', 'children'].includes(call.op)) send(socket, { id: call.id, value });
+      if (call.id && !['observe', 'runtime', 'children'].includes(call.op)) {
+        const input = call.op === 'input.submit' && call.context?.inputTiming;
+        const inputTiming = input ? { toolsMs: input.toolsMs, providerMs: input.providerMs } : undefined;
+        send(socket, { id: call.id, value, inputTiming });
+      }
     } catch (error) {
       send(socket, {
         id: call.id,
@@ -186,5 +208,12 @@ export async function serveRunner(dispose: () => Promise<void>) {
     http.listen(path, resolve);
   });
   timer = setTimeout(retire, 30_000);
-  return close;
+  return Object.assign(close, {
+    reportTiming(timing: RunnerTiming) {
+      for (const socket of ws.clients) {
+        // Dropping telemetry must never disconnect a blocked subscriber.
+        if (socket.bufferedAmount < limit / 2) send(socket, { id: 0, timing });
+      }
+    },
+  });
 }

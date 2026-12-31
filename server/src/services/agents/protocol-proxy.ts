@@ -68,10 +68,17 @@ function observeTransport(app: import('fastify').FastifyInstance) {
   return trace;
 }
 
-export const protocolProxyPlugin: FastifyPluginAsync = async app => {
+type ProxyOptions = { reportTiming?: (record: { message: string; fields: Record<string, unknown> }) => void };
+export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app, { reportTiming }) => {
   const transport = observeTransport(app);
   app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: modelBodyLimit, errorHandler: modelBodyError }, async (request, reply) => {
     const started = performance.now() - reply.elapsedTime;
+    const log = request.log;
+    const reqId = request.id;
+    function logTiming(fields: Record<string, unknown>, message: string) {
+      if (reportTiming) reportTiming({ message, fields: { reqId, ...fields } });
+      else log.info(fields, message);
+    }
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
@@ -261,7 +268,6 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
             timing.firstTextForwardMs = now - reads.lastChunkAt;
             if (run?.input && timing.sdkPrepareMs !== undefined && messageId) {
               const { receivedAt, requestId } = run.input;
-              const log = request.log;
               // Freeze the counters at the first text write. More frames can
               // arrive before the SDK reports this message back to the runtime.
               const upstreamWaitMs = timing.upstreamHeadersMs + reads.waitMs;
@@ -285,7 +291,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
                   inputToFirstTextMs: publishedAt - receivedAt,
                 };
                 for (const key in phases) phases[key] = Math.round(phases[key] * 1000) / 1000;
-                log.info({ inputReqId: requestId, ...phases }, 'Claude first text timing');
+                logTiming({ inputReqId: requestId, ...phases }, 'Claude first text timing');
               });
             }
           }
@@ -344,7 +350,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         }
         timing.totalMs = end - started;
         for (const key in timing) timing[key] = Math.round(timing[key] * 1000) / 1000;
-        request.log.info({ protocol, stream: !!body.stream, attempts, ...timing,
+        logTiming({ protocol, stream: !!body.stream, attempts, ...timing,
           inputReqId: runtime?.timing?.input?.requestId,
           ...(timing.sdkPrepareMs !== undefined && { sdkReused: runtime?.timing?.reused ?? false }),
           outcome: timedOut ? 'timeout' : controller.signal.aborted ? 'aborted' : outcome,

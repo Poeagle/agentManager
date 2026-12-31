@@ -8,7 +8,7 @@ import { observeModelCatalogs } from '../index.js';
 import { config } from '../../../config.js';
 import { durableProcessCommand } from '../durable-process.js';
 import { AgentSubmissionError, AgentQueueOccupiedError } from '../submission.js';
-import { endpoint, limit, send, type Call, type Reply } from './protocol.js';
+import { endpoint, limit, send, type Call, type Reply, type RunnerTiming } from './protocol.js';
 
 function dial({ path, key }: ReturnType<typeof endpoint>) {
   return new Promise<WebSocket>((resolve, reject) => {
@@ -72,7 +72,7 @@ export class RunnerTransport {
   private serial = 0;
   private pending = new Map<number, Handler>();
   private closed = false;
-  constructor(private start = launch) {}
+  constructor(private start = launch, private logTiming?: (record: RunnerTiming) => void) {}
 
   private async open() {
     const socket = await attach(this.start);
@@ -88,7 +88,8 @@ export class RunnerTransport {
         socket.terminate();
         return;
       }
-      this.pending.get(message.id)?.reply(message);
+      if (message.id === 0 && message.timing) this.logTiming?.(message.timing);
+      else this.pending.get(message.id)?.reply(message);
     });
     const unsubscribe = observeModelCatalogs((id, entry) => {
       send(socket, { agent: '', op: 'catalog', args: [id, entry], id: 0 });
@@ -109,7 +110,14 @@ export class RunnerTransport {
       throw error;
     }));
   }
-  async call<T>(request: Request): Promise<T> {
+  async call<T>(request: Request, checkInterest?: () => boolean | Promise<boolean>): Promise<T> {
+    // performance.now() is process-relative. Keep the original Web clock intact.
+    const timing = request.context?.inputTiming;
+    if (timing && request.context) {
+      request = { ...request, context: { ...request.context,
+        inputTiming: { ...timing, receivedAt: timing.receivedAt + performance.timeOrigin },
+      } };
+    }
     const socket = await this.connection().catch(() => undefined);
     if (!socket || this.pending.size >= 16384)
       throw new AgentSubmissionError('Agent 宿主暂不可用，本次未发送', 'rejected');
@@ -126,8 +134,16 @@ export class RunnerTransport {
       const timer = setTimeout(lost, 180_000).unref();
       this.pending.set(id, {
         lost,
-        reply: ({ value, error }) => {
+        reply: async (reply) => {
+          if (reply.checkInterest) {
+            let current = false;
+            try { current = !!(await checkInterest?.()); } catch { /* Fail closed. */ }
+            send(socket, { id: 0, agent: request.agent, op: 'interestResult', args: [id, current] });
+            return;
+          }
+          const { value, error, inputTiming } = reply;
           clear();
+          if (timing && inputTiming) Object.assign(timing, inputTiming);
           if (!error) return resolve(value as T);
           if (error.queue) return reject(new AgentQueueOccupiedError());
           reject(

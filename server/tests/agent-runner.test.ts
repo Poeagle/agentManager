@@ -204,3 +204,41 @@ it('requires the installation credential and leaves a lost submission receipt un
     db.cleanup();
   }
 }, 15000);
+
+it('rechecks foreground interest over the same connection and returns host timing to the Web service', async () => {
+  const { serveRunner } = await import('../src/services/agents/runner/host.js');
+  const db = createTestDatabase();
+  const stop = await serveRunner(async () => {});
+  const log = vi.fn();
+  const transport = new RunnerTransport(async () => { throw Error('unexpected host launch'); }, log);
+  const local = getAgent('claude');
+  const decisions: boolean[] = [];
+  const warm = vi.spyOn(local.lifecycle, 'warmInput').mockImplementation(async (_, check) => {
+    decisions.push(await check());
+  });
+  const submit = vi.spyOn(local.input, 'submit').mockImplementation(async c => {
+    Object.assign(c.inputTiming!, { toolsMs: 3, providerMs: 1 });
+    return true;
+  });
+  try {
+    const remote = remoteAdapter(local, transport);
+    const c = agentContext({ agent_id: 'claude' });
+    const timing = c.inputTiming = { requestId: 'test', receivedAt: performance.now() };
+    const check = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await remote.lifecycle.warmInput!(c, check);
+    await remote.lifecycle.warmInput!(c, check);
+    expect(warm.mock.calls[0][0]).not.toBe(c);
+    expect(decisions).toEqual([false, true]);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(await remote.input.submit(c, 'test')).toBe(true);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(timing).toMatchObject({toolsMs: 3, providerMs: 1});
+    const record = { message: 'Claude bridge timing', fields: { inputReqId: 'test', attempts: 1 } };
+    stop.reportTiming(record);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(record));
+  } finally {
+    await transport.close();
+    await stop();
+    db.cleanup();
+  }
+});
