@@ -4,8 +4,8 @@ import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
 import { contextUsedPercent, recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
-import { ChartColumn, ChevronRight, Info } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react';
+import { ChartColumn, ChevronRight, Info, X } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
@@ -322,7 +322,14 @@ function splitRanking(report?:Report|null){
 function segmentName(index:number,count:number){
   return index===0?'重置前':index===count-1?'重置后':'第'+(index+1)+'段';
 }
-function AccountHeading({name,report,quota}:{name:string;report?:Report|null;quota?:AgentWeeklyQuota|null}){
+const narrowRanking=typeof window==='undefined'?undefined:window.matchMedia?.('(max-width: 580px)');
+function subscribeRankingWidth(notify:()=>void){
+  narrowRanking?.addEventListener('change',notify);
+  return ()=>narrowRanking?.removeEventListener('change',notify);
+}
+const isNarrowRanking=()=>narrowRanking?.matches??false;
+
+function AccountHeading({name,report,quota,rangeActions}:{rangeActions?:ReactNode;name:string;report?:Report|null;quota?:AgentWeeklyQuota|null}){
   const cycle=report?.cycle;
   const weekly=cycle ?? (quota && (!quota.resetsAt||quota.resetsAt*1000>estimatedServerNow()) ? {
     used_percent:quota.usedPercent,remaining_percent:quota.remainingPercent,stale:quota.stale,
@@ -336,8 +343,9 @@ function AccountHeading({name,report,quota}:{name:string;report?:Report|null;quo
       {weekly.reset_at && <span>重置 {shortTime(weekly.reset_at)}</span>}
     </div>}
     {(cycle||report?.today) && <div className="ranking-range">
-      <span>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
+      <span aria-live={rangeActions?'polite':undefined}>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
       {!cycle && (report?.segment||today!=null) && <span>{report?.segment?'本段':'今日'}耗用 <QuotaShare value={today}/></span>}
+      {rangeActions}
       {weekly?.quota_checked_at && <span className="ranking-detail">额度采样 {shortTime(weekly.quota_checked_at)}</span>}
     </div>}
     {!cycle && !splitRanking(report) && report?.segments && report.segments.length>1 && <div className="ranking-segments">
@@ -577,6 +585,8 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   onPeriod?:(cycle:boolean)=>void;quota?:AgentWeeklyQuota|null;
   query:{isError:boolean;isPending:boolean;refetch:()=>unknown};
 }) {
+  const narrow=useSyncExternalStore(subscribeRankingWidth,isNarrowRanking,()=>false);
+  const compactHours=narrow && !!hourlyDay;
   const touchHandlers=useRankingSwipe(onPeriod);
   const subscription=!!onPeriod;
   const personal=report?.personal;
@@ -637,14 +647,22 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
     {!accountRanking && partial && <p>部分用量或金额尚未确认</p>}
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
-  const dialogClass=personal?'phone-ranking account-ranking personal-ranking':accountRanking?'phone-ranking account-ranking':'phone-ranking';
-  const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota}/>{actions}</>:actions;
+  const dialogClass=['phone-ranking', (personal||accountRanking)&&'account-ranking', personal&&'personal-ranking',
+    apiRanking&&'api-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
+  const rangeActions=compactHours && <>
+    {selection&&<button type="button" className="ranking-clear" aria-label="清除选区" title="查看全天" onClick={event=>{
+      event.currentTarget.closest('[role=dialog]')?.querySelector<HTMLElement>('[role=slider]')?.focus({preventScroll:true});
+      setRange(null);
+    }}><X size={15}/></button>}
+    {dimensions}
+  </>;
+  const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota} rangeActions={rangeActions}/>{actions}</>:actions;
   return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
-    touchHandlers={touchHandlers} className={apiRanking?dialogClass+' api-ranking':dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
-    {accountRanking && <div className="ranking-toolbar">{dimensions}
+    touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
+    {accountRanking && !compactHours && <div className="ranking-toolbar">{dimensions}
       {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}
-    {apiRanking&&!query.isError&&report&&<div className="ranking-source">
+    {apiRanking&&!compactHours&&!query.isError&&report&&<div className="ranking-source">
       {!hourlyDay && <UpstreamToday wallet={wallet}/>}
       {hourlyDay?'仅显示平台已记录的请求。':!!missing && `${exact(missing)} 次未计价。`}
       {report.retained?'部分历史回执缺失，已保留原统计。':report.partial?'部分数据待确认。':''}

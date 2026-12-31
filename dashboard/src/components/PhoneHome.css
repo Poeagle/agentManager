@@ -1543,19 +1543,13 @@
 }
 .ranking-source { margin-bottom: 6px; font-size: var(--text-ui-12); color: var(--text-secondary); }
 
-.ranking-caption, .ci-reset-day { display: none; }
+.ranking-caption { display: none; }
 @media (max-width: 580px) {
   .account-ranking.api-ranking { height: min(90dvh, 680px); }
   .api-ranking > header, .api-ranking > header + div { padding-inline: 12px; }
   .api-ranking > header > button { width: 34px; height: 34px; }
   .api-ranking .ranking-toolbar:empty { display: none; }
   .api-ranking .ranking-source { margin: 0 0 10px; line-height: 1.5; }
-  .api-ranking:has(.ranking-hours) .ranking-source {
-    order: 1;
-    margin: 8px 0 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-  }
   .api-ranking .ranking-report { min-height: 100px; }
   .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
@@ -1595,44 +1589,47 @@
   .api-projects .ranking-hit { text-align: center; }
   .api-projects td[colspan] { display: block; }
   .api-projects .ranking-breakdown { padding-block: 12px; font-weight: 400; }
-  .api-ranking .hourly-note { margin: 12px 0 6px; }
-  .api-ranking .hourly-note strong { font-size: var(--text-ui-14); }
-  .api-ranking .hourly-note span:last-child { color: var(--text-secondary); }
-  .ranking-hours .ci-metrics button { min-height: 56px; justify-content: center; font-size: var(--text-ui-12); }
+  .ranking-hours .ci-metrics button { min-height: 48px; justify-content: center; font-size: var(--text-ui-12); }
   .ranking-hours .ci-metrics strong { font-size: clamp(var(--text-ui-14),4.5vw,1.125rem); }
-  .ranking-hours .ci-metrics:has(button:nth-child(4)) strong { font-size: var(--text-ui-13); }
-  .ranking-hours .ci-trend header {
-    min-height: 54px;
-    grid-template-rows: 32px auto;
-    font-size: var(--text-ui-12);
-  }
-  .ranking-hours .ci-trend header h4 { display: none; }
-  .ranking-hours .ci-trend header > :is(.ci-select-hint,.ci-selected-time) { grid-area: 1 / 1; }
-  .ranking-hours .ci-selected-time [role=status] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  .ranking-hours .ci-selected-time svg { display: none; }
-  .ranking-hours .ci-reset-day { display: inline; }
-  .ranking-hours .ci-selected-time button {
-    width: auto;
-    height: 34px;
-    padding-inline: 10px;
-    border-radius: 7px;
-    background: var(--bg-secondary);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-  .ranking-hours .ci-average { gap: 4px; }
-  .ranking-hours .ci-average::before { width: 12px; }
-  .ranking-hours .ci-average + span { text-align: right; }
-  .ranking-hours .ci-average, .ranking-hours .ci-average + span { font-size: var(--text-ui-11); }
-  .ranking-hours .ci-trend[data-single] header { grid-template-rows: auto; }
-  .ranking-hours .ci-trend[data-single] header h4 { display: block; font-size: var(--text-ui-13); font-weight: 600; }
-  .ranking-hours .ci-trend[data-single] header > .ci-selected-time { grid-area: 1 / 2; justify-self: end; }
-  .ranking-hours .ci-trend[data-single] :is(.ci-average,.ci-average + span,header strong,.ci-mean) { display: none; }
+  .ranking-hours .ci-metrics:has(button:nth-child(4)) strong { font-size: var(--text-ui-14); }
+}
+
+/* Keep the range, its reset action and the breakdown switch on the same line. */
+.compact-hours > header { padding: 8px 10px 4px; gap: 3px 6px; }
+.compact-hours > header > button { width: 32px; height: 32px; }
+.compact-hours > header + div { padding-bottom: 8px; }
+.compact-hours .table-wrap { min-height: 0; }
+.compact-hours .ranking-account > .ranking-week { column-gap: 12px; }
+.compact-hours .ranking-account > .ranking-range { align-items: center; min-height: 34px; column-gap: 3px; }
+.compact-hours .ranking-range .ranking-period { margin-left: auto; }
+.compact-hours .ranking-range .ranking-period button { font-size: var(--text-ui-12); padding: 5px 9px; }
+.ranking-clear { display: grid; place-items: center; width: 32px; height: 32px; color: var(--accent-ink); }
+.compact-hours .ci-trend header, .compact-hours .ci-mean,
+.compact-hours .hourly-note, .compact-hours .ranking-activity,
+.compact-hours .ci-count, .compact-hours .ci-name-badge { display: none; }
+.compact-hours .ci-analysis .ci-muted {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.compact-hours .ci-trend { padding-top: 0; }
+.compact-hours .ci-chart { margin-block: 16px 26px; gap: 6px; }
+.compact-hours .ci-plot { height: clamp(88px, 14dvh, 124px); }
+.compact-hours .ci-plot:focus-visible .ci-hour-value { display: block; }
+.compact-hours .ci-ticks[data-dense=true] span:nth-child(3) { display: block; }
+.compact-hours:not(.api-ranking) .phone-ranking-table :is(td,th) { padding: 6px 5px; font-size: var(--text-ui-12); }
+.compact-hours:not(.api-ranking) .ci-group-label { font-size: var(--text-ui-12); letter-spacing: normal; }
+.compact-hours .ci-badged-name { flex-wrap: nowrap; }
+@media (max-width: 359px) {
+  .compact-hours:not(.api-ranking) .phone-ranking-table :is(td,th) { padding-inline: 3px; font-size: var(--text-ui-11); }
+  .compact-hours .ranking-account > .ranking-week { column-gap: 8px; }
+  .compact-hours .ranking-range .ranking-period button { padding-inline: 6px; }
 }
 
 /* A short viewport needs one scroll area for both the plot and its rows. */
 @media (max-width: 580px) and (max-height: 700px) {
-  .api-ranking .ranking-report:has(.ranking-hours),
-  .api-ranking .ranking-hours,
-  .api-ranking .ranking-hours .table-wrap { flex: none; }
+  .compact-hours .ranking-report, .compact-hours .ranking-hours,
+  .compact-hours .ranking-hours .table-wrap { flex: none; }
 }

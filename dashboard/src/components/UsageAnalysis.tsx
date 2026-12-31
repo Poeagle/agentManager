@@ -245,8 +245,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
  }
  const rangeLabel=selection&&(selection.from===selection.to?date.format(selection.from)
   :date.format(selection.from)+' 至 '+date.format(selection.to));
- return <section className="ci-trend" aria-label="消耗趋势"
-  data-single={timeOnly && selection && selection.from===selection.to && at===selection.from || undefined}>
+ return <section className="ci-trend" aria-label="消耗趋势">
   <header><h4>{title ?? <>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</>}</h4>
    <span className="ci-average">均值 {format(metric,mean,currency)} · {rate.points.length} {hourly?'小时':'天'}</span>
    <span>峰值 {format(metric,peak.value,currency)} · {date.format(peak.at)}</span>
@@ -258,7 +257,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
    {!timeOnly&&!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
    {selection?<span className="ci-selected-time">
     <span role="status">已选 {rangeLabel}</span>
-    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}>{timeOnly&&<span className="ci-reset-day">查看全天</span>}<X size={14}/></button>
+    <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}><X size={14}/></button>
    </span>:<span className="ci-select-hint">拖动选择时段</span>}
    <strong>{label}</strong>
   </header>

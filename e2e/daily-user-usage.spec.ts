@@ -895,6 +895,17 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         const plot=hourly.getByRole('slider');
         await expect(plot).toBeInViewport({ratio:1});
         const box=(await plot.boundingBox())!;
+        if(width<=390){
+          await hourly.screenshot({path:info.outputPath('hours-overview-'+width+'.png')});
+          await expect(hourly.locator('.ranking-week')).toContainText(/已用 8%.*剩余 92%.*重置/);
+          await expect(hourly.locator('.ci-trend header, .hourly-note, .ci-mean, .ranking-activity').filter({visible:true})).toHaveCount(0);
+          const range=await hourly.locator('.ranking-range > span').first().boundingBox();
+          const switcher=await hourly.getByRole('group',{name:'排名维度'}).boundingBox();
+          expect(Math.abs(range!.y+range!.height/2-switcher!.y-switcher!.height/2)).toBeLessThan(4);
+          const first=await hourly.getByRole('rowheader').first().boundingBox();
+          const space=dialogBox!.y+dialogBox!.height-first!.y;
+          expect(space).toBeGreaterThanOrEqual(9*first!.height);
+        }
         await checkFrame();
         const checkLayout=async()=>{
           await checkFrame();
@@ -904,7 +915,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('459');
         await expect(hourly.getByRole('button',{name:/预估金额/})).toContainText('36.09');
-        await expect(hourly.getByText('缓存率 98.60%')).toBeVisible();
+        await expect(hourly.getByText('缓存率 98.60%')).toBeVisible({visible:width>580});
         await expect(hourly.getByTitle('62,001,996 Token')).toBeVisible();
         await expect(hourly.getByRole('rowheader')).toHaveCount(2);
         await checkLayout();
@@ -936,6 +947,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await checkLayout();
         await hourly.screenshot({path:info.outputPath(`hourly-range-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:'清除选区'}).click();
+        await expect(plot).toBeFocused();
         await expect(hourly.getByRole('rowheader')).toHaveCount(1);
         await checkLayout();
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
@@ -1114,7 +1126,7 @@ test('shared API project ranking shows calls and separates retained history in P
       await dialog.getByRole('button',{name:'每小时'}).click();
       const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
-      await expect(hourly.getByText(/仅显示平台已记录的请求/)).toBeVisible();
+      await expect(hourly.getByText(/仅显示平台已记录的请求/)).toBeVisible({visible:width>580});
       await expect(hourly.getByText(/上游今日实际扣费/)).toHaveCount(0);
       const plot=hourly.getByRole('slider');
       const bounds=(await plot.boundingBox())!;
