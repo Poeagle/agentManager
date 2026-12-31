@@ -84,11 +84,13 @@ export function receiptUsdEstimate(model:string|null,tier:string|null,tokens:Rec
  const plan=receiptPlan(model,tier,Date.now());
  if(!plan)return null;
  const cost=estimateBandCost(plan.bands,tokens);
- if(!cost||plan.multiplier===undefined)return cost;
+ if(!cost||!model)return null;
+ if(plan.multiplier===undefined)return {amount:cost.amount,breakdown:cost.breakdown,tariff:{model,rates:cost.rates,multiplier:1}};
  const {multiplier,divisor}=plan;
  const {input,cache,output,reasoning}=cost.breakdown;
  const usd=(amount:number)=>amount*multiplier/divisor;
- return {amount:usd(cost.amount),breakdown:{
+ const rates={input:cost.rates.input/divisor,cached:cost.rates.cached==null?null:cost.rates.cached/divisor,output:cost.rates.output/divisor};
+ return {amount:usd(cost.amount),tariff:{model,multiplier,rates},breakdown:{
   input:usd(input),cache:usd(cache),output:usd(output),reasoning:reasoning===null?null:usd(reasoning),
  }};
 }

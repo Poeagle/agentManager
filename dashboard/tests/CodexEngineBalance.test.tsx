@@ -119,6 +119,7 @@ it('shows upstream cache hits and apportions the recorded charge by model prices
   expect(table.getByTitle('8,000,000 Token')).toBeVisible();
   expect(table.getAllByRole('row')[2]).toHaveTextContent('—');
   fireEvent.click(screen.getByRole('tab',{name:'每日用量'}));
+  expect(screen.getByText(/上游未提供小时明细/)).toBeVisible();
   expect(screen.getByRole('table',{name:'Key 每日用量'})).toHaveTextContent('8M (0.32)');
   fireEvent.click(screen.getByRole('tab',{name:'模型用量'}));
   expect(screen.getByRole('table',{name:'Key 模型用量'})).toHaveTextContent('8M (1.60)');

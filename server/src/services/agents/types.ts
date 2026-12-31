@@ -492,7 +492,12 @@ export interface BoundaryUsage {
   complete: boolean;
   estimated_quota_percent: number | null;
 }
-export interface AgentCostEstimate {amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:TokenCostBreakdown}
+export interface UsageTariff {model:string; multiplier:number; rates:import('./model-pricing.js').TokenRates}
+export interface UsageTariffGroup extends UsageTariff {
+  requests:number;
+  tokens:{input:number;cache:number;output:number;reasoning:number|null;write5:number;write60:number};
+}
+export interface AgentCostEstimate {tariffs?:UsageTariffGroup[];amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:TokenCostBreakdown}
 export interface AgentStatisticsInterval {
   shared_reference?: boolean;
   unassigned?: AgentStatisticsInterval;

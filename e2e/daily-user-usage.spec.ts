@@ -1027,14 +1027,14 @@ test('shared API project ranking shows calls and separates retained history in P
   await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
     {id:'native',name:'Demo',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
   ]}}));
-  await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7}}));
+  await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7,currency:'USD',todayActualCost:8.5234,todayRequests:1655,checkedAt:new Date().toISOString()}}));
   await page.route('**/api/codex/environments/native/insights?from=*',route=>{
     const query=new URL(route.request().url()).searchParams;
     const date=query.get('from')!;
     const row=(calls:number,tokens:number,amount:number,hour?:string)=>({
       date,hour,project_name:'Demo Project',cwd:'/fixture',usd_coverage:{total:calls,covered:calls},
       tokens:{input_tokens:tokens-100,cached_input_tokens:12000,output_tokens:100,total_tokens:tokens},
-      estimated_usd:0.19,api_cost:{amount,coverage:{total:calls,covered:calls}},
+      estimated_usd:0.19,api_cost:{amount,coverage:{total:calls,covered:hour?calls:calls-4}},
     });
     return route.fulfill({json:{usage:{initialized:true,partial:true,progress:{history_state:'retained'},
       timezone:'Asia/Shanghai',checked_at:date+'T11:20:00+08:00',api_pricing:{currency:'USD'},
@@ -1051,7 +1051,16 @@ test('shared API project ranking shows calls and separates retained history in P
       const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
       await expect(dialog.getByText('Demo Project')).toBeVisible();
       await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeInViewport();
-      await expect(dialog.getByText('0.0348 USD')).toBeVisible();
+      await expect(dialog.getByText('今日平台用量')).toBeVisible();
+      await expect(dialog.locator('.ranking-summary').getByText('12 次请求')).toBeVisible();
+      const estimate=dialog.getByText('0.0348* USD');
+      await expect(estimate).toBeVisible();
+      const infoButton=dialog.getByRole('button',{name:'统计说明'});
+      const priceBounds=(await estimate.boundingBox())!;
+      const infoBounds=(await infoButton.boundingBox())!;
+      expect(Math.abs(priceBounds.y+priceBounds.height/2-infoBounds.y-infoBounds.height/2)).toBeLessThan(4);
+      await expect(dialog.getByText(/4 次未计价/)).toBeVisible();
+      await expect(dialog.getByText(/上游今日实际扣费/)).toContainText('1,655 次请求');
       await expect(dialog.locator('.ranking-range')).toContainText('00:00 至 11:20');
       await expect(dialog.getByRole('button',{name:'本轮'})).toHaveCount(0);
       await expect(dialog.getByText(/历史回执/)).toBeVisible();
@@ -1061,6 +1070,8 @@ test('shared API project ranking shows calls and separates retained history in P
       await dialog.getByRole('button',{name:'每小时'}).click();
       const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
+      await expect(hourly.getByText(/仅显示平台已记录的请求/)).toBeVisible();
+      await expect(hourly.getByText(/上游今日实际扣费/)).toHaveCount(0);
       const plot=hourly.getByRole('slider');
       const bounds=(await plot.boundingBox())!;
       await plot.click({position:{x:bounds.width*.25,y:bounds.height/2}});

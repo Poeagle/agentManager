@@ -30,8 +30,8 @@ describe('English message metadata',()=>{
     {unit:'USD',amount:1.51,complete:true,breakdown:{input:0.004,cache:0.006,output:1.5,reasoning:null}}];
   render(<ConversationStatisticsLabel statistics={{...base,tokens:{total_tokens:12400000},costs}}/>);
   expect(label()).toHaveTextContent('12.4M (1.52)');
-  expect(screen.getByTitle('Estimated uncached input')).toHaveTextContent('<0.01');
-  expect(screen.getByTitle('Estimated cached input')).toHaveTextContent('0.01');
+  expect(screen.getByLabelText('Estimated uncached input')).toHaveTextContent('<0.01');
+  expect(screen.getByLabelText('Estimated cached input')).toHaveTextContent('0.01');
   expect(label()).toHaveAttribute('title',expect.stringContaining('Estimated CNY: 0.01'));
  });
  it('shows fixed field/value ordering and rounds before calls for the current interval',()=>{
@@ -43,7 +43,7 @@ describe('English message metadata',()=>{
  it('emphasizes the total cost in the usage row',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,cost:{amount:1.267,unit:'credits',complete:true}}}}/>);
   expect(label().textContent).toMatch(/^200 \(0.05\)｜/);expect(label()).not.toHaveTextContent('Est. USD');expect(label()).not.toHaveTextContent('step ·');
-  const total=screen.getByTitle('Estimated total (USD)');
+  const total=screen.getByLabelText('Estimated total (USD)');
   expect(total).toHaveTextContent('0.05');
   expect(total).toHaveClass('session-chat-estimated-cost--total');
   expect(document.querySelector('.session-chat-tool-counts')).toHaveTextContent('1 round | 2 calls');
@@ -51,7 +51,7 @@ describe('English message metadata',()=>{
  });
  it('explains an unavailable estimate without substituting zero or cumulative Credit',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,cost:{amount:100,unit:'credits',complete:true},interval:{...interval,cost:{amount:null,unit:'credits',complete:false}}}}/>);
-  const total=screen.getByTitle('Estimated total (USD)');
+  const total=screen.getByLabelText('Estimated total (USD)');
   expect(total).toHaveTextContent('—');
   expect(total).not.toHaveClass('session-chat-estimated-cost--total');
   expect(label()).not.toHaveTextContent('100');
@@ -94,11 +94,11 @@ describe('English message metadata',()=>{
   expect(label()).toHaveTextContent('1.1K (0.12)｜100 (0.04)｜900 (0.02 | 90%)｜20 (0.01)｜100 (0.06)');
   expect(document.querySelectorAll('.session-chat-estimated-cost')).toHaveLength(5);
   expect(document.querySelectorAll('.session-chat-estimated-cost--total')).toHaveLength(1);
-  expect(screen.getByTitle('Estimated uncached input (USD)')).not.toHaveClass('session-chat-estimated-cost--total');
+  expect(screen.getByLabelText('Estimated uncached input (USD)')).not.toHaveClass('session-chat-estimated-cost--total');
  });
  it('keeps zero-input and invalid cache ratios unknown and suppresses inapplicable Credit fields',()=>{
-  const view=render(<ConversationStatisticsLabel statistics={{...base,tokens:{input_tokens:0,cached_input_tokens:0,total_tokens:0},cost:null}}/>);expect(label()).not.toHaveTextContent('Est. Cr');expect(screen.getByTitle(/Cache hit rate/)).toHaveTextContent('—');
-  view.rerender(<ConversationStatisticsLabel statistics={{...base,tokens:{input_tokens:100,cached_input_tokens:101,total_tokens:100},cost:null}}/>);expect(screen.getByTitle(/Cache hit rate/)).toHaveTextContent('—');
+  const view=render(<ConversationStatisticsLabel statistics={{...base,tokens:{input_tokens:0,cached_input_tokens:0,total_tokens:0},cost:null}}/>);expect(label()).not.toHaveTextContent('Est. Cr');expect(screen.getByLabelText(/Cache hit rate/)).toHaveTextContent('—');
+  view.rerender(<ConversationStatisticsLabel statistics={{...base,tokens:{input_tokens:100,cached_input_tokens:101,total_tokens:100},cost:null}}/>);expect(screen.getByLabelText(/Cache hit rate/)).toHaveTextContent('—');
   expect(label()).toHaveAttribute('title',expect.stringContaining('Input unknown (uncached)'));
  });
  it('distinguishes a fully cached request from one with missing cache counters',()=>{
@@ -155,4 +155,30 @@ it('labels aggregate input when the provider omits the cache and reasoning split
  render(<ConversationStatisticsLabel statistics={{...base,cost:null,tokens:{total_tokens:16000,input_tokens:15910,output_tokens:90}}}/>);
  expect(label()).toHaveTextContent('16K｜总输入 15.9K｜—｜—｜90');
  expect(label().title).toContain('未返回缓存明细');
+});
+
+it('inspects each answer field without rounding, and preserves legacy prices as unknown',()=>{
+ const tokens={total_tokens:12600,input_tokens:12469,cached_input_tokens:10400,reasoning_output_tokens:8,output_tokens:131};
+ const tariffs=[{model:'example',requests:1,multiplier:0.09,rates:{input:2,cached:0.1,output:10},tokens:{input:2069,cache:10400,output:131,reasoning:8,write5:0,write60:0}}];
+ const cost={unit:'USD',amount:0.00058392,complete:true,tariffs,breakdown:{input:0.00037242,cache:0.0000936,output:0.0001179,reasoning:0.0000072}};
+ const view=render(<ConversationStatisticsLabel statistics={{...base,tokens,cost}}/>);
+ const field=(key:string)=>label().querySelector(`[data-usage="${key}"]`)!;
+ for(const [key,n,price,amount] of [['total','12,600','2','0.00058392'],['input','2,069','2','0.00037242'],['cache','10,400','0.1','0.0000936'],['reasoning','8','10','0.0000072'],['output','131','10','0.0001179']]){
+  fireEvent.mouseEnter(field(key));
+  const tip=screen.getByRole('tooltip');
+  for(const text of [n+' Token','example',price+' USD','×0.09',amount+' USD'])expect(tip).toHaveTextContent(text);
+  if(key==='reasoning')expect(tip).toHaveTextContent('已含在输出');
+  fireEvent.mouseLeave(field(key));
+  expect(screen.queryByRole('tooltip')).toBeNull();
+ }
+ fireEvent.click(label().querySelector('.session-chat-cache-hit')!);
+ expect(screen.getByRole('tooltip')).toHaveTextContent('缓存命中');
+ fireEvent.pointerDown(document.body);
+ expect(screen.queryByRole('tooltip')).toBeNull();
+ view.rerender(<ConversationStatisticsLabel statistics={{...base,tokens,cost:{...cost,tariffs:undefined}}}/>);
+ fireEvent.focus(field('output'));
+ expect(screen.getByRole('tooltip')).toHaveTextContent('未记录');
+ expect(screen.getByRole('tooltip')).toHaveTextContent('0.0001179 USD');
+ fireEvent.keyDown(field('output'),{key:'Escape'});
+ expect(screen.queryByRole('tooltip')).toBeNull();
 });

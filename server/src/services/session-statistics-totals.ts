@@ -1,8 +1,10 @@
+import { addTariff,intervalTariffs,pricedGroup } from './agents/usage-tariffs.js';
 import { tokenFields } from './conversation-usage.js';
 import type { AgentCostEstimate, AgentStatisticsInterval } from './agents/types.js';
 import type { NativeRequestFact, SessionCoverageReason, SessionTokens, SessionUsageTotals } from './agents/session-facts.js';
 
 interface CostCounter {
+  tariffs?: AgentCostEstimate['tariffs'];
   amount: number;
   priced: number;
   incomplete: number;
@@ -61,6 +63,9 @@ export function countRequest(total: StatisticsCounter, request: NativeRequestFac
   }
   total.cost.unit=cost.unit;
   total.cost.basis=cost.basis;
+  if (request.tariff && request.tokens && count===1) {
+    total.cost.tariffs=addTariff(total.cost.tariffs,pricedGroup(request.tariff,request.tokens,request.cache_write_tokens));
+  }
   total.cost.priced+=count;
   total.cost.amount += cost.amount;
   total.cost.rateDate = cost.rate_date;
@@ -86,6 +91,7 @@ export function usageTotals(end: StatisticsCounter, start = emptyCounter(), part
   })) as SessionTokens : null;
   const priced = (end.cost.incompatible??0)===(start.cost.incompatible??0)?end.cost.priced-start.cost.priced:0;
   const cost: AgentCostEstimate | null = end.cost.applicable === start.cost.applicable ? null : {
+    tariffs: intervalTariffs(end.cost.tariffs,start.cost.tariffs,priced),
     unit: end.cost.unit??'credits',
     basis: end.cost.basis,
     rate_date: end.cost.rateDate,

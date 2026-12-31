@@ -168,7 +168,7 @@ export function apiTariffAt(catalog:TokenCatalog,model:string,at:number,serviceT
  return {...tariff,bands:[{...standard,min_input_tokens:0},{...long,min_input_tokens:boundary}]};
 }
 
-export function estimatePublicApiCost(catalog:TokenCatalog,model:string|null,at:string|null,tokens:Record<string,number|null>|null,cacheWrites?:readonly [number,number],serviceTier?:string|null){
+export function estimatePublicApiCost(catalog:TokenCatalog,model:string|null,at:string|null,tokens:Record<string,number|null>|null,cacheWrites?:readonly [number,number],serviceTier?:string|null): {amount:number;breakdown:import('./types.js').TokenCostBreakdown;rates?:TokenRates}|null{
  const tariff=at&&model?apiTariffAt(catalog,model,Date.parse(at),serviceTier):undefined;
  return tariff&&tokens?estimateBandCost(tariff.bands,tokens,cacheWrites):null;
 }
@@ -184,7 +184,7 @@ export function estimateBandCost(bands:PricingBand[],tokens:Record<string,number
  const breakdown=tokenPriceBreakdown({...tokens,input_tokens:tokens.input_tokens-write5-write60},rate);
  if(!breakdown)return null;
  breakdown.input+=(write5*(rate.cache_write_5m??0)+write60*(rate.cache_write_1h??0))/1e6;
- return {amount:breakdown.input+breakdown.cache+breakdown.output,breakdown};
+ return {amount:breakdown.input+breakdown.cache+breakdown.output,breakdown,rates:rate};
 }
 
 export function tokenPriceBreakdown(tokens:Record<string,number|null>,rates:TokenRates){

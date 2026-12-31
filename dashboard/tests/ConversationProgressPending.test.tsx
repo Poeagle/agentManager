@@ -100,3 +100,14 @@ it('shows the latest completed tool and time since completion while waiting for 
   view.rerender(<ConversationProgressPending agent={agent} {...props} tool={tool}/>);
   expect(screen.getByRole('button')).not.toHaveTextContent('等待下一步');
 });
+
+it('subtracts previous tariff counters from a live segment before showing its prices',()=>{
+  const cost=(input:number,requests:number)=>({amount:input/1e6,unit:'USD',complete:true,tariffs:[{
+    model:'m',rates:{input:1,cached:0.1,output:2},multiplier:1,requests,
+    tokens:{input,cache:0,output:0,reasoning:null,write5:0,write60:0},
+  }]});
+  const current={...live,segment:{...live.segment!,cost:cost(1200,2)}};
+  const prior={...previous,cost:cost(1000,1)};
+  expect(pendingProgressStatistics(current,prior,true)?.interval?.cost?.tariffs).toEqual(cost(200,1).tariffs);
+  expect(pendingProgressStatistics(current,{...previous,cost:{...prior.cost,tariffs:undefined}},true)?.interval?.cost?.tariffs).toBeUndefined();
+});

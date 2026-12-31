@@ -134,11 +134,13 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
     const previous = wallets.get(group);
     wallets.set(group, previous ? preferredWallet(previous, current) : current);
   }
+  // Balances can be shared, but daily usage always belongs to the individual Key.
+  const keyBalances = new Map(balances);
   for (const provider of providers) {
     const wallet = provider.auth_mode === 'api' && provider.balance_group && wallets.get(provider.balance_group);
     if (wallet) balances.set(provider.id, wallet);
   }
-  return {query, providers, quotas, balances, grokAllowances};
+  return {query, providers, quotas, balances, keyBalances, grokAllowances};
 }
 
 

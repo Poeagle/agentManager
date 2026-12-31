@@ -7,7 +7,7 @@ import {UsageTreeLabel} from './UsageTreeLabel';
 import { ChartColumn, ChevronRight, Info } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
+import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { dailyBreakdown, useBeijingDay, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
@@ -166,6 +166,7 @@ export type AccountReport = {
   id:string;
   path:string;
   quota?:AgentWeeklyQuota|null;
+  wallet?:Partial<CodexEngineBalance> & {stale?:boolean};
   mode:'quota'|'balance'|'provider';
 };
 
@@ -266,8 +267,8 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     title="查看今日每小时柱状图" onClick={()=>{setCycle(false);setHourly(subscription || !hourly);}}>
     <ChartColumn aria-hidden="true" size={15}/>每小时
   </button>;
-  const actions=subscription && <div className="ranking-period ranking-views" role="group" aria-label="统计范围">
-    <button type="button" aria-pressed={cycle} onClick={()=>changePeriod(true)}>本轮</button>
+  const actions=<div className="ranking-period ranking-views" role="group" aria-label="统计范围">
+    {subscription && <button type="button" aria-pressed={cycle} onClick={()=>changePeriod(true)}>本轮</button>}
     <button type="button" aria-pressed={!cycle&&!hourly} onClick={()=>changePeriod(false)}>今日</button>
     {chartButton}
   </div>;
@@ -281,7 +282,6 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     {rankingDimensions.map(key=><button key={key} type="button" aria-pressed={dimension===key}
       onClick={()=>setDimension(key)}>{labels[key]}</button>)}
   </div>}
-  {!subscription&&<div className="ranking-period ranking-reset">{chartButton}</div>}
   {segments && <div className="ranking-period ranking-reset" role="group" aria-label="今日时段">
     {segments.map((item,index)=><button type="button" key={item.start_ms??item.start}
       aria-pressed={segment===item} title={item.start+'–'+item.end}
@@ -290,6 +290,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
   </div>}</>;
   return <Ranking dimension={dimension} hourlyDay={hourly?day:undefined} hourlyKey={['codex-insights',account.id,'ranking',userId]} dimensions={dimensions} title={hourly?'账号今日每小时用量':subscription?'账号'+labels[dimension]+'排名':'当前账号今日项目排名'} byQuota={subscription} query={query}
     name={name} actions={actions} cycle={cycle} report={report}
+    wallet={account.wallet && formatDisplayTimestamp(account.wallet.checkedAt).startsWith(day) ? account.wallet : undefined}
     quota={account.quota} onPeriod={subscription?changePeriod:undefined} onClose={onClose}/>;
 }
 
@@ -371,12 +372,15 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     {difference!=null && Math.abs(difference)>=0.005 &&
       <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>}
     <div>{rows.length>0 && <>
+      {pricing && <strong>今日平台用量</strong>}
       <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
-      {requests!=null && <span className="ranking-detail"><b style={{color:rankingColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
-      <span>预估 <b title={pricing&&amount!=null?amount+' '+currency:undefined} className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{estimate} {currency}</b></span>
+      {requests!=null && <span className={pricing?undefined:"ranking-detail"}><b style={{color:rankingColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
     </>}
-      <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
-        onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>
+      <span className="ranking-estimate">
+        {rows.length>0 && <span>预估 <b title={pricing&&amount!=null?amount+' '+currency:undefined} className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{estimate} {currency}</b></span>}
+        <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
+          onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>
+      </span>
     </div>
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
@@ -529,8 +533,18 @@ function ApiHours({hours,pricing,selection,onSelect,summaryRows}:{
   </div>;
 }
 
-function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
-  title:string;hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
+function UpstreamToday({wallet}:{wallet:AccountReport['wallet']}) {
+  if(!wallet || wallet.status!=='available' || wallet.stale || wallet.todayActualCost==null || !wallet.currency)return null;
+  const amount=wallet.todayActualCost;
+  return <div title={'上游读取时间 '+formatDisplayTimestamp(wallet.checkedAt)}>
+    上游今日实际扣费 <b>{amount>0 && amount<0.0001?'<0.0001':amount.toFixed(4)} {wallet.currency}</b>
+    {wallet.todayTokens!=null && ` · ${formatUsageTokens(wallet.todayTokens)} Token`}
+    {wallet.todayRequests!=null && ` · ${exact(wallet.todayRequests)} 次请求`}（统计范围可能不同）
+  </div>;
+}
+
+function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimensions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
+  title:string;wallet?:AccountReport['wallet'];hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
   onPeriod?:(cycle:boolean)=>void;quota?:AgentWeeklyQuota|null;
   query:{isError:boolean;isPending:boolean;refetch:()=>unknown};
 }) {
@@ -552,6 +566,10 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
     ((b[key]??-1)-(a[key]??-1)) || ((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
   const apiRanking=!!name&&!subscription;
   const accountRanking=subscription||apiRanking;
+  const missing=report?.pricing?.useApiCost && rows?.reduce((sum,row)=>{
+    const coverage=row.metrics?.api_cost?.coverage;
+    return sum+(coverage?coverage.total-coverage.covered:0);
+  },0);
   const partial=report?.partial || rows?.some(row=>row.partial);
   const segments=subscription&&!cycle?splitRanking(report):undefined;
   const viewKey=hourlyDay??label+(cycle?'cycle':report?.segment?.start_ms??report?.segment?.start??'today');
@@ -598,8 +616,10 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
       {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}
     {apiRanking&&!query.isError&&report&&<div className="ranking-source">
+      {!hourlyDay && <UpstreamToday wallet={wallet}/>}
+      {hourlyDay?'仅显示平台已记录的请求。':!!missing && `${exact(missing)} 次未计价。`}
       {report.retained?'部分历史回执缺失，已保留原统计。':report.partial?'部分数据待确认。':''}
-      {report.pricing?.useApiCost?'金额按 API 费率估算，以钱包实际扣费为准。':'金额为美元参考价，未提供 API 计价。'}
+      {report.pricing?.useApiCost?'平台金额按 API 费率估算。':'金额为美元参考价，未提供 API 计价。'}
     </div>}
     {accountRanking ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
   </Dialog>;

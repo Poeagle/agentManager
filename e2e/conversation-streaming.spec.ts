@@ -348,8 +348,8 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(currentStats).toContainText('10.2K (<0.01)',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
   await expect(currentStats).toContainText('1 round | 1 call');
   await expect(currentStats).not.toContainText('step ·');
-  const totalCost=currentStats.getByTitle('Estimated total (USD)',{exact:true});
-  const inputCost=currentStats.getByTitle('Estimated uncached input (USD)',{exact:true});
+  const totalCost=currentStats.getByLabel('Estimated total (USD)',{exact:true});
+  const inputCost=currentStats.getByLabel('Estimated uncached input (USD)',{exact:true});
   await expect(totalCost).toHaveCSS('font-weight','700');
   await expect(totalCost).toHaveCSS('color','rgb(220, 38, 38)');
   await expect(inputCost).toHaveCSS('color','rgb(126, 34, 206)');

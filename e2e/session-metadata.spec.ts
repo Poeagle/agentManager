@@ -822,7 +822,8 @@ test('shows the manual compaction cache drop once its first ordinary request arr
   await expect(table).toContainText('32.5K / 13.7K (42.16%)');
 });
 
-test('shows complete estimates with default speed and uses native Fast settings for the next request',async({page})=>{
+test('shows complete estimates with default speed and uses native Fast settings for the next request',async({page},info)=>{
+  await page.setViewportSize({width:1280,height:820});
   const session=await setup(page,'codex','detached');
   const round=(time:number,turn:string,text:string)=>event(time,'task_started',{turn_id:turn})+
     record(time+1,'turn_context',{turn_id:turn,model:'gpt-6-luna'})+
@@ -834,7 +835,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+round(1,'standard','默认速度答复'));
   await page.goto('/');
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
-    .getByTitle('Estimated total (USD)',{exact:true});
+    .getByLabel('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
   await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
@@ -843,6 +844,19 @@ test('shows complete estimates with default speed and uses native Fast settings 
   await page.reload();
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
+  const row=session.chat.locator('[data-phase="final"]').filter({hasText:'默认速度答复'});
+  await row.locator('[data-usage="cache"]').hover();
+  const tip=page.getByRole('tooltip').filter({hasText:'缓存命中'});
+  for(const text of ['11,392 Token','gpt-6-luna','倍率 ×1','0.01 USD','0.00011392 USD'])await expect(tip).toContainText(text);
+  await page.screenshot({path:info.outputPath('usage-hover-1280.png')});
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  await row.locator('[data-usage="output"]').click();
+  const output=page.getByRole('tooltip').filter({hasText:'本项预估金额'});
+  await expect(output).toContainText('0.000025 USD');
+  expect(await output.evaluate(node=>node.getBoundingClientRect().left>=0 && node.getBoundingClientRect().right<=innerWidth)).toBe(true);
+  await page.screenshot({path:info.outputPath('usage-hover-390.png')});
   const {metadata}=await read(page,session.api+'/conversation/metadata');
   expect(metadata.models).toEqual(expect.arrayContaining([
     expect.objectContaining({speed:'default',requests:1,cost:expect.objectContaining({complete:true})}),

@@ -156,6 +156,7 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
         {data.checkedAt && <div><dt>读取时间</dt><dd>{formatDisplayTimestamp(data.checkedAt)}</dd></div>}
       </dl>}
       {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
+      {page==='每日用量' && <span>上游未提供小时明细。平台记录可在会话余额 → 每小时查看。</span>}
       {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}
         onClick={()=>{setRange(null);setExpanded(!expanded);}}>{expanded?'收起趋势图':'展开趋势图'}</button>}
       {estimated && <details className="wallet-method">

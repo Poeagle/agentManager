@@ -139,7 +139,7 @@ describe('persisted session statistics',()=>{
     updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'ds',name:'DS',kind:'responses',enabled:true,fields:{baseUrl:'https://api.deepseek.com/v1',models:['deepseek-flash']}}]}));
     const api=agentContext({...codex.session,agent_environment_id:'provider:ds'});
     const usage=tokens(1_000_000,500_000,100_000);
-    const expected={unit:'CNY',amount:1.82,breakdown:{input:1,cache:0.02,output:0.8,reasoning:0.00004}};
+    const expected={unit:'CNY',amount:1.82,tariffs:[{model:'deepseek-flash',rates:{input:2,cached:0.04,output:8},multiplier:1,tokens:{input:500000,cache:500000,output:100000}}],breakdown:{input:1,cache:0.02,output:0.8,reasoning:0.00004}};
     await writeFile(file,row(0,'session_meta',{id:'codex-session',model_provider:'ds'})+
       event(1,'task_started',{turn_id:'a'})+row(2,'turn_context',{turn_id:'a',model:'deepseek-flash'})+
       user(3,'input')+answer(4,'progress','commentary')+receipt(5,'r1','a',usage)+legacy(6,usage.total_tokens,usage));
@@ -154,7 +154,7 @@ describe('persisted session statistics',()=>{
     await appendFile(file,answer(7,'final','final_answer')+receipt(8,'r2','a',usage)+event(9,'task_complete',{turn_id:'a'}));
     await updateSessionFacts(api,file);
     const saved=readSessionUsageIntervals(api);
-    expect(saved?.rows[0].usage?.cost).toMatchObject({unit:'CNY',amount:3.64,breakdown:{input:2,cache:0.04,output:1.6}});
+    expect(saved?.rows[0].usage?.cost).toMatchObject({unit:'CNY',amount:3.64,tariffs:[{tokens:{cache:1000000,output:200000}}],breakdown:{input:2,cache:0.04,output:1.6}});
     closeDb();await initDb();
     expect(readSessionUsageIntervals(api)).toEqual(saved);
   });
