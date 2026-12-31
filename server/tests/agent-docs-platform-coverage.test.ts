@@ -266,7 +266,11 @@ it('discovers engine switching and applies the invoking user’s agent permissio
   const models = await invocation({endpoint_id:'GET /api/sessions/:id/engine-models',path_params,query});
   expect(models.statusCode).toBe(403);
   const warm = await app.inject({method:'POST',url:'/api/sessions/tab/engine/prepare',headers,payload:{}});
-  expect(warm.statusCode).toBe(403);
+  expect(warm.statusCode).toBe(401);
+  const deniedWarm = await app.inject({method:'POST',url:'/api/sessions/tab/engine/prepare',
+    headers:{cookie:'agentmanager_session='+createSession(member.id)},
+    payload:{...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty'}});
+  expect(deniedWarm.statusCode).toBe(403);
   const transfer = await invocation({endpoint_id,path_params,request_id:'transfer-denied',body:{
     ...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty',
   }});
