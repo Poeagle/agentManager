@@ -70,10 +70,10 @@ async function startFixtureServer(testRoot, scratch) {
 
   await import('../server/src/index.ts');
   // Freehand normally starts inside an OS sandbox. Only the fixture server substitutes its ACP process.
-  const { freehand } = await import('../server/src/services/agents/freehand/driver.ts');
+  const { freehand, freehandCodec } = await import('../server/src/services/agents/freehand/driver.ts');
   freehand.command = () => managedEngine;
   freehand.program = ({ env }) => ({
-    command: managedEngine, args: ['acp'], env: { ...env, FAKE_ACP_LOAD: '{}' },
+    command: managedEngine, args: ['acp'], codec: freehandCodec(), env: { ...env, FAKE_ACP_LOAD: '{}' },
   });
   process.off('SIGINT', interruptSetup);
   process.off('SIGTERM', interruptSetup);

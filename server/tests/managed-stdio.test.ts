@@ -18,7 +18,7 @@ import { tabFileDirectory, tabStoragePath } from '../src/services/tab-storage.js
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
-import { freehand } from '../src/services/agents/freehand/driver.js';
+import { freehand, freehandCodec } from '../src/services/agents/freehand/driver.js';
 import { openCode } from '../src/services/agents/opencode/driver.js';
 import { providerStream } from '../src/services/agents/stdio/stream.js';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -75,7 +75,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       vi.stubEnv('FIXTURE_FREEHAND', binary);
       vi.spyOn(freehand, 'command').mockImplementation(() => process.env.FIXTURE_FREEHAND!);
       vi.spyOn(freehand, 'program').mockImplementation(({gateway,env}) => ({
-        command: freehand.command!(), args: ['acp'],
+        command: freehand.command!(), args: ['acp'], codec: freehandCodec(),
         env: {...env, FAKE_ACP_LOAD: JSON.stringify({model:gateway.model,baseURL:gateway.url,
           headers:gateway.headers,apiKey:gateway.token})},
       }));
@@ -180,7 +180,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(messages[0].attachments).toEqual([image, file]);
     expect(messages[2].attachments).toEqual([image]);
     expect(JSON.stringify(messages)).not.toContain('iVBOR');
-    if (agent === 'pi') {
+    if (agent === 'pi' || agent === 'freehand') {
       expect((await send('partial', 'active', [])).statusCode).toBe(202);
       await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('running'));
       expect((await send('', 'steer-image', [image])).statusCode).toBe(202);
@@ -826,7 +826,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect((await app.inject({ url: url + '?include_context=true' })).statusCode).toBe(401);
     } finally { upstream.mockRestore(); }
   });
-  if (agent === 'pi') {
+  if (agent === 'pi' || agent === 'freehand') {
     it('steers a running prompt over HTTP once, retaining the original turn and streamed text', async () => {
       const { session } = (await create(binding)).json();
       const c = agentContext({ ...session, project_path: db.dir });
@@ -1232,6 +1232,18 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     await engine.input.submit(c, 'second');
     await vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
     expect((await stop(turn)).statusCode).toBe(409);
+  });
+  it('publishes the same input modes in the session, controls and capability catalog', async () => {
+    const { session } = (await create(binding)).json();
+    const read = async (url: string) => (await app.inject({ url, headers: { cookie } })).json();
+    const controls = await read('/api/sessions/' + session.id + '/controls');
+    const catalog = await read('/api/agent/capabilities?view=agents');
+    const descriptor = catalog.agents.find((item: { id: string }) => item.id === agent);
+    expect(descriptor.capabilities).toMatchObject({
+      immediateInput: agent === 'pi' || agent === 'freehand', followUpInput: false, cancelQueuedInput: false,
+    });
+    expect(session.agent.capabilities).toEqual(descriptor.capabilities);
+    expect(controls.agent.capabilities).toEqual(descriptor.capabilities);
   });
   it('clears a confirmed launch preference in the composer', async () => {
     const { session } = (await create(binding)).json();
@@ -1711,7 +1723,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     try {
       await engine.input.submit(c, 'approve');
       await vi.waitFor(() => expect(frame?.interactions).toHaveLength(1));
-      if (agent === 'pi') expect(await engine.input.submit(c, 'pending approval')).toBe(false);
+      if (agent === 'pi' || agent === 'freehand') expect(await engine.input.submit(c, 'pending approval')).toBe(false);
       const id = frame!.interactions[0].id;
       expect(() => watch.respond(id, { decision: 'always' })).toThrow();
       await watch.respond(id, { decision: 'accept' });
@@ -1730,7 +1742,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('custom'));
       }
       await engine.input.submit(c, 'wait');
-      if (agent !== 'pi') expect(await engine.input.submit(c, 'duplicate')).toBe(false);
+      if (agent !== 'pi' && agent !== 'freehand') expect(await engine.input.submit(c, 'duplicate')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, 'wrong')).toBe(false);
       expect(await engine.lifecycle.stopTurn(c, frame!.turn_id!)).toBe(true);
       await vi.waitFor(() => expect(frame?.busy).toBe(false));

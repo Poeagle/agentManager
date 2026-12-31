@@ -42,7 +42,9 @@
 
 ## 会话输入
 
-7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-运行中插话)。
+7.60.0 起，会话、`session.controls` 和引擎目录统一提供 `agent.capabilities.immediateInput` 与 `followUpInput`。用「运行中能否插话」查能力，用「Freehand 运行中插话」查 `session.input`。Freehand 支持同一发送者在当前轮补充文字和图片，不支持下一轮排队。
+
+7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-和-freehand-运行中插话)。
 
 ## 客户 Key 的流式响应与调用状态
 

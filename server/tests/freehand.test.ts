@@ -245,3 +245,22 @@ agent.submit(False)
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual(['first', 'progress', 'second']);
 });
+
+it('restricts native steering to the running ACP prompt, including its final response race', () => {
+  const result = spawnSync('python3', ['-I', '-B', 'tests/helpers/freehand-steer.py'], {
+    encoding: 'utf8', timeout: 10000,
+  });
+  expect(result.status, result.stderr).toBe(0);
+});
+
+it('requires image negotiation and never treats an ambiguous steer receipt as acceptance', async () => {
+  const call = vi.fn().mockResolvedValue({ disposition: 'started' });
+  const rpc = { call } as never;
+  const accept = vi.fn();
+  const image = { type: 'image' as const, mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+  await expect(freehand.steer!(rpc, 'look', [image], accept)).rejects.toMatchObject({ submission: 'rejected' });
+  expect(call).not.toHaveBeenCalled();
+  await expect(freehand.steer!(rpc, 'follow', [], accept)).rejects.toMatchObject({ submission: 'unknown' });
+  expect(call).toHaveBeenCalledOnce();
+  expect(accept).not.toHaveBeenCalled();
+});

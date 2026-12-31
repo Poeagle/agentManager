@@ -109,10 +109,99 @@ def install_reply_fallback(control):
     control.Agent = Agent
 
 
+def install_steering(acp, control):
+    sent = object()
+    rejected = {"disposition": "rejected"}
+
+    class Agent(control.Agent):
+        acp_prompt = None
+
+        def run_turn(self, interactive=False):
+            # 0.2.1 would take leftover steers as separate Controller.turn calls.
+            # Drain them inside the original submit, with the original loop budget.
+            if self.acp_prompt is None:
+                return super().run_turn(interactive=interactive)
+            ctl, _ = self.acp_prompt
+            limit = self.cfg.get("max_turns")
+            start = self.meta["turn"]
+            try:
+                while True:
+                    status, reply = super().run_turn(interactive=interactive)
+                    with ctl.lock, self._inbox_lock:
+                        if status not in ("replied", "done") or not self._inbox:
+                            self.acp_prompt = None
+                            return status, reply
+                        if limit:
+                            left = int(limit) - (self.meta["turn"] - start)
+                            if left <= 0:
+                                self.acp_prompt = None
+                                return "stopped_max_turns", "Freehand turn limit reached"
+                            self.cfg["max_turns"] = left
+            finally:
+                with ctl.lock:
+                    self.acp_prompt = None
+                    if limit:
+                        self.cfg["max_turns"] = limit
+
+    class Conversation(acp.Conversation):
+        def prompt(self, rid, blocks, finish):
+            with self.ctl.lock, self.lock:
+                if self.active:
+                    raise acp.RpcError(-32000, "A prompt is already running.")
+                self.ctl.agent.acp_prompt = (self.ctl, rid)
+                try:
+                    super().prompt(rid, blocks, finish)
+                except Exception:
+                    self.ctl.agent.acp_prompt = None
+                    raise
+
+    class Server(acp.Server):
+        def dispatch(self, method, params, rid):
+            if method != "_octoally/steer":
+                return super().dispatch(method, params, rid)
+            sid, prompt_id, blocks = params.get("sessionId"), params.get("promptId"), params.get("prompt")
+            conv = self.sessions.get(sid) if self.initialized and isinstance(sid, str) else None
+            if conv is None or type(prompt_id) is not int or not isinstance(blocks, list):
+                return rejected
+            if any(not isinstance(b, dict) or b.get("type") not in ("text", "image") for b in blocks):
+                return rejected
+            try:
+                text, images = acp.content(blocks)
+            except acp.RpcError:
+                return rejected
+            ctl = conv.ctl
+            # Controller.send starts a new worker when idle. Hold its RLock
+            # through send and the acknowledgement, before any more ACP output.
+            with ctl.lock, conv.lock:
+                if (not conv.active or conv.cancelled or not ctl.busy or ctl.stopping or ctl.closed
+                        or ctl.agent.acp_prompt != (ctl, prompt_id)):
+                    return rejected
+                try:
+                    disposition = ctl.send(text, images, mode="steer")
+                except control.ControlError:
+                    return rejected
+                except Exception:
+                    # The queue may already have changed before an observer failed.
+                    disposition = "unknown"
+                result = {"disposition": "queued" if disposition == "queued" else "unknown"}
+                super().finish(rid, {"result": result})
+                return sent
+
+        def finish(self, rid, reply):
+            # Server.receive also finishes synchronous extension methods.
+            if reply.get("result") is not sent:
+                super().finish(rid, reply)
+
+    control.Agent = Agent
+    acp.Conversation = Conversation
+    acp.Server = Server
+
+
 def run():
     from freehand import acp, control, session
 
     install_reply_fallback(control)
+    install_steering(acp, control)
 
     remote, options = sys.argv[1], json.loads(sys.argv[2])
     # ACP load ignores launch overrides. Refresh only the native model settings

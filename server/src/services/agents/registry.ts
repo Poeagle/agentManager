@@ -31,6 +31,9 @@ export function registerAgent(definition: AgentDefinition): () => void {
         unknown,
         string
     ]> = [
+        ['cancelQueuedInput', definition.input.cancelQueued, 'input.cancelQueued'],
+        ['effort', definition.controls?.validate, 'controls.validate'],
+        ['effort', definition.controls?.apply, 'controls.apply'],
         ['controls', definition.controls?.read, 'controls.read'], ['serviceTier', definition.controls?.validate, 'controls.validate'], ['serviceTier', definition.controls?.apply, 'controls.apply'], ['model', definition.controls?.validate, 'controls.validate'], ['model', definition.controls?.apply, 'controls.apply'],
         ['contextBreakdown', definition.telemetry?.contextBreakdown, 'telemetry.contextBreakdown'],
         ['usage', definition.telemetry?.read, 'telemetry.read'], ['statistics', definition.statistics?.read, 'statistics.read'], ['quota', definition.quota?.read, 'quota.read'],

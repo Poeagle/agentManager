@@ -1785,3 +1785,54 @@ it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('open
     expect(api.agent.conversation).toHaveBeenCalledTimes(count);
   }finally{view.unmount();client.clear();phone.mockRestore();}
 });
+
+describe('active turn input capabilities', () => {
+  function target(immediateInput: boolean) {
+    const agent = sessionAgent(session);
+    return {...session, native_session_id:'native', agent: {...agent, id: 'fixture', capabilities: {...agent.capabilities, immediateInput, followUpInput: false}}};
+  }
+  function activity(busy: boolean) {
+    act(() => Socket.latest.emit({type:'snapshot', messages:[], busy, turn_id:busy?'turn':null, stage:busy?'running':'idle'}));
+  }
+  it('keeps the draft editable without sending or auto-replaying while steering is unavailable', async () => {
+    const submit = vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    await mount(target(false));
+    activity(true);
+    const editor = input('补充信息');
+    const button = screen.getByRole('button',{name:'发送消息'});
+    expect(button).toBeDisabled();
+    expect(screen.getByText('本轮结束后可发送')).toBeVisible();
+    fireEvent.keyDown(editor,{key:'Enter'});
+    fireEvent.keyDown(editor,{key:'Enter',ctrlKey:true});
+    expect(editor).toHaveTextContent('补充信息');
+    expect(api.agent.checkSend).not.toHaveBeenCalled();
+    activity(false);
+    expect(button).toBeEnabled();
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+  });
+  it('stages a batch but blocks dispatch during an unsupported turn', async () => {
+    const submit = vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    await mount(target(false));
+    activity(true);
+    fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});
+    const editor = input('先暂存');
+    fireEvent.keyDown(editor,{key:'Enter'});
+    const button = screen.getByRole('button',{name:'发送批量内容'});
+    expect(button).toBeDisabled();
+    fireEvent.keyDown(editor,{key:'Enter',ctrlKey:true});
+    expect(submit).not.toHaveBeenCalled();
+    activity(false);
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+  });
+  it('permits steering without an after-turn queue', async () => {
+    const submit = vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    await mount(target(true));
+    activity(true);
+    fireEvent.keyDown(input('现在补充'),{key:'Enter'});
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(1));
+  });
+});

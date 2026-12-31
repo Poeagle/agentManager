@@ -80,6 +80,8 @@ Codex 仍提交 Responses。订阅 Provider 的地址是 `https://cloudcode-pa.g
 
 ## 功能边界
 
+运行中发送与下一轮排队是独立能力。注册时从 `input.supportsImmediate` 和 `input.supportsFollowUp` 分别生成 `agent.capabilities.immediateInput` 和 `followUpInput`，取消排队另查 `cancelQueuedInput`。会话、控制信息和能力目录返回相同声明。只有明确不支持插话且仍在运行时，界面阻止普通及批量提交，允许编辑、暂存，结束后不自动发送。旧描述符缺字段时仍由服务端裁决。支持不等于已受理，权限、当前发送者、交互状态和原生回执仍由服务端确认。
+
 | 接口 | 责任 | 接入要求 |
 | --- | --- | --- |
 | `history` | 返回统一消息、分页、统计；可选本地文件编解码策略 | 必需 |
@@ -512,11 +514,13 @@ Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/ac
 
 Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。
 
-新建使用 `session/new`，恢复时在隔离环境中按当前绑定更新模型配置后执行 `session/load`，忽略握手中的回放。公开增量、命令及结果从实时 ACP 事件读取，历史和用量从平台日志恢复。原生 `transcript.json` 允许模型自主整理，不覆盖平台归档。停止使用 `session/cancel`。不声明原生提问、插话或手动原生压缩。
+新建使用 `session/new`，恢复时在隔离环境中按当前绑定更新模型配置后执行 `session/load`，忽略握手中的回放。公开增量、命令及结果从实时 ACP 事件读取，历史和用量从平台日志恢复。原生 `transcript.json` 允许模型自主整理，不覆盖平台归档。停止使用 `session/cancel`。不声明原生提问或手动原生压缩。
+
+Freehand 0.2.1 使用沙箱入口的私有 ACP 方法 `_octoally/steer` 接收同一发送者的文字和图片插话。它校验原生会话和正在运行的 prompt 请求 ID，持有控制器锁检查忙闲、停止和关闭状态，调用 `Controller.send(mode="steer")`。仅 `queued` 确认受理。原请求返回前还有未消费的插话时，在同一次提交和剩余调用预算内继续处理。结束后拒绝迟到的插话。断连或无法确认时保留原消息标识，避免重发。
 
 Pi 使用 [RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)，本机验证版本为 `@earendil-works/pi-coding-agent@1.12.0`。安装到服务账号 PATH 或 managed-tools/bin，也可设置 `AGENTMANAGER_PI_BIN`。服务端以独立的配置目录启动 `pi --mode rpc`，禁用项目扩展自动加载与启动联网。模型只连接当前 Provider 的本机转发地址。平台 HTTP MCP 按当前身份接入。启动时核对会话、模型与工具审批扩展，缺少审批扩展时拒绝接收输入。投递回执和本轮结束分别以 prompt 响应和 agent_settled 事件为准，agent_end 不结束轮次。取消使用 abort，超时关闭进程。文字增量、工具执行和用户交互经适配器进入统一对话流。
 
-Pi 通过 `input.supportsImmediate` 接收即时协作消息，包括委派后的 `note` 和 `result` 回传。Pi 运行中，同一发送者可用「立即发送」插话。stdio 驱动通过可选的 `steer` 在当前轮追加输入，保留原轮次、模型、用量和停止目标。Pi 在当前工具执行完、下一次模型请求前处理追问。收到原生确认后，平台将已输出的片段保存为进展，再按原客户端标识发布追问。等待交互或停止中拒绝插话。断连或原轮结束后才收到回执时，结果保留为未知，不重发。停止时清空未消费的输入。OpenCode、dsh 和 Freehand 未声明此能力。
+Pi 和 Freehand 通过 `input.supportsImmediate` 接收即时协作消息，包括委派后的 `note` 和 `result` 回传。运行中，同一发送者可用「立即发送」插话。stdio 驱动通过可选的 `steer` 在当前轮追加输入，保留原轮次、模型、用量和停止目标。Pi 在当前工具执行完、下一次模型请求前处理追问。收到原生确认后，平台将已输出的片段保存为进展，再按原客户端标识发布追问。等待交互或停止中拒绝插话。断连或原轮结束后才收到回执时，结果保留为未知，不重发。停止时清空未消费的输入。OpenCode 和 dsh 未声明此能力。
 
 每个原生绑定在数据库目录下的 `managed-sessions` 中使用独立的 HOME、工作状态和公开消息 SQLite 日志。原生标识只作为数据保存。程序使用受限环境变量和单独进程组，模型请求经临时回环服务转发。回环凭据只允许请求该次启动指定的模型，服务逐次检查来源授权，真实模型密钥留在平台。平台工具按当前会话提供 HTTP MCP 身份。仅隔离进程组不提供操作系统级文件沙箱，部署时仍需限制服务账号可访问的目录。
 
@@ -583,7 +587,7 @@ Codex 环境沿用 `native`、`provider:*` 和 `account:*` 标识以恢复既有
 
 声明 `attachments` 的适配器接收平台已校验的附件。普通文件通过文件名和授权路径引用交付，读取沿用引擎的文件权限。仅有附件时使用「请查看附件。」。实时消息和历史保存原文、位置和引用，图片编码仅用于原生提交。重试须保持同一消息 ID 的正文和附件一致。
 
-OpenCode 和 Freehand 在 ACP 握手确认图片能力后发送 `prompt` 图片块，dsh 通过 SDK `contentBlocks` 发送，Pi 通过 `prompt` 或同一发送者的 `steer` 的 `images` 发送。模型明确不支持图片、图片读取失败或 ACP 未声明图片能力时，在投递前拒绝；模型能力未知时允许原生提交，最终以实际上游响应为准。Freehand 启动时为本会话准备只读附件目录，启动后上传的文件也可读取。
+OpenCode 和 Freehand 在 ACP 握手确认图片能力后发送 `prompt` 图片块，Freehand 本轮插话沿用相同的图片校验，dsh 通过 SDK `contentBlocks` 发送，Pi 通过 `prompt` 或同一发送者的 `steer` 的 `images` 发送。模型明确不支持图片、图片读取失败或 ACP 未声明图片能力时，在投递前拒绝；模型能力未知时允许原生提交，最终以实际上游响应为准。Freehand 启动时为本会话准备只读附件目录，启动后上传的文件也可读取。
 
 ### 附件存储与仓库边界
 
