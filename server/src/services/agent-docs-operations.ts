@@ -19,6 +19,12 @@ function operations(category: string, rows: readonly Row[]) {
 // These startup endpoints are classified for coverage only, even exact agent lookups omit them.
 export const privateStartupEndpoints = new Set(['POST /api/restart', 'GET /api/network-info']);
 const entries = [
+  ...operations('远程实例',[
+    ['GET /api/remote-instances','remote.settings','管理员网页查看已配对实例与可用本机 agent',undefined,'user'],
+    ['POST /api/remote-instances','remote.pair','管理员网页配对远程实例','tab_id, label, trust=true, optional join {address, code}','user'],
+    ['DELETE /api/remote-instances/:id','remote.revoke','管理员网页撤销配对',undefined,'user'],
+    ['WS /api/remote-instances/socket','remote.connect','实例间认证长连接',undefined,'internal'],
+  ]),
   ...operations('平台版本', [
     ['GET /api/version-check','platform.version', '检查平台版本更新','Query: channel? (stable, beta or canary). Compare current and latest only when unavailable is absent.'],
     ['GET /api/update-command','platform.update_command', '查看更新命令','Returns command as text only. Does not install or restart anything.'],

@@ -36,6 +36,45 @@ describe('settings', () => {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByRole('button',{name:'外观'});
   }
+  it('pairs only through an administrator action, masks the invitation and revokes after confirmation',async()=>{
+    let paired=false;
+    const calls:string[]=[];
+    const data={agents:[{project:'Work',id:'local',name:'Review'}],links:[{link_id:'fixture',tab_id:'local',status:'pairing',label:'Mac',direction:'inbound'}]};
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+      if(url!=='/api/remote-instances'&&url!=='/api/remote-instances/fixture')return Response.json({clients:[]});
+      if(init?.method==='POST'){
+        calls.push(String(init.body));paired=true;
+        return Response.json({link_id:'fixture',code:'fixture-secret'});
+      }
+      if(init?.method==='DELETE'){paired=false;return Response.json({ok:true});}
+      return Response.json({...data,links:paired?data.links:[]});
+    }));
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'远程实例'}));
+    await screen.findByRole('option',{name:/Review/});
+    fireEvent.change(screen.getByRole('combobox',{name:/本机 agent/}),{target:{value:'local'}});
+    fireEvent.change(screen.getByLabelText('对端名称'),{target:{value:'Mac'}});
+    fireEvent.click(screen.getByRole('button',{name:'生成配对码'}));
+    expect(calls).toHaveLength(0);
+    fireEvent.click(screen.getByRole('checkbox',{name:/我信任/}));
+    fireEvent.click(screen.getByRole('button',{name:'生成配对码'}));
+    expect((await screen.findByLabelText(/一次性配对码/)).getAttribute('type')).toBe('password');
+    expect(JSON.parse(calls[0])).toEqual({label:'Mac',tab_id:'local',trust:true});
+    expect(JSON.stringify(client.getQueryData(['remote-instances','alice']))).not.toContain('fixture-secret');
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+    await waitFor(()=>expect((screen.getByRole('button',{name:'撤销配对'}) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button',{name:'撤销配对'}));
+    await waitFor(()=>expect(screen.queryByText('等待配对')).toBeNull());
+    await waitFor(()=>expect((screen.getByRole('button',{name:'加入配对'}) as HTMLButtonElement).disabled).toBe(false));
+    confirm.mockRestore();
+    fireEvent.click(screen.getByRole('button',{name:'加入配对'}));
+    expect(screen.getByLabelText('对端服务地址')).toBeTruthy();
+    expect(screen.getByLabelText('对端配对码').getAttribute('type')).toBe('password');
+  });
+  it('does not expose remote pairing to ordinary users',async()=>{
+    await mount();
+    expect(screen.queryByRole('button',{name:'远程实例'})).toBeNull();
+  });
   it('omits retired terminal cleanup settings for all users', async()=>{
     await mount();
     expect(screen.queryByLabelText('内存使用率阈值（%）')).toBeNull();

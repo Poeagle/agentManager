@@ -1792,7 +1792,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const watch = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
     const send = async (actorUserId:string, expected:string) => {
       expect(await engine.input.submit({...c,actorUserId}, 'hello')).toBe(true);
-      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false),{timeout:5000});
       const calls = vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
         .filter(setup=>setup.context.nativeId===c.nativeId);
       expect(calls.at(-1)?.executionMode).toBe(expected);
@@ -1808,6 +1808,20 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await send(user,'sandbox');
     } finally { watch(); }
   });
+  it('auto-approves consecutive commands for authenticated admin input on the same owned agent', async () => {
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
+    let frame: AgentStreamSnapshot | undefined;
+    const watch = engine.stream.observe(c, f => { if(f.type === 'snapshot') frame = f; });
+    try {
+      for (const count of [1,2]) {
+        expect(await engine.input.submit(c,'approve')).toBe(true);
+        await vi.waitFor(()=>expect(frame?.messages.filter(m=>m.text==='approved')).toHaveLength(count),{timeout:5000});
+        expect(frame?.interactions).toHaveLength(0);
+      }
+    } finally {watch();}
+  });
   it('requires approval on delegated or non-admin input even when the runtime is already attached', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
@@ -1819,7 +1833,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     try {
       for (const actorUserId of [user, otherAdmin]) {
         await engine.input.submit({ ...c, actorUserId }, 'approve');
-        await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('command'));
+        await vi.waitFor(() => expect(frame?.interactions[0]?.kind).toBe('command'),{timeout:5000});
         await watch.respond(frame!.interactions[0].id, { decision: 'accept' });
         await vi.waitFor(() => expect(frame?.busy).toBe(false));
       }

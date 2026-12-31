@@ -1448,7 +1448,7 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     tools.push(...deferred);
     const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
-    expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update','channel_targets','channel_send'])});
+    expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update','channel_targets','channel_send','remote_list','remote_send'])});
     const targets=await client.callTool({name:'agents',arguments:{action:'channel_targets'}});
     expect(targets.structuredContent).toMatchObject({targets:[]});
     const forbidden=await client.callTool({name:'agents',arguments:{action:'channel_send',conversation_id:'private',request_id:'blocked',text:'test'}});

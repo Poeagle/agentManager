@@ -48,6 +48,12 @@
 
 7.45.0 起，管理员通过 `codex_account.insights` 查询「项目加速请求占比」。本轮和单日排名行可返回 `accelerated_requests`。分母是同一行的 `requests`，不跨层相加。参见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。
 
+## 远程实例
+
+7.66.0 新增 `remote.list` 和 `remote.send`，对应 `GET /api/agent-docs/remote` 和 `POST /api/agent-docs/remote`。使用当前 agent 身份和 MCP 的 `agents.remote_list`、`agents.remote_send`，参数与验收见[远程实例](../server/src/data/agent-skills/agent-docs/references/collaboration.md#远程实例)。跨实例派工以本机选定的 agent 为边界，双方没有通用平台 API 权限。网页 superAgent 发起新任务还须关联当前用户请求。
+
+管理员网页通过 `GET /api/remote-instances` 读取本人的配对和可选 agent，通过同路径 POST 提交 `tab_id`、`label`、`trust=true` 创建配对码，加入时附 `join={address,code}`。通过 `DELETE /api/remote-instances/:id` 撤销。仅实例服务使用 `WS /api/remote-instances/socket`，先校验配对身份，再接收消息。网页管理和内部连接均不开放给 agent 代调。
+
 ## 创建与切换引擎
 
 7.65.0 起，项目 agent 可用 `agents.create` 指定授权项目、引擎与账号。同项目保留父子关系，跨项目建立独立会话并通过委派消息关联。用「查看授权聊天」和「主动发送 QQ 消息」（指定 `method=POST`）发现 `agent_chat.list`、`agent_chat.send`。网页所有者在单个 agent 的渠道通知里按聊天设置接收、回复和主动发送，存量订阅不会自动授权。收发使用授权版本核验，变更或撤销后旧队列不能沿新授权投递。详见[渠道指引](../server/src/data/agent-skills/agent-docs/references/channels.md)。

@@ -1,3 +1,4 @@
+import {RemoteInstances} from './RemoteInstances';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {AuxiliaryModel} from './AuxiliaryModel';
 import {StatusToggle} from './StatusToggle';
@@ -94,7 +95,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   const [fontInput,setFontInput]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'guard' | 'auxiliary'>('session');
+  const [activePage, setActivePage] = useState<'session' | 'appearance' | 'enhancer' | 'guard' | 'remote' | 'auxiliary'>('session');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
@@ -184,6 +185,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
     { id: 'appearance' as const, label: '外观', icon: Type },
     ...(auxiliary && !readOnly ? [{id:'auxiliary' as const,label:'辅助模型',icon:PlugZap}] : []),
     { id: 'enhancer' as const, label: '提示词增强', icon: Sparkles },
+    ...(administrator&&!readOnly?[{id:'remote' as const,label:'远程实例',icon:PlugZap}]:[]),
     { id:'guard' as const,label:'发送保护',icon:LockKeyhole },
   ];
 
@@ -261,6 +263,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
             </div>
           )}
           {activePage==='auxiliary' && auxiliary && !readOnly && <AuxiliaryModel />}
+          {activePage==='remote'&&administrator&&!readOnly&&<RemoteInstances userId={userId}/>}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
           <fieldset disabled={mutation.isPending || (readOnly && activePage !== 'appearance')} className="block" onChange={()=>setSaved(false)}>
           {isLoading ? (
@@ -367,7 +370,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
         </div>
 
         {/* Footer */}
-        {activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && (!embedded || !readOnly || activePage==='appearance') && <div className="settings-panel-footer">
+        {activePage !== 'auxiliary' && activePage !== 'enhancer' && activePage!=='guard' && activePage!=='remote' && (!embedded || !readOnly || activePage==='appearance') && <div className="settings-panel-footer">
           {mutation.isError && <p role="alert" className="mr-auto text-xs" style={{ color: 'var(--error)' }}>{mutation.error.message}</p>}
           {!embedded && <button
             onClick={onClose}

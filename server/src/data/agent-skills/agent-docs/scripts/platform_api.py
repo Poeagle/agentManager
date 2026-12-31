@@ -206,6 +206,10 @@ def parse_args():
     switch.add_argument("--model", help="Override the source model. Supply with --effort.")
     switch.add_argument("--effort", help="Override the source reasoning effort. Supply with --model.")
     switch.add_argument("--provider", help="Optional Provider for an explicit model and effort")
+    remote = commands.add_parser("remote-list")
+    remote.add_argument("--link-id")
+    remote.add_argument("--message-id")
+    commands.add_parser("remote-send", help="Paired agent delivery JSON via stdin")
     inbox = commands.add_parser("inbox")
     inbox.add_argument("--cursor")
     incoming = commands.add_parser("read-message")
@@ -367,6 +371,12 @@ def make_request(args):
             query["project_id"] = args.project_id
         if command == "set-knowledge-access":
             return route, urlencode(query), json.dumps({"user_id": args.user_id, "allowed": not args.revoke}).encode()
+    elif command == "remote-list":
+        route = "/remote"
+        if args.link_id:
+            query["link_id"] = args.link_id
+        if args.message_id:
+            query["message_id"] = args.message_id
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:
@@ -476,7 +486,7 @@ def make_request(args):
             return "/knowledge/working", "", body
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", urlencode(query), body
-        return {"channel-send": "/channel-send", "create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
+        return {"remote-send": "/remote", "channel-send": "/channel-send", "create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
                 "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None
 

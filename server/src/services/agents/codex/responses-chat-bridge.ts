@@ -351,19 +351,28 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const envKey = typeof envField === 'string' && envField
       ? envField
       : native?.envKey || '';
+    const started = Date.now();
+    // Only pass bounded, locally classified diagnostics to the managed client.
+    const failure = (stage: string, status = 502, error?: unknown) => {
+      const code = (error as {cause?:{code?:unknown}})?.cause?.code;
+      const network = typeof code === 'string' && /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT))$/.test(code) ? code : undefined;
+      request.log.warn({ providerId, stage, status, network, elapsed_ms: Date.now()-started }, 'Provider bridge failure');
+      return reply.header('x-octo-provider-stage', stage);
+    };
+    const authFailure = (error: unknown) => failure(
+      (error as {expiredGrant?:boolean})?.expiredGrant ? 'expired_grant' : 'authorization', 502, error);
     let grokAuth: { token: string; headers: Record<string, string> } | null = null;
     let geminiAuth: { token: string; projectId: string } | null = null;
     try {
       grokAuth = await grokSubscriptionUpstream(providerId, endpoint);
       if (gemini && isGeminiCodeAssist(endpoint)) geminiAuth = await geminiSubscriptionUpstream(providerId, endpoint);
     } catch (error) {
-      return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '订阅凭证不可用', type: 'authentication_error' } });
+      return authFailure(error).code(502).send({ error: { message: '订阅凭证不可用', type: 'authentication_error' } });
     }
-    if (gemini && isGeminiCodeAssist(endpoint) && !geminiAuth) return reply.code(502).send({ error: { message: 'Gemini 订阅凭证不可用', type: 'authentication_error' } });
+    if (gemini && isGeminiCodeAssist(endpoint) && !geminiAuth) return authFailure(null).code(502).send({ error: { message: 'Gemini 订阅凭证不可用', type: 'authentication_error' } });
     let apiKey = grokAuth?.token || geminiAuth?.token || providerApiKey(providerId) || (envKey ? process.env[envKey] ?? '' : '');
     if (!apiKey) return reply.code(502).send({ error: { message: 'Provider API Key 不可用', type: 'server_error' } });
     const controller = new AbortController();
-    request.raw.socket.on('close', () => controller.abort());
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     // Keep the same scoped identity if a reconnect moves the session ID
     // between a header and the body. Never pass native thread IDs through.
@@ -380,7 +389,9 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       ...(affinity ? { session_id: affinity, conversation_id: affinity } : {}),
       ...(grokAuth?.headers ?? {}),
     });
+    let refreshing = false,waitingForHeaders = false;
     const fetchUpstream = async (url: string, body: string, accept: string) => {
+      waitingForHeaders = true;
       let response = await fetch(url, {
         method: 'POST',
         headers: upstreamHeaders(accept),
@@ -388,8 +399,13 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         redirect: 'error',
         signal: controller.signal,
       });
+      waitingForHeaders = false;
       if (grokAuth && response.status === 401) {
+        await response.body?.cancel().catch(() => {});
+        refreshing = true;
         apiKey = (await refreshGrokCredential(providerId, { force: true })).accessToken;
+        refreshing = false;
+        waitingForHeaders = true;
         response = await fetch(url, {
           method: 'POST',
           headers: upstreamHeaders(accept, apiKey),
@@ -398,9 +414,11 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
           signal: controller.signal,
         });
       }
+      waitingForHeaders = false;
       return response;
     };
-    const timeout = setTimeout(() => controller.abort(), xaiResponses || gemini ? 600_000 : 120_000);
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, xaiResponses || gemini ? 600_000 : 120_000);
     timeout.unref();
     let includeUsage = true;
     const chatBody = () => responsesRequestToChat(request.body, includeUsage);
@@ -422,12 +440,20 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
           redirect: 'error',
           signal: controller.signal,
         });
+        waitingForHeaders = true;
         let upstream = await sendGemini(apiKey);
+        waitingForHeaders = false;
         if (geminiAuth && upstream.status === 401) {
+          await upstream.body?.cancel().catch(() => {});
+          refreshing = true;
           apiKey = (await refreshGeminiCredential(providerId, { force: true })).accessToken;
+          refreshing = false;
+          waitingForHeaders = true;
           upstream = await sendGemini(apiKey);
+          waitingForHeaders = false;
         }
         if (!upstream.ok) {
+          failure('upstream', upstream.status);
           const detail = await geminiErrorDetail(upstream);
           return reply.code(upstream.status).send({ error: {
             message: `上游 Gemini 请求失败 (${upstream.status}${detail ? `: ${detail}` : ''})`,
@@ -444,7 +470,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
           const payload = await upstream.json() as JsonObject;
           return geminiResultToResponse(geminiAuth ? unwrapCodeAssistPayload(payload) : payload, model);
         } catch (error) {
-          return reply.code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
+          return failure('bridge').code(502).send({ error: { message: error instanceof Error ? error.message : '上游 Gemini 请求失败', type: 'upstream_error' } });
         }
       }
       if (responses) {
@@ -463,6 +489,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
             : status === 400 || (xaiResponses && status >= 400 && status < 500)
             ? await providerErrorDetail(upstream) : null;
           await upstream.body?.cancel().catch(() => {});
+          failure(upstream.ok ? 'empty' : 'upstream', status);
           return reply.code(status).send({ error: {
             message: `上游 Responses 请求失败 (${status}${detail ? `: ${detail}` : ''})`,
             type: 'upstream_error',
@@ -495,6 +522,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         );
       }
       if (!upstream.ok) {
+        failure('upstream', upstream.status);
         const detail = [400, 401, 403].includes(upstream.status)
           ? await providerErrorDetail(upstream)
           : null;
@@ -512,12 +540,15 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       return chatCompletionToResponse(await upstream.json() as JsonObject);
     } catch (error) {
       clearTimeout(timeout);
+      if (timedOut && !reply.raw.headersSent)
+        return failure('timeout',504).code(504).send({error:{type:'upstream_error',message:'上游请求超时'}});
       if (controller.signal.aborted) return reply;
       if (reply.raw.headersSent) {
         reply.raw.end();
         return reply;
       }
-      request.log.warn({ err: error, providerId }, 'Codex Provider protocol bridge failed');
+      if (refreshing) return authFailure(error).code(502).send({error:{type:'authentication_error',message:'订阅凭证刷新失败'}});
+      failure(waitingForHeaders ? 'connection' : 'bridge',502,error);
       return reply.code(502).send({ error: { message: gemini ? '上游 Gemini 请求失败' : responses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
     } finally {
       clearTimeout(timeout);

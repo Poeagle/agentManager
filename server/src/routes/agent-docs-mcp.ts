@@ -67,6 +67,8 @@ const invocablePlatformTool = z.enum(['history', 'scheduled_tasks']);
 const actionContracts = {
   agents: {
     whoami: readAction(),
+    remote_list:readAction([],['link_id','message_id']),
+    remote_send:writeAction(['link_id','request_id','text','intent'],['reply_to']),
     meter:readAction(),
     list: readAction([], ['cursor', 'children', 'include_ended', 'include_latest', 'project_id', 'project_name'], {
       schema:z.union([z.looseObject({project_id:absent}),z.looseObject({project_name:absent})]),
@@ -311,6 +313,7 @@ const agents = z.strictObject({
   select: readSelection,
   action: actionSchema('agents', 'Use reply with reply_to for blockers. For requested QQ or WeCom sends, use channel_targets then channel_send. Get switch IDs from environments and channel_update message_id from channel_notices.'),
   conversation_id: tabId.optional().describe('Use a send-enabled chat from channel_targets for channel_send.'),
+  link_id: z.string().uuid().optional().describe('From remote_list. Use remote_send to assign a task or reply with result, progress or blocker and the original reply_to.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Unique per write. Retry with original ID and inputs.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -515,6 +518,8 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const tabRequired = () => invalid('需要 tab_id', ['tab_id']);
   switch (action) {
     case 'meter': return read('/meter');
+    case 'remote_list': return read('/remote',{link_id:input.link_id,message_id:input.message_id});
+    case 'remote_send': return call('POST',root+'/remote',undefined,{link_id:input.link_id,request_id,text:input.text,intent:input.intent,reply_to:input.reply_to});
     case 'whoami': return read('/capabilities');
     case 'list':
       return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
@@ -615,7 +620,7 @@ const samples: Fields = {
   title:'Preview zoom', description:'When checking pinch gestures', content:'Keep the point between the fingers fixed.',
   base_revision:2, revision:1, scope:'private-project', preference_signal:'support',
   merge_sources:[{item_id:'pinch-zoom',revision:1}], threshold:3, recipient_id:'USER_ID',
-  project_id:'PROJECT_ID', tab_id:'TAB_ID', target_tab_ids:['TAB_ID'], name:'Review', text:'Review the preview.',
+  link_id:'00000000-0000-4000-8000-000000000001',project_id:'PROJECT_ID', tab_id:'TAB_ID', target_tab_ids:['TAB_ID'], name:'Review', text:'Review the preview.',
   native_id:'NATIVE_ID', turn_id:'TURN_ID', environment_id:'target', expected_native_id:'NATIVE_ID',
   execution:{model_id:'MODEL_ID'}, reply_to:'MESSAGE_ID', message_id:'MESSAGE_ID', route_id:'ROUTE_ID',
   batch_id:'BATCH_ID', task_id:'TASK_ID', record_id:'00000000-0000-4000-8000-000000000001',
@@ -627,7 +632,7 @@ function actionExample(tool: AgentCapability, action: string): Fields {
   const extra: Fields = {};
   switch (tool.name) {
     case 'agents':
-      if (action === 'send') extra.intent = 'task';
+      if (action === 'send'||action==='remote_send') extra.intent = 'task';
       if (action === 'reply') extra.intent = 'note';
       break;
     case 'memory':

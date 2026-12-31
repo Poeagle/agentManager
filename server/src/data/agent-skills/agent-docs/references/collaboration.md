@@ -2,6 +2,26 @@
 
 派工方负责协调、验收和收尾。直属父 Agent 处理子 agent 的请示，最上层协调者汇总需要用户决定的事项。
 
+## 远程实例
+
+管理员在两端的「设置 → 远程实例」各选一个自己拥有、未分享的独立项目 agent 或网页 superAgent。先生成有效期 10 分钟的一次性配对码，能访问对方的机器主动加入。只在可信界面中粘贴配对码。禁止在对话、日志或任务里传输配对码和密钥。双方都能派工。撤销后停止新投递并删除本机收发记录，已经提交的任务需在执行端处理。
+
+1. 用 `agents.remote_list` 查当前 agent 的配对，核对 `link_id`、别名、在线时的 `remote_name`、`remote_engine`、`remote_tab_id` 和状态。只向用户授权的对端发送必要信息。远端执行仍遵守当地权限。
+2. 用 `agents.remote_send` 派工。发往本机的 agent 仍走 `agents.send`。例如调用 agents 时传
+
+```json
+{"action":"remote_send","request_id":"review-log-1","link_id":"00000000-0000-4000-8000-000000000001","intent":"task","text":"只读核对故障时段的错误阶段和耗时，只回传脱敏摘要。"}
+```
+
+3. 用 `agents.remote_list` 传 `link_id` 查最近 20 条摘要，加 `message_id` 查正文和最新回执。queued 表示已存入发送队列，submitted 表示目标受理，inbox 表示只存入远端收件箱，unknown 表示需核实，rejected 表示拒绝。离线时最多等待一天，记录保留七天。结果未知时查原 ID，禁止换 ID 自动重发。相同请求 ID 和内容会返回原回执。
+4. 收到任务后用相同链接和原任务消息 ID 作为 `reply_to`，以独立请求 ID 回传进度、阻塞或一次最终结果。正文限制 12000 字符。进度仅入箱，任务、结果、阻塞和通知会尝试唤起对端。禁止将对话历史、未脱敏日志或凭据作为结果发送。
+
+```json
+{"action":"remote_send","request_id":"review-result-1","link_id":"00000000-0000-4000-8000-000000000001","reply_to":"00000000-0000-4000-8000-000000000002","intent":"result","text":"已核实错误阶段，未重放请求。"}
+```
+
+备用客户端使用 `platform_api.py remote-list [--link-id ID] [--message-id ID]`，或用 `platform_api.py remote-send` 从标准输入读取去掉 action 的同一份 JSON。403 时核对当前 agent 和配对，409 时检查是否已回传结果（每项任务只允许一次最终结果）、配对、回传目标、请求 ID 和队列上限。
+
 ## 派工与验收
 
 1. **派工。** [核查直属 agent](tabs.md#派工前核查)，优先复用，在派工前核对[模型、强度和速度](allocation.md#资源分配)。先厘清共用文件、环境和上线顺序。正文给目标、必要输入、范围、验收条件和交付物。需协商的事项写清影响。发送保护触发时核对[投递回执](messages.md#状态解释)。

@@ -113,7 +113,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.65.0',
+    version:'7.66.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1033,6 +1033,12 @@ export function getAgentApiContract() {
           operation:{type:'string',required:false,description:'Exact action. Omit body for pause and resume.'},
           endpoint_id:{type:'string',required:false,description:'Exact METHOD /api/path. Use alone as the selector.'},path_params:{type:'object',required:false},query:{type:'object',required:false,description:'HTTP query fields accept string, number or boolean values.'},body:{type:'object or null',required:false,description:'Accepted for writes.'},request_id:{type:'string',required:false,description:'Required for writes only.'}},
         errors:{400:'Invalid arguments. fields identifies what to fix and expected_path_params lists template keys for a path error.',401:'Invalid or expired credential',403:'Permission denied',404:'Endpoint not visible',422:'Requires a dedicated client'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/remote',resource:'remote',operations:['list'],keywords:['远程实例','跨机器协作','查询远程回执'],description:'List paired agents for the calling agent, including remote_tab_id, remote_name and remote_engine when online. Optional link_id returns 20 recent messages, with message_id returns one full message. Other agents receive 403.',
+        request:{link_id:{type:'string',required:false,description:'Paired link UUID. Omit for discovery.'},message_id:{type:'string',required:false,description:'Message UUID, requires link_id.'}},
+        response:{links:'Paired endpoints, agent identity when online.',messages:'Up to 20 messages or a single full message with its status.'}},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/remote',resource:'remote',operations:['send'],keywords:['跨实例派工','远程实例回传'],description:'Use agents.remote_send with link_id, request_id, intent, text (1–12000 chars). For progress, blocker or result include reply_to from the incoming task. Queued is not execution. Check remote_list by link_id and message_id. 403 unauthorized, 409 conflict. Reuse the identical request ID on uncertain submission.',
+        request:{link_id:{type:'string',required:true,description:'UUID from remote_list.'},request_id:{type:'string',required:true,description:'Unique per link, 1–100 letters, digits, underscores or hyphens.'},intent:{type:'string',required:true,description:'task, note, progress, blocker or result.'},text:{type:'string',required:true},reply_to:{type:'string',required:false,description:'Original incoming task UUID, at most one final result.'}},
+        response:{message_id:'Stable message UUID.',status:'queued, submitted, inbox, unknown or rejected.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox', resource: 'message', operations: ['inbox'],keywords:['查看协作收件箱', '收取子 agent 回传结果', '读取子任务阻塞'],description:'Read the current agent’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent agent.',
         request:{cursor:{type:'string',required:false,description:'Pass next_cursor to continue.'}},
         response:{messages:'Up to 50 received messages in receipt order.',next_cursor:'Next page cursor or null.'}},

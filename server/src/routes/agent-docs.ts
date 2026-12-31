@@ -1,3 +1,5 @@
+import {remoteLinks} from './remote-instances.js';
+import {remoteSend} from '../services/remote-links.js';
 import {resourceMeter,batchMeter,captureBatchMeter,canMeasure,recentReviews} from '../services/agent-resource-meter.js';
 import {registerAgentRetrieval,retrievalTarget,stillReadable} from './agent-retrieval.js';
 import {initWorkingMemory,workingMemory,replaceWorkingMemory,taskKey} from '../services/agent-working-memory.js';
@@ -939,6 +941,28 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return live;
     });
     registerAgentRetrieval(scoped,readActor);
+    scoped.get('/remote',async(req,reply)=>{
+      const {userId,source}=readScope(req);
+      const q=z.strictObject({link_id:z.string().uuid().optional(),message_id:z.string().uuid().optional()}).safeParse(req.query);
+      if(!q.success||q.data.message_id&&!q.data.link_id)return reply.code(400).send({error:'请提供有效的配对和消息 ID'});
+      const service=remoteLinks(app);
+      if(!q.data.link_id)return {links:service?.list(userId,source.id)??[]};
+      const messages=service?.messages(userId,source.id,q.data.link_id,q.data.message_id);
+      if(!messages)return reply.code(403).send({error:'无权访问该远程实例'});
+      return {messages};
+    });
+    scoped.post('/remote',async(req,reply)=>{
+      const {userId,source}=readScope(req);
+      const data=remoteSend.safeParse(req.body);
+      if(!data.success)return reply.code(400).send({error:'远程消息参数无效',fields:inputErrorFields(data.error)});
+      if(!source.project_id&&!data.data.reply_to&&!channelRequestId(source))return reply.code(403).send({error:'需要当前用户请求'});
+      const service=remoteLinks(app);
+      if(!service?.list(userId,source.id).some(link=>link.link_id===data.data.link_id))
+        return reply.code(403).send({error:'无权访问该远程实例'});
+      const receipt=service.send(userId,source.id,data.data);
+      if(!receipt)return reply.code(409).send({error:'未完成配对、回传目标无效、已回传结果、请求 ID 冲突或队列已满'});
+      return receipt;
+    });
     scoped.get('/knowledge/working',async (req,reply)=>{
       const actor=readScope(req);
       const query=z.strictObject({tab_id:tabId.optional()}).safeParse(req.query);
@@ -1285,6 +1309,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         if (agentDocsAllowed(scope.source,'write') && !routeDenial('POST',agentDocsApiPath+'/knowledge/working',scope.userId,true)) operations.push('replace-working');
       }
       if (canMeasure(scope.userId)) operations.push('meter');
+      if(remoteLinks(app)){
+        operations.push('remote-list');
+        if(agentDocsAllowed(scope.source,'write')&&remoteLinks(app)?.list(scope.userId,scope.source.id).length)
+          operations.push('remote-send');
+      }
       if (agentDocsAllowed(scope.source, 'write')) operations.push('update-tab-controls', 'switch-tab-environment', 'delete-tab', 'stop-child-turn', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       else if ((await availableBackgroundCloses(scope)).size) operations.push('delete-tab');
       if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch','review-batch');

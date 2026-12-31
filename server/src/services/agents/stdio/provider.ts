@@ -9,6 +9,24 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
 
+function failureMessage(result: Response, delegated: boolean, chat: boolean, kind: string, direct: boolean) {
+  const status = result.status;
+  const stage = delegated ? result.headers.get('x-octo-provider-stage') : null;
+  const prefix = 'Provider 请求失败（HTTP ' + status + '）';
+  if (stage === 'expired_grant') return prefix + ' · '+kind+' 订阅授权失效，请重新登录该账号';
+  if (stage === 'authorization') return prefix + ' · 订阅授权或刷新失败，请检查账号和认证服务';
+  if (stage === 'connection') return prefix + ' · 上游连接中断，提交结果未知，请先核对执行记录';
+  if (stage === 'bridge') return prefix + ' · 本机协议转换失败，请检查服务日志';
+  if (stage === 'empty') return prefix + ' · 上游没有返回响应正文';
+  if (stage === 'timeout') return prefix + ' · 等待上游超时，请先核对执行记录';
+  if (status === 404) return prefix + ' · 请检查 ' + (chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用';
+  if (status === 413) return prefix + ' · 请求过大，请压缩历史或减少附件';
+  if (status === 429) return prefix + ' · 请求受限，请核对额度和并发限制';
+  if (status >= 500 && (stage === 'upstream' || direct))
+    return prefix + ' · 上游服务返回 HTTP ' + status + '，请先核对已执行的步骤';
+  return prefix;
+}
+
 export function provider(source: ModelSource, context: AgentContext) {
   const { created_by_user_id, agent_environment_id } = context.session;
   const selected =
@@ -182,9 +200,7 @@ export async function openGateway(
         signal,
       });
       if (!result.ok || !result.body) {
-        events?.failed(result.status === 404
-          ? 'Provider 请求失败（HTTP 404） · 请检查 ' + (chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用'
-          : 'Provider 请求失败（HTTP ' + result.status + '）');
+        events?.failed(failureMessage(result, !!route.delegated, chat, account.kind, !route.delegated && !route.send));
         const delay = retryAfter(result);
         if (delay) res.setHeader('retry-after', delay);
         await result.body?.cancel();

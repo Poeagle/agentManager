@@ -193,7 +193,7 @@ async function requestToken(body: URLSearchParams, fetchImpl: typeof fetch): Pro
     const payload = await response.json().catch(() => ({})) as TokenResponse;
     if (!response.ok || !payload.access_token) {
       const code = typeof payload.error === 'string' ? payload.error : String(response.status);
-      throw oauthError(502, `Grok 订阅登录失败 (${code})`);
+      throw Object.assign(oauthError(502, `Grok 订阅登录失败 (${code})`), {expiredGrant: code==='invalid_grant'});
     }
     return payload;
   } finally {

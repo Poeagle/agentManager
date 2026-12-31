@@ -156,7 +156,7 @@ export function featureRequirement(method: string, path: string) {
     if (action === 'meter') features.push('usage','sessions');
     if (action === 'memory' && ['artifacts','artifact'].includes(sub)) features.push('files');
     if (action === 'projects') features.push('projects');
-    if (['tabs','messages','batches','inbox','channel-notices','execution-options'].includes(action)) features.push('collaboration','sessions');
+    if (['tabs','messages','remote','batches','inbox','channel-notices','execution-options'].includes(action)) features.push('collaboration','sessions');
     if (action === 'tabs' && !sub && method === 'POST') features.push('session_create');
     if (action === 'tabs' && ['controls','environments'].includes(detail)) features.push('session_controls');
     if (detail === 'delete' || sub === 'delete') level = 'delete';
