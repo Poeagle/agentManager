@@ -13,9 +13,11 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config as platformConfig } from '../../../config.js';
+import { projectWorktrees } from './worktrees.js';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { redactText } from '../../conversation-activity.js';
-import { tabArtifactDirectory, tabFileDirectory } from '../../tab-storage.js';
+import { tabArtifactDirectory, tabFileDirectory, tabStorageRoot } from '../../tab-storage.js';
 import { dispatchAgentRequest } from '../model-gateway.js';
 import { acp } from '../stdio/acp.js';
 import { decision, type Driver, type Setup } from '../stdio/protocol.js';
@@ -150,6 +152,9 @@ export const freehand: Driver = {
     const artifacts = tabArtifactDirectory(tab, true);
     // The sandbox may start before the first upload. Mount the directory for later turns.
     const attachments = tabFileDirectory(tab, 'attachments', true);
+    const trees = projectWorktrees(project, [
+      home, venv, realpathSync(dirname(platformConfig.dbPath)), tabStorageRoot(),
+    ]);
     const dir = realpathSync(mkdtempSync('/tmp/octo-fh-'));
     const server = createServer((req, res) => {
       void route(setup, req, res).catch(() => res.destroy());
@@ -238,10 +243,14 @@ export const freehand: Driver = {
           ARTIFACTS: artifacts || temp,
           ATTACHMENTS: attachments,
         };
+        // Only generated parameter names enter the policy, never untrusted path text.
+        const grants = trees.map((_, i) => `(subpath (param "WORKTREE_${i}"))`).join(' ');
+        const profile = macProfile + (grants ? `\n(allow file-read* file-write* file-map-executable ${grants})` : '');
         const parameters = Object.entries(paths).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
+        trees.forEach((tree, i) => parameters.push('-D', `WORKTREE_${i}=${tree}`));
         return {
           command: sandbox,
-          args: [...parameters, '-p', macProfile, python, '-I', '-B', entry, ...launch],
+          args: [...parameters, '-p', profile, python, '-I', '-B', entry, ...launch],
           dispose,
           env: {
             ...env,
@@ -302,6 +311,7 @@ export const freehand: Driver = {
         '--bind',
         project,
         project,
+        ...trees.flatMap(tree => ['--bind', tree, tree]),
         ...(artifacts ? ['--bind', artifacts, artifacts] : []),
         ...(existsSync(attachments) && realpathSync(attachments) === attachments
           ? ['--ro-bind', attachments, attachments]
