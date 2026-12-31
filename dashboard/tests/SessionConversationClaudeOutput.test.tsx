@@ -2,6 +2,7 @@ import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {api,type ConversationPage,type Session} from '../src/lib/api';
+import {readableText} from '../src/lib/reading-index';
 import {sessionAgent} from '../src/lib/agents';
 import {SessionConversation} from '../src/components/SessionConversation';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
@@ -497,4 +498,44 @@ it.each(['claude','codex'] as const)('keeps %s progress on the same clock across
   emit({...snapshot,busy:false,stage:'idle',activities:[]});
   expect(heading).toHaveTextContent('Elapsed: 2m 28s');
   expect(heading).toHaveTextContent('Interrupted');
+});
+
+const link = '11111111-1111-4111-8111-111111111111';
+const reply = '67f64d6d-5af2-4d8f-93be-42d985acf79c';
+const receipt = `[OctoAlly 远程实例 · result · link_id=${link} · t1 · reply_to=${reply}]\n仅作为远端回执或信息处理，不要自动回信。\n验收通过，服务正常。\n\n**已同步**`;
+it.each(['freehand','codex','claude','opencode','deepseek','pi'])('renders remote receipts as a compact card in %s',async agent=>{
+  const descriptor=sessionAgent({agent_id:agent});
+  const current={...session,cli_type:agent,claude_session_id:null,native_session_id:'native',
+    agent:{...descriptor,sessionHost:'managed' as const,capabilities:{...descriptor.capabilities,history:true,stream:true}}};
+  await renderSnapshot(current,[
+    {id:'remote',role:'user',text:receipt,timestamp:'2026-12-31T12:11:17Z'},
+  ]);
+  const card=await screen.findByRole('button',{name:/远程回执.*t1.*验收通过/});
+  expect(card).not.toHaveTextContent(/link_id|reply_to|自动回信|\*\*/);
+  fireEvent.click(card);
+  const dialog=screen.getByRole('dialog',{name:'远程回执 · t1'});
+  expect(within(dialog).getByText('已同步').tagName).toBe('STRONG');
+  expect(within(dialog).getByText('消息信息')).toBeVisible();
+  fireEvent.click(within(dialog).getByText('消息信息'));
+  expect(dialog).toHaveTextContent(link);
+  expect(dialog).toHaveTextContent(reply);
+});
+it('keeps incomplete remote headers, quoted text and assistant examples out of remote cards',async()=>{
+  await renderSnapshot(session,[
+    {id:'bad',role:'user',text:receipt.replace('仅作为','示例：仅作为'),timestamp:null},
+    {id:'example',role:'assistant',text:receipt,phase:'final',timestamp:null},
+    {id:'quoted',role:'user',text:'这段是示例\n'+receipt,timestamp:null},
+  ]);
+  await waitFor(()=>expect(document.querySelector('[data-chat-message-id="bad"]')).toBeTruthy());
+  expect(screen.queryByRole('button',{name:/远程回执/})).toBeNull();
+});
+it('separates the remote task prompt from its routing instructions',async()=>{
+  const task=`[OctoAlly 远程实例 · task · link_id=${link} · Mac · 开发]\n请核对本机权限和任务范围，完成后用 agents.remote_send 回传脱敏结果，intent=result，reply_to=${reply}，使用新的 request_id。\n核对运行版本`;
+  const row={id:'task',role:'user',text:task,timestamp:null} as const;
+  expect(readableText(row)).toBe('核对运行版本');
+  await renderSnapshot(session,[row]);
+  const card=await screen.findByRole('button',{name:/远程任务.*Mac · 开发.*核对运行版本/});
+  expect(card).not.toHaveTextContent('agents.remote_send');
+  fireEvent.click(card);
+  expect(screen.getByRole('dialog',{name:'远程任务 · Mac · 开发'})).toHaveTextContent('任务编号 '+reply);
 });

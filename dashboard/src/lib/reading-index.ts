@@ -1,6 +1,7 @@
 import { createContext } from 'react';
 export const WorkspaceSearch = createContext<((query: string) => void) | null>(null);
 import type { ConversationMessage } from './api';
+import { remoteMessage } from './conversation-remote';
 import { parseConversationInput } from './conversation-attachments';
 import { searchInput } from '../../../server/src/shared/history-search';
 import { automaticConversationContext } from './conversation-context';
@@ -25,7 +26,7 @@ export function readableText(message: ConversationMessage) {
     ).trim();
   const input = parseConversationInput(message.text);
   return (
-    searchInput(input.text) ||
+    (!message.input_source && remoteMessage(input.text)?.body) || searchInput(input.text) ||
     (input.attachments.length ? input.attachments : message.attachments)?.map((a) => a.name).join('、') ||
     ''
   );

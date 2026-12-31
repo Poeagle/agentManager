@@ -987,6 +987,12 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   .conversation-auto-context[data-context-kind="compaction_summary"] {max-width: 92%;}
 }
 .session-chat-sourced-content {overflow-wrap:anywhere;}
+.session-chat-remote-info {margin-top:12px;font-size:var(--text-ui-12);color:var(--text-secondary);}
+.session-chat-remote-info summary {cursor:pointer;}
+.session-chat-remote-info code {white-space:normal;overflow-wrap:anywhere;}
+@container (max-width: 480px) {
+  .session-chat-sourced[data-input-source="remote"] .conversation-card-meta time {display:none;}
+}
 .session-chat-sourced-content>.conversation-markdown p {white-space:pre-line;}
 .session-chat-question-summary dl {margin:0;padding:4px 14px 12px;}
 .conversation-question-details dt {font-weight:500;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;}

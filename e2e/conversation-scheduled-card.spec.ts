@@ -61,8 +61,14 @@ for (const agent of ['codex', 'claude']) {
           type: 'UserMessage', id: 'handoff-item', client_id: handoff, content: [{ type: 'text', text: incoming }],
         } },
       } : { type: 'user', uuid: handoff, timestamp, message: { role: 'user', content: incoming } };
+      const remote = `[OctoAlly 远程实例 · result · link_id=${randomUUID()} · t1 · reply_to=${randomUUID()}]\n仅作为远端回执或信息处理，不要自动回信。\n验收通过，服务正常。\n\n**已同步**`;
+      const remoteRow = agent === 'codex' ? {
+        type:'event_msg',timestamp,payload:{type:'item_completed',turn_id:'remote-turn',item:{
+          type:'UserMessage',id:'remote-item',client_id:'remote-'+randomUUID(),content:[{type:'text',text:remote}],
+        }},
+      } : {type:'user',uuid:randomUUID(),timestamp,message:{role:'user',content:remote}};
       writeFileSync(join(directory, agent === 'codex' ? `rollout-card-${native}.jsonl` : `${native}.jsonl`),
-        JSON.stringify(row) + '\n' + JSON.stringify(handoffRow) + '\n');
+        JSON.stringify(row) + '\n' + JSON.stringify(handoffRow) + '\n' + JSON.stringify(remoteRow) + '\n');
 
       const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
       const db = new Database(join(root, 'agentmanager.db'));
@@ -151,6 +157,19 @@ for (const agent of ['codex', 'claude']) {
         { width: 390, height: 600, minimumGap: 32 },
       ]) {
         await page.setViewportSize({ width, height });
+        const remoteCard=chat.getByRole('button',{name:/远程回执.*t1.*验收通过/});
+        await expect(remoteCard).toBeVisible();
+        await expect(remoteCard).not.toContainText(/link_id|reply_to|\*\*/);
+        expect(await remoteCard.evaluate(node=>node.scrollWidth<=node.clientWidth&&node.clientHeight<34)).toBe(true);
+        await remoteCard.screenshot({path:test.info().outputPath('remote-'+width+'.png')});
+        await remoteCard.focus();
+        await page.keyboard.press('Enter');
+        const receipt=page.getByRole('dialog',{name:'远程回执 · t1'});
+        await expect(receipt).toContainText('已同步');
+        await receipt.getByText('消息信息').click();
+        await expect(receipt).toContainText('回复任务');
+        await page.keyboard.press('Escape');
+        await expect(remoteCard).toBeFocused();
         await feedbackCard.click();
         const feedbackDialog = page.getByRole('dialog', { name: feedbackTitle });
         await expect(feedbackDialog).toContainText('干净环境启动失败。');

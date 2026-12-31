@@ -1,9 +1,11 @@
 import { useTouchPhone } from '../lib/phone-workspace';
 import { createContext, memo, useContext, useState, type ComponentProps, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, UserRound } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessagesSquare, Monitor, Quote, RotateCw, UserRound } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
+import { plain } from '../../../server/src/shared/history-search';
+import { remoteMessage } from '../lib/conversation-remote';
 import { parseConversationInput } from '../lib/conversation-attachments';
 import { parseBriefContext } from '../lib/conversation-brief-context';
 import { automaticConversationContext } from '../lib/conversation-context';
@@ -277,8 +279,11 @@ export const ConversationBubble = memo(function ConversationBubble({
       projectId={projectId} projectPath={projectPath} onNavigate={onNavigate} />
   );
   const currentInput = brief ? {text: brief.input, attachments: shiftInputOffsets(rawParsed.attachments, -brief.prefixLength)} : rawParsed;
-  const parsed = message.role === 'user' && !message.batch?.length
+  const split = message.role === 'user' && !message.batch?.length
     ? splitQuotedInput(currentInput.text,currentInput.attachments) : {...currentInput,quote:undefined};
+  const remote = message.role === 'user' && !message.input_source && !message.batch?.length && !split.quote
+    ? remoteMessage(split.text) : undefined;
+  const parsed = remote ? {...split,text:remote.body} : split;
   const displayBatch = message.batch?.map((part,index) => brief && index === 0 ? {...part,
     text: part.text.slice(brief.prefixLength), attachments: shiftInputOffsets(part.attachments, -brief.prefixLength)} : part);
   const quoteButton = onQuote && !streaming && !message.streaming && !message.queued && !waitingInput &&
@@ -424,10 +429,11 @@ export const ConversationBubble = memo(function ConversationBubble({
         onNavigate={onNavigate}
       />
     );
-  if (message.role === 'user' && message.input_source) {
-    const scheduled = message.input_source.kind === 'scheduled';
-    const projectResult = message.input_source.kind === 'project_result';
-    const handoff = message.input_source.kind === 'agent_handoff';
+  const source = message.input_source ?? (remote && {kind:'remote',label:remote.alias});
+  if (message.role === 'user' && source) {
+    const scheduled = source.kind === 'scheduled';
+    const projectResult = source.kind === 'project_result';
+    const handoff = source.kind === 'agent_handoff';
     const report = projectResult ? channelReport : undefined;
     let reportStatus: string | undefined;
     switch (report?.status) {
@@ -439,8 +445,8 @@ export const ConversationBubble = memo(function ConversationBubble({
           : report.error === '已在网页查看或处理' ? '网页已查看或处理' : '已跳过';
         break;
     }
-    const sourceLabel = scheduled ? '定时任务' : '平台消息';
-    const showTime = !phone && (scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp));
+    const sourceLabel = remote?.label ?? (scheduled ? '定时任务' : '平台消息');
+    const showTime = !phone && (scheduled || handoff || remote) && message.timestamp && Number.isFinite(Date.parse(message.timestamp));
     const meta = (reportStatus || showTime || message.queued) && <>
       {reportStatus && <span>{reportStatus}</span>}
       {showTime && <time dateTime={message.timestamp!} title="发送时间">{formatConversationTimestamp(message.timestamp)}</time>}
@@ -448,13 +454,13 @@ export const ConversationBubble = memo(function ConversationBubble({
     </>;
     return <>
       {briefCard}
-      <article className="session-chat-sourced" data-input-source={message.input_source.kind} data-chat-message-id={message.id}>
+      <article className="session-chat-sourced" data-input-source={source.kind} data-chat-message-id={message.id}>
         <ConversationDialogCard
-          title={handoff || projectResult ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
+          title={handoff || projectResult ? source.label : `${sourceLabel} · ${source.label}`}
           summary={{
-            icon:projectResult ? <FileText size={14}/> : handoff ? <MessagesSquare size={14}/> : <CalendarClock size={14}/>,
+            icon:remote ? <Monitor size={14}/> : projectResult ? <FileText size={14}/> : handoff ? <MessagesSquare size={14}/> : <CalendarClock size={14}/>,
             label:handoff || projectResult ? undefined : sourceLabel,
-            title:message.input_source.label,
+            title:remote ? remote.alias + ' · ' + plain(remote.body.slice(0,160)) : source.label,
             meta,
           }}
         >
@@ -468,6 +474,12 @@ export const ConversationBubble = memo(function ConversationBubble({
               <ConversationMarkdown content={report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
             </ConversationCard>}
             {reportStatus && <p className="session-chat-status">{report?.error || reportStatus}</p>}
+            {remote && <details className="session-chat-remote-info">
+              <summary>消息信息</summary>
+              <div>连接编号 <code>{remote.link}</code></div>
+              {remote.reply && <div>回复任务 <code>{remote.reply}</code></div>}
+              {remote.task && <div>任务编号 <code>{remote.task}</code></div>}
+            </details>}
             {metadata}
           </div>
         </ConversationDialogCard>
