@@ -24,7 +24,7 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 例如切换到 Pi，使用 `agent_id=pi` 和目标列表中的 `environment_id`，从该环境选择模型。dsh 的 ID 是 `deepseek`。
 
-`full` 保留来源。`brief` 和 `empty` 在归档后删除旧平台记录和原生文件，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
+`full` 保留来源。`brief` 和 `empty` 在目标就绪后返回，后台归档再删除旧平台记录和原生文件。归档期间历史查询可能返回 `archive_state=pending`，失败时保留旧记录，可按 `history_id` 重试清理，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
 
 ## 查询和调整模型
 

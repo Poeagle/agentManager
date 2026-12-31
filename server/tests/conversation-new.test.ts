@@ -48,6 +48,7 @@ import {ConversationRetryManager,type AgentRetryObserver,type ConversationRetry}
 import {matchesQuotaHandoff,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
+import * as tabMemory from '../src/services/tab-conversation-memory.js';
 import * as conversationReader from '../src/services/conversation-reader.js';
 import {authHook,createUser,createSession as createAuthSession,setProjectToolAccess} from '../src/auth.js';
 import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../src/services/session-record-deletion.js';
@@ -344,6 +345,12 @@ describe('fresh conversation in the same agent',()=>{
    vi.spyOn(target.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
    vi.spyOn(target.lifecycle,'preflight').mockResolvedValue(null),
   ];
+  const capture=tabMemory.captureTabConversationMemory;
+  let activeAtArchive:string|null|undefined;
+  const archive=vi.spyOn(tabMemory,'captureTabConversationMemory').mockImplementation((...args)=>{
+   activeAtArchive=getSession('new-test')?.agent_id;
+   return capture(...args);
+  });
   const ensure=vi.spyOn(claudeSdk,'ensureClaudeRuntime');
   const prepare=vi.spyOn(target.launch,'prepare');
   if (!sharedCodexProvider) prepare.mockImplementation(async(context,task,resume)=>{
@@ -385,6 +392,8 @@ describe('fresh conversation in the same agent',()=>{
      finally { deletion.stop(); }
     }
     expect(getSession(historyId)).toBeNull();
+    expect(activeAtArchive).toBe('claude');
+    expect(readFileSync(archivePath(),'utf8')).toContain('Old answer');
    }
    const [context,task]=prepare.mock.calls[0];
    expect(task).toBe('');
@@ -431,6 +440,7 @@ describe('fresh conversation in the same agent',()=>{
   } finally {
    await app.close();
    if (sharedCodexProvider && ensure.mock.calls.length) claudeSdk.releaseClaudeRuntime(ensure.mock.calls[0][0]);
+   archive.mockRestore();
    ensure.mockRestore();
    prepare.mockRestore();
    for (const spy of spies) spy.mockRestore();
