@@ -2,7 +2,7 @@ import {statisticsSchemas} from '../../../db/statistics-database.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {liveMinuteRows} from './usage-csv-export.js';
-import {usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
+import {recordActivity,type UsageActivity,usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {accountSenders,accountSenderVersions} from './daily-ledger.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
@@ -19,7 +19,7 @@ import {usageReportPageSize} from './usage-blocks.js';
 export type RankingDay={start_ms?:number;end_ms?:number;date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
 export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:RankingDimension;secondary?:RankingDimension;day?:RankingDay};
 // Invalidate both the startup snapshot and saved closed-day totals when ranking fields change.
-export const rankingRulesVersion='shared-subscription-4';
+export const rankingRulesVersion='shared-subscription-5';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
 // Account reports also cover CLI users who have no platform identity.
@@ -262,6 +262,38 @@ type Ranking=ReturnType<typeof rank>;
 type Orders=Record<string,Ranking>;
 type DateIndex={day:RankingDay;signature:string;orders:Orders;hours?:Fact[]|null;cycleStart?:string;cycleFacts:Fact[]};
 export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
+
+type ActivityRow=UsageActivity & {date:string;cwd:string;hour?:string|null};
+
+// Use the same verified receipts as the account ranking. An hour boundary
+// from a historical rollup is not evidence of a request at that instant.
+export function applyProjectActivity(index:RankingIndex,days:ActivityRow[],hours:ActivityRow[]){
+  for(const rows of [days,hours]){
+    let date:string|undefined;
+    const activity=new Map<string,UsageActivity>();
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i];
+      if(date!==row.date){
+        date=row.date;
+        activity.clear();
+        for(const {project,metrics} of index.dates[date]?.hours??[]){
+          const key=rows===days?project.cwd:Date.parse(project.hour!)+'|'+project.cwd;
+          const item=activity.get(key)??{};
+          recordActivity(item,metrics.last_active_ms);
+          activity.set(key,item);
+        }
+      }
+      const key=rows===days?row.cwd:Date.parse(row.hour??'')+'|'+row.cwd;
+      const timestamp=activity.get(key)?.last_active_ms;
+      if(timestamp===row.last_active_ms)continue;
+      // Reused rows also belong to the preceding immutable snapshot.
+      const copy={...row};
+      if(timestamp==null)delete copy.last_active_ms;
+      else copy.last_active_ms=timestamp;
+      rows[i]=copy;
+    }
+  }
+}
 
 function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,facts:Fact[]){
   if(engine)return JSON.parse(engine.accountRankingOrders(JSON.stringify({account,day,weekly,facts}))) as Orders;

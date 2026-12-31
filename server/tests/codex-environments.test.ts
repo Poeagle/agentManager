@@ -447,6 +447,17 @@ describe('Codex account environments and platform ACLs',()=>{
   try{
    await usageReports.refreshUsageReports();
    const chart=(await read('&view=periods&granularity=hour')).json().usage;
+   const shares='&view=rankings&granularity=hour&start_ms='+start+'&end_ms='+start;
+   expect((await read(shares,cookies.other)).statusCode).toBe(404);
+   const selected=(await read(shares)).json().usage.rows;
+   expect(selected).toEqual(expect.arrayContaining([
+    expect.objectContaining({label:'app',last_active_ms:start+20000}),
+    expect.objectContaining({label:'docs',last_active_ms:start+3599000}),
+   ]));
+   const daily=(await read('&view=rankings')).json().usage.rows;
+   expect(daily.find((row:any)=>row.label==='app').last_active_ms).toBe(start+7200000);
+   const detail=(await read('&granularity=hour')).json().usage.rows;
+   expect(detail.find((row:any)=>row.cwd==='/data/alice/app'&&Date.parse(row.hour)===start).last_active_ms).toBe(start);
    for(const dim of ['project','user']){
     const result=await read(query(dim));
     expect(result.statusCode,result.body).toBe(200);

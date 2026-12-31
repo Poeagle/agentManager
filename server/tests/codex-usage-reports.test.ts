@@ -230,11 +230,14 @@ it('prepares compact hour shares with separate model leaves and excludes undated
   {model:'a',tokens:{total_tokens:33},actual_quota:2,estimated_usd:3,api_cost:{amount:1,coverage:{covered:1,total:1}}},
   {model:'b',tokens:{total_tokens:12},actual_quota:null,estimated_usd:0},
  ]};
- const rows=[base,{...base,hour:null},{...base,cwd:'/old',super_agent:{id:'one'}},{...base,cwd:'/new',super_agent:{id:'two'}}];
+ const rows=[base,{...base,hour:null,last_active_ms:Date.parse(stamp)+9999},
+  {...base,cwd:'/old',super_agent:{id:'one'},last_active_ms:Date.parse(stamp)+2000},
+  {...base,cwd:'/new',super_agent:{id:'two'},last_active_ms:Date.parse(stamp)+1000}];
  const report=packReport({day:{rows:[]},hour:{rows}} as any);
  const ranks=report.rankings?.hour;
  expect(ranks).toHaveLength(2);
- expect(ranks?.find(row=>row.key==='superAgent')).toMatchObject({tokens:90,amount:6,api_amount:2,quota:4});
+ expect(ranks?.find(row=>row.key==='superAgent')).toMatchObject({tokens:90,amount:6,api_amount:2,quota:4,last_active_ms:Date.parse(stamp)+2000});
+ expect(ranks?.find(row=>row.label==='example')).not.toHaveProperty('last_active_ms');
  expect(ranks?.every(row=>row.kind==='project')).toBe(true);
  expect(ranks?.find(row=>row.label==='example')).toMatchObject({tokens:45,amount:3,api_amount:1,quota:2});
  const fixture=createTestDatabase();

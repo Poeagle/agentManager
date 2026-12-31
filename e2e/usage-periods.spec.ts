@@ -545,7 +545,7 @@ test('opens cached account periods and reads only expanded dates without replayi
  await page.locator('.ci-section').screenshot({path:info.outputPath('daily-users.png')});
 });
 
-test('hourly analysis renders all 2130 periods without requesting 7439 project rows',async({page})=>{
+test('hourly analysis renders all 2130 periods without requesting 7439 project rows',async({page},info)=>{
  const hourlyRequests:string[]=[];
  const metrics={tokens:{total_tokens:1000},estimated_usd:1,actual_quota:0.1};
  const rows=Array.from({length:2130},(_,i)=>{
@@ -561,13 +561,13 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
   const detail={...metrics,date:'2026-12-10',cwd:'/project',models:[{...metrics,model:'test'}]};
   const offset=Number(url.searchParams.get('offset')??0);
   if(url.searchParams.get('view')==='rankings')return route.fulfill({json:{usage:{view:'rankings',rows:[
-   {kind:'project',key:'project',label:'project',path:'/project',tokens:145000,amount:145,quota:14.5},
+   {kind:'project',key:'project',label:'project',path:'/project',last_active_ms:Date.parse('2026-12-09T20:34:45Z'),tokens:145000,amount:145,quota:14.5},
   ]}}});
   const count=offset?100:5000;
   const total=7439;
   return route.fulfill({json:{usage:{initialized:true,timezone:'UTC',quota_basis:'interval',partial:false,
    ...hourly&&periods?{view:'periods',rows,total_rows:rows.length,rankings:[
-    {kind:'project',key:'project',label:'全时段项目',tokens:2130000,amount:2130,quota:213},
+    {kind:'project',key:'project',label:'全时段项目',last_active_ms:Date.parse('2026-12-10T00:42:49Z'),tokens:2130000,amount:2130,quota:213},
    ]}:hourly?{
     rows:Array.from({length:Math.min(count,total-offset)},(_,j)=>({...detail,hour:rows[(j+offset)%rows.length].hour})),
     version:'a'.repeat(24),total_rows:total,next_offset:offset+count<total?offset+count:null
@@ -583,6 +583,11 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  console.log('Hourly chart ms',Date.now()-start,'requests',hourlyRequests.length);
  await expect(page.getByRole('region',{name:'模型占比'})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('全时段项目');
+ await page.addStyleTag({url:'/src/index.css?direct'});
+ await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ const shares=page.getByRole('region',{name:'项目占比'});
+ await expect(shares.getByText('活跃时间')).toBeVisible();
+ await expect(shares.locator('time')).toHaveText('12-10 08:42');
  expect(hourlyRequests).toEqual(['?granularity=hour&view=periods&include_rankings=true']);
  await page.getByRole('button',{name:/Token 总量/}).click();
  await expect(slider).toHaveAttribute('aria-valuetext',/1K/);
@@ -590,6 +595,14 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  await expect(page.locator('.ci-average')).toContainText('145 小时');
  await expect(page.getByRole('button',{name:'查看项目占比'})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('100.0%');
+ await expect(shares.locator('time')).toHaveText('12-10 04:34');
+ await expect(shares.locator('time')).toHaveAttribute('title','2026-12-10 04:34:45');
+ for(const width of [1440,390]){
+  await page.setViewportSize({width,height:850});
+  await expect(shares.locator('time')).toBeVisible();
+  expect(await shares.locator('.ci-share').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await shares.screenshot({path:info.outputPath('activity-'+width+'.png')});
+ }
  expect(hourlyRequests).toHaveLength(2);
  expect(hourlyRequests[1]).toContain('view=rankings');
 });

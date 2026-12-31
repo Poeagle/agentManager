@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {subscriptionAlias} from './environments.js';
 import {getDb} from '../../../db/index.js';
-import {aggregateMetrics, type Metrics} from '../../../shared/account-metrics.js';
+import {aggregateMetrics, recordActivity, type UsageActivity, type Metrics} from '../../../shared/account-metrics.js';
 import {estimateUsageCredits, estimateUsageBreakdown, receiptUsdEstimate} from './usage-credits.js';
 import {localHour} from './quota-ledger.js';
 import {usageDay,usageTimezone} from './usage-time.js';
@@ -93,7 +93,7 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
 }
 export type SubscriptionReport=ReturnType<typeof subscriptionReport>;
 
-type Group={cwd:string;customerName?:string;hour:string;models:Map<string|null,Metrics>};
+type Group=UsageActivity & {cwd:string;customerName?:string;hour:string;models:Map<string|null,Metrics>};
 export function usageMerger(day:UsageReport,hourly:UsageReport,directory:ReturnType<typeof usageDirectoryPresenter>,limit:number){
   const positions=new Map<string,number>();
   for(const report of [day,hourly])report.rows.forEach((row,index)=>{
@@ -113,6 +113,10 @@ export function usageMerger(day:UsageReport,hourly:UsageReport,directory:ReturnT
     const models=[...group.models].map(([model,values])=>({...values,model,actual_quota:null}));
     const totals=aggregateMetrics(models);
     const next={...label,...totals,date,models,...group.hour?{hour:group.hour,requests:totals.usd_coverage!.total}:{}};
+    const activity:UsageActivity={};
+    recordActivity(activity,old?.last_active_ms);
+    recordActivity(activity,group.last_active_ms);
+    Object.assign(next,activity);
     if(index>=0)rows[index]=next as Row;
     else positions.set(key,rows.push(next as Row)-1);
   }

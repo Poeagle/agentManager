@@ -1,11 +1,11 @@
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {usageDateRange,usageRangeLabel,type UsageDateRange} from './usage-date-range';
-import type {Metrics} from '../../../server/src/shared/account-metrics';
+import type {Metrics,UsageActivity} from '../../../server/src/shared/account-metrics';
 import {aggregateMetrics,usageProjectKey} from '../../../server/src/shared/account-metrics';
 export {aggregateMetrics};
 export type {ApiCost,Metrics} from '../../../server/src/shared/account-metrics';
 export type ModelUsage=Metrics&{model:string|null};
-export type UsageRow=Metrics&{project_count?:number;date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
+export type UsageRow=Metrics&UsageActivity&{project_count?:number;date:string;hour?:string|null;cwd:string;project_name?:string;super_agent?:{id:string;name:string};models?:ModelUsage[]};
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目'};
 export type UsageGroup={period?:UsageRow;key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'agent'|'user'|'model';metrics:Metrics;children:UsageGroup[];childCount?:number;childKind?:'date'|'project'};

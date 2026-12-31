@@ -9,6 +9,7 @@ import { ChartColumn, ChevronRight, Info, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
+import {UsageActivityTime} from './UsageActivityTime';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
 import { dailyBreakdown, useBeijingDay, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import { DAILY_USAGE_QUERY_KEY } from '../lib/websocket';
@@ -515,8 +516,6 @@ function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:A
 function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
-  const last=row.details?.last_active_ms;
-  const stamp=last!=null&&Number.isFinite(last)&&Math.abs(last)<=8.64e15?formatDisplayTimestamp(last):null;
   return <>
     <tr data-depth={depth}>
       <th scope="row" aria-label={row.name}>
@@ -525,9 +524,7 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
           countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>
       <td className="ranking-activity">
-        {stamp?<time title={stamp} dateTime={new Date(last!).toISOString()}>
-          {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
-        </time>:'—'}
+        <UsageActivityTime at={row.details?.last_active_ms} showDate={!!cycle}/>
       </td>
       <RankingNumbers metrics={row.metrics??row.details!} requests={row.details?.requests??row.requests} partial={!!row.partial}/>
     </tr>

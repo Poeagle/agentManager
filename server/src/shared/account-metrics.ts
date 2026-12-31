@@ -52,7 +52,14 @@ export function aggregateMetrics(rows:Metrics[]):Metrics{
  return {...referenceSummary(usdRows),tokens,actual_quota:rows.some(r=>r.actual_quota!=null)?rows.reduce((n,r)=>n+(r.actual_quota??0),0):null,...commonRate?{usd_per_quota_point:rate}:{},estimated_credits:known.length?known.reduce((n,r)=>n+r.estimated_credits!,0):null,credit_coverage:{covered:rows.reduce((n,r)=>n+(r.credit_coverage?.covered??(r.estimated_credits!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.credit_coverage?.total??1),0)},estimated_usd:usdRows.length?usdRows.reduce((n,r)=>n+r.estimated_usd!,0):null,usd_coverage:{covered:rows.reduce((n,r)=>n+(r.usd_coverage?.covered??(r.estimated_usd!=null?1:0)),0),total:rows.reduce((n,r)=>n+(r.usd_coverage?.total??1),0)},...usd_breakdown?{usd_breakdown}:{},...cost_breakdown?{cost_breakdown}:{},...api_cost?{api_cost}:{}};
 }
 
-export type UsageRank = ReferencedCost & {
+export type UsageActivity = {last_active_ms?:number};
+
+export function recordActivity(target:UsageActivity,at?:number){
+ if(at!=null&&Number.isFinite(at)&&Math.abs(at)<=8.64e15&&(target.last_active_ms==null||at>target.last_active_ms))
+  target.last_active_ms=at;
+}
+
+export type UsageRank = ReferencedCost & UsageActivity & {
  kind:'project'; key:string; label:string; path?:string;
  tokens:number|null; quota:number|null; amount:number|null; api_amount:number|null;
 };

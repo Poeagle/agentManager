@@ -8,7 +8,7 @@ import { loadModelPricing } from '../model-pricing.js';
 import { subscriptionReport } from './subscription-report.js';
 import { usageStoredTimezone } from './usage-time-migration.js';
 import { buildAccountUsageReports, cachedGroupUsage, usageIdentity } from './account-usage.js';
-import { buildRankingIndex } from './account-cycle.js';
+import { applyProjectActivity, buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { reportTransfer, reportRules, rankingDays, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
@@ -79,14 +79,15 @@ async function build(targets:ReportTarget[]) {
            next.day.checked_at===next.hour.checked_at&&next.day.checked_at===context.checkpoint)
           next.restoreContext=context.digest;
         usage=performance.now();
-        if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
-        packReport(next,prior,budget);
-        packed=performance.now();
         if(!combined&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
           const days=rankingDays(next);
           next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings,shared);
+          applyProjectActivity(next.hierarchy,next.day.rows,next.hour.rows);
         }
         ranked=performance.now();
+        if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
+        packReport(next,prior,budget);
+        packed=performance.now();
         return next;
       }))();
       if (!report) {
@@ -119,11 +120,11 @@ async function build(targets:ReportTarget[]) {
       }
       const finished=performance.now();
       if(finished-started>=100)console.info('Usage report timings (ms)',JSON.stringify({
-        restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-usage),
+        restore:Math.round(restored-started),usage:Math.round(usage-restored),pack:Math.round(packed-ranked),
         history:Math.round(timings.historyMs),closedDays:timings.closedDays,closedRows:timings.closedRows,
         sender:Math.round(timings.senderMs),fold:Math.round(timings.foldMs),
         reusedRows:timings.reusedRows,inputRows:timings.inputRows,
-        engine:usageCodec,ranking:Math.round(ranked-packed),publish:Math.round(transferred-ranked),
+        engine:usageCodec,ranking:Math.round(ranked-usage),publish:Math.round(transferred-packed),
         inlineCache:Math.round(finished-transferred),total:Math.round(finished-started),
         days:report.periods?.day?.length,reused:!!previous?.revisions,warm:!!prior,
       }));

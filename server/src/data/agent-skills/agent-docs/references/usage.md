@@ -98,10 +98,10 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"dimension":"project","secondary":"user","from":"2026-12-28","to":"2026-12-28"},"select":["usage.checked_at","usage.observed","usage.quota_segments.start","usage.quota_segments.end","usage.quota_segments.quota","usage.quota_segments.rows","usage.rows","usage.partial","usage.version","usage.next_offset"]}
 ```
 
-同一账号或余额分组只看项目占比时，管理员可用 `view=rankings`。只返回 `kind=project` 的行。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
+同一账号或余额分组只看项目占比时，管理员可用 `view=rankings`。查项目占比活跃时间，读 `usage.rows[].last_active_ms`，它是该项目在选区内最后一笔已知请求的 Unix 毫秒时间。周期首页内嵌的 `usage.rankings` 和按目录返回的明细也有这个可选字段。缺失时保留未知。只返回 `kind=project` 的行。未知值保留 null，`amount` 是美元估价，`api_amount` 是 API 计价金额，`quota` 是额度百分点。仅需选区时成对传入 `start_ms`、`end_ms`，包含两端的时段起点，日标签按 UTC 零点转换。默认最多 5000 项，可指定 limit 1–100。用同一筛选条件、version 和 offset 续页。409 重新读取，413 缩小范围，503 稍后重试。
 
 ```json
-{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"rankings","granularity":"hour","limit":10},"select":["usage.rows.kind","usage.rows.label","usage.rows.tokens","usage.version","usage.next_offset"]}
+{"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"rankings","granularity":"hour","limit":10},"select":["usage.rows.kind","usage.rows.label","usage.rows.last_active_ms","usage.rows.tokens","usage.version","usage.next_offset"]}
 ```
 
 查询 `codex_account.read` 时登录身份和运行配置实时读取，安装信息复用 10 秒，模型目录按环境缓存。需要重新探测时传 `query={"refresh":true}`。只取 details.id 跳过探测。管理员查询 `monitor.breakdown` 时 CPU 和内存可共用 5 秒内的同一次采样，传 `query={"kind":"cpu","refresh":true}` 可立即重新采样。
