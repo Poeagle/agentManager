@@ -41,7 +41,7 @@ python3 scripts/platform_api.py tab-controls -- "$target_tab_id"
 
 ## 切换已有 agent 的账号
 
-先查 `agents.environments`。仅当 `preserve_settings=true` 时才能省略模型和强度。Claude 切换 Provider 会新开会话并归档旧对话，传目录里的 `model` 和空字符串 `effort`。需要保留上下文时先核对迁移方式。先核对 `history_mode`。选择 `fresh` 会新开对话，`copy` 复制并验证原生历史，`full` 要求管理员本人持有可写会话并完整迁移公开历史，超限时保留原绑定。openCode、dsh、Pi 和 Freehand 换号时明确传目标模型和强度，无强度时传空字符串。若需简要迁移或清空历史，按 [切换引擎](engine.md) 操作。
+先查 `agents.environments`。仅当 `preserve_settings=true` 时才能省略模型和强度。Claude 切换 Provider 会新开会话并归档旧对话，传目录里的 `model` 和空字符串 `effort`。先核对 `history_mode`。目标模型记录带 `provider` 时，显式选模型要原样传回该字段，不能根据选择器类型省略。选择 `fresh` 会新开对话，`copy` 复制并验证原生历史，`full` 要求管理员本人持有可写会话并完整迁移公开历史，超限时保留原绑定。openCode、dsh、Pi 和 Freehand 换号时明确传目标模型和强度，无强度时传空字符串。若需简要迁移或清空历史，按 [切换引擎](engine.md) 操作。
 
 以下以 Codex 复制历史为例。
 
