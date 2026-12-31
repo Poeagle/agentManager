@@ -578,6 +578,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.evaluate(() => { document.documentElement.dataset.theme = 'midnight'; });
   const quote = feed.locator('blockquote p').first();
   await expect(quote).toHaveCSS('color', 'rgb(229, 195, 170)');
+  await expect(revisionTable.locator('th').first()).toHaveCSS('color','rgb(244, 239, 229)');
   await expect(value).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({path:testInfo.outputPath('markdown-code-dark.png'), clip});
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
@@ -613,6 +614,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(tableHeader).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   await expect(tableCell).toHaveCSS('border-inline-end-width', '0px');
   await expect(tableCell).toHaveCSS('font-size', '14px');
+  await expect(tableHeader).toHaveCSS('color','rgb(35, 36, 33)');
+  await expect(tableHeader).toHaveCSS('font-size','15px');
+  await expect(tableHeader).toHaveCSS('font-weight','700');
   await expect(feed.locator('.conversation-table-scroll').first()).toHaveCSS('border-top-width','0px');
   await expect(tableHeader).toHaveCSS('padding-left','0px');
   await expect(feed.locator('h2').first()).toHaveCSS('font-size','23px');
@@ -807,6 +811,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.keyboard.press('ControlOrMeta+c');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(revision);
   await page.evaluate(() => window.getSelection()!.removeAllRanges());
+  await expect(revisionTable.locator('th').first()).toHaveCSS('font-weight','700');
   await revisionTable.screenshot({path:testInfo.outputPath('markdown-code-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();

@@ -1,5 +1,5 @@
 import {getDb} from '../../../db/index.js';
-import {aggregateMetrics,type Metrics} from '../../../shared/account-metrics.js';
+import {aggregateMetrics,recordActivity,type UsageActivity,type Metrics} from '../../../shared/account-metrics.js';
 import {readProviderUsage} from '../../provider-usage.js';
 import {keyInventory} from '../api-keys.js';
 import type {AgentCostEstimate} from '../types.js';
@@ -29,11 +29,11 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     return 'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route);
   });
   const hourAt=localHour(day.timezone);
-  const groups=new Map<string,{date:string;hour:string;cwd:string;models:Map<string|null,Metrics>}>();
+  const groups=new Map<string,UsageActivity & {date:string;hour:string;cwd:string;models:Map<string|null,Metrics>}>();
   const currency=('api_pricing' in hourly&&hourly.api_pricing?.currency)||codexApiPricing([...accounts][0])?.unit||'USD';
   let partial=false;
   function add(hour:string,cwd:string,model:string|null,tokens:Metrics['tokens'],requests:number,
-    cost:AgentCostEstimate|null,covered=cost?.amount!=null?requests:0){
+    cost:AgentCostEstimate|null,covered=cost?.amount!=null?requests:0,at?:number){
     const date=hour.slice(0,10);
     if(!cwd)partial=true;
     const usd=cost?.unit==='USD'?cost:null;
@@ -50,6 +50,7 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
         group={date,hour:bucket,cwd,models:new Map()};
         groups.set(key,group);
       }
+      recordActivity(group,at);
       const previous=group.models.get(model);
       group.models.set(model,previous?aggregateMetrics([previous,metrics]):metrics);
     }
@@ -58,7 +59,7 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     const rows=db.prepare(`SELECT at,cwd,model,tokens,requests,estimate FROM subscription_receipts
       WHERE account IN (SELECT value FROM json_each(?)) AND identity='api' ORDER BY at DESC`);
     for(const row of rows.iterate(JSON.stringify([...accounts])) as Iterable<Receipt>){
-      add(hourAt(row.at),row.cwd,row.model,JSON.parse(row.tokens),row.requests,row.estimate?JSON.parse(row.estimate):null);
+      add(hourAt(row.at),row.cwd,row.model,JSON.parse(row.tokens),row.requests,row.estimate?JSON.parse(row.estimate):null,undefined,row.at);
     }
   }
   if(db.prepare("SELECT 1 FROM session_statistics_sources WHERE agent='claude' AND environment IN (SELECT value FROM json_each(?)) LIMIT 1")

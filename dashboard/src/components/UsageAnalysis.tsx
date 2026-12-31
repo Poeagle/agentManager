@@ -1,4 +1,5 @@
-import {referenceSummary,type UsageRank} from '../../../server/src/shared/account-metrics';
+import {UsageActivityTime} from './UsageActivityTime';
+import {recordActivity,referenceSummary,type UsageActivity,type UsageRank} from '../../../server/src/shared/account-metrics';
 import {useEffect, useId, useMemo, useRef, useState, type PointerEvent, type ReactNode} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import {usageProjectKey,type UsageRow} from './codex-usage-groups';
@@ -9,7 +10,7 @@ import './UsageAnalysis.css';
 const labels = {amount:'预估金额', quota:'分摊额度', tokens:'Token 总量', requests:'调用次数'};
 type Metric = keyof typeof labels;
 type Totals = Record<Metric, number | null>;
-type Entry = {label:string; path?:string; totals:Totals};
+type Entry = UsageActivity & {label:string; path?:string; totals:Totals};
 const metrics:Metric[] = ['amount','quota','tokens'];
 const blank = ():Totals => ({amount:null,quota:null,tokens:null,requests:null});
 const money = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -43,7 +44,7 @@ function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
   item={label,path,totals:blank()};
   map.set(id,item);
  }else if(item.path!==path)delete item.path;
- return item.totals;
+ return item;
 }
 
 // The table passes a single filtered row per project and time bucket. Never sum the parent a second time.
@@ -76,7 +77,9 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHour
   const targets=[totals];
   if(!accountHours&&row.project_count==null){
    const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
-   targets.push(entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd));
+   const item=entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd);
+   recordActivity(item,row.last_active_ms);
+   targets.push(item.totals);
   }
   if (!series.has(stamp)) series.set(stamp,blank());
   targets.push(series.get(stamp)!);
@@ -118,6 +121,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
  }
  const pageSize=50;
  const start=Math.min(offset??0,Math.max(0,Math.ceil(ranked.length/pageSize)-1)*pageSize);
+ const activityLabel=<span className="ci-activity-label" title="所选时段内最后一笔用量请求的北京时间">活跃时间</span>;
  function shares(limit:number,from=0) {
   if (!total) return <p className="ci-muted">暂无可计算的占比</p>;
   return ranked.slice(from,from+limit).map(([key,item])=>{
@@ -127,6 +131,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
     <span title={item.path||item.label}>{item.label}</span>
     <div aria-hidden="true"><i style={{width:percent+'%'}}/></div>
     <span>{format(metric,value,currency)}</span><span>{percent>0&&percent<0.1?'<0.1':percent.toFixed(1)}%</span>
+    <span className="ci-activity"><UsageActivityTime at={item.last_active_ms}/></span>
    </div>;
   });
  }
@@ -135,6 +140,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
    {!!total&&ranked.length>6&&<button className="ci-link" aria-haspopup="dialog" onClick={()=>setOffset(0)}>
     查看全部 {ranked.length} 项
    </button>}
+   {!!total&&activityLabel}
   </header>
   {shares(6)}
   {offset!==null&&<Dialog title={title} appearance="manager" size="image" width={640} maxHeight="80dvh"
@@ -147,7 +153,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
      <button aria-label="下一页" disabled={start+pageSize>=ranked.length} onClick={()=>changePage(start+pageSize)}><ChevronRight size={15}/></button>
     </div>}
    </div>}>
-   <div className="ci-ranking-detail" data-metric={metric} ref={list}>{shares(pageSize,start)}</div>
+   <div className="ci-ranking-detail" data-metric={metric} ref={list}>{activityLabel}{shares(pageSize,start)}</div>
   </Dialog>}
  </section>;
 }
@@ -370,7 +376,7 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
   if(!ranks)return summary;
   const projects=new Map<string,Entry>();
   for(const item of ranks){
-   if(item.kind==='project')projects.set(item.key,{label:item.label,path:item.path,
+   if(item.kind==='project')projects.set(item.key,{label:item.label,path:item.path,last_active_ms:item.last_active_ms,
     totals:{amount:apiMode?item.api_amount:item.amount,tokens:item.tokens,quota:item.quota,requests:null}});
   }
   return {projects};

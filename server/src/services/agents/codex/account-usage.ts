@@ -1,7 +1,7 @@
 import {engine as usageEngine} from '../usage-native.js';
 import {reopenDates,writableRecords} from './usage-partitions.js';
 import {accountIndex,accountIndexState} from '../../../db/account-index.js';
-import {usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
+import {recordActivity,type UsageActivity,usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
 import {deflateSync} from 'node:zlib';
@@ -789,11 +789,11 @@ function accountApiEstimate(id:string,model:string|null,at:string|null,tokens:Re
  return codexApiEstimate(pricing,pricing.provider,model,null,at,tokens);
 }
 function accountRequestEventEstimates(id:string,days:Set<string>,directoryFor:ReturnType<typeof usageDirectoryPresenter>){
- const groups=new Map<string,ApiCost>(),models=new Map<string,ApiCost>();
+ const activity=new Map<string,UsageActivity>(),groups=new Map<string,ApiCost>(),models=new Map<string,ApiCost>();
  const authMode=id==='native'?cachedEngineBalance(id).auth_mode:null;
- if(!id.startsWith('provider:')&&authMode!=='api'||!days.size)return {groups,models};
+ if(!id.startsWith('provider:')&&authMode!=='api'||!days.size)return {groups,models,activity};
  const pricing=codexApiPricing(id,authMode),providerId=pricing?.provider;
- if(!pricing||!providerId)return {groups,models};
+ if(!pricing||!providerId)return {groups,models,activity};
  const query=id==='native'
   ?getDb().prepare('SELECT day,cwd,model,tier,at,tokens FROM codex_usage_dedup_events WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at')
   :getDb().prepare('SELECT day,cwd,model,tier,at,tokens FROM codex_usage_dedup_events WHERE account=? AND provider=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at');
@@ -808,9 +808,14 @@ function accountRequestEventEstimates(id:string,days:Set<string>,directoryFor:Re
   const contribution={amount:cost?.amount??null,coverage:{covered:cost?.amount!=null?1:0,total:requests},breakdown:cost?.breakdown};
   const cwd=directoryFor(event.cwd).cwd;
   const groupKey=JSON.stringify([event.day,cwd]),group=groups.get(groupKey)??emptyApiCost();addApiCost(group,contribution);groups.set(groupKey,group);
+  if(requests===1&&event.at){
+   const latest=activity.get(groupKey)??{};
+   recordActivity(latest,Date.parse(event.at));
+   activity.set(groupKey,latest);
+  }
   const modelKey=JSON.stringify([event.day,cwd,event.model]),model=models.get(modelKey)??emptyApiCost();addApiCost(model,contribution);models.set(modelKey,model);
  }
- return {groups,models};
+ return {groups,models,activity};
 }
 type UsageDateRange = { from?: string; to?: string };
 const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
@@ -879,7 +884,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   const api_cost=apiRows.groups.get(key);
   const modelRows=[...(models.get(key)?.values()||[])];
   const knownUsd=modelRows.filter(model=>model.estimated_usd!==null),usdCoverage={covered:modelRows.reduce((sum,model)=>sum+model.usd_coverage.covered,0),total:modelRows.reduce((sum,model)=>sum+model.usd_coverage.total,0)};
-  return {...referenceSummary(knownUsd),api_cost,date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:null as number|null})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
+  return {...referenceSummary(knownUsd),...apiRows.activity.get(key),api_cost,date:row.day,...directoryFor(row.cwd),tokens:Object.fromEntries(tokenFields.map(k=>[k,row[k]])),estimated_credits:estimate?.covered?estimate.value:null,credit_coverage:estimate?{covered:estimate.covered,total:estimate.requests}:null,estimated_usd:knownUsd.length?knownUsd.reduce((sum,model)=>sum+model.estimated_usd!,0):null,usd_coverage:usdCoverage,models:modelRows.map(model=>({...model,actual_quota:null as number|null})).sort((a,b)=>(b.tokens.total_tokens??0)-(a.tokens.total_tokens??0))};
  })};
  hourlyEstimates.set(report,officialApi.hourly);
  if(!input?.deferQuota)applyReportQuota(report,false,dayRows.length>rowLimit);
@@ -1017,7 +1022,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
  const retained={tokens:Object.fromEntries(tokenFields.map(k=>[k,0])) as Record<string,number|null>,requests:0,estimated_credits:null as number|null,estimated_usd:null as number|null};
  for(const [,event] of unassignedEvents)if(event){const counters=JSON.parse(event.tokens);retained.requests++;for(const k of tokenFields)retained.tokens[k]=retained.tokens[k]===null||counters[k]===null?null:retained.tokens[k]!+counters[k];const amount=estimateUsageCredits(event.model,event.tier,counters,basis),usd=flatUsdEstimate(event.model,event.tier,counters);if(amount!==null)retained.estimated_credits=(retained.estimated_credits??0)+amount;if(usd!==null)retained.estimated_usd=(retained.estimated_usd??0)+usd;}
  const directoryFor=usageDirectoryPresenter();
- const grouped=new Map<string,{date:string;hour?:string|null;cwd:string;tokens:Record<string,number|null>;requests:number;models:Map<string,ModelUsage>;api_cost?:ApiCost}>();
+ const grouped=new Map<string,UsageActivity & {date:string;hour?:string|null;cwd:string;tokens:Record<string,number|null>;requests:number;models:Map<string,ModelUsage>;api_cost?:ApiCost}>();
  let unknownTodayTime=false;
  for(const [requestId,event] of events){
   if(!event||!inUsageDateRange(event.day,range))continue;const cwd=directoryFor(event.cwd).cwd,hour=granularity==='hour'?event.hour:null;if(granularity==='hour'&&!hour)partial=true;const key=JSON.stringify([event.day,hour,cwd]);let row=grouped.get(key);
@@ -1028,6 +1033,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   model.credit_coverage.total+=requests;const estimate=estimateUsageCredits(event.model,event.tier,tokens,basis),usd=flatUsdEstimate(event.model,event.tier,tokens);if(estimate!==null){model.estimated_credits=(model.estimated_credits??0)+estimate;model.credit_coverage.covered+=requests;const cost=estimateUsageBreakdown(event.model,event.tier,tokens,basis);if(cost)model.cost_breakdown=addBreakdown(model.cost_breakdown,cost);}model.usd_coverage.total+=requests;if(usd!==null){model.estimated_usd=(model.estimated_usd??0)+usd;model.usd_coverage.covered+=requests;const cost=flatUsdBreakdown(event.model,event.tier,tokens);if(cost)model.usd_breakdown=addBreakdown(model.usd_breakdown,cost);}
   if(currency){
    const at=Date.parse(event.at??''),timeKnown=Number.isFinite(at)&&!ambiguousTimes.has(requestId);
+   if(requests===1&&timeKnown)recordActivity(row,at);
    const route=event.source??event.provider;
    const pricing=single?[...apiProviders.values()][0]??null:route?apiProviders.get(route):null;
    const breakdown=requests===1&&timeKnown?(official?estimateDeepseekBreakdown(event.model,at,tokens)

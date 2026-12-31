@@ -571,6 +571,7 @@ it('estimates official DeepSeek usage per request before grouping and skips unkn
  respond([],{events:[peak]});await collectAccountUsage('provider:proxy');
  const report=cachedGroupUsage(['provider:a','provider:b']);
  expect(report).toMatchObject({api_pricing:{currency:'CNY',today:{coverage:{covered:3,total:4},partial:true}},rows:[{requests:4,api_cost:{coverage:{covered:3,total:4}}}]});
+ expect(report.rows[0]).toMatchObject({last_active_ms:Date.parse(offPeak.at!)});
  const flash=report.rows[0].models.find(model=>model.model==='deepseek-flash')!;
  expect(flash.api_cost).toMatchObject({amount:2.73,coverage:{covered:2,total:3},breakdown:{input:1.5,cache:0.03}});
  expect(flash.api_cost?.breakdown?.output).toBeCloseTo(1.2,10);

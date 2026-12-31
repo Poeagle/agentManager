@@ -860,9 +860,9 @@
 .session-chat .conversation-table-scroll tr > :first-child {padding-inline-start:0;}
 .session-chat .conversation-table-scroll th {
   background: var(--bg-primary);
-  font-size: max(13px, .8125rem);
-  font-weight: 550;
-  color: var(--text-secondary);
+  font-size: max(15px, var(--text-ui-15));
+  font-weight: 700;
+  color: var(--text-primary);
 }
 .session-chat .conversation-table-scroll tbody tr:nth-child(even):not(.document-line-target) {background: transparent;}
 .session-chat .conversation-table-scroll tbody tr:hover:not(.document-line-target) {background: var(--bg-secondary);}

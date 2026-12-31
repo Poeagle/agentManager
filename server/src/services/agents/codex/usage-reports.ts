@@ -8,7 +8,7 @@ import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
-import {mergeReferences,usageProjectName,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
+import {recordActivity,mergeReferences,usageProjectName,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
 import type {PublishedAccount} from './usage-collector.js';
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
@@ -197,7 +197,15 @@ function rankingTotals(snapshot:Omit<ReportResult,'bytes'>):Totals{
 }
 export function rankingDays(snapshot:Omit<ReportResult,'bytes'>){
   const totals=rankingTotals(snapshot);
-  return (snapshot.periods?.day??[]).map(row=>rankingDay(snapshot,row.date,totals)).filter(day=>day!==undefined);
+  // Before packing, use the same priced leaves and order as calendarPeriods.
+  if(!snapshot.periods?.day)for(const row of snapshot.day.rows){
+    let amount=totals.amounts.get(row.date)??null;
+    for(const leaf of row.models?.length?row.models:[row]){
+      if(leaf.estimated_usd!=null)amount=(amount??0)+leaf.estimated_usd;
+    }
+    totals.amounts.set(row.date,amount);
+  }
+  return [...totals.amounts.keys()].map(date=>rankingDay(snapshot,date,totals)).filter(day=>day!==undefined);
 }
 export function rankingDay(snapshot:Omit<ReportResult,'bytes'>,date:string,totals=rankingTotals(snapshot)){
   const report=snapshot.day;
@@ -566,6 +574,7 @@ function combineBuckets(buckets:RankBucket[],range:RankRange){
         continue;
       }
       if(entry.path!==row.path)delete entry.path;
+      recordActivity(entry,row.last_active_ms);
       mergeReferences(entry,row);
       for(const field of ['tokens','amount','api_amount','quota'] as const){
         if(row[field]!=null)entry[field]=(entry[field]??0)+row[field]!;
@@ -610,6 +619,18 @@ function nativePeriods(rows:ProjectUsage[],unit:'day'|'hour',prior?:Packing,next
       ]);
       const output=engine!.summarizePeriods(JSON.stringify(input),unit==='hour',usageResponseRowLimit);
       result=JSON.parse(output);
+      // The native reducer prices model leaves. Activity belongs to the
+      // containing directory and must only be merged into its own period.
+      const byPeriod=new Map(result.buckets?.map(([key,rows])=>[key,new Map(rows.map(row=>[row.key,row]))]));
+      const all=new Map(result.ranks?.map(row=>[row.key,row]));
+      for(const row of items){
+        const period=unit==='hour'?row.hour:row.date;
+        if(!period||row.last_active_ms==null)continue;
+        const key=usageProjectKey(row);
+        const part=byPeriod.get(period)?.get(key),total=all.get(key);
+        if(part)recordActivity(part,row.last_active_ms);
+        if(total)recordActivity(total,row.last_active_ms);
+      }
       bytes=Buffer.byteLength(output);
     }
     if(next&&bytes<=next.budget.remaining){

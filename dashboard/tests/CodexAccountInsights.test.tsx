@@ -437,7 +437,7 @@ it.each([[3,2,100],[2,2,99],[2,undefined,100],[1,2,100]])('keeps recent, incompl
 it('charts the full filtered report, keeps daily quota allocation before search and restores the table', async () => {
  const row = (date:string, name:string, amount:number) => {
   const metrics = {estimated_usd:amount,tokens:{total_tokens:amount*10}};
-  return {date,cwd:'/'+name,project_name:name,...metrics,models:[{model:'test-model',...metrics}]};
+  return {date,cwd:'/'+name,project_name:name,last_active_ms:name==='Alpha'?Date.parse(date+'T05:46:17Z'):undefined,...metrics,models:[{model:'test-model',...metrics}]};
  };
  const rows = [row('2026-11-01','Alpha',30),row('2026-11-01','Beta',70),row('2026-11-03','Alpha',20)];
  vi.mocked(fetchJSON).mockImplementation(async path=>path.split('?')[0].endsWith('/insights')
@@ -448,10 +448,17 @@ it('charts the full filtered report, keeps daily quota allocation before search 
  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
  expect((await screen.findByRole('button',{name:/预估金额/}))).toHaveTextContent('$120.00');
  expect(screen.getByRole('button',{name:/预估金额/})).toHaveTextContent('日均 $60.00');
- expect(within(screen.getByRole('region',{name:'项目占比'})).getByText('58.3%')).toBeVisible();
+ const shares=within(screen.getByRole('region',{name:'项目占比'}));
+ expect(shares.getByText('58.3%')).toBeVisible();
+ expect(shares.getByText('活跃时间')).toBeVisible();
+ expect(shares.getByTitle('2026-11-03 13:46:17')).toHaveTextContent('11-03 13:46');
+ expect(shares.getByText('—')).toBeVisible();
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Alpha'}});
  fireEvent.click(await screen.findByRole('button',{name:/分摊额度/}));
  expect(screen.getByRole('button',{name:/分摊额度/})).toHaveTextContent('3 点');
+ fireEvent.keyDown(screen.getByRole('slider'),{key:'Enter'});
+ expect(screen.getByRole('region',{name:'项目占比'})).toHaveTextContent('11-01 13:46');
+ fireEvent.keyDown(screen.getByRole('slider'),{key:'Escape'});
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax','1');
  expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-01 · 3 点');
  fireEvent.keyDown(screen.getByRole('slider'),{key:'Home'});
@@ -539,7 +546,7 @@ it('uses API wallet pricing, measured hours and known project shares only',async
 it('pages project rankings in centered dialogs without changing the six previews',async()=>{
  const rows=Array.from({length:51},(_,i)=>{
   const metrics={estimated_usd:51-i,tokens:{total_tokens:51-i}};
-  return {date:'2026-12-01',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
+  return {date:'2026-12-01',cwd:'/project-'+i,last_active_ms:Date.parse('2026-12-01T00:00:00Z')+i*60000,...metrics,models:[{model:'model-'+i,...metrics}]};
  });
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).split('?')[0].endsWith('/insights')
   ?{usage:{rows,timezone:'UTC'}}:{account:{},resets:null});
@@ -555,6 +562,7 @@ it('pages project rankings in centered dialogs without changing the six previews
   expect(panel.queryByText(prefix+'-50')).toBeNull();
   fireEvent.click(panel.getByRole('button',{name:'下一页'}));
   expect(panel.getByText(prefix+'-50')).toBeVisible();
+  expect(panel.getByTitle('2026-12-01 08:50:00')).toHaveTextContent('12-01 08:50');
   expect(panel.getByRole('button',{name:'下一页'})).toBeDisabled();
   expect(preview.queryByText(prefix+'-6')).toBeNull();
   fireEvent.click(panel.getByRole('button',{name:'关闭'+title}));
