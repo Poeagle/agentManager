@@ -22,7 +22,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   };
   const parent=await create(),child=await create(),independent=await create();
   const nativeParent='019ff001-aaab-7aab-8aab-aaaaaaaaaaaa',nativeChild='019ff001-aaac-7aac-8aac-aaaaaaaaaaaa';
-  const now='2026-11-26T06:00:00Z';
+  const now=new Date().toISOString();
   const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
   const db=new Database(join(root,'agentmanager.db'));
   try {
@@ -37,7 +37,13 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
       const key=createHash('sha256').update(JSON.stringify(['codex','native',native])).digest('hex').slice(0,32);
       const totals=db.prepare(`INSERT OR REPLACE INTO ${statisticsSchema(db,key)}.session_statistics_sources VALUES(?,?,?,'native',100,'fixture',0,0,'','','',0,1,1,'null','{}',?)`);
       totals.run(key,'codex',native,JSON.stringify({native_id:native,status:'complete',reasons:[],revision:1,observed_at:now,
-        totals:{tokens:{total_tokens:tokens},requests:1,tool_calls:0,tool_rounds:0,cost:{amount,unit:'credits',complete:true}}}));
+        totals:{tokens:{total_tokens:tokens},requests:2,tool_calls:0,tool_rounds:0,cost:{amount,unit:'credits',complete:true}}}));
+      const insert=db.prepare(`INSERT INTO ${statisticsSchema(db,key)}.session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)`);
+      for(const [index,at] of [now,new Date(Date.parse(now)-86400000).toISOString()].entries()){
+        insert.run(key,'receipt-'+index,JSON.stringify({id:'receipt-'+index,at,
+          tokens:{input_tokens:tokens/2-100,cached_input_tokens:0,output_tokens:100,total_tokens:tokens/2},
+          cost:{amount:index===0?10:amount-10,unit:'credits',complete:true}}));
+      }
     }
   } finally {db.close();}
   expect(await(await page.request.get(`/api/sessions/${independent}/tab-usage`)).json()).toEqual({usage:null});
@@ -48,12 +54,18 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
     activeTerminalId:parent,explorerInstances:[],hiddenSessionIds:[],
   }}});
   await page.goto('/');
+  const today=page.getByLabel('当前 agent 今日用量').filter({visible:true});
+  await expect(today).toHaveText('agent 今日 0.40 USD');
+  await expect(today).toHaveAttribute('title',/2,000,000 tokens.*1 次请求/);
   const total=page.getByLabel('agent 累计用量').filter({visible:true});
   await expect(total).toHaveText('agent 累计 1.40 USD 等值');
   await expect(total).toHaveAttribute('title',/6,000,000 tokens/);
   await page.reload();
+  await expect(today).toHaveText('agent 今日 0.40 USD');
   await expect(total).toHaveText('agent 累计 1.40 USD 等值');
   await page.setViewportSize({width:390,height:844});
   await expect(total).toBeVisible();
+  await today.scrollIntoViewIfNeeded();
+  await expect(today).toBeInViewport({ratio:1});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
 });

@@ -1,3 +1,4 @@
+import {useDailyAgentUsage} from '../lib/use-daily-user-usage';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Fragment} from 'react';
 import {createPortal} from 'react-dom';
@@ -7,7 +8,7 @@ import {environmentSelector,type AgentFeature} from '../lib/agents';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ChevronDown,Info,RefreshCw,Minimize2,Plus,Loader2,Zap,Layers3} from 'lucide-react';
-import {api,type ConversationControlsData,type ConversationUsageUpdate} from '../lib/api';
+import {api,type ConversationControlsData,type ConversationCostEstimate,type ConversationUsageUpdate} from '../lib/api';
 import {Dialog} from './Dialog';
 import {ConversationDetailsPanel} from './ConversationDetailsPanel';
 import {ConversationContextUsage} from './ConversationContextUsage';
@@ -22,7 +23,32 @@ const choiceKey=(value:{provider?:string;model:string})=>value.provider?JSON.str
 const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undefined)=>
   input!=null&&cache!=null&&input>0&&cache>=0&&cache<=input?100*cache/input:null;
 const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',总输入:'累计输入 Token，含缓存。上游未返回缓存明细',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
-export function ConversationControls({sessionId,active,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+type DailyScope={userId:string;nativeId:string};
+
+function agentEstimate(costs:ConversationCostEstimate[],complete:boolean) {
+  return costs.filter(cost=>cost.amount!=null).map(estimate=>{
+    const unit=estimate.unit==='credits'?'USD 等值':estimate.unit;
+    const value=formatConversationCost({...estimate,complete:estimate.complete&&complete});
+    return estimate.unit==='credits'||estimate.unit==='USD'||estimate.unit==='CNY'?`${value} ${unit}`:value;
+  }).join(' · ');
+}
+
+function AgentToday({sessionId,userId,nativeId}:DailyScope & {sessionId:string}) {
+  const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
+  const costs=usage?.costs?.length?usage.costs:usage?.cost?[usage.cost]:[];
+  const tokens=empty?0:usage?.tokens?.total_tokens;
+  const requests=empty?0:usage?.requests;
+  const estimate=empty?'0.00':agentEstimate(costs,!!usage?.complete);
+  const partial=usage&&(!usage.complete||costs.some(cost=>!cost.complete||cost.amount==null));
+  return <span className="session-chat-estimated-cost conversation-tab-usage" aria-label="当前 agent 今日用量"
+    title={['北京时间今日 00:00 起，该 agent 各次会话的已记录用量，不含独立子 agent',
+      tokens!=null?`${tokens.toLocaleString()} tokens`:undefined,requests!=null?`${requests.toLocaleString()} 次请求`:undefined,
+      partial?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
+    agent 今日 {estimate||(tokens!=null?`${compact(tokens)} tokens${partial?'*':''}`:'—')}
+  </span>;
+}
+
+export function ConversationControls({sessionId,active,dailyScope,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{dailyScope?:DailyScope;phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
   const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
   const [transferring,setTransferring]=useState(false);
@@ -78,17 +104,16 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const cost=summary?.totals?.cost;
   const receiptCost=!summary && sessionReceiptCost(usage?.costs);
   const tabUsage=tabUsageQuery.data?.usage;
-  const tabEstimate=tabUsage?.costs.map(estimate=>{
-    const unit=estimate.unit==='credits'?'USD 等值':estimate.unit;
-    const value=formatConversationCost({...estimate,complete:estimate.complete&&tabUsage.complete});
-    return estimate.unit==='credits'||estimate.unit==='USD'||estimate.unit==='CNY'?`${value} ${unit}`:value;
-  }).join(' · ');
+  const tabEstimate=tabUsage&&agentEstimate(tabUsage.costs,tabUsage.complete);
   const tabTokens=tabUsage?.total_tokens;
-  const tabUsageLabel=tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
-    title={['包含 agent 历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
-      !tabUsage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-    agent 累计 {tabEstimate||(tabTokens!=null?`${compact(tabTokens)} tokens${tabUsage.complete?'':'*'}`:'—')}
-  </span>;
+  const tabUsageLabel=<>
+    {active&&dailyScope&&<AgentToday sessionId={sessionId} {...dailyScope}/>}
+    {tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
+      title={['包含 agent 历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
+        !tabUsage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
+      agent 累计 {tabEstimate||(tabTokens!=null?`${compact(tabTokens)} tokens${tabUsage.complete?'':'*'}`:'—')}
+    </span>}
+  </>;
   const countersConsistent=!summary?.reasons.includes('counter_mismatch');
   const combinedInput=countersConsistent&&cumulative?.cached_input_tokens==null&&!!totalInputTokens(cumulative);
   const tokenMetrics=cumulative?([['Total',cumulative.total_tokens],combinedInput?['总输入',totalInputTokens(cumulative)]:['Input',countersConsistent?uncachedInputTokens(cumulative):null],['Cache',cumulative.cached_input_tokens],['Reasoning',cumulative.reasoning_output_tokens],['Output',cumulative.output_tokens]] as Array<[string,number|null|undefined]>).filter((entry):entry is [string,number]=>entry[1]!=null):[];
