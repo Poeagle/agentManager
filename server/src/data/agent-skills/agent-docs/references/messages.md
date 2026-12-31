@@ -8,7 +8,7 @@
 
 多个目标及并行发送请求共用投递队列，单实例最多同时处理 4 条。队列满时相应目标回执为 `rejected`。等待期间可用原 `request_id` 查看逐目标回执。调用超时时先查询原请求，再按已明确拒绝和结果待确认的状态处理。
 
-直接发送统一采用即时投递。目标空闲时开始新一轮，运行中尝试插入当前轮。先用 `agents.list` 的 `can_receive` 核对权限和能力。例如 Pi 发出任务后，接收方可用 `agents.reply` 指定原 `reply_to` 回传 `note` 或 `result`。目标明确无法接收时返回 `rejected`，结果未知时用原 `request_id` 查回执，避免重复派工。
+直接发送统一采用即时投递。目标空闲时开始新一轮，运行中仅支持插话的引擎可接收新输入。先用 `agents.list` 的 `can_receive` 核对权限和能力。例如 Freehand 空闲时可接收回传。Pi 发出任务后，接收方可用 `agents.reply` 指定原 `reply_to` 回传 `note` 或 `result`。目标明确无法接收时返回 `rejected`，结果未知时用原 `request_id` 查回执，避免重复派工。
 
 ```sh
 # request_id 在执行前生成并记录。
@@ -51,7 +51,7 @@ python3 scripts/platform_api.py inbox
 python3 scripts/platform_api.py read-message -- "$original_message_id"
 ```
 
-回复时使用 `send-message` 的 `reply_to`，填当前 agent 收到的原 `message_id`。平台通过原消息定位发送方和批次，无须填写 `target_tab_ids` 或 `batch_id`。API 会拒绝引用其他 agent 的来信。每项任务验收后用一次 `result` 请求回传。父 Agent 要求的进展或可稍后协调的阻塞用 `progress`，需立刻协调的阻塞用 `blocker`。保留工单号或其他交付物标识方便对方汇总。通过 `reply_to` 回传时批次内普通消息立即入箱并集中通知，紧急阻塞会尝试提前唤醒父 Agent。批次外回复按即时方式投递。
+回复时使用 `send-message` 的 `reply_to`，填当前 agent 收到的原 `message_id`。平台通过原消息定位发送方和批次，无须填写 `target_tab_ids` 或 `batch_id`。API 会拒绝引用其他 agent 的来信。每项任务验收后用一次 `result` 请求回传。父 Agent 要求的进展或可稍后协调的阻塞用 `progress`，需立刻协调的阻塞用 `blocker`。保留工单号或其他交付物标识方便对方汇总。通过 `reply_to` 回传时批次内普通消息立即入箱并集中通知，紧急阻塞会尝试提前唤醒父 Agent。批次外按当前接收能力投递。向忙碌且不支持插话的项目 agent 回复原任务时，返回 `stored` 和 `wake_status=not_attempted`。结果已入箱，未唤醒引擎，不会自动排队或重发。其他新输入须等目标空闲。
 
 平台观察到子 Agent 的原生提问、授权请求或执行报错时，将详情作为内部 `blocker` 写入直属父 agent 的收件箱。收到「有待协调事项」时用提示中的 `message_id` 读完整内容。需要回复子 Agent 时引用该条消息。处理原则见[问题与报错如何上报](collaboration.md#问题与报错如何上报)。
 
@@ -80,7 +80,7 @@ python3 scripts/platform_api.py send-message
 | `accepted` | 收到 Agent 接收回执。 |
 | `queued` | 仅见于旧协作记录，表示当时已进入原生队列。 |
 | `submitted` | 已交给运行时，尚无 Agent 接收回执。 |
-| `stored` | 渠道 progress、blocker、result 触发[后续协调或指定直发](#中途回复与派工)，note 只留在收件箱。 回传已进入收件箱，带来源和原任务引用。项目内紧急阻塞另外返回 `wake_status`，Channels 的紧急阻塞走优先汇报队列。 |
+| `stored` | 忙碌且不支持插话时可收取原任务回执。用 `agents.inbox` 找到回执，再用 `agents.read_message` 按其消息 ID 读取。渠道 progress、blocker、result 触发[后续协调或指定直发](#中途回复与派工)，note 只留在收件箱。 回传已进入收件箱，带来源和原任务引用。项目内紧急阻塞另外返回 `wake_status`，Channels 的紧急阻塞走优先汇报队列。 |
 | `rejected` | 已确认未交付。查看该目标的原因。 |
 | `unknown` | 交付结果待确认。保留原请求 ID。 |
 

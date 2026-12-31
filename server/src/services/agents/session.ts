@@ -110,7 +110,7 @@ export async function knowledgeMemoryContext(projectId?: string | null, userId?:
         ...(canMaintainProject && projectMaintenance ? [
             `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。常规维护由梦境处理。手动整理后没有可安全合并的条目时，可用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,
         ] : []),
-        ...(working ? ['working 是当前 agent 的工作笔记，按需用 memory.replace_working 更新，原文可从 history 恢复。'] : []),
+        ...(working ? ['working 是本项目内的工作笔记。以当前用户要求为准，按引用核验，版本冲突先重读。'] : []),
     ].join('\n'), {...titlesByScope,...(hasProfile && {preferences}),...(working && {working})});
 }
 
@@ -222,6 +222,6 @@ export function sessionAccountLabels() {
 
 export async function readAgentRuntime(session: AgentSession, verifyProcess = false) { return agentForSession(session).runtime.read(sessionAgentContext(session, { verifyProcess })); }
 
-export function canReplaceAgentConversation(runtime: AgentRuntime | null): boolean {
+export function canReplaceAgentConversation(runtime: Pick<AgentRuntime,'state'> | null): boolean {
     return !!runtime && ['ready', 'idle', 'interrupted', 'failed'].includes(runtime.state);
 }

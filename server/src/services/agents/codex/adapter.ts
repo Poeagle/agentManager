@@ -75,7 +75,7 @@ export const codexAdapter: AgentAdapter = {
     backgroundModels: async userId => (await import('./background-model.js')).nativeBackgroundModels(userId),
     backgroundModel: async (...args) => (await import('./background-model.js')).runAccountModel(...args),
     nativeChildren: codexNativeChildren,
-    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
+    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'contextBreakdown', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
         providerRemoved(session) {
             const id = sessionEnvironmentId(session);
@@ -300,7 +300,7 @@ export const codexAdapter: AgentAdapter = {
             await inCodexThread(nativeId, async () => (await import('./stream.js')).invalidateCodexPlatformSkills(nativeId));
         } },
     commands: { permissions: codexPermissions },
-    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
+    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'contextBreakdown', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
 
 };
 function canManageCodexSession(session:AgentSession):boolean {

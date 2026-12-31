@@ -133,6 +133,7 @@ export async function prepareEngineHistory(context: AgentContext, mode: EngineTr
     generation = page.generation;
     const records: string[] = [];
     for (const message of page.messages) {
+      if (message.presentation === 'compaction_summary') continue;
       if (message.role === 'user' && automaticConversationContext(message.text)) continue;
       const tools = message.content_blocks?.filter(block => block.type === 'tool_use');
       const attachments = message.attachments?.map(({name, path, kind}) => ({name, path, kind}));

@@ -397,6 +397,8 @@ export const api = {
       default_model: string | null;
       checked_at: string | null;
     }>('/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/models',{signal}),
+    sessionPreflight:(id:string,environment:string,signal:AbortSignal)=>fetchJSON<EnvironmentPreflight>(
+      '/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/preflight',{method:'POST',signal}),
     transfer:(id:string,input:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string})=>fetchJSON<{ok:boolean;session:Session;history_id?:string}>('/sessions/'+encodeURIComponent(id)+'/environment',{method:'POST',body:JSON.stringify(input)}),
   },
   claudeEnvironments: {
@@ -1594,12 +1596,7 @@ export interface ConversationProgressSegment {last_request_at?:string;coverage?:
 interface RequestTokenEdges { first_input_tokens?:number|null; last_total_tokens?:number|null }
 export interface ConversationStatistics extends RequestTokenEdges {coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;sequence:number;item_at?:string|null;progress_id?:string;revision?:number;message_id?:string;turn_id:string;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;interval?:ConversationInterval;segment?:ConversationProgressSegment;conclusion?:ConversationConclusion}
 export interface ConversationProgressStatistics extends RequestTokenEdges {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:ConversationCostEstimate|null;segment?:ConversationProgressSegment;step?:ConversationInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
-export interface ConversationContextBreakdown {
- source:'jsonl';exact:false;method:'characters_div_3';checked_at:string;observed_at:string|null;model:string|null;
- usage:ConversationControlsData['usage'];partial:boolean;warnings:string[];
- files_read:number;records_read:number;bytes_read:number;compactions:number;
- categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
-}
+export type ConversationContextBreakdown = import('../../../server/src/shared/context-breakdown').ContextBreakdown<ConversationControlsData['usage']>;
 export interface ConversationUsageUpdate {native_id:string;usage:NonNullable<ConversationControlsData['usage']>;observed_at:string}
 export interface CodexEnvironment {launch_models?:string[];id:string;api_key_id?:string;name:string;kind:'native'|'provider'|'account';auth_mode?:'account'|'api'|'grok'|'gemini'|null;subscription_plan?:string|null;balance_group?:string|null;wallet_key_id?:string;source?:'managed_host'|'managed_provider'|'system_user';provider?:string;enabled:boolean;allowed_user_ids:string[]|null;can_control?:boolean;connection?:{username:string;port:number;identityFile:string;codexCommand:string;codexHome:string;authMethod?:'key'|'password';password?:string;passwordConfigured?:boolean}}
 export interface WalletUsage {

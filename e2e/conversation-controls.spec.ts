@@ -93,7 +93,10 @@ test('model controls use native capabilities and a docked file stays readable wh
       {id:'account:review',name:'备用账号名称很长很长很长',kind:'account',enabled:true,can_control:true},
     ]}}));
     await phone.route(`**/api/sessions/${session.id}/environments/*/models`,route=>route.fulfill({json:{
-      state:'ready',models:[{model:'model-a',name:'Model A',efforts:[{value:'high'}],defaultEffort:'high'}],
+      state:'pending',models:[],default_model:null,checked_at:null,
+    }}));
+    await phone.route(`**/api/sessions/${session.id}/environments/*/preflight`,route=>route.fulfill({json:{
+      ok:true,checks:[],models:[{model:'model-a',name:'Model A',efforts:[{value:'high'}],defaultEffort:'high'}],
     }}));
     await phone.route(`**/api/sessions/${session.id}/environment`,route=>{
       current=route.request().postDataJSON().environment_id;
@@ -113,6 +116,12 @@ test('model controls use native capabilities and a docked file stays readable wh
     await expect(choose).toHaveValue(modelKey('model-a'),{timeout:5000});
     const contextUsage = phone.getByLabel('当前会话上下文窗口');
     await expect(contextUsage).toHaveText('40K (30%)');
+    await contextUsage.click();
+    const contextDialog=phone.getByRole('dialog',{name:'上下文 Token 详情'});
+    await expect(contextDialog).toContainText('12,000 / 40,000');
+    await expect(contextDialog.getByRole('table')).toBeVisible();
+    await phone.keyboard.press('Escape');
+    await expect(contextDialog).toBeHidden();
     await expect(bar.getByRole('combobox',{name:/环境|发送模式/})).toHaveCount(0);
     const progress = phone.getByRole('region',{name:/进展/}).filter({hasText:'第 1 条进展'});
     const toggle = progress.locator('summary').first();
@@ -127,8 +136,14 @@ test('model controls use native capabilities and a docked file stays readable wh
     await draft.fill('保留此草稿');
     const account = phone.getByRole('combobox',{name:'选择 Codex 账号环境'});
     await expect(account).toHaveValue('native');
+    const probes:string[]=[];
+    phone.on('request', req=>{
+      const path=decodeURIComponent(new URL(req.url()).pathname);
+      if(path.endsWith('/preflight'))probes.push(`${req.method()} ${path}`);
+    });
     await account.selectOption('account:review');
     await expect(account).toHaveValue('account:review');
+    expect(probes).toEqual([`POST /api/sessions/${session.id}/environments/account:review/preflight`]);
     await expect(draft).toHaveText('保留此草稿');
     for (const control of [account.locator('..'),choose.locator('..'),level.locator('..'),fast]) {
       await expect(control).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
@@ -349,7 +364,12 @@ test('model controls use native capabilities and a docked file stays readable wh
      overflow: row.scrollWidth - row.clientWidth,
     };
    });
-   if(width > 390) expect(Math.abs(longBounds.width - contentWidth / 2)).toBeLessThan(1);
+   if(width > 390) {
+    // Desktop cards have a 35rem minimum within the 85% user bubble cap.
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    const expectedWidth = Math.min(contentWidth * .85, Math.max(contentWidth / 2, 35 * rem));
+    expect(Math.abs(longBounds.width - expectedWidth)).toBeLessThan(1);
+   }
    expect(overflow).toBeLessThanOrEqual(1);
    for(const card of [sentBatch,longBatch]){
     const article=card.locator('xpath=ancestor::article');

@@ -771,6 +771,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('dolphindb_manager1 用户');
+      const dialogBox=await ranking.boundingBox();
+      const checkFrame=async()=>expect.soft(await page.locator('.account-ranking').boundingBox()).toEqual(dialogBox);
       await expect(ranking.getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'调用次数'})).toBeInViewport({ratio:1});
       await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});
@@ -829,6 +831,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await ranking.getByRole('button',{name:'展开 dolphindb_manager'}).click();
       await expect(ranking.getByRole('rowheader',{name:'成员甲'})).toHaveText('成员甲');
       await expect(ranking.locator('td.ranking-activity time')).toHaveCount(2);
+      await checkFrame();
       const offsets=await ranking.locator('.ci-group-title').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().left));
       expect(offsets[0]).toBeLessThan(offsets[1]);
       if(width===1600){
@@ -865,6 +868,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(await ranking.locator('.ranking-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       }
       await ranking.screenshot({path:info.outputPath(`today-${view}-${width}.png`)});
+      await checkFrame();
       await ranking.getByRole('button',{name:'用户'}).click();
       const users=page.getByRole('dialog',{name:'账号用户排名'});
       await expect(users.getByRole('rowheader')).toHaveText('成员甲1 项目');
@@ -888,6 +892,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         const plot=hourly.getByRole('slider');
         await expect(plot).toBeInViewport({ratio:1});
         const box=(await plot.boundingBox())!;
+        await checkFrame();
+        const checkLayout=async()=>{
+          await checkFrame();
+          expect.soft(await plot.boundingBox()).toEqual(box);
+        };
         await plot.click({position:{x:box.width*0.85,y:box.height/2}});
         await expect(hourly.getByText('已选 08:00')).toBeVisible();
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('459');
@@ -896,8 +905,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(hourly.getByTitle('62,001,996 Token')).toBeVisible();
         await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
         await expect(hourly.getByRole('rowheader')).toHaveCount(2);
+        await checkLayout();
         await hourly.getByRole('button',{name:'展开 成员甲'}).click();
         await expect(hourly.getByRole('rowheader',{name:'文档'})).toBeVisible();
+        await checkLayout();
         await expect(hourly.locator('tr[data-depth="0"] td:nth-child(3)')).toHaveText(['306','153']);
         await hourly.getByRole('button',{name:'项目',exact:true}).click();
         await hourly.getByRole('button',{name:'展开 工作台'}).click();
@@ -907,8 +918,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(await hourly.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await hourly.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
         await expect(hourly.getByRole('rowheader').last()).toBeInViewport({ratio:1});
+        await checkLayout();
         await hourly.screenshot({path:info.outputPath(`hourly-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:/Token 总量/}).click();
+        await checkLayout();
         await expect(hourly.getByText('已选 08:00')).toBeVisible();
         await plot.press('End');
         await plot.press('Shift+ArrowLeft');
@@ -918,9 +931,11 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await hourly.getByRole('button',{name:'用户',exact:true}).click();
         await expect(hourly.getByRole('rowheader',{name:'成员乙'})).toBeVisible();
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('526');
+        await checkLayout();
         await hourly.screenshot({path:info.outputPath(`hourly-range-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:'清除选区'}).click();
         await expect(hourly.getByRole('rowheader')).toHaveCount(1);
+        await checkLayout();
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
         await hourly.getByRole('button',{name:'每小时',exact:true}).click();
         await expect(users.getByRole('rowheader')).toHaveCount(1);
@@ -1009,12 +1024,21 @@ test('shared API project ranking shows calls and separates retained history in P
     {id:'native',name:'Demo',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
   ]}}));
   await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7}}));
-  await page.route('**/api/codex/environments/native/insights?from=*',route=>route.fulfill({json:{usage:{
-    initialized:true,partial:true,progress:{history_state:'retained'},rows:[
-      {date:new URL(route.request().url()).searchParams.get('from'),project_name:'Demo Project',cwd:'/fixture',
-       usd_coverage:{total:12,covered:12},tokens:{total_tokens:249613},estimated_usd:0.19},
-    ],
-  }}}));
+  await page.route('**/api/codex/environments/native/insights?from=*',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    const date=query.get('from')!;
+    const row=(calls:number,tokens:number,amount:number,hour?:string)=>({
+      date,hour,project_name:'Demo Project',cwd:'/fixture',usd_coverage:{total:calls,covered:calls},
+      tokens:{input_tokens:tokens-100,cached_input_tokens:12000,output_tokens:100,total_tokens:tokens},
+      estimated_usd:0.19,api_cost:{amount,coverage:{total:calls,covered:calls}},
+    });
+    return route.fulfill({json:{usage:{initialized:true,partial:true,progress:{history_state:'retained'},
+      timezone:'Asia/Shanghai',checked_at:date+'T11:20:00+08:00',api_pricing:{currency:'USD'},
+      rows:query.get('granularity')==='hour'
+        ?[row(2,22838,0.004777616,date+'T09:00:00+08:00'),row(10,226775,0.030043456,date+'T10:00:00+08:00')]
+        :[row(12,249613,0.034821072)],
+    }}});
+  });
   async function check(scope:Locator,view:string){
     for(const width of [1440,390,320]){
       await page.setViewportSize({width,height:844});
@@ -1022,10 +1046,29 @@ test('shared API project ranking shows calls and separates retained history in P
       await scope.getByRole('button',{name:/查看今日项目排名/}).click();
       const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
       await expect(dialog.getByText('Demo Project')).toBeVisible();
-      await expect(dialog.getByText('12',{exact:true})).toBeInViewport();
+      await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeInViewport();
+      await expect(dialog.getByText('0.0348 USD')).toBeVisible();
+      await expect(dialog.locator('.ranking-range')).toContainText('00:00 至 11:20');
+      await expect(dialog.getByRole('button',{name:'本轮'})).toHaveCount(0);
       await expect(dialog.getByText(/历史回执/)).toBeVisible();
       expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
       await dialog.screenshot({path:info.outputPath('api-ranking-'+view+'-'+width+'.png')});
+      const frame=await dialog.boundingBox();
+      await dialog.getByRole('button',{name:'每小时'}).click();
+      const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
+      await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
+      const plot=hourly.getByRole('slider');
+      const bounds=(await plot.boundingBox())!;
+      await plot.click({position:{x:bounds.width*.25,y:bounds.height/2}});
+      await expect(hourly.getByRole('cell',{name:'2',exact:true})).toBeVisible();
+      await expect(hourly.getByRole('button',{name:/Token 总量/})).toContainText('22.84K');
+      await expect(hourly.getByRole('button',{name:/分摊额度/})).toHaveCount(0);
+      expect(await hourly.boundingBox()).toEqual(frame);
+      expect(await plot.boundingBox()).toEqual(bounds);
+      await hourly.getByRole('button',{name:'清除选区'}).click();
+      await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();
+      await hourly.getByRole('button',{name:'每小时',exact:true}).click();
+      await expect(dialog.getByRole('cell',{name:'12',exact:true})).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
     }

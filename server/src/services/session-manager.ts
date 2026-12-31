@@ -600,7 +600,9 @@ export function newSessionConversation(
     let memoryUnavailable = false, usageIncomplete = false;
     // Only environment changes and full history transfers keep the source binding.
     const keepSource = !!replacement || transfer?.mode === 'full';
-    const archiveInBackground = options?.deferArchive && !keepSource;
+    // Brief/empty transfers already prepared the handoff. The deletion queue
+    // archives the source and flushes its facts before purging either copy.
+    const archiveInBackground = !keepSource && (!!transfer || options?.deferArchive);
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     let checkHandoffAccess:(()=>void)|undefined;
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
@@ -732,7 +734,7 @@ export function newSessionConversation(
       checkSource();
       if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
       if (move && memoryUnavailable) throw Error('无法归档原会话，已取消移动');
-      if (keepSource || options?.automated || transfer) {
+      if (keepSource || options?.automated) {
         await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
       }
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');

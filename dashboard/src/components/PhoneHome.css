@@ -1447,7 +1447,39 @@
 .phone-switch form.phone-user-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .phone-user-add input:first-child { grid-column: 1 / -1; }
 
+/* Keep the frame anchored through loading, empty results and row expansion.
+   On short screens the dialog body can still scroll past the chart. */
+.account-ranking:not(.personal-ranking) { height: 90dvh; }
+.account-ranking:not(.personal-ranking) > header + div,
+.ranking-report, .ranking-hours {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 0;
+  min-height: 0;
+}
+.account-ranking:not(.personal-ranking) > header + div { flex-shrink: 1; }
+.ranking-toolbar, .ranking-hours > .ci-analysis, .ranking-hours > .hourly-note { flex: none; }
+.ranking-report .table-wrap { max-height: none; min-height: 100px; overflow: auto; }
+.ranking-report:has(.ranking-hours) { animation: none; }
 .ranking-hours { font-size: var(--text-ui-13); }
+.ranking-hours .ci-scale { flex: 0 0 6ch; }
+.ranking-hours .ci-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.ranking-hours .ci-analysis { display: flex; flex-direction: column; }
+.ranking-hours .ci-muted { order: 1; }
+@container (max-width: 820px) {
+  .ranking-hours .ci-trend header {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 6px;
+    font-size: var(--text-ui-11);
+    align-items: center;
+  }
+  .ranking-hours .ci-trend header > strong { grid-area: 1 / 2; }
+  .ranking-hours .ci-trend header > :is(.ci-select-hint, .ci-selected-time) {
+    grid-column: 1 / -1;
+    min-height: 22px;
+  }
+}
 .ranking-hours .ci-plot { height: clamp(106px, 18dvh, 172px); }
 .ranking-hours .ci-trend { padding-top: 8px; }
 .ranking-hours .ci-chart { margin-bottom: 22px; }
@@ -1460,7 +1492,6 @@
   font-size: var(--text-ui-12);
 }
 .ranking-hours .hourly-note span:last-child { margin-left: auto; font-size: var(--text-ui-11); }
-.ranking-hours .table-wrap { max-height: none; overflow: clip; }
 .ranking-hours .phone-ranking-table tbody th { font-weight: 500; }
 .ranking-hours .ci-ticks span { display: block; }
 .ranking-hours .ci-ticks[data-dense=true] span:first-child { transform: translateX(-35%); }
@@ -1481,3 +1512,4 @@
 @media (max-width: 374px) {
   .ranking-toolbar .ranking-period button { padding-inline: 3px; }
 }
+.ranking-source { margin-bottom: 6px; font-size: var(--text-ui-12); color: var(--text-secondary); }

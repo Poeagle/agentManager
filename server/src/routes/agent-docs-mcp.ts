@@ -218,7 +218,7 @@ const metadata = {
 const memory = z.strictObject({
   select: readSelection,
   tab_id:tabId.optional().describe('working only: another agent owned by the same user.'),
-  notes:workingNotes.optional().describe('Entire working memory for this agent, up to 4000 characters. Empty clears it.'),
+  notes:workingNotes.optional().describe('Entire working memory for this agent, up to 4000 characters. For handoffs include goal, constraints, pending checks and source IDs. Empty clears it.'),
   result_message_id:tabId.optional().describe('use: reviewed batch result instead of archive message_id. Report passed for accepted or failed for rework/rejection.'),
   outcome:useOutcome.optional().describe('use: result for this memory revision. Add archive message_id for independent verification.'),
   dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. run with items:[{id,revision}] limits to 1–8 memories. Or pendingOnly=true resumes pending versions in batches. AI records targets with optional loss for keep decisions and independently verifies edits. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
@@ -325,8 +325,8 @@ const agents = z.strictObject({
   provider: switchTabEnvironment.shape.provider.describe('Only with model and effort.'),
   name: create.shape.name.optional().describe('Required name for a new child agent.'),
   initial_message: create.shape.initial_message.describe('Required for batch or direct_reply creation.'),
-  target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list. Delivery is immediate even during active turns. Check each receipt.'),
-  reply_to: send.shape.reply_to.describe('Reply to original task handoff message ID for results. For one outstanding assignment, intent=note can reply to later notes, progress or blockers.'),
+  target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list. Check can_receive for new input. Busy agents require steering. Check each receipt.'),
+  reply_to: send.shape.reply_to.describe('Use the original task handoff message ID. stored with wake_status=not_attempted means inbox only. For one outstanding assignment, intent=note can reply to later notes, progress or blockers.'),
   intent: send.shape.intent.describe('Dispatch task (required for batches/direct_reply) or note. Reply with progress, blocker for urgent corrections, or one result per task. Check receipt on result_already_reported.'),
   direct_reply: z.boolean().optional().describe('Channel only. Enable direct replies only on explicit request. Default routes via superAgent.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
@@ -604,7 +604,7 @@ function validateAction(contract: Record<string, ActionFields>, input: Fields) {
 // required ones. Tests validate each example against both published schemas.
 const samples: Fields = {
   request_id:'example-write-01', item_id:'preview-zoom', reason:'Verified in a mobile preview',
-  notes:'Pending acceptance',outcome:'passed',verdict:'accepted',evidence:'Checks passed',path:'report.txt',hit:'HIT',query:'preview',
+  notes:'Verify export. Read-only. PDF checks pending. See archived message MESSAGE_ID.',outcome:'passed',verdict:'accepted',evidence:'Checks passed',path:'report.txt',hit:'HIT',query:'preview',
   title:'Preview zoom', description:'When checking pinch gestures', content:'Keep the point between the fingers fixed.',
   base_revision:2, revision:1, scope:'private-project', preference_signal:'support',
   merge_sources:[{item_id:'pinch-zoom',revision:1}], threshold:3, recipient_id:'USER_ID',
@@ -747,7 +747,7 @@ function agentCapabilityRegistry(call: TabApi) {
     }});
   };
   register('agents', {
-    description: 'Use projects.running for live work. List (include_latest=true for excerpts), dispatch, reply or manage agents. Check has_unreturned_task first. Project notices and schedule results allow notification only. Check uncertain writes via operation with original request_id.',
+    description: 'Use projects.running for live work. List (include_latest=true for excerpts), dispatch, reply or manage agents. Check has_unreturned_task first. Busy non-steerable agents store task replies in inbox without waking. Project notices and schedule results allow notification only. Check uncertain writes via operation with original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

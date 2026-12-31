@@ -272,6 +272,27 @@ describe('Codex account environments and platform ACLs',()=>{
       agent_environment_id:'native',created_by_user_id:other.id} as any)).toBe(true);
   }finally{vi.unstubAllEnvs();}
  });
+ it.each(['claude','freehand'])('accepts the advertised shared %s Key ID for a Codex switch, retaining ownership checks',async agent=>{
+  updateAgentManagement(agent,state=>({...state,providers:[{
+   id:'shared',name:'Shared',kind:'api',enabled:true,fields:{baseUrl:'https://fixture.invalid/v1',models:['m']},
+  }]}));
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+   .run('agent_management_'+agent+'_provider_secret:shared',sealAgentSecret('fixture',agent+'-provider:shared'));
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('shared-menu','p','task','running','session','codex',?)").run(admin.id);
+  const headers={cookie:cookies.admin};
+  const menu=await app.inject({url:'/api/sessions/shared-menu/environments',headers});
+  const target=menu.json().environments.find((e:{id:string})=>e.id.startsWith('provider:_'));
+  expect(target).toMatchObject({can_control:true});
+  const url='/api/sessions/shared-menu/environment';
+  const payload={environment_id:target.id,model:'m',effort:'high',expected_native_id:'old'};
+  const transfer=vi.spyOn(await import('../src/services/agents/codex/environment-transfer.js'),'transferCodexEnvironment').mockResolvedValue({ok:true});
+  const change=(cookie:string,environment_id=target.id)=>app.inject({method:'POST',url,headers:{cookie},payload:{...payload,environment_id}});
+  expect((await change(cookies.other)).statusCode).toBe(404);
+  expect((await change(cookies.admin,'provider:_unknown')).statusCode).toBe(400);
+  expect(transfer).not.toHaveBeenCalled();
+  expect((await change(cookies.admin)).statusCode).toBe(200);
+  expect(transfer).toHaveBeenCalledExactlyOnceWith('shared-menu',admin.id,target.id,{model:'m',effort:'high'},'old');
+ });
  it('reads target models from a background snapshot without connecting from the session picker', async () => {
   const account = await create();
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('chooser','p','task','running','session','codex',?)").run(owner.id);
@@ -285,6 +306,11 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(response.json()).toMatchObject({models:[],state:'pending',checked_at:null});
   expect(connect).not.toHaveBeenCalled();
   expect(transport.ensureAccountTransport).not.toHaveBeenCalled();
+  const preflight = (cookie:string) => app.inject({method:'POST',url:url.replace(/models$/, 'preflight'),headers:{cookie}});
+  expect((await preflight(cookies.other)).statusCode).toBe(404);
+  expect(connect).not.toHaveBeenCalled();
+  connect.mockImplementationOnce(async action => action(async () => ({account:{type:'chatgpt'}}),{userAgent:null}));
+  expect((await preflight(cookies.owner)).json()).toMatchObject({ok:true,models:[{model:'cached-model'}]});
   const { refreshEngineModelCatalog } = await import('../src/services/agents/codex/engine-balance.js');
   connect.mockRejectedValueOnce(Error('fixture cold engine'));
   await refreshEngineModelCatalog(account.id);
@@ -451,6 +477,46 @@ describe('Codex account environments and platform ACLs',()=>{
    }
   }finally{await usageReports.stopUsageReports();}
  },30000);
+ it('recovers only missing direct shared-key turns after the first API import, once',async()=>{
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {homeFor,Journal}=await import('../src/services/agents/stdio/history.js');
+  const db=getDb(),env='provider:shared';
+  // Simulate an installation which already completed the original migration.
+  const write=(id:string,name:string,offset=-60000)=>{
+    const log=new Journal(homeFor('freehand',id));
+    try{
+      const at=new Date(Date.now()+offset).toISOString();
+      log.save({id:name,role:'assistant',phase:'final_answer',timestamp:at,statistics:{
+        tokens:{total_tokens:110},requests:2,complete:true,item_at:at,
+      }} as any);
+    }finally{log.close();}
+  };
+  const direct=randomUUID(),linked=randomUUID();
+  for(const [id,binding] of [[direct,env],[linked,'linked:freehand:shared']]){
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+      VALUES(?,'p','test','released','session','freehand','freehand',?,?,?)`).run(id,id,owner.id,binding);
+    const log=new Journal(homeFor('freehand',id),true);
+    try{log.bind({owner:owner.id,remote:'test',environment:binding,model:'m'});}finally{log.close();}
+    write(id,'original');
+  }
+  db.exec('DROP TABLE IF EXISTS subscription_usage_import');
+  initAccountStatus();
+  importSubscriptionUsage(env);
+  const count=()=>db.prepare(`SELECT sum(requests) FROM subscription_receipts WHERE account=?`).pluck().get(env);
+  expect(count()).toBe(4);
+  db.exec('DROP INDEX IF EXISTS subscription_import_account');
+  write(direct,'missing');
+  write(linked,'already-metered');
+  initAccountStatus();
+  write(direct,'after-cutoff',60000);
+  importSubscriptionUsage(env);
+  expect(count()).toBe(6);
+  write(direct,'metered-live');
+  initAccountStatus();
+  importSubscriptionUsage(env);
+  expect(count()).toBe(6);
+ });
  it('combines API key usage across engines without re-counting imported turns or crossing credentials',async()=>{
   const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
   const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');

@@ -1,6 +1,14 @@
 # `agent-docs` 全平台能力设计
 
+## 会话上下文分类
+
+7.60.0 起，`session.controls` 的 `agent.capabilities.contextBreakdown` 标识分类能力。仅原生绑定有效且声明支持时调用 `session.context`。依据 `source`、`method`、`exact` 和 `partial` 区分原生日志、主请求输入与部分历史。权限、错误与口径见[会话上下文分类](context-breakdown.md)。
+
 ## 记忆取舍与梦境
+
+7.60.0 起，网页切换 Codex 环境接受列表返回的共享 Key 标识。目标快照为空时用 `session.preflight` 核实可用模型后再切换。Agent 继续使用 `agents.switch_environment`。
+
+7.60.0 起，`session.switch_engine` 的 `brief` 和 `empty` 在新会话就绪后返回，后台归档后删除旧会话。归档期间历史查询可返回 `archive_state=pending`，失败保留原记录。
 
 7.59.0 起，`codex_account.insights` 和 `codex_account.group_insights` 的 API 用量合并各引擎已有的项目回执。查询 API Key 的项目明细传本地日期范围，省略订阅专用的 `dimension`。
 
@@ -38,7 +46,9 @@
 
 ## 会话输入
 
-7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-运行中插话)。
+7.60.0 起，会话、`session.controls` 和引擎目录统一提供 `agent.capabilities.immediateInput` 与 `followUpInput`。用「运行中能否插话」查能力，用「Freehand 运行中插话」查 `session.input`。Freehand 支持同一发送者在当前轮补充文字和图片，不支持下一轮排队。
+
+7.37.4 `session.input` 支持 Pi 运行中由同一发送者插话。参数和响应结构不变。用「Pi 运行中插话」可找到入口，见[会话操作](../server/src/data/agent-skills/agent-docs/references/sessions.md#pi-和-freehand-运行中插话)。
 
 ## 客户 Key 的流式响应与调用状态
 
@@ -233,6 +243,8 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 查看原生子 Agent 状态使用 `GET /api/sessions/:id/native-children`，通过「查看 Codex 原生子 Agent」查找。使用父 agent ID，可传 `child_id` 查看已验证的后代回复。接口需要 `agent_api` 读取权限和父 agent 所属项目、环境的访问权限。原生子线程由宿主分配，不能作为平台协作接口的目标 agent。
 
 7.54.1 在 `platform.settings` 和 `platform.update_settings` 标注 `app_font_family` 与 `app_font_size` 的历史兼容用途。当前网页按账号在浏览器本地保存字体和字号，详见[外观设置](platform-appearance.md)。
+
+7.60.0 起，普通协作消息按当前输入能力即时投递。目标空闲时所有受管引擎可以接收。忙碌且不支持插话时，向原任务发出的回复仅保存到收件箱，返回 `stored` 和 `wake_status=not_attempted`，不自动唤醒或排队。其他新输入明确拒绝。`can_receive` 描述当前新输入能力，回执按原委派和当前权限校验。批次与渠道仍走各自流程。
 
 7.54.0 起，`agents.send` 和 `POST /api/agent-docs/messages` 的直接投递统一即时提交。旧客户端需删除 `after_current_turn` 字段，传入任何值均返回 400。查询 `agents.list` 时改用 `can_receive`，已移除 `can_queue_follow_up`。历史 `queued` 回执可继续查询。批次回传仍按批次汇总。网页输入、定时任务和渠道进线沿用各自规则。见[投递机制](../server/src/data/agent-skills/agent-docs/references/messages.md#投递机制)。
 

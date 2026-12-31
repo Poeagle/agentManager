@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { capabilities, type AgentContext, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
-import { Journal, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
+import { contextDetails } from './context-breakdown.js';
+import { Journal, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
 import { provider, reasoningEfforts } from './provider.js';
 import type { Driver } from './protocol.js';
 import {findExecutable} from '../management-cli.js';
@@ -47,6 +48,7 @@ export function stdioAdapter(
       'stream',
       'controls',
       'usage',
+      'contextBreakdown',
       'model',
       'effort',
       ...(driver.supportsQuestions === false ? [] : ['questions' as const]),
@@ -297,6 +299,14 @@ export function stdioAdapter(
       read: async (c, q) => readPage(id, c, q),
     },
     telemetry: {
+      contextBreakdown: async (c) => {
+        const runtime = get(c);
+        const receipt = runtime ? runtime.journal.contextReceipt() : storedContext(id, c);
+        const model = receipt?.model;
+        const environment = c.session.agent_environment_id;
+        const window = model && environment ? metadataFor(environment)(model).context_window ?? null : null;
+        return contextDetails(receipt, window);
+      },
       read: async (c) => {
         const frame = usageFrame(c);
         return { usage: frame?.usage ?? null, observed_at: frame?.observed_at ?? null };
@@ -396,6 +406,7 @@ export function stdioAdapter(
       },
     },
     input: {
+      supportsIdleHandoff: true,
       supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
       supportsInitialClientIdentity: true,

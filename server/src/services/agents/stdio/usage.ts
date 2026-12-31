@@ -102,6 +102,7 @@ export class TurnUsage {
   private overflow = false;
   // A turn can issue multiple requests. Context occupancy uses only the latest.
   last?: Tokens;
+  visible?: import('./context-breakdown.js').VisibleCounts;
   private firstInput: number | null = null;
 
   private edges() {
@@ -124,15 +125,16 @@ export class TurnUsage {
     }
   }
 
-  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens, id?: string, estimate?: ReceiptCost)=>void) {
+  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens, id?: string, estimate?: ReceiptCost)=>void, visible?: import('./context-breakdown.js').VisibleCounts) {
     const request = ++this.turn.requests;
     // An overlapping request still belongs to the item that opened it.
     const item = this.item;
     item.requests++;
     this.last = undefined;
+    this.visible = undefined;
     return monitorModelUsage(stream, (tokens, id) => {
       if (request === 1) this.firstInput = tokens.input_tokens ?? null;
-      if (request === this.turn.requests) this.last = tokens;
+      if (request === this.turn.requests) { this.last = tokens; this.visible = visible; }
       const estimate =
         estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
       this.turn.record(tokens, estimate);

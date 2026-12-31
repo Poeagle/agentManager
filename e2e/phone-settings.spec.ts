@@ -151,7 +151,7 @@ for (const shell of [false, true]) {
         const content = dialog.locator('.manager-content');
         await expect(content).toBeVisible();
         if (name === 'Provider') {
-          await content.getByRole('button',{name:'Codex 用量'}).tap();
+          await content.getByRole('button',{name:'Codex 用量',exact:true}).tap();
           const usage = page.getByRole('dialog',{name:'Codex',exact:true});
           await expect(usage).toBeVisible();
           await expect(usage.getByText('2.37',{exact:true}).first()).toBeVisible();
@@ -165,7 +165,7 @@ for (const shell of [false, true]) {
           await usage.getByRole('button',{name:'筛选',exact:true}).tap();
           await expect(usage.getByLabel('搜索项目或目录')).toBeVisible();
           await usage.getByRole('button',{name:'关闭Codex'}).tap();
-          await content.getByRole('button',{name:'Claude 用量'}).tap();
+          await content.getByRole('button',{name:'Claude 用量',exact:true}).tap();
           const claude = page.getByRole('dialog',{name:'Claude',exact:true});
           await expect(claude.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
           await claude.getByRole('button',{name:'关闭Claude'}).tap();
@@ -212,17 +212,17 @@ for (const shell of [false, true]) {
           await expect(dialog.getByRole('button', { name: '返回管理分类' })).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('button', { name: '关闭平台管理' })).toBeInViewport({ ratio: 1 });
           if (name === 'Provider') {
-            await content.getByRole('button',{name:'Codex 用量'}).evaluate(button=>button.parentElement!.scrollIntoView({block:'start'}));
+            await content.getByRole('button',{name:'Codex 用量',exact:true}).evaluate(button=>button.parentElement!.scrollIntoView({block:'start'}));
             const list = content.getByRole('list',{name:'Agent Provider'});
             await expect(content.getByRole('table',{name:'Agent Provider'})).toHaveCount(0);
-            for (const target of [content.getByRole('button',{name:'Codex 用量'}), content.getByRole('button',{name:'Claude 用量'}),
+            for (const target of [content.getByRole('button',{name:'Codex 用量',exact:true}), content.getByRole('button',{name:'Claude 用量',exact:true}),
               content.getByRole('button',{name:'添加官方账号'}), content.getByRole('button',{name:'重新检测'}),
               list.getByRole('button',{name:/编辑 .* · Claude/}).first(), list.getByRole('button',{name:/模型/}).first()]) {
               const box = await target.boundingBox();
               expect(box?.width).toBeGreaterThanOrEqual(44);
               expect(box?.height).toBeGreaterThanOrEqual(44);
             }
-            const shortcut = content.getByRole('button',{name:'Claude 用量'});
+            const shortcut = content.getByRole('button',{name:'Claude 用量',exact:true});
             expect(await shortcut.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
             if (width !== 844) await page.screenshot({path:info.outputPath('phone-providers-'+width+'.png')});
           }
