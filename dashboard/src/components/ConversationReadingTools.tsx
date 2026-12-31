@@ -116,11 +116,8 @@ export function ConversationReadingWorkspace({ scope,enabled, phone, active, mes
     <div className="conversation-reading-layout">
       <div className="conversation-reading-main">
         {children}
-        {phone && enabled && active && messages.length > 0 && <button type="button" className="conversation-phone-outline"
-          aria-label={readingPanels.outline.name} aria-haspopup="dialog" aria-expanded={panel === 'outline'}
-          onClick={() => setPanel('outline')}>
-          <ListTree size={18} aria-hidden="true" />
-        </button>}
+        {phone && enabled && active && messages.length > 0 && <PhoneReadingRail scroll={scroll}
+          onNavigate={onNavigate} expanded={panel === 'outline'} open={() => setPanel('outline')} />}
         {!phone && enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
           hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
       </div>
@@ -130,6 +127,46 @@ export function ConversationReadingWorkspace({ scope,enabled, phone, active, mes
         revision={revision} jump={jump} onClose={close}/>}
     </div>
   </>;
+}
+
+function PhoneReadingRail({scroll, onNavigate, expanded, open}: {
+  scroll: RefObject<HTMLDivElement | null>; onNavigate: () => void; expanded: boolean; open: () => void;
+}) {
+  const slider = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const area = scroll.current, rail = slider.current;
+    if (!area || !rail) return;
+    // A long single answer needs continuous navigation too. Mirror the actual
+    // scroll range without rebuilding the message index on every touch move.
+    const sync = () => {
+      const range = area.scrollHeight - area.clientHeight;
+      rail.hidden = range <= 0;
+      rail.valueAsNumber = range > 0 ? 100 * area.scrollTop / range : 0;
+    };
+    sync();
+    area.addEventListener('scroll', sync, {passive:true});
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(area);
+    if (area.firstElementChild) observer?.observe(area.firstElementChild);
+    return () => {
+      area.removeEventListener('scroll', sync);
+      observer?.disconnect();
+    };
+  }, [scroll]);
+  return <nav className="conversation-phone-rail" aria-label="对话目录">
+    <button type="button" aria-label={readingPanels.outline.name} aria-haspopup="dialog" aria-expanded={expanded} onClick={open}>
+      <ChevronUp size={13} aria-hidden="true" />
+    </button>
+    <input ref={slider} type="range" aria-label="对话阅读位置" aria-orientation="vertical" min={0} max={100} step="any"
+      onInput={event => {
+        const area = scroll.current;
+        if (!area) return;
+        const range = area.scrollHeight - area.clientHeight;
+        const top = range * event.currentTarget.valueAsNumber / 100;
+        if (range - top > 2) onNavigate();
+        area.scrollTo({top, behavior: 'instant'});
+      }} />
+  </nav>;
 }
 
 export const ConversationNavigator=memo(function ConversationNavigator({messages,scroll,active,hasMore,loadingOlder,onLoadOlder,onNavigate}:{

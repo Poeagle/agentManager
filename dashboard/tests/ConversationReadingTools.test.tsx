@@ -43,6 +43,31 @@ describe('conversation reading controls',()=>{
     expect(screen.getByRole('button',{name:'固定章节目录'})).toBeInTheDocument();
     expect(screen.queryByRole('separator',{name:/阅读宽度/,hidden:true})).not.toBeInTheDocument();
   });
+  it('lets a phone scrub one long answer in both directions and mirrors ordinary scrolling',()=>{
+    const area=document.createElement('div');
+    Object.defineProperties(area,{scrollHeight:{value:2400},clientHeight:{value:400}});
+    area.scrollTo=vi.fn((options:ScrollToOptions)=>{area.scrollTop=options.top ?? 0;});
+    area.scrollTop=2000;
+    const navigate=vi.fn();
+    const view=render(<ConversationReadingWorkspace phone enabled active scroll={{current:area}}
+      messages={[{id:'a',role:'assistant',text:'长回复',timestamp:null}]}
+      onNavigate={navigate} hasMore={false} loadingOlder={false} onLoadOlder={async()=>false}>{null}</ConversationReadingWorkspace>);
+    const rail=screen.getByRole('slider',{name:'对话阅读位置'}) as HTMLInputElement;
+    expect(rail.valueAsNumber).toBe(100);
+    fireEvent.input(rail,{target:{value:'25'}});
+    expect(area.scrollTop).toBe(500);
+    expect(navigate).toHaveBeenCalled();
+    fireEvent.input(rail,{target:{value:'75'}});
+    expect(area.scrollTop).toBe(1500);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    area.scrollTop=400;
+    fireEvent.scroll(area);
+    expect(rail.valueAsNumber).toBe(20);
+    view.unmount();
+    area.scrollTop=0;
+    fireEvent.scroll(area);
+    expect(rail.valueAsNumber).toBe(20);
+  });
   it('measures a long conversation with one DOM scan and skips the scan at the bottom',()=>{
     const area=document.createElement('div');
     const messages:ConversationMessage[]=Array.from({length:100},(_,i)=>({id:String(i),role:'user',text:'提问 '+i,timestamp:null}));
