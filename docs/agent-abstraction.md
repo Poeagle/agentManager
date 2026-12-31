@@ -512,6 +512,8 @@ Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/ac
 
 Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准，超时拒绝。仅当前管理员本人在自己的项目中发送时沿用平台自动批准。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。
 
+Freehand 每次启动沙箱时，从项目主仓库的 `.git/worktrees` 最多检查 64 个登记项。只给同一文件所有者、目录真实、`commondir` 和双向 Git 文件相互印证的外部工作树逐个授予原路径读写权限。不会挂载工作树父目录、平台数据目录或运行环境，不跟随登记目录或 Git 文件的软链接，不执行宿主 Git 命令。单个链接失效时跳过，不清理 Git 记录。新建、切换引擎或冷恢复后可续接已有暂存与未提交改动。运行期间新增的外部工作树需在下一次启动沙箱时识别，不能仅凭隔离环境中的 `prunable` 删除工作树。宿主文件权限和仓库所有者检查仍然生效。
+
 新建使用 `session/new`，恢复时在隔离环境中按当前绑定更新模型配置后执行 `session/load`，忽略握手中的回放。公开增量、命令及结果从实时 ACP 事件读取，历史和用量从平台日志恢复。原生 `transcript.json` 允许模型自主整理，不覆盖平台归档。停止使用 `session/cancel`。不声明原生提问、插话或手动原生压缩。
 
 Pi 使用 [RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)，本机验证版本为 `@earendil-works/pi-coding-agent@1.12.0`。安装到服务账号 PATH 或 managed-tools/bin，也可设置 `AGENTMANAGER_PI_BIN`。服务端以独立的配置目录启动 `pi --mode rpc`，禁用项目扩展自动加载与启动联网。模型只连接当前 Provider 的本机转发地址。平台 HTTP MCP 按当前身份接入。启动时核对会话、模型与工具审批扩展，缺少审批扩展时拒绝接收输入。投递回执和本轮结束分别以 prompt 响应和 agent_settled 事件为准，agent_end 不结束轮次。取消使用 abort，超时关闭进程。文字增量、工具执行和用户交互经适配器进入统一对话流。

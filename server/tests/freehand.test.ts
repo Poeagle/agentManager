@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -92,7 +92,10 @@ it.runIf(mac || (process.platform === 'linux' && existsSync('/usr/bin/bwrap')))(
       : '/bin/bash';
     symlinkSync(python, join(venv, 'bin/python3'));
     vi.stubEnv('AGENTMANAGER_FREEHAND_HOME', venv);
-    const context = agentContext({ id: 'tab', agent_id: 'freehand', project_path: directory('project') });
+    const workspace = realpathSync(mkdtempSync('/tmp/agentmanager-wt-'));
+    const project = join(workspace, 'sample-app');
+    const tree = join(workspace, 'sample-worktrees', 'task 1');
+    const context = agentContext({ id: 'tab', agent_id: 'freehand', project_path: project });
     const ask = vi.fn((_id, item: Interaction) => item.reply!(item.answer({ decision: 'decline' })));
     let active = false;
     const setup = {
@@ -110,10 +113,47 @@ it.runIf(mac || (process.platform === 'linux' && existsSync('/usr/bin/bwrap')))(
     } as unknown as Setup;
     let program;
     try {
+      // A host checkout made before engine transfer. Keep both staged and untracked changes.
+      const git = (...args: string[]) => execFileSync('git', ['-C', workspace, ...args], {
+        env: { PATH: process.env.PATH, HOME: workspace, GIT_CONFIG_NOSYSTEM: '1' },
+      });
+      git('init', '-q', project);
+      git('-C', project, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+        'commit', '--allow-empty', '-qm', 'base');
+      git('-C', project, 'worktree', 'add', '-q', '-b', 'task', tree);
+      writeFileSync(join(tree, 'staged'), 'staged');
+      git('-C', tree, 'add', 'staged');
+      writeFileSync(join(tree, 'draft'), 'draft');
+      const sibling = join(workspace, 'sample-worktrees', 'unrelated');
+      mkdirSync(sibling);
+      writeFileSync(join(sibling, 'private'), 'private');
+      const registry = join(project, '.git', 'worktrees');
+      const claim = (id: string, target: string) => {
+        const admin = join(registry, id);
+        mkdirSync(admin);
+        writeFileSync(join(admin, 'commondir'), '../..\n');
+        writeFileSync(join(admin, 'gitdir'), join(target, '.git') + '\n');
+        return admin;
+      };
+      claim('unrelated', sibling);
+      writeFileSync(join(sibling, '.git'), 'gitdir: /unrelated/repo\n');
+      claim('missing', join(workspace, 'gone'));
+      const link = join(workspace, 'sample-worktrees', 'alias');
+      symlinkSync(tree, link);
+      claim('alias', link);
+      const fake = join(workspace, 'sample-worktrees', 'fake');
+      mkdirSync(fake);
+      const file = join(workspace, 'backlink');
+      writeFileSync(file, `gitdir: ${claim('fake', fake)}\n`);
+      symlinkSync(file, join(fake, '.git'));
       await expect(
         freehand.program({ ...setup, context: { ...context, projectPath: db.dir } }),
       ).rejects.toThrow('平台数据');
       program = await freehand.program(setup);
+      const grants = mac
+        ? program.args.filter(value => /^WORKTREE_\d+=/.test(value)).map(value => value.slice(value.indexOf('=') + 1))
+        : program.args.filter((_, i, args) => args[i - 1] === '--bind' && args[i + 1] === args[i]);
+      expect(grants.filter(path => path.startsWith(workspace) && path !== project)).toEqual([tree]);
       expect(JSON.stringify(program)).not.toMatch(/model-fixture|runtime-fixture/);
       const dir = mac ? program.env.AGENT_BRIDGE : program.args[program.args.indexOf('/run/octo') - 1];
       const config = join(mac ? home : dir, 'config.json');
@@ -181,6 +221,20 @@ except PermissionError:
         const mount = program.args.indexOf(attachments);
         expect(program.args.slice(mount - 1, mount + 2)).toEqual(['--ro-bind', attachments, attachments]);
       }
+      // Execute the real filesystem policy, not the ACP client or any model.
+      const end = mac ? program.args.indexOf(join(realpathSync(venv), 'bin/python3')) : program.args.indexOf('--') + 1;
+      const check = spawnSync(program.command, [
+        ...program.args.slice(0, end), '/bin/bash', '-ec', `
+          test "$(cat "$1/draft")" = draft
+          test "$(git -C "$1" show :staged)" = staged
+          git worktree list --porcelain | grep -Fx "worktree $1"
+          if git worktree list --porcelain | grep -F -A3 "worktree $1" | grep '^prunable'; then exit 1; fi
+          if cat "$2/private"; then exit 1; fi
+          echo continued > "$1/continued"
+        `, 'probe', tree, sibling,
+      ], { env: program.env, cwd: project, encoding: 'utf8', timeout: 5000 });
+      expect(check.status, check.stderr).toBe(0);
+      expect(readFileSync(join(tree, 'continued'), 'utf8')).toBe('continued\n');
       const post = (path: string) =>
         new Promise((resolve, reject) => {
           request({ socketPath: join(dir, 'api.sock'), path, method: 'POST' }, (res) => {
@@ -204,6 +258,7 @@ except PermissionError:
       expect(existsSync(dir)).toBe(false);
     } finally {
       await program?.dispose?.();
+      rmSync(workspace, { recursive: true, force: true });
       vi.unstubAllEnvs();
       db.cleanup();
     }
