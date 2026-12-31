@@ -82,8 +82,8 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   </div>;
 }
 
-type Row = {name:string;requests?:number;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];retained?:boolean;hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Row = {name:string;metrics?:Metrics;requests?:number;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
+type Report = {rows:Row[];pricing?:ApiPricing;retained?:boolean;hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -179,22 +179,33 @@ function todayRange(day:string,checked:string|null,timezone:string) {
   return start+' 起，等待今日采集';
 }
 
-async function loadAccount(account:AccountReport,day:string,signal:AbortSignal):Promise<Report|null> {
-  const range=new URLSearchParams({from:day,to:day});
-  const root=account.path+'?'+range;
-  const {usage}=account.mode==='provider'
+type ApiPricing={currency:string;useApiCost:boolean};
+
+function apiProjects(groups:ReturnType<typeof groupUsage>,pricing:ApiPricing):Row[]{
+  return groups.map(({label,metrics})=>{
+    const price=pricing.useApiCost?metrics.api_cost:undefined;
+    const coverage=pricing.useApiCost?price?.coverage:metrics.usd_coverage;
+    // Provider rows may only carry API coverage. Their fallback USD count is per model.
+    const requests=coverage?.total??metrics.usd_coverage?.total;
+    return {name:label,metrics,requests,tokens:metrics.tokens.total_tokens,
+      amount:pricing.useApiCost?price?.amount:metrics.estimated_usd,unit:pricing.currency,
+      partial:!!coverage && coverage.covered<coverage.total};
+  }).sort((a,b)=>((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
+}
+
+async function loadAccount(account:AccountReport,day:string,hourly:boolean,signal:AbortSignal):Promise<Report|null> {
+  const root=account.path+'?'+new URLSearchParams({from:day,to:day});
+  const {usage}=account.mode==='provider'&&!hourly
     ? await readProviderReport<UsageResponse>(root+'&dimension=project','all',0,'',signal)
-    : await readAccountPages(root,signal);
+    : await readAccountPages(root+(hourly?'&granularity=hour':''),signal);
   if (usage.report_pending===false) throw Error('报表生成失败');
   if (usage.report_pending || usage.initialized===false) return null;
-  const groups=usage.groups ?? groupUsage(usage.rows,'project');
-  return {partial:usage.partial,retained:usage.progress?.history_state==='retained',rows:groups.map(({label,metrics})=>{
-    const apiCost=account.mode==='provider'||usage.api_pricing?.currency ? metrics.api_cost : undefined;
-    const coverage=apiCost?.coverage ?? metrics.usd_coverage;
-    return {name:label,requests:metrics.usd_coverage?.total??metrics.api_cost?.coverage.total,tokens:metrics.tokens.total_tokens,quota:metrics.actual_quota,
-      amount:apiCost ? apiCost.amount : metrics.estimated_usd,unit:apiCost ? usage.api_pricing?.currency : 'USD',
-      partial:!!coverage && coverage.covered<coverage.total};
-  })};
+  const pricing={currency:usage.api_pricing?.currency||'USD',useApiCost:account.mode==='provider'||!!usage.api_pricing?.currency};
+  const timezone=usage.timezone||displayTimeZone;
+  const hours=hourly?{path:account.path,date:day,checked:usage.checked_at,timezone,rows:usage.rows.filter(row=>row.date===day)}:undefined;
+  return {pricing,hours,today:todayRange(day,usage.checked_at,timezone),partial:usage.partial,
+    retained:usage.progress?.history_state==='retained',
+    rows:hourly?[]:apiProjects(usage.groups??groupUsage(usage.rows,'project'),pricing)};
 }
 
 const labels={project:'项目',user:'用户'};
@@ -204,7 +215,7 @@ function toRankingRow(details:AccountRankingRow):Row{
     children:details.children?.map(toRankingRow)};
 }
 async function loadRanking(account:AccountReport,cycle:boolean,dimension:RankingDimension|'hour',day:string,signal:AbortSignal):Promise<Report|null> {
-  if(account.mode!=='quota')return loadAccount(account,day,signal);
+  if(account.mode!=='quota')return loadAccount(account,day,dimension==='hour',signal);
   const range=cycle?'view=cycle':new URLSearchParams({from:day,to:day}).toString();
   if(dimension==='hour'){
     const {usage}=await readAccountPages(account.path+'?'+range+'&view=periods&granularity=hour',signal);
@@ -261,10 +272,10 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     segment,rows:segment.rows.map(toRankingRow),observed:segment.quota,partial:segment.partial,
     today:day.slice(5)+' '+segment.start+' 至 '+segment.end,
   }:query.data;
-  const dimensions=subscription && <><div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
+  const dimensions=<>{subscription && <div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
     {rankingDimensions.map(key=><button key={key} type="button" aria-pressed={dimension===key}
       onClick={()=>setDimension(key)}>{labels[key]}</button>)}
-  </div>
+  </div>}
   {!cycle&&<div className="ranking-period ranking-reset">
     <button type="button" aria-pressed={hourly} onClick={()=>setHourly(!hourly)}>每小时</button>
   </div>}
@@ -340,11 +351,17 @@ function allocatedQuota(rows:Row[]){
 
 function AccountSummary({label,report}:{label:string;report:Report}) {
   const [expanded,setExpanded]=useState(false);
-  const {rows,cycle}=report;
+  const {rows,cycle,pricing}=report;
   const known=rows.filter(row=>row.amount!=null);
   const amount=known.length?known.reduce((n,row)=>n+row.amount!,0):null;
   const sum=rows.every(row=>row.tokens!=null)?rows.reduce((n,row)=>n+row.tokens!,0):null;
-  const requests=rows.every(row=>row.details?.requests!=null)?rows.reduce((n,row)=>n+row.details!.requests!,0):null;
+  const counts=rows.map(row=>row.details?.requests??row.requests);
+  const requests=counts.every(n=>n!=null)?counts.reduce((sum,n)=>sum+n,0):null;
+  const currency=pricing?.currency??'USD';
+  const partial=rows.some(row=>row.partial||row.amount==null);
+  const estimate=pricing&&amount!=null&&amount>0&&amount<1
+    ? (amount<0.0001?'<0.0001':amount.toFixed(4))+(partial?'*':'')
+    : formatEstimatedTokenCost(amount,currency,partial);
   const allocated=allocatedQuota(rows);
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
   return <div className="ranking-summary">
@@ -353,19 +370,21 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     <div>{rows.length>0 && <>
       <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
       {requests!=null && <span className="ranking-detail"><b style={{color:rankingColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
-      <span>预估 <b className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{formatEstimatedTokenCost(amount,'USD',rows.some(row=>row.partial))} USD</b></span>
+      <span>预估 <b title={pricing&&amount!=null?amount+' '+currency:undefined} className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{estimate} {currency}</b></span>
     </>}
       <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
         onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>
     </div>
     {expanded && <div className="ranking-notes" data-preview-interactive="">
       <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
-      <p className="ranking-detail">括号内为预估美元金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      <p className="ranking-detail">括号内为预估金额（{currency}）。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      {pricing?<p>按今日项目预估金额排序。{pricing.useApiCost?'使用 API 报表费率，实际扣费以钱包为准。':'未提供 API 计价，显示美元参考价。'}星号表示只有部分请求可计价。</p>:<>
       <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
       <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
       <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
       {cycle && allocated!=null && <p>本轮已分摊 <QuotaShare value={allocated}/></p>}
+      </>}
     </div>}
   </div>;
 }
@@ -396,9 +415,9 @@ function useRankingSwipe(onPeriod?: (cycle:boolean)=>void):ComponentProps<typeof
   };
 }
 
-function RankingNumbers({metrics,requests,partial}:{metrics:Metrics;requests?:number;partial:boolean}){
+function RankingNumbers({metrics,requests,partial,pricing}:{metrics:Metrics;pricing?:ApiPricing;requests?:number;partial:boolean}){
   const hit=recordedCachePercent(metrics.tokens);
-  const [input,cache,,,output,total]=tokenMetrics(metrics,false);
+  const [input,cache,,,output,total]=tokenMetrics(metrics,!!pricing?.useApiCost,pricing?.currency);
   const cell=({key,count,cost,amount}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
     <span style={{color:rankingColor(key==='output'?'output':'tokens',count)}}>{formatUsageTokens(count)}</span>{' '}
     <span className="ranking-cost" style={{color:rankingColor('usd',amount)}}>({cost})</span>
@@ -409,8 +428,8 @@ function RankingNumbers({metrics,requests,partial}:{metrics:Metrics;requests?:nu
     <td className="ranking-detail" style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
     {cell(output)}{cell(total)}
     <td className="ranking-compact" style={{color:rankingColor('tokens',total.count)}} title={exact(total.count)}>{formatUsageTokens(total.count)}</td>
-    <td className="ranking-compact" style={{color:rankingColor('usd',total.amount)}}>{formatEstimatedTokenCost(total.amount,'USD',partial)}</td>
-    <td style={{color:rankingColor('quota',metrics.actual_quota)}}>{dailyQuotaText(metrics.actual_quota)??'—'}</td>
+    <td className="ranking-compact" style={{color:rankingColor('usd',total.amount)}}>{formatEstimatedTokenCost(total.amount,pricing?.currency??'USD',partial)}</td>
+    {!pricing&&<td style={{color:rankingColor('quota',metrics.actual_quota)}}>{dailyQuotaText(metrics.actual_quota)??'—'}</td>}
   </>;
 }
 
@@ -422,7 +441,7 @@ function accelerationBadge(row?:AccountRankingRow) {
   return {text:count===row.requests?'加速':`加速 ${share}%`,description:`加速请求 ${exact(count)} / ${exact(row.requests)}`};
 }
 
-function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimension[];cycle?:boolean;depth?:number}){
+function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPricing;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
   const last=row.details?.last_active_ms;
@@ -434,29 +453,30 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
           kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
           countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>
-      <td className="ranking-activity">
+      {!pricing&&<td className="ranking-activity">
         {stamp?<time title={stamp} dateTime={new Date(last!).toISOString()}>
           {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
         </time>:'—'}
-      </td>
-      <RankingNumbers metrics={row.details!} requests={row.details?.requests} partial={!!row.partial}/>
+      </td>}
+      <RankingNumbers metrics={row.metrics??row.details!} pricing={pricing} requests={row.details?.requests??row.requests} partial={!!row.partial}/>
     </tr>
     {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels} cycle={cycle}/>)}
   </>;
 }
 
-function SubscriptionTable({rows,dimension,cycle,title,hourly=false}:{
+function AccountTable({rows,dimension,cycle,title,hourly=false,pricing}:{
+  pricing?:ApiPricing;
   rows:Row[];dimension:RankingDimension;cycle?:boolean;title:string;hourly?:boolean;
 }){
-  const levels=rankingOrder(dimension);
+  const levels=pricing?[dimension]:rankingOrder(dimension);
   return <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
     header={<><th>{labels[dimension]}<span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span></th>
-      <th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
+      {!pricing&&<th className="ranking-activity">活跃时间</th>}<th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
       <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
       <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
-      <th>Token<span className="ranking-detail"> (USD)</span></th><th className="ranking-compact">预估金额</th>
-      <th aria-sort="descending">{hourly?'分摊额度':'耗用额度'}</th></>}>
-    {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>)}
+      <th aria-sort={pricing?'descending':undefined}>Token<span className="ranking-detail"> ({pricing?.currency??'USD'})</span></th><th className="ranking-compact">预估金额</th>
+      {!pricing&&<th aria-sort="descending">{hourly?'分摊额度':'耗用额度'}</th>}</>}>
+    {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} pricing={pricing} cycle={cycle}/>)}
   </TableFrame>;
 }
 
@@ -486,8 +506,23 @@ function HourlyUsage({rows,timezone,partial,dimension,selection,summaryRows,onSe
     {isError?<p role="alert">无法读取{label}明细 <button onClick={()=>void refetch()}>重试</button></p>:
       !usage?<p role="status">正在读取{label}明细…</p>:
       !usage.rows.length?<p role="status">{usage.partial?'该时段用量待确认':'该时段暂无请求'}</p>:
-      <SubscriptionTable key={JSON.stringify([dimension,selection])} hourly title={'今日每小时'+label+'明细'}
+      <AccountTable key={JSON.stringify([dimension,selection])} hourly title={'今日每小时'+label+'明细'}
         dimension={dimension} rows={usage.rows.map(toRankingRow)}/>}
+  </div>;
+}
+
+function ApiHours({hours,pricing,selection,onSelect,summaryRows}:{
+  hours:NonNullable<Report['hours']>;pricing:ApiPricing;selection:UsageSelection|null;
+  onSelect:(next:UsageSelection|null)=>void;summaryRows:UsageRow[];
+}){
+  const projects=apiProjects(groupUsage(summaryRows,'project'),pricing);
+  return <div className="ranking-hours" data-preview-interactive="">
+    <UsageAnalysis accountHours hourly apiMode={pricing.useApiCost} currency={pricing.currency}
+      timezone={hours.timezone} empty={null} rows={hours.rows} summaryRows={summaryRows} selection={selection} onSelect={onSelect}/>
+    <div className="hourly-note"><strong>{selection?'选区':'全天'}项目明细</strong>
+      <span>按预估金额排序，空档无记录。</span>
+    </div>
+    <AccountTable title="今日每小时项目明细" rows={projects} dimension="project" pricing={pricing}/>
   </div>;
 }
 
@@ -512,7 +547,8 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
   const key=byQuota?'quota':'amount';
   const rows=report?.rows.slice().sort((a,b)=>
     ((b[key]??-1)-(a[key]??-1)) || ((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
-  const apiRanking=!subscription&&!personal&&!byQuota;
+  const apiRanking=!!name&&!subscription;
+  const accountRanking=subscription||apiRanking;
   const partial=report?.partial || rows?.some(row=>row.partial);
   const segments=subscription&&!cycle?splitRanking(report):undefined;
   const viewKey=hourlyDay??label+(cycle?'cycle':report?.segment?.start_ms??report?.segment?.start??'today');
@@ -524,6 +560,7 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
   else if(query.isPending || report===null)body=<p role="status">正在读取{label}用量…</p>;
   else if(hourlyDay && hours && report)body=!hours.rows.some(row=>Number.isFinite(usageTimestamp(row,true)))?
     <p role="status">{hours.rows.length?'请求时间未知，无法按小时统计':report.partial?'每小时用量暂不可用':'今日暂无每小时用量'}</p>:
+    report.pricing?<ApiHours hours={hours} pricing={report.pricing} selection={selection} summaryRows={selection?selected:hours.rows} onSelect={setRange}/>:
     <HourlyUsage {...hours} queryKey={hourlyKey!} selection={selection} summaryRows={selection?selected:hours.rows}
       onSelect={setRange} dimension={dimension} partial={report.partial} refresh={query.refetch}/>;
   else if(cycle && (!report?.cycle || Date.parse(report.cycle.reset_at)<=estimatedServerNow()))
@@ -532,34 +569,36 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking&&partial?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
-    subscription?<SubscriptionTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
+    accountRanking?<AccountTable pricing={report?.pricing} rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>{label}</th>
-        {(apiRanking||personal)&&<th aria-label="调用次数">次数</th>}{personal&&<th>缓存率</th>}
+        {personal&&<th aria-label="调用次数">次数</th>}{personal&&<th>缓存率</th>}
         <th>Token</th><th aria-sort={byQuota?undefined:'descending'}>预估金额</th>
         {byQuota&&<th aria-sort="descending">耗用额度</th>}
       </>}>
       {rows.map((row,index)=>
         personal && row.project ? <PersonalEntry key={JSON.stringify(row.project.key)} row={row} usage={row.project.usage} rank={index+1}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
-        {apiRanking&&<td>{exact(row.requests)}</td>}
         <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
         {byQuota && <td>{dailyQuotaText(row.quota)??'—'}</td>}
       </tr>)}
     </TableFrame>}
-    {apiRanking&&report?.retained&&<p>部分历史回执缺失，已保留原统计。</p>}
-    {!subscription && partial && (!report?.retained||rows?.some(row=>row.partial)) && <p>部分用量或金额尚未确认</p>}
+    {!accountRanking && partial && <p>部分用量或金额尚未确认</p>}
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
-  const dialogClass=personal?'phone-ranking account-ranking personal-ranking':subscription?'phone-ranking account-ranking':'phone-ranking';
-  const controls=subscription?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota}/>{actions}</>:actions;
-  return <Dialog dismissOnTap title={heading} hideTitle={subscription} actions={controls} onClose={onClose} size={subscription?'lg':'md'}
-    touchHandlers={touchHandlers} className={dialogClass} maxHeight={hourlyDay?undefined:"80dvh"}>
-    {subscription && <div className="ranking-toolbar">{dimensions}
+  const dialogClass=personal?'phone-ranking account-ranking personal-ranking':accountRanking?'phone-ranking account-ranking':'phone-ranking';
+  const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota}/>{actions}</>:actions;
+  return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
+    touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
+    {accountRanking && <div className="ranking-toolbar">{dimensions}
       {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
     </div>}
-    {subscription ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
+    {apiRanking&&!query.isError&&report&&<div className="ranking-source">
+      {report.retained?'部分历史回执缺失，已保留原统计。':report.partial?'部分数据待确认。':''}
+      {report.pricing?.useApiCost?'金额按 API 费率估算，以钱包实际扣费为准。':'金额为美元参考价，未提供 API 计价。'}
+    </div>}
+    {accountRanking ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
   </Dialog>;
 }
 
