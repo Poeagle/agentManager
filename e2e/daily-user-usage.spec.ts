@@ -778,7 +778,25 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});
       await expect(ranking.locator('.ranking-activity time')).toHaveAttribute('datetime',at(-1));
       await expect(ranking.getByRole('group',{name:'今日时段'})).toHaveCount(0);
+      const checkCompactHeading=async(dialog:Locator)=>{
+        const header=dialog.locator(':scope > header');
+        const dimensions=header.getByRole('group',{name:'排名维度'});
+        await expect(dimensions).toBeInViewport({ratio:1});
+        const times=header.getByText(/^重置 \d{2}-\d{2} /);
+        const range=header.getByText(/^\d{2}-\d{2} .* 至 /);
+        const resetBox=(await times.boundingBox())!,rangeBox=(await range.boundingBox())!;
+        const switcher=(await dimensions.boundingBox())!;
+        expect(Math.abs((resetBox.y+rangeBox.y+rangeBox.height)/2-switcher.y-switcher.height/2)).toBeLessThan(4);
+        if(width>=375)expect(Math.abs(resetBox.y-rangeBox.y)).toBeLessThan(4);
+        if(width===320)expect(resetBox.y+resetBox.height).toBeLessThanOrEqual(rangeBox.y);
+        expect(await header.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+        const totals=dialog.locator('.ci-metrics strong');
+        const tops=await totals.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().y));
+        expect(tops).toHaveLength(4);
+        expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(3);
+      };
       const checkHeading=async()=>{
+        if(width<=580)return checkCompactHeading(ranking);
         if(width<1004)return;
         const tops=await ranking.locator('header h3, .ranking-week span, .ranking-range span').evaluateAll(
           fields=>fields.map(field=>field.getBoundingClientRect().top));
@@ -786,7 +804,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
       };
       await checkHeading();
-      const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b').evaluateAll(nodes=>{
+      if(width<=580)await expect(ranking.locator('.ranking-summary strong')).toHaveText(['$552.65','8 点','892.6M','1,623']);
+      const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b, .ranking-summary strong').evaluateAll(nodes=>{
         const ctx=document.createElement('canvas').getContext('2d')!;
         return nodes.map(node=>{
           const color=getComputedStyle(node).color;
@@ -798,7 +817,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         });
       });
       await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===1004||width===320?'midnight':'light');
-      expect(await colors()).toEqual(['green','red','red','red','red']);
+      expect(await colors()).toEqual(width<=580?['green','red','red','green','red','red']:['green','red','red','red','red']);
       await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
@@ -847,9 +866,9 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(periods.getByRole('button',{name:'总计',pressed:true})).toBeVisible();
       const chartButton=ranking.getByRole('group',{name:'统计范围'}).getByRole('button',{name:'每小时'});
       await expect(chartButton).toBeInViewport({ratio:1});
-      await expect(chartButton.locator('svg')).toBeVisible();
+      await expect(chartButton.locator('svg')).toBeVisible({visible:width>=360});
       const dimension=ranking.getByRole('group',{name:'排名维度'});
-      expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
+      if(width>580)expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
       for(const [name,time,amount,share,calls] of [
         ['总计','00:00 至 00:42','77.35','1.50%','33'],
         ['重置前','00:00 至 00:37','75.35','1.50%','31'],
@@ -862,11 +881,18 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(ranking.getByRole('cell',{name:calls,exact:true})).toBeVisible();
         await expect(ranking.locator('td.ranking-activity')).toHaveText(name==='重置前'?'00:36':'00:41');
         await expect(ranking.locator('tbody tr td:last-child')).toHaveText(share);
-        await expect(ranking.locator('.ranking-summary')).toContainText(amount+' USD');
+        if(width<=580){
+          await expect(ranking.locator('.ranking-summary strong')).toHaveText([
+            '$'+amount,parseFloat(share)+' 点',name==='总计'?'13K':name==='重置前'?'12.45K':'550',calls,
+          ]);
+        }else{
+          await expect(ranking.locator('.ranking-summary')).toContainText(amount+' USD');
+          await expect(ranking.locator('.ranking-range')).toContainText(share);
+        }
         await expect(ranking.locator('.ranking-range')).toContainText(time);
-        await expect(ranking.locator('.ranking-range')).toContainText(share);
         await checkHeading();
-        expect(await colors()).toEqual(['green','red','green','green','green',name==='重置后'?'green':'red']);
+        const priceColor=name==='重置后'?'green':'red';
+        expect(await colors()).toEqual(width<=580?['green','red',priceColor,'green','green','green']:['green','red','green','green','green',priceColor]);
         expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await ranking.locator('.ranking-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       }
@@ -911,13 +937,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
             await page.setViewportSize({width,height:900});
           }
           await expect(hourly.locator('.ci-trend header, .hourly-note, .ci-mean, .ranking-activity').filter({visible:true})).toHaveCount(0);
-          const range=await hourly.getByText(/00:00 至 09:42/).boundingBox();
-          const switcher=await hourly.getByRole('group',{name:'排名维度'}).boundingBox();
-          const resetBox=(await reset.boundingBox())!;
-          const middle=(resetBox.y+range!.y+range!.height)/2;
-          expect(Math.abs(middle-switcher!.y-switcher!.height/2)).toBeLessThan(4);
-          if(width===390)expect(Math.abs(resetBox.y-range!.y)).toBeLessThan(4);
-          else expect(resetBox.y+resetBox.height).toBeLessThanOrEqual(range!.y);
+          await checkCompactHeading(hourly);
           const first=await hourly.getByRole('rowheader').first().boundingBox();
           const space=dialogBox!.y+dialogBox!.height-first!.y;
           expect(space).toBeGreaterThanOrEqual(9*first!.height);

@@ -15,7 +15,7 @@ import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { aggregateMetrics,groupUsage,usageUserTitle,type Metrics,type UsageRow } from './codex-usage-groups';
-import { UsageAnalysis } from './UsageAnalysis';
+import { UsageAnalysis, UsageMetric } from './UsageAnalysis';
 import { usageTimestamp, type UsageSelection } from './usage-date-range';
 import type { UsageResponse } from './ProviderUsageReport';
 import { formatUsageTokens, readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
@@ -278,17 +278,17 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     segment,rows:segment.rows.map(toRankingRow),observed:segment.quota,partial:segment.partial,
     today:day.slice(5)+' '+segment.start+' 至 '+segment.end,
   }:query.data;
-  const dimensions=<>{subscription && <div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
+  const dimensions=subscription && <div className="ranking-period" data-dimension={dimension} role="group" aria-label="排名维度">
     {rankingDimensions.map(key=><button key={key} type="button" aria-pressed={dimension===key}
       onClick={()=>setDimension(key)}>{labels[key]}</button>)}
-  </div>}
-  {segments && <div className="ranking-period ranking-reset" role="group" aria-label="今日时段">
+  </div>;
+  const resetOptions=segments && <div className="ranking-period ranking-reset" role="group" aria-label="今日时段">
     {segments.map((item,index)=><button type="button" key={item.start_ms??item.start}
       aria-pressed={segment===item} title={item.start+'–'+item.end}
       onClick={()=>setSelectedStart(item.start_ms??item.start)}>{segmentName(index,segments.length)}</button>)}
     <button type="button" aria-pressed={!segment} onClick={()=>setSelectedStart(null)}>总计</button>
-  </div>}</>;
-  return <Ranking dimension={dimension} hourlyDay={hourly?day:undefined} hourlyKey={['codex-insights',account.id,'ranking',userId]} dimensions={dimensions} title={hourly?'账号今日每小时用量':subscription?'账号'+labels[dimension]+'排名':'当前账号今日项目排名'} byQuota={subscription} query={query}
+  </div>;
+  return <Ranking resetOptions={resetOptions} dimension={dimension} hourlyDay={hourly?day:undefined} hourlyKey={['codex-insights',account.id,'ranking',userId]} dimensions={dimensions} title={hourly?'账号今日每小时用量':subscription?'账号'+labels[dimension]+'排名':'当前账号今日项目排名'} byQuota={subscription} query={query}
     name={name} actions={actions} cycle={cycle} report={report}
     wallet={account.wallet && formatDisplayTimestamp(account.wallet.checkedAt).startsWith(day) ? account.wallet : undefined}
     quota={account.quota} onPeriod={subscription?changePeriod:undefined} onClose={onClose}/>;
@@ -335,9 +335,9 @@ function AccountHeading({name,report,quota,rangeActions}:{rangeActions?:ReactNod
     used_percent:quota.usedPercent,remaining_percent:quota.remainingPercent,stale:quota.stale,
     reset_at:quota.resetsAt?new Date(quota.resetsAt*1000).toISOString():null,quota_checked_at:quota.checkedAt,
   }:null);
-  const today=report?.observed===undefined?allocatedQuota(report?.rows??[]):report.observed;
+  const today=!rangeActions && !cycle && report ? reportQuota(report) : null;
   const reset=weekly?.reset_at && <span className="ranking-reset-time">重置 {shortTime(weekly.reset_at)}</span>;
-  const inlineQuota=!!(rangeActions && report?.today && weekly);
+  const inlineQuota=!!(rangeActions && weekly);
   const identity=<>
     <h3>{name}</h3>
     {weekly && <div className="ranking-week">
@@ -348,10 +348,10 @@ function AccountHeading({name,report,quota,rangeActions}:{rangeActions?:ReactNod
   </>;
   return <div className="ranking-account">
     {inlineQuota?<div className="ranking-identity">{identity}</div>:identity}
-    {(cycle||report?.today) && <div className="ranking-range">
+    {(cycle||report?.today||rangeActions) && <div className="ranking-range">
       {inlineQuota && reset}
       <span aria-live={rangeActions?'polite':undefined}>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
-      {!cycle && (report?.segment||today!=null) && <span>{report?.segment?'本段':'今日'}耗用 <QuotaShare value={today}/></span>}
+      {!rangeActions && !cycle && (report?.segment||today!=null) && <span>{report?.segment?'本段':'今日'}耗用 <QuotaShare value={today}/></span>}
       {rangeActions}
       {weekly?.quota_checked_at && <span className="ranking-detail">额度采样 {shortTime(weekly.quota_checked_at)}</span>}
     </div>}
@@ -368,25 +368,44 @@ function allocatedQuota(rows:Row[]){
   return rows.reduce<number|null>((sum,row)=>row.quota==null?sum:(sum??0)+row.quota,null);
 }
 
-function AccountSummary({label,report}:{label:string;report:Report}) {
+function reportQuota(report:Report){
+  return report.observed===undefined?allocatedQuota(report.rows):report.observed;
+}
+
+function AccountSummary({label,report,compact}:{label:string;report:Report;compact:boolean}) {
   const [expanded,setExpanded]=useState(false);
   const {rows,cycle,pricing}=report;
   const known=rows.filter(row=>row.amount!=null);
   const amount=known.length?known.reduce((n,row)=>n+row.amount!,0):null;
-  const sum=rows.every(row=>row.tokens!=null)?rows.reduce((n,row)=>n+row.tokens!,0):null;
+  const sum=rows.length && rows.every(row=>row.tokens!=null)?rows.reduce((n,row)=>n+row.tokens!,0):null;
   const counts=rows.map(row=>row.details?.requests??row.requests);
-  const requests=counts.every(n=>n!=null)?counts.reduce((sum,n)=>sum+n,0):null;
+  const requests=counts.length && counts.every(n=>n!=null)?counts.reduce((sum,n)=>sum+n,0):null;
   const currency=pricing?.currency??'USD';
   const partial=rows.some(row=>row.partial||row.amount==null);
   const estimate=pricing&&amount!=null&&amount>0&&amount<1
     ? (amount<0.0001?'<0.0001':amount.toFixed(4))+(partial?'*':'')
     : formatEstimatedTokenCost(amount,currency,partial);
-  const allocated=allocatedQuota(rows);
+  const allocated=cycle?allocatedQuota(rows):null;
   const hit=pricing?recordedCachePercent(aggregateMetrics(rows.map(row=>row.metrics!)).tokens):null;
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
+  const discrepancy=difference!=null && Math.abs(difference)>=0.005 &&
+      <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>;
+  if(compact && !pricing){
+    const quota=cycle?allocated:reportQuota(report);
+    if(!rows.length && quota==null)return null;
+    const quotaLabel=cycle?'分摊额度':report.segment?'本段耗用':'今日耗用';
+    return <div className="ranking-summary">
+      <div className="ci-metrics">
+        <span><UsageMetric metric="amount" value={amount} currency={currency} partial={partial} color={rankingColor('usd',amount)}/></span>
+        <span><UsageMetric metric="quota" label={quotaLabel} value={quota} color={quota==null?undefined:usedColor(quota)}/></span>
+        <span><UsageMetric metric="tokens" value={sum} showTokens color={rankingColor('tokens',sum)}/></span>
+        <span><UsageMetric metric="requests" value={requests} color={rankingColor('requests',requests)}/></span>
+      </div>
+      {discrepancy}
+    </div>;
+  }
   return <div className="ranking-summary">
-    {difference!=null && Math.abs(difference)>=0.005 &&
-      <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>}
+    {discrepancy}
     <div>{rows.length>0 && <>
       {pricing && <><strong>今日平台用量</strong><span>{rows.length} 个项目</span></>}
       <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
@@ -587,8 +606,8 @@ function UpstreamToday({wallet}:{wallet:AccountReport['wallet']}) {
   </div>;
 }
 
-function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimensions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
-  title:string;wallet?:AccountReport['wallet'];hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
+function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimensions,resetOptions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
+  title:string;wallet?:AccountReport['wallet'];hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;resetOptions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
   onPeriod?:(cycle:boolean)=>void;quota?:AgentWeeklyQuota|null;
   query:{isError:boolean;isPending:boolean;refetch:()=>unknown};
 }) {
@@ -655,8 +674,8 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
   const dialogClass=['phone-ranking', (personal||accountRanking)&&'account-ranking', personal&&'personal-ranking',
-    apiRanking&&'api-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
-  const rangeActions=compactHours && <>
+    apiRanking&&'api-ranking', narrow&&accountRanking&&'compact-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
+  const rangeActions=narrow && (dimensions||selection) && <>
     {selection&&<button type="button" className="ranking-clear" aria-label="清除选区" title="查看全天" onClick={event=>{
       event.currentTarget.closest('[role=dialog]')?.querySelector<HTMLElement>('[role=slider]')?.focus({preventScroll:true});
       setRange(null);
@@ -666,8 +685,8 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota} rangeActions={rangeActions}/>{actions}</>:actions;
   return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
     touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
-    {accountRanking && !compactHours && <div className="ranking-toolbar">{dimensions}
-      {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary key={viewKey} label={label} report={report}/>}
+    {accountRanking && !compactHours && <div className="ranking-toolbar">{!narrow && dimensions}{resetOptions}
+      {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
     </div>}
     {apiRanking&&!compactHours&&!query.isError&&report&&<div className="ranking-source">
       {!hourlyDay && <UpstreamToday wallet={wallet}/>}

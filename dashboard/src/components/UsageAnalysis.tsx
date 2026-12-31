@@ -28,6 +28,15 @@ function format(key:Metric, value:number|null, currency?:string) {
  return compact.format(value);
 }
 
+export function UsageMetric({metric,value,currency,partial,showTokens,label,color}:{
+ metric:Metric;value:number|null;currency?:string;partial?:boolean;showTokens?:boolean;label?:string;color?:string;
+}) {
+ return <>
+  <span>{label??labels[metric]}{partial&&value!=null?' *':''}</span>
+  <strong style={{color}} title={showTokens&&metric==='tokens'?value?.toLocaleString('en-US')+' Token':undefined}>{format(metric,value,currency)}</strong>
+ </>;
+}
+
 function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
  let item=map.get(id);
  if (!item) {
@@ -379,8 +388,7 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
  return <div className="ci-analysis" data-metric={metric}>
   <div className="ci-metrics">
    {rates.map(({key,mean})=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>
-    <span>{labels[key]}{incomplete.has(key)&&totals[key]!=null?' *':''}</span>
-    <strong title={accountHours&&key==='tokens'?totals[key]?.toLocaleString('en-US')+' Token':undefined}>{format(key,totals[key],currency)}</strong>
+    <UsageMetric metric={key} value={totals[key]} partial={incomplete.has(key)} currency={currency} showTokens={accountHours}/>
     {!accountHours&&<span>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>}
    </button>)}
   </div>
