@@ -918,8 +918,8 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
     checkedAt:new Date(Date.now()+(url.includes('other')?1000:0)).toISOString(),
   }:{
     usage:{partial:true,progress:{history_state:'retained'},api_pricing:{currency:'CNY'},rows:[{project_name:'Project',cwd:'/fixture',date:'2026-12-31',
-      api_cost:{amount:0.034821072,coverage:{total:12,covered:8}},
-      tokens:{total_tokens:249613},usd_coverage:{total:12,covered:8},estimated_usd:0.19}]},
+      api_cost:{amount:0.034821072,coverage:{total:12,covered:8},breakdown:{input:0.03,cache:0.003,output:0.001821072,reasoning:null}},
+      tokens:{total_tokens:249613,input_tokens:249000,cached_input_tokens:199200,output_tokens:613},usd_coverage:{total:12,covered:8},estimated_usd:0.19}]},
   });
   render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={agent_id==='freehand'}
     session={{agent_id,cli_type:agent_id,agent_environment_id:id,agent_account_label:'Team'} as Session}/></QueryClientProvider>);
@@ -932,6 +932,16 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(dialog.getByRole('columnheader',{name:/Token.*CNY/})).toBeVisible();
   expect(dialog.getByText(/0.0348\* CNY/)).toBeVisible();
   expect(dialog.getByText('今日平台用量')).toBeVisible();
+  expect(dialog.getByText('缓存率 80.00%')).toBeVisible();
+  fireEvent.click(dialog.getByRole('button',{name:'展开 Project'}));
+  const detail=dialog.getByRole('group',{name:'Project 用量明细'});
+  expect(detail).toHaveTextContent('49,800');
+  expect(detail).toHaveTextContent('199,200');
+  expect(detail).toHaveTextContent('0.001821072');
+  expect(detail).toHaveTextContent('0.034821072');
+  expect(detail).toHaveTextContent('已计价 8 / 12');
+  fireEvent.click(dialog.getByRole('button',{name:'收起 Project'}));
+  expect(detail).not.toBeInTheDocument();
   expect(dialog.getByText(/4 次未计价/)).toBeVisible();
   expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('8.5234 USD');
   expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('1,655 次请求');

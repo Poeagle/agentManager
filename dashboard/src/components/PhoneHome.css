@@ -493,6 +493,23 @@
   .ranking-account > div { column-gap: 6px; }
   .ranking-summary > div { column-gap: 6px; }
 }
+.ranking-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 5px clamp(6px, 3vw, 24px);
+  padding: 4px 6px;
+  font-size: var(--text-ui-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.ranking-breakdown > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.ranking-breakdown dd { text-align: right; overflow-wrap: anywhere; }
+.ranking-breakdown dd:last-child { color: var(--text-secondary); }
+.ranking-breakdown > div:first-child { color: var(--text-secondary); font-size: var(--text-ui-11); }
+.ranking-breakdown > div:last-child { border-top: 1px solid var(--border); padding-top: 5px; font-weight: 600; }
+@media (max-width: 359px) {
+  .ranking-breakdown { font-size: var(--text-ui-11); padding-inline: 2px; }
+}
 .ranking-cost { color: var(--text-secondary); font-size: var(--text-ui-12); }
 @media (min-width: 880px) and (max-width: 979px) {
   .ranking-cost { display: block; }

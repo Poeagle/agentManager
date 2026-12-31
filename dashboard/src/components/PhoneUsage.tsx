@@ -367,14 +367,16 @@ function AccountSummary({label,report}:{label:string;report:Report}) {
     ? (amount<0.0001?'<0.0001':amount.toFixed(4))+(partial?'*':'')
     : formatEstimatedTokenCost(amount,currency,partial);
   const allocated=allocatedQuota(rows);
+  const hit=pricing?recordedCachePercent(aggregateMetrics(rows.map(row=>row.metrics!)).tokens):null;
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
   return <div className="ranking-summary">
     {difference!=null && Math.abs(difference)>=0.005 &&
       <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>}
     <div>{rows.length>0 && <>
-      {pricing && <strong>今日平台用量</strong>}
+      {pricing && <><strong>今日平台用量</strong><span>{rows.length} 个项目</span></>}
       <span title={exact(sum)}><b style={{color:rankingColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
       {requests!=null && <span className={pricing?undefined:"ranking-detail"}><b style={{color:rankingColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
+      {hit!=null && <span style={{color:usedColor(hit)}}>缓存率 {hit.toFixed(2)}%</span>}
     </>}
       <span className="ranking-estimate">
         {rows.length>0 && <span>预估 <b title={pricing&&amount!=null?amount+' '+currency:undefined} className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{estimate} {currency}</b></span>}
@@ -432,7 +434,7 @@ function RankingNumbers({metrics,requests,partial,pricing}:{metrics:Metrics;pric
   return <>
     <td style={{color:rankingColor('requests',requests)}}>{exact(requests)}</td>
     {cell(input)}{cell(cache)}
-    <td className="ranking-detail" style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+    <td className={pricing?undefined:"ranking-detail"} style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
     {cell(output)}{cell(total)}
     <td className="ranking-compact" style={{color:rankingColor('tokens',total.count)}} title={exact(total.count)}>{formatUsageTokens(total.count)}</td>
     <td className="ranking-compact" style={{color:rankingColor('usd',total.amount)}}>{formatEstimatedTokenCost(total.amount,pricing?.currency??'USD',partial)}</td>
@@ -448,6 +450,27 @@ function accelerationBadge(row?:AccountRankingRow) {
   return {text:count===row.requests?'加速':`加速 ${share}%`,description:`加速请求 ${exact(count)} / ${exact(row.requests)}`};
 }
 
+const preciseCost=new Intl.NumberFormat('en-US',{maximumSignificantDigits:14});
+function ProjectBreakdown({name,metrics,pricing}:{name:string;metrics:Metrics;pricing:ApiPricing}) {
+  const {currency,useApiCost}=pricing;
+  const coverage=useApiCost?metrics.api_cost?.coverage:metrics.usd_coverage;
+  const [,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
+  const line=(label:string,part:typeof total)=><div>
+    <dt>{label}</dt>
+    <dd>{exact(part.count)}</dd>
+    <dd>{part.amount==null?'—':preciseCost.format(part.amount)}</dd>
+  </div>;
+  return <dl className="ranking-breakdown" role="group" aria-label={name+' 用量明细'}>
+    <div><dt>{coverage?`已计价 ${exact(coverage.covered)} / ${exact(coverage.total)}`:'计价覆盖未知'}</dt>
+      <dd>Token</dd><dd>预估金额 ({currency})</dd></div>
+    {line('未缓存输入',uncached)}
+    {line('缓存输入',cache)}
+    {line('输出',output)}
+    {(reasoning.count!=null||reasoning.amount!=null)&&line('其中推理',reasoning)}
+    {line('合计',total)}
+  </dl>;
+}
+
 function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPricing;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
@@ -457,7 +480,7 @@ function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPr
     <tr data-depth={depth}>
       <th scope="row" aria-label={row.name}>
         <UsageTreeLabel badge={kind==='project'?accelerationBadge(row.details):undefined} label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
-          kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
+          kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0} expandable={!!pricing}
           countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>
       {!pricing&&<td className="ranking-activity">
@@ -467,6 +490,11 @@ function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPr
       </td>}
       <RankingNumbers metrics={row.metrics??row.details!} pricing={pricing} requests={row.details?.requests??row.requests} partial={!!row.partial}/>
     </tr>
+    {open && pricing && row.metrics && <tr data-depth="1">
+      <TableSpanningCell columnCount={8} data-preview-interactive="">
+        <ProjectBreakdown name={row.name} metrics={row.metrics} pricing={pricing}/>
+      </TableSpanningCell>
+    </tr>}
     {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels} cycle={cycle}/>)}
   </>;
 }
@@ -480,7 +508,7 @@ function AccountTable({rows,dimension,cycle,title,hourly=false,pricing}:{
     header={<><th>{labels[dimension]}<span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span></th>
       {!pricing&&<th className="ranking-activity">活跃时间</th>}<th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
       <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
-      <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
+      <th className={pricing?undefined:"ranking-detail"} title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
       <th aria-sort={pricing?'descending':undefined}>Token<span className="ranking-detail"> ({pricing?.currency??'USD'})</span></th><th className="ranking-compact">预估金额</th>
       {!pricing&&<th aria-sort="descending">{hourly?'分摊额度':'耗用额度'}</th>}</>}>
     {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} pricing={pricing} cycle={cycle}/>)}
@@ -564,7 +592,7 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   const key=byQuota?'quota':'amount';
   const rows=report?.rows.slice().sort((a,b)=>
     ((b[key]??-1)-(a[key]??-1)) || ((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
-  const apiRanking=!!name&&!subscription;
+  const apiRanking=name!==undefined&&!subscription;
   const accountRanking=subscription||apiRanking;
   const missing=report?.pricing?.useApiCost && rows?.reduce((sum,row)=>{
     const coverage=row.metrics?.api_cost?.coverage;

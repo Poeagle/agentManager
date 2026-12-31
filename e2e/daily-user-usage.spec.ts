@@ -966,6 +966,51 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
 
 test.describe('personal phone ranking',()=>{
   test.use({hasTouch:true});
+  test('opens API project costs from the touch chat footer',async({page},info)=>{
+    const tab='touch-api-ranking';
+    await reportProject(page,tab,true);
+    const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+    try {
+      db.prepare("UPDATE sessions SET status='running',agent_session_host='managed' WHERE id=?").run(tab);
+    } finally {db.close();}
+    await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+      {id:'native',name:'Demo · gpt',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
+    ]}}));
+    await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{
+      status:'available',amount:73.39,currency:'USD',todayActualCost:2.631,todayRequests:856,checkedAt:new Date().toISOString(),
+    }}));
+    await page.route('**/api/codex/environments/native/insights?from=*',route=>{
+      const date=new URL(route.request().url()).searchParams.get('from');
+      return route.fulfill({json:{usage:{initialized:true,api_pricing:{currency:'USD'},checked_at:date+'T13:37:00+08:00',rows:[
+        {date,project_name:'octoally-app',cwd:'/fixture/app',tokens:{input_tokens:51000000,cached_input_tokens:49000000,output_tokens:10000,total_tokens:51010000,reasoning_output_tokens:3200},
+          api_cost:{amount:2.5917,coverage:{total:844,covered:842},breakdown:{input:1.2,cache:1.176,output:0.2157,reasoning:0.06}}},
+        {date,project_name:'dolphindb_manager',cwd:'/fixture/db',tokens:{input_tokens:249000,cached_input_tokens:199200,output_tokens:613,total_tokens:249613},
+          api_cost:{amount:0.034821072,coverage:{total:12,covered:12},breakdown:{input:0.03,cache:0.003,output:0.001821072,reasoning:null}}},
+      ]}}});
+    });
+    await page.setViewportSize({width:393,height:852});
+    await page.goto('/');
+    const groups=page.getByRole('list',{name:'我的项目'});
+    await groups.getByRole('button',{name:tab,exact:true}).tap();
+    await groups.getByRole('list',{name:tab+'的 agent'}).getByRole('button').first().tap();
+    await page.getByRole('button',{name:/查看今日项目排名/}).tap();
+    const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+    await expect(dialog.getByText('今日平台用量')).toBeVisible();
+    await expect(dialog.getByText('80.00%',{exact:true})).toBeVisible();
+    await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
+    await expect(dialog.getByText('已计价 842 / 844')).toBeVisible();
+    await dialog.getByRole('button',{name:'展开 dolphindb_manager'}).tap();
+    await expect(dialog.getByText('0.034821072',{exact:true})).toBeVisible();
+    for (const width of [393,320]) {
+      await page.setViewportSize({width,height:852});
+      await expect(dialog.getByText('0.001821072')).toBeInViewport({ratio:1});
+      expect(await dialog.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      await dialog.screenshot({path:info.outputPath('touch-account-'+width+'.png')});
+    }
+    await dialog.getByRole('button',{name:'收起 octoally-app'}).tap();
+    await expect(dialog.getByText('已计价 842 / 844')).toHaveCount(0);
+  });
+
   test('keeps projects on one line and expands costs inside the dialog',async({page},info)=>{
     const tab='personal-ranking';
     await reportProject(page,tab,true);
@@ -1076,6 +1121,12 @@ test('shared API project ranking shows calls and separates retained history in P
       const bounds=(await plot.boundingBox())!;
       await plot.click({position:{x:bounds.width*.25,y:bounds.height/2}});
       await expect(hourly.getByRole('cell',{name:'2',exact:true})).toBeVisible();
+      await hourly.getByRole('button',{name:'展开 Demo Project'}).click();
+      const detail=hourly.getByRole('group',{name:'Demo Project 用量明细'});
+      await expect(detail).toContainText('已计价 2 / 2');
+      await expect(detail).toContainText('0.004777616');
+      await expect(detail).not.toContainText('0.034821072');
+      await hourly.getByRole('button',{name:'收起 Demo Project'}).click();
       await expect(hourly.getByRole('button',{name:/Token 总量/})).toContainText('22.84K');
       await expect(hourly.getByRole('button',{name:/分摊额度/})).toHaveCount(0);
       expect(await hourly.boundingBox()).toEqual(frame);
