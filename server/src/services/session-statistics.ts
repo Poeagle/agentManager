@@ -925,10 +925,20 @@ export function readTabUsageIntervals(context: AgentContext, {source,parent,befo
   return {...page,rows,next_before:next ? json([next,null]) : null};
 }
 
+// Decoding a file requires a codec; reading already recorded requests does not.
+function reportSource(context: AgentContext) {
+  if (!context.nativeId) return null;
+  const agent = agentForSession(context.session).descriptor.id;
+  const key = factId(agent, context.session.agent_environment_id || 'native', context.nativeId);
+  return {db:getDb(), key, owner:context.session.created_by_user_id ?? null};
+}
+
 /** Read in the same transaction as the aggregate, including retained bindings
  * without receipts and sources predating the revision triggers. */
 export function tabReportRevision(context: AgentContext) {
-  const current=sourceFor(context);
+  // A separate journal can advance without updating the native receipt revision.
+  if (agentForSession(context.session).statistics.settledTurns) return null;
+  const current=reportSource(context);
   if(!current)return null;
   const {db,key}=current;
   const scope={current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
@@ -938,11 +948,14 @@ export function tabReportRevision(context: AgentContext) {
 
 /** Sort and filter across every retained binding. Expand historical rows through the same scoped ids. */
 export function readTabUsageReport(context: AgentContext, query: TabUsageReportQuery): UsageReportPage | null {
-  const current=sourceFor(context);
+  const current=reportSource(context);
   if (!current) return null;
   const {db,key}=current;
   const scope={current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
-  if (query.view!=='interval') return readTabRequestUsageReport(db,scope,query);
+  if (query.view!=='interval') {
+    const turns=agentForSession(context.session).statistics.settledTurns?.(context);
+    return turns===null ? null : readTabRequestUsageReport(db,scope,query,turns);
+  }
   if (query.parent) {
     const match=/^([a-f0-9]{32}):(open|final:[a-f0-9]{32}|progress:(?:open|[a-f0-9]{32}):\d+)$/.exec(query.parent);
     if (!match) return null;

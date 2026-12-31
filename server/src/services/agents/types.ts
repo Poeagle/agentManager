@@ -746,7 +746,12 @@ export interface AgentTelemetryPort {
 }
 /** Native occupancy and estimated text categories have distinct denominators. */
 export type AgentContextBreakdown = import('../../shared/context-breakdown.js').ContextBreakdown<AgentControls['usage']>;
+export type SettledTurn = Pick<AgentStatistics,'item_at'|'tokens'|'requests'|'cost'|'tool_calls'|'tool_rounds'>;
+
 export interface AgentStatisticsPort {
+  /** For adapters with a separate per-turn journal instead of the native request ledger.
+   * Return only final settlements, never progress. null means ownership could not be verified. */
+  settledTurns?(context:AgentContext): SettledTurn[] | null;
   /** Allocate observed weekly quota to this subscription's recorded cost for whole hours. */
   estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number, segment:{source:string;after:number;through:number}):Promise<number|null>;
   /** Public reporting IDs are unique across agents. Aliases belong only to this agent's receipts. */

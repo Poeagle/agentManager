@@ -325,6 +325,7 @@ it('counts one name per URL without replacing conflicting credentials or leaking
     { id: 'second', api_key_id: group.keys[0].id },
   ];
   expect(uniqueKeyChoices(choices)).toEqual([choices[0]]);
+  expect(uniqueKeyChoices(choices,undefined,undefined,true)).toEqual([choices[0]]);
   expect(uniqueKeyChoices(choices.map(choice=>({...choice,balance_group:'same-wallet-report'})))).toHaveLength(2);
   expect(uniqueKeyChoices([choices[1]])).toEqual([choices[1]]);
   const changed = await write({
@@ -482,6 +483,8 @@ it('moves only the confirmed native and local bindings to one editable library k
     expect(uniqueKeyChoices(choices(agent)), agent).toMatchObject([{defaultModel}]);
   }
   const picker = choices('freehand');
+  expect(uniqueKeyChoices(picker,undefined,undefined,true)).toMatchObject([{binding_aliases:expect.arrayContaining(['provider:native'])}]);
+  expect(uniqueKeyChoices(picker.filter(p=>p.id!=='provider:native'),undefined,undefined,true)[0]).not.toHaveProperty('binding_aliases',expect.arrayContaining(['provider:native']));
   expect(uniqueKeyChoices(picker).map(p=>p.id)).toEqual(['provider:'+id]);
   expect(uniqueKeyChoices(picker,undefined,'provider:native').map(p=>p.id)).toEqual(['provider:native']);
   expect(uniqueKeyChoices(picker.filter(p=>p.id==='provider:native')).map(p=>p.id)).toEqual(['provider:native']);

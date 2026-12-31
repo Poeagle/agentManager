@@ -269,7 +269,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     return {agents:agentDescriptors().map(agent=>{
       const {environment,launch}=getAgent(agent.id);
       const choices=environment?.choices;
-      return {...agent, ...(agent.id===defaultProjectAgent && {project_default:true}), ...(choices && {launch_providers:uniqueKeyChoices(choices(userId),inventory)}),
+      return {...agent, ...(agent.id===defaultProjectAgent && {project_default:true}), ...(choices && {launch_providers:uniqueKeyChoices(choices(userId),inventory,undefined,true)}),
         ...(launch.idlePool && {idle_prepare:true,idle_default_environment:launch.defaultEnvironmentId})};
     }),
       projects: projects.map(({owner_key,owner_name,owner_display,...project}) => {

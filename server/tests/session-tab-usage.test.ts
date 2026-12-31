@@ -1,3 +1,4 @@
+import {Journal, homeFor} from '../src/services/agents/stdio/history.js';
 import {splitStatistics,statisticsSchema} from '../src/db/statistics-database.js';
 import {registerStatisticsCodec} from '../src/db/statistics-storage.js';
 import { unlink, writeFile } from 'node:fs/promises';
@@ -67,6 +68,46 @@ it('keeps lifetime usage through a native restart, account fork, transcript clea
   expect(readTabUsage(getSession('work')!)).toMatchObject({total_tokens:150,costs:[{unit:'credits',amount:30}],complete:true});
   const independent=tab('plus','blank');
   expect(readTabUsage(independent)).toBeNull();
+});
+
+it.each(['freehand','pi','opencode','deepseek'])('keeps retained receipts visible after switching to %s',agent=>{
+  tab('switch','native-first');
+  const old=receipt('native-first',100,1,'USD');
+  const archived=snapshotConversation('switch');
+  activateFreshConversation('switch',archived,'native-next');
+  const insert=getDb().prepare(`INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)`);
+  insert.run(old,'old',1,JSON.stringify({id:'old',at:'2026-12-01T02:00:00Z',tokens:{total_tokens:100},cost:{unit:'USD',amount:1,complete:true}}));
+  getDb().prepare('UPDATE sessions SET agent_id=?,cli_type=? WHERE id=?').run(agent,agent,'switch');
+  const current=sessionAgentContext(getSession('switch')!);
+  const query=tabUsageReportQuery.parse({view:'total',timezone:'Asia/Shanghai',from:'2026-12-01',to:'2026-12-01'});
+  expect(readTabUsageReport(current,query)?.rows[0]?.usage).toMatchObject({tokens:{total_tokens:100},requests:1,cost:{amount:1}});
+});
+
+it.each(['freehand','pi','opencode','deepseek'])('adds settled %s turns once to retained receipts and isolates ownership',agent=>{
+  const id='acfe0000-0000-0000-0000-000000000001';
+  tab('journal','native-first');
+  const old=receipt('native-first',100,1,'USD');
+  const archived=snapshotConversation('journal');
+  activateFreshConversation('journal',archived,id);
+  const at='2026-12-01T16:01:00Z';
+  getDb().prepare(`INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)`)
+    .run(old,'old',1,JSON.stringify({id:'old',at,tokens:{total_tokens:100},cost:{unit:'USD',amount:1,complete:true}}));
+  getDb().prepare("UPDATE sessions SET agent_id=?,cli_type=?,agent_environment_id='fixture' WHERE id='journal'").run(agent,agent);
+  const context=sessionAgentContext(getSession('journal')!);
+  const log=new Journal(homeFor(agent,id),true);
+  const query=tabUsageReportQuery.parse({view:'total',timezone:'Asia/Shanghai',from:'2026-12-02',to:'2026-12-02'});
+  const read=()=>readTabUsageReport(context,query)?.rows[0]?.usage;
+  try {
+    log.bind({owner,remote:'fixture',environment:'fixture',model:'test'});
+    const stats={turn_id:'turn',sequence:1,item_at:at,requests:3,tokens:{total_tokens:200},cost:{amount:2,unit:'USD',complete:true},complete:true,tool_calls:1,tool_rounds:1};
+    const reply={id:'reply',role:'assistant',content:'',statistics:stats} as const;
+    log.save({...reply,id:'progress',phase:'commentary'});
+    log.save({...reply,id:'yesterday',statistics:{...stats,turn_id:'previous',item_at:'2026-12-01T15:59:00Z'}});
+    expect(read()).toMatchObject({requests:1,tokens:{total_tokens:100}});
+    log.save(reply);
+    for(let n=0;n<2;n++) expect(read()).toMatchObject({requests:4,tokens:{total_tokens:300},cost:{amount:3}});
+    expect(readTabUsageReport({...context,session:{...context.session,created_by_user_id:'not-owner'}},query)).toBeNull();
+  } finally {log.close();}
 });
 
 it('returns lifetime list usage matching the agent usage report across retained and inherited bindings', () => {

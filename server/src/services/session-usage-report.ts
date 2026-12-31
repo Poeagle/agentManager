@@ -2,7 +2,7 @@ import {statisticsSchemas} from '../db/statistics-database.js';
 import type Database from 'better-sqlite3';
 import { completeDailyEvidence, dailyFact } from './daily-usage-facts.js';
 import { z } from 'zod';
-import type { AgentCostEstimate, AgentStatisticsInterval } from './agents/types.js';
+import type { AgentCostEstimate, AgentStatisticsInterval, SettledTurn } from './agents/types.js';
 import type { NativeRequestFact, SessionTokens } from './agents/session-facts.js';
 import { consistentUsage } from './agents/session-fact-values.js';
 import { countRequest, emptyCounter, recordedInterval } from './session-statistics-totals.js';
@@ -252,7 +252,8 @@ export function usageFactsSql(db:Database.Database,mode:'lifetime'|'hour'|'group
   }).join(' UNION ALL ');
 }
 
-export function readTabRequestUsageReport(db: Database.Database, scope: TabUsageSourceScope, query: TabUsageReportQuery): UsageReportPage {
+export function readTabRequestUsageReport(db: Database.Database, scope: TabUsageSourceScope, query: TabUsageReportQuery,
+  turns?:SettledTurn[]): UsageReportPage {
   if (query.view==='interval') return {rows:[],next_offset:null};
   registerUsageReportTime(db,query.timezone);
   registerUsageAggregate(db);
@@ -279,7 +280,12 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
   // A local-day bucket can feed any coarser dimension. Hourly views
   // still need individual receipt times (including repeated DST hours).
-  const source=usageFactsSql(db,query.view==='hour'?'hour':'grouped');
+  let source=usageFactsSql(db,query.view==='hour'?'hour':'grouped');
+  if (turns?.length) {
+    params.turns=JSON.stringify(turns);
+    source+=` UNION ALL SELECT @current,value,json_extract(value,'$.tool_calls'),json_extract(value,'$.item_at'),
+      json_extract(value,'$.requests'),json_extract(value,'$.tool_rounds') FROM json_each(@turns)`;
+  }
   const sql = `${tabUsageSourcesSql}, facts AS (${source}), receipts AS (
     SELECT fact,tool_calls,at,requests,tool_rounds,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,

@@ -100,8 +100,10 @@ function SharedAccount({session,phone,user}: {session:Session;phone?:boolean;use
   const permissions=useQuery<MyPermissions>({queryKey:['rbac-me'],queryFn:skipToken});
   const projects=useQuery<{agents?:AgentDescriptor[]}>({queryKey:['projects'],queryFn:skipToken});
   const agent=sessionAgent(session);
-  const choice=projects.data?.agents?.find(item=>item.id===agent.id)?.launch_providers
-    ?.find(item=>item.id===session.agent_environment_id);
+  const binding=session.agent_environment_id;
+  const choices=projects.data?.agents?.find(item=>item.id===agent.id)?.launch_providers;
+  const bound=choices?.filter(item=>binding && (item.id===binding || item.binding_aliases?.includes(binding)));
+  const choice=bound?.length===1 ? bound[0] : undefined;
   const key=!permissions.isError && hasPermission(permissions.data,'agent_api') && !projects.isError && choice?.api_key_id;
   const {query,enabled}=useCodexProviderList(!!key);
   const matches=key && !query.isError ? enabled.filter(item=>item.api_key_id===key) : [];

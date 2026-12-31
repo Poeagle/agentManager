@@ -902,6 +902,25 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   vi.mocked(fetchJSON).mockReset();
 });
 
+it.each([true,false])('reopens the authorized wallet after a historical binding was merged (phone=%s)',async phone=>{
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  client.setQueryData(['projects'],{agents:[{id:'freehand',launch_providers:[{id:'provider:new',api_key_id:'new',binding_aliases:['provider:native']}]}]});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('provider:new',{kind:'provider',can_control:true,auth_mode:'api',api_key_id:'new',balance_group:'wallet'})]});
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{
+    status:'available',amount:7,currency:'USD',todayActualCost:2,todayRequests:10,checkedAt:new Date().toISOString(),
+  }:{usage:{rows:[]}});
+  render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={phone}
+    session={{agent_id:'freehand',cli_type:'freehand',agent_environment_id:'provider:native',agent_account_label:'Team'} as Session}/></QueryClientProvider>);
+  const button=await screen.findByRole('button',{name:/余额 .*7.*查看今日项目排名/});
+  fireEvent.click(button);
+  expect(await screen.findByRole('dialog')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:/关闭当前账号今日项目排名/}));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(button);
+  expect(await screen.findByRole('dialog')).toBeVisible();
+});
+
 it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the same API project ranking from %s',async agent_id=>{
   client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});

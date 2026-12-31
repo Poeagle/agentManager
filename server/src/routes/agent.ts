@@ -96,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.77.0',
+    version:'7.78.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -178,7 +178,7 @@ export function getAgentApiContract() {
         path: '/api/projects', resource: 'project', operations: ['list'],
         keywords: ['查找项目', '项目列表', '列出项目', '可访问项目', 'OpenCode ACP', 'DeepSeek Harness SDK', 'dsh', 'Pi Coding Agent', 'launch_providers', '跨引擎订阅账号', 'Pi 使用 Codex 账号','Freehand 使用 Codex 账号', 'Grok 订阅', 'Gemini 订阅'],
         description: 'List projects visible to the authenticated user. Each project includes tool_access flags: can_session, can_terminal, and session_clients.',
-        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional idle_prepare for browser prewarming and launch_providers (authorized id, name, models, defaultModel, optional api_key_id for matching sources across engines and optional reasoning_efforts keyed by model. Includes compatible shared API keys and verified subscription accounts). Intersect with project session_clients.' },
+        response: { projects: 'Project[] with tool_access', agents:'Registered engines with optional idle_prepare for browser prewarming and launch_providers (authorized id, name, models, defaultModel, optional api_key_id for matching sources across engines, optional binding_aliases listing authorized historical environment IDs for the same credential (match only; launch with id) and optional reasoning_efforts keyed by model. Includes compatible shared API keys and verified subscription accounts). Intersect with project session_clients.' },
       },
       {
         category: 'Projects',
@@ -352,7 +352,7 @@ export function getAgentApiContract() {
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-report', resource: 'conversation', operations: ['usage_report'],
         keywords: ['agent 累计按模型用量', '多维度用量统计', '逐区间排序筛选', 'agent lifetime usage report'],
-        description: 'Analyze stored usage across the current and retained conversations of one accessible agent. Access is checked again before returning. A 503 indicates temporary unavailability. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
+        description: 'Analyze stored usage across the current and retained conversations of one accessible agent. Access is checked again before returning. A 503 indicates temporary unavailability. Non-interval reports include settled turns from the current managed journal by closing time, not live progress. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
         request: { query: {type:'JSON-encoded query parameter',required:true,description:
           'view: interval, hour, day, week, month, total, model, speed, or models. Optional timezone (IANA, default UTC), inclusive from/to (YYYY-MM-DD), sort {key,direction:asc|desc}, filters {column:{text?,min?,max?,missing?}}, and offset from next_offset. Columns: label, detail, input, cached, uncached, hit, reasoning, output, total, round, call, cost. Numeric filters apply to root rows. Group label text matches request dimensions before aggregation. Sort applies at each level. Expand using a row’s group array for aggregate views or parent=id for interval view.'} },
         response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each row has usage coverage and an optional cost breakdown for uncached input, cached input, output, and reasoning. Credits including their breakdown are converted to USD equivalent in grouped views. Mixed currencies are listed separately with their own breakdowns.'},

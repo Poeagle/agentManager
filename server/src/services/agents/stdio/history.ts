@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { config } from '../../../config.js';
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
-import type { AgentContext, AgentHistoryQuery, AgentMessage } from '../types.js';
+import type { AgentContext, AgentHistoryQuery, AgentMessage, SettledTurn } from '../types.js';
 
 // The platform handle names an isolated installation home. The engine's opaque
 // ID stays in the journal, never in a filesystem path.
@@ -255,6 +255,31 @@ export function storedContext(agent: string, c: AgentContext) {
     return log.contextReceipt();
   } finally { log.close(); }
 }
+// The report worker never upgrades journals or loads message content. Keep the
+// same closing-reply boundary as addReceipt and reject a mismatched binding.
+export function settledTurns(agent:string, c:AgentContext) {
+  if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId)) return [];
+  const path=join(homeFor(agent,c.nativeId),'public.sqlite');
+  if (!existsSync(path)) return [];
+  const db=new Database(path,{readonly:true,fileMustExist:true,timeout:200});
+  try {
+    return db.transaction(()=>{
+      const binding=db.prepare('SELECT owner,environment FROM binding').get() as Binding | undefined;
+      if (!binding || binding.owner!==c.session.created_by_user_id || binding.environment!==c.session.agent_environment_id) return null;
+      const rows=db.prepare(`SELECT json_object(
+        'item_at',coalesce(json_extract(body,'$.statistics.item_at'),json_extract(body,'$.timestamp')),
+        'tokens',json_extract(body,'$.statistics.tokens'),'cost',json_extract(body,'$.statistics.cost'),
+        'requests',json_extract(body,'$.statistics.requests'),'tool_calls',json_extract(body,'$.statistics.tool_calls'),
+        'tool_rounds',json_extract(body,'$.statistics.tool_rounds'))
+        FROM messages WHERE accepted>=0 AND json_extract(body,'$.role')='assistant'
+          AND json_extract(body,'$.phase') IS NOT 'commentary' AND json_extract(body,'$.statistics.requests')>0
+        ORDER BY seq LIMIT 10001`).pluck().all() as string[];
+      if (rows.length>10000) return null;
+      return rows.map(row=>JSON.parse(row) as SettledTurn);
+    })();
+  } finally { db.close(); }
+}
+
 export function storedReceipt(agent: string, c: AgentContext) {
   if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId) || !existsSync(join(homeFor(agent, c.nativeId), 'public.sqlite'))) return;
   const log = new Journal(homeFor(agent, c.nativeId));

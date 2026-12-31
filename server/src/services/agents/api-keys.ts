@@ -198,6 +198,7 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
   choices: T[],
   inventory = keyInventory(),
   current?: string | null,
+  includeBindings = false,
 ) {
   const allowed = new Map(choices.filter((c) => c.api_key_id).map((c) => [c.api_key_id, c]));
   const byRoute = new Map<string, KeyRef>();
@@ -226,6 +227,16 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
       selected.set(name, choice);
     }
   }
+  // A display-name collision can hide a different credential. Only expose
+  // enabled bindings that resolved to the same authorized credential.
+  const bindings = new Map<KeyRef, string[]>();
+  if (includeBindings) for (const choice of choices) {
+    const canonical = byRoute.get(choice.api_key_id ?? '');
+    if (!canonical || !choice.id || choice.enabled === false) continue;
+    const group = bindings.get(canonical) ?? [];
+    group.push(choice.id);
+    bindings.set(canonical, group);
+  }
   const visible = new Set(selected.values());
   return choices.flatMap((choice) => {
     const canonical = byRoute.get(choice.api_key_id ?? '');
@@ -234,6 +245,7 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
     const route = current && current === choice.id ? choice.api_key_id : canonical.route;
     if (!('name' in choice)) return [{ ...choice, api_key_id: route }];
     const name = inventory.labels.get('provider:' + route) ?? choice.name;
-    return [{ ...choice, api_key_id: route, name }];
+    const aliases = bindings.get(canonical)?.filter(id => id !== choice.id);
+    return [{ ...choice, api_key_id: route, name, ...(aliases?.length && { binding_aliases: aliases }) }];
   });
 }

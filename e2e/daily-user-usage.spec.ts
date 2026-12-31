@@ -1040,8 +1040,12 @@ test.describe('personal phone ranking',()=>{
     const groups=page.getByRole('list',{name:'我的项目'});
     await groups.getByRole('button',{name:tab,exact:true}).tap();
     await groups.getByRole('list',{name:tab+'的 agent'}).getByRole('button').first().tap();
-    await page.getByRole('button',{name:/查看今日项目排名/}).tap();
+    const ranking=page.getByRole('button',{name:/查看今日项目排名/});
+    await ranking.tap();
     const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+    await dialog.getByRole('button',{name:/关闭当前账号今日项目排名/}).tap();
+    await expect(dialog).toBeHidden();
+    await ranking.tap();
     await expect(dialog.getByText('今日平台用量')).toBeVisible();
     await expect(dialog.getByRole('cell',{name:'80.00%',exact:true})).toBeVisible();
     await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
