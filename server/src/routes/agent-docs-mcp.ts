@@ -764,8 +764,8 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    summary: `Search with query or read the selected item_id. Use project_id for another authorized project. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision.`,
-    description: `Use project_id to target an authorized project, including dream reads, runs, settings and undo. Skip routine work. Search before adding. Use read_match or read the selected item_id. Replace only changed decisions. Wrapping the prior body with new paragraphs returns 409. Never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
+    summary: `Find and maintain reusable decisions and corrections. Search with query or read the selected item_id. Use project_id for another authorized project. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision.`,
+    description: `Use project_id to target an authorized project, including dream reads, runs, settings and undo. With write access, capture reusable decisions as they emerge and check for missed lessons before finishing. Use retention=requested for explicit requests to remember. Search before adding or updating. Use read_match or read the selected item_id. Replace only changed decisions. Wrapping the prior body with new paragraphs returns 409. Never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

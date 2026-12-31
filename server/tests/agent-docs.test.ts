@@ -1372,6 +1372,7 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'feedback', 'platform_api', 'projects']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
     expect(memoryTool.description).toContain('read the selected item_id');
+    expect(memoryTool.description).toContain('reusable decisions');
     expect(memoryTool.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('search uses query')});
     expect(memoryTool.inputSchema.properties?.keywords).toMatchObject({description:expect.stringContaining('add, update and merge')});
     expect(await first.callTool({name:'memory',arguments:{action:'search',scope:'project',keywords:['推送']}}))
@@ -1379,7 +1380,7 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(memoryTool.inputSchema.properties?.content).not.toHaveProperty('description');
     const help = await first.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'memory',tool_action:'add'}});
     expect((help.structuredContent!.inputSchema as typeof memoryTool.inputSchema).properties?.content).toMatchObject({
-      description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
+      description: expect.stringMatching(/Lead with the conclusion.*verified solutions.*revise the existing text in place.*redundant or outdated text/),
     });
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });

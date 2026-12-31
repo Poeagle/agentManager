@@ -13,7 +13,9 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.89.0');
+    expect(contract.version).toBe('7.89.1');
+    const revisions = contract.endpoints.find(e => e.path === '/api/agent-docs/knowledge/:scope/revisions');
+    expect(revisions?.description).toContain('reusable decisions');
     expect(JSON.stringify(contract)).toContain('session_<agent.id>_command');
     expect(contract.tips.join(' ')).toContain('registered grant targets');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/environment')?.request?.provider?.description).toContain('catalog model provider');
