@@ -3,6 +3,7 @@ import {memo,useEffect,useMemo,useRef,useState} from 'react';
 import {AlertCircle,Check,ChevronRight,Copy,FolderOpen,ListFilter,SquareTerminal,TextAlignStart,WrapText} from 'lucide-react';
 import {copyConversationText} from '../lib/conversation-clipboard';
 import {formatToolText} from '../lib/tool-payload-text';
+import {MarkdownContent} from './MarkdownContent';
 import {HighlightedCode} from './HighlightedCode';
 
 type Fields = Record<string,unknown>;
@@ -31,6 +32,14 @@ function parsePayload(value:unknown) {
     if (complete!==prefix) fields=parseGroup(complete+'"}');
   }
   return {fields,clipped:true};
+}
+
+// Tool results are untrusted. Render prose without fetching images or running document previews.
+function markdownFile(fields:Fields|unknown[]|undefined) {
+  if(!fields || Array.isArray(fields))return;
+  const file=fields.file??fields.path??fields.file_path;
+  if(typeof file==='string' && /\.(md|markdown)$/i.test(file)
+    && typeof fields.content==='string' && fields.content.trim())return {file,content:fields.content};
 }
 
 function CopyButton({text,label}:{text:string;label:string}) {
@@ -85,9 +94,13 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
   preview?:CommandPreview;loadCommand?:CommandLoader;
 }) {
   const [raw,setRaw]=useState(false);
-  const {fields,clipped}=useMemo(()=>status
-    ? {fields:undefined,clipped:typeof value==='string' && (value.startsWith('…')||value.endsWith('\n…'))}
-    : parsePayload(value),[status,value]);
+  const {fields,clipped}=useMemo(()=>{
+    if(!status)return parsePayload(value);
+    if(typeof value==='string' && value.length<=100000 && /^\s*\{/.test(value))return parsePayload(value);
+    return {fields:undefined,clipped:typeof value==='string' && (value.startsWith('…')||value.endsWith('\n…'))};
+  },[status,value]);
+  const markdown=status==='completed'?markdownFile(fields):undefined;
+  const showingMarkdown=markdown&&!raw;
   const text=typeof value==='string'?value:JSON.stringify(value,null,2);
   const [open,setOpen]=useState(true);
   const [wrap,setWrap]=useState(true);
@@ -98,17 +111,17 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
   useEffect(()=>()=>pending.current?.abort(),[]);
   const detail=preview??(!status&&clipped?legacyPreview(fields,summary):undefined);
   const split=detail?.tail!==undefined&&full===undefined&&!raw;
-  const shell=detail?{command:full??detail.head,directory:detail.cwd}:clipped?undefined:commandView(fields);
+  const shell=detail?{command:full??detail.head,directory:detail.cwd}:status||clipped?undefined:commandView(fields);
   const command=raw?undefined:shell;
   const canLoad=split && !!detail?.ref && !!loadCommand;
-  const format=typeof value==='string' && !shell;
+  const format=typeof value==='string' && !shell && !markdown;
   const formatted=useMemo(()=>format && text ? formatToolText(text) : text,[format,text]);
-  const code=command?.command??formatted;
-  const embedded=!shell && !clipped && fields && !Array.isArray(fields) && typeof (fields.command??fields.cmd)==='string';
+  const code=showingMarkdown?markdown.content:command?.command??formatted;
+  const embedded=!status && !shell && !clipped && fields && !Array.isArray(fields) && typeof (fields.command??fields.cmd)==='string';
   const language=command?'shell':embedded?'tool-arguments':code && (/^\s*[{[]/.test(code)||/"[^"\n]+"[ \t]*:/.test(code))?'json':'';
   const Icon=command?SquareTerminal:status?TextAlignStart:ListFilter;
   const heading=command?'命令':title;
-  const modeLabel=raw?'命令':detail?'参数预览':'原文';
+  const modeLabel=raw?(markdown?'预览':'命令'):detail?'参数预览':'原文';
   const load=async()=>{
     if(!detail?.ref||!loadCommand||pending.current)return;
     const controller=new AbortController();
@@ -140,8 +153,8 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
         {loading?'加载中…':error?'重新加载':'加载完整命令'}
       </button>}
       <div className="conversation-code-actions">
-        {shell && <button type="button" className="tool-mode" onClick={()=>{setRaw(!raw);setOpen(true);}}>{modeLabel}</button>}
-        {code && <WrapButton wrap={wrap} onToggle={()=>setWrap(!wrap)}/>}
+        {(shell||markdown) && <button type="button" className="tool-mode" onClick={()=>{setRaw(!raw);setOpen(true);}}>{modeLabel}</button>}
+        {code && !showingMarkdown && <WrapButton wrap={wrap} onToggle={()=>setWrap(!wrap)}/>}
         {text && !split && <CopyButton label={!status&&!command&&clipped?'复制参数预览':'复制'+heading} text={command?.command??text}/>}
       </div>
     </div>
@@ -153,6 +166,17 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
       </div>}
       {clipped && !status && !detail && summary && <div className="tool-directory"><span>{summary}</span></div>}
       {text===undefined ? <p>{empty}</p>
+        : showingMarkdown ? <>
+          <div className="tool-directory"><span>{markdown.file}</span></div>
+          <div className="markdown-preview conversation-markdown">
+            <MarkdownContent components={{
+              img:({alt})=><span>{alt}</span>,
+              pre:({children})=><pre>{children}</pre>,
+              a:({href,children})=>href && /^https?:\/\//i.test(href)
+                ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+            }}>{markdown.content}</MarkdownContent>
+          </div>
+        </>
         : split && detail ? <div className="conversation-code">
           <CodeView text={detail.head} language="shell" wrap={wrap} fragment/>
           <div className="tool-command-gap">{detail.tail?'中间部分已省略':'后续内容已省略'}</div>

@@ -185,3 +185,30 @@ it('keeps complete quoted shell text when only its serialized JSON was clipped',
   expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe(head);
   expect(screen.queryByRole('button',{name:'加载完整命令'})).toBeNull();
 });
+
+it.each(['','\\','\\u00'])('renders the complete Markdown prefix of a clipped file result (%s)',suffix=>{
+  const result=JSON.stringify({file:'references/dense-tools.md',content:'# 密度\n\n- **对齐**\n'},null,2).slice(0,-3)+suffix+'\n…';
+  render(<ToolCallDialog status="completed" result={result} onClose={()=>{}}/>);
+  const output=within(screen.getByRole('region',{name:'输出结果'}));
+  expect(output.getByRole('heading',{name:'密度'})).toBeVisible();
+  expect(output.getByRole('listitem')).toHaveTextContent('对齐');
+  expect(output.getByText('references/dense-tools.md')).toBeVisible();
+  expect(output.getByText('预览已截断')).toBeVisible();
+  fireEvent.click(output.getByRole('button',{name:'原文'}));
+  expect(output.getByRole('code').textContent).toBe(result);
+  expect(output.getByRole('button',{name:'复制输出结果'})).toBeVisible();
+  fireEvent.click(output.getByRole('button',{name:'预览'}));
+  expect(output.getByRole('heading',{name:'密度'})).toBeVisible();
+});
+
+it('previews only Markdown file output and keeps markup and remote images inert',()=>{
+  const payload={file:'README.MD',content:'# Title\n\n<script>alert(1)</script>\n\n![pic](https://example.org/a.png)'};
+  const dialog=(file:string)=><ToolCallDialog status="completed" input={payload} result={JSON.stringify({...payload,file})} onClose={()=>{}}/>;
+  const view=render(dialog(payload.file));
+  expect(screen.getByRole('heading',{name:'Title'})).toBeVisible();
+  expect(screen.getByRole('region',{name:'传入参数'})).toHaveTextContent('# Title');
+  const output=screen.getByRole('region',{name:'输出结果'});
+  expect(output.querySelector('img,script')).toBeNull();
+  view.rerender(dialog('README.txt'));
+  expect(output.querySelector('code')).toHaveTextContent('# Title');
+});

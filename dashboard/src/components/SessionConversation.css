@@ -155,7 +155,8 @@
 .tool-directory span {flex:1;white-space:pre-wrap;}
 .tool-payload {overflow:auto;scrollbar-width:thin;border-top:1px solid var(--tool-border);}
 .tool-payload:focus-visible,.tool-section-heading button:focus-visible {outline:2px solid var(--accent-ink);outline-offset:-2px;}
-.tool-payload p {margin:0;padding:12px;color:var(--text-secondary);}
+.tool-payload > .markdown-preview {padding:12px 16px;overflow-wrap:anywhere;}
+.tool-payload > p {margin:0;padding:12px;color:var(--text-secondary);}
 .tool-payload pre {font:var(--code-font-size)/var(--code-line-height) var(--code-font-family);white-space:pre-wrap;tab-size:2;}
 .tool-payload pre {overflow:auto;scrollbar-width:thin;margin:0;padding:10px 12px;}
 .tool-payload .conversation-code {margin:0;border:none;border-radius:0;background:var(--bg-primary);}
