@@ -62,8 +62,17 @@ def approve():
     connection = BridgeConnection if "AGENT_BRIDGE" in os.environ else http.client.HTTPConnection
     client = connection("127.0.0.1", 8123, timeout=115)
     client.request("POST", "/approve", sys.stdin.buffer.read())
-    if client.getresponse().status != 204:
-        sys.exit("Command declined or approval expired.")
+    status = client.getresponse().status
+    if status != 204:
+        reason = {
+            400: "命令格式或长度不符合要求",
+            403: "命令审批被拒绝",
+            408: "命令审批超时（110 秒）",
+            409: "命令审批已取消",
+            410: "当前轮次已结束或已停止",
+            413: "命令审批请求过大",
+        }.get(status, "命令审批未通过")
+        sys.exit(reason + "，命令未执行。")
 
 
 async def copy(reader, writer):

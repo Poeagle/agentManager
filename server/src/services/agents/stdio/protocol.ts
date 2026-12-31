@@ -31,7 +31,9 @@ export interface Events {
   cancelQuestion(id: string): void;
   error(reason: string): void;
 }
-export type ExecutionMode = 'host' | 'sandbox';
+// Include the immutable read grant in the process identity so a changed
+// or revoked grant cannot reuse a process with the previous filesystem view.
+export type ExecutionMode = 'host' | 'sandbox' | `sandbox-read:${string}`;
 export type Setup = {
   executionMode?: ExecutionMode;
   context: AgentContext;

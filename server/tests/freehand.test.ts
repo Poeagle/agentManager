@@ -9,10 +9,10 @@ import { expect, it, vi } from 'vitest';
 import { getDb } from '../src/db/index.js';
 import { createUser } from '../src/auth.js';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
-import { freehand } from '../src/services/agents/freehand/driver.js';
+import { freehand, freehandCodec, desktopReadRoot } from '../src/services/agents/freehand/driver.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import type { Interaction, Setup } from '../src/services/agents/stdio/protocol.js';
-import { tabFileDirectory } from '../src/services/tab-storage.js';
+import { ensureSuperAgentWorkspace, tabFileDirectory } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
 
 it('advertises only usable platform skill entries for filesystem-isolated engines', async () => {
@@ -114,13 +114,73 @@ with socket.create_connection(('127.0.0.1', ${address.port}), timeout=2) as sock
     with open('../outside', 'wb') as file:
         file.write(sock.recv(32))
 `], {cwd:project,env:program.env,timeout:5000});
-    expect(probe.stdout.trim()).toBe('403');
+    expect(probe.stdout.trim()).toBe('410');
     expect(readFileSync(join(db.dir,'outside'),'utf8')).toBe('connected');
   } finally {
     if (local.listening) await new Promise<void>(resolve=>local.close(()=>resolve()));
     await program?.dispose?.();
     vi.unstubAllEnvs();
     db.cleanup();
+  }
+});
+
+it('restricts a desktop grant to the named private web workspace and its current admin', () => {
+  const db = createTestDatabase();
+  const desktop = realpathSync(mkdtempSync('/tmp/fh-desktop-'));
+  try {
+    const actor = createUser({username:'owner', password:'password1', role:'admin'}).id;
+    const sql = getDb();
+    sql.prepare("INSERT INTO sessions(id,task,cli_type,created_by_user_id) VALUES('web','','freehand',?)").run(actor);
+    sql.prepare(`INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id)
+      VALUES('chat',?,'manager:chat','user','web')`).run(actor);
+    sql.prepare("INSERT INTO platform_ai_channel_tabs(id,user_id,conversation_id) VALUES('web',?,'chat')").run(actor);
+    const context = agentContext({id:'web',agent_id:'freehand',created_by_user_id:actor,project_path:ensureSuperAgentWorkspace('web')});
+    const root = join(desktop,'样例 folder');
+    mkdirSync(root);
+    symlinkSync(root, join(desktop, 'alias'));
+    const grant = () => desktopReadRoot(context, actor, desktop);
+    for (const value of ['', '{', '{"other":"样例 folder"}', ...['.', '..', '../other', 'alias', 'missing', root].map(web=>JSON.stringify({web}))]) {
+      vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', value);
+      expect(grant()).toBeUndefined();
+    }
+    vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', JSON.stringify({web:'样例 folder'}));
+    expect(grant()).toBe(root);
+    expect(desktopReadRoot(context, 'delegate', desktop)).toBeUndefined();
+    // An administrator can manage shared accounts without sharing this tab.
+    expect(desktopReadRoot({...context,sharedAccess:true}, actor, desktop)).toBe(root);
+    const other = createUser({username:'guest',password:'password1'}).id;
+    sql.prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('web',?,'read')").run(other);
+    expect(grant()).toBeUndefined();
+    sql.exec("DELETE FROM session_user_access");
+    sql.prepare("INSERT INTO session_share_links VALUES('link','web',?,'sample','read',0,?,NULL)").run(actor, Date.now()+60000);
+    expect(grant()).toBeUndefined();
+    sql.exec("DELETE FROM session_share_links");
+    expect(grant()).toBe(root);
+    expect(desktopReadRoot({...context,projectPath:desktop}, actor, desktop)).toBeUndefined();
+    sql.prepare("UPDATE users SET role='member' WHERE id=?").run(actor);
+    expect(grant()).toBeUndefined();
+    sql.prepare("UPDATE users SET role='admin' WHERE id=?").run(actor);
+    sql.exec("UPDATE sessions SET private_knowledge_state='isolated'");
+    expect(grant()).toBeUndefined();
+    sql.exec("UPDATE sessions SET private_knowledge_state='available'; UPDATE platform_ai_conversations SET external_chat_id='group'");
+    expect(grant()).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(desktop,{recursive:true,force:true});
+    db.cleanup();
+  }
+});
+
+it('explains the actual Mac filesystem boundary on a new or resumed prompt', () => {
+  for (const mode of ['host','sandbox','sandbox-read:/Users/example/Desktop/sample'] as const) {
+    const codec = freehandCodec(mode);
+    const input = {id:1,method:'session/prompt',params:{sessionId:'existing',prompt:[{type:'text',text:'list files'}]}};
+    const text = codec.encode(input)!.params.prompt[0].text;
+    expect(text).toContain('list files');
+    expect(text).toContain(mode === 'host' ? '宿主机' : '临时 HOME');
+    expect(text).toContain(mode === 'sandbox' ? 'AGENTMANAGER_FREEHAND_DESKTOP_READ' : '文件与文件夹');
+    if (mode.startsWith('sandbox-read')) expect(text).toContain('$HOME/Desktop/sample');
+    expect(input.params.prompt[0].text).toBe('list files');
   }
 });
 
@@ -212,6 +272,36 @@ it.runIf(mac || (process.platform === 'linux' && existsSync('/usr/bin/bwrap')))(
       const dir = mac ? program.env.AGENT_BRIDGE : program.args[program.args.indexOf('/run/octo') - 1];
       const config = join(mac ? home : dir, 'config.json');
       expect(JSON.parse(readFileSync(config, 'utf8')).hooks.pre_bash).toHaveLength(1);
+      const desktop = join(workspace, 'Desktop');
+      const sample = join(desktop, 'sample folder');
+      mkdirSync(sample, {recursive:true});
+      writeFileSync(join(sample,'document'), 'example');
+      symlinkSync(join(sibling, 'private'), join(sample, 'outside'));
+      const commandArgs = (launch: typeof program) => launch.args.slice(0, mac
+        ? launch.args.indexOf(join(realpathSync(venv),'bin/python3')) : launch.args.indexOf('--') + 1);
+      const denied = spawnSync(program.command, [
+        ...commandArgs(program), '/bin/bash', '-ec', `
+          test ! -e "$HOME/Desktop/sample folder/document"
+          if cat "$1/document"; then exit 1; fi
+        `, 'probe', sample,
+      ], { cwd:project, env:program.env, encoding:'utf8', timeout:5000 });
+      expect(denied.status, denied.stderr).toBe(0);
+      if (mac) {
+        const granted = await freehand.program({...setup,executionMode:`sandbox-read:${sample}`});
+        try {
+          const check = spawnSync(granted.command, [
+            ...commandArgs(granted), '/bin/bash', '-ec', `
+              cd "$HOME/Desktop/sample folder"
+              test "$(cat document)" = example
+              test "$(cat "$1/document")" = example
+              if cat outside || echo changed > document || ls "$1/.." || cat "$2"; then exit 1; fi
+              python3 -I -B -c 'from pathlib import Path; assert Path("document") in list(Path(".").iterdir())'
+            `, 'probe', sample, join(sibling,'private'),
+          ], {cwd:project,env:granted.env,encoding:'utf8',timeout:5000});
+          expect(check.status, check.stderr).toBe(0);
+          expect(readFileSync(join(sample,'document'),'utf8')).toBe('example');
+        } finally { await granted.dispose?.(); }
+      }
       if (mac) {
         expect(program.command).toBe('/usr/bin/sandbox-exec');
         const project = context.projectPath!;
@@ -264,7 +354,7 @@ except PermissionError:
             ],
             { cwd: project, env: program.env, timeout: 5000 },
           );
-          expect(probe.stdout.trim()).toBe('403\ndenied');
+          expect(probe.stdout.trim()).toBe('410\ndenied');
         } finally {
           await new Promise<void>((resolve) => local.close(() => resolve()));
         }
@@ -276,9 +366,8 @@ except PermissionError:
         expect(program.args.slice(mount - 1, mount + 2)).toEqual(['--ro-bind', attachments, attachments]);
       }
       // Execute the real filesystem policy, not the ACP client or any model.
-      const end = mac ? program.args.indexOf(join(realpathSync(venv), 'bin/python3')) : program.args.indexOf('--') + 1;
       const check = spawnSync(program.command, [
-        ...program.args.slice(0, end), '/bin/bash', '-ec', `
+        ...commandArgs(program), '/bin/bash', '-ec', `
           test "$(cat "$1/draft")" = draft
           test "$(git -C "$1" show :staged)" = staged
           git worktree list --porcelain | grep -Fx "worktree $1"
@@ -298,11 +387,26 @@ except PermissionError:
             .on('error', reject)
             .end(JSON.stringify({ command: 'pwd' }));
         });
-      expect(await post('/approve')).toBe(403);
+      expect(await post('/approve')).toBe(410);
       expect(ask).not.toHaveBeenCalled();
       active = true;
       expect(await post('/approve')).toBe(403);
       expect(ask).toHaveBeenCalledOnce();
+      ask.mockImplementationOnce((_id, item) => item.reply!(item.answer({decision:'cancel'})));
+      expect(await post('/approve')).toBe(409);
+      ask.mockImplementationOnce((_id, item) => item.reply!(item.answer({decision:'accept'})));
+      expect(await post('/approve')).toBe(204);
+      vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+      try {
+        const waiting = new Promise<Interaction>(resolve => ask.mockImplementationOnce((_id, item) => resolve(item)));
+        const pending = post('/approve');
+        const item = await waiting;
+        vi.advanceTimersByTime(110000);
+        expect(await pending).toBe(408);
+        expect(setup.events.cancelQuestion).toHaveBeenCalledWith(item.requestId);
+        expect(() => item.reply!(item.answer({decision:'accept'}))).toThrow();
+      } finally { vi.useRealTimers(); }
+
       expect(await post('/mcp')).toBe(403);
       expect(await post('/v1/chat/completions')).toBe(403);
       expect(await post('/v1/responses')).toBe(401);
@@ -318,6 +422,31 @@ except PermissionError:
     }
   },
 );
+
+it('reports distinct hook failures without running a declined or expired command', () => {
+  const result = spawnSync('python3', ['-I','-B','-c', `
+import io, runpy, sys
+from types import SimpleNamespace
+bridge = runpy.run_path('src/data/freehand_acp.py')
+class Client:
+    def __init__(self, *args, **kwargs): pass
+    def request(self, *args): pass
+    def getresponse(self): return SimpleNamespace(status=status)
+bridge["approve"].__globals__["http"].client.HTTPConnection = Client
+for status in [403, 408, 409, 410, 204]:
+    sys.stdin = SimpleNamespace(buffer=io.BytesIO(b'{}'))
+    try:
+        bridge["approve"]()
+        assert status == 204
+    except SystemExit as e:
+        print(str(e))
+`], {encoding:'utf8', timeout:5000, env:{PATH:process.env.PATH}});
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim().split('\n')).toEqual([
+    expect.stringContaining('被拒绝'), expect.stringContaining('超时'), expect.stringContaining('已取消'),
+    expect.stringContaining('已结束或已停止'),
+  ]);
+});
 
 it('delivers streamed and JSON replies exactly once across model calls', () => {
   const result = spawnSync(

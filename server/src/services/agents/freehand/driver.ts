@@ -3,30 +3,35 @@ import { once } from 'node:events';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { getDb } from '../../../db/index.js';
 import { homedir, userInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as platformConfig } from '../../../config.js';
 import { projectWorktrees } from './worktrees.js';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { redactText } from '../../conversation-activity.js';
-import { tabArtifactDirectory, tabFileDirectory, tabStorageRoot } from '../../tab-storage.js';
+import { canUsePrivateKnowledgeTab } from '../../shared-knowledge.js';
+import { privateResourcePath } from '../../shared-resources/path-guard.js';
+import { superAgentWorkspaceRoot, tabArtifactDirectory, tabFileDirectory, tabStorageRoot } from '../../tab-storage.js';
 import { dispatchAgentRequest } from '../model-gateway.js';
 import { AgentSubmissionError } from '../submission.js';
 import type { RpcCodec } from '../stdio/rpc.js';
 import { acp } from '../stdio/acp.js';
-import { decision, type Driver, type Setup } from '../stdio/protocol.js';
+import { decision, type Driver, type ExecutionMode, type Setup } from '../stdio/protocol.js';
 
 const root = () =>
   process.env.AGENTMANAGER_FREEHAND_HOME || join(homedir(), '.local/share/octoally/freehand-0.2.1');
+const resolveRuntimeRoot = () => existsSync(root()) ? realpathSync(root()) : root();
 const command = () => join(root(), 'bin/freehand');
 const script = fileURLToPath(new URL('../../../data/freehand_acp.py', import.meta.url));
 const origin = 'http://127.0.0.1:8123';
@@ -58,7 +63,7 @@ const macProfile = `
 (allow mach-lookup (global-name "com.apple.system.logger")
   (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.bsd.dirhelper"))`;
 
-async function approve({ events, active }: Setup, req: IncomingMessage, res: ServerResponse) {
+async function approve({ events, active, executionMode }: Setup, req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -66,20 +71,30 @@ async function approve({ events, active }: Setup, req: IncomingMessage, res: Ser
     chunks.push(chunk);
   }
   const { command } = JSON.parse(Buffer.concat(chunks).toString());
-  if (!active() || typeof command !== 'string' || !command || command.length > 32000)
-    return res.writeHead(403).end();
+  if (!active()) return res.writeHead(410).end();
+  if (typeof command !== 'string' || !command || command.length > 32000)
+    return res.writeHead(400).end();
   const id = randomUUID();
-  const timer = setTimeout(() => res.writeHead(403).end(), 110000).unref();
+  const timer = setTimeout(() => {
+    res.writeHead(408).end();
+    events.cancelQuestion(id);
+  }, 110000).unref();
   res.once('close', () => {
     clearTimeout(timer);
-    if (!res.writableFinished || res.statusCode === 403) events.cancelQuestion(id);
+    if (!res.writableFinished) events.cancelQuestion(id);
   });
+  const detail = process.platform === 'darwin' && /Desktop|桌面/i.test(command)
+    ? macAccess(executionMode ?? 'sandbox') + '\n\n' + redactText(command)
+    : redactText(command);
   events.ask(id, {
     requestId: id,
-    card: { kind: 'command', title: '请求执行命令', detail: redactText(command) },
-    answer: (value) => ({ approved: decision(value) === 'accept' }),
+    card: { kind: 'command', title: '请求执行命令（110 秒内有效）', detail },
+    answer: (value) => ({ decision: decision(value) }),
     reply: (result) => {
-      res.writeHead(result.approved ? 204 : 403).end();
+      if (res.writableEnded || res.destroyed) throw Error('命令审批已结束');
+      clearTimeout(timer);
+      if (!active()) return void res.writeHead(410).end();
+      res.writeHead(result.decision === 'accept' ? 204 : result.decision === 'cancel' ? 409 : 403).end();
     },
   });
 }
@@ -87,7 +102,8 @@ async function approve({ events, active }: Setup, req: IncomingMessage, res: Ser
 // The isolated process can reach only its own model and the authenticated
 // tab MCP endpoint. Neither the account key nor the tab token enters its namespace.
 async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
-  if (!setup.active() || req.method !== 'POST') return res.writeHead(403).end();
+  if (req.method !== 'POST') return res.writeHead(403).end();
+  if (!setup.active()) return res.writeHead(req.url === '/approve' ? 410 : 403).end();
   const { gateway, context } = setup;
   const protocol = gateway.chat ? 'chat/completions' : 'responses';
   if (req.url === '/v1/' + protocol) {
@@ -121,17 +137,72 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
   req.on('error', () => upstream.destroy()).pipe(upstream);
 }
 
+// Only the service operator can name an additional directory. A user's
+// message, a command approval or a notification binding cannot grant access.
+export function desktopReadRoot(context: Setup['context'], actor: string, desktop: string) {
+  const { session, projectPath } = context;
+  const id = session.id;
+  const raw = process.env.AGENTMANAGER_FREEHAND_DESKTOP_READ;
+  if (!raw || raw.length > 16384 || !id || session.project_id ||
+      session.created_by_user_id !== actor || session.private_knowledge_state === 'isolated' ||
+      projectPath !== join(superAgentWorkspaceRoot(), id)) return;
+  try {
+    const grants = JSON.parse(raw);
+    if (!grants || typeof grants !== 'object' || Array.isArray(grants)) return;
+    const name = grants[id];
+    if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || /[\/\\\x00-\x1f]/.test(name)) return;
+    const owner = getDb().prepare(`
+      SELECT 1 FROM sessions s JOIN users u ON u.id=s.created_by_user_id
+      JOIN platform_ai_conversations c ON c.session_id=s.id AND c.user_id=u.id
+      JOIN platform_ai_channel_tabs t ON t.conversation_id=c.id AND t.user_id=u.id
+      WHERE s.id=? AND u.id=? AND u.role='admin' AND u.disabled=0
+        AND s.project_id IS NULL AND s.parent_session_id IS NULL
+        AND c.channel_id IS NULL AND t.channel_id IS NULL AND c.external_chat_id='manager:'||c.id
+    `).get(id, actor);
+    if (!owner || !canUsePrivateKnowledgeTab(id, actor) || realpathSync(projectPath) !== projectPath) return;
+    const path = join(desktop, name);
+    const root = realpathSync(path);
+    const info = lstatSync(path);
+    if (!info.isDirectory() || info.uid !== process.getuid?.() || root.normalize() !== path.normalize() ||
+        privateResourcePath(root, true)) return;
+    for (const excluded of [realpathSync(dirname(platformConfig.dbPath)), resolveRuntimeRoot()]) {
+      if (root === excluded || excluded.startsWith(root + '/') || root.startsWith(excluded + '/')) return;
+    }
+    return root;
+  } catch {
+    // A missing folder or invalid grant must leave the ordinary sandbox usable.
+  }
+}
+
+function macAccess(mode: ExecutionMode) {
+  const privacy = '已授权目录仍报 EPERM 时，核对系统设置 → 隐私与安全性 → 文件与文件夹中服务责任主体的桌面文件夹权限，不能仅凭 EPERM 断定系统拒绝。';
+  if (mode === 'host') return '宿主机执行，HOME 是服务账号的主目录。' + privacy;
+  const sandbox = '沙箱使用临时 HOME，命令审批不扩大目录权限。';
+  if (mode.startsWith('sandbox-read:'))
+    return sandbox + '桌面仅额外授权只读目录 ' + JSON.stringify('$HOME/Desktop/' + basename(mode)) + '。' + privacy;
+  return sandbox + '请从工作目录访问已授权项目。未额外授权桌面，勿改用其他工具尝试越界。' +
+    '可将目标子目录登记为项目，或由服务管理员为本人网页 superAgent 设置 AGENTMANAGER_FREEHAND_DESKTOP_READ（agent ID 到桌面子目录名的 JSON 映射）并重启服务。';
+}
+
 const steerMethod = '_octoally/steer';
 
 // ACP has one long-lived prompt per process. Bind the private request to its
 // actual wire ID and confirm synchronously, before the next stdout frame.
-export function freehandCodec(): RpcCodec {
+export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
+  let access = macMode && macAccess(macMode);
   let prompt: { sessionId: string; promptId: number } | undefined;
   let steering: number | undefined;
   return {
     encode(frame) {
-      if (frame.method === 'session/prompt')
+      if (frame.method === 'session/prompt') {
         prompt = { sessionId: frame.params.sessionId, promptId: frame.id };
+        const blocks = frame.params.prompt;
+        if (access && blocks?.[0]?.type === 'text') {
+          const first = { ...blocks[0], text: access + '\n\n' + blocks[0].text };
+          access = undefined;
+          return { jsonrpc: '2.0', ...frame, params: { ...frame.params, prompt: [first, ...blocks.slice(1)] } };
+        }
+      }
       if (frame.method === steerMethod) {
         if (!prompt) throw new AgentSubmissionError('Freehand 本轮已结束，消息尚未提交', 'rejected');
         steering = frame.id;
@@ -156,9 +227,14 @@ export function freehandCodec(): RpcCodec {
 
 export const freehand: Driver = {
   command,
-  executionMode({ session, projectPath }, actor) {
-    if (!actor || session.private_knowledge_state === 'isolated' || actor !== session.created_by_user_id || !session.project_id || !projectPath)
+  executionMode(context, actor) {
+    const { session, projectPath } = context;
+    if (!actor || session.private_knowledge_state === 'isolated' || actor !== session.created_by_user_id || !projectPath)
       return 'sandbox';
+    if (!session.project_id) {
+      const root = process.platform === 'darwin' && desktopReadRoot(context, actor, join(userInfo().homedir, 'Desktop'));
+      return root ? `sandbox-read:${root}` : 'sandbox';
+    }
     const owner = getDb().prepare(`
       SELECT 1 FROM projects p JOIN users u ON u.id=p.owner_id
       WHERE p.id=? AND p.path=? AND p.owner_id=? AND u.role='admin'
@@ -206,8 +282,10 @@ export const freehand: Driver = {
     const artifacts = tabArtifactDirectory(tab, true);
     // The sandbox may start before the first upload. Mount the directory for later turns.
     const attachments = tabFileDirectory(tab, 'attachments', true);
+    const desktop = mac && setup.executionMode?.startsWith('sandbox-read:')
+      ? setup.executionMode.slice('sandbox-read:'.length) : undefined;
     const trees = host ? [] : projectWorktrees(project, [
-      home, venv, realpathSync(dirname(platformConfig.dbPath)), tabStorageRoot(),
+      home, venv, realpathSync(dirname(platformConfig.dbPath)), tabStorageRoot(), ...(desktop ? [desktop] : []),
     ]);
     const dir = realpathSync(mkdtempSync('/tmp/octo-fh-'));
     const server = createServer((req, res) => {
@@ -271,7 +349,7 @@ export const freehand: Driver = {
         copyFileSync(script, entry);
         const user = userInfo();
         return {
-          command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(), dispose,
+          command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(mac ? 'host' : undefined), dispose,
           env: {
             HOME: user.homedir, USER: user.username, LOGNAME: user.username,
             SHELL: '/bin/bash', LANG: setup.env.LANG || 'C.UTF-8',
@@ -315,11 +393,18 @@ export const freehand: Driver = {
         };
         // Only generated parameter names enter the policy, never untrusted path text.
         const grants = trees.map((_, i) => `(subpath (param "WORKTREE_${i}"))`).join(' ');
-        const profile = macProfile + (grants ? `\n(allow file-read* file-write* file-map-executable ${grants})` : '');
+        let profile = macProfile + (grants ? `\n(allow file-read* file-write* file-map-executable ${grants})` : '');
         const parameters = Object.entries(paths).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
+        const mode = setup.executionMode ?? 'sandbox';
+        if (desktop) {
+          mkdirSync(join(temp, 'Desktop'), { mode: 0o700 });
+          symlinkSync(desktop, join(temp, 'Desktop', basename(desktop)));
+          parameters.push('-D', 'DESKTOP_READ=' + desktop);
+          profile += '\n(allow file-read* (subpath (param "DESKTOP_READ")))';
+        }
         trees.forEach((tree, i) => parameters.push('-D', `WORKTREE_${i}=${tree}`));
         return {
-          codec: freehandCodec(),
+          codec: freehandCodec(mode),
           command: sandbox,
           args: [...parameters, '-p', profile, python, '-I', '-B', entry, ...launch],
           dispose,

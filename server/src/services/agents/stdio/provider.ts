@@ -2,7 +2,7 @@ import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
-import { retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
+import { ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import { monitorModelUsage, type TurnUsage } from './usage.js';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -25,6 +25,26 @@ function failureMessage(result: Response, delegated: boolean, chat: boolean, kin
   if (status >= 500 && (stage === 'upstream' || direct))
     return prefix + ' · 上游服务返回 HTTP ' + status + '，请先核对已执行的步骤';
   return prefix;
+}
+
+// The transport error may include the URL and credentials. Only classify
+// known codes. Even a reset before headers does not prove non-delivery.
+function transportFailure(error: unknown, phase: 'setup' | 'request' | 'stream') {
+  const prefix = '本机网关（HTTP 502）· ';
+  if (error instanceof ModelSetupError && error.stage === 'authorization')
+    return prefix + '订阅授权失败，请检查登录状态';
+  if (phase === 'setup') return prefix + '准备 Provider 请求失败，请检查模型和账号配置';
+  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+  const reason = error instanceof Error && error.name === 'TimeoutError' ? '请求超时'
+    : code === 'ECONNRESET' ? '连接重置'
+    : code === 'ECONNREFUSED' ? '连接被拒绝'
+    : code === 'ENOTFOUND' || code === 'EAI_AGAIN' ? '域名解析失败'
+    : code === 'UND_ERR_CONNECT_TIMEOUT' ? '连接超时'
+    : code === 'UND_ERR_HEADERS_TIMEOUT' ? '等待响应头超时'
+    : code === 'UND_ERR_SOCKET' ? '连接中断'
+    : '转发中断';
+  return (phase === 'stream' ? 'Provider 响应传输中断 · ' : prefix + '未取得 Provider 响应 · ') +
+    reason + '，执行结果未知，请先核对本轮记录';
 }
 
 export function provider(source: ModelSource, context: AgentContext) {
@@ -91,6 +111,7 @@ export async function openGateway(
     const accounting = usage?.();
     const sender = actor?.();
     let events: ProviderEvents | undefined;
+    let phase: 'setup' | 'request' | 'stream' = 'setup';
     try {
       const chunks: Buffer[] = [];
       let bytes = 0;
@@ -184,6 +205,7 @@ export async function openGateway(
       }
       internalRequest(accountId);
       const stateHeader = route.turnStateHeader;
+      phase = 'request';
       const result = route.send ? await route.send(context.session.created_by_user_id!,
         JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender},
         { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined }) : await fetch(url, {
@@ -209,6 +231,7 @@ export async function openGateway(
           .end(JSON.stringify({ error: { message: 'Provider HTTP ' + result.status } }));
         return;
       }
+      phase = 'stream';
       const turnState = stateHeader && result.headers.get(stateHeader);
       if (stateHeader && turnState) res.setHeader(stateHeader, turnState);
       res.writeHead(result.status, {
@@ -231,12 +254,7 @@ export async function openGateway(
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
       else await pipeline(upstream,meter,res);
     } catch (error) {
-      if (!cancelled.aborted)
-        events?.failed(
-          error instanceof Error && error.name === 'TimeoutError'
-            ? 'Provider 请求超时'
-            : 'Provider 连接中断，请检查本轮执行结果',
-        );
+      if (!cancelled.aborted) events?.failed(transportFailure(error, phase));
       if (!res.headersSent) res.writeHead(502);
       res.end();
     }

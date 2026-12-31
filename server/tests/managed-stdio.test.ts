@@ -993,6 +993,29 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     await timed;
     expect((await engine.runtime.read(c)).state).toBe('running');
   });
+  it('distinguishes a local 502 from an upstream 502, then continues without replay', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const upstream = vi.spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(Object.assign(new TypeError('sensitive address'), { cause: { code: 'ECONNRESET' } }))
+      .mockResolvedValueOnce(new Response('sensitive body', { status: 502 }))
+      .mockResolvedValueOnce(new Response('{}'));
+    const read = async () => (await engine.history.read(c, {}))!.messages;
+    try {
+      for (const [index, expected] of [/本机网关.*502.*连接重置.*未知/, /上游服务返回 HTTP 502/].entries()) {
+        expect(await engine.input.submit(c, 'reject')).toBe(true);
+        await vi.waitFor(async () => expect((await read()).filter(m => m.phase === 'error')).toHaveLength(index + 1));
+        expect((await read()).at(-1)?.text).toMatch(expected);
+        expect(upstream).toHaveBeenCalledTimes(index + 1);
+      }
+      await engine.lifecycle.release(c);
+      expect(await engine.input.submit(c, '1')).toBe(true);
+      await vi.waitFor(async () => expect((await read()).at(-1)?.text).toBe('first reply'));
+      expect((await read()).filter(m => m.role === 'user').map(m => m.text)).toEqual(['reject', 'reject', '1']);
+      expect(JSON.stringify(await read())).not.toContain('sensitive');
+      expect(upstream).toHaveBeenCalledTimes(3);
+    } finally { upstream.mockRestore(); }
+  });
   it('distinguishes missing upstream routes, user stops and server shutdown without replay', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });

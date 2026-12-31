@@ -56,7 +56,9 @@
 {"action":"call","resource":"session","operation":"create","request_id":"new-freehand-1","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"freehand","environment_id":"<目标环境 ID>"}}
 ```
 
-核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 上，管理员本人在自有项目的登记目录使用自己创建的 Freehand 时，默认以服务进程的系统账号在宿主机执行，可联网及访问该账号有权限的目录。其他发送者和共享访问使用沙箱，可写项目与当前 agent 的产物目录，不能直接联网。服务端逐次核对身份，权限变化在下次发送时生效，无需另传参数。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
+核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 上，管理员本人在自有项目的登记目录使用自己创建的 Freehand 时，默认以服务进程的系统账号在宿主机执行，可联网及访问该账号有权限的目录。其他发送者和共享访问使用沙箱，可写项目与当前 agent 的产物目录，不能直接联网。服务端逐次核对身份，权限变化在下次发送时生效，无需另传参数。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批在 110 秒后过期，拒绝、取消、过期均未执行。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
+
+macOS 上无项目的网页 superAgent 仍在沙箱中，HOME 为临时目录。读取桌面时先看本进程提示，按已授权路径读取。服务管理员可为本人未共享的网页 superAgent 设置服务环境变量 `AGENTMANAGER_FREEHAND_DESKTOP_READ='{"<agent ID>":"样例资料"}'`，重启后只读 `"$HOME/Desktop/样例资料"`。键为平台会话 ID，值为服务账号桌面下的单个真实子目录名。撤销时删除该映射并重启。Bash 审批不扩大目录权限。已授权目录仍报 EPERM 时核对「系统设置 → 隐私与安全性 → 文件与文件夹」中实际服务责任主体的桌面文件夹权限。
 
 ## Pi 和 Freehand 运行中插话
 
