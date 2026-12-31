@@ -1,6 +1,7 @@
 import { DEFAULT_APP_FONT } from './app-font';
 import type { Mermaid } from 'mermaid';
 import type { PieDB } from 'mermaid/dist/diagrams/pie/pieTypes.js';
+import type timelineDB from 'mermaid/dist/diagrams/timeline/timelineDb.js';
 import type xyDB from 'mermaid/dist/diagrams/xychart/xychartDb.js';
 
 export function chartTheme(dark: boolean) {
@@ -18,7 +19,7 @@ export function chartTheme(dark: boolean) {
 }
 
 export function hasChartLayout(source: string) {
-  return /^(?:xychart(?:-beta)?|pie)\b/i.test(source.replace(/^\s*%%[^\n]*$/gm, '').trimStart());
+  return /^(?:xychart(?:-beta)?|pie|timeline)\b/i.test(source.replace(/^\s*%%[^\n]*$/gm, '').trimStart());
 }
 
 function dataChartTheme(dark: boolean) {
@@ -270,18 +271,105 @@ function pieChart(db: PieDB, theme: Theme, available: number) {
   return finish(width, height + header + 32);
 }
 
+// Native timelines split only on spaces. Keep Mermaid's periods and events,
+// but measure the lines before placing the next event or period.
+function timelineChart(db: typeof timelineDB, theme: Theme, available: number) {
+  const periods: {task: string; section: string; events: string[]}[] = db.getTasks();
+  if (!periods.length || periods.length > 300 || !Intl.Segmenter) return;
+  // Empty sections have no corresponding period. Preserve them in Mermaid's own layout.
+  const sections = new Set(periods.map(period => period.section));
+  if (db.getSections().some(section => !sections.has(section))) return;
+  const {svg, label, measure, finish} = chart(theme, '');
+  const vertical = db.getDirection() === 'TD' || db.getSections().length > 0 || available < periods.length * 176;
+  const width = Math.min(available, vertical ? 560 : 268 * periods.length + 12);
+  const step = (width - 12) / periods.length;
+  const cardWidth = vertical ? width - 44 : step - 12;
+  const words = new Intl.Segmenter('zh', {granularity:'word'});
+  const chars = new Intl.Segmenter('zh', {granularity:'grapheme'});
+
+  function wrap(text: string, limit: number, size: number) {
+    return text.trim().split(/<br\s*\/?>/i).flatMap(part => {
+      const length = measure(part, size);
+      if (length <= limit) return [part];
+      // Balance short two-line captions at a word boundary, keeping punctuation attached.
+      const rows: string[] = [];
+      let line = '';
+      function add(token: string) {
+        const halfway = !rows.length && length < limit * 1.75 && measure(line, size) > length / 2
+          && !/^[\s，。！？、：；」』）,.!?]/.test(token);
+        if (line && (halfway || measure(line + token, size) > limit)) {
+          rows.push(line);
+          line = '';
+        }
+        line += token;
+      }
+      for (const {segment} of words.segment(part)) {
+        if (measure(segment, size) <= limit) add(segment);
+        else for (const glyph of chars.segment(segment)) add(glyph.segment);
+      }
+      return [...rows, line];
+    });
+  }
+
+  function lines(parent: SVGElement, rows: string[], x: number, top: number, size: number, bold = false) {
+    const text = label(parent, '', x, top, size, vertical ? 'start' : 'middle', theme.ink, bold ? 600 : 400);
+    rows.forEach((row, i) => append(text, 'tspan', {x, y:top + size + i * (size + 6)}, row));
+    return top + rows.length * (size + 6);
+  }
+
+  const title = db.getCommonDb().getDiagramTitle();
+  let top = title ? lines(svg, wrap(title, width - 30, 18), vertical ? 12 : width / 2, 8, 18, true) + 14 : 10;
+  const headings = periods.map(p => wrap(p.task, cardWidth - 16, 16));
+  const axisY = top + Math.max(...headings.map(rows => rows.length)) * 22 + 10;
+  const axis = append(svg, 'line', {stroke:theme.border, 'stroke-width':1.5});
+  let bottom = top;
+  for (const [i, period] of periods.entries()) {
+    const left = vertical ? 32 : 12 + step * i;
+    const center = left + cardWidth / 2;
+    if (period.section && period.section !== periods[i-1]?.section) {
+      top = lines(svg, wrap(period.section, cardWidth, 17), left, top, 17, true) + 6;
+    }
+    const heading = headings[i];
+    const dotX = vertical ? 16 : center;
+    const dotY = vertical ? top + 10 : axisY;
+    if (!i) {
+      axis.setAttribute('x1', String(dotX));
+      axis.setAttribute('y1', String(dotY));
+    }
+    axis.setAttribute('x2', String(dotX));
+    axis.setAttribute('y2', String(dotY));
+    append(svg, 'circle', {cx:dotX, cy:dotY, r:6, fill:theme.series[0], stroke:theme.paper, 'stroke-width':2});
+    const end = lines(svg, heading, vertical ? left : center, vertical ? top : axisY - 10 - heading.length * 22, 16, true);
+    let y = vertical ? end + 6 : axisY + 16;
+    for (const event of period.events) {
+      const rows = wrap(event, cardWidth - 28, 14);
+      const group = append(svg, 'g', {class:'eventWrapper'});
+      const height = rows.length * 20 + 16;
+      append(group, 'rect', {x:left, y, width:cardWidth, height, rx:7, fill:theme.paper, stroke:theme.rule});
+      lines(group, rows, vertical ? left + 12 : center, y + 8, 14);
+      y += height + 8;
+    }
+    bottom = Math.max(bottom, y);
+    if (vertical) top = bottom + 10;
+  }
+  return finish(width, bottom + 4);
+}
+
 // Use Mermaid's parser and validation inside the same serialized render queue.
 // Unsupported chart options keep the native renderer, including its diagnostics.
 export async function renderChart(mermaid: Mermaid, source: string, dark: boolean, width: number) {
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
   const theme = dataChartTheme(dark);
   const db = diagram.db;
-  const svg = diagram.type === 'pie' && 'getSections' in db ? pieChart(db as PieDB, theme, width)
+  const timeline = diagram.type === 'timeline' && 'getTasks' in db ? db as typeof timelineDB : undefined;
+  const svg = timeline ? timelineChart(timeline, theme, width)
+    : diagram.type === 'pie' && 'getSections' in db ? pieChart(db as PieDB, theme, width)
     : diagram.type === 'xychart' && 'getXYChartData' in db ? xyChart(db as typeof xyDB, theme, width) : undefined;
   if (!svg) return;
   svg.setAttribute('aria-roledescription', diagram.type);
-  const title = db.getAccTitle?.() || db.getDiagramTitle?.();
-  const description = db.getAccDescription?.();
+  const metadata = timeline?.getCommonDb() ?? db;
+  const title = metadata.getAccTitle?.() || metadata.getDiagramTitle?.();
+  const description = metadata.getAccDescription?.();
   if (title) append(svg, 'title', {}, title);
   if (description) append(svg, 'desc', {}, description);
   return new XMLSerializer().serializeToString(svg);

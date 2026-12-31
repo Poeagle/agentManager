@@ -2670,3 +2670,64 @@ test.describe('phone diagram preview', () => {
     }
   });
 });
+
+test('Mermaid timeline keeps Chinese events inside their own cards at desktop and phone widths', async ({page}, info) => {
+  const diagram = await routeDiagram(page);
+  const source = `timeline
+    title 两件事别混在一起
+    2018 : 肯德基中国开始做周四优惠 : 每周换一批产品降价
+    2022 : 网友把段子写成很长的文案
+         : 结尾固定落到「V我50，今天疯狂星期四」
+         : 疯四文学传开
+    之后 : 肯德基顺着这个热度继续做周四活动 : 优惠还在，梗也还在`;
+  const svg = page.locator('body > svg');
+  for (const width of [800, 280, 360]) {
+    await diagram(source, width === 360, 1, width);
+    await svg.screenshot({path: info.outputPath('timeline-' + width + '.png')});
+    const cards = await svg.locator('.eventWrapper').evaluateAll(nodes => nodes.map(node => {
+      const card = node.querySelector('rect,path')!.getBoundingClientRect();
+      const text = node.querySelector('text')!;
+      const box = text.getBoundingClientRect();
+      return {value:text.textContent, padding:Math.min(box.left-card.left, card.right-box.right,
+        box.top-card.top, card.bottom-box.bottom), x:card.left, y:card.top, bottom:card.bottom};
+    }));
+    expect(cards.map(c => c.value)).toEqual([
+      '肯德基中国开始做周四优惠', '每周换一批产品降价', '网友把段子写成很长的文案',
+      '结尾固定落到「V我50，今天疯狂星期四」', '疯四文学传开', '肯德基顺着这个热度继续做周四活动', '优惠还在，梗也还在',
+    ]);
+    expect(cards.filter(c => c.padding < 4)).toEqual([]);
+    expect((await svg.boundingBox())!.width).toBeLessThanOrEqual(width);
+    expect(new Set(cards.map(c => c.x)).size).toBe(width === 800 ? 3 : 1);
+    for (let i = 1; i < cards.length; i++) {
+      if (cards[i].x === cards[i-1].x) expect(cards[i].y).toBeGreaterThan(cards[i-1].bottom);
+    }
+  }
+});
+
+test('Mermaid timeline preserves sections, line breaks and unspaced identifiers', async ({page}) => {
+  const diagram = await routeDiagram(page);
+  const id = 'ReleaseCandidateBuildNumber1234567890'.repeat(3);
+  await diagram(`timeline TD
+    title 分阶段测试中文和英文混排的时间线标题在手机上的展示效果
+    accTitle: 发布进度
+    section 验证
+    首次提交之后的第一个周五下午进行验收 : 编译<br>测试
+    section 上线
+    发布 : ${id}`, true, 1.25, 280);
+  const svg = page.locator('body > svg');
+  await expect(svg.locator('title')).toHaveText('发布进度');
+  expect(await svg.locator('text').allTextContents()).toEqual([
+    '分阶段测试中文和英文混排的时间线标题在手机上的展示效果', '验证',
+    '首次提交之后的第一个周五下午进行验收', '编译测试', '上线', '发布', id,
+  ]);
+  await expect(svg.locator('.eventWrapper').first().locator('tspan')).toHaveText(['编译','测试']);
+  const overflow = await svg.evaluate(root => {
+    const bounds = root.getBoundingClientRect();
+    return [...root.querySelectorAll('text')].filter(text => {
+      const box = text.getBoundingClientRect();
+      const card = text.closest('.eventWrapper')?.querySelector('rect')?.getBoundingClientRect() ?? bounds;
+      return box.left < card.left || box.right > card.right || box.top < card.top || box.bottom > card.bottom;
+    }).map(text => text.textContent);
+  });
+  expect(overflow).toEqual([]);
+});
