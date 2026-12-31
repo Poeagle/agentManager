@@ -4,6 +4,8 @@
 
 7.60.0 起，网页切换 Codex 环境接受列表返回的共享 Key 标识。目标快照为空时用 `session.preflight` 核实可用模型后再切换。Agent 继续使用 `agents.switch_environment`。
 
+7.60.0 起，`session.switch_engine` 的 `brief` 和 `empty` 在新会话就绪后返回，后台归档后删除旧会话。归档期间历史查询可返回 `archive_state=pending`，失败保留原记录。
+
 7.59.0 起，`codex_account.insights` 和 `codex_account.group_insights` 的 API 用量合并各引擎已有的项目回执。查询 API Key 的项目明细传本地日期范围，省略订阅专用的 `dimension`。
 
 7.58.0 起，Agent 更新整段沿用旧正文再前后追加会返回 409。请按原意修订变化的判断，证据放在 `reason`。明确偏好不参与梦境，变更标题须有明确纠正或撤销。梦境按删除后的决策损失复查，`runs[].targets` 列出已查目标及可用的保留依据。
