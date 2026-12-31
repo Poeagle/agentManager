@@ -2760,7 +2760,8 @@ export function SessionConversation({
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
   const savedUsage=controls?.native_id===nativeId?controls.usage:null;
-  const contextUsage=currentUsageUpdate(nativeId,controls,latestUsage)?.usage??savedUsage;
+  const contextUpdate=currentUsageUpdate(nativeId,controls,latestUsage);
+  const contextUsage=contextUpdate?.usage??savedUsage;
   const contextWindow=contextUsage?.window??savedUsage?.window;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
     contextUsage?.last.total_tokens??savedUsage?.last.total_tokens;
@@ -3574,7 +3575,7 @@ export function SessionConversation({
           {touchPhone && !notificationView && active && canRead && <div className="phone-usage-footer">
             <div className="phone-account-slot" ref={setAccountTarget}/>
             <ActiveSessionAccountStatus session={session} phone/>
-            {page?.native_id && page.native_id===nativeId && <PhoneContextUsage usage={contextUsage}/>}
+            {page?.native_id && page.native_id===nativeId && <PhoneContextUsage key={nativeId} sessionId={session.id} usage={contextUsage} controls={active&&controls?.native_id===nativeId?controls:undefined} observedAt={contextUpdate?.observed_at}/>}
             {page?.native_id && <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
           </div>}
           {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&

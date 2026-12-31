@@ -22,6 +22,7 @@ export const AGENT_FEATURES = [
   "stopTurn",
   "questions",
   "usage",
+  "contextBreakdown",
   "statistics",
   "retry",
   "launch",
@@ -734,12 +735,7 @@ export interface AgentTelemetryPort {
   }>;
 }
 /** Native occupancy and estimated text categories have distinct denominators. */
-export interface AgentContextBreakdown {
-  source:'jsonl';exact:false;method:'characters_div_3';checked_at:string;
-  observed_at:string|null;model:string|null;usage:AgentControls['usage'];
-  partial:boolean;warnings:string[];files_read:number;records_read:number;bytes_read:number;compactions:number;
-  categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
-}
+export type AgentContextBreakdown = import('../../shared/context-breakdown.js').ContextBreakdown<AgentControls['usage']>;
 export interface AgentStatisticsPort {
   /** Allocate observed weekly quota to this subscription's recorded cost for whole hours. */
   estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number, segment:{source:string;after:number;through:number}):Promise<number|null>;

@@ -97,6 +97,8 @@
 
 查 `session.controls`，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
 
+查看上下文 Token 详情先读 `session.controls`。仅当 `native_id` 已绑定且 `agent.capabilities.contextBreakdown=true` 时用 `platform_api.call`，例如 `{"action":"call","resource":"session","operation":"context","path_params":{"id":"<agent ID>"}}`。按需传 `query:{"refresh":true}`。返回 `context.source` 为 `jsonl`（可见日志）、`model_request`（最近有回执的主请求输入）或 `journal`（最近公开历史片段，不能推断当前上下文）。核对 `observed_at`、`partial`、`warnings`、`exact` 与 `method`。分类空数组表示无样本，估算之和不替代原生用量。404 表示不可访问，409 检查能力和绑定，429 或 503 稍后再读。
+
 openCode、dsh、Pi 和 Freehand 的底栏使用当前原生会话的回执。若两次请求各用 120 个 Token，`usage.total.total_tokens` 为 240，`usage.last.total_tokens` 为 120。多次工具往返也只用最后一次请求计算上下文占用。`usage.window_source=catalog` 表示按引擎配置和 Provider 或模型目录确定容量。dsh 与 Pi 的配置上限为 128,000，若 Provider 给出更小的窗口则按较小值计算。模型标称容量单列，配置中的最大输出见 `max_output_tokens`。查看 `models[]` 的 `release_date`、`input_modalities`、`api_pricing` 和 `official_context_window`，带 `reference_only` 的价格仅供参考。缺少回执、旧记录缺失字段或模型容量未知时，相应读数可为空。查询状态灯时看 `agent_runtime.state`，空闲释放进程后仍可从记录恢复就绪或已结束状态。中断、失败和状态未知有独立的提示。
 
 ## 批量删除会话记录

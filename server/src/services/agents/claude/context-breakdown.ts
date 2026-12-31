@@ -1,5 +1,7 @@
 import { readClaudeControls } from "./controls.js";
-import { readFile, stat } from "fs/promises";
+import { open } from "fs/promises";
+import { constants } from "node:fs";
+import { NATIVE_SESSION_ID_RE } from "../native-identifiers.js";
 import { join } from "path";
 import { resolveClaudeDir } from "./archive.js";
 import type {
@@ -40,19 +42,42 @@ function contentText(content: unknown): string {
 export async function readClaudeContextBreakdown(
   context: AgentContext,
 ): Promise<AgentContextBreakdown> {
-  if (!context.nativeId || !context.projectPath)
+  if (!context.nativeId || !NATIVE_SESSION_ID_RE.test(context.nativeId) || !context.projectPath)
     throw Error("会话尚未绑定 Claude 原生记录");
   const directory = resolveClaudeDir(context.projectPath);
   if (!directory) throw Error("找不到 Claude 历史目录");
   const path = join(directory, `${context.nativeId}.jsonl`);
-  const info = await stat(path).catch(() => null);
-  if (!info?.isFile()) throw Error("Claude 原生记录暂不可用");
-  const start = Math.max(0, info.size - MAX_BYTES);
-  const bytes = await readFile(path);
-  const text = bytes
-    .subarray(start)
-    .toString("utf8")
-    .split("\n");
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  let partial = false;
+  let text: string[];
+  let read: number;
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw Error("Claude 原生记录暂不可用");
+    const start = Math.max(0, info.size - MAX_BYTES);
+    const bytes = Buffer.alloc(info.size - start);
+    const {bytesRead} = await file.read(bytes, 0, bytes.length, start);
+    partial = start > 0 || bytesRead < bytes.length;
+    read = bytesRead;
+    // Bound both bytes and physical lines from the end. An early cut can hide a
+    // later compaction boundary and make obsolete messages look current.
+    const tail = bytes.subarray(0, bytesRead);
+    let end = tail.at(-1) === 10 ? tail.length - 1 : tail.length;
+    let first = 0;
+    for (let lines = 0; lines < MAX_RECORDS && end > 0; lines++) {
+      const newline = tail.lastIndexOf(10, end - 1);
+      first = newline + 1;
+      end = newline;
+    }
+    if (first > 0) partial = true;
+    else if (start > 0) {
+      const newline = tail.indexOf(10);
+      first = newline < 0 ? tail.length : newline + 1;
+    }
+    text = tail.toString("utf8", first).split("\n");
+  } finally {
+    await file.close();
+  }
   const categories = new Map<
     string,
     {
@@ -64,8 +89,6 @@ export async function readClaudeContextBreakdown(
     }
   >();
   let records = 0;
-  let read = 0;
-  let partial = start > 0;
   let observedAt: string | null = null;
   let model: string | null = null;
   let compactions = 0;
@@ -82,7 +105,7 @@ export async function readClaudeContextBreakdown(
     category.tokens += count;
     category.count++;
     if (detail) {
-      const key = detail.slice(0, 120);
+      const key = category.detail.size < 100 ? detail.slice(0, 120) : "其他工具";
       const entry = category.detail.get(key) ?? {
         name: key,
         tokens: 0,
@@ -95,7 +118,6 @@ export async function readClaudeContextBreakdown(
     categories.set(id, category);
   };
   for (const line of text) {
-    read += Buffer.byteLength(line) + 1;
     if (!line) continue;
     if (Buffer.byteLength(line) > MAX_RECORD_BYTES) {
       partial = true;
@@ -109,16 +131,14 @@ export async function readClaudeContextBreakdown(
       continue;
     }
     records++;
-    if (records > MAX_RECORDS) {
-      partial = true;
-      break;
-    }
     if (typeof record.timestamp === "string") observedAt = record.timestamp;
     if (
       record.type === "system" &&
       record.subtype === "compact_boundary"
     ) {
       compactions++;
+      categories.clear();
+      partial = true;
       continue;
     }
     const message = record.message;
@@ -169,11 +189,11 @@ export async function readClaudeContextBreakdown(
     exact: false,
     method: "characters_div_3",
     checked_at: new Date().toISOString(),
-    observed_at: observedAt,
+    observed_at: controls?.usage_observed_at ?? observedAt,
     model,
     usage: controls?.usage ?? null,
     partial,
-    warnings: partial ? ["较早历史未纳入分类"] : [],
+    warnings: partial ? [compactions ? "仅统计最近压缩边界后的可见记录。" : "日志不完整，仅统计可解析的记录。"] : [],
     files_read: 1,
     records_read: records,
     bytes_read: read,

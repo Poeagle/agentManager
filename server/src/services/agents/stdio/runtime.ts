@@ -514,7 +514,7 @@ export class Runtime implements Events {
         ? this.usage.finishStep(message.turn_id, message.id, this.started, now())
         : this.usage.snapshot(message.turn_id, message.id, this.started, now());
     }
-    const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model);
+    const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model, this.usage?.visible);
     if (message.statistics) message.statistics.sequence = sequence;
     message = { ...message, sequence };
     this.messages = [...this.messages.slice(-31), message];

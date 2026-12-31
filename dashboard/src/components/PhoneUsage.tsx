@@ -1,3 +1,4 @@
+import {ConversationContextUsage} from './ConversationContextUsage';
 import {useAccountRanking} from './use-account-ranking';
 import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
@@ -562,14 +563,21 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
   </Dialog>;
 }
 
-export function PhoneContextUsage({usage}:{usage:ConversationControlsData['usage']}) {
+export function PhoneContextUsage({usage,sessionId,controls,observedAt}:{usage:ConversationControlsData['usage'];sessionId:string;controls?:ConversationControlsData;observedAt?:string|null}) {
+  const [open,setOpen]=useState(false);
+  const canInspect=controls?.agent?.capabilities.contextBreakdown===true;
+  useEffect(()=>setOpen(false),[sessionId,controls?.native_id,canInspect]);
   if (!usage?.window || usage.window < 0) return null;
   const percent = contextUsedPercent(usage);
   const ratio = percent == null ? '—' : percent + '%';
-  return <span className="phone-context-usage" role="group" aria-label="当前会话上下文窗口"
-    title={`上下文窗口 ${usage.window.toLocaleString()}，已用 ${ratio}`}>
-    {tokens(usage.window)} <span style={{color:percent == null ? undefined : usedColor(percent)}}>({ratio})</span>
-  </span>;
+  const label=<>{tokens(usage.window)} <span style={{color:percent == null ? undefined : usedColor(percent)}}>({ratio})</span></>;
+  const props={className:'phone-context-usage','aria-label':'当前会话上下文窗口',title:`上下文窗口 ${usage.window.toLocaleString()}，已用 ${ratio}`};
+  if (!canInspect || !controls?.native_id) return <span {...props} role="group">{label}</span>;
+  return <>
+    <button {...props} type="button" aria-haspopup="dialog" onClick={()=>setOpen(true)}>{label}</button>
+    {open&&<ConversationContextUsage sessionId={sessionId} nativeId={controls.native_id} usage={usage}
+      observedAt={observedAt??controls.usage_observed_at} model={controls.model} onClose={()=>setOpen(false)}/>}
+  </>;
 }
 
 export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {

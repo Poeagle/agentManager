@@ -13,7 +13,11 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.59.0');
+    expect(contract.version).toBe('7.60.0');
+    const breakdown=contract.endpoints.find(e=>e.path==='/api/sessions/:id/context-breakdown');
+    expect(breakdown?.operations).toContain('context');
+    expect(breakdown?.response?.context).toContain('model_request');
+    expect(breakdown?.response?.context).toContain('journal');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.keywords).toContain('共享 API Key 全引擎项目用量');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {

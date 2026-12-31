@@ -767,6 +767,33 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       log.close();
     }
   });
+  it('reads bound context counters for only the latest confirmed model request after release',async()=>{
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const read = () => app.inject({url:'/api/sessions/'+session.id+'/context-breakdown',headers:{cookie}});
+    const empty=await read();
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json().context.categories).toEqual([]);
+    expect(engine.descriptor.capabilities.contextBreakdown).toBe(true);
+    const original = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+      String(url) === data.fields.baseUrl + '/responses'
+        ? Promise.resolve(new Response('data: '+JSON.stringify({type:'response.completed',response:{usage:{input_tokens:120,output_tokens:5,total_tokens:125}}})+'\n\ndata: [DONE]\n\n', {headers:{'content-type':'text/event-stream'}}))
+        : original(url, init));
+    try {
+      for(const input of ['1','在不在啊']){
+        await engine.input.submit(c,input);
+        await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
+      }
+      await engine.lifecycle.release(c);
+      const response=await read();
+      expect(response.statusCode).toBe(200);
+      expect(response.json().context).toMatchObject({source:'model_request',exact:false,usage:{last:{total_tokens:125},total:{total_tokens:250}},
+        categories:expect.arrayContaining([expect.objectContaining({id:'system',count:1}),expect.objectContaining({id:'user',count:1}),expect.objectContaining({id:'tools',count:2})])});
+      expect(response.body).not.toMatch(/hide-me|native instructions|not a system instruction|在不在啊|test-key-only/);
+      await expect(engine.telemetry.contextBreakdown!({...c,session:{...c.session,created_by_user_id:'different'}})).rejects.toThrow();
+    } finally { upstream.mockRestore(); }
+  });
   it('restores only the first sanitized startup context outside the transcript', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });
@@ -784,6 +811,12 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       }
       await engine.lifecycle.release(c);
       const { messages, startup_context: records } = (await read('?include_context=true')).json();
+      const visible = await engine.telemetry.contextBreakdown!(c);
+      expect(visible).toMatchObject({source:'journal',partial:true,exact:false,usage:null});
+      expect(visible.categories).toEqual(expect.arrayContaining([
+        expect.objectContaining({id:'user',count:2}),expect.objectContaining({id:'assistant',count:2}),
+      ]));
+      expect(JSON.stringify(visible)).not.toMatch(/hide-me|在不在啊|first reply|second reply/);
       expect(records?.[0]).toMatchObject({ startup_kind: 'system', text: 'native instructions 1 token=[隐藏]' });
       expect(records.at(-1).text).toContain('<agents_tab_identity>');
       expect(JSON.stringify(records)).not.toMatch(/hide-me|not a system instruction|在不在啊|test-key-only/);
@@ -2018,4 +2051,27 @@ describe('managed provider events', () => {
     await expect(tap.toArray()).rejects.toThrow('Invalid provider event');
     expect(failed).toHaveBeenCalledWith('Provider 的流式响应格式无效，请检查接口协议');
   });
+});
+
+it('counts chat and Responses input without echoing fields, images or tool names',async()=>{
+  const { countRequest, countJournal }=await import('../src/services/agents/stdio/context-breakdown.js');
+  const chat=countRequest({messages:[
+    {role:'developer',content:'private'},
+    {role:'user',content:[{type:'text',text:'hello'},{type:'image_url',image_url:'private'}]},
+    {role:'assistant',content:'OK',tool_calls:[{function:{name:'private',arguments:'private'}}]},
+    {role:'tool',content:'private'},
+  ]},true,256);
+  expect(chat.partial).toBe(true);
+  expect(Object.keys(chat.counts).sort()).toEqual(['assistant','calls','images','results','system','user']);
+  const responses=countRequest({previous_response_id:'private',input:[
+    {type:'function_call',arguments:'private'},{type:'function_call_output',output:'private'},
+    {role:'user',content:[{type:'input_text',text:'one'}]},
+  ]},false,256);
+  expect(responses).toMatchObject({partial:true,counts:{user:{characters:3},calls:{count:1},results:{count:1}}});
+  expect(countRequest({input:Array(9000).fill({role:'user',content:'a'})},false,512000))
+    .toMatchObject({partial:true,counts:{user:{count:8192}}});
+  const body=JSON.stringify({role:'user',text:'private'});
+  const history=countJournal([-1,0,1].map(accepted=>({body,accepted})));
+  expect(history.counts.user?.count).toBe(1);
+  expect(JSON.stringify([history,chat,responses])).not.toContain('private');
 });

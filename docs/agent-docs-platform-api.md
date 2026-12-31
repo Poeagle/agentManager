@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 会话上下文分类
+
+7.60.0 起，`session.controls` 的 `agent.capabilities.contextBreakdown` 标识分类能力。仅原生绑定有效且声明支持时调用 `session.context`。依据 `source`、`method`、`exact` 和 `partial` 区分原生日志、主请求输入与部分历史。权限、错误与口径见[会话上下文分类](context-breakdown.md)。
+
 ## 记忆取舍与梦境
 
 7.59.0 起，`codex_account.insights` 和 `codex_account.group_insights` 的 API 用量合并各引擎已有的项目回执。查询 API Key 的项目明细传本地日期范围，省略订阅专用的 `dimension`。

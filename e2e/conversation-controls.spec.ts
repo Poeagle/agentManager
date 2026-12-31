@@ -113,6 +113,12 @@ test('model controls use native capabilities and a docked file stays readable wh
     await expect(choose).toHaveValue(modelKey('model-a'),{timeout:5000});
     const contextUsage = phone.getByLabel('当前会话上下文窗口');
     await expect(contextUsage).toHaveText('40K (30%)');
+    await contextUsage.click();
+    const contextDialog=phone.getByRole('dialog',{name:'上下文 Token 详情'});
+    await expect(contextDialog).toContainText('12,000 / 40,000');
+    await expect(contextDialog.getByRole('table')).toBeVisible();
+    await phone.keyboard.press('Escape');
+    await expect(contextDialog).toBeHidden();
     await expect(bar.getByRole('combobox',{name:/环境|发送模式/})).toHaveCount(0);
     const progress = phone.getByRole('region',{name:/进展/}).filter({hasText:'第 1 条进展'});
     const toggle = progress.locator('summary').first();

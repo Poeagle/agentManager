@@ -301,6 +301,13 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(footer).toContainText('240');
     await expect(chat.getByLabel('Cache hit rate 60%')).toBeVisible();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
+    await chat.getByLabel('View context token details').click();
+    const details=page.getByRole('dialog',{name:'上下文 Token 详情'});
+    await expect(details).toContainText('最近有回执的主请求');
+    await expect(details.getByRole('rowheader',{name:'用户消息'})).toBeVisible();
+    await expect(details).not.toContainText('hide-me');
+    await page.keyboard.press('Escape');
+    await expect(details).toBeHidden();
     await page.screenshot({path:info.outputPath(cli+'-ordinary.png')});
     await assertSettled();
     const models=chat.getByLabel('选择模型',{exact:true});

@@ -19,6 +19,17 @@ import {sessionRoutes} from '../src/routes/sessions.js';
 import * as manager from '../src/services/session-manager.js';
 import {canUseEnvironment,canControlEnvironment} from '../src/services/agents/environment-access.js';
 
+it('declares context breakdown independently of native usage on each registered engine',()=>{
+ for (const id of ['codex','claude','opencode','pi','deepseek','freehand']) {
+   const engine=getAgent(id);
+   expect(engine.descriptor.capabilities.contextBreakdown).toBe(true);
+   expect(engine.telemetry.contextBreakdown).toBeTypeOf('function');
+ }
+ const unsupported=fixture('/unused');
+ unsupported.descriptor.capabilities.contextBreakdown=true;
+ expect(()=>registerAgent(unsupported)).toThrow('telemetry.contextBreakdown');
+});
+
 const controls=(native_id:string):AgentControls=>({model:'future-model',effort:'standard',provider:'future-provider',cwd:null,cli_version:null,engine_version:null,installed_cli_version:null,git:null,state:'idle',permission:null,approval:null,service_tier:null,usage:null,limits:[],usage_observed_at:null,models:[{model:'future-model',name:'Future model',description:'fixture',efforts:[{value:'standard',description:''}],defaultEffort:'standard'}],loaded:true,warning:null,native_id,checked_at:new Date().toISOString()});
 function fixture(path:string):AgentAdapter {
  const decode=(record:any)=>({role:record.speaker as 'user'|'assistant',phase:record.speaker==='user'?'user' as const:'final' as const,text:record.body as string,timestamp:record.when as string});
@@ -63,6 +74,9 @@ describe('provider-neutral agent features',()=>{
    expect(getAgent('fixture_agent').commands).not.toHaveProperty('build');
    await manager.spawnSession('adapter-s',database.dir,'Fixture task', 'fixture_agent');expect(isManagedAgentActive('adapter-s')).toBe(true);
    const read=await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie}});expect(read.statusCode).toBe(200);expect(read.json()).toMatchObject({agent:{id:'fixture_agent'},native_id:'opaque/thread:1',can_edit:true});
+   const unsupported=await app.inject({url:'/api/sessions/adapter-s/context-breakdown',headers:{cookie}});
+   expect(unsupported.statusCode).toBe(409);
+   expect(unsupported.json().code).toBe('unsupported');
    const update=await app.inject({method:'PUT',url:'/api/sessions/adapter-s/controls',headers:{cookie},payload:{model:'future-model',effort:'standard'}});expect(update.statusCode).toBe(200);expect(adapter.controls.apply).toHaveBeenCalledOnce();
    const sent=await app.inject({method:'POST',url:'/api/sessions/adapter-s/input',headers:{cookie},payload:{input:'Continue',source:'conversation',client_id:'fixture-client'}});expect(sent.statusCode).toBe(202);expect(adapter.input.submit).toHaveBeenCalledOnce();
    expect(getDb().prepare('SELECT client_id FROM conversation_input_links WHERE session_id=?').get('adapter-s')).toEqual({client_id:'fixture-client'});

@@ -21,7 +21,7 @@ afterEach(() => {
   rmSync(paths.directory, { recursive: true, force: true });
 });
 
-it("reads Claude's native JSONL into the shared context category contract", async () => {
+it.each([false,true])("reads Claude's native JSONL into the shared context category contract, compact=%s", async (compact) => {
   writeFileSync(
     join(paths.directory, `${native}.jsonl`),
     [
@@ -62,7 +62,7 @@ it("reads Claude's native JSONL into the shared context category contract", asyn
           ],
         },
       },
-      {
+      ...(compact ? [{
         type: "system",
         subtype: "compact_boundary",
         uuid: "compact-1",
@@ -73,6 +73,7 @@ it("reads Claude's native JSONL into the shared context category contract", asyn
           durationMs: 3000,
         },
       },
+      {type:'user',message:{content:'Summary after compaction'}}] : []),
     ]
       .map((value) => JSON.stringify(value))
       .join("\n") + "\n",
@@ -87,15 +88,22 @@ it("reads Claude's native JSONL into the shared context category contract", asyn
     exact: false,
     method: "characters_div_3",
     model: "claude-opus-4-8",
-    compactions: 1,
-    records_read: 4,
+    compactions: compact ? 1 : 0,
+    records_read: compact ? 5 : 3,
   });
-  expect(result.categories).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: "user", count: 1 }),
-      expect.objectContaining({ id: "assistant", count: 1 }),
-      expect.objectContaining({ id: "calls", count: 1 }),
-      expect.objectContaining({ id: "results", count: 1 }),
-    ]),
-  );
+  if (compact) expect(result.categories).toEqual([expect.objectContaining({id:'user',count:1})]);
+  else expect(result.categories).toEqual(expect.arrayContaining(
+    ['user','assistant','calls','results'].map(id=>expect.objectContaining({id,count:1}))
+  ));
+  expect(JSON.stringify(result)).not.toContain('Summary after compaction');
+});
+
+it.each(['{}', ''])('keeps the latest compaction and request when the record limit is exceeded (%s)', async row => {
+  const lines = JSON.stringify({ type: 'user', message: { content: 'old message' } }) + '\n' + (row + '\n').repeat(200_001) + JSON.stringify({ type: 'system', subtype: 'compact_boundary' }) +
+    '\n' + JSON.stringify({ type: 'user', message: { content: 'last message' } }) + '\n';
+  writeFileSync(join(paths.directory, native + '.jsonl'), lines);
+  const result = await readClaudeContextBreakdown({ nativeId: native, projectPath: '/project', session: { id: 'session' } });
+  expect(result).toMatchObject({partial: true, compactions: 1, categories: [{ id: 'user', count: 1 }]});
+  expect(result.records_read).toBeLessThanOrEqual(200_000);
+  expect(result.bytes_read).toBe(Buffer.byteLength(lines));
 });

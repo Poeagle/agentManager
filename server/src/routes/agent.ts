@@ -113,7 +113,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.59.0',
+    version:'7.60.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -295,10 +295,18 @@ export function getAgentApiContract() {
         errors:{400:'Invalid selection',403:'Access denied',404:'Session unavailable',409:'Busy, stale source or startup failed',503:'Unknown result. Read current controls before retrying.'},
       },
       {
+        category:'Sessions', method:'GET', path:'/api/sessions/:id/context-breakdown', resource:'session', operations:['context'],
+        keywords:['查看对话上下文用量明细','上下文 Token 详情','上下文分类统计','Freehand 上下文分类','context breakdown'],
+        description:'Read visible category counts only if controls.agent.capabilities.contextBreakdown is true and native_id is bound. Never starts a turn. Use usage.last for native occupancy, not category totals or journal history.',
+        request:{refresh:{type:'true',required:false}},
+        response:{context:'source=jsonl (visible log), model_request (latest receipted input) or journal (partial public history only). Check exact, method, partial, warnings, checked_at, observed_at and nullable usage. categories[] exposes counts and nullable tokens, never message bodies. Empty categories mean no sample.'},
+        errors:{400:'Invalid refresh',403:'Read denied',404:'Session missing or no longer accessible',409:'unbound or unsupported',429:'Busy',503:'Read failed'},
+      },
+      {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls', resource: 'session', operations: ['controls'],
         keywords: ['上下文占用', '上下文窗口', 'Claude Code 上下文', 'Pi 上下文','Freehand 上下文', 'dsh 底栏用量', 'openCode 上下文', '会话累计用量', 'context usage'],
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. For API Providers including openCode, dsh, Pi and Freehand, provider.update accepts fields.providerRateMultiplier as a positive decimal string or an empty string to clear. It applies to the official tariff fallback for subsequent requests without restarting the engine.',
-        response: {usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity. For openCode, dsh, Pi and Freehand, total counts recorded usage in the current native session and last is the latest request, including in multi-request turns. Unknown counters remain null. Optional window_source=catalog identifies a provider or catalog capacity capped by the configured engine profile. Models retain official_context_window separately and can report max_output_tokens.',
+        response: {agent:'Only open session.context when capabilities.contextBreakdown is true and native_id is bound.',usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity. For openCode, dsh, Pi and Freehand, total counts recorded usage in the current native session and last is the latest request, including in multi-request turns. Unknown counters remain null. Optional window_source=catalog identifies a provider or catalog capacity capped by the configured engine profile. Models retain official_context_window separately and can report max_output_tokens.',
           provider:'For Pi, Freehand, OpenCode and dsh the bound account name, with its ID in account_target.current. Otherwise the current Provider ID when known. Claude shared Codex Providers use _codex_<source-id>.',model:'Current model ID when known.',
           effort:'For openCode, dsh, Pi and Freehand with selectable efforts, default preserves native reasoning. A matching model with omitted launch effort has no pending change.',
           account_target:'When supported, current environment ID, display name (source · account for subscriptions, upstream · optional account · key · optional group for API sources) and authorized alternative environments[{id,name,default_model?}] for this engine, excluding aliases of the current key',engine_targets:'Authorized alternative engines with id, label and environments[{id,name}], with duplicate API Key bindings collapsed',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual or automatically synced multiplier for the official tariff fallback.'},
@@ -1596,10 +1604,19 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!requirePermission(req,reply,'agent_api','read'))return;
     if(req.query.refresh!==undefined&&req.query.refresh!=='true')return reply.code(400).send({error:'Invalid refresh flag'});
     const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:req.user!.id,force:req.query.refresh==='true'});
-    if(!context.nativeId||!adapter.telemetry.contextBreakdown)return reply.code(409).send({error:'当前会话不支持上下文分类统计'});
+    if(!context.nativeId)return reply.code(409).send({code:'unbound',error:'当前会话尚未绑定原生会话'});
+    if(!adapter.descriptor.capabilities.contextBreakdown||!adapter.telemetry.contextBreakdown)
+      return reply.code(409).send({code:'unsupported',error:'当前会话不支持上下文分类统计'});
     reply.header('Cache-Control','private, no-store');
-    try{return {context:await adapter.telemetry.contextBreakdown(context)};}
-    catch(error){return reply.code(Number((error as {statusCode?:number}).statusCode)||503).send({error:error instanceof Error?error.message:'上下文分类暂不可用'});}
+    try{
+      const result=await adapter.telemetry.contextBreakdown(context);
+      if(!canReturnSessionRead(req,session))return reply.code(404).send({error:'Session not found'});
+      return {context:result};
+    } catch(error) {
+      if ((error as {statusCode?:number})?.statusCode===429)
+        return reply.code(429).send({error:'上下文分析繁忙，请稍后重试'});
+      return reply.code(503).send({error:'上下文分类读取失败，请稍后重试'});
+    }
   });
   app.get<{Params:{id:string}}>('/sessions/:id/tab-usage',async(req,reply)=>{
     const session=getSession(req.params.id);
