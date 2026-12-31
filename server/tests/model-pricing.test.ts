@@ -486,6 +486,8 @@ it('syncs official model metadata and applies provider rates before the manual m
  saveModelRates(fields,undefined,now);
  const usage=(input_tokens:number)=>({input_tokens,cached_input_tokens:0,output_tokens:1000});
  expect(providerModelMetadata(model,gateway,fields)).toMatchObject({release_date:'2026-11-17',official_context_window:1050000,api_pricing:{reference_only:true,provider_multiplier:1.2}});
+ expect(providerModelMetadata(model,gateway,{...fields,modelContextOverrides:JSON.stringify({[model]:{context_window:250000}})}))
+   .toMatchObject({official_context_window:1050000,context_window:250000});
  expect(providerModelMetadata(routerModel,router,fields)).toMatchObject({release_date:'2026-11-17',official_context_window:1050000,context_window:500000,provider_pricing:{bands:[{rates:{input:3}}]}});
  expect(providerModelMetadata(routerModel,router,fields).api_pricing?.provider_multiplier).toBeUndefined();
  expect(estimateProviderApiCost(official,fields,model,at,usage(272000))?.amount).toBeCloseTo(0.554);

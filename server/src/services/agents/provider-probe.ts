@@ -1,9 +1,11 @@
-import { detectedModelMetadata } from '../provider-pricing.js';
+import { detectedModelMetadata } from './provider-pricing.js';
 import { geminiCollectionUrl, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiModelId, isGeminiHost } from './gemini-bridge.js';
 import type {
   AgentModelMetadata,
   AgentProviderDetection,
-} from '../types.js';
+} from './types.js';
+
+export const apiKeyProbe = { detect: detectProviderProtocol };
 
 export type ProviderWireApi = 'responses' | 'chat_completions' | 'gemini';
 

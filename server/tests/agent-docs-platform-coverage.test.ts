@@ -397,6 +397,15 @@ it('discovers the upstream settings and restricts writes to settings managers',a
   const payload={endpoint_id,request_id:'up-add',body:{action:'save_upstream',name:'Test',baseUrl:'https://test.invalid/v1'}};
   const result=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
   expect(result.json().result.data.upstreams[0].name).toBe('Test');
+  const limits = await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'重置跨引擎模型上下文窗口',method:'PUT',limit:'1'}),headers});
+  expect(limits.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const override = JSON.stringify({fixture:{context_window:250000}});
+  const key = {endpoint_id,request_id:'up-window',body:{action:'save_key',name:'limited',apiKey:'fixture-only',
+    upstreamId:result.json().result.data.upstreams[0].id,fields:{protocol:'responses',models:['fixture'],modelContextOverrides:override}}};
+  const saved = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:key});
+  expect(saved.json().result.data.upstreams[0].keys[0].fields).toContainEqual(expect.objectContaining({key:'modelContextOverrides',value:override}));
+  expect(saved.body).not.toContain('fixture-only');
+  expect((await invocation({...key,request_id:'up-window-denied'})).json().result.status_code).toBe(403);
   expect((await invocation({...payload,request_id:'up-denied'})).json().result.status_code).toBe(403);
 });
 

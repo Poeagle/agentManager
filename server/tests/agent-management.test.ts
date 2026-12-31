@@ -596,8 +596,16 @@ describe('native Codex Provider connection editing', () => {
    expect(models[0]).toMatchObject({contextWindow:320000,supportsImages:true});
    expect(models[1]).toMatchObject({contextWindow:100000,supportsImages:true});
    const edited=await management.updateModelConfigs!([{provider:'native',model:'model-a',contextWindow:200000,supportsImages:false}]);
+   const {modelAccounts}=await import('../src/services/agents/model-accounts.js');
+   const {managedProviders}=await import('../src/services/agents/stdio/providers.js');
+   const window=()=>managedProviders('freehand',modelAccounts).metadataFor('provider:native')('model-a').context_window;
+   expect(window()).toBe(200000);
    expect(edited.filter(model=>model.provider==='native').map(model=>model.model)).toEqual(['model-a','model-b']);
    expect((await management.readModelConfigs!())[0]).toMatchObject({contextWindow:200000,supportsImages:false});
+   await management.updateProvider('native',{fields:{models:['model-a'],availableModels:['model-a','model-b'],
+     modelContextOverrides:JSON.stringify({'model-a':null}),modelCapabilities:JSON.stringify({'model-a':{context_window:1050000}})}});
+   expect(window()).toBe(1050000);
+   expect((await management.readModelConfigs!())[0].contextWindow).toBe(1050000);
    expect(state.providers.find(provider=>provider.id==='native')).toMatchObject({
     name:'Native API',
     status:before?.status,

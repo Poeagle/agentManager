@@ -136,6 +136,8 @@
 
 ## 同用户检索、工作记忆和协作验收
 
+7.75.0 起，`upstream.update` 支持 `fields.modelContextOverrides`。`session.controls` 的模型容量和用量按绑定 Key 与当前引擎限制计算，`official_context_window` 单列。
+
 7.74.0 起，openCode、dsh、Pi 和 Freehand 的 `agents.execution_options` 返回 `environments[].default_model_id`，创建和原地修改使用同一套可用强度。在默认模型支持时，`agents.create` 可只指定 `execution.reasoning_effort`。不支持的组合在启动前拒绝。若启动后无法确认所选设置，保留新建 agent，拒绝投递首条任务。已知配置可直接提交。示例及引擎差异见[选择执行配置](../server/src/data/agent-skills/agent-docs/references/allocation.md)。
 
 7.72.0 起，`POST /api/agent-docs/tabs` 和 `POST /api/agent-docs/messages` 可直接[创建和派工](../server/src/data/agent-skills/agent-docs/references/collaboration.md#派工与验收)。不再因其他子 agent 已回传而返回 `child_cleanup_required`。新请求省略 `retain_child_tab_ids`，旧客户端重试仍按原参数匹配操作回执。批次容量、请求 ID 冲突等检查继续生效。`agents.list` 的 `cleanup_review` 仍供[按需关闭](../server/src/data/agent-skills/agent-docs/references/lifecycle.md#验收后关闭)使用。

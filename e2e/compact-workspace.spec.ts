@@ -1315,7 +1315,7 @@ test.describe('mobile workspace', () => {
     await expect(accountRanking.getByRole('button',{name:'今日'})).toHaveAttribute('aria-pressed','true');
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（4）');
     await expect(accountRanking).toContainText(/00:00 至 00:42/);
-    await expect(accountRanking).toContainText('今日耗用 4.00%');
+    await expect(accountRanking).toContainText(/今日耗用\s*4 点/);
     await expect(remaining).toBeAttached();
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
     await expect(accountRanking.locator('tbody tr td:last-child')).toHaveText(['1.89%','1.25%','0.61%','0.25%']);
@@ -1352,7 +1352,7 @@ test.describe('mobile workspace', () => {
     expect(await motion()).toMatchObject({slider:expect.not.stringMatching(/^0s$/),report:'ranking-enter'});
     for(const period of ['本轮','今日','本轮','今日']){
       await accountRanking.getByRole('button',{name:period}).tap();
-      await expect(accountRanking.getByRole('button',{name:'统计说明'})).toHaveCount(1);
+      await expect(accountRanking.getByText(period==='今日'?'今日耗用':'分摊额度',{exact:true})).toHaveCount(1);
       await expect(accountRanking.getByRole('rowheader')).toHaveCount(period==='今日'?4:12);
     }
     await page.emulateMedia({reducedMotion:'reduce'});

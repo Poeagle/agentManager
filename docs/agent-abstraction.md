@@ -62,9 +62,13 @@ SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核�
 
 xAI Responses 仅支持服务端原生工具搜索。桥接器把 Codex 的客户端 `tool_search` 转成普通函数，收到调用后恢复为 Codex 搜索事件。后续请求携带已发现的工具定义和配对的调用结果。
 
+普通 API 由 `apiProviders` 投影已有配置，`canUseApiKey` 按来源检查授权，`modelAccounts` 负责选取、路由和删除判定。订阅由组装入口注册。旧的 `provider:native`、`provider:*`、`claude-provider:_codex_*` 和本地绑定沿用原存储、密文用途和计量身份。只有历史绑定和已签发地址全部退役后才能移除这些标识。
+
+启动时 Codex 适配器将历史 API 目录的原始窗口补入 `modelContextOverrides`，保留已有覆盖。原生目录须匹配 API 地址，目录不可用时下次启动重试。成功标记 `apiWindowsImported` 与覆盖同事务保存，清空后不会再次导入。回退程序可直接使用原目录和原绑定。显式窗口优先于探测和官方值，Pi 与 dsh 再按各自上限裁剪。Freehand 和 openCode 使用 Key 的有效窗口。切换模型后，最近请求的 Token 计数沿用回执，分母取当前模型窗口。
+
 API 上游按规范化 URL 唯一，Key 记录引用上游 ID，分别保存账号名、分组、模型、计费和加密凭据。官方账号授权和订阅不进入共享 Key 列表。旧配置保留原授权与会话绑定。服务端在同一 URL 内按实际凭据归并，管理页同名记录仅计一次，凭据冲突时通过 variants 分别处理。编辑使用上游接口，事务内同步同一凭据的旧绑定，不触发旧版重启操作。启动列表先过滤授权，再合并同址下的重复凭据和同名选项。已保存 API 的余额和用量按受支持的上游协议直接查询，管理员可主动刷新，缺失字段保持未知。为兼容既有绑定，适配器按需解析已有环境 ID 和共享别名，跨引擎只用 `api_key_id` 匹配目标授权列表。只有原绑定和历史会话都不再引用旧标识后才可移除兼容解析。
 
-适配器通过可选的 `apiKeyProbe` 注册自动探测或指定协议的模型发现。可选管理能力 `initializeApiKey` 允许同时选多个引擎，`releaseApiKey` 释放已启动的资源。上游选项作为新 Key 的初始值。Key 保存后独立执行各项初始化，失败时可只重试失败项。Codex 启动托管 Engine，Claude 准备 SDK 和路由，托管标准输入输出引擎分别检查启动命令、模型和连接，实际会话按需启动。选择范围由可用性和用户授权决定。各适配器先取本引擎已启用的默认模型，再回退到 Key 的默认模型。停用或删除仍有会话绑定的 Key 返回冲突。
+平台自动探测 Responses、Chat Completions 和 Gemini，适配器通过可选的 `apiKeyProbe` 注册指定协议的模型发现。可选管理能力 `initializeApiKey` 允许同时选多个引擎，`releaseApiKey` 释放已启动的资源。上游选项作为新 Key 的初始值。Key 保存后独立执行各项初始化，失败时可只重试失败项。Codex 启动托管 Engine，Claude 准备 SDK 和路由，托管标准输入输出引擎分别检查启动命令、模型和连接，实际会话按需启动。选择范围由可用性和用户授权决定。各适配器先取本引擎已启用的默认模型，再回退到 Key 的默认模型。停用或删除仍有会话绑定的 Key 返回冲突。
 
 Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出的 Anthropic Messages 请求通过本机 Claude Provider 路由转换为 Codex Provider 的 OpenAI Responses 或 Chat Completions 请求；Codex Responses 请求通过本机 Codex Provider 路由转换为 Claude Provider 的 Anthropic Messages 请求。Claude Code 可在顶层 `system` 外追加 `role: system` 消息，首轮和恢复时分别可能为文本块数组和字符串。本机桥接将系统文本按出现顺序分段合并为一条 Responses `developer` 或 Chat Completions `system` 消息，保持对话和工具调用顺序。未知角色和非文本系统块在本机返回 400。双方都保留文本、图片输入、工具声明、工具调用、工具结果、停止原因和可用用量。流式桥接将文本增量和工具调用转换成目标协议事件，拒绝无效工具参数，并在请求中断或超时后停止上游读取。共享环境继承来源 Provider 的启用状态和使用授权，来源 Provider 不可用于控制共享 Engine。代理路由只接受回环地址和本机派生的 Provider 凭据，属于运行时协议入口，不提供给平台 API 调用目录。
 
@@ -133,7 +137,7 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 适配器可通过 `telemetry.indexedGuard` 提供同一份原生记录的执行状态、最近轮次结束时间和公开用量。Codex 在增量读取执行事件时保留这些读数。复用前核对账号、会话、文件身份和版本，记录不完整、正在更新或来源变化时回到常规读取。Claude 等未提供该能力的适配器继续并行读取用量与执行状态。`executionOnly` 必须保留时间信息，可略过问题详情。权限、当前规则、空闲时长和本次输入的确认仍在请求时核对。
 
-Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。Claude 使用共享 Codex Provider 时，依次读取 `config.toml` 的 `model_context_window`、模型手动覆盖或 Codex 运行目录中的 `context_window`，乘以该模型的 `effective_context_window_percent` 后取整。Codex 使用共享 Claude Provider 时，优先采用 Claude 显式窗口，其次采用模型配置，已确认的可用窗口按 100% 写入共享目录。当前模型浮层和底栏以同一会话的 `usage.window` 展示可用窗口，模型目录和官方上限有差异时单列。
+Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。Codex 原生配置和预留百分比由 Codex 自己使用。Codex 使用共享 Claude Provider 时，优先采用 Claude 显式窗口，其次采用模型配置，已确认的可用窗口按 100% 写入共享目录。当前模型浮层和底栏以同一会话的 `usage.window` 展示可用窗口，模型目录和官方上限有差异时单列。
 
 共享 Provider 在 Messages 与 Responses 或 Chat Completions 之间转换时，平台输入合计包含缓存读取和写入，输出合计包含推理。流式转换保留末帧用量，Claude Code 补零时通过代理标记的单次采样记录保留缺失项。Codex 使用共享 Claude Provider 时按来源费率计价，缓存写入仅有总量且缺少 5 分钟和 1 小时拆分时保留费用未知。
 

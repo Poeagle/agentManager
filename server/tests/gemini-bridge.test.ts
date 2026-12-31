@@ -6,7 +6,7 @@ import { config } from '../src/config.js';
 import { deriveAgentSecret, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
 import { codexProviderProxyRoutes } from '../src/routes/codex-provider-proxy.js';
 import { protocolProxyRoutes } from '../src/routes/protocol-proxy.js';
-import { detectProviderProtocol } from '../src/services/agents/codex/provider-probe.js';
+import { detectProviderProtocol } from '../src/services/agents/provider-probe.js';
 import { codexEngineBaseUrl } from '../src/services/agents/codex/xai-responses.js';
 import {
   forwardGeminiStream,
@@ -14,7 +14,7 @@ import {
   geminiHeaders,
   geminiResultToResponse,
   responsesRequestToGemini,
-} from '../src/services/agents/codex/gemini-bridge.js';
+} from '../src/services/agents/gemini-bridge.js';
 import { claudeProviderEnvironment, claudeRuntimeProvider } from '../src/services/agents/claude/providers.js';
 import { createTestDatabase } from './helpers/database.js';
 

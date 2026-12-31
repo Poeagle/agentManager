@@ -81,7 +81,7 @@ test('creates one upstream and selects its API key across managed project dialog
   await showProviderSettings(page);
   const path='/api/agent-management/upstreams';
   await page.route('**'+path+'/detect',route=>route.fulfill({json:{protocol:'responses',models:[
-    {model:'fixture-gpt',name:'Test GPT'},{model:'fixture-mini',name:'Mini'}]}}));
+    {model:'fixture-gpt',name:'Test GPT',context_window:1050000},{model:'fixture-mini',name:'Mini'}]}}));
   await page.getByRole('button',{name:'新增上游'}).click();
   const form=page.getByRole('dialog',{name:'新增上游'});
   await form.getByLabel('上游名称').fill('Test gateway');
@@ -94,6 +94,7 @@ test('creates one upstream and selects its API key across managed project dialog
   await dialog.getByLabel('API Key',{exact:true}).fill('fixture-only');
   await dialog.getByLabel('分组').fill('A');
   await dialog.getByRole('button',{name:'探测模型'}).click();
+  await dialog.getByLabel('fixture-gpt 上下文长度').fill('250000');
   await dialog.getByLabel('Pi 默认模型').selectOption('fixture-mini');
   const pending=page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='PUT');
   await dialog.getByRole('button',{name:'保存 Key'}).click();
@@ -103,10 +104,20 @@ test('creates one upstream and selects its API key across managed project dialog
   await page.getByRole('button',{name:'编辑 Key daily'}).click();
   const edit=page.getByRole('dialog',{name:/编辑 Key/});
   await expect(edit.getByLabel('API Key',{exact:true})).toHaveValue('');
+  const windowField=edit.getByLabel('fixture-gpt 上下文长度');
+  await expect(windowField).toHaveValue('250000');
+  await edit.getByRole('button',{name:'探测模型'}).click();
+  await expect(windowField).toBeEnabled();
+  await expect(windowField).toHaveValue('250000');
+  await windowField.fill('');
   await edit.getByLabel('Key 名称').fill('review');
   await edit.getByRole('button',{name:'保存 Key'}).click();
   const review=page.getByRole('button',{name:'编辑 Key review'});
   await expect(review).toBeVisible();
+  await review.click();
+  await expect(windowField).toHaveValue('1050000');
+  await page.keyboard.press('Escape');
+  await expect(edit).toHaveCount(0);
   await page.getByRole('region',{name:'Test gateway',exact:true}).getByRole('button',{name:'添加 Key'}).click();
   await dialog.getByLabel('Key 名称').fill('nightly');
   await dialog.getByLabel('API Key',{exact:true}).fill('second-fixture-only');

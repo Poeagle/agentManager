@@ -73,3 +73,20 @@ export function applyImageOverride(inputs: unknown, supportsImages: boolean): st
     : ['text'];
   return supportsImages ? [...modalities, 'image'] : modalities;
 }
+
+// Key editors submit the complete override map. An omitted field preserves
+// existing values across discovery, while an empty map resets to discovery.
+export function saveApiWindows(fields: StoredProvider['fields'], previous: StoredProvider['fields'] | undefined,
+  value: unknown, models: string[]) {
+  if (value !== undefined) {
+    const parsed = storedModelCapabilities(value);
+    try {
+      const input = JSON.parse(String(value));
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          Object.keys(input).some(id => !models.includes(id) || parsed[id]?.context_window === undefined)) throw Error();
+    } catch {
+      throw Object.assign(Error('模型上下文窗口无效'), {statusCode:400});
+    }
+  }
+  saveModelCapabilities(fields, value === undefined ? previous : undefined, value, models, 'modelContextOverrides');
+}

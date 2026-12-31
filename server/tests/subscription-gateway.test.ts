@@ -430,7 +430,7 @@ it('keeps the exact tool pair and signed reasoning in a repeated prefix and disa
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 it('distinguishes unknown cache counts, explicit misses and DeepSeek cache receipts', async () => {
-  const { geminiUsage } = await import('../src/services/agents/codex/gemini-bridge.js');
+  const { geminiUsage } = await import('../src/services/agents/gemini-bridge.js');
   const { chatUsageToResponsesUsage: usage } =
     await import('../src/services/agents/codex/responses-chat-bridge.js');
   expect(geminiUsage({ promptTokenCount: 16 })?.input_tokens_details?.cached_tokens).toBeUndefined();

@@ -240,7 +240,7 @@ export interface AgentProviderDetection {
 export interface AgentManagementPort {
   /** An adapter can register its protocol probe for the upstream editor. */
   apiKeyProbe?: {
-    mode: 'auto' | 'anthropic_messages';
+    mode: 'anthropic_messages';
     detect(url:string,key:string):Promise<{protocol:AgentProviderDetection['protocol']|'anthropic_messages';models:AgentProviderDetection['models']}>;
   };
   /** Validate a shared key and initialize only resources independent of a project/session. */

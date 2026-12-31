@@ -1,3 +1,4 @@
+import { apiKeyProbe } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
@@ -11,7 +12,7 @@ import {
   upstreamRows,
 } from './api-keys.js';
 import { getAgent, agentDescriptors } from './registry.js';
-import { canUseEnvironment, environmentAccessChanged } from './environment-access.js';
+import { canUseApiKey, environmentAccessChanged } from './environment-access.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
 import {
   readAgentManagement,
@@ -19,7 +20,7 @@ import {
   updateAgentManagement,
   type StoredProvider,
 } from './management-store.js';
-import { saveModelCapabilities, saveModelImageOverrides } from './model-capabilities.js';
+import { saveApiWindows, saveModelCapabilities, saveModelImageOverrides } from './model-capabilities.js';
 import { providerRateFields, saveModelRates } from './provider-pricing.js';
 import type { AgentProviderState } from './types.js';
 
@@ -68,6 +69,7 @@ const input = z.discriminatedUnion('action', [
       defaultModel: z.string().optional(),
       providerRateMultiplier: z.string().optional(),
       modelCapabilities: z.string().optional(),
+      modelContextOverrides: z.string().max(64000).optional(),
       modelImageOverrides: z.string().optional(),
     }),
   }),
@@ -96,7 +98,7 @@ function describe(p: StoredProvider, baseUrl: string): AgentProviderState {
       { key: 'initialize', label: '提前初始化', type: 'string-list', value: fields.initialize },
       { key: 'defaults', label: '引擎默认模型', type: 'text', value: JSON.stringify(defaults) },
       ...providerRateFields(baseUrl, fields),
-      ...['group', 'account', 'protocol', 'availableModels', 'modelCapabilities', 'modelImageOverrides'].map((key) => ({
+      ...['group', 'account', 'protocol', 'availableModels', 'modelCapabilities', 'modelContextOverrides', 'modelImageOverrides'].map((key) => ({
         key,
         label: key,
         type: 'text' as const,
@@ -135,7 +137,7 @@ export function listUpstreams() {
     initialize: Array.isArray(fields.initialize) ? fields.initialize : [],
     keys: [] as Array<ReturnType<typeof describeKey> & { variants?: ReturnType<typeof describeKey>[] }>,
   }));
-  for (const members of keyInventory().all) {
+  for (const members of keyInventory('editable').all) {
     const url = members[0].url;
     let row = rows.find((x) => x.baseUrl === url);
     if (!row) {
@@ -167,7 +169,7 @@ function probeCredentials(body: unknown) {
   const url = endpoint(upstream?.fields.baseUrl ?? (!upstreamId && parsed.data.baseUrl));
   if (upstreamId && parsed.data.baseUrl !== undefined) fail('已有上游请使用上游 ID');
   const saved = providerId
-    ? keyInventory()
+    ? keyInventory('editable')
         .all.flat()
         .find((m) => m.route === providerId && m.url === url)
     : undefined;
@@ -180,9 +182,9 @@ function probeCredentials(body: unknown) {
 }
 export async function detectUpstream(body: unknown) {
   const { url, key, protocol } = probeCredentials(body);
-  const probe = agentDescriptors()
+  const probe = protocol ? agentDescriptors()
     .map((a) => getAgent(a.id).management.apiKeyProbe)
-    .find((p) => p?.mode === (protocol ?? 'auto'));
+    .find((p) => p?.mode === protocol) : apiKeyProbe;
   if (!probe) fail('不支持此协议');
   const result = await probe.detect(url, key);
   if (JSON.stringify(result).includes(key)) fail('探测失败');
@@ -217,7 +219,7 @@ export async function changeUpstreams(body: unknown, user: string) {
     initialize: string[] = [];
   const release: string[] = [];
   getDb().transaction(() => {
-    const inventory = keyInventory();
+    const inventory = keyInventory('editable');
     if (data.action === 'save_upstream' || data.action === 'delete_upstream') {
       updateAgentManagement('api-upstreams', (current) => {
         const prior = current.providers.find((p) => p.id === data.id);
@@ -350,9 +352,12 @@ export async function changeUpstreams(body: unknown, user: string) {
           fields['default:' + agent] = model;
         }
         saveModelRates(fields, prior && { ...prior.fields, baseUrl });
-        saveModelCapabilities(fields, prior?.fields, f.modelCapabilities, available);
-        saveModelImageOverrides(fields, prior?.fields, f.modelImageOverrides, available);
+        const previousFields = prior && { ...prior.fields, baseUrl };
+        saveApiWindows(fields, previousFields, f.modelContextOverrides, available);
+        saveModelCapabilities(fields, previousFields, f.modelCapabilities, available);
+        saveModelImageOverrides(fields, previousFields, f.modelImageOverrides, available);
         if (agent === library) delete fields.baseUrl;
+        if (agent === 'codex' && f.modelContextOverrides !== undefined) fields.apiWindowsImported = true;
         if (!prior || data.apiKey) {
           const key = credential(data.apiKey);
           getDb()
@@ -381,7 +386,7 @@ export async function changeUpstreams(body: unknown, user: string) {
   const initialization = await Promise.all(
     initialize.map(async (agent) => {
       try {
-        if (!canUseEnvironment('codex', 'provider:' + keyId, user)) throw Error();
+        if (!canUseApiKey(keyId, user)) throw Error();
         const status = await getAgent(agent).management.initializeApiKey!(keyId, user);
         return { agent, status };
       } catch {

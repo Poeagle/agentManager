@@ -1,3 +1,4 @@
+import {SEND_GUARD_KEY} from '../src/services/send-guard-policy.js';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import {afterEach,expect,it,vi} from 'vitest';
@@ -41,6 +42,9 @@ it('uses the real guard and input routes when a WeCom quote needs a fresh brief 
  const incoming=receiveMessage({userId:user,channelId:channel.id,externalUserId:'wx',chatId:'wx',messageId:'reply',content:'继续处理',replyContext:{direct_route:route.id}});
  const message=getDb().prepare('SELECT * FROM platform_ai_messages WHERE id=?').get(incoming.message_id) as Parameters<typeof dispatchQuotedReply>[2];
 
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
+  enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[{type:'context_percent',value:75}]}}],
+ }));
  const adapter=getAgent('codex');
  vi.spyOn(adapter.runtime,'read').mockImplementation(async context=>({source:'fixture',session_id:context.nativeId,state:'idle',last_activity_at:null,last_turn_ended_at:null,observed_at:new Date().toISOString(),reason:'fixture'}));
  vi.spyOn(adapter.telemetry,'read').mockImplementation(async context=>({usage:{total:{total_tokens:0},last:{total_tokens:context.nativeId==='native-old'?800:0},window:1000},observed_at:new Date().toISOString()}));

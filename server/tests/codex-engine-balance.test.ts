@@ -31,7 +31,8 @@ describe('engine balance snapshots',()=>{
    const fetch=vi.fn(async(url:URL,options:RequestInit)=>{
     const same=new Headers(options.headers).get('authorization')==='Bearer '+first;
     const effective=same?rate:0.25;
-    if(url.pathname==='/v1/usage')return Response.json({balance:same?80:20,usage:{today:{requests:same?470:0}}});
+    if(url.pathname==='/v1/usage')return Response.json({balance:same?80:20,account_name:'common',
+      usage:{today:{requests:470,actual_cost:12},total:{actual_cost:same?145:30}}});
     return Response.json({billing_scope:'token',observed_at:new Date(Date.now()-5000).toISOString(),
      resolved_rate_multiplier:effective/2,effective_rate_multiplier:effective,peak_rate_enabled:true,
      peak_rate_multiplier:2,peak_start:'00:00',peak_end:'23:59',timezone:'UTC'});
@@ -42,8 +43,8 @@ describe('engine balance snapshots',()=>{
    startProviderBillingSync();
    await vi.advanceTimersByTimeAsync(29999);
    expect(fetch).toHaveBeenCalledTimes(4);
-   for(const id of ['one','copy'])expect(cachedEngineBalance('provider:'+id)).toMatchObject({amount:80,upstreamRate:0.04,resolvedRate:0.02,peakRateEnabled:true,todayRequests:470});
-   expect(cachedEngineBalance('provider:two')).toMatchObject({amount:20,todayRequests:0,upstreamRate:0.25});
+   for(const id of ['one','copy'])expect(cachedEngineBalance('provider:'+id)).toMatchObject({amount:80,upstreamRate:0.04,resolvedRate:0.02,peakRateEnabled:true,todayRequests:470,todayActualCost:12,totalActualCost:145});
+   expect(cachedEngineBalance('provider:two')).toMatchObject({amount:20,todayRequests:470,todayActualCost:12,totalActualCost:30,upstreamRate:0.25});
    rate=0.02;
    await vi.advanceTimersByTimeAsync(1);
    expect(fetch).toHaveBeenCalledTimes(8);

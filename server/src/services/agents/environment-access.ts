@@ -38,24 +38,8 @@ export function canUseEnvironment(agentId:string,id:string|null|undefined,userId
 function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId:string,operation:'use'|'control'):boolean {
   if(!id)return true;
   if(isRetiredEnvironment(id))return false;
-  if(agentId==='codex' && id.startsWith('provider:_claude_')) {
-    const sourceId = id.slice('provider:_claude_'.length);
-    const sourceProvider = readAgentManagement('claude').providers.find(provider => provider.id === sourceId);
-    if (!sourceProvider?.enabled) return false;
-    try {
-      const environment = getAgent('claude').environment;
-      return operation === 'use'
-        ? !!environment?.canUse(`claude-provider:${sourceProvider.id}`, userId)
-        : !!environment?.canControl(`claude-provider:${sourceProvider.id}`, userId);
-    } catch { return false; }
-  }
-  if(agentId==='codex' && id.startsWith('provider:_key_')) {
-    const provider=apiSources().find(p=>'provider:'+p.id===id);
-    if(!provider?.enabled)return false;
-    const {sourceBinding,allowedUsers}=provider.fields;
-    if(typeof sourceBinding==='string'&&(environmentUserOverride(sourceBinding,userId)===false||
-      Array.isArray(allowedUsers)&&!allowedUsers.includes(userId)))return false;
-  }
+  if (agentId === 'codex' && id.startsWith('provider:')) return canUseApiKey(id.slice(9), userId, operation);
+  if (agentId === 'codex' && id === 'native') return storedAccess(agentId,id,userId,operation);
   let environment:ReturnType<typeof getAgent>['environment'];
   try { environment=getAgent(agentId).environment; } catch { return false; }
   if(environment)try {
@@ -67,6 +51,32 @@ function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId
     // an error that should make unrelated records or routes fail together.
     return false;
   }
+  return storedAccess(agentId,id,userId,operation);
+}
+
+export function canUseApiKey(route: string, userId: string, operation: 'use'|'control' = 'use'): boolean {
+  const id = route === 'native' ? route : 'provider:' + route;
+  if (isRetiredEnvironment(id)) return false;
+  if (route === 'native' && !readAgentManagement('codex').providers.some(p => p.id === route && p.enabled && p.fields.authMode !== 'account')) return false;
+  const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
+  if (!user) return false;
+  if (route.startsWith('_claude_')) {
+    const source = route.slice(8);
+    const provider = readAgentManagement('claude').providers.find(p => p.id === source);
+    const binding = 'claude-provider:' + source;
+    return !!provider?.enabled && (user.role === 'admin' || (environmentUserOverride(binding,userId,operation) ?? operation === 'use'));
+  }
+  if (route.startsWith('_key_')) {
+    const provider = apiSources().find(p => p.id === route);
+    if (!provider?.enabled) return false;
+    const {sourceBinding,allowedUsers} = provider.fields;
+    if (typeof sourceBinding === 'string' && (environmentUserOverride(sourceBinding,userId) === false ||
+      Array.isArray(allowedUsers) && !allowedUsers.includes(userId))) return false;
+  }
+  return storedAccess('codex',id,userId,operation);
+}
+
+function storedAccess(agentId:string,id:string,userId:string,operation:'use'|'control') {
   const row=environmentRecord(id);
   if(row && row.agent_id!==agentId)return false;
   const admin=(getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined)?.role==='admin';
@@ -103,7 +113,9 @@ export function validateEnvironmentUsers(value:unknown):string[]|null {
 
 export function canControlEnvironment(id:string,userId:string,agentId='codex'):boolean {
  if(!canUseAdapterEnvironment(agentId,id,userId,'control'))return false;
- try { if(getAgent(agentId).environment)return true; } catch { return false; }
+ if (agentId !== 'codex') {
+   try { if(getAgent(agentId).environment)return true; } catch { return false; }
+ }
  const row=environmentRecord(id);
  if(environmentUserOverride(id,userId)===true)return true;
  if(row?.allowed_user_ids!==null&&row?.allowed_user_ids!==undefined)return true;

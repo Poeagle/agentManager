@@ -75,11 +75,18 @@ export function apiSources() {
   }
   return keys;
 }
-export function sharedSecret(id: string) {
-  const source = apiSources().find((p) => p.id === id && p.enabled);
-  if (!source) return '';
-  const { sourceAgent, sourceId } = source.fields;
-  return apiSecret(String(sourceAgent || library), String(sourceId || id));
+function routeOwner(id: string, fields: StoredProvider['fields']): [string, string] {
+  if (id.startsWith('_claude_')) return ['claude', id.slice(8)];
+  if (id.startsWith('_key_')) return [String(fields.sourceAgent || library), String(fields.sourceId || id)];
+  return ['codex', id];
+}
+export function routeConfigured(id: string, fields: StoredProvider['fields']) {
+  return !!sealed(...routeOwner(id, fields));
+}
+export function routeSecret(id: string) {
+  const source = id.startsWith('_key_') ? apiSources().find(p => p.id === id && p.enabled) : undefined;
+  if (id.startsWith('_key_') && !source) return '';
+  return apiSecret(...routeOwner(id, source?.fields ?? {}));
 }
 export function assertKeyUnused(id: string) {
   if (
@@ -126,7 +133,9 @@ function identity(agent: string, id: string) {
   return token;
 }
 
-export function keyInventory() {
+// Native API bindings participate in authorized selection and metering. The
+// upstream editor may only mutate ordinary keys, never a native connection.
+export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
   const upstreams = upstreamRows();
   const urls = new Map(upstreams.map((p) => [p.id, String(p.fields.baseUrl)]));
   const names = new Map(upstreams.map((p) => [String(p.fields.baseUrl), p.name]));
@@ -135,7 +144,8 @@ export function keyInventory() {
   for (const agent of [library, 'codex', 'claude', ...localSources]) {
     for (const p of readAgentManagement(agent).providers) {
       if (
-        (agent === 'codex' && p.id === 'native') ||
+        (agent === 'codex' && p.id === 'native' && scope === 'editable') ||
+        (p.fields.authMode && p.fields.authMode !== 'api') ||
         (agent === 'claude' && p.id === 'anthropic') ||
         (localSources.has(agent) && p.kind !== 'api')
       )
@@ -162,7 +172,7 @@ export function keyInventory() {
           ? 'claude-provider:' + p.id
           : undefined;
       const label = accountLabel(names.get(url) || parsed.host, p.name, p.fields);
-      labels.set('provider:' + route, label);
+      if (route !== 'native') labels.set('provider:' + route, label);
       if (local) labels.set(local, label);
       const key = url + ' ' + token;
       const entries = groups.get(key) ?? [];
@@ -171,6 +181,11 @@ export function keyInventory() {
     }
   }
   const all = [...groups.values()];
+  // Keep existing gateway addresses canonical when a native alias is added.
+  for (const entries of all) {
+    const native = entries.findIndex(entry => entry.route === 'native');
+    if (native >= 0 && entries.length > 1) entries.push(...entries.splice(native, 1));
+  }
   return { all, labels, bySecret: (url: string, value: string) => groups.get(url + ' ' + fingerprint(value.trim())) };
 }
 

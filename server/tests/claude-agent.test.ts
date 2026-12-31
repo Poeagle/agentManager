@@ -173,7 +173,7 @@ it('uses the effective source catalog window on Claude launch, control reads, li
   const catalog = join(paths.directory, 'catalog.json');
   vi.stubEnv('CODEX_HOME', paths.directory);
   try {
-    writeFileSync(join(paths.directory, 'config.toml'), `model_catalog_json = "${catalog}"\n`);
+    writeFileSync(join(paths.directory, 'config.toml'), `model_provider = "fixture"\nmodel_catalog_json = "${catalog}"\n[model_providers.fixture]\nbase_url = "https://example.test"\nenv_key = "FIXTURE"\n`);
     writeFileSync(catalog, JSON.stringify({models:[
       {slug:'model-a',context_window:250000,max_context_window:1050000,effective_context_window_percent:95},
       {slug:'model-b',context_window:128000,effective_context_window_percent:90},
@@ -183,12 +183,14 @@ it('uses the effective source catalog window on Claude launch, control reads, li
         modelCapabilities:JSON.stringify({'model-a':{context_window:1050000}}),
         modelContextOverrides:JSON.stringify({'model-b':{context_window:100000}})},
     }]}));
+    const {migrateApiWindows} = await import('../src/services/agents/codex/management.js');
+    await migrateApiWindows();
     context.session.agent_environment_id='claude-provider:_codex_native';
     const provider=claudeRuntimeProvider(context.session);
     const file=join(paths.directory,`${native}.jsonl`);
     const usage={input_tokens:4425,cache_read_input_tokens:24000,output_tokens:643,output_tokens_details:{thinking_tokens:13}};
     writeFileSync(file,record({type:'assistant',message:{id:'first',model:'model-a',usage}}));
-    for(const [model,window] of [['model-a',237500],['model-b',90000]] as const){
+    for(const [model,window] of [['model-a',250000],['model-b',100000]] as const){
       saveClaudeSessionModelPreference(context,{model,effort:''});
       expect((await claudeProviderEnvironment(provider,model))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(String(window));
       const controls=await readClaudeControls(context);
@@ -197,6 +199,7 @@ it('uses the effective source catalog window on Claude launch, control reads, li
       expect((await readClaudeTelemetry(context)).usage).toEqual(controls.usage);
     }
     writeFileSync(join(paths.directory, 'config.toml'), `model_context_window = 200_000\nmodel_catalog_json = "${catalog}"\n`);
-    expect((await claudeProviderEnvironment(provider,'model-a'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('190000');
+    await migrateApiWindows();
+    expect((await claudeProviderEnvironment(provider,'model-a'))?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('250000');
   } finally {vi.unstubAllEnvs();}
 });

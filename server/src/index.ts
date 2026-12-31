@@ -104,6 +104,7 @@ async function start() {
   }
   const {startUsageArchive}=await import('./services/agents/codex/usage-archive.js');
   await initDb(startUsageArchive);
+  await import('./services/agents/codex/management.js').then(module => module.migrateApiWindows());
   process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);
   const archiveStart = Date.now();

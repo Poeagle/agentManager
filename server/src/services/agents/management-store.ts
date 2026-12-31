@@ -64,21 +64,30 @@ export function deriveAgentSecret(scope: string): string {
 /** Only a readable provider list can establish that a binding has been removed. */
 // Stored IDs start with a letter. Runtime aliases cannot shadow a saved provider.
 export function runtimeProviders(target: 'claude' | 'codex'): StoredProvider[] {
-  const source = target === 'claude' ? 'codex' : 'claude';
-  const shared = readAgentManagement(source).providers.flatMap(provider => {
-    const { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides } = forEngine(provider,target).fields;
+  if (target === 'codex') return apiProviders().map(provider => forEngine(provider, target));
+  return [...readAgentManagement(target).providers, ...sharedProviders('codex'),
+    ...apiSources().map(key => ({...key, id:'_codex_' + key.id}))].map(provider => forEngine(provider, target));
+}
+
+// Preserve historical route IDs and sealed storage namespaces without using
+// a consuming engine's defaults, runtime files or initialization state.
+export function apiProviders(): StoredProvider[] {
+  return [...readAgentManagement('codex').providers, ...sharedProviders('claude'), ...apiSources()];
+}
+
+function sharedProviders(source: string): StoredProvider[] {
+  return readAgentManagement(source).providers.flatMap(provider => {
+    const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides } = provider.fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
     if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
     return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
-      fields: { baseUrl, models, defaultModel, modelCapabilities, modelRateVersions, modelImageOverrides,
+      fields: { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides,
+        ...Object.fromEntries(Object.entries(provider.fields).filter(([key]) => key.startsWith('default:'))),
         ...(provider.fields.account ? {account:provider.fields.account} : {}),
         providerRateMultiplier: provider.fields.providerRateMultiplier,
         ...(source === 'claude' ? { contextWindow: provider.fields.contextWindow } : {}),
         protocol: source === 'claude' ? 'anthropic_messages' : provider.fields.protocol } }];
   });
-  const keys=apiSources().map(key=>forEngine(key,target));
-  if(target==='claude') for(const key of keys) key.id='_codex_'+key.id;
-  return [...readAgentManagement(target).providers.map(p=>forEngine(p,target)), ...shared, ...keys];
 }
 
 export function providerRemoved(agentId: string, providerId: string): boolean {

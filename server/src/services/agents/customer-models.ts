@@ -8,7 +8,7 @@ import { issueModelSecret, keyDigest as digest, modelBaseUrl, sdkSettings } from
 import { modelAccounts } from './index.js';
 import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
-import { providerApiUrl } from './codex/provider-probe.js';
+import { providerApiUrl } from './provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
 import { referenceRate } from './stdio/usage.js';
 import { useChatCompletions, type ModelRequestTiming } from './model-source.js';

@@ -97,7 +97,8 @@ export function stdioAdapter(
     const current = get(c);
     const receipt = current ? current.journal.receipt() : storedReceipt(id, c);
     if (!receipt?.observed_at || !c.nativeId) return;
-    const { total, last, model, observed_at } = receipt;
+    const { total, last, observed_at } = receipt;
+    const model = current?.model ?? storedModel(id,c)?.model ?? receipt.model;
     const binding = c.session.agent_environment_id;
     const window = model && binding ? metadataFor(binding)(model).context_window ?? null : null;
     return { type: 'usage', native_id: c.nativeId, observed_at, usage: { total, last, costs: receipt.costs, window, window_source: 'catalog' } };
@@ -314,7 +315,7 @@ export function stdioAdapter(
       contextBreakdown: async (c) => {
         const runtime = get(c);
         const receipt = runtime ? runtime.journal.contextReceipt() : storedContext(id, c);
-        const model = receipt?.model;
+        const model = runtime?.model ?? storedModel(id,c)?.model ?? receipt?.model;
         const environment = c.session.agent_environment_id;
         const window = model && environment ? metadataFor(environment)(model).context_window ?? null : null;
         return contextDetails(receipt, window);

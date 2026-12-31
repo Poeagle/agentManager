@@ -4,7 +4,7 @@ import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} f
 import {assertKeyUnused} from '../api-keys.js';
 import { config } from '../../../config.js';
 import { deriveAgentSecret, runtimeProviders } from '../management-store.js';
-import { canUseEnvironment, environmentRecord } from '../environment-access.js';
+import { canUseApiKey, environmentRecord } from '../environment-access.js';
 import { getDb } from '../../../db/index.js';
 import {
   openAgentSecret,
@@ -58,19 +58,16 @@ export interface ClaudeProviderRuntime {
   contextWindow: number | null;
   maxOutputTokens: number | null;
   billingBaseUrl?: string;
-  billingFields?: Partial<Pick<StoredProvider['fields'],'modelRateVersions'|'modelCapabilities'|'providerRateMultiplier'>>;
+  billingFields?: Partial<Pick<StoredProvider['fields'],'modelRateVersions'|'modelCapabilities'|'modelContextOverrides'|'providerRateMultiplier'>>;
 }
 
 export type ClaudeModelConfig = Pick<ClaudeProviderRuntime, 'id' | 'models' | 'defaultModel' | 'baseUrl' | 'contextWindow' | 'billingBaseUrl' | 'billingFields'>;
 
 export async function claudeContextWindows(provider: ClaudeModelConfig | null) {
-  const windows = provider?.id.startsWith('_codex_')
-    ? await import('../codex/management.js').then(({codexProviderWindows}) => codexProviderWindows(provider.id.slice('_codex_'.length)))
-    : new Map<string, number>();
   return (model: string | null) => {
     if (provider?.contextWindow) return provider.contextWindow;
     if (!model) return null;
-    return windows.get(model) ?? providerModelMetadata(model, provider?.billingBaseUrl ?? provider?.baseUrl, provider?.billingFields).context_window ?? null;
+    return providerModelMetadata(model, provider?.billingBaseUrl ?? provider?.baseUrl, provider?.billingFields).context_window ?? null;
   };
 }
 
@@ -513,6 +510,7 @@ function validateFields(
     }
   }
   saveModelCapabilities(next,current?.fields,fields?.modelCapabilities);
+  saveModelCapabilities(next,current?.fields,fields?.modelContextOverrides,undefined,'modelContextOverrides');
   saveModelImageOverrides(next,current?.fields,fields?.modelImageOverrides);
   saveModelRates(next,current?.fields);
   return next;
@@ -852,7 +850,7 @@ export function claudeProviderAccess(providerId: string, userId: string): boolea
   if (providerId.startsWith('_codex_')) {
     const sourceId = providerId.slice('_codex_'.length);
     if(sourceId.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===sourceId);
-    return canUseEnvironment('codex', sourceId === 'native' ? 'native' : `provider:${sourceId}`, userId);
+    return canUseApiKey(sourceId, userId);
   }
   return hasClaudeAccess(claudeEnvironmentName(providerId), userId);
 }
@@ -878,7 +876,7 @@ function hasClaudeAccess(environmentId: string, userId: string) {
     const id = environmentId.slice('claude-provider:_codex_'.length);
     if(id.startsWith('_sub_'))return subscriptionAccounts(userId).some(row=>row.alias===id);
     const source = id === 'native' ? id : `provider:${id}`;
-    return environmentRecord(source)?.enabled !== 0 && canUseEnvironment('codex', source, userId);
+    return environmentRecord(source)?.enabled !== 0 && canUseApiKey(id, userId);
   }
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   return !!user && (user.role === 'admin' || environmentUserOverride(environmentId, userId) !== false);
@@ -965,7 +963,7 @@ export function claudeRuntimeProvider(
     ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),
     billingFields: {
       modelRateVersions: provider.fields.modelRateVersions ?? null,
-      modelCapabilities: provider.fields.modelCapabilities,
+      modelContextOverrides: provider.fields.modelContextOverrides, modelCapabilities: provider.fields.modelCapabilities,
       providerRateMultiplier: provider.fields.providerRateMultiplier,
     },
     models,
@@ -1048,7 +1046,7 @@ export function claudeProviderChoiceForEnvironment(
     id: provider.id,
     name: provider.name,
     baseUrl: stringField(provider, 'baseUrl'),
-    billingFields: {modelRateVersions: null, modelCapabilities: provider.fields.modelCapabilities},
+    billingFields: {modelRateVersions: null, modelContextOverrides: provider.fields.modelContextOverrides, modelCapabilities: provider.fields.modelCapabilities},
     models,
     defaultModel: models.includes(requested) ? requested : models[0] || null,
     ...providerOptions,

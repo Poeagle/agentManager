@@ -1,63 +1,28 @@
-import { accountLabel, keyInventory, sealedApiSecret } from '../api-keys.js';
-import { config } from '../../../config.js';
+import { accountLabel, keyInventory, routeConfigured, routeSecret } from './api-keys.js';
+import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
-import { canUseEnvironment } from '../environment-access.js';
+import { canUseApiKey } from './environment-access.js';
 import {
   type StoredProvider,
   providerRemoved,
-  runtimeProviders,
+  apiProviders,
   deriveAgentSecret,
-} from '../management-store.js';
-import { providerApiKey, providerApiKeyConfigured } from './management.js';
-import { modelAccount, type AccountSource } from '../model-source.js';
+} from './management-store.js';
+import { modelAccount, type AccountSource } from './model-source.js';
 
-import { isGrokCliProxy, grokCredentialConfigured, readGrokCredential } from './grok-subscription.js';
-import {
-  isGeminiCodeAssist,
-  geminiCredentialConfigured,
-  readGeminiCredential,
-} from './gemini-subscription.js';
-
-// Login adapters own their OAuth state and refresh. An API key must never
-// inherit an unrelated subscription just because their stored IDs coincide.
-const logins = new Map([
-  [
-    'grok_subscription',
-    {
-      kind: 'Grok',
-      matches: isGrokCliProxy,
-      configured: grokCredentialConfigured,
-      promptCacheKey: true,
-      identity: (id: string) => readGrokCredential(id)?.email,
-    },
-  ],
-  [
-    'gemini_subscription',
-    {
-      kind: 'Gemini',
-      matches: isGeminiCodeAssist,
-      configured: geminiCredentialConfigured,
-      promptCacheKey: false,
-      identity: (id: string) => {
-        const c = readGeminiCredential(id);
-        return c?.email && JSON.stringify([c.email, c.projectId]);
-      },
-    },
-  ],
-]);
-
-function loginFor(id: string, fields: StoredProvider['fields']) {
-  const endpoint = String(fields.baseUrl);
-  if (fields.authMode) {
-    const login = logins.get(String(fields.authMode));
-    return login?.matches(endpoint) ? login : undefined;
-  }
-  // Older configurations can predate authMode. Match both endpoint and credential.
-  return [...logins.values()].find((login) => login.matches(endpoint) && login.configured(id));
+type Login = {
+  kind: string;
+  configured(id: string): boolean;
+  identity(id: string): string | undefined;
+  promptCacheKey: boolean;
+};
+let loginFor: (id: string, fields: StoredProvider['fields']) => Login | undefined = () => undefined;
+export function registerApiLogin(resolve: typeof loginFor) {
+  loginFor = resolve;
 }
 
 function providers(user: string, only?: string | null, agent?: string) {
-  return runtimeProviders('codex').flatMap(({ id, name, fields, enabled }) => {
+  return apiProviders().flatMap(({ id, name, fields, enabled }) => {
     const binding = 'provider:' + id;
     if (only && only !== binding) return [];
     const login = loginFor(id, fields);
@@ -71,10 +36,8 @@ function providers(user: string, only?: string | null, agent?: string) {
       ) ||
       !Array.isArray(fields.models) ||
       !fields.models.length ||
-      !canUseEnvironment('codex', id === 'native' ? 'native' : binding, user) ||
-      (id.startsWith('_key_')
-        ? !sealedApiSecret({ id, name, fields, enabled, kind: 'shared' })
-        : !id.startsWith('_claude_') && !providerApiKeyConfigured(id) && !login?.configured(id))
+      !canUseApiKey(id, user) ||
+      (!login?.configured(id) && !routeConfigured(id, fields))
     )
       return [];
     const models = fields.models.filter((model) => /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(model));
@@ -99,7 +62,7 @@ export function gatewayAliases() {
   const aliases = new Map<string, string>();
   const groups = keyInventory().all.filter((group) => group.length > 1);
   if (!groups.length) return aliases;
-  const providers = new Map(runtimeProviders('codex').map((p) => [p.id, p]));
+  const providers = new Map(apiProviders().map((p) => [p.id, p]));
   for (const group of groups) {
     let primary: string | undefined;
     for (const { route } of group) {
@@ -123,7 +86,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
   choices: providers,
   account(user, binding) {
     const id = binding.slice(9);
-    const provider = runtimeProviders('codex').find((p) => p.id === id && p.enabled);
+    const provider = apiProviders().find((p) => p.id === id && p.enabled);
     if (!provider) throw Error('账号不可用');
     const { fields } = provider;
     const login = loginFor(id, fields);
@@ -138,16 +101,16 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
     );
   },
   removed: (binding) => providerRemoved('codex', binding.slice(9)),
-  metadata: (binding) => runtimeProviders('codex').find((p) => 'provider:' + p.id === binding)?.fields,
+  metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
   route(binding) {
     const id = binding.slice(9);
-    const provider = runtimeProviders('codex').find((p) => p.id === id && p.enabled);
+    const provider = apiProviders().find((p) => p.id === id && p.enabled);
     if (!provider || typeof provider.fields.baseUrl !== 'string') throw Error('Provider 不可用');
     const login = loginFor(id, provider.fields);
     if (provider.fields.authMode && provider.fields.authMode !== 'api' && !login?.configured(id))
       throw Error('订阅未登录');
     const bridge = !!login || ['gemini', 'anthropic_messages'].includes(String(provider.fields.protocol));
-    const key = bridge ? deriveAgentSecret('codex-responses-bridge:' + id) : providerApiKey(id);
+    const key = bridge ? deriveAgentSecret('codex-responses-bridge:' + id) : routeSecret(id);
     if (!key) throw Error('Provider 未配置 API Key');
     return {
       delegated: bridge,

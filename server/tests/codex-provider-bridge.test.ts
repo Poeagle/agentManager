@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { detectProviderProtocol, probeProviderModels, providerApiUrl } from '../src/services/agents/codex/provider-probe.js';
+import { detectProviderProtocol, probeProviderModels, providerApiUrl } from '../src/services/agents/provider-probe.js';
 import {
   chatCompletionToResponse,
   chatUsageToResponsesUsage,

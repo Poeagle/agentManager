@@ -1,6 +1,7 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {ConversationCostEstimate,UsageTariffGroup} from '../lib/api';
+import {TableFrame} from './table/DataTable';
 import {estimatedTokenAmount} from './estimated-token-cost';
 
 const labels={total:'合计',input:'未缓存输入',cache:'缓存命中',reasoning:'推理',output:'输出'};
@@ -70,13 +71,13 @@ function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostE
       </div>
       {lines.length===1?<div className="session-segment-heading">
         <span>单价 / 百万 Token</span><span>{lines[0].price} {currency}</span>
-      </div>:<table aria-label="预估金额明细">
-        <thead><tr><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></tr></thead>
-        <tbody>{lines.map(line=><tr key={line.name}>
+      </div>:<TableFrame label="预估金额明细" fitWidth pagination={false} tableClassName="usage-price-table"
+        header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></>}>
+        {lines.map(line=><tr key={line.name}>
           <th scope="row">{line.name}</th><td>{count(line.tokens)}</td><td>{line.price}</td>
           <td className="session-chat-estimated-cost">{count(line.amount)}</td>
-        </tr>)}</tbody>
-      </table>}
+        </tr>)}
+      </TableFrame>}
     </> : <div className="session-segment-note">模型单价、倍率未记录</div>}
   </>;
 }

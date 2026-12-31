@@ -8,7 +8,7 @@ import { accountCommand } from './account-transport.js';
 import { environmentConnection, getCodexEnvironment, type CodexEnvironment } from './environments.js';
 
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
-import { providerApiUrl } from './provider-probe.js';
+import { providerApiUrl } from '../provider-probe.js';
 import { chatInput } from '../protocol-bridge.js';
 import { chatCompletion } from '../customer-chat.js';
 import { ModelRequestError } from '../../platform-ai/model.js';

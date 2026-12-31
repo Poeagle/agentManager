@@ -7,10 +7,9 @@ import {
   readAgentManagement,
   updateAgentManagement,
   sealAgentSecret,
-  openAgentSecret,
   type StoredProvider,
 } from '../management-store.js';
-import { applyImageOverride, modelImageOverride, saveModelCapabilities, saveModelImageOverrides } from '../model-capabilities.js';
+import { applyImageOverride, modelImageOverride, saveApiWindows, saveModelCapabilities, saveModelImageOverrides } from '../model-capabilities.js';
 import type {
   AgentManagementPort,
   AgentManagementState,
@@ -19,13 +18,13 @@ import type {
 } from '../types.js';
 import type { Driver } from './protocol.js';
 
-import {apiAlias,assertKeyUnused,apiSources,forEngine} from '../api-keys.js';
+import {apiAlias,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName} from '../api-keys.js';
 import { fail, endpoint, modelList, credential } from '../api-validation.js';
 export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
   const binding = (p: StoredProvider) =>
     (p.kind === 'shared_api' || p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id;
-  const secretName = (id: string) => 'agent_management_' + agent + '_provider_secret:' + id;
+  const secretName = (id: string) => apiSecretName(agent, id);
   const purpose = (id: string) => agent + '-provider:' + id;
   function sealed(id: string) {
     const row = getDb().prepare('SELECT value FROM settings WHERE key=?').get(secretName(id)) as
@@ -33,8 +32,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     return row?.value;
   }
   function key(id: string) {
-    const value = sealed(id);
-    return credential(value && openAgentSecret(value, purpose(id)));
+    return credential(apiSecret(agent, id));
   }
   function describe(p: StoredProvider): AgentProviderState {
     const { id, name, enabled, kind, fields } = p;
@@ -65,7 +63,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         { key: 'envKey', label: 'API Key', type: 'password', configured, value: '' },
         ...(kind === 'api' ? providerRateFields(fields.baseUrl, fields) : []),
         { key: 'availableModels', label: '可选模型', type: 'string-list', value: fields.availableModels },
-        ...['protocol', 'modelCapabilities', 'modelImageOverrides'].map((key) => ({
+        ...['protocol', 'modelCapabilities', 'modelContextOverrides', 'modelImageOverrides'].map((key) => ({
           key,
           label: key,
           type: 'text' as const,
@@ -140,12 +138,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (!p) fail('Provider 不存在', 404);
       if (!p.enabled) fail('Provider 已停用');
       if (p.kind === 'shared_api') return owner.route(owner.bindingFor(p.id));
-      return {
-        baseUrl: endpoint(p.fields.baseUrl),
-        chat: p.fields.protocol === 'chat_completions',
-        key: key(p.id),
-        billing: { modelRateVersions: p.fields.modelRateVersions, providerRateMultiplier: p.fields.providerRateMultiplier },
-      };
+      return owner.route(owner.bindingFor(apiAlias(agent,p.id)));
     },
   };
   function convert(p: StoredProvider, user?: string) {
@@ -227,6 +220,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         fields.providerRateMultiplier = old.providerRateMultiplier;
       saveModelRates(fields, old?.baseUrl === baseUrl ? old : undefined);
       saveModelCapabilities(fields, old, data.modelCapabilities, available);
+      saveApiWindows(fields, old, data.modelContextOverrides, available);
       saveModelImageOverrides(fields, old, data.modelImageOverrides, available);
       if (apiKey)
         getDb()
@@ -299,7 +293,8 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     };
   }
   function metadataFor(id: string) {
-    const fields = all().find((p) => binding(p) === id)?.fields ?? owner.metadata?.(id);
+    const local = all().find((p) => binding(p) === id);
+    const fields = local?.kind === 'shared_api' ? owner.metadata?.(owner.bindingFor(local.id)) : local?.fields ?? owner.metadata?.(id);
     return (model: string) => {
       const data = providerModelMetadata(model, fields?.baseUrl, fields);
       const image = modelImageOverride(fields, model);

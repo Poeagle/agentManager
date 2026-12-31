@@ -195,7 +195,8 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
     canonical_model:info&&'canonical_model' in info?info.canonical_model as string|undefined:undefined,
     release_date:confirmed?.release_date??info?.release_date,
     official_context_window:officialWindow,
-    context_window:capabilities?.context_window??provider?.context_window??officialWindow,
+    context_window:storedModelCapabilities(fields?.modelContextOverrides)[model]?.context_window
+      ??capabilities?.context_window??provider?.context_window??officialWindow,
     input_modalities:capabilities?.input_modalities??provider?.input_modalities??officialInputs,
     api_pricing:reference?{...reference,reference_only:!official,provider_multiplier:official?1:provider?undefined:modelRate(fields,model)??(fields?.providerRateMultiplier?Number(fields.providerRateMultiplier):undefined)}:undefined,
     provider_pricing:provider?.api_pricing,

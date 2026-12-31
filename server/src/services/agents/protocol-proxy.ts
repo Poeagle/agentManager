@@ -4,12 +4,12 @@ import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLim
 import {modelAccounts} from './model-accounts.js';
 import {retryAfter} from './model-source.js';
 import {responseUsage} from './response-usage.js';
-import {providerApiUrl} from './codex/provider-probe.js';
+import {providerApiUrl} from './provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
-import { deriveAgentSecret, runtimeProviders } from './management-store.js';
+import { deriveAgentSecret, apiProviders } from './management-store.js';
 import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
-import { providerApiKey } from './codex/management.js';
+import { routeSecret } from './api-keys.js';
 import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
 
 type Json = Record<string, any>;
@@ -51,7 +51,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
-    const source = (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : runtimeProviders('codex')).find(item => item.id === id && item.enabled);
+    const source = (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : apiProviders()).find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     if ((ticket || id.startsWith('_key_')) && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
       return failure(reply,403,'Key 或模型不可用');
@@ -60,7 +60,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
     const useCodexBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
     const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
-    const apiKey = ticket ? undefined : useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : providerApiKey(id);
+    const apiKey = ticket ? undefined : useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : routeSecret(id);
     if (!ticket && !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     let body: Json;
     try {

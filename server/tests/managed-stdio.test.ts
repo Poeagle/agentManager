@@ -839,10 +839,24 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         await engine.input.submit(c,input);
         await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
       }
+      const expectedWindow = ['pi','deepseek'].includes(agent) ? 128000 : 250000;
+      await engine.management.updateProvider('fixture', { fields: {
+        modelCapabilities: JSON.stringify({model2:{context_window:1050000}}),
+        modelContextOverrides: JSON.stringify({model2:{context_window:250000}}),
+      }});
+      const {resourceMeter} = await import('../src/services/agent-resource-meter.js');
+      expect((await resourceMeter(session)).context_window).toBe(expectedWindow);
+      expect((await engine.controls.read(c)).usage?.window).toBe(expectedWindow);
+      expect((await read()).json().context.usage.window).toBe(expectedWindow);
+      const select = async (model:string) => engine.controls.apply(c,{model,effort:''});
+      await select('model1');
+      expect((await engine.controls.read(c)).usage?.window).toBe(['pi','deepseek'].includes(agent) ? 128000 : null);
+      await select('model2');
       await engine.lifecycle.release(c);
       const response=await read();
       expect(response.statusCode).toBe(200);
-      expect(response.json().context).toMatchObject({source:'model_request',exact:false,usage:{last:{total_tokens:125},total:{total_tokens:250}},
+      expect((await resourceMeter(session)).context_window).toBe(expectedWindow);
+      expect(response.json().context).toMatchObject({source:'model_request',exact:false,usage:{window:expectedWindow,last:{total_tokens:125},total:{total_tokens:250}},
         categories:expect.arrayContaining([expect.objectContaining({id:'system',count:1}),expect.objectContaining({id:'user',count:1}),expect.objectContaining({id:'tools',count:2})])});
       expect(response.body).not.toMatch(/hide-me|native instructions|not a system instruction|在不在啊|test-key-only/);
       await expect(engine.telemetry.contextBreakdown!({...c,session:{...c.session,created_by_user_id:'different'}})).rejects.toThrow();
@@ -1190,7 +1204,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
 
   it('prepares a long-idle automatic brief before the user returns, without starting another process on send', async () => {
     const {warmAutomaticSwitches} = await import('../src/services/agents/automatic-standbys.js');
-    const fields = {...data.fields, modelCapabilities:JSON.stringify({model2:{context_window:128000}})};
+    const fields = {...data.fields, modelCapabilities:JSON.stringify({model2:{context_window:1050000}}),
+      modelContextOverrides:JSON.stringify({model2:{context_window:128000}})};
     expect((await app.inject({url:path+'/fixture',method:'PUT',headers:write,payload:{...data,fields}})).statusCode).toBe(200);
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const {session} = (await create(binding)).json();
@@ -1742,7 +1757,11 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(state?.messages).toHaveLength(2);
       expect(state?.messages[0].client_id).toBe('hello-1');
       await engine.input.submit(context, 'next', 'next');
-      await vi.waitFor(() => expect(state?.messages).toHaveLength(4));
+      // A streaming snapshot can already show the reply before it is journaled.
+      await vi.waitFor(() => {
+        expect(state?.messages).toHaveLength(4);
+        expect(state?.busy).toBe(false);
+      });
       expect(state?.messages.map((m) => m.text)).toEqual(['hello', 'done', 'next', 'done']);
       expect(await engine.input.submit(context, 'next', 'next')).toBe(true);
       expect((await engine.history.read(context, {}))?.messages).toHaveLength(4);

@@ -4,9 +4,9 @@ import { deriveAgentSecret, readAgentManagement, runtimeProviders } from '../man
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
-import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
+import { providerApiUrl, providerErrorDetail } from '../provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
-import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from './gemini-bridge.js';
+import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from '../gemini-bridge.js';
 import { claudeProviderApiKey } from '../claude/providers.js';
 import { rejectsUsageOption, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 

@@ -20,7 +20,7 @@ import type {
 } from '../types.js';
 import { findExecutable, probeCliVersion, redactOutput, runCli } from '../management-cli.js';
 import { expandHome } from '../management-common.js';
-import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
+import { managedLaunchCommand, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import { deleteGrokCredential, grokCredentialConfigured } from './grok-subscription.js';
 import { deleteGeminiCredential, geminiCredentialConfigured } from './gemini-subscription.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
@@ -40,9 +40,9 @@ import {
 import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-config.js';
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
 import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
-import { detectProviderProtocol } from './provider-probe.js';
+import { detectProviderProtocol } from '../provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
-import {libraryKeys,apiSources,sealedApiSecret,sharedSecret,assertKeyUnused} from '../api-keys.js';
+import {libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
 import { runtimeProviders, deriveAgentSecret } from '../management-store.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
@@ -106,9 +106,8 @@ async function catalogInstructions(): Promise<Record<string, unknown>> {
 }
 
 export function providerApiKey(providerId: string): string {
-  if(providerId.startsWith('_key_'))return sharedSecret(providerId);
-  const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(secretKeyName(providerId)) as {value:string}|undefined;
-  return row?.value ? openAgentSecret(row.value, secretPurpose(providerId)) : '';
+  // A translated Messages route only receives a local bridge credential.
+  return providerId.startsWith('_claude_') ? '' : routeSecret(providerId);
 }
 export function providerApiKeyConfigured(providerId:string):boolean {
   if(providerId.startsWith('_key_')){
@@ -163,28 +162,34 @@ export async function readModelConfigsForProvider(providerId: string): Promise<A
   return target ? modelConfigsFromCatalog(target.content, target.path, providerId) : [];
 }
 
-/** The gateway advertises a maximum. A shared client needs the budget that the
- * source engine actually uses for this model, including its reserved space. */
-export async function codexProviderWindows(providerId: string): Promise<Map<string, number>> {
-  const windows = new Map<string, number>();
-  const provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
-  if (!provider) return windows;
-  const settings = await providerCatalogSettings(providerId).catch(() => null);
-  const path = settings?.path;
-  const catalog = path ? await readFile(path, 'utf8').then(text => modelConfigsFromCatalog(text, path)).catch(() => []) : [];
-  const models = new Map(catalog.map(row => [row.model, row]));
-  const overrides = storedModelCapabilities(provider.fields.modelContextOverrides);
-  for (const model of listField(provider, 'models')) {
-    const row = models.get(model);
-    const window = settings?.window ?? overrides[model]?.context_window ?? row?.contextWindow;
-    const percent = row?.effectiveContextWindowPercent ?? 95;
-    if (window && Number.isSafeInteger(window) && window <= 10_000_000 &&
-        Number.isSafeInteger(percent) && percent > 0 && percent <= 100) {
-      const effective = Math.floor(window * percent / 100);
-      if (effective > 0) windows.set(model, effective);
+// Import legacy catalog-only values once, before accepting requests. The
+// catalog may be unavailable on a new host. Retry when it becomes readable.
+export async function migrateApiWindows() {
+  for (const provider of readAgentManagement('codex').providers) {
+    const { id, fields } = provider;
+    if (!fields?.baseUrl || !Array.isArray(fields.models) || !fields.models.length || fields.apiWindowsImported || (fields.authMode && fields.authMode !== 'api')) continue;
+    if (id === 'native') {
+      let native;
+      try { native = nativeCodexConnectionConfig(); } catch { continue; }
+      if (native.authMode !== 'api' || native.baseUrl !== fields.baseUrl) continue;
     }
+    const rows = await readModelConfigsForProvider(id).catch(() => []);
+    if (!rows.length) continue;
+    const models = listField(provider, 'models');
+    const imported = Object.fromEntries(rows.filter(row => models.includes(row.model) && row.contextWindow != null)
+      .map(row => [row.model, {context_window:row.contextWindow}]));
+    if (!Object.keys(imported).length) continue;
+    updateAgentManagement('codex', current => {
+      const target = current.providers.find(item => item.id === id && item.fields.baseUrl === fields.baseUrl);
+      if (!target || target.fields.apiWindowsImported) return current;
+      const overrides = {...imported, ...storedModelCapabilities(target.fields.modelContextOverrides)};
+      const encoded = JSON.stringify(overrides);
+      if (encoded.length > 64000 || Object.keys(overrides).length > 256) return current;
+      target.fields.modelContextOverrides = JSON.stringify(storedModelCapabilities(encoded));
+      target.fields.apiWindowsImported = true;
+      return current;
+    });
   }
-  return windows;
 }
 
 async function readModelSettings(providerId:string,fields?:StoredProvider['fields']):Promise<AgentModelConfig[]> {
@@ -431,7 +436,7 @@ function writeNativeConfigAtomically(content:string):void {
   }
 }
 
-async function updateNativeProviderCatalog(catalog:string, settings:{models:string[];baseUrl:string}, fields:StoredProvider['fields']):Promise<void> {
+async function updateNativeProviderCatalog(catalog:string, settings:{models:string[];baseUrl:string}, fields:StoredProvider['fields'], resets: string[]):Promise<void> {
   const parsed=existsSync(catalog)?JSON.parse(readFileSync(catalog,'utf8')) as {models?:Array<Record<string,unknown>>}:{};
   const existing=new Map((parsed.models||[]).flatMap(item=>
     typeof item.slug==='string'?[[item.slug,item] as const]:[]));
@@ -444,7 +449,8 @@ async function updateNativeProviderCatalog(catalog:string, settings:{models:stri
   parsed.models=settings.models.map((model,index)=>{
     const previous=existing.get(model);
     const metadata=providerModelMetadata(model,settings.baseUrl,fields);
-    const context=windows[model]?.context_window??previous?.context_window??metadata.context_window;
+    const reset = resets.includes(model);
+    const context=reset ? metadata.context_window : windows[model]?.context_window??previous?.context_window??metadata.context_window;
     const images=modelImageOverride(fields,model);
     const inputs=previous?.input_modalities??metadata.input_modalities??['text'];
     return {
@@ -452,7 +458,8 @@ async function updateNativeProviderCatalog(catalog:string, settings:{models:stri
       ...instructions,
       ...previous,
       ...(previous?{}:{slug:model,display_name:model,description:`${model} via ${settings.baseUrl}`}),
-      ...(context!=null?{context_window:context,max_context_window:windows[model]?.context_window??previous?.max_context_window??context}:{}),
+      ...(reset ? {context_window:context,max_context_window:context} :
+        context!=null?{context_window:context,max_context_window:windows[model]?.context_window??previous?.max_context_window??context}:{}),
       input_modalities:images===undefined?inputs:applyImageOverride(inputs,images),
       priority:index,
     };
@@ -511,6 +518,14 @@ function validateNativeConnection(input:AgentProviderInput,current:ReturnType<ty
   return {baseUrl,models,defaultModel:defaultModel||models[0]};
 }
 
+function resetWindows(fields: AgentProviderInput['fields']) {
+  const encoded = fields?.modelContextOverrides;
+  if (typeof encoded !== 'string') return [];
+  if (encoded.length > 64000) throw Object.assign(Error('模型配置过大'), {statusCode:400});
+  const values = JSON.parse(encoded);
+  return Object.keys(values).filter(model => values[model] === null);
+}
+
 function preserveDisabledModels(fields: AgentProviderInput['fields'], previous: AgentModelConfig[], baseUrl: unknown) {
   if (!Array.isArray(fields?.availableModels) || !Array.isArray(fields.models)
     || (fields.baseUrl !== undefined && fields.baseUrl !== baseUrl)) return fields;
@@ -522,6 +537,7 @@ function preserveDisabledModels(fields: AgentProviderInput['fields'], previous: 
     modelContextOverrides:JSON.stringify({
       ...Object.fromEntries(disabled.filter(model=>model.contextWindow!=null).map(model=>[model.model,{context_window:model.contextWindow}])),
       ...storedModelCapabilities(fields.modelContextOverrides),
+      ...Object.fromEntries(resetWindows(fields).map(id=>[id,null])),
     }),
     modelImageOverrides:JSON.stringify({
       ...Object.fromEntries(disabled.filter(model=>model.supportsImages!=null).map(model=>[model.model,model.supportsImages])),
@@ -561,7 +577,7 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
   config=replaceTomlProviderField(config,providerId,'base_url',next.baseUrl);
   if(connectionChanged)config=replaceTomlProviderField(config,providerId,'env_key','AGENTMANAGER_CODEX_API_KEY');
   if(!catalog)config=replaceTomlRootString(config,'model_catalog_json',join(dirname(configPath()),'model-catalog.json'));
-  await updateNativeProviderCatalog(catalog||join(dirname(configPath()),'model-catalog.json'),next,fields);
+  await updateNativeProviderCatalog(catalog||join(dirname(configPath()),'model-catalog.json'),next,fields,resetWindows(input.fields));
   writeNativeConfigAtomically(config);
   saveProviderApiKey('native',input.apiKey);
 
@@ -827,7 +843,11 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
   if (available.some(model=>!models.includes(model))) fields.availableModels=available;
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities,available);
   saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides,available);
-  saveModelCapabilities(fields,prior?.fields,input.fields?.modelContextOverrides,available,'modelContextOverrides');
+  const priorWindows = storedModelCapabilities(prior?.fields.modelContextOverrides);
+  for (const id of resetWindows(input.fields)) delete priorWindows[id];
+  saveModelCapabilities(fields,{baseUrl:prior?.fields.baseUrl ?? null,modelContextOverrides:JSON.stringify(priorWindows)},
+    input.fields?.modelContextOverrides,available,'modelContextOverrides');
+  fields.apiWindowsImported = true;
 }
 
 export async function ensureSharedEngine(id: string) {
@@ -1387,7 +1407,6 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
   };
 
   return {
-    apiKeyProbe:{mode:'auto',detect:(url,key)=>detectProviderProtocol(url,key)},
     async initializeApiKey(id) {
       await ensureSharedEngine(id);
       return 'started';
@@ -1482,7 +1501,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       }
       let updated: StoredProvider | undefined;
       const resetImageModels = new Set<string>();
-      const resetContextModels = new Set<string>();
+      const resetContextModels = new Set(resetWindows(input.fields));
       const priorProvider=readAgentManagement('codex').providers.find(item=>item.id===providerId);
       const previousModels=input.fields?.availableModels!==undefined&&priorProvider
         ? await readModelConfigsForProvider(providerId).catch(()=>[]) : [];
@@ -1640,6 +1659,8 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
     },
     readModelConfigs: readAllModelSettings,
     updateModelConfigs: async updates => {
+      if (updates.some(({contextWindow:w}) => w != null && (!Number.isSafeInteger(w) || w < 1 || w > 10_000_000)))
+        throw Object.assign(Error('模型上下文窗口无效'), {statusCode:400});
       const grouped = new Map<string, AgentModelConfigUpdate[]>();
       const available = await Promise.all([
         readModelConfigsForProvider('native').catch(() => []),
@@ -1660,7 +1681,15 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         throw Object.assign(Error('账号模式的模型目录只读'), {statusCode:409});
       }
       for (const [providerId, values] of grouped) {
-        await updateModelConfigsForProvider(providerId, values);
+        const provider = readAgentManagement('codex').providers.find(p => p.id === providerId);
+        const defaults = {...provider?.fields};
+        delete defaults.modelContextOverrides;
+        const catalogUpdates = values.map(update => {
+          if (update.contextWindow === undefined) return update;
+          const window = update.contextWindow ?? providerModelMetadata(update.model, defaults.baseUrl, defaults).context_window ?? null;
+          return {...update, contextWindow:window, maxContextWindow:update.maxContextWindow === undefined ? window : update.maxContextWindow};
+        });
+        await updateModelConfigsForProvider(providerId, catalogUpdates);
         const imageUpdates = values.filter(update => update.supportsImages !== undefined);
         const contextUpdates = values.filter(update => update.contextWindow !== undefined);
         if (!imageUpdates.length&&!contextUpdates.length) continue;
@@ -1677,7 +1706,11 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
             saveModelImageOverrides(fields, { ...fields, modelImageOverrides: JSON.stringify(Object.fromEntries(overrides)) }, undefined, available);
             if (contextUpdates.length) {
               const windows = new Map(Object.entries(storedModelCapabilities(fields.modelContextOverrides)));
-              for (const update of contextUpdates) windows.delete(update.model);
+              for (const update of contextUpdates) {
+                if (update.contextWindow == null) windows.delete(update.model);
+                else windows.set(update.model, { context_window: update.contextWindow });
+              }
+              fields.apiWindowsImported = true;
               // A file edit is authoritative for the row it edited. Other
               // overrides, including those for disabled rows, stay intact.
               saveModelCapabilities(fields, {...fields,modelContextOverrides:JSON.stringify(Object.fromEntries(windows))},

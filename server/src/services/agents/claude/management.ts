@@ -205,7 +205,7 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
           const imageInputOverride=modelImageOverride(fields,model);
           const inputs=metadata.input_modalities??observed?.input_modalities;
           const effectiveInputs=imageInputOverride===undefined?inputs:applyImageOverride(inputs,imageInputOverride);
-          return {...metadata,provider:provider.id,model,name:model,contextWindow:window??observed?.context_window??metadata.context_window??confirmedClaudeContextWindow(model)??null,
+          return {...metadata,provider:provider.id,model,name:model,contextWindow:window??metadata.context_window??confirmedClaudeContextWindow(model)??null,
             maxContextWindow:null,effectiveContextWindowPercent:null,inputModalities:effectiveInputs??[],
             supportsImages:imageInputOverride??(inputs?.length?inputs.includes('image'):null),imageInputOverride,sourceFile:null};
         });

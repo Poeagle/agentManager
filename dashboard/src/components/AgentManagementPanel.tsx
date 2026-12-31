@@ -770,7 +770,7 @@ function ProviderEditor({
       const options=[...new Set([...(!connectionChanged||probeResult?modelRows.map(row=>row.model):[]),...discovered,...nextModels])];
       const patches=Object.entries(modelEdits).filter(([model])=>options.includes(model));
       const contextOverrides=patches.flatMap(([model, patch])=>patch.contextWindow===undefined?[]:
-        [[model,{context_window:Number(patch.contextWindow)}]]);
+        [[model,patch.contextWindow===''?null:{context_window:Number(patch.contextWindow)}]]);
       const detectedProtocol=discovery?.protocol;
       const result=await api.agentManagement.updateProviderStream(agentId, provider.id, {
         ...(managedModels&&displayName.trim()!==provider.name?{name:displayName.trim()} : {}),
@@ -948,7 +948,7 @@ function ProviderEditor({
       context:patch?.contextWindow===undefined?saved?.contextWindow??saved?.context_window??detected?.context_window:Number(patch.contextWindow),
       images:patch?.supportsImages??saved?.supportsImages??(detected?.input_modalities?.length?detected.input_modalities.includes('image'):null)};
   });
-  const invalidContext=Object.values(modelEdits).some(({contextWindow})=>contextWindow!==undefined&&
+  const invalidContext=Object.values(modelEdits).some(({contextWindow})=>contextWindow!==undefined&&contextWindow!==''&&
     (!Number.isSafeInteger(Number(contextWindow))||Number(contextWindow)<1||Number(contextWindow)>10_000_000));
   const files = (liveProvider.configFiles||[]).filter(file=>file.exists&&file.writable!==false&&!file.sensitive);
   return (
@@ -1209,15 +1209,15 @@ function recognizedProtocol(protocol: 'responses' | 'chat_completions' | 'gemini
   return 'OpenAI Responses';
 }
 
-function storedApiModels(current?:AgentProviderState): Array<DetectedAgentModel & {supportsImages?:boolean}> {
+function storedApiModels(current?:AgentProviderState): Array<DetectedAgentModel & {supportsImages?:boolean; windowOverride?:number|null}> {
     const field=(key:string)=>current?.fields.find(f=>f.key===key);
     const available=field('availableModels')?.value;
     const metadata=(key:string)=>{
       try{return JSON.parse(valueText(field(key)?.value)||'{}')??{};}catch{return {};}
     };
-    const caps=metadata('modelCapabilities'), images=metadata('modelImageOverrides');
+    const caps=metadata('modelCapabilities'), images=metadata('modelImageOverrides'), windows=metadata('modelContextOverrides');
     return (Array.isArray(available)?available:current?.models??[]).map(model=>({
-      model,name:model,efforts:[],...caps[model],supportsImages:images[model],
+      model,name:model,efforts:[],...caps[model],windowOverride:windows[model]?.context_window,supportsImages:images[model],
     }));
 }
 
@@ -1296,7 +1296,7 @@ function ApiProviderForm({
       const previous=new Map(baseUrl===originalUrl?models.map(model=>[model.model,model]):[]);
       setModels(result.models.map(item=>{
         const prior=previous.get(item.model);
-        return {...item,supportsImages:prior?.supportsImages};
+        return {...item,windowOverride:prior?.windowOverride,supportsImages:prior?.supportsImages};
       }));
       setProtocol(result.protocol);
       const ids=result.models.map(item=>item.model);
@@ -1309,6 +1309,10 @@ function ApiProviderForm({
       onEditingChange(true);
     },
   });
+  const windows = Object.fromEntries(models.flatMap(row => row.windowOverride == null ? [] :
+    [[row.model, {context_window:row.windowOverride}]]));
+  const windowFields: Record<string,string> = models.some(row => row.windowOverride !== undefined)
+    ? {modelContextOverrides:JSON.stringify(windows)} : {};
   const create = useMutation({
     mutationFn: async (action:'save'|'delete'|'convert') => {
       if(shared){
@@ -1316,7 +1320,7 @@ function ApiProviderForm({
           action:'save_key',...parent,id:id||undefined,name,account,group,enabled,apiKey:apiKey||undefined,
           initialize,defaults:Object.fromEntries(Object.entries(defaults).filter(([engine,model])=>initialize.includes(engine)&&selectedModels.includes(model))),
           fields:{models:selectedModels,defaultModel,protocol,availableModels:models.map(m=>m.model),
-            ...(rateChanged?{providerRateMultiplier:rate.trim()}:{}),...modelCapabilitiesPayload(models),...modelImageOverridesPayload(models)}};
+            ...(rateChanged?{providerRateMultiplier:rate.trim()}:{}),...modelCapabilitiesPayload(models),...windowFields,...modelImageOverridesPayload(models)}};
         return api.agentManagement.saveUpstream(input);
       }
       if(action==='delete')return api.agentManagement.deleteProvider(agentId,id);
@@ -1330,7 +1334,7 @@ function ApiProviderForm({
         fields: {
           ...(rateChanged?{providerRateMultiplier:rate.trim()}:{}),
           baseUrl,models:selectedModels,defaultModel,protocol:protocol||'responses',
-          ...modelCapabilitiesPayload(models),
+          ...modelCapabilitiesPayload(models),...windowFields,
           ...modelImageOverridesPayload(models),
           availableModels:models.map(m=>m.model),
         },
@@ -1400,10 +1404,20 @@ function ApiProviderForm({
           onDetect={()=>{setProbeError(undefined);detect.mutate(probeVersion.current);}}>
           <DefaultModelSelect models={selectedModels} value={defaultModel} disabled={readOnly||busy} onChange={setDefaultModel}/>
         </ProviderModelActions>
-        <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
+        <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.windowOverride??model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
           selected={selectedModels} locked={readOnly||busy} loading={detect.isPending}
           onSelectedChange={selected=>{onEditingChange(true);setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
-          renderContext={row=><span className="provider-model-number"><input type="number" min={1} aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy} value={row.metadata?.context_window??''} placeholder="未提供" onChange={event=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,context_window:event.target.value?Number(event.target.value):null}:model));}}/></span>}
+          renderContext={row=>{
+            const override=models.find(item=>item.model===row.model)?.windowOverride;
+            return <span className="provider-model-number"><input type="number" min={1} max={10000000}
+              aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy}
+              value={override===null?'':row.context??''} placeholder={String(row.metadata?.context_window??'自动')}
+              onChange={event=>{
+                const windowOverride=event.target.value?Number(event.target.value):null;
+                setModelDirty(true);
+                setModels(current=>current.map(model=>model.model===row.model?{...model,windowOverride}:model));
+              }}/></span>;
+          }}
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
             onChange={supportsImages=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model));}}/>}
         />

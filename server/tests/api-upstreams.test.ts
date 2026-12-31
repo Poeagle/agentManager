@@ -18,6 +18,8 @@ import { getAgent } from '../src/services/agents/index.js';
 import { allCodexEnvironments } from '../src/services/agents/codex/environments.js';
 import { visibleClaudeEnvironments } from '../src/services/agents/claude/providers.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
+import { apiKeyProbe } from '../src/services/agents/provider-probe.js';
+import * as registry from '../src/services/agents/registry.js';
 import { modelAccounts } from '../src/services/agents/model-accounts.js';
 
 let db: ReturnType<typeof createTestDatabase>, app: ReturnType<typeof Fastify>, user: string, admin: string;
@@ -217,7 +219,7 @@ it.each(['auto', 'anthropic_messages'])('uses the registered %s probe and enforc
     apiKey: 'fixture-only',
     fields: { models: ['m'], protocol: 'responses' },
   });
-  const port = getAgent(mode === 'auto' ? 'codex' : 'claude').management.apiKeyProbe!;
+  const port = mode === 'auto' ? apiKeyProbe : getAgent('claude').management.apiKeyProbe!;
   const detect = vi
     .spyOn(port, 'detect')
     .mockResolvedValue({ protocol: 'responses', models: [{ model: 'm', name: 'M' }] });
@@ -339,7 +341,7 @@ it('counts one name per URL without replacing conflicting credentials or leaking
 });
 
 it('reports refused ports and failed authentication separately without exposing upstream text',async()=>{
-  const probe=vi.spyOn(getAgent('codex').management.apiKeyProbe!,'detect');
+  const probe=vi.spyOn(apiKeyProbe,'detect');
   for(const [failure,hint] of [
     [new TypeError('fixture-only',{cause:{code:'UND_ERR_SOCKET'}}),'环境代理和 NO_PROXY'],
     [new Error('fixture-only',{cause:{code:'ECONNREFUSED'}}),'端口拒绝连接'],
@@ -357,4 +359,68 @@ it('reports refused ports and failed authentication separately without exposing 
     expect(response.body).toContain(hint);
     expect(response.body).not.toContain('fixture-only');
   }
+});
+
+it('keeps the API window independent of discovery and the consuming engine across edits and reset', async () => {
+  const model = 'gpt-6.2-sol';
+  const fields = {
+    models: [model], protocol: 'responses',
+    modelCapabilities: JSON.stringify({ [model]: { context_window: 1050000 } }),
+    modelContextOverrides: JSON.stringify({ [model]: { context_window: 250000 } }),
+  };
+  const payload = { action: 'save_key', baseUrl: upstream.baseUrl, name: 'configured', fields };
+  const created = await write({ ...payload, apiKey: 'test-only' });
+  expect(created.statusCode).toBe(200);
+  const id = created.json().upstreams[0].keys[0].id;
+  const binding = 'provider:' + id;
+  for (const agent of ['freehand', 'pi', 'deepseek', 'opencode']) {
+    expect(managedProviders(agent, modelAccounts).metadataFor(binding)(model)).toMatchObject({
+      context_window: 250000, official_context_window: 1050000,
+    });
+  }
+  const read = () => managedProviders('freehand', modelAccounts).metadataFor(binding)(model).context_window;
+  expect((await write({ ...payload, id, fields: { ...fields, modelContextOverrides: undefined } })).statusCode).toBe(200);
+  expect(read()).toBe(250000);
+  expect((await write({ ...payload, id, fields: { ...fields, modelContextOverrides: '{}' } })).statusCode).toBe(200);
+  expect(read()).toBe(1050000);
+});
+
+it('resolves a historical native API binding without a Codex runtime or its reserve', () => {
+  const model = 'gpt-6.2-sol';
+  const fields = { models: [model], baseUrl: upstream.baseUrl, authMode: 'api',
+    modelCapabilities: JSON.stringify({ [model]: { context_window: 1050000 } }),
+    modelContextOverrides: JSON.stringify({ [model]: { context_window: 250000 } }) };
+  writeAgentManagement('codex', { ...readAgentManagement('codex'), providers: [
+    { id: 'native', name: 'old', kind: 'native', enabled: true, fields },
+  ] });
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:native',
+    sealAgentSecret('native-test', 'codex-provider:native'));
+  const resolve = registry.getAgent;
+  vi.spyOn(registry, 'getAgent').mockImplementation(id => {
+    if (id === 'codex') throw Error('engine unavailable');
+    return resolve(id);
+  });
+  const binding = 'provider:native';
+  expect(modelAccounts.route(binding).key === 'native-test').toBe(true);
+  expect(modelAccounts.choices(user, binding)).toHaveLength(1);
+  expect(managedProviders('freehand', modelAccounts).metadataFor(binding)(model).context_window).toBe(250000);
+  getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run('native', user);
+  expect(modelAccounts.choices(user, binding)).toEqual([]);
+});
+
+it('collapses native API aliases for usage and authorized choices while keeping the original binding', async () => {
+  const fields = { baseUrl: upstream.baseUrl, models:['m'], protocol:'responses' };
+  for (const [agent, id] of [['codex','native'],['opencode','copy']]) {
+    writeAgentManagement(agent, {defaults:{}, providers:[{id,name:id,kind:agent==='codex'?'native':'api',fields,enabled:true}]});
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(`agent_management_${agent}_provider_secret:${id}`,
+      sealAgentSecret('alias-test', `${agent}-provider:${id}`));
+  }
+  const options = choices('freehand');
+  expect(options).toHaveLength(2);
+  expect(uniqueKeyChoices(options)).toHaveLength(1);
+  expect(uniqueKeyChoices(options,undefined,'provider:native')[0].id).toBe('provider:native');
+  expect(modelAccounts.gatewayAliases().size).toBe(1);
+  getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run('native',user);
+  expect(uniqueKeyChoices(choices('freehand')).map(p=>p.id)).toEqual(options.filter(p=>p.id!=='provider:native').map(p=>p.id));
+  expect((await write(upstream)).json().upstreams[0].keys[0].sources).toEqual(['opencode:copy']);
 });
