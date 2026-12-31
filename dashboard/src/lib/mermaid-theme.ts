@@ -60,7 +60,10 @@ export function styleFlowRoles(svg: SVGSVGElement, graph: Omit<FlowTrace, 'svg'>
   }
 }
 
-export const flowNodeWeight = 415;
+const flowNodeWeight = 415;
+export function flowTypography(width: number) {
+  return width < 650 ? {size: 17, weight: 600, compact: true} : {size: 14, weight: flowNodeWeight, compact: false};
+}
 
 // Standalone SVGs often resolve 415 to the same local face as 400. A fine
 // stroke in the final label color adds a little ink without changing advances.
@@ -79,7 +82,7 @@ export function strengthenFlowLabels(svg: SVGSVGElement) {
 }
 
 // Apply these rules during layout so label measurements match the exported SVG.
-export function flowchartStyles(dark: boolean) {
+export function flowchartStyles(dark: boolean, font: ReturnType<typeof flowTypography>) {
   const ink = dark ? '#f4efe5' : '#232421';
   const wire = dark ? '#a8a9a6' : '#777975';
   const accent = dark ? '#ffad70' : '#b64b06';
@@ -107,8 +110,13 @@ export function flowchartStyles(dark: boolean) {
     }
     .node.default .label text { fill: ${ink}; }
     .node.highlight .label text { fill: ${accent}; }
-    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: ${flowNodeWeight}; }
-    .cluster-label tspan[font-weight="normal"] { font-weight: 600; }
+    .node.default .label tspan[font-weight="normal"], .node.highlight .label tspan[font-weight="normal"] { font-weight: ${font.weight}; }
+    .cluster-label tspan[font-weight="normal"] { font-weight: ${font.compact ? 700 : 600}; }
+    ${font.compact ? `
+      .node .label text, .cluster-label text { font-size: ${font.size}px; }
+      .node .label tspan[font-weight="normal"] { font-weight: ${font.weight}; }
+      .edgeLabel .label text { font-size: 15px; }
+      .edgeLabel .label tspan[font-weight="normal"] { font-weight: 500; }` : ''}
     .edgeLabel .label text { fill: ${dark ? '#d2cbc0' : '#60615c'}; }
     .flowchart-link { stroke: ${wire}; }
     .flowchart-link.edge-thickness-normal:not(.edge-thickness-invisible, .edge-thickness-thick) { stroke-width: 1.2px; }

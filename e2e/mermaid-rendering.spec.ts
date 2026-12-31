@@ -240,11 +240,13 @@ flowchart LR
  const darkSource = await chatImage.getAttribute('src');
  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
  await expect(chatImage).not.toHaveAttribute('src', darkSource!);
- // Tall diagrams keep their natural scale until the reading column runs out of width.
+ // A wide flow scrolls inside the phone reading column at its natural scale.
  for (const viewport of [{width:1280,height:720}, {width:640,height:480}, {width:320,height:640}]) {
   await page.setViewportSize(viewport);
   for (const id of ['chat','platform','editor']) {
    const image = page.locator(`#${id}`).getByRole('img',{name:'Mermaid 图表'});
+   const phone = viewport.width < 768;
+   await expect(page.locator(`#${id} .mermaid-flow-scroll`)).toHaveCount(phone ? 1 : 0);
    const size = await image.evaluate(async (img: HTMLImageElement) => {
     await img.decode();
     const svg = new DOMParser().parseFromString(await (await fetch(img.src)).text(),'image/svg+xml').documentElement;
@@ -258,7 +260,7 @@ flowchart LR
     };
    });
    expect(size.naturalWidth).toBe(Math.ceil(size.viewWidth));
-   expect(size.width).toBeCloseTo(Math.min(size.naturalWidth, size.available), 0);
+   expect(size.width).toBeCloseTo(phone ? size.naturalWidth : Math.min(size.naturalWidth, size.available), 0);
    if (size.available - size.width >= 22) expect(size.offset).toBeCloseTo(0, 0);
    if (size.overlay) expect(size.width).toBeCloseTo(size.overlay, 1);
    expect(size.width / size.height).toBeCloseTo(size.ratio, 2);
@@ -696,7 +698,8 @@ test('flowchart nodes, group headers and secondary labels have distinct weights 
     VIP -.故障切换.-> DB
     KA <-->|VRRP 心跳| KB`;
   for (const dark of [false, true]) {
-    const {tips,detached} = await render(source, dark, 1, dark ? 375 : 900);
+    const width = dark ? 375 : 900;
+    const {tips,detached} = await render(source, dark, 1, width);
     expect(tips).toHaveLength(8);
     expect(detached).toEqual([]);
     const svg = page.locator('body > svg');
@@ -713,8 +716,8 @@ test('flowchart nodes, group headers and secondary labels have distinct weights 
     await expect(secondary).not.toHaveCSS('stroke-dasharray','none');
     await expect(svg.locator('g.edgeLabel text').filter({hasText:'正常访问'})).toHaveCSS('fill',accent);
     expect.soft(await fills('g.edgeLabel text')).toEqual(expect.arrayContaining([dark ? 'rgb(210, 203, 192)' : 'rgb(96, 97, 92)', accent]));
-    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','415');
-    await expect(svg.locator('.cluster-label tspan[font-weight="normal"]').first()).toHaveCSS('font-weight','600');
+    await expect(svg.locator('g.node tspan[font-weight="normal"]').first()).toHaveCSS('font-weight', width === 375 ? '600' : '415');
+    await expect(svg.locator('.cluster-label tspan[font-weight="normal"]').first()).toHaveCSS('font-weight', width === 375 ? '700' : '600');
     await svg.screenshot({path:info.outputPath(dark ? 'keepalived-dark.png' : 'keepalived-light.png')});
   }
 });
@@ -927,9 +930,17 @@ test('Mermaid traces labelled neighbors without replacing the exported graph or 
     await page.evaluate(()=>{ document.documentElement.dataset.theme='dark'; });
     await expect(img).not.toHaveAttribute('src',original!);
     await page.setViewportSize({width:390,height:844});
+    const viewport = first.locator('.mermaid-flow-scroll');
+    await expect(viewport).toBeVisible();
+    await img.evaluate((el: HTMLImageElement) => el.decode());
     const size=await img.boundingBox();
+    await task.scrollIntoViewIfNeeded();
+    const offset = await viewport.evaluate(el => el.scrollLeft);
+    expect(offset).toBeGreaterThan(0);
     await task.click();
     await expect(panel).toBeVisible();
+    await img.evaluate((el: HTMLImageElement) => el.decode());
+    expect(await viewport.evaluate(el => el.scrollLeft)).toBe(offset);
     expect((await img.boundingBox())?.width).toBe(size?.width);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
     await first.screenshot({path:info.outputPath('trace-dark.png')});
@@ -1966,7 +1977,10 @@ async function nodeFontSizes(image: Locator) {
         const {c, d} = t.getScreenCTM()!;
         return fonts[i] * Math.hypot(c, d);
       });
-      return {sourcePx: median(fonts), displayedPx: median(displayed)};
+      const nodeWeight = median(labels.map(label => Number(getComputedStyle(label.querySelector('tspan[font-weight]') ?? label).fontWeight)));
+      const edge = svg.querySelector<SVGTextElement>('g.edgeLabel text');
+      const edgePx = edge && parseFloat(getComputedStyle(edge).fontSize) * edge.getScreenCTM()!.d;
+      return {sourcePx: median(fonts), displayedPx: median(displayed), nodeWeight, edgePx};
     } finally {
       host.remove();
     }
@@ -1980,15 +1994,25 @@ async function checkMobileFlowcharts(page: Page, images: Locator, output: string
   for (const [index, example] of diagramExamples.entries()) {
     if (!example.source.startsWith('flowchart ')) continue;
     const sizes = await nodeFontSizes(images.nth(index));
-    expect(sizes.displayedPx, example.name).toBeGreaterThan(0);
+    expect.soft(sizes.displayedPx, example.name).toBeGreaterThanOrEqual(15);
+    expect.soft(sizes.nodeWeight, example.name).toBeGreaterThanOrEqual(550);
     samples.push({number: index + 1, name: example.name, ...sizes});
   }
-  // Include the most compressed new example, the original routing cases and
-  // a compact graph. A thumbnail need not use a fixed minimum font size.
+  // Exercise the full-image preview for complex and compact flows.
   const smallest = samples.reduce((a,b) => a.displayedPx < b.displayedPx ? a : b);
   for (const name of new Set([smallest.name, '边缘网关与三级服务', '跨组调用与返回', '冷链配送与质检回流', '双向对账与旁路核销', '旁路与降级'])) {
     const sample = samples.find(s => s.name === name)!;
     if (name === '旁路与降级') expect(sample.displayedPx).toBeCloseTo(sample.sourcePx, 1);
+    const figure = page.locator('figure.mermaid-diagram').nth(sample.number - 1);
+    const ends = await figure.locator('.mermaid-flow-scroll').evaluate(viewport => {
+      const img = viewport.querySelector('img')!;
+      const bounds = viewport.getBoundingClientRect();
+      viewport.scrollLeft = viewport.scrollWidth;
+      const right = img.getBoundingClientRect().right;
+      viewport.scrollLeft = 0;
+      return {left: img.getBoundingClientRect().left >= bounds.left - 1, right: right <= bounds.right + 1};
+    });
+    expect(ends, name).toEqual({left:true, right:true});
     await images.nth(sample.number - 1).click({position:{x:1,y:1}});
     const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
     const img = preview.getByRole('img');
@@ -2064,9 +2088,14 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
             const img = figure?.querySelector('img');
             if (!img?.naturalWidth) return true;
             const rect = img.getBoundingClientRect();
+            const scroll = figure.querySelector('.mermaid-flow-scroll');
+            const visible = scroll?.getBoundingClientRect() ?? rect;
             const toolbar = figure.querySelector('.mermaid-diagram-actions')!.getBoundingClientRect();
             const distorted = Math.abs(rect.height - rect.width * img.naturalHeight / img.naturalWidth) > 1;
-            return rect.width < 1 || distorted || rect.left < 0 || rect.right > toolbar.left || toolbar.right > innerWidth;
+            if (figure.hasAttribute('data-flow') && innerWidth < 768) {
+              if (!scroll || getComputedStyle(scroll).overflowX !== 'auto' || rect.width !== img.naturalWidth) return true;
+            }
+            return visible.width < 1 || distorted || visible.left < 0 || visible.right > toolbar.left || toolbar.right > innerWidth;
           });
         }, diagramExamples.map(example => example.name)), {message: `${theme} ${width}`}).toEqual([]);
         if (width === 1280) {
@@ -2088,8 +2117,7 @@ test('Mermaid gallery fits the conversation at desktop and mobile widths after a
       await figure.getByRole('button', {name:'收起源码'}).click();
       for (const name of ['嵌套服务与独立通道', '重试与退出', '跨列异步消息', '服务组与共享存储', '常驻进程与任务记录', '两组进程访问同一服务器', '跨组调用与返回', '并行发起与定向返回']) {
         const index = diagramExamples.findIndex(example => example.name === name);
-        // The centre can be an actionable node. Padding inside the SVG stays a zoom target.
-        await images.nth(index).click({position:{x:1,y:1}});
+        await page.locator('figure.mermaid-diagram').nth(index).getByRole('button', {name:'放大 Mermaid 图表'}).click();
         const preview = page.getByRole('dialog', {name:'图片预览 · Mermaid 图表'});
         await expect(preview).toBeVisible();
         const enlarged = preview.getByRole('img');
@@ -2635,6 +2663,19 @@ test.describe('phone diagram preview', () => {
           await expect(inline).not.toHaveAttribute('src', url!);
         }
         const mermaid = name==='light' || name==='dark';
+        if (mermaid) {
+          const inline = page.getByRole('img');
+          const sizes = await nodeFontSizes(inline);
+          await page.screenshot({path:info.outputPath(name+'-inline.png')});
+          expect.soft(sizes.displayedPx).toBeGreaterThanOrEqual(16);
+          expect.soft(sizes.nodeWeight).toBeGreaterThanOrEqual(550);
+          expect.soft(sizes.edgePx).toBeGreaterThanOrEqual(14);
+          const entry = page.getByRole('button', {name:'追踪 接收请求'});
+          await entry.tap();
+          await expect(page.getByRole('region', {name:'节点追踪'})).toBeVisible();
+          expect(await entry.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+          await page.getByRole('button', {name:'退出追踪'}).tap();
+        }
         await page.getByRole('button',{name:mermaid?'放大 Mermaid 图表':name,exact:true}).tap();
         await img.evaluate((el:HTMLImageElement)=>el.decode());
         await expect(preview.getByRole('button',{name:'下载图片'})).toBeEnabled();

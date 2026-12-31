@@ -1,5 +1,5 @@
 import { readTrace, type FlowTrace } from './mermaid-trace';
-import { emphasizeFlowchartArrows, flowchartStyles, flowNodeWeight, styleFlowRoles, shadeFlowchartGroups, strengthenFlowLabels, styleDiagram } from './mermaid-theme';
+import { emphasizeFlowchartArrows, flowchartStyles, flowTypography, styleFlowRoles, shadeFlowchartGroups, strengthenFlowLabels, styleDiagram } from './mermaid-theme';
 import { chartTheme, hasChartLayout, renderChart } from './mermaid-charts';
 import { offsetDiagramLabels } from './mermaid-labels';
 import type { Mermaid } from 'mermaid';
@@ -239,9 +239,9 @@ const wrapWidth = 140;
 // SVG images cannot inherit the app’s webfonts. Use local multilingual
 // faces, with the same stack for the layout probe and the standalone image.
 const flowFont = 'Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
-// Neo uses 14px for flowchart labels. Measure short Chinese labels and identifiers
+// Measure short Chinese labels and identifiers
 // before layout so a small width increase doesn't require a second render.
-function initialWrap(source: string) {
+function initialWrap(source: string, chartWidth: number) {
   if (!/^\s*(?:flowchart|graph)\s/im.test(source)) return wrapWidth;
   const words = source.match(/\b[A-Za-z]\w{15,37}\b/g)?.filter(word => word.includes('_')) ?? [];
   // Measure the entire label, including punctuation and Latin words.
@@ -252,7 +252,8 @@ function initialWrap(source: string) {
   if (!words.length) return wrapWidth;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return wrapWidth;
-  ctx.font = `${flowNodeWeight} 14px ${flowFont}`;
+  const font = flowTypography(chartWidth);
+  ctx.font = `${font.weight} ${font.size}px ${flowFont}`;
   let width = wrapWidth;
   for (const word of new Set(words)) {
     const size = Math.ceil(ctx.measureText(word).width);
@@ -267,6 +268,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
   const flowchart = /^\s*(?:flowchart|graph)\s/im.test(source);
   const direction = source.match(/^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/im)?.[1].toUpperCase();
   const grouped = /^\s*subgraph\s/im.test(source);
+  const font = flowTypography(chartWidth);
   // Vertical groups need room beside the inlet for the group title.
   const horizontalGroup = grouped && (direction === 'LR' || direction === 'RL');
   const theme = chartTheme(dark);
@@ -315,11 +317,12 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
     },
     ...(flowchart && { layout: 'elk' }),
     flowchart: {
-      curve: 'rounded', minNodeWidth: horizontalGroup ? 72 : compactWidth, wrappingWidth, diagramPadding: 12,
+      curve: 'rounded', minNodeWidth: horizontalGroup || font.compact ? 72 : compactWidth, wrappingWidth,
+      diagramPadding: font.compact ? 6 : 12,
       subGraphTitleMargin: {top: 8, bottom: 2},
     },
     themeCSS: `
-      ${flowchart ? flowchartStyles(dark) : ''}
+      ${flowchart ? flowchartStyles(dark, font) : ''}
       rect.actor, rect.note {
         stroke: ${theme.border}; stroke-width: 1.35px;
       }
@@ -360,7 +363,7 @@ async function layout(mermaid: Mermaid, source: string, dark: boolean, wrappingW
 }
 
 async function draw(mermaid: Mermaid, source: string, dark: boolean, width: number) {
-  const preferred = initialWrap(source);
+  const preferred = initialWrap(source, width);
   const first = await layout(mermaid, source, dark, preferred, width);
   if (!first.extra) return first;
   const wrappingWidth = preferred + Math.min(48, first.extra);
