@@ -89,6 +89,14 @@ Claude 和 Codex 可复用对方已启用的 API Provider。Claude Code 发出�
 
 Claude Code 通过本机 Messages 桥直连共享 API 时，平台根据已授权的来源账号、用户、agent、原生会话和请求模型生成稳定的会话标识。旧会话缺少通用原生 ID 时读取 `claude_session_id`。Responses 与 Chat Completions 请求使用同一组会话头（`session-id`、`session_id`、`conversation_id`），Responses 同时使用相同的 `prompt_cache_key`。同一对话在工具调用、SDK 重启和恢复后复用标识，新开对话和切换模型分别隔离。缓存命中数取自上游用量回执。
 
+Claude Code 流式接收工具时，Responses 在 `response.output_item.done` 提供完整调用后逐个校验并交付，按调用 ID 去重，终帧补齐仅在快照出现的调用。Chat Completions 在 `finish_reason` 确认调用结束后交付，截断参数不执行。文本和工具块按流中顺序发出。用量复用同一遍事件解析，每次请求最多记一次有效回执。尾帧失败仍报告错误。
+
+Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
+
+`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。首个请求的文本增量按原生消息 ID 匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
+
+本机代理每次向转换目标发起请求后，结束时以 `info` 记录一条 `Claude bridge timing`，通过 `reqId` 关联 HTTP 日志。每次 SDK 运行首次请求的 `sdkPrepareMs` 从运行时开始本轮计到投递 SDK 输入流，`sdkToBridgeMs` 从投递输入流 计到请求到达代理。两者都在 `totalMs` 之前。`beforeUpstreamMs` 从 Fastify 收到请求计到首次发出，含鉴权和请求转换。`requestConvertMs` 累计请求映射和直连序列化。`upstreamHeadersMs` 到最终响应头，包含兼容重试，`upstreamBodyWaitMs` 累计等待读取正文，`backpressureMs` 是下游写入暂停。`responseProcessMs` 从收到响应头起扣除这两类等待，含解析、转换、计量和写入。`localProcessMs` 为发送前和回包处理之和，`totalMs` 为处理全程。流式 `firstTextMs`、`firstToolMs` 从请求开始计到写入首个文本增量、首个工具块结束事件，对应的 `firstTextForwardMs`、`firstToolForwardMs` 从读到触发该事件的数据块起算。未发生的阶段省略。日志只计服务端时间，客户端收到的增量需用相同上游配对实测。
+
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。
 
 在本机通过 localhost 或 127.0.0.1 打开管理页，新增 Codex Provider 并选择 Grok 订阅。平台临时监听本机授权回调，收到匹配的授权结果后关闭监听。远程浏览器或端口被占用时可手动粘贴授权后的完整地址。取消登录、关闭对话框或会话超时会释放临时资源。只有发起授权的设置写入者可以预览与保存。预览使用上游返回的模型列表，保存时校验启用范围和默认模型，再创建 Provider、启动 Engine 并密封保存凭证。

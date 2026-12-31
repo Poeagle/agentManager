@@ -2,7 +2,7 @@ import {readActivityCommand} from '../src/services/conversation-activity.js';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
 
-const sdk=vi.hoisted(()=>({messages:[] as any[],queries:[] as any[],interrupts:0,launchError:undefined as Error|undefined}));
+const sdk=vi.hoisted(()=>({persistent:false,messages:[] as any[],queries:[] as any[],interrupts:0,launchError:undefined as Error|undefined}));
 vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
   listSubagents:vi.fn(async()=>['agent-a']),
   getSubagentMessages:vi.fn(async()=>[
@@ -18,7 +18,16 @@ vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
     };
     sdk.queries.push(handle);
     return {
-    async *[Symbol.asyncIterator](){for(const message of sdk.messages){await Promise.resolve();yield message;}},
+    async *[Symbol.asyncIterator](){
+      if (sdk.persistent) {
+        for await (const input of request.prompt) {
+          yield input;
+          yield { type:'result', subtype:'success', session_id:input.session_id, is_error:false };
+        }
+        return;
+      }
+      for(const message of sdk.messages){await Promise.resolve();yield message;}
+    },
     setModel:async(model:string)=>{if(handle.rejectModel)throw Error('model rejected');handle.setModel=model;},
     interrupt:handle.interrupt,
     close:handle.close,
@@ -34,7 +43,7 @@ const assistant='019ff001-1212-7212-8212-121212121213';
 let uuid=0;
 const stream=(event:any)=>({type:'stream_event',uuid:`019ff001-1212-7212-8212-${String(++uuid).padStart(12,'0')}`,session_id:session,parent_tool_use_id:null,event});
 
-afterEach(()=>{releaseClaudeRuntime(session);sdk.queries=[];sdk.messages=[];sdk.interrupts=0;sdk.launchError=undefined;uuid=0;vi.unstubAllEnvs();});
+afterEach(()=>{releaseClaudeRuntime(session);sdk.queries=[];sdk.messages=[];sdk.persistent=false;sdk.interrupts=0;sdk.launchError=undefined;uuid=0;vi.unstubAllEnvs();});
 
 describe('Claude Agent SDK runtime',()=>{
   const success={type:'result',subtype:'success',uuid:'result',is_error:false,session_id:session};
@@ -549,6 +558,7 @@ describe('Claude Agent SDK runtime',()=>{
         env:{ANTHROPIC_AUTH_TOKEN:'fixture-new-key',PATH:'/opt/tools/bin:/usr/bin:/bin',ENABLE_TOOL_SEARCH:'false'},
       });
     }finally{
+      vi.useRealTimers();
       releaseClaudeRuntime(session);
       database.cleanup();
     }
@@ -570,7 +580,12 @@ describe('Claude Agent SDK runtime',()=>{
   it('attaches the account Key and releases the Messages runtime header after a shared Claude turn',async()=>{
     sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];
     const close=vi.fn(async()=>{});
-    const bindMessages=vi.fn(()=>({token:'fixture',url:'http://127.0.0.1',headers:{'x-octo-runtime':'fixture-runtime'},close}));
+    const published = vi.fn();
+    const timing = {firstText:{messageId:'reply',published}};
+    sdk.messages.unshift(stream({type:'message_start',message:{id:'reply'}}),
+      stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'ok'}}),
+      stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'!'}}));
+    const bindMessages=vi.fn(()=>({token:'fixture',url:'http://127.0.0.1',headers:{'x-octo-runtime':'fixture-runtime'},close,timing,suspend:()=>false,resume:()=>false}));
     const runtime=ensureClaudeRuntime(session,'/tmp',undefined,{model:'demo',effort:''},false,{
       id:'_codex_demo',name:'Shared',baseUrl:'http://127.0.0.1',authToken:'fixture',bindMessages,
       models:['demo'],defaultModel:'demo',haikuModel:null,subagentModel:null,effort:null,autoCompactWindow:null,
@@ -579,9 +594,66 @@ describe('Claude Agent SDK runtime',()=>{
     await runtime.submit('hello');
     await vi.waitFor(()=>expect(close).toHaveBeenCalledTimes(1));
     expect(bindMessages).toHaveBeenCalledWith('demo');
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(timing).toMatchObject({ runAt: expect.any(Number), queryAt: expect.any(Number) });
     expect(sdk.queries.at(-1)?.options.env).toMatchObject({
       ANTHROPIC_CUSTOM_HEADERS:'x-octo-runtime: fixture-runtime',ANTHROPIC_API_KEY:'fixture',ANTHROPIC_AUTH_TOKEN:'',
     });
+  });
+  it('reuses a shared SDK only for compatible turns and revokes the gateway while idle', async () => {
+    const { bindModelGateway, runtimeBinding } = await import('../src/services/agents/model-gateway.js');
+    const { createTestDatabase } = await import('./helpers/database.js');
+    const database = createTestDatabase();
+    sdk.persistent = true;
+    const bindMessages = vi.fn((model:string) => bindModelGateway('fixture', 'messages', {
+      id: 'tab', agent_id: 'claude', created_by_user_id: 'owner',
+    } as any, model));
+    const provider = { id:'_codex_example', name:'Shared', baseUrl:'http://127.0.0.1', authToken:'fixture', bindMessages,
+      runtimeScope:'scope', models:['demo', 'other'], defaultModel:'demo', haikuModel:null, subagentModel:null,
+      effort:null, autoCompactWindow:null, adaptiveThinking:false, contextWindow:null, maxOutputTokens:null };
+    const runtime = ensureClaudeRuntime(session, database.dir, undefined, { model:'demo', effort:'' }, false, provider);
+    try {
+      await runtime.prewarm();
+      expect(sdk.queries).toHaveLength(1);
+      expect(runtime.executionState()).toBe('idle');
+      expect(runtime.snapshot().messages).toHaveLength(0);
+      await runtime.submit('first');
+      await runtime.waitForIdle();
+      const grant = bindMessages.mock.results[0].value;
+      expect(runtimeBinding(grant.token, grant.headers['x-octo-runtime'])).toBeUndefined();
+      await runtime.submit('second');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(1);
+      expect(sdk.queries[0].closed).toBeFalsy();
+      expect(runtime.snapshot().messages.filter(m=>m.role==='user').map(m=>m.text)).toEqual(['first', 'second']);
+      expect(runtimeBinding(grant.token, grant.headers['x-octo-runtime'])).toBeUndefined();
+      runtime.setModel({model:'other',effort:''});
+      await runtime.submit('changed model');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(2);
+      expect(sdk.queries[0].closed).toBe(true);
+      expect(sdk.queries[1].options.resume).toBe(session);
+      runtime.configure({...provider, runtimeScope:'new-account'});
+      await runtime.submit('changed binding');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(3);
+      expect(sdk.queries[1].closed).toBe(true);
+      vi.useFakeTimers();
+      await runtime.submit('last warm turn');
+      await runtime.waitForIdle();
+      await vi.advanceTimersByTimeAsync(300_001);
+      expect(sdk.queries[2].closed).toBe(true);
+      vi.useRealTimers();
+      await runtime.submit('after expiry');
+      await runtime.waitForIdle();
+      expect(sdk.queries[3].options.resume).toBe(session);
+      releaseClaudeRuntime(session);
+      expect(sdk.queries[3].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      releaseClaudeRuntime(session);
+      database.cleanup();
+    }
   });
   it('keeps simultaneously active Claude providers isolated by session runtime',async()=>{
     sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];

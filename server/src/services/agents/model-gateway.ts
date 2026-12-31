@@ -54,7 +54,16 @@ export function modelSessionHeader(headers: IncomingMessage['headers']) {
 
 type Handler = (req: IncomingMessage, res: ServerResponse, signal: AbortSignal) => Promise<void>;
 type AgentLink = { agent_id: string; session_id: string; model: string; name?: string };
+type RunTiming = {
+  input?: { requestId: string; receivedAt: number };
+  runAt?: number;
+  queryAt?: number;
+  firstRequestSeen?: boolean;
+  reused?: boolean;
+  firstText?: { messageId: string; published: (receivedAt: number) => void };
+};
 type Binding = {
+  timing?: RunTiming;
   owner: string;
   project?: string | null;
   agent: AgentLink;
@@ -82,7 +91,10 @@ export function bindModelGateway(
   // Use the platform's existing secret redaction prefix for diagnostic text.
   const id = 'sk-octo-runtime-' + randomBytes(24).toString('base64url');
   const active = new Set<AbortController>();
-  bindings.set(id, {
+  // Local monotonic timestamps belong to one SDK execution, never to upstream headers.
+  const timing: RunTiming | undefined = protocol === 'messages' ? {} : undefined;
+  const binding: Binding = {
+    timing,
     account,
     originalAccount,
     protocol,
@@ -92,12 +104,25 @@ export function bindModelGateway(
     owner: session.created_by_user_id!,
     project: session.project_id,
     agent: { agent_id: session.agent_id ?? '', session_id: session.id ?? '', model },
-  });
+  };
+  bindings.set(id, binding);
+  let closed = false;
   return {
+    timing,
+    suspend() {
+      if (closed || protocol !== 'messages' || active.size) return false;
+      return bindings.delete(id);
+    },
+    resume() {
+      if (closed || protocol !== 'messages' || bindings.has(id) || bindings.size >= 8192) return false;
+      bindings.set(id, binding);
+      return true;
+    },
     token,
     url: modelBaseUrl(),
     headers: { 'x-octo-runtime': id },
     async close() {
+      closed = true;
       bindings.delete(id);
       for (const controller of active) controller.abort();
     },

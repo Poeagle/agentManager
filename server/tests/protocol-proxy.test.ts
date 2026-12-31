@@ -18,7 +18,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function setup() {
   const database = createTestDatabase();
-  const app = Fastify();
+  const timings: Record<string, any>[] = [];
+  const app = Fastify({ logger: { stream: { write(line: string) {
+    const record = JSON.parse(line);
+    if (record.msg === 'Claude bridge timing') timings.push(record);
+  } } } });
   onTestFinished(async () => {
     await app.close();
     database.cleanup();
@@ -44,11 +48,11 @@ async function setup() {
   await app.ready();
   const fetchMock = vi.fn<typeof fetch>();
   vi.stubGlobal('fetch', fetchMock);
-  return { app, fetchMock, codexId, claudeId };
+  return { app, fetchMock, codexId, claudeId, timings };
 }
 
 it('bridges Anthropic Messages to a Codex Responses Provider with its scoped credential', async () => {
-  const { app, fetchMock, codexId } = await setup();
+  const { app, fetchMock, codexId, timings } = await setup();
   fetchMock.mockResolvedValueOnce(Response.json({
     id: 'response-1', model: 'codex-model', status: 'completed',
     output: [{ type: 'message', content: [{ type: 'output_text', text: 'ready' }] }],
@@ -62,6 +66,10 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
   });
   expect(response.statusCode).toBe(200);
   expect(response.json()).toMatchObject({ type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ready' }], usage: { input_tokens: 12, output_tokens: 3 } });
+  expect(timings).toHaveLength(1);
+  expect(timings[0]).toMatchObject({ protocol: 'responses', stream: false, outcome: 'ok',
+    requestConvertMs: expect.any(Number), responseProcessMs: expect.any(Number), upstreamHeadersMs: expect.any(Number) });
+  expect(JSON.stringify(timings)).not.toMatch(/codex-fixture-key|hello|Be concise|ready/);
   expect(fetchMock).toHaveBeenCalledWith('https://codex.example/v1/responses', expect.objectContaining({
     headers: expect.objectContaining({ authorization: 'Bearer codex-fixture-key' }),
     body: JSON.stringify({
@@ -76,7 +84,7 @@ it('bridges Anthropic Messages to a Codex Responses Provider with its scoped cre
 });
 
 it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across SDK runs on %s', async protocol => {
-  const { app, fetchMock, codexId } = await setup();
+  const { app, fetchMock, codexId, timings } = await setup();
   const model = 'codex-model';
   const chat = protocol === 'chat_completions';
   updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(provider => ({
@@ -107,6 +115,8 @@ it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across S
   });
   const ask = async (selected = model) => {
     const grant = provider.bindMessages!(selected);
+    const now = performance.now();
+    Object.assign(grant.timing!, { input:{requestId:'req-test',receivedAt:now-105}, runAt: now - 100, queryAt: now - 80 });
     try {
       const response = await app.inject({
         method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
@@ -129,13 +139,37 @@ it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across S
   expect(await ask('another-model')).toMatchObject({ cache_read_input_tokens: 0 });
   db.prepare('UPDATE sessions SET native_session_id=? WHERE id=?').run('new-native', session.id);
   expect(await ask()).toMatchObject({ cache_read_input_tokens: 0 });
+  expect(db.prepare('SELECT requests, receipts, input_tokens, cached_tokens FROM internal_model_usage').all())
+    .toEqual([{ requests: 5, receipts: 5, input_tokens: 150000, cached_tokens: 48000 }]);
   expect(new Set(keys).size).toBe(3);
+  expect(timings[0]).toMatchObject({inputReqId:'req-test',inputToSdkMs:25,sdkPrepareMs:20});
+  expect(timings[0].sdkToBridgeMs).toBeGreaterThanOrEqual(79);
   for (const [index, [, init]] of fetchMock.mock.calls.entries()) {
     const headers = new Headers(init?.headers);
     expect(keys[index]).toMatch(/^[a-f0-9]{64}$/);
     expect(headers.get('session-id')).toBe(keys[index]);
     expect(headers.get('conversation_id')).toBe(keys[index]);
     expect(JSON.parse(String(init?.body)).prompt_cache_key).toBe(chat ? undefined : keys[index]);
+  }
+  const grant = provider.bindMessages!(model);
+  try {
+    const usage = chat ? { prompt_tokens: 25, completion_tokens: 3 } : { input_tokens: 25, output_tokens: 3 };
+    fetchMock.mockResolvedValueOnce(Response.json(chat ? { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage }
+      : { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }], usage }));
+    const answer = await app.inject({ method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
+      headers: { ...grant.headers, 'x-api-key': provider.authToken },
+      payload: { model, stream: false, messages: [{ role: 'user', content: 'hello' }] } });
+    expect(answer.json().usage).toMatchObject({ input_tokens: 25, output_tokens: 3 });
+    expect(db.prepare('SELECT requests, receipts, input_tokens, cached_tokens FROM internal_model_usage').all())
+      .toEqual([{ requests: 6, receipts: 6, input_tokens: 150025, cached_tokens: 48000 }]);
+    db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(user.id);
+    const denied = await app.inject({ method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
+      headers: { ...grant.headers, 'x-api-key': provider.authToken },
+      payload: { model, stream: true, messages: [{ role: 'user', content: 'hello' }] } });
+    expect(denied.statusCode).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  } finally {
+    await grant.close();
   }
 });
 
@@ -395,7 +429,7 @@ it('exposes shared models through each Agent environment using the source Provid
 });
 
 it.each([200,400,422,429])('requests streamed Chat usage and retries only unsupported options (%s)', async status => {
-  const {app,fetchMock,codexId}=await setup();
+  const {app,fetchMock,codexId,timings}=await setup();
   updateAgentManagement('codex', current=>({...current,providers:current.providers.map(provider=>({
     ...provider,fields:{...provider.fields,protocol:'chat_completions'},
   }))}));
@@ -410,7 +444,68 @@ it.each([200,400,422,429])('requests streamed Chat usage and retries only unsupp
   expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).stream_options).toEqual({include_usage:true});
   const retry=status===400||status===422;
   expect(fetchMock).toHaveBeenCalledTimes(retry?2:1);
+  expect(timings).toHaveLength(1);
+  expect(timings[0]).toMatchObject({ attempts: retry ? 2 : 1, outcome: status === 429 ? 'error' : 'ok',
+    upstreamStatus: status === 429 ? 429 : 200, protocol: 'chat_completions' });
+  if (status !== 429) expect(timings[0].firstTextForwardMs).toBeGreaterThanOrEqual(0);
   if(retry) expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).not.toHaveProperty('stream_options');
   expect(response.statusCode).toBe(status===429?429:200);
   if(status!==429) expect(response.body).toContain('"cache_read_input_tokens":24000');
+});
+
+it('writes a usable tool across HTTP before the upstream finishes and logs both stages once', async () => {
+  const client = globalThis.fetch;
+  const { app, fetchMock, codexId, timings } = await setup();
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const alias = `_codex_${codexId}`;
+  const item = { type: 'function_call', call_id: 'private-id', name: 'read', arguments: '{"path":"private-path"}' };
+  const frame = (data: object) => new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
+  let upstream!: ReadableStreamDefaultController;
+  fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) {
+    upstream = controller;
+    controller.enqueue(frame({ type: 'response.output_item.done', item }));
+  } })));
+  const response = await client(`${address}/api/claude-providers/${alias}/v1/messages`, {
+    method: 'POST', signal: AbortSignal.timeout(3000),
+    headers: { 'content-type': 'application/json', 'x-api-key': deriveAgentSecret(`claude-messages-bridge:${alias}`) },
+    body: JSON.stringify({ model: 'codex-model', stream: true, messages: [{ role: 'user', content: 'private-input' }] }),
+  });
+  const events = [];
+  try {
+    for await (const event of frames(response)) {
+      events.push(event);
+      if (event.type === 'content_block_stop') {
+        expect(events.at(-2)?.delta.partial_json).toBe(item.arguments);
+        upstream.enqueue(frame({ type: 'response.completed', response: { output: [item] } }));
+        upstream.close();
+      }
+    }
+  } finally {
+    if (!timings.length) upstream.error(Error('Test finished'));
+  }
+  expect(events.at(-1)?.type).toBe('message_stop');
+  expect(timings).toHaveLength(1);
+  const [timing] = timings;
+  expect(timing).toMatchObject({ stream: true, outcome: 'ok', attempts: 1, upstreamStatus: 200 });
+  expect(timing.firstToolForwardMs).toBeGreaterThanOrEqual(0);
+  expect(timing.firstToolMs).toBeGreaterThanOrEqual(timing.beforeUpstreamMs + timing.upstreamHeadersMs - 0.002);
+  expect(timing.totalMs).toBeGreaterThanOrEqual(timing.firstToolMs);
+  expect(timing.localProcessMs).toBeCloseTo(timing.beforeUpstreamMs + timing.responseProcessMs, 2);
+  expect(timing.totalMs).toBeCloseTo(timing.localProcessMs + timing.upstreamHeadersMs + timing.upstreamBodyWaitMs + timing.backpressureMs, 2);
+  expect(timing.firstTextMs).toBeUndefined();
+  expect(JSON.stringify(timing)).not.toMatch(/private-|codex-fixture-key/);
+});
+
+it('records a failed stream once without leaking upstream data or reporting a successful message', async () => {
+  const { app, fetchMock, codexId, timings } = await setup();
+  const alias = `_codex_${codexId}`;
+  fetchMock.mockResolvedValueOnce(new Response('data: {"type":"response.failed","error":"private-error"}\n\n'));
+  const response = await app.inject({ method: 'POST', url: `/api/claude-providers/${alias}/v1/messages`,
+    headers: { 'x-api-key': deriveAgentSecret(`claude-messages-bridge:${alias}`) },
+    payload: { model: 'codex-model', stream: true, messages: [{ role: 'user', content: 'hello' }] } });
+  expect(response.body).toContain('event: error');
+  expect(response.body).not.toMatch(/message_stop|private-error/);
+  expect(timings).toHaveLength(1);
+  expect(timings[0]).toMatchObject({ outcome: 'error', upstreamStatus: 200 });
+  expect(JSON.stringify(timings)).not.toMatch(/private-error|hello|firstToolMs|firstTextMs/);
 });

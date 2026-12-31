@@ -48,6 +48,7 @@ export interface ClaudeProviderRuntime {
   name: string;
   baseUrl: string;
   authToken: string;
+  runtimeScope?: string;
   bindMessages?: (model:string)=>ReturnType<typeof bindModelGateway>;
   models: string[];
   defaultModel: string | null;
@@ -200,6 +201,12 @@ function adaptiveThinkingField(
   if (configured === 'true' || configured === 'false')
     return configured === 'true';
   return models.some(modelSupportsAdaptiveThinking);
+}
+
+// An exact API binding does not need catalogs for unrelated subscription engines.
+function configuredProvider(id: string) {
+  const providers = id.startsWith('_codex__sub_') ? subscriptionProviders() : runtimeProviders('claude');
+  return providers.find(provider => provider.id === id);
 }
 
 function configuredProviders(): StoredProvider[] {
@@ -824,7 +831,7 @@ export function claudeProviderIdForSession(
 export function claudeSessionAccountLabel(session: { agent_environment_id?: string | null }): string | undefined {
   const id = claudeProviderIdForSession({ agent_environment_id: claudeEnvironmentId(session.agent_environment_id ?? '') });
   if (id?.startsWith('_codex__sub_')) return subscriptionAccounts(undefined, id.slice('_codex_'.length))[0]?.accountName;
-  return id ? configuredProviders().find(provider => provider.id === id)?.name : undefined;
+  return id ? configuredProvider(id)?.name : undefined;
 }
 
 export function claudeKeyRoute(provider: string) {
@@ -894,9 +901,7 @@ export function canUseClaudeEnvironment(
   const providerId = environmentId.startsWith('claude-provider:')
     ? environmentId.slice(16)
     : '';
-  const provider = configuredProviders().find(
-    (item) => item.id === providerId,
-  );
+  const provider = configuredProvider(providerId);
   if (!provider) throw Object.assign(Error('原生 Anthropic 配置尚未就绪，请检查 API 地址和认证密钥'), {
     statusCode: 409,
   });
@@ -923,17 +928,15 @@ export function claudeRuntimeProvider(
   environmentAccess?: (environmentId: string) => boolean,
   options: { materializeNative?: boolean } = { materializeNative: true },
 ): ClaudeProviderRuntime | null {
-  if (options.materializeNative !== false) ensureNativeClaudeProvider();
   const providerId = claudeProviderIdForSession(session);
+  if (options.materializeNative !== false && !providerId?.startsWith('_codex_')) ensureNativeClaudeProvider();
   if (!providerId) return null;
   // The session callback accepts Claude IDs. canUseClaudeEnvironment resolves
   // shared aliases against the source Codex grant within that check.
   if (environmentAccess && !environmentAccess(claudeEnvironmentName(providerId)))
     throw Object.assign(Error('无权使用该 Claude Provider，或环境已停用'), { statusCode: 403 });
-  const provider = configuredProviders().find(
-    (item) => item.id === providerId && item.enabled,
-  );
-  if (!provider)
+  const provider = configuredProvider(providerId);
+  if (!provider?.enabled)
     throw Object.assign(Error('Claude Provider 不存在或已停用'), {
       statusCode: 409,
     });
@@ -960,7 +963,9 @@ export function claudeRuntimeProvider(
     name: provider.name,
     baseUrl,
     authToken,
-    ...(accountId && account ? {bindMessages:(model:string)=>bindModelGateway(accountId,'messages',{...session,agent_id:'claude'},model,undefined,account.id)} : {}),
+    ...(accountId && account ? {
+      runtimeScope: JSON.stringify([session.id, session.created_by_user_id, session.project_id, account.id]),
+      bindMessages:(model:string)=>bindModelGateway(accountId,'messages',{...session,agent_id:'claude'},model,undefined,account.id)} : {}),
     ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),
     billingFields: {
       modelRateVersions: provider.fields.modelRateVersions ?? null,
@@ -1033,9 +1038,7 @@ export function claudeProviderChoiceForEnvironment(
   const providerId = environmentId.startsWith('claude-provider:')
     ? environmentId.slice(16)
     : '';
-  const provider = configuredProviders().find(
-    (item) => item.id === providerId,
-  );
+  const provider = configuredProvider(providerId);
   if (!provider)
     throw Object.assign(Error('Claude Provider 不存在或已停用'), {
       statusCode: 404,
@@ -1109,7 +1112,7 @@ export function assertClaudeSelectedModel(
 export function claudeManagementProviderState(
   providerId: string,
 ): AgentProviderState | null {
-  const provider = configuredProviders().find((item) => item.id === providerId);
+  const provider = configuredProvider(providerId);
   return provider ? claudeProviderState(provider) : null;
 }
 

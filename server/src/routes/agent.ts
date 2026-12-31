@@ -1648,6 +1648,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{Params:{id:string};Body:{input?:unknown;source?:unknown;client_id?:unknown;expected_native_id?:unknown;expected_environment_id?:unknown;attachments?:unknown;batch?:unknown;guard_token?:unknown;after_current_turn?:unknown}}>('/sessions/:id/input', async (req, reply) => {
     const {id} = req.params;
+    const receivedAt = performance.now() - reply.elapsedTime;
+    const timing: Record<string, number> = {};
     const initial=getSession(id);
     if (!initial||!canAccessAgentSession(req.user!.id,initial)) return reply.code(404).send({error:'Session not found'});
     const clientId=req.body?.client_id;
@@ -1703,7 +1705,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     let recordInput: ReturnType<typeof beginSessionAction> | undefined;
     let switchedAccount=false;
     let switchedNativeId:string|null=null;
+    const queuedAt = performance.now();
+    timing.preflightMs = queuedAt - receivedAt;
     const submission = withConversationInput(id, async () => {
+      timing.queueMs = performance.now() - queuedAt;
       let session=getSession(id);
       if(session?.parent_session_id&&!handoff)throw new AgentSubmissionError(CHILD_AGENT_INPUT_ERROR,'rejected');
       if(typeof expectedEnvironment==='string'&&(!session||sessionBindingId(session)!==expectedEnvironment))throw Object.assign(Error('agent 已更换账号，请引用最新通知'),{submission:'rejected'});
@@ -1743,7 +1748,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       if(req.body?.source==='conversation'&&session&&nativeConversationId(session)) {
         let handoffSourceRecorded=false;
         const submitNative=async(bound:NonNullable<typeof session>)=>{
-          const adapter=agentForSession(bound),context=sessionAgentContext(bound,{actorUserId:req.user!.id});
+          const prepareAt = performance.now();
+          const adapter=agentForSession(bound),context=sessionAgentContext(bound,{
+            actorUserId:req.user!.id, inputTiming: { requestId: req.id, receivedAt },
+          });
           if(afterCurrentTurn&&!adapter.input.supportsFollowUp)
             throw new AgentSubmissionError('目标 Agent 未提供排队接口','rejected');
           if(handoff&&!adapter.input.supportsImmediate&&!adapter.input.supportsIdleHandoff)
@@ -1758,6 +1766,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           const identity=typeof clientId==='string'?clientId:!bound.project_id||files.length||switchedAccount||adapter.statistics.facts?.inputAttribution?attachmentClientId:undefined;
           if(switchedAccount)rememberInputHandoffAccounts(id,nativeConversationId(bound)!,identity!,visitedAccounts);
           const message_id=identity?adapter.input.messageId?.(identity):undefined;
+          timing.prepareMs = performance.now() - prepareAt;
           recordInput=beginSessionAction(context,'input',{message_id,client_id:identity});
           if(handoff){
             if(!handoffSourceRecorded){
@@ -1781,9 +1790,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             !bound.project_id && browserInput, !!directBrowser) : undefined;
           let native;
           try {
+            const submitAt = performance.now();
+            timing.beforeAdapterMs = submitAt - receivedAt;
             native=await adapter.input.submit(context,text,identity,files,
               projectAutomation ? {projectAutomation,immediate:true} :
               handoff ? {immediate:true} : afterCurrentTurn ? {afterCurrentTurn} : directBrowser ? {directBrowser} : undefined);
+            timing.adapterMs = performance.now() - submitAt;
+            if (context.inputTiming?.toolsMs != null) timing.toolsMs = context.inputTiming.toolsMs;
+            if (context.inputTiming?.providerMs != null) timing.providerMs = context.inputTiming.providerMs;
             if (!native) channelReceipt?.(true);
           } catch (error) {
             channelReceipt?.((error as {submission?:string})?.submission==='rejected');
@@ -1819,6 +1833,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const status=await submission;
       recordInput?.(status==='queued'?'requested':'accepted');
       try{if(target&&notificationBoundary.length)settleNotificationsForInput(target,req.user!.id,notificationBoundary);}catch{req.log.warn({session_id:id},'Could not settle notifications after accepted input');}
+      timing.totalMs = performance.now() - receivedAt;
+      for (const key in timing) timing[key] = Math.round(timing[key] * 1000) / 1000;
+      req.log.info({ ...timing, status }, 'Agent input timing');
       return reply.code(202).send({id,status:status==='queued'?'queued':'submitted',...(switchedNativeId?{guard_action:'brief',native_id:switchedNativeId}:{})});
     } catch(error) {
       recordInput?.((error as {submission?:string})?.submission==='rejected'?'failed':'unknown');

@@ -314,6 +314,8 @@ export interface AgentSession {
 // Only acknowledge after the native context has accepted the notice.
 export type AgentTurnNotice = () => {text:string; acknowledge():void} | undefined;
 export interface AgentContext {
+  /** Monotonic timing for a local input request, never sent to the model. */
+  inputTiming?: { requestId: string; receivedAt: number; toolsMs?: number; providerMs?: number };
   /** State subscribers skip token-only updates; legacy snapshot consumers remain supported. */
   streamFormat?: "incremental" | "snapshot" | "state";
   /** The shared stream has a conversation subscriber beyond its background state watchers. */

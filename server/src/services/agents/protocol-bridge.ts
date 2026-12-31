@@ -26,7 +26,7 @@ function toolChoice(value: Json) {
   return value.type === 'any' ? 'required' : value.type;
 }
 
-export function messagesToChat(body: Json): Json {
+function chatMessages(body: Json): Json[] {
   const messages: Json[] = [];
   // Claude Code can append system reminders after user turns, including on resume.
   const system = body.system == null ? [] : [systemText(body.system)];
@@ -64,6 +64,11 @@ export function messagesToChat(body: Json): Json {
   }
   const prompt = system.filter(Boolean).join('\n\n');
   if (prompt) messages.unshift({ role: 'system', content: prompt });
+  return messages;
+}
+
+export function messagesToChat(body: Json): Json {
+  const messages = chatMessages(body);
   const tools = (body.tools ?? []).map((tool: Json) => ({ type: 'function', function: {
     name: tool.name, description: tool.description,
     parameters: { ...(tool.input_schema ?? { type: 'object', properties: {} }), required: tool.input_schema?.required ?? [] },
@@ -150,10 +155,11 @@ export function chatInput(messages: Json[], developerSystem = false): Json[] {
 }
 
 export function messagesToResponse(body: Json): Json {
-  const source = messagesToChat(body);
-  const input = chatInput(source.messages, true);
+  const input = chatInput(chatMessages(body), true);
   const tools = (body.tools ?? []).map((tool: Json) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema ?? {} }));
-  return { model: body.model, input, store: false, tool_choice: source.tool_choice?.function ? {type:'function',name:source.tool_choice.function.name} : source.tool_choice, max_output_tokens: body.max_tokens, stream: body.stream === true,
+  const choice = tools.length && body.tool_choice ? toolChoice(body.tool_choice) : undefined;
+  return { model: body.model, input, store: false, tool_choice: choice?.function ? { type: 'function', name: choice.function.name } : choice,
+    max_output_tokens: body.max_tokens, stream: body.stream === true,
     ...(tools.length ? { tools } : {}), ...(typeof body.temperature === 'number' ? { temperature: body.temperature } : {}),
     ...(typeof body.top_p === 'number' ? { top_p: body.top_p } : {}) };
 }
@@ -234,7 +240,9 @@ export function messagesResult(message: Json): Json {
     incomplete_details:incomplete?{reason:'max_output_tokens'}:null, usage};
 }
 
-export async function* frames(response: Response): AsyncGenerator<Json> {
+type StreamTiming = { waitMs: number; lastChunkAt: number };
+
+export async function* frames(response: Response, timing?: StreamTiming): AsyncGenerator<Json> {
   if (!response.body) throw Error('流为空');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -242,14 +250,26 @@ export async function* frames(response: Response): AsyncGenerator<Json> {
   let size = 0;
   try {
     while (true) {
-      const {value,done} = await reader.read();
+      const start = timing ? performance.now() : 0;
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } finally {
+        if (timing) {
+          timing.lastChunkAt = performance.now();
+          timing.waitMs += timing.lastChunkAt - start;
+        }
+      }
+      const { value, done } = chunk;
       size += value?.length ?? 0;
       if (size > 64 * 1024 * 1024) throw Error('流超限');
       buffer += decoder.decode(value,{stream:!done});
       const parts = buffer.split(/\r?\n\r?\n/);
       buffer = done ? '' : parts.pop()!;
       for (const part of parts) {
-        const data = part.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5)).join('\n').trim();
+        const data = part.startsWith('data:') && !part.includes('\n')
+          ? part.slice(5).trim()
+          : part.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5)).join('\n').trim();
         if (!data) continue;
         if (data === '[DONE]') return;
         const event = JSON.parse(data);
@@ -261,51 +281,129 @@ export async function* frames(response: Response): AsyncGenerator<Json> {
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }
 
-// Stream text immediately. Validate complete parallel calls before exposing executable inputs.
-export async function* toClaudeStream(response: Response, model: string, chat: boolean): AsyncGenerator<Json> {
-  const calls = new Map<number, Json>();
-  let text = '';
+// Each completed tool is independently executable. Keep the terminal usage receipt
+// separate so slow parallel calls and accounting frames cannot hold up earlier tools.
+export async function* toClaudeStream(
+  response: Response, model: string, chat: boolean, onUsage?: (usage: Json) => void, timing?: StreamTiming,
+): AsyncGenerator<Json> {
+  const pending = new Map<number, Json>();
+  const sent = new Set<string>();
+  const textItems = new Set<number>();
+  let unindexedText = false;
+  let textOpen = false;
+  let index = 0;
   let finish: string | undefined;
   let usage: Json | undefined;
-  let message: Json | undefined;
-  yield {type:'message_start',message:{id:`msg_${Date.now()}`,model,role:'assistant',type:'message',content:[],stop_reason:null,stop_sequence:null,usage:{}}};
-  for await (const event of frames(response)) {
-    const choice = event.choices?.[0];
-    if (chat) {
-      usage = event.usage ?? usage;
-      finish = choice?.finish_reason ?? finish;
-      for (const part of choice?.delta?.tool_calls ?? []) {
-        const call = calls.get(part.index) ?? {id:'',function:{name:'',arguments:''}};
-        call.id ||= part.id;
-        call.function.name += part.function?.name ?? '';
-        call.function.arguments += part.function?.arguments ?? '';
-        calls.set(part.index,call);
+  let stop: string | undefined;
+
+  function* closeText() {
+    if (!textOpen) return;
+    textOpen = false;
+    yield { type: 'content_block_stop', index: index++ };
+  }
+
+  function validatedTool(id: string, name: string, args: unknown) {
+    if (typeof id !== 'string' || !id.trim() || typeof name !== 'string' || !name.trim())
+      throw Error('工具调用缺少身份或名称');
+    const valid = typeof args === 'string' ? args.trim().length > 0 : args !== null && typeof args === 'object' && !Array.isArray(args);
+    if (!valid)
+      throw Error('工具参数必须是 JSON 对象');
+    return { id, name, input: parseArguments(args) };
+  }
+
+  function* toolBlock({ id, name, input }: ReturnType<typeof validatedTool>) {
+    if (sent.has(id)) return;
+    sent.add(id);
+    yield* closeText();
+    yield { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } };
+    yield { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } };
+    yield { type: 'content_block_stop', index: index++ };
+  }
+
+  function* responseItem(item: Json, position?: number, final = false) {
+    if (item.type === 'function_call') {
+      if (item.status != null && item.status !== 'completed') return;
+      if (sent.has(item.call_id ?? item.id)) return;
+      // A partial snapshot may only have the output item ID. Wait for the call ID
+      // used by the next function_call_output before publishing executable input.
+      if (!final && (!item.call_id || !item.name || item.arguments == null)) return;
+      yield* toolBlock(validatedTool(item.call_id ?? item.id, item.name, item.arguments));
+      if (item.id && item.id !== item.call_id) sent.add(item.id);
+    } else if (item.type === 'message' && !unindexedText) {
+      if (position == null || textItems.has(position)) return;
+      for (const part of item.content ?? []) {
+        const text = part.type === 'output_text' ? part.text : part.type === 'refusal' ? part.refusal : undefined;
+        if (!text) continue;
+        textItems.add(position);
+        yield* closeText();
+        yield { type: 'content_block_start', index, content_block: { type: 'text', text: '' } };
+        yield { type: 'content_block_delta', index, delta: { type: 'text_delta', text } };
+        yield { type: 'content_block_stop', index: index++ };
       }
-    } else if (['response.completed','response.incomplete'].includes(event.type)) {
-      message = responseToMessages(event.response,model);
-      break;
     }
+  }
+
+  yield {type:'message_start',message:{id:`msg_${Date.now()}`,model,role:'assistant',type:'message',content:[],stop_reason:null,stop_sequence:null,usage:{}}};
+  for await (const event of frames(response, timing)) {
+    const choice = event.choices?.[0];
     const delta = chat ? choice?.delta?.content : event.type === 'response.output_text.delta' ? event.delta : '';
     if (delta) {
-      if (!text) yield {type:'content_block_start',index:0,content_block:{type:'text',text:''}};
-      text += delta;
-      yield {type:'content_block_delta',index:0,delta:{type:'text_delta',text:delta}};
+      if (!chat) {
+        if (event.output_index == null) unindexedText = true;
+        else textItems.add(event.output_index);
+      }
+      if (!textOpen) {
+        textOpen = true;
+        yield { type: 'content_block_start', index, content_block: { type: 'text', text: '' } };
+      }
+      yield { type: 'content_block_delta', index, delta: { type: 'text_delta', text: delta } };
+    }
+    if (chat) {
+      if (event.usage) {
+        usage = event.usage;
+        onUsage?.(event.usage);
+      }
+      for (const part of choice?.delta?.tool_calls ?? []) {
+        const call = pending.get(part.index) ?? { id: '', name: '', args: '' };
+        call.id ||= part.id;
+        call.name += part.function?.name ?? '';
+        call.args += part.function?.arguments ?? '';
+        pending.set(part.index, call);
+      }
+      // Chat can interleave fragments of several calls until the choice finishes.
+      if (choice?.finish_reason) {
+        finish = choice.finish_reason;
+        if (finish === 'tool_calls' || finish === 'stop') {
+          const calls = [...pending.values()].map(call => validatedTool(call.id, call.name, call.args));
+          for (const call of calls) yield* toolBlock(call);
+          pending.clear();
+        }
+      }
+    } else if (event.type === 'response.output_item.done' && event.item) {
+      yield* responseItem(event.item, event.output_index);
+    } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
+      usage = event.response.usage;
+      if (usage) onUsage?.(usage);
+      const incomplete = event.type === 'response.incomplete' || event.response.status === 'incomplete';
+      for (const [i, item] of (event.response.output ?? []).entries()) {
+        if (incomplete && item.type === 'function_call' && item.status !== 'completed') continue;
+        yield* responseItem(item, i, true);
+      }
+      stop = incomplete ? 'max_tokens' : 'end_turn';
+      break;
     }
   }
-  if (chat && finish) message = chatToMessages({choices:[{finish_reason:finish,message:{content:text,tool_calls:[...calls.values()]}}],usage},model);
-  if (!message?.stop_reason) throw Error('上游流未完成');
-  if (text) yield {type:'content_block_stop',index:0};
-  let index = text ? 1 : 0;
-  for (const block of message.content) {
-    if (block.type === 'text' && text) continue;
-    const tool = block.type === 'tool_use';
-    yield {type:'content_block_start',index,content_block:tool ? {...block,input:{}} : {type:'text',text:''}};
-    yield {type:'content_block_delta',index,delta:tool ? {type:'input_json_delta',partial_json:JSON.stringify(block.input)} : {type:'text_delta',text:block.text}};
-    yield {type:'content_block_stop',index};
-    index++;
+  if (chat && finish) {
+    if (finish === 'length') stop = 'max_tokens';
+    else if (finish === 'stop' || (finish === 'tool_calls' && sent.size)) stop = 'end_turn';
   }
-  yield {type:'message_delta',delta:{stop_reason:message.stop_reason,stop_sequence:null},usage:message.usage};
-  yield {type:'message_stop'};
+  if (!stop) throw Error('上游流未完成');
+  yield* closeText();
+  const counters = chat
+    ? messagesUsage(usage?.prompt_tokens, usage?.completion_tokens, usage?.prompt_tokens_details, usage?.completion_tokens_details)
+    : messagesUsage(usage?.input_tokens, usage?.output_tokens, usage?.input_tokens_details, usage?.output_tokens_details);
+  yield { type: 'message_delta', delta: { stop_reason: sent.size ? 'tool_use' : stop, stop_sequence: null }, usage: counters };
+  yield { type: 'message_stop' };
 }
 
 export async function* toCodexStream(response: Response): AsyncGenerator<Json> {

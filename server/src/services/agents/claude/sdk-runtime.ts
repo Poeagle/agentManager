@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { engineHistoryBlock } from '../../../shared/conversation-context.js';
 import {
   query,
@@ -26,6 +27,7 @@ import {
 } from "../../conversation-activity.js";
 import type {
   AgentConnection,
+  AgentContext,
   AgentMessage,
   AgentNativeChild,
   AgentRuntime,
@@ -43,6 +45,7 @@ import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBa
 
 type Listener = (frame: AgentStreamSnapshot) => void;
 type Pending = {
+  timing?: AgentContext['inputTiming'];
   turnNotice?: import('../types.js').AgentTurnNotice;
   text: string;
   clientId?: string;
@@ -61,7 +64,7 @@ type AssistantEnvelope = {
 };
 
 // Closing the SDK transport does not guarantee that a pending next() settles.
-async function nextMessage(iterator: AsyncIterator<SDKMessage>, signal: AbortSignal, deadline?: number) {
+async function nextMessage(iterator: AsyncIterator<SDKMessage>, signal: AbortSignal, deadline?: number, first?: Promise<IteratorResult<SDKMessage>>) {
   const remaining = deadline === undefined ? undefined : deadline - Date.now();
   if (signal.aborted || (remaining !== undefined && remaining <= 0)) return null;
   let stop!: () => void;
@@ -69,7 +72,7 @@ async function nextMessage(iterator: AsyncIterator<SDKMessage>, signal: AbortSig
   const timer = remaining === undefined ? undefined : setTimeout(stop, remaining);
   signal.addEventListener('abort', stop, {once:true});
   try {
-    return await Promise.race([iterator.next(), stopped]);
+    return await Promise.race([first ?? iterator.next(), stopped]);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', stop);
@@ -198,6 +201,23 @@ class ClaudeInputStream {
     }
   }
 }
+
+type ClaudeConnection = {
+  options: Options;
+  scope?: string;
+  grant?: ReturnType<NonNullable<ClaudeProviderRuntime['bindMessages']>>;
+  input: ClaudeInputStream;
+  abort: AbortController;
+  query: Query;
+  iterator: AsyncIterator<SDKMessage>;
+  first?: Promise<IteratorResult<SDKMessage>>;
+};
+
+// Only the owning native session can reclaim a process. The bound applies to
+// idle processes across all sessions and never evicts a running turn.
+const idleQueries = new Map<ClaudeRuntime, { connection: ClaudeConnection; expiry: NodeJS.Timeout }>();
+const maxIdleQueries = 4;
+const idleMs = 5 * 60_000;
 
 export class ClaudeRuntime {
   private readonly children = new Map<string, AgentNativeChild>();
@@ -348,13 +368,8 @@ export class ClaudeRuntime {
       this.provider.id !== provider.id
     )
       throw Error("Claude 会话正在使用另一个 Provider，完成后才能切换");
-    if (!this.provider) this.provider = provider;
-    else if (this.provider.id !== provider.id) {
-      throw Error(
-        `Claude 会话已绑定 Provider ${this.provider.name}，不能切换到 ${provider.name}`,
-      );
-    }
-    if (this.provider.id === provider.id) this.provider = provider;
+    if (this.provider?.runtimeScope !== provider.runtimeScope) this.discardIdle();
+    this.provider = provider;
     this.rememberProviderAliases();
     if (preference?.model) this.model = preference.model;
   }
@@ -457,6 +472,7 @@ export class ClaudeRuntime {
     afterCurrentTurn = false,
     immediate = false,
     turnNotice?: import('../types.js').AgentTurnNotice,
+    timing?: AgentContext['inputTiming'],
   ): Promise<boolean | "queued"> {
     requireAcceptingWork();
     if (afterCurrentTurn && this.hasQueuedFollowUp()) throw new AgentQueueOccupiedError();
@@ -467,6 +483,7 @@ export class ClaudeRuntime {
     const resolvedUserId = userId ?? uuid ?? randomUUID();
     const pending: Pending = {
       turnNotice,
+      timing,
       text,
       clientId,
       attachments,
@@ -1257,6 +1274,12 @@ export class ClaudeRuntime {
     this.assistantIds.add(id);
   }
 
+  private isTextDelta(message: SDKMessage, messageId: string) {
+    return message.type === 'stream_event' && message.parent_tool_use_id === null &&
+      message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta' &&
+      this.currentAssistant?.nativeId === messageId;
+  }
+
   private completedNativeTurn(message: SDKMessage) {
     return (
       message.type === "assistant" &&
@@ -1312,7 +1335,124 @@ export class ClaudeRuntime {
     });
   }
 
+  private sdkOptions(model?: string, providerEnvironment?: Record<string, string>) {
+    const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
+    let platformPrefix = this.systemPlatformInstructions ?? '';
+    // A resumed coordinator can have an older project execution brief in its saved prefix.
+    if (this.platformInstructions && platformChannelRole(this.platformInstructions))
+      platformPrefix = this.platformInstructions;
+    const savedGuidance = platformRecordGuidance(platformPrefix);
+    if (savedGuidance && this.platformInstructions !== undefined) {
+      // Historical catalogs keep their original prefix. Current policy supersedes the saved rules.
+      const currentGuidance = platformRecordGuidance(this.platformInstructions) ?? '';
+      platformPrefix = platformPrefix.replace(savedGuidance, () => currentGuidance);
+    }
+    const instructions = [this.instructions, platformPrefix].filter(Boolean).join('\n\n');
+    const options: Options = {
+      cwd: this.cwd,
+      includePartialMessages: true,
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      settingSources: ["user", "project", "local"],
+      ...(this.skillDirectories?.length ? { additionalDirectories: this.skillDirectories } : {}),
+      tools: { type: "preset", preset: "claude_code" },
+      ...(platformMcp && { mcpServers: { agent_manager: { type: "http", ...platformMcp, alwaysLoad: true } } }),
+      persistSession: true,
+      ...(providerEnvironment || this.platformToolEnvironment
+        ? { env: { ...(providerEnvironment || process.env), ...this.platformToolEnvironment } }
+        : {}),
+      ...(this.provider?.adaptiveThinking
+        ? { thinking: { type: "adaptive" as const } }
+        : {}),
+      ...(instructions
+        ? {
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: instructions,
+            },
+          }
+        : {}),
+      ...(model ? { model } : {}),
+    };
+    return options;
+  }
+
+  private connect(options: Options, abort: AbortController): ClaudeConnection {
+    const input = new ClaudeInputStream();
+    const grant = this.provider?.bindMessages?.(options.model || this.provider.defaultModel || '');
+    try {
+      const conversation = query({ prompt: input, options: {
+        ...options,
+        ...(grant && { env: { ...options.env, ANTHROPIC_CUSTOM_HEADERS: 'x-octo-runtime: ' + grant.headers['x-octo-runtime'] } }),
+        abortController: abort,
+        hooks: { PreToolUse: [{matcher:'AskUserQuestion', timeout:3600,
+          hooks:[this.questions.handler(() => this.abort === abort ? this.turnId : null, abort.signal)]}] },
+        ...(this.resumeOnNextQuery ? { resume: this.id } : { sessionId: this.id }),
+      } });
+      return { options, scope: this.provider?.runtimeScope, grant, input, abort,
+        query: conversation, iterator: conversation[Symbol.asyncIterator]() };
+    } catch (error) {
+      void grant?.close();
+      input.close();
+      throw error;
+    }
+  }
+
+  private disposeConnection(connection: ClaudeConnection) {
+    void connection.grant?.close();
+    connection.input.close();
+    try { connection.query.close(); } catch { /* The CLI may have exited. */ }
+  }
+
+  private takeIdle() {
+    const idle = idleQueries.get(this);
+    if (!idle) return;
+    clearTimeout(idle.expiry);
+    idleQueries.delete(this);
+    return idle.connection;
+  }
+
+  private discardIdle() {
+    const idle = this.takeIdle();
+    if (idle) this.disposeConnection(idle);
+  }
+
+  private keepIdle(connection: ClaudeConnection) {
+    if (!connection.scope || draining || connection.abort.signal.aborted || !connection.grant?.suspend()) return false;
+    if (idleQueries.size >= maxIdleQueries) idleQueries.keys().next().value?.discardIdle();
+    const expiry = setTimeout(() => this.discardIdle(), idleMs).unref();
+    idleQueries.set(this, { connection, expiry });
+    // Watch for a CLI exit between turns. Once claimed, pass this exact read to
+    // the foreground loop so there is only one consumer of SDK events.
+    const watch = () => {
+      connection.first = connection.iterator.next();
+      connection.first.then(next => {
+        if (idleQueries.get(this)?.connection !== connection) return;
+        if (!next.done && ['command_lifecycle', 'system'].includes(next.value.type)) watch();
+        else this.discardIdle();
+      }, () => {
+        if (idleQueries.get(this)?.connection === connection) this.discardIdle();
+      });
+    };
+    watch();
+    return true;
+  }
+
+  async prewarm() {
+    const provider = this.provider;
+    if (!provider?.runtimeScope || this.busy || this.resumeOnNextQuery || idleQueries.has(this) || draining) return;
+    const model = this.model;
+    const env = await (await import('./providers.js')).claudeProviderEnvironment(provider, model);
+    if (runtimes.get(this.id) !== this || this.busy || this.resumeOnNextQuery || idleQueries.has(this) ||
+        this.provider !== provider || this.model !== model || draining) return;
+    // A fresh, empty prompt initializes the CLI without submitting a model turn.
+    const connection = this.connect(this.sdkOptions(model, env), new AbortController());
+    if (!this.keepIdle(connection)) this.disposeConnection(connection);
+  }
+
   private async run(pending: Pending) {
+    const runAt = performance.now();
     this.busy = true;
     this.stage = "waiting";
     this.turnId = pending.userId;
@@ -1347,13 +1487,12 @@ export class ClaudeRuntime {
       streaming: false,
     });
     this.publish();
-    const abort = new AbortController();
+    let abort = new AbortController();
     this.abort = abort;
     const sessionId = this.id;
-    const input = new ClaudeInputStream();
-    this.input = input;
     let completedSuccessfully = false;
-    let messages: ReturnType<NonNullable<ClaudeProviderRuntime["bindMessages"]>> | undefined;
+    let reusable = false;
+    let connection: ClaudeConnection | undefined;
     try {
       if (!pending.nativeUuid)
         pending.nativeUuid = randomUUID() as Pending["nativeUuid"];
@@ -1368,72 +1507,43 @@ export class ClaudeRuntime {
         ];
       }
       const model = this.queryModel = this.model;
+      this.setPlatformPrefix('');
       const providerEnvironment = this.provider
         ? await (await import("./providers.js")).claudeProviderEnvironment(
             this.provider,
             model,
           )
         : undefined;
-      if (providerEnvironment && this.provider?.bindMessages) {
-        messages = this.provider.bindMessages(model || this.provider.defaultModel || '');
-        providerEnvironment.ANTHROPIC_CUSTOM_HEADERS = 'x-octo-runtime: ' + messages.headers['x-octo-runtime'];
-      }
-      const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
+      const options = this.sdkOptions(model, providerEnvironment);
       if (abort.signal.aborted) return;
-      this.setPlatformPrefix('');
-      let platformPrefix = this.systemPlatformInstructions ?? '';
-      // A resumed coordinator can have an older project execution brief in its saved prefix.
-      if (this.platformInstructions && platformChannelRole(this.platformInstructions))
-        platformPrefix = this.platformInstructions;
-      const savedGuidance = platformRecordGuidance(platformPrefix);
-      if (savedGuidance && this.platformInstructions !== undefined) {
-        // Historical catalogs keep their original prefix. Current policy supersedes the saved rules.
-        const currentGuidance = platformRecordGuidance(this.platformInstructions) ?? '';
-        platformPrefix = platformPrefix.replace(savedGuidance, () => currentGuidance);
+      const idle = this.takeIdle();
+      if (idle && idle.scope === this.provider?.runtimeScope && isDeepStrictEqual(idle.options, options) &&
+          this.compaction?.status !== 'running' && idle.grant?.resume()) {
+        connection = idle;
+        this.abort = abort = idle.abort;
+      } else {
+        if (idle) this.disposeConnection(idle);
+        connection = this.connect(options, abort);
       }
-      const instructions = [this.instructions, platformPrefix].filter(Boolean).join('\n\n');
-      const options: Options = {
-        cwd: this.cwd,
-        includePartialMessages: true,
-        abortController: abort,
-        hooks: { PreToolUse: [{matcher:'AskUserQuestion', timeout:3600,
-          hooks:[this.questions.handler(() => this.abort === abort ? this.turnId : null, abort.signal)]}] },
-        permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true,
-        settingSources: ["user", "project", "local"],
-        ...(this.skillDirectories?.length ? { additionalDirectories: this.skillDirectories } : {}),
-        tools: { type: "preset", preset: "claude_code" },
-        ...(platformMcp && { mcpServers: { agent_manager: { type: "http", ...platformMcp, alwaysLoad: true } } }),
-        persistSession: true,
-        ...(providerEnvironment || this.platformToolEnvironment
-          ? { env: { ...(providerEnvironment || process.env), ...this.platformToolEnvironment } }
-          : {}),
-        ...(this.provider?.adaptiveThinking
-          ? { thinking: { type: "adaptive" as const } }
-          : {}),
-        ...(instructions
-          ? {
-              systemPrompt: {
-                type: "preset",
-                preset: "claude_code",
-                append: instructions,
-              },
-            }
-          : {}),
-        ...(model ? { model } : {}),
-        ...(resume ? { resume: this.id } : { sessionId: this.id }),
-      };
+      const { input, iterator, grant } = connection;
+      this.input = input;
+      this.active = connection.query;
       this.currentInputUuid = currentInput.uuid;
       const sent = this.appendKnowledgeUpdate(currentInput,pending);
+      if (grant?.timing) {
+        grant.timing.input = pending.timing;
+        grant.timing.runAt = runAt;
+        grant.timing.queryAt = performance.now();
+        grant.timing.reused = connection === idle;
+        grant.timing.firstRequestSeen = false;
+      }
       input.push(currentInput);
-      const conversation = query({ prompt: input, options });
       sent?.();
       this.resumeOnNextQuery = true;
-      this.active = conversation;
-      const iterator = conversation[Symbol.asyncIterator]();
       let receiptDeadline: number | undefined;
       while (!abort.signal.aborted) {
-        const next = await nextMessage(iterator, abort.signal, receiptDeadline);
+        const next = await nextMessage(iterator, abort.signal, receiptDeadline, connection.first);
+        connection.first = undefined;
         if (!next || next.done || abort.signal.aborted) break;
         const message = next.value;
         // An SDK result for interrupted work can arrive before the input
@@ -1470,7 +1580,13 @@ export class ClaudeRuntime {
             this.linkNativeUserMessage(item, item.userId);
           }
         }
+        const text = grant?.timing?.firstText;
+        const receivedAt = text && this.isTextDelta(message, text.messageId) ? performance.now() : undefined;
         this.consume(message, current);
+        if (receivedAt !== undefined && text && grant?.timing) {
+          grant.timing.firstText = undefined;
+          text.published(receivedAt);
+        }
         if (this.submitted.length < outstanding) receiptDeadline = undefined;
         const nativeTurnCompleted = this.completedNativeTurn(message);
         if (message.type === "result" || nativeTurnCompleted) {
@@ -1480,6 +1596,7 @@ export class ClaudeRuntime {
           }
           completedSuccessfully =
             message.type === "result" ? message.subtype === "success" && !message.is_error : true;
+          reusable = message.type === 'result' && completedSuccessfully && pending.text !== '/compact' && !this.pendingModelMismatch;
           // A Claude result is the end of the current native turn. The SDK
           // sometimes omits that result after a native end_turn, and its input
           // stream can remain open after either completion signal. Do not wait
@@ -1493,7 +1610,10 @@ export class ClaudeRuntime {
         this.upsertError(`error:${this.turnId}`, text, claudeErrorCode(text));
       }
     } finally {
-      await messages?.close();
+      if (connection) {
+        if (connection.grant?.timing) connection.grant.timing.firstText = undefined;
+        if (!reusable || !this.keepIdle(connection)) this.disposeConnection(connection);
+      }
       this.questions.clear();
       if (this.pendingModelMismatch && this.queryModel) {
         const observed = this.pendingModelMismatch;
@@ -1514,17 +1634,8 @@ export class ClaudeRuntime {
         });
       }
       this.queryModel = undefined;
-      const active = this.active;
       this.active = null;
-      if (active) {
-        try {
-          active.close();
-        } catch {
-          // The result is authoritative; closing a released stream is optional.
-        }
-      }
-      input.close();
-      if (this.input === input) this.input = null;
+      this.input = null;
       this.abort = null;
       this.busy = false;
       this.stage = "idle";
@@ -1625,6 +1736,7 @@ export class ClaudeRuntime {
     }
   }
   close() {
+    this.discardIdle();
     this.closeActiveQuery();
     this.input?.close();
     this.input = null;
@@ -1720,6 +1832,7 @@ export async function drainClaudeRuntimes(signal: AbortSignal) {
   signal.addEventListener('abort', close, {once:true});
   try {
     await Promise.all(active.map(runtime => runtime.waitForIdle()));
+    close();
   } finally {
     signal.removeEventListener('abort', close);
   }

@@ -1,14 +1,16 @@
+import { once } from 'node:events';
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
 import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError,keyDigest,upstreamSessionHeaders} from './model-gateway.js';
 import {modelAccounts} from './model-accounts.js';
 import {retryAfter} from './model-source.js';
-import {responseUsage} from './response-usage.js';
+import {modelReceipt} from './response-usage.js';
 import {providerApiUrl} from './provider-probe.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../config.js';
 import {deriveAgentSecret} from './management-store.js';
 import {apiProviders} from './provider-interop.js';
+import { authorizedApiProvider } from './shared-api.js';
 import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
 import { routeSecret } from './api-keys.js';
 import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
@@ -33,10 +35,12 @@ function failure(reply: any, statusCode: number, message: string, streaming = fa
 
 export const protocolProxyPlugin: FastifyPluginAsync = async app => {
   app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: modelBodyLimit, errorHandler: modelBodyError }, async (request, reply) => {
+    const started = performance.now() - reply.elapsedTime;
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
     let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
     let sessionKey: string | undefined;
+    let authorizedSource: ReturnType<typeof authorizedApiProvider>;
     const runtime=runtimeBinding(String(request.headers['x-api-key']??''),request.headers['x-octo-runtime']);
     if (runtime) {
       if (runtime.protocol!=='messages'||!alias.startsWith('_codex_')||request.headers.origin||
@@ -51,11 +55,14 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
           FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=?
           AND agent_id='claude' AND status IN ('pending','launching','running')`)
           .get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;claude_session_id:string|null;cwd:string|null;shared:number}|undefined;
-        if (!row || !modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
-            modelAccounts.account(user,binding).id!==runtime.originalAccount) return failure(reply,403,'账号不可用');
+        if (!row) return failure(reply,403,'账号不可用');
         if (alias.startsWith('_codex__sub_')) {
+          if (!modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
+              modelAccounts.account(user,binding).id!==runtime.originalAccount) return failure(reply,403,'账号不可用');
           ticket = { user, cwd: row.cwd ?? '', actor: row.shared ? undefined : user, conversation: JSON.stringify(['claude', tab, row.native_session_id]) };
         } else {
+          authorizedSource = authorizedApiProvider(user, binding, request.body?.model, runtime.originalAccount);
+          if (!authorizedSource) return failure(reply,403,'账号不可用');
           // Claude renews its runtime handle on resume. Scope routing to the authorized conversation instead.
           sessionKey = keyDigest(JSON.stringify([
             'claude', runtime.originalAccount, user, tab, row.native_session_id ?? row.claude_session_id, request.body.model,
@@ -65,7 +72,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     } else if (alias.startsWith('_codex__sub_') || request.headers['x-octo-runtime'] || request.headers['x-api-key'] !== deriveAgentSecret(`claude-messages-bridge:${alias}`)) return reply.code(401).send({ error: { type: 'authentication_error', message: 'Provider 代理凭证无效' } });
     if (!alias.startsWith('_codex_')) return reply.code(404).send({ error: { type: 'invalid_request_error', message: '共享 Provider 不存在' } });
     const id = alias.slice(7);
-    const source = (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : apiProviders()).find(item => item.id === id && item.enabled);
+    const source = authorizedSource ?? (ticket ? subscriptionProviders().map(p=>({...p,id:p.id.slice(7)})) : apiProviders()).find(item => item.id === id && item.enabled);
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     if ((ticket || id.startsWith('_key_')) && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
       return failure(reply,403,'Key 或模型不可用');
@@ -76,6 +83,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     const baseUrl = useCodexBridge ? codexEngineBaseUrl(id, source.fields, config.port) : source.fields.baseUrl;
     const apiKey = ticket ? undefined : useCodexBridge ? deriveAgentSecret(`codex-responses-bridge:${id}`) : routeSecret(id);
     if (!ticket && !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
+    const convertStart = performance.now();
     let body: Json;
     try {
       if (!request.body || typeof request.body.model !== 'string' || !Array.isArray(request.body.messages)) throw Error('Anthropic Messages 请求无效');
@@ -83,6 +91,14 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     } catch (error) {
       return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
     }
+    let requestConvertMs = performance.now() - convertStart;
+    const timing: Record<string, number> = {};
+    const reads = { waitMs: 0, lastChunkAt: 0 };
+    let sentAt = 0;
+    let headersAt = 0;
+    let backpressureMs = 0;
+    let attempts = 0;
+    let outcome = 'error';
     if (runtime && runtime.active.size>=8) return failure(reply,429,'并发请求已达上限');
     const controller = new AbortController();
     runtime?.active.add(controller);
@@ -101,47 +117,146 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         if(!response.ok||!response.body)return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
         return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
       }
+      const run = runtime?.timing;
+      if (run?.runAt != null && run.queryAt != null && !run.firstRequestSeen) {
+        run.firstRequestSeen = true;
+        if (run.input) timing.inputToSdkMs = run.queryAt - run.input.receivedAt;
+        timing.sdkPrepareMs = run.queryAt - run.runAt;
+        timing.sdkToBridgeMs = started - run.queryAt;
+      }
       const affinity = useCodexBridge ? undefined : sessionKey;
       if (affinity && protocol === 'responses') body.prompt_cache_key = affinity;
-      const send = () => fetch(endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses'), {
-        method: 'POST', headers: {
-          authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
-          accept: body.stream ? 'text/event-stream' : 'application/json',
-          ...(affinity && upstreamSessionHeaders(affinity)),
-        },
-        body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
-      });
+      const send = () => {
+        const url = endpoint(baseUrl, protocol === 'chat_completions' ? '/chat/completions' : '/responses');
+        const encodeStart = performance.now();
+        const payload = JSON.stringify(body);
+        requestConvertMs += performance.now() - encodeStart;
+        attempts++;
+        sentAt ||= performance.now();
+        return fetch(url, {
+          method: 'POST', headers: {
+            authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
+            accept: body.stream ? 'text/event-stream' : 'application/json',
+            ...(affinity && upstreamSessionHeaders(affinity)),
+          },
+          body: payload, redirect: 'error', signal: controller.signal,
+        });
+      };
       const limits = ticket && runtime && sdkSettings(runtime.account);
       const sdk = runtime && limits?.forwarding === 'sdk'
         ? { account: runtime.account, key: 'internal-' + runtime.account, resume: true, limits } : undefined;
+      if (ticket) {
+        attempts++;
+        sentAt = performance.now();
+      }
       let response = ticket ? await sendSubscription(id,ticket.user,ticket.conversation,body,controller.signal,ticket,{sdk}) : await send();
       if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
         delete body.stream_options;
         response = await send();
       }
+      headersAt = performance.now();
+      timing.upstreamHeadersMs = headersAt - sentAt;
+      timing.upstreamStatus = response.status;
       const delay = retryAfter(response);
       if (delay) reply.header('retry-after',delay);
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
-      if (runtime && response.body) {
-        const meter=responseUsage(!!body.stream,tokens=>recordModelUsage('internal',runtime.account,tokens));
-        response=new Response(response.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
-          transform(chunk,out){meter.write(chunk);out.enqueue(chunk)},flush(){meter.end()}
-        })),{headers:response.headers});
+      let recorded = false;
+      function recordUsage(usage: Json) {
+        if (!runtime || recorded) return;
+        const tokens = modelReceipt(usage);
+        if (!tokens) return;
+        recorded = true;
+        try {
+          recordModelUsage('internal', runtime.account, tokens);
+        } catch {
+          request.log.warn('Claude bridge usage recording failed');
+        }
       }
+      const chat = protocol === 'chat_completions';
+      const model = String(request.body.model);
       if (body.stream) {
         if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });
         reply.hijack();
         reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' });
-        for await (const event of toClaudeStream(response, String(request.body.model), protocol === 'chat_completions')) reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        let toolOpen = false;
+        let messageId: string | undefined;
+        for await (const event of toClaudeStream(response, model, chat, recordUsage, reads)) {
+          const writable = reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+          if (event.type === 'message_start') messageId = event.message.id;
+          if (event.type === 'content_block_start') toolOpen = event.content_block.type === 'tool_use';
+          if (timing.firstTextMs === undefined && event.delta?.type === 'text_delta') {
+            const now = performance.now();
+            timing.firstTextMs = now - started;
+            timing.firstTextForwardMs = now - reads.lastChunkAt;
+            if (run?.input && timing.sdkPrepareMs !== undefined && messageId) {
+              const { receivedAt, requestId } = run.input;
+              const log = request.log;
+              run.firstText = { messageId, published(sdkAt) {
+                const publishedAt = performance.now();
+                log.info({
+                  inputReqId: requestId,
+                  bridgeToSdkMs: Math.round((sdkAt - now) * 1000) / 1000,
+                  sdkPublishMs: Math.round((publishedAt - sdkAt) * 1000) / 1000,
+                  inputToFirstTextMs: Math.round((publishedAt - receivedAt) * 1000) / 1000,
+                }, 'Claude first text timing');
+              } };
+            }
+          }
+          if (timing.firstToolMs === undefined && toolOpen && event.type === 'content_block_stop') {
+            const now = performance.now();
+            timing.firstToolMs = now - started;
+            timing.firstToolForwardMs = now - reads.lastChunkAt;
+          }
+          if (!writable) {
+            const paused = performance.now();
+            try {
+              await once(reply.raw, 'drain', { signal: controller.signal });
+            } finally {
+              backpressureMs += performance.now() - paused;
+            }
+          }
+        }
         reply.raw.end();
-        return reply;
+      } else {
+        const start = performance.now();
+        let raw;
+        try {
+          raw = await response.text();
+        } finally {
+          reads.waitMs = performance.now() - start;
+        }
+        const payload = JSON.parse(raw);
+        recordUsage(payload.usage);
+        reply.send(chat ? chatToMessages(payload, model) : responseToMessages(payload, model));
       }
-      const payload = await response.json() as Json;
-      return protocol === 'chat_completions' ? chatToMessages(payload, String(request.body.model)) : responseToMessages(payload, String(request.body.model));
-    } catch (error) {
-        if (controller.signal.aborted && !timedOut) return reply;
-      request.log.warn({ ...(!ticket && {err:error}), providerId: id }, 'Claude to Codex protocol bridge failed');
-        return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
-    } finally { runtime?.active.delete(controller); clearTimeout(timeout); }
+      outcome = 'ok';
+      return reply;
+    } catch {
+      if (controller.signal.aborted && !timedOut) return reply;
+      request.log.warn({ providerId: id }, 'Claude to Codex protocol bridge failed');
+      return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
+    } finally {
+      runtime?.active.delete(controller);
+      clearTimeout(timeout);
+      if (sentAt) {
+        const end = performance.now();
+        timing.beforeUpstreamMs = sentAt - started;
+        if (request.headers['content-length']) timing.requestBytes = Number(request.headers['content-length']);
+        timing.requestConvertMs = requestConvertMs;
+        if (headersAt) {
+          timing.upstreamBodyWaitMs = reads.waitMs;
+          timing.backpressureMs = backpressureMs;
+          timing.responseProcessMs = Math.max(0, end - headersAt - reads.waitMs - backpressureMs);
+          timing.localProcessMs = timing.beforeUpstreamMs + timing.responseProcessMs;
+        }
+        timing.totalMs = end - started;
+        for (const key in timing) timing[key] = Math.round(timing[key] * 1000) / 1000;
+        request.log.info({ protocol, stream: !!body.stream, attempts, ...timing,
+          inputReqId: runtime?.timing?.input?.requestId,
+          ...(timing.sdkPrepareMs !== undefined && { sdkReused: runtime?.timing?.reused ?? false }),
+          outcome: timedOut ? 'timeout' : controller.signal.aborted ? 'aborted' : outcome,
+        }, 'Claude bridge timing');
+      }
+    }
   });
 };

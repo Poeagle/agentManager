@@ -170,6 +170,7 @@ export const claudeAdapter: AgentDefinition = {
       await runtime.cancelQueued(clientId);
     },
     submit: async (context, text, clientId, attachments, options) => {
+      const toolsAt = performance.now();
       const { sessionPlatformTools, saveManagedKnowledgeContext, managedPlatformPrefix, channelRoleContext } = await import('../session.js');
       const { agentDocsRecordGuidance } = await import('../../agent-docs.js');
       const nativeId = requireNative(context);
@@ -179,23 +180,26 @@ export const claudeAdapter: AgentDefinition = {
       const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge(agentDocsRecordGuidance(context.session), channelRoleContext(context.session) || undefined));
       const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
       const notice = (await import('../../program-results.js')).programTurnNotice(context);
+      if (context.inputTiming) context.inputTiming.toolsMs = performance.now() - toolsAt;
       const submit = (runtime: NonNullable<typeof existing>) => {
         saveManagedKnowledgeContext({ ...context, ...platform }, nativeId);
         // The first input can precede the JSONL file, including a queued channel message.
         const userId = clientId && (isUserUuid(clientId) ? clientId : randomUUID());
         if (context.session.id && clientId && userId)
           rememberConversationInputMessage(context.session.id, nativeId, clientId, conversationMessageId('', 'user', userId));
-        return runtime.submit(text, clientId, attachments, userId, options?.afterCurrentTurn, options?.immediate, options?.afterCurrentTurn ? undefined : notice);
+        return runtime.submit(text, clientId, attachments, userId, options?.afterCurrentTurn, options?.immediate, options?.afterCurrentTurn ? undefined : notice, context.inputTiming);
       };
       if (options?.afterCurrentTurn) {
         existing!.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions, prefix);
         return submit(existing!);
       }
+      const providerAt = performance.now();
       let provider = (
         await import("./providers.js")
       ).claudeRuntimeProvider(context.session, context.environmentAccess);
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
+      if (context.inputTiming) context.inputTiming.providerMs = performance.now() - providerAt;
       const history = existing ? undefined : await pendingTransfer(context.session.id, nativeId, context.projectPath!);
       const runtime = sdk.ensureClaudeRuntime(
         nativeId,
@@ -388,6 +392,8 @@ export const claudeAdapter: AgentDefinition = {
           selectedPreference,
         );
       if (!resume && task.trim()) await runtime.submit(task, initialClientId, [], userId);
+      else if (!resume && !history && provider?.runtimeScope && process.env.NODE_ENV !== 'test')
+        void runtime.prewarm().catch(() => {});
       return { nativeId, ...userId ? {initialMessageId:conversationMessageId('', 'user', userId)} : {} };
     },
   },

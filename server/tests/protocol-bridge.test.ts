@@ -147,3 +147,91 @@ it('uses native aggregate counters when Claude includes a sampling iteration', (
   const usage = {...messagesUsage, iterations:[{type:'message',...messagesUsage,output_tokens:1}]};
   expect(claudeRequestUsage(usage)).toMatchObject({output_tokens:643,reasoning_output_tokens:13,total_tokens:29068});
 });
+
+const firstCall = { type: 'function_call', id: 'item-1', call_id: 'call-1', name: 'read', arguments: '{"key":1}' };
+const itemDone = { type: 'response.output_item.done', output_index: 1, item: firstCall };
+const finalResponse = { type: 'response.completed', response: { status: 'completed', output: [firstCall], usage: responsesUsage } };
+
+it.each([false, true])('delivers validated tools before reading the usage tail (chat=%s)', async chat => {
+  const parts = chat ? [
+    [{ choices: [{ delta: { tool_calls: [
+      { index: 0, id: 'call-1', function: { name: 'read', arguments: '{"key":' } },
+      { index: 1, id: 'call-2', function: { name: 'read', arguments: '{"key":2}' } },
+    ] } }] }, { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] }, finish_reason: 'tool_calls' }] }],
+    [{ choices: [], usage: chatUsage }],
+  ] : [
+    [{ type: 'response.function_call_arguments.delta', delta: '{"key":' }, itemDone],
+    [itemDone, { type: 'response.output_item.done', output_index: 2, item: { ...firstCall, id: 'item-2', call_id: 'call-2', arguments: '{"key":2}' } }, finalResponse],
+  ];
+  let reads = 0;
+  const stream = new ReadableStream({ pull(controller) {
+    const part = parts[reads++];
+    if (part) controller.enqueue(new TextEncoder().encode(part.map(e => `data: ${JSON.stringify(e)}\n\n`).join('')));
+    else controller.close();
+  } }, { highWaterMark: 0 });
+  const result = [];
+  for await (const event of toClaudeStream(new Response(stream), 'model', chat)) {
+    if (event.type === 'content_block_stop' && event.index === 0) expect(reads).toBe(1);
+    result.push(event);
+  }
+  expect(result.filter(e => e.type === 'content_block_start').map(e => e.content_block.id)).toEqual(['call-1', 'call-2']);
+  expect(result.filter(e => e.type === 'content_block_delta').map(e => e.delta.partial_json)).toEqual(['{"key":1}', '{"key":2}']);
+  expect(result.at(-2)).toMatchObject({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: messagesUsage });
+  expect(result.at(-1)?.type).toBe('message_stop');
+});
+
+it('keeps text and tool blocks in stream order and fills in final-only calls once', async () => {
+  const events = [
+    { type: 'response.output_text.delta', output_index: 0, delta: 'before' }, itemDone,
+    { type: 'response.output_text.delta', output_index: 2, delta: 'after' },
+    { type: 'response.completed', response: { output: [
+      { type: 'message', content: [{ type: 'output_text', text: 'before' }] }, firstCall,
+      { type: 'message', content: [{ type: 'output_text', text: 'after' }] },
+      { ...firstCall, id: 'item-3', call_id: 'call-3' },
+    ] } },
+  ];
+  const result = [];
+  for await (const e of toClaudeStream(sse(events), 'model', false)) result.push(e);
+  expect(result.filter(e => e.type === 'content_block_delta').map(e => [e.index, e.delta.text ?? e.delta.partial_json]))
+    .toEqual([[0, 'before'], [1, '{"key":1}'], [2, 'after'], [3, '{"key":1}']]);
+  expect(result.filter(e => e.type === 'content_block_stop').map(e => e.index)).toEqual([0, 1, 2, 3]);
+});
+
+it('never publishes incomplete or malformed arguments and does not turn a broken tail into success', async () => {
+  const collect = async (events: object[], result: string[]) => {
+    for await (const e of toClaudeStream(sse(events), 'model', false)) result.push(e.type);
+  };
+  const result: string[] = [];
+  await expect(collect([{ ...itemDone, item: { ...firstCall, status: 'incomplete' } },
+    { ...itemDone, item: { ...firstCall, arguments: '{bad' } }, finalResponse], result)).rejects.toThrow('工具参数');
+  expect(result).toEqual(['message_start']);
+  const broken: string[] = [];
+  await expect(collect([itemDone, {type: 'response.failed'}], broken)).rejects.toThrow('上游流失败');
+  expect(broken).toEqual(['message_start', 'content_block_start', 'content_block_delta', 'content_block_stop']);
+});
+
+
+it('deduplicates unindexed deltas after reasoning and waits for missing tool fields in the snapshot', async () => {
+  const message = { type: 'message', content: [{ type: 'output_text', text: 'once' }] };
+  const events = [
+    { type: 'response.output_text.delta', delta: 'once' },
+    { type: 'response.output_item.done', output_index: 1, item: message },
+    { ...itemDone, item: { ...firstCall, arguments: undefined } },
+    { type: 'response.completed', response: { output: [{ type: 'reasoning' }, message, firstCall] } },
+  ];
+  const deltas = [];
+  for await (const event of toClaudeStream(sse(events), 'model', false)) {
+    if (event.delta) deltas.push(event.delta.text ?? event.delta.partial_json ?? event.delta.stop_reason);
+  }
+  expect(deltas).toEqual(['once', firstCall.arguments, 'tool_use']);
+});
+
+it.each([true, false])('withholds truncated tool calls even if the received JSON parses (chat=%s)', async chat => {
+  const events = chat ? [{ choices: [{ delta: { tool_calls: [
+    { index: 0, id: 'call', function: { name: 'read', arguments: '{}' } },
+  ] }, finish_reason: 'length' }] }] : [{ type: 'response.incomplete', response: { output: [firstCall] } }];
+  const result = [];
+  for await (const event of toClaudeStream(sse(events), 'model', chat)) result.push(event);
+  expect(result.map(event => event.type)).toEqual(['message_start', 'message_delta', 'message_stop']);
+  expect(result[1].delta.stop_reason).toBe('max_tokens');
+});

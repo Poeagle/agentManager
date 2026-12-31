@@ -16,8 +16,8 @@ export function registerApiLogin(resolve: typeof loginFor) {
   loginFor = resolve;
 }
 
-function providers(user: string, only?: string | null, agent?: string) {
-  return apiProviders().flatMap(({ id, name, fields, enabled }) => {
+function providers(user: string, only?: string | null, agent?: string, sources = apiProviders()) {
+  return sources.flatMap(({ id, name, fields, enabled }) => {
     const binding = 'provider:' + id;
     if (only && only !== binding) return [];
     const login = loginFor(id, fields);
@@ -52,6 +52,30 @@ function providers(user: string, only?: string | null, agent?: string) {
   });
 }
 
+function providerAccount(provider: StoredProvider) {
+  const id = provider.id;
+  const binding = 'provider:' + id;
+  const { fields } = provider;
+  const login = loginFor(id, fields);
+  if (fields.authMode && fields.authMode !== 'api' && !login?.configured(id)) throw Error('订阅未登录');
+  return modelAccount(
+    apiGrantOwner, binding,
+    id === 'native' ? 'native' : binding,
+    login?.kind ?? 'API',
+    login?.identity(id),
+    fields.baseUrl,
+    fields.protocol,
+  );
+}
+
+// Resolve a fresh snapshot on every request. Check the grant, model and account
+// against that same snapshot before using its route.
+export function authorizedApiProvider(user: string, binding: string, model: string, account: string) {
+  const source = apiProviders().find(p => 'provider:' + p.id === binding && p.enabled);
+  if (!source || !providers(user, binding, undefined, [source])[0]?.models.includes(model)) return;
+  if (providerAccount(source).id === account) return source;
+}
+
 // The identity map is for internal addresses and metering only. Resolve it on
 // connection setup, never in the request path or to select credentials or grants.
 export function gatewayAliases() {
@@ -84,17 +108,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
     const id = binding.slice(9);
     const provider = apiProviders().find((p) => p.id === id && p.enabled);
     if (!provider) throw Error('账号不可用');
-    const { fields } = provider;
-    const login = loginFor(id, fields);
-    if (fields.authMode && fields.authMode !== 'api' && !login?.configured(id)) throw Error('订阅未登录');
-    return modelAccount(
-      apiGrantOwner, binding,
-      id === 'native' ? 'native' : binding,
-      login?.kind ?? 'API',
-      login?.identity(id),
-      fields.baseUrl,
-      fields.protocol,
-    );
+    return providerAccount(provider);
   },
   removed: (binding) => providerRemoved(apiGrantOwner, binding.slice(9)),
   metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
