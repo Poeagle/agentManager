@@ -1043,10 +1043,10 @@ it('scans legacy conversation heads without synchronous reads on the server',asy
   await writeFile(join(folder,'12121212.jsonl'),JSON.stringify({type:'user',message:{content:'fixture'}})+'\n');
   const service=await import('../src/services/session-statistics.js');
   const fs=await import('node:fs');
-  const {scanClaudeHistory}=await import('../src/services/session-scanner.js');
+  const {scanProjectHistory}=await import('../src/services/session-scanner.js');
   service.startSessionStatistics();
   const sync=vi.spyOn(fs.default,'readdirSync');
-  expect(await scanClaudeHistory('/sample')).toMatchObject([{uuid:'12121212',title:'fixture'}]);
+  expect(await scanProjectHistory('claude','/sample')).toMatchObject([{nativeId:'12121212',title:'fixture'}]);
   expect(sync.mock.calls.some(([path])=>path===folder)).toBe(false);
 },20000);
 

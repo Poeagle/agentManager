@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from '@tanstack/react-query';
 import { Link2 } from 'lucide-react';
 import { ApiError } from '../lib/api';
-import { builtinAgentDescriptors, sessionAgent } from '../lib/agents';
+import { conversationName, builtinAgentDescriptors, sessionAgent } from '../lib/agents';
 import { applyTheme } from '../lib/themes';
 import { recordedConversationRows } from './ConversationTranscript';
 import { ConversationComposerEditor } from './ConversationComposerEditor';
@@ -149,7 +149,7 @@ function SharedConversation({ token }: { token: string }) {
 
   const agent = builtinAgentDescriptors().find(agent => agent.label === data.agent)
     ?? sessionAgent({ agent_id: data.agent });
-  const agentName = agent.id === 'codex' ? 'codex' : agent.label;
+  const agentName = conversationName(agent);
   function jumpToMessage(id: string) {
     const target = list.current?.querySelector<HTMLElement>(`[data-chat-message-id="${CSS.escape(id)}"]`);
     if (!target) return;

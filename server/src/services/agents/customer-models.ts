@@ -10,7 +10,7 @@ import { keyInventory } from './api-keys.js';
 import { canControlEnvironment } from './environment-access.js';
 import { providerApiUrl } from './provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
-import { referenceRate } from './stdio/usage.js';
+import { referenceRate } from './model-usage.js';
 import { useChatCompletions, type ModelRequestTiming } from './model-source.js';
 
 export function privateIPv4(address: string) {

@@ -1,3 +1,5 @@
+import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
+import {describeCodexEnvironment as describe} from '../services/agents/codex/session-environment.js';
 import { inputErrorFields } from './agent-docs-inputs.js';
 import {subscriptionAlias} from '../services/agents/codex/environments.js';
 import {uniqueKeyChoices,keyInventory,library} from '../services/agents/api-keys.js';
@@ -7,9 +9,8 @@ import {accountConfigFiles} from '../services/agents/codex/account-config-files.
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {sharedKeyAccounts,readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
-import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
-import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
-import {geminiCredentialConfigured} from '../services/agents/codex/gemini-subscription.js';
+import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
+import {readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentTabs,environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -20,14 +21,12 @@ import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
 import {claudeKeyRoute,claudeEnvironmentId,claudeUsageEngines,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
-import {userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
-import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
+import {userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,userCanUseToolForProject} from '../auth.js';
+import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
 import {readAgentManagement} from '../services/agents/management-store.js';
-import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import {getSession,killSession} from '../services/session-manager.js';
-import {transferCodexEnvironment} from '../services/agents/codex/environment-transfer.js';
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
 
 const gzipReport = promisify(gzip);
@@ -198,14 +197,6 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  initAccountUsage();
  initAccountStatus();
  initEngineBalance();
- const describe=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'|'provider'>>(environment:Environment)=>{
-  const balance=cachedEngineBalance(environment.id);
-  const providerId=environment.kind==='provider'?environment.provider:undefined;
-  const grok=providerId?grokCredentialConfigured(providerId):false;
-  const gemini=providerId?geminiCredentialConfigured(providerId):false;
-  return {...environment,auth_mode:grok?'grok':gemini?'gemini':balance.auth_mode,balance_group:balance.groupKey??null,
-   source:environment.kind==='native'?'managed_host':environment.kind==='provider'?'managed_provider':'system_user'};
- };
  app.get('/claude/environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   return {
@@ -482,97 +473,5 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const path=req.body?.project_id?(getDb().prepare('SELECT path FROM projects WHERE id=?').get(req.body.project_id) as {path:string}|undefined)?.path:undefined;
   if(req.body?.project_id&&!path)return reply.code(404).send({error:'项目不存在'});
   return preflightEnvironment(req.params.id,path);
- });
- const own=(id:string,userId:string)=>{const s=getSession(id);return s&&(s.cli_type==='codex'||s.cli_type==='claude')&&s.created_by_user_id===userId&&userCanUseSessionTool(userId,id,s.cli_type,s.mode==='terminal'?'terminal':'session')?s:null;};
- app.get<{Params:{id:string}}>('/sessions/:id/environments',async(req,reply)=>{
-  const s=own(req.params.id,req.user!.id);if(!s)return reply.code(404).send({error:'Session not found'});
-  if(s.cli_type==='claude'){
-   const current=claudeEnvironmentId(s.agent_environment_id || 'anthropic');
-   const options=visibleClaudeEnvironments(req.user!.id).map(env=>({...env,api_key_id:claudeKeyRoute(env.provider)}));
-   return {current,environments:uniqueKeyChoices(options,undefined,current).map(({api_key_id:_,...env})=>env)};
-  }
-  const current=sessionEnvironmentId(s);
-  const options=visibleCodexEnvironments(req.user!.id,true).map(env=>({...env,api_key_id:env.provider}));
-  return {current,environments:uniqueKeyChoices(options,undefined,current).map(({api_key_id:_,...env})=>describe(env))};
- });
- app.get<{Params:{id:string;environment:string}}>('/sessions/:id/environments/:environment/models',async(req,reply)=>{
-  if(!own(req.params.id,req.user!.id))return reply.code(404).send({error:'Session not found'});
-  if(!requirePermission(req,reply,'agent_api','read'))return;
-  try{
-   const session=getSession(req.params.id)!;
-   if(session.cli_type==='claude'){
-    const {canUseClaudeEnvironment,claudeProviderModelsForEnvironment,claudeModelChoice,claudeProviderChoiceForEnvironment}=await import('../services/agents/claude/providers.js');
-    if(!canUseClaudeEnvironment(req.params.environment,req.user!.id))throw Object.assign(Error('无权使用所选 Claude Provider'),{statusCode:403});
-    const models=claudeProviderModelsForEnvironment(req.params.environment);
-    const preferred=claudeProviderChoiceForEnvironment(req.params.environment)?.defaultModel;
-    return reply.header('Cache-Control','private, no-store').send({
-      models:models.map(model=>claudeModelChoice(req.params.environment,model)),state:'ready',
-      default_model:preferred??models[0]??null,checked_at:null,
-    });
-   }
-   assertEnvironmentUse(session.cli_type||'codex',req.params.environment,req.user!.id);
-   return reply.header('Cache-Control','private, no-store').send(cachedEngineModelCatalog(req.params.environment));
-  }
-  catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'模型预检失败'});}
- });
- app.post<{Params:{id:string;environment:string}}>('/sessions/:id/environments/:environment/preflight',async(req,reply)=>{
-  const session=own(req.params.id,req.user!.id);if(!session)return reply.code(404).send({error:'Session not found'});
-  if(!requirePermission(req,reply,'agent_api','write'))return;
-  try{
-   if(session.cli_type==='claude'){
-    const provider=await import('../services/agents/claude/providers.js');
-    const environmentId=provider.claudeEnvironmentId(req.params.environment);
-    assertEnvironmentUse('claude',environmentId,req.user!.id);
-    const requestedModel=typeof (req.body as {model?:unknown} | null)?.model==='string'?(req.body as {model:string}).model:'';
-    const models=provider.claudeProviderModelsForEnvironment(environmentId);
-    let message=`已读取 ${models.length} 个 Claude 模型`;
-    if(requestedModel){
-     const runtimeProvider=provider.claudeRuntimeProvider({agent_environment_id:environmentId});
-     if(!runtimeProvider)throw Error('无法读取目标 Claude Provider');
-     const observed=await provider.verifyClaudeProviderModel(runtimeProvider,requestedModel);
-     message=`模型 ${observed} 与所选模型一致`;
-    }
-    return {ok:true,checks:[{stage:'provider',ok:true,message}],models:models.map(model=>provider.claudeModelChoice(environmentId,model))};
-   }
-   assertEnvironmentUse('codex',req.params.environment,req.user!.id);
-   const path=session.project_id?(getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined)?.path:undefined;
-   const result=await preflightEnvironment(req.params.environment,path);
-   return {...result,...result.ok?{models:await readEngineModelsForEnvironment(req.params.environment)}:{}};
-  }catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'预检失败'});}
- });
- app.post<{Params:{id:string};Body:{environment_id:string;model?:string;effort?:string;provider?:string;service_tier?:string;expected_native_id?:string}}>('/sessions/:id/environment',async(req,reply)=>{
-  if(!requirePermission(req,reply,'agent_api','write'))return;
-  const session=own(req.params.id,req.user!.id);if(!session)return reply.code(404).send({error:'Session not found'});
-  const p=req.body;
-  if(!p||typeof p.environment_id!=='string')return reply.code(400).send({error:'请选择环境、模型和推理强度'});
-  const preserve=session.cli_type==='codex'&&p.expected_native_id!==undefined&&p.model===undefined&&p.effort===undefined&&p.provider===undefined&&p.service_tier===undefined;
-  const preference=typeof p.model==='string'&&typeof p.effort==='string'&&p.model.length<=200&&p.effort.length<=30&&
-    (p.provider===undefined||typeof p.provider==='string')?{model:p.model,effort:p.effort,provider:p.provider,service_tier:p.service_tier}:undefined;
-  if(!preserve&&!preference)return reply.code(400).send({error:'请选择环境、模型和推理强度'});
-  const validEnvironment=/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||
-   session.cli_type==='codex'&&/^provider:_(?:key_[a-f0-9]{24}|claude_[a-z0-9][a-z0-9_.-]{0,63})$/.test(p.environment_id);
-  if(!validEnvironment||preference&&(preference.model!==preference.model.trim()||/[\x00-\x1f\x7f]/.test(preference.model)))return reply.code(400).send({error:'Provider 或模型格式无效'});
-  if(p.expected_native_id!==undefined&&(typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
-   return reply.code(400).send({error:'无效的原生会话标识'});
-  try{
-   if(session.cli_type==='claude'){
-    const {readAgentRuntime}=await import('../services/agents/session.js');
-    const {claudeProviderModelsForEnvironment,claudeEnvironmentId}=await import('../services/agents/claude/providers.js');
-    if((await readAgentRuntime(session)).state==='running')return reply.code(409).send({error:'Claude 会话正在执行，请完成后切换 Provider'});
-    const environmentId=claudeEnvironmentId(p.environment_id);
-    assertEnvironmentUse('claude',environmentId,req.user!.id);
-    const providerModels=claudeProviderModelsForEnvironment(environmentId);
-    if(!preference||!providerModels.includes(preference.model))throw Object.assign(Error('模型不属于所选 Claude Provider'),{statusCode:400});
-    const {newSessionConversation}=await import('../services/session-manager.js');
-    const {claudeAdapter}=await import('../services/agents/claude/adapter.js');
-    const claudePreference={model:preference.model,effort:''};
-    if(!claudeAdapter.lifecycle?.prepareFresh)throw Error('Claude Agent 不支持新开会话');
-    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!({...context,session:{...context.session,agent_environment_id:environmentId||null}},claudePreference)},p.expected_native_id);
-    if(!result.ok)return reply.code(409).send({error:result.error});
-    return {...result,session:getSession(req.params.id)};
-   }
-   const result=await transferCodexEnvironment(req.params.id,req.user!.id,p.environment_id,preference,p.expected_native_id);if(!result.ok)return reply.code(p.expected_native_id&&result.submission==='unknown'?503:409).send({error:result.error});return {...result,session:getSession(req.params.id)};
-  }
-  catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'环境切换失败，原会话已保留'});}
  });
 };

@@ -1,3 +1,4 @@
+import {legacySessionAgentSql} from './legacy-session-identity.js';
 import {attachStatistics,splitStatistics,splitVersion,shardVersion} from './statistics-database.js';
 import {registerStatisticsCodec} from './statistics-storage.js';
 import {migrationBackup} from './migration-backup.js';
@@ -499,15 +500,22 @@ function reconcileAgentIdentity(): void {
   addColumn('agent_environment_user_access','can_control','INTEGER NOT NULL DEFAULT 1 CHECK(can_control IN (0,1))');
   addColumn('sessions','agent_id','TEXT');
   addColumn('sessions','native_session_id','TEXT');
-  db.exec(`UPDATE sessions SET agent_id=COALESCE(agent_id,cli_type,'claude'),native_session_id=COALESCE(native_session_id,CASE cli_type WHEN 'codex' THEN codex_session_id WHEN 'claude' THEN claude_session_id END) WHERE agent_id IS NULL OR (native_session_id IS NULL AND (cli_type='codex' AND codex_session_id IS NOT NULL OR cli_type='claude' AND claude_session_id IS NOT NULL));
+  // Older triggers forced a default even when only the other native ID
+  // existed. Refresh them once, without reclassifying explicitly bound rows.
+  const outdated=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name IN ('sessions_agent_identity_insert','sessions_agent_identity_legacy') AND instr(sql,?)=0").get(legacySessionAgentSql);
+  if(outdated)db.exec('DROP TRIGGER IF EXISTS sessions_agent_identity_insert; DROP TRIGGER IF EXISTS sessions_agent_identity_legacy');
+  const resolved=`COALESCE(agent_id,cli_type,${legacySessionAgentSql})`;
+  const recovered=`CASE ${resolved} WHEN 'codex' THEN codex_session_id WHEN 'claude' THEN claude_session_id END`;
+  db.exec(`UPDATE sessions SET agent_id=${resolved},native_session_id=COALESCE(native_session_id,${recovered})
+    WHERE agent_id IS NULL OR (native_session_id IS NULL AND (codex_session_id IS NOT NULL OR claude_session_id IS NOT NULL) AND ${recovered} IS NOT NULL);
     CREATE INDEX IF NOT EXISTS sessions_native_lookup ON sessions(native_session_id) WHERE native_session_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS sessions_codex_lookup ON sessions(codex_session_id) WHERE codex_session_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS sessions_agent_binding ON sessions(COALESCE(agent_id,cli_type),COALESCE(native_session_id,codex_session_id,claude_session_id));
     CREATE TRIGGER IF NOT EXISTS sessions_agent_identity_insert AFTER INSERT ON sessions BEGIN
-      UPDATE sessions SET agent_id=COALESCE(NEW.agent_id,NEW.cli_type,'claude'),native_session_id=COALESCE(NEW.native_session_id,CASE NEW.cli_type WHEN 'codex' THEN NEW.codex_session_id WHEN 'claude' THEN NEW.claude_session_id END) WHERE id=NEW.id;
+      UPDATE sessions SET agent_id=${resolved},native_session_id=COALESCE(native_session_id,${recovered}) WHERE id=NEW.id;
     END;
     CREATE TRIGGER IF NOT EXISTS sessions_agent_identity_legacy AFTER UPDATE OF cli_type,codex_session_id,claude_session_id ON sessions BEGIN
-      UPDATE sessions SET agent_id=COALESCE(NEW.cli_type,'claude'),native_session_id=CASE NEW.cli_type WHEN 'codex' THEN NEW.codex_session_id WHEN 'claude' THEN NEW.claude_session_id ELSE NEW.native_session_id END WHERE id=NEW.id;
+      UPDATE sessions SET agent_id=COALESCE(NEW.cli_type,${resolved}),native_session_id=CASE NEW.cli_type WHEN 'codex' THEN NEW.codex_session_id WHEN 'claude' THEN NEW.claude_session_id ELSE COALESCE(NEW.native_session_id,${recovered}) END WHERE id=NEW.id;
     END;`);
 
 }

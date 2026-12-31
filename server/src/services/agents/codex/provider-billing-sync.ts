@@ -1,5 +1,5 @@
-import {allCodexEnvironments} from './codex/environments.js';
-import {collectEngineBalance,managedWallet,type WalletRound} from './codex/engine-balance.js';
+import {allCodexEnvironments} from './environments.js';
+import {collectEngineBalance,managedWallet,type WalletRound} from './engine-balance.js';
 
 let timer:NodeJS.Timeout|undefined;
 let running:Promise<void>|undefined;

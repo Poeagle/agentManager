@@ -179,7 +179,7 @@ Claude 使用托管 SDK 和原生日志。各适配器负责提交和恢复，�
 
 - 前端发送与归并：[SessionConversation.tsx](../dashboard/src/components/SessionConversation.tsx)、[conversation-timeline.ts](../dashboard/src/lib/conversation-timeline.ts)。
 - HTTP 提交和会话 WebSocket：[agent.ts](../server/src/routes/agent.ts)。
-- 原生提交、排队和事件转换：[conversation-stream.ts](../server/src/services/conversation-stream.ts)。
+- 原生提交、排队和事件转换：[Codex stream.ts](../server/src/services/agents/codex/stream.ts)。
 - 日志补齐：[conversation-file-stream.ts](../server/src/services/conversation-file-stream.ts)、[conversation-reader.ts](../server/src/services/conversation-reader.ts)。
 - agent 状态推送：[session-runtime-watch.ts](../server/src/services/session-runtime-watch.ts)、[stream.ts](../server/src/routes/stream.ts)。
 

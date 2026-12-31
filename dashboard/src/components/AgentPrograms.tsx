@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
+import { TableFrame } from './table/DataTable';
 
 const labels = { installed: '已安装', missing: '未安装', error: '检测失败', unsupported: '不支持检测' };
 const queryKey = (userId: string) => ['agent-programs', userId];
@@ -44,12 +45,11 @@ export function AgentPrograms({ userId, canInstall }: { userId: string; canInsta
     </div>
     {list.error && <p role="alert">{list.error.message}</p>}
     {install.error && <p role="alert">{failed?.agent.label} {install.error.message}</p>}
-    {rows && <table aria-label="Agent 程序版本" aria-busy={list.isFetching}>
-      <thead><tr>
+    {rows && <TableFrame label="Agent 程序版本" tableClassName="program-versions" loading={list.isFetching} fitWidth pagination={false} header={<>
         <th>Agent</th><th>安装状态</th><th>已装版本</th><th>最新版本</th><th>最新发布时间</th>
         {showActions && <th>操作</th>}
-      </tr></thead>
-      <tbody>{rows.map(row => {
+      </>}>
+      {rows.map(row => {
         const { agent, status, detail, version, latestVersion, publishedAt } = row;
         const pending = agent.id === pendingId;
         return <tr key={agent.id}>
@@ -66,8 +66,8 @@ export function AgentPrograms({ userId, canInstall }: { userId: string; canInsta
             </button>}
           </td>}
         </tr>;
-      })}</tbody>
-    </table>}
+      })}
+    </TableFrame>}
     {rows?.some(row => row.status !== 'unsupported' && !row.latestVersion) &&
       <p className="agent-program-note">部分发布信息暂时无法获取，可稍后刷新。</p>}
   </section>;

@@ -39,7 +39,8 @@ export const dailyFact = `CASE WHEN json_type(t.shape,'$.cost')='object' THEN
 
 // Each source/template/UTC day is represented exactly once. A dirty source-day
 // is read directly, including new templates absent from the previous rollup.
-export function dailyFacts(db:Database.Database,projects=false){
+export function dailyFacts(db:Database.Database,ledgerAgent?:string){
+ const projects=!!ledgerAgent;
  const schemas=statisticsSchemas(db);
  const sources=projects?'source_projects':'owned';
  // Probe physical primary keys. A JOIN with the cross-shard view expands
@@ -64,7 +65,7 @@ export function dailyFacts(db:Database.Database,projects=false){
    SELECT d.*,CASE WHEN first_ms>=@start AND last_ms<@end AND priced IN (0,requests)
     AND c.seen=d.requests AND c.mine=d.requests
     AND ${completeDailyEvidence}
-    ${projects?"AND (s.project IS NOT NULL OR s.agent<>'codex' OR s.engine IS NULL)":''}
+    ${projects?`AND (s.project IS NOT NULL OR s.agent<>'${ledgerAgent!.replaceAll("'","''")}' OR s.engine IS NULL)`:''}
     THEN 1 ELSE 0 END usable
    FROM statistics_daily d JOIN ${sources} s USING(source)
    LEFT JOIN credited c USING(source,day,template)

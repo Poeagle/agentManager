@@ -666,7 +666,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'GET /api/sessions/:id/environments': {
     input: {},
-    fields: ['current', 'environments'],
+    fields: ['current', 'environments', 'history_mode', 'preserve_settings'],
   },
   'GET /api/sessions/:id/environments/:environment/models': {
     input: {},

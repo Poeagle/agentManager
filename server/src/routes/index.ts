@@ -1,3 +1,4 @@
+import {sessionEnvironmentRoutes} from './session-environments.js';
 import {remoteInstanceRoutes} from './remote-instances.js';
 import {customerModelRoutes} from './customer-models.js';
 import {codexEnvironmentRoutes} from './codex-environments.js';
@@ -59,7 +60,7 @@ export async function registerApiWebsocket(app: FastifyInstance): Promise<void> 
 }
 
 /** Explicit route inventory shared by startup and reachability checks. */
-export const apiRoutePlugins = {remoteInstanceRoutes,codexEnvironmentRoutes,authRoutes, userRoutes, rbacRoutes, eventRoutes, hooksRoutes, sessionRoutes, tabShareRoutes, taskRoutes, streamRoutes, projectRoutes, fileRoutes, gitRoutes, agentRoutes, agentDocsRoutes, sharedKnowledgeRoutes, settingsRoutes, promptEnhancerRoutes, platformAiRoutes, skillsRoutes, userStateRoutes, scheduledTaskRoutes,notificationRoutes,workTrackingRoutes,codexProviderProxyRoutes,protocolProxyRoutes,customerModelRoutes};
+export const apiRoutePlugins = {remoteInstanceRoutes,codexEnvironmentRoutes,authRoutes, userRoutes, rbacRoutes, eventRoutes, hooksRoutes, sessionRoutes, sessionEnvironmentRoutes, tabShareRoutes, taskRoutes, streamRoutes, projectRoutes, fileRoutes, gitRoutes, agentRoutes, agentDocsRoutes, sharedKnowledgeRoutes, settingsRoutes, promptEnhancerRoutes, platformAiRoutes, skillsRoutes, userStateRoutes, scheduledTaskRoutes,notificationRoutes,workTrackingRoutes,codexProviderProxyRoutes,protocolProxyRoutes,customerModelRoutes};
 export async function registerApiRoutes(app:FastifyInstance):Promise<void> {
  for(const plugin of Object.values(apiRoutePlugins))await app.register(plugin,{prefix:'/api'});
 }

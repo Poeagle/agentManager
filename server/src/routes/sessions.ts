@@ -5,7 +5,7 @@ import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
 import {createAgentSession, startAgentSession, resolveLaunch} from '../services/agent-launch.js';
 import {canMoveAgent,projectMovePlan,projectMoveRequest} from '../services/project-move.js';
-import {transferDestination, engineTransferRequest, canSelectTransferTarget, canTransferTo} from '../services/engine-transfer.js';
+import {transferDestination, engineTransferRequest, transferCatalog, validateTransfer} from '../services/engine-transfer.js';
 import {canUseEnvironment,canUseSessionEnvironment,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
 import {agentForSession,getAgent,defaultProjectAgent} from '../services/agents/index.js';
@@ -613,10 +613,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const session = sessionManager.getSession(req.params.id), user = req.user!.id;
     if (!session || !canAccessSessionByRow(user,session)) return reply.code(404).send({error:'Session not found'});
     const {agent_id,environment_id} = req.query;
-    if (!canSelectTransferTarget(session,user,agent_id,environment_id))
-      return reply.code(403).send({error:'目标 Engine 或账号不可用'});
-    const options = await getAgent(agent_id).launch.modelOptions!(user,session.project_id ?? '',false,environment_id);
-    return {models: options.find(env=>env.environment_id===environment_id)?.models ?? []};
+    const options=await transferCatalog(session,user,agent_id,environment_id);
+    return {models:options?.models??[]};
   });
 
   for (const prepare of [false,true]) app.post<{Params:{id:string}}>(prepare ? '/sessions/:id/engine/prepare' : '/sessions/:id/engine', async(req,reply)=>{
@@ -627,11 +625,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const parsed = engineTransferRequest.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({error:'请核对来源会话、目标 Engine、模型和迁移方式'});
     const transfer = parsed.data;
-    if (transfer.expected_agent_id !== agentForSession(session).descriptor.id || transfer.expected_native_id !== nativeConversationId(session))
-      return reply.code(409).send({error:'会话已变化，请刷新后重试'});
-    if (!canTransferTo(session,user,transfer)) return reply.code(403).send({error:'请检查目标 Engine 和会话操作权限'});
-    const checked = await getAgent(transfer.agent_id).launch.validateSelection!(user,session.project_id ?? '',transfer);
-    if (!checked.preference) return reply.code(409).send({error:checked.error || '目标模型不可用'});
+    const preference=await validateTransfer(session,user,transfer);
     if (prepare) {
       reply.header('Cache-Control','private, no-store');
       const warm = getAgent(transfer.agent_id).launch.warmTransfer;
@@ -640,9 +634,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       const tools = await sessionPlatformTools(destination,false);
       if (!tools.platformToolEnvironment) return {ready:false};
       const context = sessionAgentContext(destination,{...tools,actorUserId:user,sharedAccess:true});
-      return {ready:await warm(context,transfer.expected_native_id,checked.preference)};
+      return {ready:await warm(context,transfer.expected_native_id,preference)};
     }
-    const result = await sessionManager.newSessionConversation(session.id,checked.preference,undefined,transfer.expected_native_id,
+    const result = await sessionManager.newSessionConversation(session.id,preference,undefined,transfer.expected_native_id,
       undefined,{transfer});
     if (!result.ok) return reply.code(result.submission==='unknown'?503:409).send(result);
     return {...result,session:sessionManager.getSession(session.id)};

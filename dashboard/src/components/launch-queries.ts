@@ -1,4 +1,4 @@
-import {useQuery} from '@tanstack/react-query';
+import {skipToken,useQuery} from '@tanstack/react-query';
 import {api} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
 
@@ -12,10 +12,18 @@ export function useLaunchModels(project: string | null | undefined, engine: stri
   });
 }
 
-export function useLaunchEnvironments(selector: AgentDescriptor['environmentSelector']) {
+export const accountCatalog={queryKey:['codex-environments'],queryFn:()=>api.codexEnvironments.list()};
+export const messagesCatalog={queryKey:['claude-environments'],queryFn:()=>api.claudeEnvironments.list()};
+
+// Native setup widgets are opt-in extensions. A new engine's selector
+// describes an existing session and must never select another engine's API.
+const catalogs=new Map([['codex',accountCatalog],['claude',messagesCatalog]]);
+export function launchCatalog(agent?:AgentDescriptor){
+  return agent && !agent.launch_providers ? catalogs.get(agent.id) : undefined;
+}
+export function useLaunchEnvironments(catalog?:typeof accountCatalog) {
   return useQuery({
-    queryKey: selector==='account' ? ['codex-environments'] : ['claude-environments'],
-    queryFn: async () => selector==='account' ? api.codexEnvironments.list() : api.claudeEnvironments.list(),
-    enabled: !!selector, retry: false,
+    queryKey:catalog?.queryKey??['no-launch-catalog'],
+    queryFn:catalog?.queryFn??skipToken,enabled:!!catalog,retry:false,
   });
 }

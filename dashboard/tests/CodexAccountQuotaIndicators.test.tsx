@@ -1,3 +1,6 @@
+import {builtinAgentDescriptors} from '../src/lib/agents';
+import {launchCatalog} from '../src/components/launch-queries';
+import {providerEditors} from '../src/components/provider-editors';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
@@ -993,4 +996,13 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(dialog.queryByRole('button',{name:'本轮'})).toBeNull();
   expect(dialog.getByText(/历史回执/)).toBeVisible();
   expect(fetchJSON).toHaveBeenCalledWith(expect.stringContaining('/codex/environments/provider%3Amain/insights?'),expect.anything());
+});
+
+it.each(['account','provider'] as const)('never infers native views or credentials from the %s selector',selector=>{
+  const agent={...builtinAgentDescriptors()[0],id:'other_engine',environmentSelector:selector};
+  expect(launchCatalog(agent)).toBeUndefined();
+  expect(providerEditors(agent)).toBeUndefined();
+  render(<QueryClientProvider client={client}><AgentProviderStatuses agents={[agent]} canReadAgents/></QueryClientProvider>);
+  expect(api.codexEnvironments.list).not.toHaveBeenCalled();
+  expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
 });

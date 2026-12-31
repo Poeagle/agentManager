@@ -1,14 +1,14 @@
+import {readReceiptTurns,withReceiptConnection} from './receipt-pages.js';
 import {codexAccountHandoffReason} from './quota-error.js';
-import { withCodexConnection } from './stream.js';
 import { disqualified, RetrySuperseded, instruction,retryableConversationError } from '../../conversation-retry.js';
 export async function inspectRetryThread(nativeId: string): Promise<{state:string;turn:any;queued:boolean}> {
-    return withCodexConnection(async (request) => {
+    return withReceiptConnection(async (request,paged) => {
         const current = await request('thread/read', { threadId: nativeId });
         const state = current.thread?.status?.type;
         if (state === 'notLoaded')
             return { state, turn: null, queued: false };
         const [turns, queue] = await Promise.all([
-            request('thread/turns/list', { threadId: nativeId, limit: 1, itemsView: 'summary' }),
+            readReceiptTurns(request,nativeId,1,paged),
             request('thread/queue/list', { threadId: nativeId, limit: 1 }),
         ]);
         return { state, turn: turns.data?.[0] ?? null, queued: !!queue.data?.length };
@@ -17,9 +17,9 @@ export async function inspectRetryThread(nativeId: string): Promise<{state:strin
 /** Recheck immediately before submitting on the same connection. There is no
  * transport retry: losing the response leaves the outcome explicitly unknown. */
 export async function startRetryTurn(nativeId: string, failedTurnId: string, clientId: string): Promise<string> {
-    return withCodexConnection(async (request) => {
+    return withReceiptConnection(async (request,paged) => {
         const current = await request('thread/read', { threadId: nativeId });
-        const turns = await request('thread/turns/list', { threadId: nativeId, limit: 1, itemsView: 'summary' });
+        const turns = await readReceiptTurns(request,nativeId,1,paged);
         const queue = await request('thread/queue/list', { threadId: nativeId, limit: 1 });
         const reason = disqualified(normalizeCodexRetry({ state: current.thread?.status?.type, turn: turns.data?.[0], queued: !!queue.data?.length }), failedTurnId);
         if (reason)

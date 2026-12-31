@@ -1,5 +1,5 @@
 import {inCodexThread} from './engine-context.js';
-import { getSession, reloadCodexSessionById } from '../../session-manager.js';
+import { getSession, reloadAgentSessionById } from '../../session-manager.js';
 import { isAdmin } from '../../../auth.js';
 import { readCodexRuntime } from './runtime.js';
 import { withCodexConnection } from './stream.js';
@@ -12,7 +12,7 @@ export async function ensureCodexConversationStreaming(sessionId: string): Promi
         return false;
     if ((await readCodexRuntime(session.codex_session_id)).state !== 'idle')
         return false;
-    const result = await reloadCodexSessionById(sessionId, { idleOnly: true });
+    const result = await reloadAgentSessionById(sessionId, { idleOnly: true });
     if (!result.ok)
         throw new CodexStreamingUpgradeError(result.error || '接入实时输出失败，消息尚未提交');
     try {

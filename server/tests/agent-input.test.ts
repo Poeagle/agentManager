@@ -1,3 +1,4 @@
+import * as upgradeApi from '../src/services/agents/codex/upgrade.js';
 import {codexConversationActivity} from '../src/services/agents/codex/activity.js';
 import {decorateBatches} from '../src/services/conversation-batches.js';
 import Fastify, {type FastifyInstance} from 'fastify';
@@ -409,13 +410,13 @@ describe('immediate session input',()=>{
   });
   it('upgrades an unloaded idle legacy conversation before submitting the same client identity once',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
-    const submit=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValueOnce(false).mockResolvedValueOnce(true),upgrade=vi.spyOn(manager,'ensureCodexConversationStreaming').mockResolvedValue(true);
+    const submit=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValueOnce(false).mockResolvedValueOnce(true),upgrade=vi.spyOn(upgradeApi,'ensureCodexConversationStreaming').mockResolvedValue(true);
     const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'实时输出检查',source:'conversation',client_id:'same-client'}});
     expect(response.statusCode).toBe(202);expect(upgrade).toHaveBeenCalledOnce();expect(submit.mock.calls.map(call=>call.slice(0,3))).toEqual([['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client'],['019ff001-8888-7888-8888-888888888888','实时输出检查','same-client']]);
   });
   it('reports a failed upgrade as not submitted and never pastes into a half-reloaded terminal',async()=>{
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');getDb().prepare("UPDATE sessions SET codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
-    vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(false);vi.spyOn(manager,'ensureCodexConversationStreaming').mockRejectedValue(new manager.CodexStreamingUpgradeError('版本不匹配，原会话已保留'));
+    vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(false);vi.spyOn(upgradeApi,'ensureCodexConversationStreaming').mockRejectedValue(new upgradeApi.CodexStreamingUpgradeError('版本不匹配，原会话已保留'));
     const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'检查',source:'conversation',client_id:'client'}});
     expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({submission:'rejected',error:'版本不匹配，原会话已保留'});
   });

@@ -36,7 +36,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const tabUsageQuery=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active&&!phone,retry:false});
   const query=useQuery({queryKey:['conversation-controls',sessionId],queryFn:()=>{const force=forceRefresh.current;forceRefresh.current=false;return api.agent.controls(sessionId,force);},enabled:active,refetchInterval:active?300000:false,staleTime:300000,refetchOnWindowFocus:false,retry:false});
   const selector=environmentSelector(query.data?.agent);
-  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.codexEnvironments.forSession(sessionId),enabled:active&&!phone&&!!selector,retry:false,staleTime:30000});
+  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.sessionEnvironments.forSession(sessionId),enabled:active&&!phone&&!!selector,retry:false,staleTime:30000});
   // Cache-only subscription: usage events never trigger a model/catalog/quota request.
   const liveUsage=useQuery<ConversationUsageUpdate|null>({queryKey:['conversation-usage',sessionId],queryFn:async()=>null,enabled:false});
   const refresh=()=>{forceRefresh.current=true;void query.refetch();};
@@ -110,7 +110,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   useLayoutEffect(()=>{const node=tooltipRef.current;if(!node||!modelInfo)return;const rect=node.getBoundingClientRect();if(rect.bottom>window.innerHeight-8){node.style.bottom='auto';node.style.top=`${Math.max(8,window.innerHeight-8-rect.height)}px`;}if(rect.top<8){node.style.bottom='auto';node.style.top='8px';}},[modelInfo,model,activeWindow]);
   const fastTier=model?.service_tiers?.find(tier=>tier.name.trim().toLowerCase()==='fast');
   const fastEnabled=!!fastTier&&(data?.pending?.service_tier??data?.service_tier??model?.default_service_tier)===fastTier.id;
-  const limits=selector==='account'&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
+  const limits=selector&&data?.agent?.capabilities.quota&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
   const canEdit=(feature:AgentFeature)=>data?.can_edit_features?.[feature]??data?.can_edit??false;
   const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，暂时无法压缩':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';

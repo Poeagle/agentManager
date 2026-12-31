@@ -1,3 +1,4 @@
+import {OversizedFrame,withReceiptConnection,readReceiptTurns} from './receipt-pages.js';
 import {rememberCodexTitle} from './thread-title.js';
 import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
 import {rememberCodexSettings} from './settings-state.js';
@@ -53,6 +54,7 @@ class CodexInputTargetChanged extends AgentSubmissionError {
 }
 const interruptedSocketCodes = new Set(['ECONNREFUSED','ECONNRESET','EPIPE','ENOENT','ETIMEDOUT']);
 function socketFailure(cause: NodeJS.ErrnoException, message: string): Error {
+  if(cause.code==='WS_ERR_UNSUPPORTED_MESSAGE_LENGTH')return new OversizedFrame(message);
   return interruptedSocketCodes.has(cause.code ?? '') ? new CodexConnectionLost(message) : new Error(message);
 }
 export type CodexRequest = (method:string,params:unknown)=>Promise<any>;
@@ -302,10 +304,10 @@ const submissionRetryDelays=[100,200,400,800,1600] as const;
 
 async function readCodexSubmissionReceipt(threadId:string,clientId:string):Promise<SubmissionResult> {
   if(liveCodexInput(threadId)?.clients.has(clientId))return true;
-  return withCodexConnection(async request=>{
+  return withReceiptConnection(async (request,paged)=>{
     const queue=await readCodexQueue(request,threadId).catch(()=>null);
     if(queue?.data.some(entry=>entry.clientUserMessageId===clientId))return 'queued';
-    const turns=await request('thread/turns/list',{threadId,limit:5,itemsView:'summary'});
+    const turns=await readReceiptTurns(request,threadId,5,paged);
     return Array.isArray(turns.data)&&turns.data.some((turn:{items?:Array<{type:string;clientId?:string}>})=>
       turn.items?.some(item=>item.type==='userMessage'&&item.clientId===clientId));
   });
@@ -315,7 +317,8 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
-  const attempt = (confirmTarget?: () => void) => withCodexConnection(async request => {
+  const attempt = (confirmTarget?: () => void) => withReceiptConnection(async (request,paged) => {
+    if(paged)confirmReconnect?.();
     const dispatch: CodexRequest = (method, params) => {
       confirmTarget?.();
       dispatched = true;
@@ -399,7 +402,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
       if(current.thread?.status?.type==='active'){
         // A summary retains user receipts but excludes unbounded tool output.
         // Full histories can exceed the transport limit before any input is sent.
-        const latest=live?.turnId?{data:[{id:live.turnId,status:'inProgress',items:[]}]}:await request('thread/turns/list',{threadId,limit:1,itemsView:'summary'});
+        const latest=live?.turnId?{data:[{id:live.turnId,status:'inProgress',items:[]}]}:await readReceiptTurns(request,threadId,1,paged);
         const turn=latest.data?.[0];
         if(turn?.items?.some((item:any)=>item.type==='userMessage'&&item.clientId===identity))return true;
         if(turn?.status==='inProgress'&&typeof turn.id==='string'){

@@ -1,3 +1,4 @@
+import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
@@ -141,6 +142,7 @@ async function testApp() {
   await app.register(websocket);
   app.addHook('onRequest', authHook);
   await app.register(agentRoutes, { prefix: '/api' });
+  await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
   await app.register(sessionRoutes, { prefix: '/api' });
   await app.register(codexEnvironmentRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
@@ -3109,7 +3111,7 @@ it('discovers and switches an owned Codex agent through Python and MCP without a
     const discovery = await run('search-api', '切换 Codex 账号', '--method', 'POST', '--limit', '1');
     expect(discovery.endpoints).toMatchObject([{ endpoint_id: 'POST /api/agent-docs/tabs/:id/environments', access: 'tab' }]);
     const options = await run('tab-environments', '--environment-id=' + target.id, '--', 'dev-two');
-    expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, state:'ready',default_model:'test-model',models,
+    expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, history_mode:'copy', preserve_settings:true, state:'ready',default_model:'test-model',models,
       environments: expect.arrayContaining([{ id: target.id, name: target.name, kind: 'account', enabled: true, can_control: true, system_username: 'fixture' }]) });
     expect(options.environments.find((environment: {id: string}) => environment.id === target.id)).not.toHaveProperty('connection');
     expect(readModels).toHaveBeenCalledWith(target.id);

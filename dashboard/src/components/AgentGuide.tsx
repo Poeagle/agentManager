@@ -354,7 +354,6 @@ function contextSessionCurl(baseUrl: string, context: GuideContext): string {
     project_path: context.projectPath,
     task: prompt,
     mode: 'session',
-    cli_type: 'claude',
   };
   return `curl --fail --silent --show-error \\
   -b ./agentmanager.cookies \\

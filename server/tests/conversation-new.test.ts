@@ -33,7 +33,7 @@ import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,waitForSessionLifecycle,attachTerminal} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadAgentSessionById,resumeSessionById,isSessionActive,waitForSessionLifecycle,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {AgentAccountHandoffError,AgentSubmissionError} from '../src/services/agents/submission.js';
@@ -587,7 +587,7 @@ describe('fresh conversation in the same agent',()=>{
   try {
    const result = replaces
      ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief'})
-     : operation === 'reload' ? await reloadCodexSessionById('new-test')
+     : operation === 'reload' ? await reloadAgentSessionById('new-test')
      : await compactSessionConversation('new-test',native);
    expect(result).toMatchObject({ok:true});
    if(replaces){
@@ -1275,7 +1275,7 @@ describe('environment replacement lifecycle',()=>{
   vi.spyOn(agent.runtime,'read').mockResolvedValue({state:'idle'} as any);
   vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
   const prepare=vi.spyOn(agent.launch,'prepare').mockResolvedValue({nativeId:native});
-  expect(await reloadCodexSessionById('new-test',{promoteForUser:owner})).toMatchObject({ok:true});
+  expect(await reloadAgentSessionById('new-test',{promoteForUser:owner})).toMatchObject({ok:true});
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0]).toMatchObject({nativeId:native,session:{mode:'session'},
    platformToolInstructions:expect.stringContaining('<agents_tab_identity>'),
@@ -1312,7 +1312,7 @@ describe('environment replacement lifecycle',()=>{
    }finally{await app.close();}
   }else{
    const result=operation==='resume'?await resumeSessionById('new-test')
-    :operation==='reload'?await reloadCodexSessionById('new-test')
+    :operation==='reload'?await reloadAgentSessionById('new-test')
     :await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',copiesHistory:true,prepare:async()=>fresh});
    expect(result).toMatchObject({ok:true});
   }

@@ -19,6 +19,22 @@ export function registerAgent(definition: AgentDefinition): () => void {
             throw Error(`Missing capability ${feature}: ${id}`);
     const required = (value: unknown, port: string) => { if (typeof value !== 'function')
         throw Error(`Missing agent implementation ${id}.${port}`); };
+    if (definition.descriptor.environmentSelector && !definition.environment?.session)
+        throw Error('Missing agent implementation '+id+'.environment.session');
+    if (definition.environment?.session) {
+        const {selector,historyMode}=definition.environment.session;
+        if(!['account','provider'].includes(selector)||!['copy','fresh','full'].includes(historyMode))
+            throw Error('Invalid environment switching policy: '+id);
+        for (const method of ['canUse','canControl'] as const) required(definition.environment[method], 'environment.'+method);
+        for (const method of ['list','models','preflight','switch'] as const)
+            required(definition.environment.session[method], 'environment.session.'+method);
+        required(definition.launch?.boundEnvironmentId,'launch.boundEnvironmentId');
+    }
+    if(definition.launch?.supportsAccountTransfer){
+        required(definition.environment?.canUse,'environment.canUse');
+        for(const method of ['transferEnvironments','boundEnvironmentId','modelOptions','validateSelection'] as const)
+            required(definition.launch[method],'launch.'+method);
+    }
     required(definition.runtime?.read, 'runtime.read');
     required(definition.input?.submit, 'input.submit');
     required(definition.stream?.observe, 'stream.observe');

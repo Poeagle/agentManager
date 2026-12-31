@@ -2,7 +2,13 @@
 
 7.82.0 起，`codex_account.insights` 和 `codex_account.group_insights` 在项目占比和目录明细中提供可选的 `last_active_ms`。它表示选区内最近一笔已知请求的 Unix 毫秒时间。见[项目占比查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。
 
-7.81.0 起，可用 `agent_program.list` 查询服务器支持的 Agent、程序安装状态、已装版本与最新发布时间。`agent_program.install` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/api.md#agent-程序管理)。
+7.81.0 起，可用 `agent_program.list` 查询服务器支持的 Agent、程序安装状态、已装版本与最新发布时间。`agent_program.install` 由具备设置写权限的管理员在网页执行。见[程序管理](../server/src/data/agent-skills/agent-docs/references/engine.md#agent-程序管理)。
+
+## 7.83.0 已有 agent 的账号与模型
+
+用 `agents.environments` 传 `tab_id` 查询可切换账号，追加列表里的 `environment_id` 查询已授权模型。先确认 `can_switch` 和目标的 `enabled`、`can_control`。换号使用 `agents.switch_environment`，传上一步的原生标识、目标账号和独立的请求标识。仅当 `preserve_settings` 为真时可同时省略模型和强度。
+
+`history_mode` 的 `copy` 表示复制并核验原生历史，`fresh` 表示新开并归档，`full` 表示迁移完整公开对话。完整迁移只允许满足引擎迁移权限的管理员本人操作。需要精简或清空上下文时用 `session.switch_engine`。模型快照不会主动探测上游。显式预检按目标能力检查连接或已授权目录。授权撤销、原生绑定变化或会话仍忙时不切换，结果未知时按原请求标识核对回执。
 
 ## 知识与梦境的目标项目
 

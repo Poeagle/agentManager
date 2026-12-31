@@ -5,7 +5,7 @@ import {tmpdir} from 'os';
 import {join} from 'path';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
-import {startProviderBillingSync,stopProviderBillingSync} from '../src/services/agents/provider-billing-sync.js';
+import {startProviderBillingSync,stopProviderBillingSync} from '../src/services/agents/codex/provider-billing-sync.js';
 import {applyProviderRate} from '../src/services/agents/provider-pricing.js';
 import {readAgentManagement,sealAgentSecret,updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as stream from '../src/services/agents/codex/stream.js';

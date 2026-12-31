@@ -61,7 +61,7 @@ const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
 }).strict();
-export const environmentId = z.string().regex(/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/);
+export const environmentId = z.string().min(1).max(256).regex(/^(?!\.{1,2}$)[^\s\x00-\x1f\x7f/\\?#%]+$/);
 const switchTabEnvironment = z.strictObject({
   request_id: tabId,
   environment_id: environmentId,

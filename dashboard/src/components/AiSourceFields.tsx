@@ -1,14 +1,17 @@
+import {isNativeClient} from '../lib/ai-source';
 import {useId,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Bot,CheckCircle2,Code2,Globe,RefreshCw,Terminal,AlertCircle} from 'lucide-react';
 import {fetchJSON} from '../lib/api';
 import type {AiSource,AiClientDiscovery} from '../lib/ai-source';
 import './AiSourceFields.css';
-const sources=[{kind:'codex',name:'Codex',description:'使用服务器登录',Icon:Bot},{kind:'claude',name:'Claude',description:'使用服务器登录',Icon:Terminal},{kind:'api',name:'外部 API',description:'连接模型服务',Icon:Globe},{kind:'command',name:'自定义适配器',description:'其他已接入程序',Icon:Code2}] as const;
+const defaults=[{kind:'codex',name:'Codex',description:'使用服务器登录',Icon:Bot},{kind:'claude',name:'Claude',description:'使用服务器登录',Icon:Terminal},{kind:'api',name:'外部 API',description:'连接模型服务',Icon:Globe},{kind:'command',name:'自定义适配器',description:'其他已接入程序',Icon:Code2}] as const;
 export function AiSourceFields({value,onChange,disabled=false,model,onModelChange}:{value?:AiSource;onChange:(value:AiSource,defaultModel?:string)=>void;disabled?:boolean;model?:string;onModelChange?:(model:string)=>void}) {
  const source=value||{kind:'api'},force=useRef(false),group=useId(),[manualFor,setManualFor]=useState<string|null>(null);
  const query=useQuery({queryKey:['ai-sources','discovery'],queryFn:({signal})=>{const refresh=force.current;force.current=false;return fetchJSON<{clients:AiClientDiscovery[]}>(`/ai-sources${refresh?'?refresh=true':''}`,{signal});},staleTime:60000,retry:false,refetchOnWindowFocus:false});
- const client=query.data?.clients.find(client=>client.kind===source.kind),local=source.kind==='codex'||source.kind==='claude',clientModels=client?.models||[];
+ const sources=[...defaults,...(query.data?.clients??[]).filter(item=>isNativeClient(item)&&!defaults.some(source=>source.kind===item.kind))
+  .map(({kind})=>({kind,name:kind,description:'使用服务器登录',Icon:Terminal}))];
+ const client=query.data?.clients.find(client=>client.kind===source.kind),local=isNativeClient(source),clientModels=client?.models||[];
  const custom=!!source.executable?.trim()&&source.executable!==source.kind&&source.executable!==client?.executable;
  const manual=manualFor===source.kind||!!(client&&model&&!clientModels.some(item=>item.id===model));
  const login=client?.login==='detected',credentials=client?.credential_source==='environment'?'已检测到服务器 API 凭据':'已检测到本地登录信息';

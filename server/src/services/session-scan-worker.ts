@@ -1,7 +1,6 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {hasStatisticsDatabase} from '../db/statistics-database.js';
-import {type ScannerQuery} from './session-scanner.js';
-import {listClaudeSessions} from './claude-history.js';
+import {projectConversations,type ScannerQuery} from './session-scanner.js';
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {canUseSessionEnvironment} from './agents/environment-access.js';
@@ -70,7 +69,7 @@ async function scheduleSlice<T>(fn:()=>Promise<T>){
 
 parentPort!.on('message',async({id,query}:{id:number;query:ScannerQuery})=>{
   try {
-    const result='archive' in query?{archive:await schedule(async()=>listClaudeSessions(query.archive))}:await run(query);
+    const result='archive' in query?{archive:await schedule(async()=>projectConversations(query.agent,query.archive))}:await run(query);
     parentPort!.postMessage({id,result});
   } catch(error){
     const code=(error as NodeJS.ErrnoException).code;

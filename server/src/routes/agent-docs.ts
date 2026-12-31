@@ -1,3 +1,4 @@
+import {sessionEnvironment} from '../services/engine-transfer.js';
 import {remoteLinks} from './remote-instances.js';
 import {remoteSend} from '../services/remote-links.js';
 import {resourceMeter,batchMeter,captureBatchMeter,canMeasure,recentReviews} from '../services/agent-resource-meter.js';
@@ -1565,22 +1566,22 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = z.strictObject({ environment_id: environmentId.optional() }).safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的环境标识' });
       const scope = readActor(req), target = accessibleOwnedTab(scope.userId, req.params.id);
-      if (!target || agentForSession(target).descriptor.environmentSelector !== 'account') return reply.code(404).send({ error: '找不到可访问的 Codex agent' });
+      if (!target || !sessionEnvironment(target,scope.userId)) return reply.code(404).send({ error: '找不到可访问且支持换号的 agent' });
       const path = `/api/sessions/${encodeURIComponent(target.id)}/environments`;
       const native = nativeConversationId(target);
       const binding = target.agent_environment_id;
       const read = async (url: string) => platformApi(app, scope.userId, 'GET', url);
       try {
-        const { current, environments } = await read(path) as { current: string;
+        const { current, environments, history_mode, preserve_settings } = await read(path) as { current: string; history_mode:string; preserve_settings:boolean;
           environments: Array<{ id: string; name: string; kind: string; enabled: boolean; can_control: boolean; system_username?: string }> };
         const { environment_id } = query.data;
         if (environment_id && !environments.some(item => item.id === environment_id && item.enabled && item.can_control))
           return reply.code(403).send({ error: '无权控制目标账号或账号已停用' });
         const catalog = environment_id ? await read(`${path}/${encodeURIComponent(environment_id)}/models`) : undefined;
         const latest = accessibleOwnedTab(scope.userId, target.id);
-        if (!latest || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
+        if (!latest || agentForSession(latest)!==agentForSession(target) || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
           return reply.code(409).send({ error: 'agent 已切换对话或账号，请重新读取' });
-        return { tab_id: target.id, current, native_id: native, can_switch: !!native && canControlTab(scope, latest),
+        return { tab_id: target.id, current, native_id: native, history_mode, preserve_settings, can_switch: !!native && canControlTab(scope, latest),
           environments: environments.map(({ id, name, kind, enabled, can_control, system_username }) =>
             ({ id, name, kind, enabled, can_control, ...(system_username && {system_username}) })),
           ...(catalog ? { environment_id, models: catalog.models, default_model: catalog.default_model,
@@ -1595,16 +1596,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post<{ Params: { id: string } }>('/tabs/:id/environments', async (req, reply) => {
       const parsed = switchTabEnvironment.safeParse(req.body);
       if (!tabId.safeParse(req.params.id).success)
-        return reply.code(400).send({ error: '无效的 Codex 换号请求', fields: ['tab_id'] });
+        return reply.code(400).send({ error: '无效的换号请求', fields: ['tab_id'] });
       if (!parsed.success) {
-        return reply.code(400).send({ error: '无效的 Codex 换号请求。覆盖设置时须同时提供 model 和 effort。', fields: inputErrorFields(parsed.error) });
+        return reply.code(400).send({ error: '无效的换号请求。覆盖设置时须同时提供 model 和 effort。', fields: inputErrorFields(parsed.error) });
       }
       const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'switch-tab-environment', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
-        if (!target || agentForSession(target).descriptor.environmentSelector !== 'account' || !canControlTab(scope, target))
-          return rejected('仅可切换自己有权控制的活动 Codex agent');
+        if (!target || !sessionEnvironment(target,scope.userId) || !canControlTab(scope, target))
+          return rejected('仅可切换自己有权控制且支持换号的活动 agent');
         const { request_id, tab_id, ...selection } = input;
         const current = sourceExecution(target).environment_id;
         if (nativeConversationId(target) !== selection.expected_native_id)

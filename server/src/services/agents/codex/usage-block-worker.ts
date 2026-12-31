@@ -1,8 +1,8 @@
 import {parentPort} from 'node:worker_threads';
 import {inflateRawSync} from 'node:zlib';
-import type {UsageRank} from '../shared/account-metrics.js';
-import type {UsageReport} from './agents/codex/usage-reports.js';
-import {accumulateRanks,type ProjectUsage,type RankRange} from './agents/codex/usage-blocks.js';
+import type {UsageRank} from '../../../shared/account-metrics.js';
+import type {UsageReport} from './usage-reports.js';
+import {accumulateRanks,type ProjectUsage,type RankRange} from './usage-blocks.js';
 
 type Row=UsageReport['rows'][number];
 export type BlockQuery=

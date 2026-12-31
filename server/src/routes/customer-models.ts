@@ -41,7 +41,7 @@ import { customerCalls, callContent, captureCustomerCall } from '../services/age
 import { restoreCustomerKey } from '../services/agents/customer-models.js';
 import { ModelSetupError, retryAfter } from '../services/agents/model-source.js';
 import { chatRequest, chatCompletion, chatStream } from '../services/agents/customer-chat.js';
-import { monitorModelUsage } from '../services/agents/stdio/usage.js';
+import { monitorModelUsage } from '../services/agents/model-usage.js';
 
 const management = '/agent-management/customer-keys';
 const base = '/v1';

@@ -3,7 +3,8 @@ import {readTabUsageReport,readSessionListUsage} from './session-statistics.js';
 import type {TabUsageReportQuery,UsageReportPage} from './session-usage-report.js';
 import {createServiceReader} from './service-reader.js';
 import { dailyAccess, localDayBounds, readDailyUserUsage, type DailyOptions, type DailySnapshot } from './user-daily-usage.js';
-import { dailyQuotaSnapshot, type DailyQuotaSnapshot } from './agents/codex/usage-reports.js';
+import {dailyLedger} from './agents/index.js';
+type DailyQuotaSnapshot=ReturnType<Awaited<ReturnType<typeof dailyLedger.reports>>['dailyQuotaSnapshot']>;
 import { readTabUsage } from './session-tab-usage.js';
 import { sessionReadBinding } from './session-identity.js';
 
@@ -36,7 +37,7 @@ export async function queryDailyUsage(owner:string,timezone:string,options:Daily
   if(!readers)return readDailyUserUsage(owner,timezone,options);
   const now=options.now??Date.now();
   const bounds=localDayBounds(timezone,now);
-  const quota=dailyQuotaSnapshot(bounds);
+  const quota=(await dailyLedger.reports()).dailyQuotaSnapshot(bounds);
   const key=JSON.stringify(['daily',owner,timezone,options,bounds.start_at,quota.revision]);
   const result=await readers.daily.run(key,{kind:'daily',owner,timezone,options:{...options,now},quota});
   if(result.kind!=='daily')throw unavailable();

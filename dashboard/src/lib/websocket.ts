@@ -1,3 +1,5 @@
+import {accountEvents, accountQueryGroups, DAILY_USAGE_QUERY_KEY, type AccountGroup} from './account-events';
+export {DAILY_USAGE_QUERY_KEY};
 import { applyWorkspaceTabState, WORKSPACE_STATE_QUERY_KEY } from './workspace-state';
 import { create } from 'zustand';
 import { focusManager, type QueryClient } from '@tanstack/react-query';
@@ -6,15 +8,9 @@ import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceRes
 import {cacheSessionRuntimes, switchingLocally, type RuntimeUpdate} from './session-runtime-cache';
 
 let queryClientRef: QueryClient | null = null;
-export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
 let dailyUsageTimer: ReturnType<typeof setTimeout> | undefined;
 const providerTimers=new Map<string,ReturnType<typeof setTimeout>>();
-const codexQueryGroups = {
-  account: [['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance'], ['claude-balance']],
-  insights: [['codex-insights'], ['codex-group-insights'], DAILY_USAGE_QUERY_KEY],
-} as const;
-type CodexQueryGroup = keyof typeof codexQueryGroups;
-const codexRefreshTimers: Partial<Record<CodexQueryGroup, ReturnType<typeof setTimeout>>> = {};
+const accountRefreshTimers: Partial<Record<AccountGroup, ReturnType<typeof setTimeout>>> = {};
 
 // An invalidated but unobserved result would otherwise render on the next
 // open before its replacement arrives. Removing it also cancels late reads.
@@ -50,10 +46,10 @@ function refreshDailyUsage(userId?: string) {
   refreshUsage(userId ? [...DAILY_USAGE_QUERY_KEY,userId] : DAILY_USAGE_QUERY_KEY,true);
 }
 
-function refreshCodexQueries(group: CodexQueryGroup) {
-  clearTimeout(codexRefreshTimers[group]);
-  delete codexRefreshTimers[group];
-  for (const queryKey of codexQueryGroups[group]) {
+function refreshAccountQueries(group: AccountGroup) {
+  clearTimeout(accountRefreshTimers[group]);
+  delete accountRefreshTimers[group];
+  for (const queryKey of accountQueryGroups[group]) {
     if(group==='insights'){
       refreshUsage(queryKey,queryKey===DAILY_USAGE_QUERY_KEY);
       continue;
@@ -63,9 +59,9 @@ function refreshCodexQueries(group: CodexQueryGroup) {
   }
 }
 
-function scheduleCodexRefresh(group: CodexQueryGroup) {
+function scheduleAccountRefresh(group: AccountGroup) {
   // Combine updates from accounts collected together without postponing the refresh.
-  codexRefreshTimers[group] ??= setTimeout(() => refreshCodexQueries(group), 50);
+  accountRefreshTimers[group] ??= setTimeout(() => refreshAccountQueries(group), 50);
 }
 
 let knowledgeCardsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -106,8 +102,8 @@ export function setQueryClient(qc: QueryClient) {
   clearTimeout(dailyUsageTimer);
   dailyUsageTimer = undefined;
   for (const group of ['account', 'insights'] as const) {
-    clearTimeout(codexRefreshTimers[group]);
-    delete codexRefreshTimers[group];
+    clearTimeout(accountRefreshTimers[group]);
+    delete accountRefreshTimers[group];
   }
   queryClientRef = qc;
 }
@@ -344,8 +340,8 @@ export function connectStream() {
     }
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
-    refreshCodexQueries('account');
-    refreshCodexQueries('insights');
+    refreshAccountQueries('account');
+    refreshAccountQueries('insights');
     clearTimeout(dailyUsageTimer);
     dailyUsageTimer = undefined;
     refreshDailyUsage();
@@ -363,20 +359,19 @@ export function connectStream() {
 
       // Heartbeat / handshake frames are keepalive only — nothing to render.
       if (event.type === 'ping' || event.type === 'connected') return;
-      if (event.type === 'codex.account-status.updated') {
-        scheduleCodexRefresh('account');
-        return;
-      }
-      if (event.type === 'codex.insights.updated') {
-        scheduleCodexRefresh('insights');
+      const group=accountEvents.get(event.type);
+      if(group){
+        scheduleAccountRefresh(group);
         return;
       }
       if(event.type==='provider.usage.updated'){
         const {agent,environment}=JSON.parse(event.data||'{}');
-        if(agent==='claude'&&typeof environment==='string'&&!providerTimers.has(environment)){
-          providerTimers.set(environment,setTimeout(()=>{
-            providerTimers.delete(environment);
-            const queryKey=['claude-insights',environment];
+        if(typeof agent!=='string'||!agent||typeof environment!=='string'||!environment)return;
+        const queryKey=[agent+'-insights',environment];
+        const key=JSON.stringify(queryKey);
+        if(!providerTimers.has(key)){
+          providerTimers.set(key,setTimeout(()=>{
+            providerTimers.delete(key);
             void queryClientRef?.cancelQueries({queryKey});
             void queryClientRef?.invalidateQueries({queryKey,refetchType:focusManager.isFocused()?'active':'none'});
           },1500));

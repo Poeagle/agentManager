@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  cliTypeFromArgv,
-  codexRolloutCandidateFromPrefix,
-  codexSessionIdFromOpenTargets,
-  explicitClaudeSessionId,
-  nativeConversationId,
-  selectCodexRolloutCandidate,
-  selectClaudeSessionCandidate,
-} from '../src/services/session-identity.js';
+import {cliTypeFromArgv,nativeConversationId} from '../src/services/session-identity.js';
+import {explicitClaudeSessionId,selectClaudeSessionCandidate} from '../src/services/agents/claude/identity-parsing.js';
+import {codexRolloutCandidateFromPrefix,codexSessionIdFromOpenTargets,selectCodexRolloutCandidate} from '../src/services/agents/codex/identity-parsing.js';
 
 const CODEX_ID = '019f7f9d-6ad7-7110-8615-8410399fd932';
 const CLAUDE_ID = '766a36a0-959f-4544-a2b4-487f542e847a';

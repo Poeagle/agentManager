@@ -1,3 +1,4 @@
+import {isNativeClient} from '../lib/ai-source';
 import {RemoteInstances} from './RemoteInstances';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {AuxiliaryModel} from './AuxiliaryModel';
@@ -427,7 +428,7 @@ function PromptEnhancerSettings({ readOnly }: { readOnly: boolean }) {
   const [endpoint, setEndpoint] = useState('');
   const [source,setSource]=useState<AiSource>({kind:'api'});
   const local=source.kind!=='api';
-  const native=source.kind==='codex'||source.kind==='claude';
+  const native=isNativeClient(source);
   const [model, setModel] = useState('');
   const [mode, setMode] = useState<PromptEnhancerMode>('standard');
   const [contextRounds, setContextRounds] = useState('3');

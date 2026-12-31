@@ -1,3 +1,5 @@
+import {nativeConversationId} from './session-identity.js';
+import type {SessionEnvironmentPort} from './agents/types.js';
 import { keyInventory, uniqueKeyChoices } from './agents/api-keys.js';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
@@ -60,6 +62,70 @@ export function canSelectTransferTarget(session:Session,userId:string,agent:stri
   const scope = agentForSession(session).descriptor.id === agent ? 'current' : 'other';
   return engineTargets(session,userId,scope,undefined,agent).some(engine=>engine.id===agent &&
     engine.environments.some(env=>env.id===environment));
+}
+
+export async function transferCatalog(session:Session,user:string,agent:string,environment:string){
+  if(!canSelectTransferTarget(session,user,agent,environment))
+    throw Object.assign(Error('目标 Engine 或账号不可用'),{statusCode:403});
+  const choices=await getAgent(agent).launch.modelOptions!(user,session.project_id??'',false,environment);
+  return choices.find(env=>env.environment_id===environment);
+}
+
+export async function validateTransfer(session:Session,user:string,transfer:EngineTransfer){
+  if(transfer.expected_agent_id!==agentForSession(session).descriptor.id||transfer.expected_native_id!==nativeConversationId(session))
+    throw Object.assign(Error('会话已变化，请刷新后重试'),{statusCode:409});
+  if(!canTransferTo(session,user,transfer))
+    throw Object.assign(Error('请检查目标 Engine 和会话操作权限'),{statusCode:403});
+  const checked=await getAgent(transfer.agent_id).launch.validateSelection!(user,session.project_id??'',transfer);
+  if(!checked.preference)throw Object.assign(Error(checked.error||'目标模型不可用'),{statusCode:409});
+  return checked.preference;
+}
+
+// A same-engine migration uses the exact target set, validation and lifecycle
+// of the engine picker. Never silently shorten history to fit a target.
+export function sessionEnvironment(session:Session,user:string):SessionEnvironmentPort|undefined {
+  const agent=agentForSession(session);
+  if(agent.environment?.session)return agent.environment.session;
+  if(!agent.launch.supportsAccountTransfer)return;
+  const id=agent.descriptor.id;
+  return {
+    selector:'account',historyMode:'full',
+    list(){
+      const current=agent.launch.boundEnvironmentId!(session);
+      const destinations=engineTargets(session,user,'current',undefined,id)[0]?.environments??[];
+      return [
+        ...(current?[{id:current,name:agent.identity.accountLabel?.(session)??current,kind:'provider',enabled:true,can_control:false}]:[]),
+        ...destinations.map(({id,name})=>({id,name,kind:'provider',enabled:true,can_control:true})),
+      ];
+    },
+    async models(environment){
+      const target=await transferCatalog(session,user,id,environment);
+      const models=(target?.models??[]).map(m=>({
+        model:m.model_id,name:m.model_id,description:'',provider:m.provider,
+        efforts:m.reasoning_efforts.map(value=>({value,description:''})),
+        defaultEffort:m.default_reasoning_effort??'',
+      }));
+      return {models,state:models.length?'ready':'unavailable',default_model:target?.default_model_id??null,checked_at:null};
+    },
+    async preflight(environment,_path,model){
+      const {models}=await this.models(environment);
+      const ok=models.some(m=>!model||m.model===model);
+      return {ok,models,checks:[{stage:'models',ok,message:ok?'已核对授权模型目录':'目标模型不可用'}]};
+    },
+    async switch(_session,_user,environment,preference,expected){
+      if(!expected||!preference||preference.provider||preference.service_tier)
+        throw Object.assign(Error('请指定原生会话标识和目标模型'),{statusCode:400});
+      const parsed=engineTransferRequest.safeParse({
+        expected_native_id:expected,expected_agent_id:id,agent_id:id,environment_id:environment,
+        model_id:preference.model,reasoning_effort:preference.effort||undefined,mode:'full',
+      });
+      if(!parsed.success)throw Object.assign(Error('请核对模型和目标账号'),{statusCode:400});
+      const transfer=parsed.data;
+      const selection=await validateTransfer(session,user,transfer);
+      const {newSessionConversation}=await import('./session-manager.js');
+      return newSessionConversation(session.id,selection,undefined,expected,undefined,{transfer});
+    },
+  };
 }
 
 export function saveEngineHistory(sessionId: string, nativeId: string, history: string, source: string, mode: EngineTransfer['mode']) {

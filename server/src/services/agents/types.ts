@@ -688,7 +688,16 @@ export interface AgentFileHistoryPort {
     assistant: string;
   }>;
 }
+export interface ProjectConversation {
+  nativeId:string;
+  title:string;
+  startTime:string|null;
+  lastActivity:number;
+  sizeBytes:number;
+  model:string|null;
+}
 export interface AgentHistoryPort {
+  listProject?(path:string):ProjectConversation[];
   read(
     context: AgentContext,
     query: AgentHistoryQuery,
@@ -817,7 +826,27 @@ export interface AgentRetryPort {
 export interface AgentControlResult extends ModelPreference {
   pending?: boolean;
 }
+export interface EnvironmentModels {
+  models:AgentModel[];
+  state:'pending'|'ready'|'stale'|'unavailable';
+  default_model:string|null;
+  checked_at:string|null;
+}
+export interface SessionEnvironmentPort {
+  selector: 'account' | 'provider';
+  historyMode:'copy'|'fresh'|'full';
+  preserveSettings?: boolean;
+  validId?(id:string):boolean;
+  list(user:string):Array<{id:string; name:string; enabled:boolean; kind:string; can_control:boolean; api_key_id?:string}>;
+  models(id:string):EnvironmentModels|Promise<EnvironmentModels>;
+  preflight(id:string,projectPath?:string,model?:string):Promise<{ok:boolean;checks:Array<{stage:string;ok:boolean;message:string}>;models?:AgentModel[]}>;
+  switch(session:AgentSession & {id:string},user:string,id:string,preference:ModelPreference|undefined,expected?:string):
+    Promise<{ok:boolean;error?:string;submission?:string;history_id?:string}>;
+}
+
 export interface AgentEnvironmentPort {
+  /** Account changes on the bound engine. Cross-engine migration has a separate lifecycle. */
+  session?: SessionEnvironmentPort;
   choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string;reasoning_efforts?:Record<string,string[]>}>;
   /** Check access when an implicit account has no persisted environment ID. */
   canUseDefault?(userId: string): boolean;

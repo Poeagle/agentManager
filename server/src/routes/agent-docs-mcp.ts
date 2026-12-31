@@ -328,7 +328,7 @@ const agents = z.strictObject({
   execution: create.shape.execution.describe('Omit on create for launch defaults. Create with reasoning_effort alone if the default model supports it. Codex also needs model_id. update_controls accepts one or more of model_id, reasoning_effort, service_tier.'),
   environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Enabled ID with can_control=true from environments. Pass back for models or switch_environment.'),
   expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
-  model: switchTabEnvironment.shape.model.describe('Omit both to keep current settings or use model and effort from target catalog.'),
+  model: switchTabEnvironment.shape.model.describe('Supply model and effort from the target catalog. Omit both only if environments returns preserve_settings=true.'),
   effort: switchTabEnvironment.shape.effort.describe('Only with model in switch_environment.'),
   provider: switchTabEnvironment.shape.provider.describe('Only with model and effort.'),
   name: create.shape.name.optional().describe('Required name for a new child agent.'),
