@@ -9,6 +9,8 @@ export const AGENT_FEATURES = [
   "history",
   "runtime",
   "input",
+  "immediateInput",
+  "followUpInput",
   "cancelQueuedInput",
   "stream",
   "controls",
@@ -22,6 +24,7 @@ export const AGENT_FEATURES = [
   "stopTurn",
   "questions",
   "usage",
+  "contextBreakdown",
   "statistics",
   "retry",
   "launch",
@@ -334,7 +337,7 @@ export interface AgentContext {
   /** Carry a bounded public handoff when starting in another project. */
   projectMoveBrief?: string;
   sourceProjectPath?: string;
-  engineTransfer?: { preference: ModelPreference; history: string };
+  engineTransfer?: { sourceNativeId?: string; preference: ModelPreference; history: string };
   /** Session-scoped roots an adapter can pass to native Skill discovery. */
   platformSkillDirectories?: string[];
   environmentAccess?: (environmentId: string) => boolean;
@@ -734,12 +737,7 @@ export interface AgentTelemetryPort {
   }>;
 }
 /** Native occupancy and estimated text categories have distinct denominators. */
-export interface AgentContextBreakdown {
-  source:'jsonl';exact:false;method:'characters_div_3';checked_at:string;
-  observed_at:string|null;model:string|null;usage:AgentControls['usage'];
-  partial:boolean;warnings:string[];files_read:number;records_read:number;bytes_read:number;compactions:number;
-  categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
-}
+export type AgentContextBreakdown = import('../../shared/context-breakdown.js').ContextBreakdown<AgentControls['usage']>;
 export interface AgentStatisticsPort {
   /** Allocate observed weekly quota to this subscription's recorded cost for whole hours. */
   estimateQuotaShare?(environment:string, bounds:{start_at:string;end_at:string}, usd:number, segment:{source:string;after:number;through:number}):Promise<number|null>;
@@ -809,7 +807,9 @@ export interface AgentInputPort {
   supportsInitialClientIdentity?: boolean;
   /** This adapter can submit a follow-up without interrupting or steering the active turn. */
   supportsFollowUp?: boolean;
-  /** Can submit immediately or reject without placing input in a queue. */
+  /** Accept a new handoff turn when idle. If another turn wins the race, reject without queueing. */
+  supportsIdleHandoff?: boolean;
+  /** Can also accept an immediate handoff during an active turn without queueing. */
   supportsImmediate?: boolean;
   /** Whether the current conversation has pending follow-ups that must finish before rotation. */
   hasQueuedFollowUp?(context: AgentContext): Promise<boolean>;
@@ -928,6 +928,8 @@ export interface AgentLaunchPort {
     warm(scope: IdleLaunchScope,count?:number): Promise<boolean>;
     claim(scope: IdleLaunchScope): IdleLaunch | undefined;
   };
+  /** Browser-only speculation. Never attach a task, imported history or a new binding. */
+  warmTransfer?(context: AgentContext, sourceNativeId: string, preference: ModelPreference): Promise<boolean>;
   /** An opt-in target must prepare without submitting a task and preserve imported context. */
   transferEnvironments?(userId: string): Array<{id: string; name: string; defaultModel?: string; api_key_id?: string}>;
   /** The adapter can start a separate native conversation under another account of the same engine. */

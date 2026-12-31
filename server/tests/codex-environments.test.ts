@@ -272,6 +272,27 @@ describe('Codex account environments and platform ACLs',()=>{
       agent_environment_id:'native',created_by_user_id:other.id} as any)).toBe(true);
   }finally{vi.unstubAllEnvs();}
  });
+ it.each(['claude','freehand'])('accepts the advertised shared %s Key ID for a Codex switch, retaining ownership checks',async agent=>{
+  updateAgentManagement(agent,state=>({...state,providers:[{
+   id:'shared',name:'Shared',kind:'api',enabled:true,fields:{baseUrl:'https://fixture.invalid/v1',models:['m']},
+  }]}));
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+   .run('agent_management_'+agent+'_provider_secret:shared',sealAgentSecret('fixture',agent+'-provider:shared'));
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('shared-menu','p','task','running','session','codex',?)").run(admin.id);
+  const headers={cookie:cookies.admin};
+  const menu=await app.inject({url:'/api/sessions/shared-menu/environments',headers});
+  const target=menu.json().environments.find((e:{id:string})=>e.id.startsWith('provider:_'));
+  expect(target).toMatchObject({can_control:true});
+  const url='/api/sessions/shared-menu/environment';
+  const payload={environment_id:target.id,model:'m',effort:'high',expected_native_id:'old'};
+  const transfer=vi.spyOn(await import('../src/services/agents/codex/environment-transfer.js'),'transferCodexEnvironment').mockResolvedValue({ok:true});
+  const change=(cookie:string,environment_id=target.id)=>app.inject({method:'POST',url,headers:{cookie},payload:{...payload,environment_id}});
+  expect((await change(cookies.other)).statusCode).toBe(404);
+  expect((await change(cookies.admin,'provider:_unknown')).statusCode).toBe(400);
+  expect(transfer).not.toHaveBeenCalled();
+  expect((await change(cookies.admin)).statusCode).toBe(200);
+  expect(transfer).toHaveBeenCalledExactlyOnceWith('shared-menu',admin.id,target.id,{model:'m',effort:'high'},'old');
+ });
  it('reads target models from a background snapshot without connecting from the session picker', async () => {
   const account = await create();
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('chooser','p','task','running','session','codex',?)").run(owner.id);
@@ -285,6 +306,11 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(response.json()).toMatchObject({models:[],state:'pending',checked_at:null});
   expect(connect).not.toHaveBeenCalled();
   expect(transport.ensureAccountTransport).not.toHaveBeenCalled();
+  const preflight = (cookie:string) => app.inject({method:'POST',url:url.replace(/models$/, 'preflight'),headers:{cookie}});
+  expect((await preflight(cookies.other)).statusCode).toBe(404);
+  expect(connect).not.toHaveBeenCalled();
+  connect.mockImplementationOnce(async action => action(async () => ({account:{type:'chatgpt'}}),{userAgent:null}));
+  expect((await preflight(cookies.owner)).json()).toMatchObject({ok:true,models:[{model:'cached-model'}]});
   const { refreshEngineModelCatalog } = await import('../src/services/agents/codex/engine-balance.js');
   connect.mockRejectedValueOnce(Error('fixture cold engine'));
   await refreshEngineModelCatalog(account.id);

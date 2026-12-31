@@ -25,6 +25,10 @@ export function toolPath() {
     .join(delimiter);
 }
 type Pending = { card: ConversationInteraction; interaction: Interaction; rpcId: string | number };
+function initialPrompt(context: AgentContext, history?: string) {
+  return [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');
+}
+
 export class Runtime implements Events {
   private rpc?: Rpc;
   private gateway?: Gateway;
@@ -78,7 +82,7 @@ export class Runtime implements Events {
     // Native history already has the launch catalogue. Refresh only changed guidance on resume.
     this.prefix = this.messages.length
       ? (current && current!==platformRecordGuidance(saved ?? '') ? current : '')
-      : [context.platformSkillInstructions, context.projectMoveBrief, history && `以下为已迁移的公开历史，仅供参考。请以最后的新消息为准。\n<history>\n${history}\n</history>`].filter(Boolean).join('\n\n');
+      : initialPrompt(context,history);
   }
   isBlank() {
     return !!this.rpc && !!this.remote && !this.retired && !this.stopping && !this.starting &&
@@ -94,7 +98,7 @@ export class Runtime implements Events {
     const current = this.context;
     if (!this.isBlank() || current.session.id !== c.session.id || current.projectPath !== c.projectPath ||
         current.session.created_by_user_id !== c.session.created_by_user_id ||
-        current.session.project_id !== c.session.project_id || c.projectMoveBrief || c.engineTransfer ||
+        current.session.project_id !== c.session.project_id || c.projectMoveBrief ||
         current.session.agent_environment_id !== c.session.agent_environment_id ||
         current.platformToolEnvironment?.AGENT_MANAGER_MCP_URL !== c.platformToolEnvironment?.AGENT_MANAGER_MCP_URL ||
         current.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION !== c.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION)
@@ -107,7 +111,7 @@ export class Runtime implements Events {
     current.session = c.session;
     current.environmentAccess = c.environmentAccess;
     current.platformSkillInstructions = c.platformSkillInstructions;
-    this.prefix = c.platformSkillInstructions ?? '';
+    this.prefix = initialPrompt(c,c.engineTransfer?.history);
     this.scheduleIdle();
     return true;
   }
@@ -514,7 +518,7 @@ export class Runtime implements Events {
         ? this.usage.finishStep(message.turn_id, message.id, this.started, now())
         : this.usage.snapshot(message.turn_id, message.id, this.started, now());
     }
-    const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model);
+    const sequence = this.journal.save(message, this.usage?.last, this.gateway?.model, this.usage?.visible);
     if (message.statistics) message.statistics.sequence = sequence;
     message = { ...message, sequence };
     this.messages = [...this.messages.slice(-31), message];

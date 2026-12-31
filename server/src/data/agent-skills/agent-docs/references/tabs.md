@@ -8,7 +8,7 @@
 
 ## 查找现有 agent
 
-`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。
+`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_delete` 和 `parent_tab_id`。默认查找活跃 agent。`can_receive` 表示当前可发送新输入。对不支持插话的引擎，仅确认空闲可接收时为真。[原任务回执](messages.md#状态解释)可单独入箱。用 `--children` 只查当前 agent 创建的直属子 agent，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的 agent，适合按名称定位要清理的历史会话。直接由用户创建的 agent 其父级为空。子 agent 的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时传入 `cursor` 读取下一页。
 
 ```sh
 python3 scripts/platform_api.py list-tabs

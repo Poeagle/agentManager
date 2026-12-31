@@ -4,7 +4,7 @@ import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agen
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
 import {checkProjectMove, finishProjectMove, type ProjectMove} from './project-move.js';
-import {canTransferTo, prepareEngineHistory, saveEngineHistory, type EngineTransfer} from './engine-transfer.js';
+import {transferDestination, canTransferTo, prepareEngineHistory, saveEngineHistory, type EngineTransfer} from './engine-transfer.js';
 import {
   canHandoffSessionAccount,canReplaceAgentConversation,presentAgentSession,saveManagedKnowledgeContext,sessionAgentContext,
   sessionAgentHost,sessionHandoffTargets,sessionPlatformTools,sessionWorkspacePath,trySessionHandoffTargets,
@@ -554,11 +554,7 @@ export function newSessionConversation(
     if (transfer && (!preference || expectedNativeId !== transfer.expected_native_id))
       return {ok:false,error:'缺少目标模型或来源会话信息'};
     const target = transfer ? getAgent(transfer.agent_id) : adapter;
-    const targetSession = transfer ? {
-      ...session, agent_id: transfer.agent_id, cli_type: transfer.agent_id, agent: target.descriptor,
-      agent_environment_id: transfer.environment_id, agent_session_host: 'managed' as const,
-      native_session_id: null, codex_session_id: null, claude_session_id: null,
-    } : undefined;
+    const targetSession = transfer ? transferDestination(session,transfer) : undefined;
     let imported = '';
     const checkTransfer = () => {
       if (!transfer) return;
@@ -604,7 +600,9 @@ export function newSessionConversation(
     let memoryUnavailable = false, usageIncomplete = false;
     // Only environment changes and full history transfers keep the source binding.
     const keepSource = !!replacement || transfer?.mode === 'full';
-    const archiveInBackground = options?.deferArchive && !keepSource;
+    // Brief/empty transfers already prepared the handoff. The deletion queue
+    // archives the source and flushes its facts before purging either copy.
+    const archiveInBackground = !keepSource && (!!transfer || options?.deferArchive);
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     let checkHandoffAccess:(()=>void)|undefined;
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
@@ -637,6 +635,7 @@ export function newSessionConversation(
       if(setLaunchStatus&&setLaunchStatus.run('launching',sessionId,session.status,context.nativeId).changes!==1)
         throw Error('agent 状态已变化，切换尚未执行');
       const launchReady=performance.now();
+      let historyMs=0,targetStartMs=0;
       let prepared:string;
       try{
         if(preference&&!replacement&&!environmentChange&&!transfer){
@@ -647,9 +646,12 @@ export function newSessionConversation(
         }
         if (transfer && preference) {
           imported = await prepareEngineHistory(context, transfer.mode);
+          historyMs=Math.round(performance.now()-launchReady);
           checkSource();
           checkTransfer();
-          const plan = await target.launch.prepare({...launchContext, engineTransfer:{preference, history:imported}}, '', false);
+          const launching=performance.now();
+          const plan = await target.launch.prepare({...launchContext, engineTransfer:{sourceNativeId:transfer.expected_native_id,preference, history:imported}}, '', false);
+          targetStartMs=Math.round(performance.now()-launching);
           if (!plan.nativeId || (plan.sessionHost ?? target.descriptor.sessionHost) !== 'managed') throw Error('目标 Engine 未就绪');
           prepared = plan.nativeId;
         } else if (movingSession) {
@@ -732,7 +734,7 @@ export function newSessionConversation(
       checkSource();
       if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
       if (move && memoryUnavailable) throw Error('无法归档原会话，已取消移动');
-      if (keepSource || options?.automated || transfer) {
+      if (keepSource || options?.automated) {
         await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
       }
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -822,7 +824,7 @@ export function newSessionConversation(
           kind, preparationMs:options?.preparationMs??0, preflightMs:Math.round(launchReady-started),
           setupMs:Math.round(checking-started),engineCheckMs:Math.round(engineReady-checking),
           toolsMs:Math.round(toolsReady-checking),
-          nativeMs:Math.round(nativeReady-launchReady), recheckMs:Math.round(sourceReady-nativeReady),
+          historyMs,targetStartMs,nativeMs:Math.round(nativeReady-launchReady), recheckMs:Math.round(sourceReady-nativeReady),
           bindingMs:Math.round(bound-sourceReady),
           snapshotMs:Math.round(snapshotReady-sourceReady),stopMs:Math.round(sourceStopped-snapshotReady),
           dbMs:Math.round(identityStored-sourceStopped),fileMs:Math.round(bound-identityStored),

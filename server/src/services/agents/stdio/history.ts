@@ -1,3 +1,4 @@
+import { countJournal, type VisibleCounts } from './context-breakdown.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { publicTokenCounters, tokenFields, type ConversationUsage } from '../../conversation-usage.js';
 import Database from 'better-sqlite3';
@@ -14,7 +15,9 @@ export function homeFor(agent: string, id: string) {
   return join(dirname(config.dbPath), 'managed-sessions', agent, id);
 }
 export type Binding = { owner: string; remote: string; model: string; effort?: string; environment: string };
-type Receipt = {
+export type Receipt = {
+  visible?: VisibleCounts;
+  history?: VisibleCounts;
   total: ConversationUsage['total'];
   last: ConversationUsage['last'];
   observed_at: string | null;
@@ -67,11 +70,11 @@ export class Journal {
     this.db.prepare('INSERT INTO binding(owner,remote,model,environment,effort) VALUES(@owner,@remote,@model,@environment,@effort)')
       .run({ ...b, effort: b.effort ?? '' });
   }
-  binding(c: AgentContext) {
+  binding(c: AgentContext, upgrade = true) {
     const b = this.db.prepare('SELECT * FROM binding').get() as Binding | undefined;
     if (!b || b.owner !== c.session.created_by_user_id || b.environment !== c.session.agent_environment_id)
       throw Error('无法确认原生会话归属');
-    this.upgradeMessageIds();
+    if (upgrade) this.upgradeMessageIds();
     return b;
   }
   selectModel(c: AgentContext, model: string, effort: string) {
@@ -140,7 +143,23 @@ export class Journal {
     if (result && page.has_more) result.total = publicTokenCounters(null);
     return result;
   }
-  save(message: AgentMessage, last?: Record<string, number | null>, model?: string) {
+  contextReceipt(): Receipt {
+    // No transcript scan for a current receipt. Legacy history is a separate,
+    // explicitly partial sample, never an estimate of the current window.
+    let receipt: Receipt | undefined;
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").get()) {
+      const body = this.db.prepare('SELECT body FROM usage WHERE id=1 AND length(CAST(body AS BLOB))<=16384').pluck().get();
+      if (typeof body !== 'string') throw Error('用量记录异常');
+      receipt = JSON.parse(body);
+      if (receipt?.visible) return receipt;
+    }
+    const rows = this.db.prepare(`
+      SELECT accepted, CASE WHEN length(CAST(body AS BLOB))<=65536 THEN body END AS body
+      FROM messages ORDER BY seq DESC LIMIT 32
+    `).iterate() as Iterable<{accepted:number;body:string|null}>;
+    return {total:publicTokenCounters(null), last:publicTokenCounters(null), observed_at:null, ...receipt, history:countJournal(rows)};
+  }
+  save(message: AgentMessage, last?: Record<string, number | null>, model?: string, visible?:VisibleCounts) {
     const insert = () => Number(
       this.db.prepare('INSERT INTO messages(id,body) VALUES(?,?)').run(message.id, JSON.stringify(message))
         .lastInsertRowid,
@@ -148,6 +167,7 @@ export class Journal {
     if (message.phase === 'commentary' || !message.statistics?.tokens) return insert();
     return this.db.transaction(() => {
       const receipt = addReceipt(this.receipt(), message, last, model);
+      if (receipt && visible) receipt.visible = visible;
       const sequence = insert();
       this.db.exec('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
       this.db.prepare('INSERT OR REPLACE INTO usage VALUES(1, ?)').run(JSON.stringify(receipt));
@@ -202,6 +222,14 @@ export class Journal {
   }
 }
 
+export function storedContext(agent: string, c: AgentContext) {
+  if (!c.nativeId) throw Error('原生会话未绑定');
+  const log = new Journal(homeFor(agent,c.nativeId));
+  try {
+    log.binding(c,false);
+    return log.contextReceipt();
+  } finally { log.close(); }
+}
 export function storedReceipt(agent: string, c: AgentContext) {
   if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId) || !existsSync(join(homeFor(agent, c.nativeId), 'public.sqlite'))) return;
   const log = new Journal(homeFor(agent, c.nativeId));

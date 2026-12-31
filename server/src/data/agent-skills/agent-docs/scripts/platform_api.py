@@ -229,7 +229,7 @@ def parse_args():
     stop.add_argument("--request-id", required=True)
     stop.add_argument("--native-id", required=True)
     stop.add_argument("--turn-id", required=True)
-    commands.add_parser("send-message", help="Read delivery JSON from stdin. Direct handoffs attempt immediate delivery. Only a Channel result with reply_to may set cleanup_completed=true. For a pending assignment, reply to the target note with reply_to and intent=note.")
+    commands.add_parser("send-message", help="Read delivery JSON from stdin. Direct handoffs attempt immediate delivery. Busy agents without steering store task replies without waking. Check inbox. Only a Channel result with reply_to may set cleanup_completed=true. For a pending assignment, reply to the target note with reply_to and intent=note.")
     operation = commands.add_parser("operation")
     operation.add_argument("request_id")
     return parser.parse_args()

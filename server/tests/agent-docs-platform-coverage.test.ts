@@ -169,6 +169,11 @@ it('discovers context occupancy and enforces access to the bound session',async(
   const result=await invocation({endpoint_id,path_params:{id:'tab'}});
   expect(result.statusCode).toBe(200);
   expect(result.body).toContain('"usage":null');
+  const details=await app.inject({url:'/api/agent-docs/apis',query:{q:'上下文 Token 详情'},headers});
+  expect(details.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/sessions/:id/context-breakdown',invoke:true});
+  expect(result.body).toContain('"contextBreakdown":true');
+  const noAccess=await app.inject({url:'/api/sessions/tab/context-breakdown',headers:{cookie:'agentmanager_session='+createSession(other.id)}});
+  expect(noAccess.statusCode).toBe(404);
   const denied=await app.inject({url:'/api/sessions/tab/controls',headers:{cookie:'agentmanager_session='+createSession(other.id)}});
   expect(denied.statusCode).toBe(404);
 });
@@ -260,6 +265,12 @@ it('discovers engine switching and applies the invoking user’s agent permissio
   const path_params = {id:'tab'};
   const models = await invocation({endpoint_id:'GET /api/sessions/:id/engine-models',path_params,query});
   expect(models.statusCode).toBe(403);
+  const warm = await app.inject({method:'POST',url:'/api/sessions/tab/engine/prepare',headers,payload:{}});
+  expect(warm.statusCode).toBe(401);
+  const deniedWarm = await app.inject({method:'POST',url:'/api/sessions/tab/engine/prepare',
+    headers:{cookie:'agentmanager_session='+createSession(member.id)},
+    payload:{...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty'}});
+  expect(deniedWarm.statusCode).toBe(403);
   const transfer = await invocation({endpoint_id,path_params,request_id:'transfer-denied',body:{
     ...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty',
   }});

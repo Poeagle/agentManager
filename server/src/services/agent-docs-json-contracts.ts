@@ -653,6 +653,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'GET /api/sessions/:id/conversation/usage-report': {
     fields: ['report'],
   },
+  'POST /api/sessions/:id/engine/prepare': {fields:['ready']},
   'POST /api/sessions/:id/engine': {
     fields: ['ok', 'session'],
   },

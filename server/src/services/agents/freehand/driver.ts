@@ -19,6 +19,8 @@ import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { redactText } from '../../conversation-activity.js';
 import { tabArtifactDirectory, tabFileDirectory, tabStorageRoot } from '../../tab-storage.js';
 import { dispatchAgentRequest } from '../model-gateway.js';
+import { AgentSubmissionError } from '../submission.js';
+import type { RpcCodec } from '../stdio/rpc.js';
 import { acp } from '../stdio/acp.js';
 import { decision, type Driver, type Setup } from '../stdio/protocol.js';
 
@@ -118,13 +120,54 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
   req.on('error', () => upstream.destroy()).pipe(upstream);
 }
 
+const steerMethod = '_octoally/steer';
+
+// ACP has one long-lived prompt per process. Bind the private request to its
+// actual wire ID and confirm synchronously, before the next stdout frame.
+export function freehandCodec(): RpcCodec {
+  let prompt: { sessionId: string; promptId: number } | undefined;
+  let steering: number | undefined;
+  return {
+    encode(frame) {
+      if (frame.method === 'session/prompt')
+        prompt = { sessionId: frame.params.sessionId, promptId: frame.id };
+      if (frame.method === steerMethod) {
+        if (!prompt) throw new AgentSubmissionError('Freehand 本轮已结束，消息尚未提交', 'rejected');
+        steering = frame.id;
+        return { jsonrpc: '2.0', ...frame, params: { ...frame.params, ...prompt } };
+      }
+      return { jsonrpc: '2.0', ...frame };
+    },
+    decode(frame) {
+      if (frame.jsonrpc !== '2.0') throw Error('无效的 Freehand ACP 消息');
+      if (frame.method !== undefined) return frame;
+      if (prompt && frame.id === prompt.promptId) {
+        prompt = undefined;
+        steering = undefined;
+      }
+      const accepted = steering !== undefined && frame.id === steering &&
+        !frame.error && frame.result?.disposition === 'queued';
+      if (frame.id === steering) steering = undefined;
+      return { ...frame, accepted };
+    },
+  };
+}
+
 export const freehand: Driver = {
   command,
-  mcpOnlySkills:
-    "Use freehand mcp tools agent_manager to list tools and freehand mcp call agent_manager <tool> '<JSON>' to call them. For skill.read use tool skill with action read. Direct network access is disabled.",
+  mcpOnlySkills: 'Use the agent_manager MCP server via freehand mcp. Direct network access is disabled.',
   supportsQuestions: false,
   supportsAttachments: true,
   ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),
+  async steer(rpc, text, images, accept) {
+    if (images.length && !freehand.canSendImages?.(rpc))
+      throw new AgentSubmissionError('当前 Freehand 未启用图片输入', 'rejected');
+    const result = await rpc.call(steerMethod, { prompt: [{ type: 'text', text }, ...images] }, 10000, accept);
+    if (result.disposition === 'rejected')
+      throw new AgentSubmissionError('Freehand 未接受本轮追问，消息尚未提交', 'rejected');
+    if (result.disposition !== 'queued')
+      throw new AgentSubmissionError('未确认 Freehand 是否接受本轮追问', 'unknown');
+  },
   async program(setup) {
     const { context, gateway, remote } = setup;
     const home = realpathSync(setup.home);
@@ -249,6 +292,7 @@ export const freehand: Driver = {
         const parameters = Object.entries(paths).flatMap(([key, value]) => ['-D', `${key}=${value}`]);
         trees.forEach((tree, i) => parameters.push('-D', `WORKTREE_${i}=${tree}`));
         return {
+          codec: freehandCodec(),
           command: sandbox,
           args: [...parameters, '-p', profile, python, '-I', '-B', entry, ...launch],
           dispose,
@@ -325,7 +369,7 @@ export const freehand: Driver = {
         '/run/agent.py',
         ...launch,
       ];
-      return { command: sandbox, args, dispose, env };
+      return { command: sandbox, args, dispose, env, codec: freehandCodec() };
     } catch (error) {
       await dispose();
       throw error;

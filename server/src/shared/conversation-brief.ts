@@ -228,7 +228,7 @@ async function historyTurns(messages: CollectedMessage[], promptKey: PromptKey, 
         ...(attachments?.length ? {attachments} : {})};
       turns.push(current);
     } else if (current && message.text.trim()) {
-      if (message.phase !== 'final' || message.presentation === 'compaction_summary') {
+      if (message.phase !== 'final') {
         // Keep one short, visible progress message; tool output and thinking are not copied.
         current.progress = excerpt(message.text, MAX_PROGRESS_CHARS);
         truncated ||= current.progress !== message.text;
@@ -347,7 +347,9 @@ async function prepareBriefFromHistory(sessionId: string, nativeId: string, draf
     if (!next || cursors.has(next)) throw Error('会话历史分页不完整，简要压缩未执行。');
     pageNumber++;
     // Recognize complete startup wrappers before clips can remove their closing tags.
-    const conversationMessages = page.messages.filter(message => message.role !== 'user' || !automaticConversationContext(message.text));
+    const conversationMessages = page.messages.filter(message =>
+      message.presentation !== 'compaction_summary' &&
+      (message.role !== 'user' || !automaticConversationContext(message.text)));
     // Keep bounded excerpts in memory even when individual native messages are large.
     pages.push(await Promise.all(conversationMessages.map(async message => {
       const prior = parseBriefContext(message.text);

@@ -41,6 +41,7 @@ import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js
 import {prepareCodexModelRecovery,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
+import {initWorkingMemory,replaceWorkingMemory} from '../src/services/agent-working-memory.js';
 import {sessionAgentContext,sessionPlatformTools} from '../src/services/agents/session.js';
 import {readTabUsageIntervals, updateSessionFacts} from '../src/services/session-statistics.js';
 import {withCodexConnection,submitStreamingCodexInput,configureStreamingPlatformSkills} from '../src/services/agents/codex/stream.js';
@@ -48,9 +49,15 @@ import {ConversationRetryManager,type AgentRetryObserver,type ConversationRetry}
 import {matchesQuotaHandoff,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
+import * as tabMemory from '../src/services/tab-conversation-memory.js';
 import * as conversationReader from '../src/services/conversation-reader.js';
 import {authHook,createUser,createSession as createAuthSession,setProjectToolAccess} from '../src/auth.js';
 import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../src/services/session-record-deletion.js';
+
+import {freehand} from '../src/services/agents/freehand/driver.js';
+import {sealAgentSecret} from '../src/services/agents/management-store.js';
+import {listenModelGateway} from './helpers/model-gateway.js';
+import {randomUUID} from 'node:crypto';
 let cleanup:()=>void;
 let historyDir:string;
 const defaultFresh='019ff001-3333-7333-8333-333333333333';
@@ -160,13 +167,18 @@ describe('fresh conversation in the same agent',()=>{
   const context=sessionAgentContext(getSession('new-test')!);
   const page={available:true,has_more:false,reset:false,generation:'source',messages:[
    {role:'user',id:'1',text:'previous input',timestamp:null},
+   {role:'assistant',id:'p',text:'public progress',phase:'commentary',timestamp:null},
+   {role:'assistant',id:'s',text:'private summary',presentation:'compaction_summary',phase:'commentary',timestamp:null},
    {role:'assistant',id:'2',text:'previous answer',phase:'final',timestamp:null,content_blocks:[
     {type:'thinking',text:'internal reasoning',index:0}, {type:'tool_use',name:'public tool',id:'sample',index:1},
    ]},
   ]};
   const reader=vi.spyOn(conversationReader,'readConversation').mockResolvedValue(page as any);
   try {
+   const direct=await prepareEngineHistory(context,'brief');
+   expect(parseBriefContext(direct)?.context.turns[0].progress).toBe('public progress');
    const full=await prepareEngineHistory(context,'full');
+   expect(full).not.toContain('private summary');
    expect(full).toContain('public tool');
    expect(full).not.toContain('internal reasoning');
    saveEngineHistory('new-test',native,full,'Previous','full');
@@ -262,6 +274,10 @@ describe('fresh conversation in the same agent',()=>{
   try {
    await app.register(sessionRoutes,{prefix:'/api'});
    await app.register(agentDocsRoutes,{prefix:'/api'});
+   if(scenario==='success'){
+    expect(replaceWorkingMemory('new-test',owner.id,'new-project',0,'private source notes').status).toBe('saved');
+    expect((await sessionPlatformTools(getSession('new-test')!)).platformSkillInstructions).toContain('private source notes');
+   }
    let initializing=0, premature=0, earlyTool=0;
    const before=agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
    const capabilities=(token:string)=>app.inject({url:'/api/agent-docs/capabilities',headers:{authorization:'Bearer '+token}});
@@ -313,6 +329,7 @@ describe('fresh conversation in the same agent',()=>{
    expect(args[1]).toBe(target);
    expect(args[5]).toContain('"project_id":"target"');
    expect(args[6]).toContain('Old prompt');
+   expect([args[5],args[6]].join(' ')).not.toContain('private source notes');
    expect(readEngineHistory('new-test',defaultFresh)).toContain('Old answer');
    expect(readFileSync(archivePath(),'utf8')).toContain('Old answer');
    const tabs=(key:string)=>JSON.parse((db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(owner.id,'project:'+key) as {value:string}).value).terminalInstances;
@@ -321,6 +338,58 @@ describe('fresh conversation in the same agent',()=>{
    expect((await app.inject(request)).statusCode).toBe(409);
   }finally{await app.close();for(const spy of spies)spy.mockRestore();}
  });
+ it.each([false,true,'in-flight'])('transfers to the selected Freehand account without opening other engines: %s',async warm=>{
+  const count=3;
+  vi.useRealTimers();
+  const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
+  const db=getDb();
+  db.prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed',agent_id='codex' WHERE id='new-test'").run(owner.id);
+  writeFileSync(rollout(native),Array.from({length:400},(_,i)=>codexRecord('event_msg',{type:'user_message',message:'Old prompt '+i})+
+    codexMessage('answer'+i,'final_answer','Old answer '+i+'x'.repeat(10000))).join(''));
+  const target=getAgent('freehand'),source=getAgent('codex');
+  const binary=join(historyDir,'agent.cjs');
+  writeFileSync(binary,'#!'+process.execPath+'\n'+readFileSync(new URL('./helpers/managed-engine.cjs',import.meta.url),'utf8'),{mode:0o700});
+  updateAgentManagement('codex',()=>({defaults:{},providers:Array.from({length:count},(_,i)=>({id:'fixture'+i,name:'Fixture'+i,kind:'responses',enabled:true,
+   fields:{baseUrl:'http://127.0.0.1:1/v1',models:['model1'],defaultModel:'model1',protocol:'responses'}}))}));
+  for(let i=0;i<count;i++)db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run('agent_management_codex_provider_secret:fixture'+i,sealAgentSecret(randomUUID(),'codex-provider:fixture'+i));
+  const unrelated=vi.spyOn(getAgent('pi').launch,'transferEnvironments');
+  const spies=[unrelated,
+   vi.spyOn(freehand,'command').mockReturnValue(binary),
+   vi.spyOn(freehand,'program').mockImplementation(({gateway,env})=>({command:binary,args:['acp'],env:{...env,FAKE_ACP_LOAD:JSON.stringify({model:gateway.model,baseURL:gateway.url,headers:gateway.headers,apiKey:gateway.token})}})),
+   vi.spyOn(source.runtime,'read').mockResolvedValue({state:'idle'} as any),
+   vi.spyOn(source.input,'hasQueuedFollowUp').mockResolvedValue(false),
+   vi.spyOn(source.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+  ];
+  const app=Fastify();app.addHook('onRequest',authHook);
+  try {
+   await app.register(sessionRoutes,{prefix:'/api'});
+   await listenModelGateway(app);
+   const headers={cookie:'agentmanager_session='+createAuthSession(owner.id)};
+   const payload={expected_agent_id:'codex',expected_native_id:native,agent_id:'freehand',environment_id:'provider:fixture0',model_id:'model1',mode:'brief'};
+   const request={method:'POST' as const,url:'/api/sessions/new-test/engine/prepare',headers,payload};
+   expect((await app.inject({...request,payload:{...payload,expected_native_id:'stale'}})).statusCode).toBe(409);
+   const reservation=warm?Promise.resolve(app.inject(request)):null;
+   if(warm==='in-flight') await vi.waitFor(()=>expect(freehand.program).toHaveBeenCalledTimes(1),{interval:1});
+   if(warm===true){
+    const ready=(await reservation)!;
+    expect(ready.statusCode,ready.body).toBe(200);
+    expect(ready.json()).toEqual({ready:true});
+    expect(db.prepare('SELECT agent_id FROM sessions WHERE id=?').pluck().get('new-test')).toBe('codex');
+    expect(freehand.program).toHaveBeenCalledTimes(1);
+   }
+   const response=await app.inject({...request,url:'/api/sessions/new-test/engine'});
+   if(reservation) expect((await reservation).statusCode).toBe(200);
+   expect(response.statusCode,response.body).toBe(200);
+   expect(response.json().session).toMatchObject({agent_id:'freehand',agent_environment_id:'provider:fixture0',status:'running'});
+   expect(readEngineHistory('new-test',response.json().session.native_session_id)).toContain('Old prompt 399');
+   expect(freehand.program).toHaveBeenCalledTimes(1);
+   expect(unrelated).not.toHaveBeenCalled();
+  }finally{
+   const history=db.prepare("SELECT id FROM sessions WHERE id!='new-test'").pluck().get() as string|undefined;
+   if(history&&sessionRecordDeletionState(history)==='pending')await observeRecordDeletion(history).receipt;
+   await target.stream.shutdown?.();await app.close();for(const spy of spies)spy.mockRestore();
+  }
+ },30000);
  it.each(['full','brief','empty','rollback','denied','queued','stale','shared-codex-provider'])('transfers an idle agent across engines: %s',async scenario=>{
   const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
   const other=createUser({username:'engine-other',password:'password1',role:'admin'});
@@ -344,6 +413,12 @@ describe('fresh conversation in the same agent',()=>{
    vi.spyOn(target.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
    vi.spyOn(target.lifecycle,'preflight').mockResolvedValue(null),
   ];
+  const capture=tabMemory.captureTabConversationMemory;
+  let activeAtArchive:string|null|undefined;
+  const archive=vi.spyOn(tabMemory,'captureTabConversationMemory').mockImplementation((...args)=>{
+   activeAtArchive=getSession('new-test')?.agent_id;
+   return capture(...args);
+  });
   const ensure=vi.spyOn(claudeSdk,'ensureClaudeRuntime');
   const prepare=vi.spyOn(target.launch,'prepare');
   if (!sharedCodexProvider) prepare.mockImplementation(async(context,task,resume)=>{
@@ -385,6 +460,8 @@ describe('fresh conversation in the same agent',()=>{
      finally { deletion.stop(); }
     }
     expect(getSession(historyId)).toBeNull();
+    expect(activeAtArchive).toBe('claude');
+    expect(readFileSync(archivePath(),'utf8')).toContain('Old answer');
    }
    const [context,task]=prepare.mock.calls[0];
    expect(task).toBe('');
@@ -431,6 +508,7 @@ describe('fresh conversation in the same agent',()=>{
   } finally {
    await app.close();
    if (sharedCodexProvider && ensure.mock.calls.length) claudeSdk.releaseClaudeRuntime(ensure.mock.calls[0][0]);
+   archive.mockRestore();
    ensure.mockRestore();
    prepare.mockRestore();
    for (const spy of spies) spy.mockRestore();
@@ -492,6 +570,9 @@ describe('fresh conversation in the same agent',()=>{
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
   const catalog=vi.spyOn(await import('../src/services/platform-skills.js'),'platformSkillCatalog');
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
+  initWorkingMemory();
+  const notes='目标导出 PDF，硬约束只读，中文字体未验收，原始回执 test-receipt';
+  expect(replaceWorkingMemory('new-test',user.id,'new-project',0,notes).status).toBe('saved');
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
   writeFileSync(rollout(native),codexRecord('session_meta',{id:native})+
    codexRecord('event_msg',{type:'task_started',turn_id:'turn'})+
@@ -524,8 +605,9 @@ describe('fresh conversation in the same agent',()=>{
    ]);
    const instructions = (await sessionPlatformTools(current)).platformSkillInstructions;
    expect(instructions).toContain(identity);
-   expect(instructions).toContain(CONVERSATION_HISTORY_HINT);
-   expect(instructions).toContain('8–12 个这个领域专家会用的专业词');
+   expect(instructions).not.toContain(CONVERSATION_HISTORY_HINT);
+   expect(instructions).toContain(notes);
+   expect(instructions).toContain('只问会改变交付的事项');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
     const archived = await previousTabConversations(sessionAgentContext(current));
@@ -534,10 +616,7 @@ describe('fresh conversation in the same agent',()=>{
     });
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];
     expect(launchInstructions).toContain(identity);
-    expect(launchInstructions).toContain(CONVERSATION_HISTORY_HINT);
-    expect(launchInstructions).toContain('tool=history');
-    expect(launchInstructions).toContain('arguments.action=search');
-    expect(launchInstructions).toContain('arguments.action=read 按 message_id');
+    expect(launchInstructions).toMatch(/history 用 global.*search 查归档.*read 按 message_id/);
     expect(launchInstructions).not.toContain('归档问题');
    }
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
@@ -926,7 +1005,7 @@ describe('fresh conversation in the same agent',()=>{
   expect(getSession('new-test')).toMatchObject({native_session_id:defaultFresh,status:'running'});
   const [launchContext, task] = launch.mock.calls[0];
   expect(task).toBe('');
-  expect(launchContext.platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
+  expect(launchContext.platformToolInstructions).toContain('read 按 message_id');
   expect(launchContext.platformToolInstructions).not.toContain('检查键盘操作');
   expect(existsSync(oldFile)).toBe(true);
   expect(existsSync(archivePath())).toBe(false);

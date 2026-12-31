@@ -24,6 +24,12 @@ export function stdioStandby(
   start: (c: AgentContext, signal: AbortSignal, preference?: ModelPreference) => Promise<Runtime>,
   discard: (c: AgentContext) => Promise<void>,
 ) {
+  // Distinct from new-tab and same-engine fresh slots. Never reuse after a
+  // source switch or across accounts, workspaces or model selections.
+  const transferKey = (c: AgentContext, source: string, p: ModelPreference) => JSON.stringify([
+    'transfer',c.session.id,source,c.session.created_by_user_id,c.session.project_id,c.projectPath,
+    c.session.agent_environment_id,p.model,p.effort,
+  ]);
   const slots = new Map<string, Slot>();
   const closing = new Set<Promise<void>>();
   const idleKey = (s: IdleLaunchScope) => JSON.stringify([
@@ -119,6 +125,14 @@ export function stdioStandby(
   };
   return {
     idlePool,
+    async warmTransfer(c: AgentContext, source: string, preference: ModelPreference) {
+      if (!c.session.id || !c.projectPath || !c.session.project_id || c.nativeId || c.engineTransfer) return false;
+      const key = transferKey(c, source, preference);
+      for (const [other, slot] of slots) {
+        if (slot.sessionId === c.session.id && other !== key && other.startsWith('["transfer",')) drop(other);
+      }
+      return reserve(key,c.session.id,false,signal => start(c,signal,preference));
+    },
     async warmFresh(c: AgentContext, preference: ModelPreference) {
       const {session, nativeId, actorUserId, projectPath} = c;
       if (!nativeId || !projectPath || !actorUserId || actorUserId !== session.created_by_user_id ||
@@ -131,7 +145,8 @@ export function stdioStandby(
       }, signal, preference));
     },
     async fresh(c: AgentContext, preference?: ModelPreference) {
-      const slot = c.nativeId && take(c.nativeId);
+      const source = c.engineTransfer?.sourceNativeId;
+      const slot = source && preference ? take(transferKey(c, source, preference)) : c.nativeId && take(c.nativeId);
       if (!slot) return;
       await slot.ready;
       if (!slot.runtime) return;

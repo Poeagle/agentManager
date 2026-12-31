@@ -77,6 +77,7 @@ const descriptor: AgentDefinition['descriptor'] = {
       "stopTurn",
       "compact",
       "usage",
+      "contextBreakdown",
       "statistics",
       "launch",
       "resume",

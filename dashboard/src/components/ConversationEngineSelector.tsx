@@ -1,5 +1,5 @@
 import {createPortal} from 'react-dom';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
 import {ArrowRightLeft, ChevronDown, Loader2} from 'lucide-react';
 import {api, ApiError, type EngineTarget, type EngineTransfer, type Session} from '../lib/api';
@@ -70,6 +70,19 @@ function EngineDialog({sessionId, nativeId, agent, target, disabled, onWorking, 
     ?? models.find(item=>item.model_id===destination?.default_model) ?? models[0];
   const preferred = effort || source?.effort || '';
   const strength = model?.reasoning_efforts.includes(preferred) ? preferred : model?.default_reasoning_effort ?? model?.reasoning_efforts[0];
+
+  const modelId = model?.model_id;
+  useEffect(()=>{
+    if (disabled || working || !modelId || !destination || catalog.isFetching || catalog.isError) return;
+    // Preparation is optional and cannot switch the agent. Never block confirmation on it.
+    const timer = window.setTimeout(()=>{
+      if (!pending.current) void api.sessions.prepareEngine(sessionId,{
+        expected_agent_id:agent.id,expected_native_id:nativeId,agent_id:target.id,
+        environment_id:account,model_id:modelId,reasoning_effort:strength,mode,
+      }).catch(()=>{});
+    },120);
+    return ()=>window.clearTimeout(timer);
+  },[disabled,working,modelId,destination,catalog.isFetching,catalog.isError,sessionId,nativeId,agent.id,target.id,account,strength,mode]);
 
   async function transfer() {
     if (pending.current || disabled || !model || !destination || catalog.isError || catalog.isFetching) return;

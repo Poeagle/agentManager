@@ -172,7 +172,16 @@ test('workspace tools remain available from the project directory and include un
     await visitor.request.post('/api/auth/login', { data: member });
     await visitor.goto('/');
     await visitor.getByRole('banner').getByRole('button', { name: 'Skills' }).click();
-    await expect(visitor.getByRole('table', { name: 'Skills' }).getByRole('row', { name: /Workspace skill a/ })).toBeVisible();
+    // Workspace tools list projects created by this user. The API separately honors explicit read grants.
+    const granted = await visitor.request.get('/api/skills/workspace',{params:{project_ids:[alpha.id,beta.id].join(',')}});
+    expect(granted.ok()).toBe(true);
+    const catalog = await granted.json();
+    expect(catalog.projects[0].project_id).toBe(alpha.id);
+    expect(JSON.stringify(catalog.projects[0].data)).toContain('Workspace skill a');
+    expect(catalog.projects[1]).toEqual({project_id:beta.id,error:404});
+    const library = visitor.getByRole('table', { name: 'Skills' });
+    await expect(library.getByRole('row', { name: /agent-docs/ })).toBeVisible();
+    await expect(library.getByRole('row', { name: /Workspace skill a/ })).toHaveCount(0);
     await expect(visitor.getByText('Workspace skill b', { exact: true })).toHaveCount(0);
     await expect(visitor.getByRole('banner').getByRole('button', { name: '项目授权' })).toHaveCount(0);
     const visitorHeader = visitor.getByRole('banner');

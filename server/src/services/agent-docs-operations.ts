@@ -121,7 +121,6 @@ const entries = [
     ['GET /api/sessions/claude-history', 'session.claude_history', '查询项目的 Claude 原生历史', 'Query: project_id'],
     ['POST /api/sessions/resume-claude', 'session.resume_claude', '从项目 Claude 历史恢复对话', 'Body: project_id, claude_session_id, title?'],
     ['DELETE /api/sessions/claude-history/:uuid', 'session.delete_claude_history', '删除授权项目中的 Claude 历史记录', 'Query: project_id'],
-    ['GET /api/sessions/:id/context-breakdown', 'session.context', '查看对话上下文用量明细'],
     ['DELETE /api/sessions/:id/queue/:client', 'session.dequeue', '取消指定的排队消息'],
     ['POST /api/sessions/:id/streaming/enable', 'session.enable_streaming', '为对话启用流式客户端'],
     ['GET /api/sessions/:id/feedback', null, '网页查看当前会话反馈卡片', 'Browser only. For authorized agent review use feedback.list or feedback.read.', 'user'],

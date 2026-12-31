@@ -63,7 +63,7 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
     finally{operationLock.current=false;setOperation(null);}
   }
   const baseline=query.data,update=currentUsageUpdate(baseline?.native_id,baseline,liveUsage.data);
-  useEffect(()=>{setContextOpen(false);},[sessionId,baseline?.native_id,active]);
+  useEffect(()=>{setContextOpen(false);},[sessionId,baseline?.native_id,baseline?.agent?.capabilities.contextBreakdown,active]);
   const data=baseline&&update
     ?{...baseline,usage:update.usage,usage_observed_at:update.observed_at}:baseline;
   const selected=data?.pending||{model:data?.model||'',effort:data?.effort||'',provider:data?.provider||undefined};
@@ -96,6 +96,8 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const cacheRate=summary?(recordedRate===null?null:Number(recordedRate.toFixed(1))):usageRate===null?null:Number(usageRate.toFixed(1));
   const cacheColor=cacheRate===null?'var(--text-muted)':quotaColor(cacheRate);
   const context=contextUsedPercent(usage);
+  const canInspect=data?.agent?.capabilities.contextBreakdown===true;
+  const occupancy=context!==null&&<><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/>Context {compact(usage!.window!)} | {context}%</>;
   const currentEnvironment=environments.data?.environments.find(e=>e.id===environments.data?.current);
   const modelEnvironment=(!model?.provider||model.provider===data?.provider)?currentEnvironment:environments.data?.environments.find(e=>e.provider===model?.provider);
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;
@@ -220,7 +222,9 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
         {toolbarTarget?createPortal(toolbar,toolbarTarget):toolbar}
         <div className="conversation-status-metrics">
           {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title="Cumulative cached input tokens divided by cumulative input tokens"><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{color:cacheColor,font:'inherit'}}>{cacheRate}%</strong></span>}
-          {data.native_id&&context!==null&&<button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/>Context {compact(usage!.window!)} | {context}%</button>}
+          {data.native_id&&context!==null&&(canInspect
+            ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
+            : <span className="conversation-control-context">{occupancy}</span>)}
           {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {Math.round(100-shortLimit.used_percent)}%</span>}
           <span className="conversation-control-environment" aria-label="Session information">
             {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{compact(value)}</span></Fragment>)}</span>}
@@ -254,22 +258,24 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
       </dl>
     </div>,document.body)}
     {expanded&&data&&<ControlDetails key={JSON.stringify([sessionId,data.native_id])} sessionId={sessionId} metadata={summary} billingMode={currentEnvironment?.auth_mode} data={{...data,state:data.loaded?(busy||compacting?'active':'idle'):data.state}} onClose={()=>setExpanded(false)} onRefresh={refresh} refreshing={query.isFetching}/>}
-    {contextOpen&&active&&data?.native_id&&<ConversationContextUsage key={`${sessionId}:${data.native_id}`} sessionId={sessionId} nativeId={data.native_id} usage={data.usage} observedAt={data.usage_observed_at} model={data.model} onClose={()=>setContextOpen(false)}/>}
+    {canInspect&&contextOpen&&active&&data?.native_id&&<ConversationContextUsage key={`${sessionId}:${data.native_id}`} sessionId={sessionId} nativeId={data.native_id} usage={data.usage} observedAt={data.usage_observed_at} model={data.model} onClose={()=>setContextOpen(false)}/>}
   </div>;
 }
 
-const detailTabs = [
+const allDetailTabs = [
   {id:'overview',label:'概览'},
   {id:'cache',label:'缓存异常'},
   {id:'usage',label:'会话详情'},
 ] as const;
 
 function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,refreshing}:{sessionId:string;metadata:SessionMetadata|null;billingMode?:'api'|'account'|'grok'|'gemini'|null;data:ConversationControlsData;onClose:()=>void;onRefresh:()=>void;refreshing:boolean}) {
-  const [tab,setTab]=useState<(typeof detailTabs)[number]['id']>('overview');
+  const [selectedTab,setTab]=useState<(typeof allDetailTabs)[number]['id']>('overview');
   const id=useId();
   const initialTab=useRef<HTMLButtonElement>(null);
   const queryClient=useQueryClient();
   const supported=!!data.agent?.capabilities.statistics;
+  const detailTabs=supported ? allDetailTabs : [allDetailTabs[0]];
+  const tab=supported ? selectedTab : 'overview';
   const query=useQuery({
     queryKey:['conversation-metadata-details',sessionId,data.native_id],
     queryFn:({signal})=>api.agent.conversationMetadata(sessionId,{},signal),

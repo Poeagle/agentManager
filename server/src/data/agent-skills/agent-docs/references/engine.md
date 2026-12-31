@@ -2,6 +2,8 @@
 
 ## 切换 Engine
 
+Agent 直接调用 `session.switch_engine`。仅网页登录的管理员本人可选用 `POST /api/sessions/:id/engine/prepare`，请求体与下方迁移示例相同，返回 `{ready:boolean}`。只准备空白进程，不提交切换、不读取来源历史；未就绪仍可正常切换。
+
 在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制权限及目标账号使用权限。可在 Codex、Claude Code、OpenCode、dsh、Pi 和 Freehand 之间切换。OpenCode、dsh、Pi、Freehand 只列已启用且有权使用的 Provider，使用返回的环境 ID。Claude Code 目标列表包含已启用且当前用户有权使用的共享 Codex API Provider，可选其原有模型 ID。Grok 订阅沿用来源账号认证。子 agent 和隔离分享会话不支持。用 `platform_api.discover` 查 `session.switch_engine` 核对接口。
 
 Freehand、Pi、OpenCode 和 dsh 可保留引擎切换账号或 API Key。查询 `account_target.name` 和 `account_target.current` 确认当前显示名称和环境 ID。旧版没有名称时可读 `controls.provider`，只能选择 `account_target.environments` 返回的其他账号。切换账号和引擎时，同一上游同一 Key 的旧绑定只显示一次。当前绑定的其他别名不列为换号目标。例如 dsh 已用某个 API Key，Pi 也配置过该 Key，不能用 Pi 的别名在 dsh 内重复换号。网页默认完整迁移。用户未确认目标时只查询。换号会向目标账号提交后续输入和选定的历史，原有模型缓存不保证延续。
@@ -24,7 +26,7 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 例如切换到 Pi，使用 `agent_id=pi` 和目标列表中的 `environment_id`，从该环境选择模型。dsh 的 ID 是 `deepseek`。
 
-`full` 保留来源。`brief` 和 `empty` 在归档后删除旧平台记录和原生文件，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
+`full` 保留来源。`brief` 和 `empty` 在目标就绪后返回，后台归档再删除旧平台记录和原生文件。归档期间历史查询可能返回 `archive_state=pending`，失败时保留旧记录，可按 `history_id` 重试清理，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
 
 ## 查询和调整模型
 

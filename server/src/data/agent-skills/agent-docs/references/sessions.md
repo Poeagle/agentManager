@@ -28,9 +28,19 @@
 
 选择 Pi 时用 `cli_type=pi`，选择 dsh（DeepSeek Harness SDK）时用 `cli_type=deepseek`。缺少环境返回 400，授权失败返回 403，模型不匹配返回 409。重新读取项目和授权后再处理，切勿提交 API Key。发送超时先核对原请求和历史。[切换同一 Provider 里的模型或调整支持的推理强度](allocation.md#修改已有-agent-的模型)从下一轮生效。实时流的 progress_label 是临时阶段提示，生成文件时可按[实时预览文件写入](socket.md#实时预览文件写入)读取 write_preview，公开正文按消息 ID 和偏移增量更新。最终历史以提交的消息为准。未声明的额度能力保持不可用。
 
+### 运行中能否插话或排队
+
+先查询目标 agent 的发送能力：
+
+```json
+{"action":"call","resource":"session","operation":"controls","path_params":{"id":"<目标 agent ID>"}}
+```
+
+查看 `agent.capabilities`。运行中只在 `immediateInput=true` 时调用 `session.input` 插话，否则等空闲后再发送。仅当明确要下一轮发送且 `followUpInput=true` 时传 `source=conversation, after_current_turn=true`。取消原生排队另看 `cancelQueuedInput`。能力不能代替写权限或回执；结果未知先核对原消息，不自动重发。
+
 ### 发送图片和文件附件
 
-先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 运行中的同一发送者追问也支持。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
+先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 和 Freehand 在运行中也接受同一发送者的带图追问。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"attach-example-01","body":{"source":"conversation","client_id":"attach-message-01","input":"检查截图","attachments":[{"kind":"image","name":"截图.png","path":"<本会话上传返回的路径>"}]}}
@@ -46,11 +56,11 @@
 {"action":"call","resource":"session","operation":"create","request_id":"new-freehand-1","body":{"project_id":"<项目 ID>","project_path":"<项目目录>","mode":"session","cli_type":"freehand","environment_id":"<目标环境 ID>"}}
 ```
 
-核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 隔离环境可写项目和本 agent 的产物目录，不能直接上网。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止和恢复，不支持运行中插话或原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
+核对返回的 agent、原生会话和 `session.controls` 中的模型。macOS 和 Linux 隔离环境可写项目和本 agent 的产物目录，不能直接上网。平台工具用 `freehand mcp tools agent_manager` 发现，按需读取 Skill。命令审批超时视为拒绝。支持停止、恢复和运行中插话，不支持原生提问卡。模型自行整理的工作上下文与平台公开历史分开。
 
-## Pi 运行中插话
+## Pi 和 Freehand 运行中插话
 
-同一发送者可用 `session.input` 补充当前任务。仅登录网页在运行中立即追加时跳过自动操作。Agent API 和显式轮后投递仍检查自动规则，遇到 `409` 且 `submission=rejected` 时核对 `send_guard.required_action`。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。如需立即停止，使用下表中的停止操作。
+同一发送者可用 `session.input` 补充当前任务。仅登录网页在运行中立即追加时跳过自动操作。Agent API 和显式轮后投递仍检查自动规则，遇到 `409` 且 `submission=rejected` 时核对 `send_guard.required_action`。使用新的请求 ID 和消息 ID，沿用当前原生会话 ID，省略 `after_current_turn`。Pi 在当前工具执行完、下一次模型请求前处理追问。Freehand 将文字和图片交给当前运行轮，原轮已结束时拒绝插话。如需立即停止，使用下表中的停止操作。
 
 ```json
 {"action":"call","resource":"session","operation":"input","path_params":{"id":"<目标 agent ID>"},"request_id":"pi-steer-example-01","body":{"source":"conversation","client_id":"pi-steer-message-01","expected_native_id":"<原生会话 ID>","input":"先汇报已查到的资料"}}
@@ -71,7 +81,7 @@
 | 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
 | 查看项目会话用量 | 调用 GET /api/sessions，传递 query 中的 project_id、view: "summary" 和 include_usage: "1"。每条可见记录的 recorded_usage 汇总当前及保留的历史原生绑定，排除继承的重复请求，提供累计 Token、预计费用、模型请求数和工具调用数。多币种费用通过 costs 分别返回。没有用量时返回 null。403 表示访问权限变化，409 时刷新列表再查，503 时稍后重试或省略 include_usage 先取会话。 |
 | 查询模型资料更新时间 | 用 `platform_api.discover` 查 `agent_config.catalog`，调用 `GET /api/agent-management/model-catalog`，无需参数，需设置读取权限。按 `models[].model` 查找条目，例如 `gpt-6.2-sol`。`updated_at` 是平台记录的最近资料变更时间（ISO 8601 UTC），缺失表示未知。`release_date` 为发布日期。 |
-| 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
+| 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。共享 Key 不一定有后台快照。网页明确选择 Codex 切换目标且 `models` 为空时，先用 `POST /api/sessions/:id/environments/:environment/preflight`（`session.preflight`，需写权限，无需请求体）预检一次。`ok` 为假或仍无模型时查看 `checks`，不要停轮或切号。切换时原样传回列表中的 `environment_id`，如 `provider:_claude_example`。Agent 换号用 `agents.switch_environment`。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
 | 查看思考摘要及逐轮用量 | 用 `conversation.read` 查询当前用户有权读取的会话。例如 `{"action":"call","resource":"conversation","operation":"read","path_params":{"id":"<agent ID>"},"query":{"limit":10}}`。读取回答的 `content_blocks` 中类型为 `thinking` 的公开摘要，正文在 `text`。openCode、dsh、Pi 和 Freehand 的逐步用量看 `statistics.interval`，实时额度耗用按 `segment.id` 用最新 `progress_statistics.segment` 替换进度消息的 `statistics.segment`。整轮只取 `statistics.conclusion`。例如两步各用 120 Token，整轮为 240。旧消息缺少分步回执、缓存或推理分项时保留未知。遇到 `session_closed` 先检查历史中的工具结果再继续。 |
 | 查看会话上下文和启动提示词 | `platform_api.call` 调用 `GET /api/sessions/:id/conversation`，传 `path_params: {"id":"<agent ID>"}` 和 `query: {"include_context":true,"include_runtime":false}`。读取首页 `startup_context`，按 `sequence` 核对各段 `text` 原文。带 `startup_kind` 的记录按类型识别，`system` 为原生基础指令，`project_rules` 为项目规则。其余原生类型包括 `environment`、`model`、`agents`、`skills`、`workspace` 和 `date`。缺少该字段时按原有标签识别。仅展示已留存的内容。openCode、dsh、Pi 和 Freehand 按首轮主请求记录脱敏系统指令和平台提示词。无记录时数组可为空，不能据此判断模型没有收到指令。`managed_knowledge_context` 是当前目录快照。无权访问返回 404。 |
 | 追溯后续注入记录 | 需要历史更新时沿用上述路径参数，逐页传 `query: {"context_before":"<返回的游标>"}` 直到游标消失。合并各页 `startup_context`，按 `id` 去重、按 `sequence` 排序。增量消息可携带 `injected_context`。409 时重新读取首页。 |
@@ -96,6 +106,8 @@
 ## 上下文占用
 
 查 `session.controls`，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
+
+查看上下文 Token 详情先读 `session.controls`。仅当 `native_id` 已绑定且 `agent.capabilities.contextBreakdown=true` 时用 `platform_api.call`，例如 `{"action":"call","resource":"session","operation":"context","path_params":{"id":"<agent ID>"}}`。按需传 `query:{"refresh":true}`。返回 `context.source` 为 `jsonl`（可见日志）、`model_request`（最近有回执的主请求输入）或 `journal`（最近公开历史片段，不能推断当前上下文）。核对 `observed_at`、`partial`、`warnings`、`exact` 与 `method`。分类空数组表示无样本，估算之和不替代原生用量。404 表示不可访问，409 检查能力和绑定，429 或 503 稍后再读。
 
 openCode、dsh、Pi 和 Freehand 的底栏使用当前原生会话的回执。若两次请求各用 120 个 Token，`usage.total.total_tokens` 为 240，`usage.last.total_tokens` 为 120。多次工具往返也只用最后一次请求计算上下文占用。`usage.window_source=catalog` 表示按引擎配置和 Provider 或模型目录确定容量。dsh 与 Pi 的配置上限为 128,000，若 Provider 给出更小的窗口则按较小值计算。模型标称容量单列，配置中的最大输出见 `max_output_tokens`。查看 `models[]` 的 `release_date`、`input_modalities`、`api_pricing` 和 `official_context_window`，带 `reference_only` 的价格仅供参考。缺少回执、旧记录缺失字段或模型容量未知时，相应读数可为空。查询状态灯时看 `agent_runtime.state`，空闲释放进程后仍可从记录恢复就绪或已结束状态。中断、失败和状态未知有独立的提示。
 
