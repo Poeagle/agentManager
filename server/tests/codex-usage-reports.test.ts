@@ -281,7 +281,8 @@ it('keeps only the derived report across disposal of the volatile index and reje
     const target={key:'fixture',group:false,ids:['fixture']};
     const report={key:target.key,day:{initialized:true,rows:[]},hour:{initialized:true,rows:[]},generatedAt:new Date().toISOString()};
     const tree={user:{rows:Array.from({length:150},(_,i)=>({name:'user'+i,requests:100}))}};
-    const saved={...report,hierarchy:{dates:{'2026-12-01':{orders:tree}}}};
+    const hours=[{project:{key:'app',hour:'2026-12-01T08:00:00Z'},user:'alice',metrics:{requests:3}}];
+    const saved={...report,hierarchy:{dates:{'2026-12-01':{orders:tree,hours}}}};
     const {body,bytes}=serializeReport(saved as never);
     expect(reportBytes(saved as never)).toBe(bytes);
     const daily={...saved,day:{rows:[{name:'目录'},{}]},periods:{hour:[{},{}]},
@@ -388,11 +389,14 @@ it('transfers only changed order trees and rejects a patch based on the wrong ge
  const target=usageReportTarget(['native'],false);
  const date='2026-01-01',day={date,timezone:'UTC',checked_at:date+'T12:00:00Z'};
  const orders={userproject:{rows:[{name:'alice',requests:12}],total_rows:1}};
+ const hours=[{project:{key:'app',project_name:'App',cwd:'/fixture',hour:date+'T08:00:00Z'},user:'alice',
+   metrics:{requests:3,tokens:{total_tokens:500},estimated_usd:1,usd_coverage:{covered:3,total:3}}}];
  const report=(generatedAt:string)=>({key:target.key,generatedAt,bytes:1000,day:{initialized:true,rows:[]},
-  hour:{initialized:true,rows:[]},hierarchy:{dates:{[date]:{day:{...day,checked_at:generatedAt},orders,signature:'same'}},cycle:{}}}) as any;
+  hour:{initialized:true,rows:[]},hierarchy:{dates:{[date]:{day:{...day,checked_at:generatedAt},orders,hours,signature:'same'}},cycle:{}}}) as any;
  const first=report(date+'T12:00:00Z'),second=report(date+'T12:01:00Z');
  const patch=reportTransfer(second,first);
  expect(patch.hierarchy?.dates[date].orders).toEqual({});
+ expect(patch.hierarchy?.dates[date].hours).toBeUndefined();
  expect(second.hierarchy.dates[date].orders).toBe(orders);
  const sequence=[first,patch,reportTransfer(report(date+'T12:02:00Z'),first)];
  const create=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
@@ -405,6 +409,10 @@ it('transfers only changed order trees and rejects a patch based on the wrong ge
   await refreshUsageReports();
   const view=()=>readAccountRanking(target,{date,dimension:'user',secondary:'project'});
   expect(view()).toMatchObject({checked_at:second.generatedAt,rows:[{name:'alice',requests:12}]});
+  const stamp=Date.parse(hours[0].project.hour);
+  expect(readAccountRanking(target,{date,dimension:'user',start_ms:stamp,end_ms:stamp})).toMatchObject({
+    checked_at:second.generatedAt,rows:[{name:'alice',requests:3,children:[{name:'App',requests:3}]}],
+  });
   await refreshUsageReports();
   expect(view()).toMatchObject({checked_at:second.generatedAt,partial:true,rows:[{name:'alice',requests:12}]});
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}

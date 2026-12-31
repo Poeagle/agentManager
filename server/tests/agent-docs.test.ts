@@ -4582,6 +4582,7 @@ it('keeps schedule discovery on the requested object across Chinese word order',
   for (const [q,expected] of [
     ['删除定时任务','DELETE /api/scheduled-tasks/:id'],['删除计划任务','DELETE /api/scheduled-tasks/:id'],
     ['定时任务列表','GET /api/scheduled-tasks'],['账号用量','GET /api/codex/environments/:id/insights'],
+    ['按小时查询项目和用户用量','GET /api/codex/environments/:id/insights'],
     ['项目用户交叉用量','GET /api/codex/environments/:id/insights'],
     ['项目加速请求占比','GET /api/codex/environments/:id/insights'],
     ['项目最后活跃时间','GET /api/codex/environments/:id/insights'],
@@ -4880,6 +4881,10 @@ it('projects only authorized identities without reading configuration, account r
     ...params,query:{view:'cycle',dimension:'user',secondary:'project'},
   });
   expect(ranking.json()).toEqual({data:{usage:{dimension:'user',rows:[],next_offset:null}}});
+  const hourly=()=>call('codex_account','insights',['usage.dimension','usage.rows'],{
+    ...params,query:{from:'2026-12-31',to:'2026-12-31',granularity:'hour',dimension:'project',start_ms:1798675200000,end_ms:1798675200000},
+  });
+  expect((await hourly()).json()).toMatchObject({data:{usage:{dimension:'project',rows:[]}}});
   const tabs=await call('codex_account','usage',['tabs.id'],params);
   expect(tabs.json()).toEqual({data:{tabs:[{id:'dev-two'}]}});
   expect(runtime).not.toHaveBeenCalled();
@@ -4893,6 +4898,8 @@ it('projects only authorized identities without reading configuration, account r
   getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('limited-reader','Reader')").run();
   setRoleGrants('limited-reader',{agent_api:'read'});
   setUserRoles(owner,['limited-reader']);
+  // The capability catalog hides administrator-only resources from members.
+  expect((await hourly()).statusCode).toBe(404);
   expect((await call('agent_config','list',['agents.agent.id'])).statusCode).toBeGreaterThanOrEqual(400);
 });
 

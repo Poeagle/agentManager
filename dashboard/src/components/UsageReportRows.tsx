@@ -1,3 +1,4 @@
+import {useAccountRanking} from './use-account-ranking';
 import {useEffect,useEffectEvent,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {rankingOrder,type RankingDimension,type AccountRankingRow} from '../../../server/src/shared/account-metrics';
@@ -143,23 +144,15 @@ export function PeriodDetails({parent,period,path,queryKey,hourly,snapshot,revis
 }
 
 
-// Expand only the requested day. Both levels use the full day's USD denominator.
-export function RankingDetails({parent,order,date,path,queryKey,snapshot,revision,refresh,sort,expandAll}:{
- parent:GroupProps;order:string;date:string;path:string;queryKey:string[];snapshot:string;revision?:string;refresh:()=>void;
+export function RankingDetails({parent,order,date,at,path,queryKey,snapshot,revision,refresh,sort,expandAll}:{
+ parent:GroupProps;order:string;date:string;at?:number;path:string;queryKey:string[];snapshot:string;revision?:string;refresh:()=>void;
  sort:Parameters<typeof sortGroups>[1];expandAll:boolean;
 }){
  const [dimension,secondary]=order.split('-') as RankingDimension[];
- const url=path+'?'+new URLSearchParams({from:date,to:date,dimension,secondary});
- const result=useQuery({
-   queryKey:[...queryKey,url,revision??snapshot],meta:{publishedDetail:true},staleTime:Infinity,gcTime:60_000,retry:false,
-   queryFn:async({signal})=>({snapshot,report:await readAccountPages<AccountRankingRow>(url,AbortSignal.any([signal,AbortSignal.timeout(20_000)]))}),
- });
- const usage=result.data?.report.usage;
- const obsolete=!!usage?.report_generated_at&&usage.report_generated_at!==result.data?.snapshot;
- const reload=useEffectEvent(refresh);
- useEffect(()=>{if(obsolete)reload();},[obsolete]);
+ const {usage,isError,refetch}=useAccountRanking({path,queryKey,date,dimension,secondary,snapshot,revision,refresh,
+   selection:at==null?null:{from:at,to:at}});
  const children=useMemo(()=>{
-   if(!usage||obsolete||usage.dimension!==dimension)return [];
+   if(!usage)return [];
    const levels=rankingOrder(dimension);
    function groups(rows:AccountRankingRow[],prefix:string,depth:number):UsageGroup[]{
      return rows.map((row,index)=>{
@@ -168,13 +161,13 @@ export function RankingDetails({parent,order,date,path,queryKey,snapshot,revisio
          children:levels[depth+1]&&row.children?groups(row.children,key,depth+1):[]};
      });
    }
-   return sortGroups(groups(usage.rows,date+order,0),sort);
- },[usage,obsolete,dimension,sort,date,order]);
+   return sortGroups(groups(usage.rows,(at??date)+order,0),sort);
+ },[usage,dimension,sort,date,at,order]);
  const columnCount=parent.fields.length+1;
- if(result.isError||usage&&(!usage.report_generated_at||usage.dimension!==dimension))
-   return <TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>读取用量明细失败</TableStateRow>;
- if(!usage||obsolete)return <TableStateRow columnCount={columnCount} loading>读取用量明细中…</TableStateRow>;
- if(!children.length)return <TableStateRow columnCount={columnCount}>该日期暂无可归属的请求明细</TableStateRow>;
+ if(isError)
+   return <TableStateRow columnCount={columnCount} error onRetry={()=>void refetch()}>读取用量明细失败</TableStateRow>;
+ if(!usage)return <TableStateRow columnCount={columnCount} loading>读取用量明细中…</TableStateRow>;
+ if(!children.length)return <TableStateRow columnCount={columnCount}>该时段暂无可归属的请求明细</TableStateRow>;
  const expansion=expandAll?{...Object.fromEntries(treeKeys(children).map(key=>[key,true])),...parent.expansion}:parent.expansion;
  return <>{children.map(child=><Group {...parent} key={child.key} node={child} depth={1} defaultOpen={expandAll} expansion={expansion}/>)}</>;
 }

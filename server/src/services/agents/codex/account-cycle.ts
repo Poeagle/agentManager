@@ -16,10 +16,10 @@ import {receiptPlan,receiptUsdEstimate,usageRateVersion} from './usage-credits.j
 import {dailyManifest,readMinuteRows,sealedRows} from './usage-csv.js';
 import {usageReportPageSize} from './usage-blocks.js';
 
-export type RankingDay={date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
+export type RankingDay={start_ms?:number;end_ms?:number;date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
 export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:RankingDimension;secondary?:RankingDimension;day?:RankingDay};
 // Invalidate both the startup snapshot and saved closed-day totals when ranking fields change.
-export const rankingRulesVersion='shared-subscription-3';
+export const rankingRulesVersion='shared-subscription-4';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
 // Account reports also cover CLI users who have no platform identity.
@@ -66,9 +66,9 @@ function currentCycle(account:string) {
 }
 
 type Weekly=ReturnType<typeof currentCycle>;
-type Receipt={at_ms:number|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
+type Receipt={hour?:string|null;at_ms:number|null;sender:string|null;allow_directory:number;cwd:string;model:string|null;tier:string|null}
  &Record<typeof counters[number],number|null>;
-type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null};
+type Label=ReturnType<ReturnType<typeof usageDirectoryPresenter>>&{key:string;user:string|null;hour?:string|null};
 type Fact={project:Label;user:string|null;metrics:AccountRankingRow};
 
 function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
@@ -78,7 +78,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
   const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
   const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
   return dailyStatement(db,`${accountSenders(db)}
-    SELECT CAST(round(unixepoch(l.at,'subsec')*1000) AS INTEGER) at_ms,u.username sender,
+    SELECT CAST(round(unixepoch(l.at,'subsec')*1000) AS INTEGER) at_ms,l.hour,u.username sender,
       CASE WHEN s.actor IS NULL AND NOT EXISTS (
         SELECT 1 FROM platform_sessions p WHERE p.native_id=l.metadata->>'$._session'
       ) AND NOT EXISTS (
@@ -100,11 +100,14 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
     const now=Date.now();
     for(const receipt of receipts){
       const {cwd,model,tier}=receipt;
-      let id=ids.get(cwd);
+      // The native fold groups by its opaque cwd field and sender. Keep the
+      // original directory on the label for display and attribution.
+      const bucket=JSON.stringify([cwd,receipt.hour]);
+      let id=ids.get(bucket);
       if(id===undefined){
         const label=directory(cwd);
-        id=projects.push({...label,key:usageProjectKey(label),user:label.super_agent?null:directoryUser(cwd)})-1;
-        ids.set(cwd,id);
+        id=projects.push({...label,hour:receipt.hour,key:usageProjectKey(label),user:label.super_agent?null:directoryUser(cwd)})-1;
+        ids.set(bucket,id);
       }
       const key=JSON.stringify([model,tier]);
       let rate=prices.get(key);
@@ -112,7 +115,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
         rate=plans.push(receiptPlan(model,tier,now))-1;
         prices.set(key,rate);
       }
-      (fold?.live.has(receipt)?live:rows).push({...receipt,_project:id,_rate:rate});
+      (fold?.live.has(receipt)?live:rows).push({...receipt,cwd:bucket,_project:id,_rate:rate});
     }
     if(fold&&engine.updateReceiptGroups){
       const key=randomUUID();
@@ -129,7 +132,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
   }
   const facts=new Map<string,Fact>();
   const paths=new Map<string,Label>();
-  for(const {sender,allow_directory,cwd,model,tier,at_ms,...tokens} of receipts){
+  for(const {sender,allow_directory,cwd,model,tier,at_ms,hour,...tokens} of receipts){
     let project=paths.get(cwd);
     if(!project){
       const label=directory(cwd);
@@ -138,11 +141,11 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
     }
     const inferred=allow_directory?project.user:null;
     const user=sender??inferred;
-    const key=JSON.stringify([cwd,user]);
+    const key=JSON.stringify([cwd,user,hour]);
     let fact=facts.get(key);
     if(!fact){
       const metrics:AccountRankingRow={name:'',requests:0,tokens:{},estimated_usd:null,usd_coverage:{covered:0,total:0},actual_quota:null};
-      facts.set(key,fact={project,user,metrics});
+      facts.set(key,fact={project:{...project,hour},user,metrics});
     }
     const row=fact.metrics;
     if(at_ms!=null)row.last_active_ms=Math.max(row.last_active_ms??at_ms,at_ms);
@@ -164,8 +167,43 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
   return [...facts.values()];
 }
 
+function mergeMetrics(row:AccountRankingRow,metrics:AccountRankingRow,level:RankingDimension){
+  if(metrics.last_active_ms!=null)
+    row.last_active_ms=Math.max(row.last_active_ms??metrics.last_active_ms,metrics.last_active_ms);
+  row.requests+=metrics.requests;
+  if(metrics.accelerated_requests)row.accelerated_requests=(row.accelerated_requests??0)+metrics.accelerated_requests;
+  if(level==='user'&&metrics.directory_requests)row.directory_requests=(row.directory_requests??0)+metrics.directory_requests;
+  for(const k of counters){
+    const value=metrics.tokens[k];
+    row.tokens[k]=row.tokens[k]===null||value==null?null:(row.tokens[k]??0)+value;
+  }
+  row.usd_coverage.total+=metrics.requests;
+  if(metrics.estimated_usd!=null){
+    row.estimated_usd=(row.estimated_usd??0)+metrics.estimated_usd;
+    if(metrics.usd_breakdown)row.usd_breakdown=addBreakdown(row.usd_breakdown,metrics.usd_breakdown);
+    row.usd_coverage.covered+=metrics.usd_coverage.covered;
+  }
+}
+
+// Store at most one aggregate per hour, directory, project and sender, including
+// shared requests and both sides of a mid-hour reset. Never publish raw receipts.
+function hourlyFacts(facts:Fact[]){
+  const grouped=new Map<string,Fact>();
+  for(const {project,user,metrics} of facts){
+    if(!project.hour||!Number.isFinite(Date.parse(project.hour)))continue;
+    const key=JSON.stringify([project.hour,project.key,project.cwd,user]);
+    const prior=grouped.get(key);
+    if(prior)mergeMetrics(prior.metrics,metrics,'user');
+    else{
+      if(grouped.size>=20000)return null;
+      grouped.set(key,{project,user,metrics:structuredClone(metrics)});
+    }
+  }
+  return [...grouped.values()];
+}
+
 function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,day}:CycleQuery,weekly:Weekly,facts:Fact[]){
-  const period=day?{view:'day',date:day.date,checked_at:day.checked_at,timezone:day.timezone,
+  const period=day?{view:'day',date:day.date,start_ms:day.start_ms,end_ms:day.end_ms,checked_at:day.checked_at,timezone:day.timezone,
     observed:day.observed,report_generated_at:day.report_generated_at,quota_segments:day.quota_segments,cycle:null}:{view:'cycle',cycle:weekly?.cycle??null};
   const unavailable={...period,dimension,partial:true,rows:[],version:null,total_rows:0,next_offset:null};
   if(!day&&!weekly)return unavailable;
@@ -192,21 +230,7 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
       const {row}=bucket;
       buckets=bucket.children;
       if(day&&level==='project'&&!project.super_agent)(bucket.directories??=new Set()).add(project.cwd);
-      if(metrics.last_active_ms!=null)
-        row.last_active_ms=Math.max(row.last_active_ms??metrics.last_active_ms,metrics.last_active_ms);
-      row.requests+=metrics.requests;
-      if(metrics.accelerated_requests)row.accelerated_requests=(row.accelerated_requests??0)+metrics.accelerated_requests;
-      if(level==='user'&&metrics.directory_requests)row.directory_requests=(row.directory_requests??0)+metrics.directory_requests;
-      for(const k of counters){
-        const value=metrics.tokens[k];
-        row.tokens[k]=row.tokens[k]===null||value==null?null:(row.tokens[k]??0)+value;
-      }
-      row.usd_coverage.total+=metrics.requests;
-      if(metrics.estimated_usd!=null){
-        row.estimated_usd=(row.estimated_usd??0)+metrics.estimated_usd;
-        if(metrics.usd_breakdown)row.usd_breakdown=addBreakdown(row.usd_breakdown,metrics.usd_breakdown);
-        row.usd_coverage.covered+=metrics.usd_coverage.covered;
-      }
+      mergeMetrics(row,metrics,level);
     }
   }
   // Allocate before sorting or pagination, regardless of when the meter ticked.
@@ -236,7 +260,7 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
 
 type Ranking=ReturnType<typeof rank>;
 type Orders=Record<string,Ranking>;
-type DateIndex={day:RankingDay;signature:string;orders:Orders;cycleStart?:string;cycleFacts:Fact[]};
+type DateIndex={day:RankingDay;signature:string;orders:Orders;hours?:Fact[]|null;cycleStart?:string;cycleFacts:Fact[]};
 export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
 
 function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,facts:Fact[]){
@@ -377,10 +401,10 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
   const receipts:Receipt[]=[];
   for(let i=offset;i<rows.length;i++){
     const row=rows[i];
-    const [,,cwd,model,tier,tokens,,session,,,at,event]=row;
+    const [,,cwd,model,tier,tokens,,session,,hour,at,event]=row;
     const time=Date.parse(String(at));
     if(at!=null&&!(time<=end))continue;
-    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,...tokens as object,
+    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,hour,...tokens as object,
       at_ms:at==null?null:time} as Receipt);
     if(fold&&i>=closed)fold.live.add(receipts.at(-1)!);
   }
@@ -400,10 +424,10 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   function sharedFacts(date:string):Fact[]{
     if(!shared)return [];
     const facts:Fact[]=[];
-    for(const {cwd,at,sender,requests,metrics,customerName,customer_key_id} of shared.receipts(date)){
+    for(const {cwd,at,hour,sender,requests,metrics,customerName,customer_key_id} of shared.receipts(date)){
       const label=customerName?{cwd,project_name:customerName}:directory(cwd);
       const key=customerName?JSON.stringify(['customer',customer_key_id]):usageProjectKey(label);
-      facts.push({project:{...label,key,user:null},user:sender,
+      facts.push({project:{...label,key,hour,user:null},user:sender,
         metrics:{name:'',requests,last_active_ms:at,tokens:metrics.tokens,actual_quota:null,
           estimated_usd:metrics.estimated_usd,usd_breakdown:metrics.usd_breakdown,usd_coverage:metrics.usd_coverage}});
     }
@@ -488,7 +512,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     signature=signatureFor();
     const extra=sharedFacts(date);
     const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
-    let orders!:Orders,part:Fact[]=[];
+    let orders!:Orders,part:Fact[]=[],hours:Fact[]|null=null;
     if(rows?.length&&rows.every(row=>row.length===12)){
       const senderStart=performance.now();
       const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
@@ -539,6 +563,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         const receipts=minuteReceipts(rows,sender,Date.parse(day.checked_at),skip,closed,state);
         const daily=dailyOrders(account,day,receipts,directory,state,extra);
         orders=daily.orders;
+        hours=hourlyFacts(daily.facts);
         if(!inCycle)return;
         if(daily.parts&&day.quota_segments?.at(-1)?.start_ms===start&&end===cutoff)
           part=daily.parts.at(-1)!;
@@ -572,6 +597,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     }else{
       const daily=dailyOrders(account,day,ledgerReceipts(account,day,null),directory,undefined,extra);
       orders=daily.orders;
+      hours=hourlyFacts(daily.facts);
       if(inCycle){
         if(!file&&extra.length&&daily.facts.length===extra.length){
           part=extra.filter(within);
@@ -579,7 +605,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         }else useLedger=true;
       }
     }
-    dates[date]={day,signature,orders,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
+    dates[date]={day,signature,orders,hours,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
   }
   const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
   if(weekly&&useLedger&&shared)for(const day of days)
@@ -591,6 +617,16 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
 
 export function rankingPage(index:RankingIndex|undefined,query:CycleQuery,failed:boolean){
   const {day,dimension,secondary,offset=0,limit=usageReportPageSize}=query;
+  if(day?.start_ms!=null&&day.end_ms!=null){
+    const {start_ms,end_ms}=day;
+    const facts=index?.dates[day.date]?.hours;
+    if(facts===null)return {...rank(query,null,[]),overflow:true};
+    if(facts)return rank(query,null,facts.filter(({project})=>{
+      const at=Date.parse(project.hour!);
+      return at>=start_ms&&at<=end_ms;
+    }));
+    return {...rank(query,null,[]),report_pending:!index&&!failed};
+  }
   const orders=day?index?.dates[day.date]?.orders:index?.cycle;
   const key=dimension?dimension+rankingOrder(dimension)[1]:'flat';
   const view=orders?.[key];

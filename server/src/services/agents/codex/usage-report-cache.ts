@@ -65,7 +65,8 @@ export function reportBytes(report:Report){
   let extra=0;
   const dates=Object.fromEntries(Object.entries(hierarchy.dates).map(([date,item])=>{
     extra+=immutableBytes(item.orders)-2;
-    return [date,{...item,orders:{}}];
+    if(item.hours)extra+=immutableBytes(item.hours)-2;
+    return [date,{...item,orders:{},hours:item.hours?[]:item.hours}];
   }));
   // Expanded rows and native calendar objects have already been finalized
   // by the quota pass. Charge each immutable element and the separators
@@ -102,13 +103,14 @@ export function serializeReport(report:Report){
   const dates=Object.fromEntries(Object.entries(hierarchy.dates).map(([date,item])=>{
     let cached=encoded.get(item.orders);
     if(!cached){
-      const raw=JSON.stringify(item.orders);
+      // Both structures belong to the same immutable daily generation.
+      const raw=JSON.stringify(item.hours?{...item.orders,hours:item.hours}:item.orders);
       const block=engine?.packBlock(raw)??deflateRawSync(raw,{level:1}).toString('base64');
       cached={block,extra:Buffer.byteLength(raw)-block.length-2};
       encoded.set(item.orders,cached);
     }
     extra+=cached.extra;
-    return [date,{...item,orders:cached.block}];
+    return [date,{...item,orders:cached.block,hours:item.hours?undefined:item.hours}];
   }));
   const body=JSON.stringify({...report,hierarchy:{...hierarchy,dates}});
   return {body,bytes:Buffer.byteLength(body)+extra};
@@ -176,7 +178,9 @@ export function openUsageReportCache(database: string, targets: ReportTarget[]) 
           if(limit<=0)return;
           const raw=inflateRawSync(Buffer.from(block,'base64'),{maxOutputLength:limit});
           const extra=raw.length-block.length-2;
-          item.orders=JSON.parse(raw.toString());
+          const {hours,...orders}=JSON.parse(raw.toString());
+          if(hours)item.hours=hours;
+          item.orders=orders;
           if(!upgrade)encoded.set(item.orders,{block,extra});
           bytes+=extra;
         }

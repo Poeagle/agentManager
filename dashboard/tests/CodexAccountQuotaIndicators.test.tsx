@@ -814,10 +814,19 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(90));
-  const hourly:URLSearchParams[]=[];
+  const hourly:URLSearchParams[]=[],details:URLSearchParams[]=[];
   vi.mocked(fetchJSON).mockImplementation(async path=>{
     const params=new URL(path,'https://example.test').searchParams;
-    if(params.get('view')!=='periods')return {usage:{dimension:'project',rows:[]}};
+    if(params.get('view')!=='periods'){
+      const dimension=params.get('dimension');
+      if(hourly.length<2)return {usage:{dimension,rows:[]}};
+      details.push(params);
+      const picked=params.has('start_ms');
+      const values={requests:picked?2:106,estimated_usd:picked?0:104,actual_quota:picked?0:0.4,
+        tokens:{total_tokens:picked?2000:106000,input_tokens:100,cached_input_tokens:picked?0:80},usd_coverage:{covered:2,total:2}};
+      const [name,child]=dimension==='user'?['测试用户','示例项目']:['示例项目','测试用户'];
+      return {usage:{dimension,rows:[{...values,name:picked?name:'全天记录',children:[{...values,name:child}]}]}};
+    }
     hourly.push(params);
     if(hourly.length===1)throw Error('Unavailable');
     const date=params.get('from');
@@ -848,7 +857,9 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(plot.querySelectorAll('[data-zero=true]')).toHaveLength(1);
   expect(dialog.getByText(/均值 \$2.00 · 2 小时/)).toBeVisible();
   expect(dialog.getByText(/时间未知/)).toBeVisible();
-  expect(dialog.getAllByRole('rowheader').map(el=>el.textContent)).toEqual(['04:00','02:00','00:00']);
+  expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('106');
+  expect(dialog.getByTitle('106,000 Token')).toBeVisible();
+  expect(await dialog.findByRole('rowheader',{name:'全天记录'})).toBeVisible();
   fireEvent.click(dialog.getByRole('button',{name:/调用次数/}));
   const calls=dialog.getByRole('slider');
   expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 3'));
@@ -856,9 +867,25 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('03:00 · 无记录'));
   fireEvent.keyDown(calls,{key:'ArrowLeft'});
   fireEvent.keyDown(calls,{key:'Enter'});
-  expect(dialog.getByRole('rowheader')).toHaveTextContent('02:00');
+  const project=await dialog.findByRole('rowheader',{name:'示例项目'});
+  expect(details.at(-1)?.get('start_ms')).toBe(String(Date.parse(hourly[1].get('from')+'T02:00:00+08:00')));
+  expect(details.at(-1)?.get('end_ms')).toBe(details.at(-1)?.get('start_ms'));
+  expect(project.closest('tr')).toHaveTextContent('0.00%');
+  expect(dialog.getByText(/02:00 至 02:59/)).toBeVisible();
+  expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('2');
+  expect(dialog.getByRole('button',{name:/预估金额/})).toHaveTextContent('$0.00');
+  fireEvent.click(within(project).getByRole('button'));
+  expect(dialog.getByRole('rowheader',{name:'测试用户'})).toBeVisible();
+  fireEvent.click(dialog.getByRole('button',{name:'用户'}));
+  const user=await dialog.findByRole('rowheader',{name:'测试用户'});
+  expect(details.at(-1)?.get('dimension')).toBe('user');
+  expect(details.at(-1)?.get('start_ms')).toBe(details.at(-2)?.get('start_ms'));
+  fireEvent.click(within(user).getByRole('button'));
+  expect(dialog.getByRole('rowheader',{name:'示例项目'})).toBeVisible();
+  expect(dialog.getAllByRole('table')).toHaveLength(1);
   fireEvent.click(dialog.getByRole('button',{name:'清除选区'}));
-  expect(dialog.getAllByRole('rowheader')).toHaveLength(3);
+  expect(await dialog.findByRole('rowheader',{name:'全天记录'})).toBeVisible();
+  expect(details.at(-1)?.has('start_ms')).toBe(false);
   fireEvent.click(dialog.getByRole('button',{name:'本轮'}));
   expect(dialog.queryByRole('slider')).toBeNull();
   vi.mocked(fetchJSON).mockReset();

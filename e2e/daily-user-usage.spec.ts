@@ -697,13 +697,32 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
   }));
   await page.route('**/api/codex/environments/native/insights?from=*',route=>{
     const date=new URL(route.request().url()).searchParams.get('from');
-    if(route.request().url().includes('view=periods')){
-      const rows=[36,14,9,18,0,11,31,78,122,67].map((n,i)=>({
-        date,hour:date+'T0'+i+':00:00+08:00',project_count:3,estimated_usd:n*0.14,actual_quota:n*0.01,
-        usd_coverage:{covered:n,total:n},usd_breakdown:{input:n*0.08,cache:n*0.05,output:n*0.01,reasoning:null},
-        tokens:{input_tokens:n*160000,cached_input_tokens:n*150000,output_tokens:n*320,total_tokens:n*160320},
+    const params=new URL(route.request().url()).searchParams;
+    if(params.get('view')==='periods'||params.has('start_ms')){
+      const at=(i:number)=>date+'T0'+i+':00:00+08:00';
+      const rows=[36,14,9,18,0,11,31,78,459,67].map((n,i)=>({
+        date,hour:at(i),project_count:2,estimated_usd:i===8?36.09:n*0.14,actual_quota:i===8?2:n*0.01,
+        usd_coverage:{covered:n,total:n},tokens:i===8?
+          {input_tokens:62000000,cached_input_tokens:61132000,output_tokens:1996,total_tokens:62001996}:
+          {input_tokens:n*160000,cached_input_tokens:n*150000,output_tokens:n*320,total_tokens:n*160320},
       }));
-      return route.fulfill({json:{usage:{view:'periods',checked_at:date+'T09:42:50+08:00',timezone:'Asia/Taipei',rows}}});
+      if(!params.has('start_ms'))
+        return route.fulfill({json:{usage:{view:'periods',checked_at:date+'T09:42:50+08:00',timezone:'Asia/Taipei',rows}}});
+      const start=Number(params.get('start_ms')),end=Number(params.get('end_ms')),dimension=params.get('dimension');
+      const picked=rows.filter(r=>Date.parse(r.hour)>=start&&Date.parse(r.hour)<=end);
+      const sum=(read:(r:typeof rows[number])=>number)=>picked.reduce((n,r)=>n+read(r),0);
+      const part=(name:string,f:number)=>{
+        const count=(read:(r:typeof rows[number])=>number)=>Math.round(sum(read)*f);
+        const requests=count(r=>r.usd_coverage.total),input_tokens=count(r=>r.tokens.input_tokens),output_tokens=count(r=>r.tokens.output_tokens);
+        const estimated_usd=f*sum(r=>r.estimated_usd);
+        return {name,requests,last_active_ms:end+1800000,estimated_usd,
+          usd_breakdown:{input:estimated_usd*.17,cache:estimated_usd*.8,output:estimated_usd*.03,reasoning:null},actual_quota:f*sum(r=>r.actual_quota),
+          usd_coverage:{covered:requests,total:requests},tokens:{input_tokens,output_tokens,total_tokens:input_tokens+output_tokens,
+          cached_input_tokens:count(r=>r.tokens.cached_input_tokens)}};
+      };
+      const [a,b,c,d]=dimension==='user'?['成员甲','成员乙','工作台','文档']:['工作台','文档','成员甲','成员乙'];
+      return route.fulfill({json:{usage:{dimension,start_ms:start,end_ms:end,rows:[
+        {...part(a,2/3),children:[part(c,1/3),part(d,1/3)]},{...part(b,1/3),children:[part(c,1/3)]}]}}});
     }
     if(route.request().url().includes('dimension=user'))return route.fulfill({json:{usage:{dimension:'user',observed:1.5,
       checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',rows:[{name:'成员甲',last_active_ms:Date.parse(date+'T00:41:50+08:00'),estimated_usd:77.35,actual_quota:1.5,
@@ -863,24 +882,47 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       if(view==='projects'&&[1600,390,320].includes(width)){
         await users.getByRole('button',{name:'每小时'}).click();
         const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
-        await expect(hourly.getByRole('rowheader')).toHaveCount(10);
+        await expect(hourly.getByRole('rowheader',{name:'成员甲'})).toBeVisible();
         await expect(hourly.locator('.ranking-range')).toContainText('00:00 至 09:42');
-        await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('386');
-        await expect(hourly.getByRole('slider')).toBeInViewport({ratio:1});
+        await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
+        const plot=hourly.getByRole('slider');
+        await expect(plot).toBeInViewport({ratio:1});
+        const box=(await plot.boundingBox())!;
+        await plot.click({position:{x:box.width*0.85,y:box.height/2}});
+        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('459');
+        await expect(hourly.getByRole('button',{name:/预估金额/})).toContainText('36.09');
+        await expect(hourly.getByText('缓存率 98.60%')).toBeVisible();
+        await expect(hourly.getByTitle('62,001,996 Token')).toBeVisible();
+        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 08:59');
+        await expect(hourly.getByRole('rowheader')).toHaveCount(2);
+        await hourly.getByRole('button',{name:'展开 成员甲'}).click();
+        await expect(hourly.getByRole('rowheader',{name:'文档'})).toBeVisible();
+        await expect(hourly.locator('tr[data-depth="0"] td:nth-child(3)')).toHaveText(['306','153']);
+        await hourly.getByRole('button',{name:'项目',exact:true}).click();
+        await hourly.getByRole('button',{name:'展开 工作台'}).click();
+        await expect(hourly.getByRole('rowheader',{name:'成员乙'})).toBeVisible();
+        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await expect(hourly.getByRole('table')).toHaveCount(1);
         expect(await hourly.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await hourly.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
-        const firstColumn=hourly.getByRole('columnheader',{name:'小时'});
-        expect((await firstColumn.boundingBox())!.width).toBeLessThan(width*0.25);
         await expect(hourly.getByRole('rowheader').last()).toBeInViewport({ratio:1});
         await hourly.screenshot({path:info.outputPath(`hourly-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:/Token 总量/}).click();
-        const plot=hourly.getByRole('slider');
-        await plot.press('Home');
-        await plot.press('Shift+ArrowRight');
-        await expect(hourly.getByRole('rowheader')).toHaveText(['01:00','00:00']);
+        await expect(hourly.getByText('已选 08:00')).toBeVisible();
+        await plot.press('End');
+        await plot.press('Shift+ArrowLeft');
+        await expect(hourly.getByText('已选 08:00 至 09:00')).toBeVisible();
+        await expect(hourly.locator('.ranking-range')).toContainText('08:00 至 09:42');
+        await expect(hourly.locator('tr[data-depth="0"] td:nth-child(3)')).toHaveText(['351','175']);
+        await hourly.getByRole('button',{name:'用户',exact:true}).click();
+        await expect(hourly.getByRole('rowheader',{name:'成员乙'})).toBeVisible();
+        await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('526');
+        await hourly.screenshot({path:info.outputPath(`hourly-range-${width}.png`),animations:'disabled'});
         await hourly.getByRole('button',{name:'清除选区'}).click();
-        await expect(hourly.getByRole('rowheader')).toHaveCount(10);
-        await hourly.getByRole('button',{name:'用户'}).click();
+        await expect(hourly.getByRole('rowheader')).toHaveCount(1);
+        await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
+        await hourly.getByRole('button',{name:'每小时',exact:true}).click();
         await expect(users.getByRole('rowheader')).toHaveCount(1);
       }
       await page.keyboard.press('Escape');

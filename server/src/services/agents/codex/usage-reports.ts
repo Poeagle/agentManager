@@ -1,3 +1,4 @@
+import {localHour} from './quota-ledger.js';
 import {engine} from '../usage-native.js';
 import {getDb} from '../../../db/index.js';
 import {accountIndexState} from '../../../db/account-index.js';
@@ -50,7 +51,7 @@ export function reportTransfer(report:ReportResult, base?:ReportResult,expanded?
   const dates={...hierarchy.dates},reuse:string[]=[];
   for(const [date,item] of Object.entries(dates)){
     if(item.orders!==base.hierarchy.dates[date]?.orders)continue;
-    dates[date]={...item,orders:{}};
+    dates[date]={...item,orders:{},hours:undefined};
     reuse.push(date);
   }
   let delta:ReportResult['delta'];
@@ -107,6 +108,7 @@ function completeReport(report:PublishedReport, previous?:ReportResult) {
     const prior=previous.hierarchy.dates[date],next=report.hierarchy.dates[date];
     if(!prior||prior.signature!==next?.signature)return false;
     next.orders=prior.orders;
+    next.hours=prior.hours;
   }
   if(report.compact){
     if(!report.delta)return false;
@@ -151,11 +153,31 @@ let revision = 0;
 export const usageReportRevision = () => revision;
 
 // Take the same observation and cutoff as the daily project report.
-export function readAccountRanking(target:ReportTarget,query:Omit<CycleQuery,'account'|'day'>&{date?:string}){
+export function readAccountRanking(target:ReportTarget,query:Omit<CycleQuery,'account'|'day'>&{date?:string;start_ms?:number;end_ms?:number}){
   const snapshot=snapshots.get(target.key);
   const failed=reportFailed(target);
   const day=query.date&&snapshot?snapshot.hierarchy?.dates[query.date]?.day??rankingDay(snapshot,query.date):undefined;
   if(query.date&&!day)return {initialized:false,report_pending:!failed,partial:true,rows:[],dimension:query.dimension};
+  const {start_ms,end_ms}=query;
+  if(day&&snapshot&&start_ms!=null&&end_ms!=null){
+    const hour=localHour(day.timezone);
+    if([start_ms,end_ms].some(ms=>hour(ms).slice(0,10)!==day.date||Date.parse(hour(ms))!==ms))
+      throw Object.assign(Error('请选择同一天内的整点'),{statusCode:400});
+    const selected=(stamp:string)=>{
+      const ms=Date.parse(stamp);
+      return ms>=start_ms&&ms<=end_ms;
+    };
+    let observed:number|null=null,accountUsd:number|null=null;
+    if(day.observed!=null&&'quota_hours' in snapshot.day)for(const sample of snapshot.day.quota_hours){
+      if(!sample.legacy&&selected(sample.hour))observed=(observed??0)+sample.quota;
+    }
+    for(const row of snapshot.periods?.hour??[]){
+      if(row.date===day.date&&row.hour&&selected(row.hour)&&row.estimated_usd!=null)
+        accountUsd=(accountUsd??0)+row.estimated_usd;
+    }
+    return rankingPage(snapshot.hierarchy,{...query,account:target.ids[0],
+      day:{...day,start_ms,end_ms,observed,accountUsd,quota_segments:undefined,partial:failed||day.partial}},failed);
+  }
   return rankingPage(snapshot?.hierarchy,{...query,account:target.ids[0],day},failed);
 }
 

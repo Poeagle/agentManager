@@ -317,7 +317,12 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.getByRole('button',{name:'每日项目用量'}).click();
  await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-24');
  await expect(page.getByRole('table',{name:'用量统计'})).toBeVisible();
+ await expect(page.getByText('已选 2026-11-25 至 2026-11-28')).toBeVisible();
+ await expect(page.locator('tr.ci-day')).toHaveCount(4);
  await page.screenshot({path:info.outputPath('usage-table-mobile.png')});
+ await page.getByRole('button',{name:'用量分析'}).click();
+ await expect(page.getByRole('button',{name:/Token 总量/})).toContainText('444M');
+ await page.getByRole('button',{name:'清除选区'}).click();
 });
 
 test('analyzes a shared API wallet with sparse periods and switches to Token when prices are missing',async({page},info)=>{
@@ -522,6 +527,12 @@ test('opens cached account periods and reads only expanded dates without replayi
  await expect(page.getByText('2026-12-26 00:00',{exact:true})).toBeVisible();
  await expect(page.locator('tr.ci-day')).toHaveCount(10);
  expect(queries).toHaveLength(4);
+ const ms=Date.parse('2026-12-25T16:00:00Z');
+ expect(queries.at(-1)).toContain('granularity=hour&start_ms='+ms+'&end_ms='+ms);
+ await page.getByLabel('展开顺序').selectOption('user-project');
+ await page.getByRole('button',{name:'展开 成员甲'}).click();
+ await expect(page.getByText('研发工作台',{exact:true})).toBeVisible();
+ expect(queries.at(-1)).toContain('dimension=user&secondary=project&granularity=hour');
  await page.getByLabel('统计维度').selectOption('day');
  await page.setViewportSize({width:1560,height:860});
  await page.emulateMedia({colorScheme:'light'});

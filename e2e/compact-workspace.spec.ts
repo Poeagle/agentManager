@@ -1329,7 +1329,11 @@ test.describe('mobile workspace', () => {
     await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
     await hourly.getByRole('button',{name:/分摊额度/}).tap();
     await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
+    await hourly.getByRole('button',{name:'用户',exact:true}).tap();
+    await expect(hourly.getByRole('rowheader',{name:'成员甲'})).toBeVisible();
     await hourly.getByRole('button',{name:'项目',exact:true}).tap();
+    await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
+    await hourly.getByRole('button',{name:'每小时',pressed:true}).tap();
     await drag(accountRanking.getByRole('rowheader').first(),96);
     await expect(accountRanking.getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（12）');

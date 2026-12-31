@@ -45,6 +45,7 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHour
  const references=apiMode?undefined:referenceSummary(rows).usd_references;
  const available:Metric[]=accountHours?[...metrics,'requests']:metrics.filter(key=>!apiMode||key!=='quota');
  let undated=false;
+ const withoutTime=blank();
  for (const row of rows) {
   // Subscription periods count every request in the denominator, even without a price.
   const values:Totals={
@@ -53,7 +54,15 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHour
    quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null,
   };
   const stamp=usageTimestamp(row,hourly);
-  if (!Number.isFinite(stamp)) {undated=true;continue;}
+  if (!Number.isFinite(stamp)) {
+   undated=true;
+   if(accountHours)for(const key of available){
+    const value=values[key];
+    if(value!=null&&Number.isFinite(value)&&value>=0)withoutTime[key]=(withoutTime[key]??0)+value;
+    else incomplete.add(key);
+   }
+   continue;
+  }
   const targets=[totals];
   if(!accountHours&&row.project_count==null){
    const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
@@ -83,6 +92,8 @@ function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHour
   const peak=points.reduce((best,p)=>p.value>best.value?p:best);
   return [{key,points,firstAt:timeline[0].at,lastAt:timeline[timeline.length-1].at,mean:totals[key]!/points.length,peak,series,referenced,partialAmounts}];
  });
+ // Undated requests belong to the full-day table, never to a bar or its mean.
+ for(const key of available)if(withoutTime[key]!=null)totals[key]=(totals[key]??0)+withoutTime[key]!;
  return {totals,rates,projects,incomplete,undated,references};
 }
 
@@ -159,7 +170,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
    const target=event.target;
    if (event.button!==0||drag.current||!(target instanceof Element)||plot.current?.contains(target)) return;
    // Switching metrics and inspecting a ranking both use the selected range.
-   if (target.closest('.ci-analysis button, .ci-ranking-dialog, .wallet-fields, .wallet-usage-table, .ranking-hours .table-wrap')) return;
+   if (target.closest('.ci-analysis button, .ci-ranking-dialog, .wallet-fields, .wallet-usage-table, .account-ranking, .ci-tabs')) return;
    setCursor(null);
    onSelect(null);
   }
@@ -368,13 +379,13 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
   <div className="ci-metrics">
    {rates.map(({key,mean})=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>
     <span>{labels[key]}{incomplete.has(key)&&totals[key]!=null?' *':''}</span>
-    <strong>{format(key,totals[key],currency)}</strong>
+    <strong title={accountHours&&key==='tokens'?totals[key]?.toLocaleString('en-US')+' Token':undefined}>{format(key,totals[key],currency)}</strong>
     {!accountHours&&<span>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>}
    </button>)}
   </div>
   {(hasPartial||summary.undated||metric==='amount'&&summary.references)&&<div className="ci-muted" role="status">
    {hasPartial&&(metric==='amount'?'* 部分请求未计价，已保留其余金额。':hasGaps?'* 部分额度时段未覆盖。':'* 仅统计有读数的记录。')}
-   {summary.undated&&'已排除时间未知的记录。'}
+   {summary.undated&&(accountHours?'时间未知的请求只计入全天合计。':'已排除时间未知的记录。')}
    {metric==='amount'&&summary.references?.map(r=><span key={r.reason+r.model}>
     {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}

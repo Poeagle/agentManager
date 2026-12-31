@@ -377,7 +377,77 @@ describe('Codex account environments and platform ACLs',()=>{
       {start_ms:reset*1000,quota:1,rows:[{requests:1,actual_quota:1,last_active_ms:Date.parse(at(50))}]}
     ]});
     expect(response.json().usage.quota_segments[1].rows[0].accelerated_requests).toBeUndefined();
+    const start=Date.parse(at(-660));
+    const hourly=await app.inject({url:query+'&granularity=hour&start_ms='+start+'&end_ms='+start,headers:{cookie:cookies.admin}});
+    expect(hourly.json().usage).toMatchObject({observed:20,rows:[{requests:2,actual_quota:20,accelerated_requests:1,
+      last_active_ms:Date.parse(at(50)),tokens:{total_tokens:240},children:[{requests:2,actual_quota:20}]}]});
+    expect(hourly.json().usage.quota_segments).toBeUndefined();
     expect((await app.inject({url:query,headers:{cookie:cookies.other}})).statusCode).toBe(404);
+   }
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
+ it('links hourly account selections to both trees using the whole selected USD denominator',async()=>{
+  const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+  const {localHour}=await import('../src/services/agents/codex/quota-ledger.js');
+  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
+  initAccountUsage();
+  (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  const db=getDb(),day='2026-12-31',timezone=usageTimezone(),source=usageIdentity(getCodexEnvironment('native'));
+  const start=Date.parse(day+'T08:00:00'),hour=localHour(timezone);
+  const at=(s:number)=>new Date(start+s*1000).toISOString(),checkpoint=at(7320);
+  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
+  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(source);
+  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,timezone);
+  db.prepare("INSERT INTO codex_usage_scan_boundary VALUES('native',?)").run(checkpoint);
+  const reset=start/1000+86400;
+  for(const [sec,used] of [[1,10],[61,12],[3601,12],[3661,12]]){
+   db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
+     .run(source,at(sec),reset,used);
+  }
+  const receipt=(sec:number,path:string,model='gpt-6-astra')=>[day,at(sec),'/data/'+path,model,'default',
+   {input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120},
+   1,null,null,hour(start+sec*1000),at(sec),String(sec)];
+  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[
+    receipt(0,'alice/app'),receipt(20,'bob/app'),receipt(3599,'alice/docs'),receipt(3600,'alice/app'),receipt(7200,'alice/app','unpriced'),
+  ]});
+  const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
+  const read=(suffix:string,cookie=cookies.admin)=>app.inject({url:url+suffix,headers:{cookie}});
+  const query=(dim:string,first=0,last=first)=>'&granularity=hour&dimension='+dim+'&start_ms='+(start+first*3600000)+'&end_ms='+(start+last*3600000);
+  try{
+   await usageReports.refreshUsageReports();
+   const chart=(await read('&view=periods&granularity=hour')).json().usage;
+   for(const dim of ['project','user']){
+    const result=await read(query(dim));
+    expect(result.statusCode,result.body).toBe(200);
+    const single=result.json().usage;
+    expect(single).toMatchObject({dimension:dim,start_ms:start,end_ms:start,observed:2,report_generated_at:chart.report_generated_at,total_rows:2});
+    expect(single.rows[0]).toMatchObject({name:dim==='user'?'alice':'app',requests:2,tokens:{total_tokens:240}});
+    expect(single.rows[0].children).toHaveLength(2);
+    expect(single.rows[0].actual_quota).toBeCloseTo(4/3);
+    const both=(await read(query(dim,0,1))).json().usage;
+    expect(both.rows[0]).toMatchObject({requests:3,actual_quota:1.5,last_active_ms:start+3600000});
+    expect(both.rows[0].children[0]).toMatchObject({requests:2,actual_quota:1});
+    for(const [key,value] of [['requests',4],['actual_quota',2]] as const)
+     expect(both.rows.reduce((n:number,r:any)=>n+r[key],0)).toBeCloseTo(value);
+    const periods=chart.rows.filter((r:any)=>Date.parse(r.hour)<start+7200000);
+    for(const metric of [(r:any)=>r.tokens.total_tokens,(r:any)=>r.tokens.cached_input_tokens,(r:any)=>r.estimated_usd])
+     expect(both.rows.reduce((n:number,r:any)=>n+metric(r),0)).toBeCloseTo(periods.reduce((n:number,r:any)=>n+metric(r),0),10);
+    const page=(await read(query(dim,0,1)+'&limit=1')).json().usage;
+    expect(page.rows[0].actual_quota).toBeCloseTo(1.5);
+    expect((await read(query(dim,0,1)+'&offset=1&version='+page.version)).json().usage.rows).toEqual(both.rows.slice(1));
+    expect((await read(query(dim)+'&version='+page.version)).statusCode).toBe(409);
+    expect((await read(query(dim,1))).json().usage.rows[0]).toMatchObject({requests:1,actual_quota:0});
+    expect((await read(query(dim,2))).json().usage).toMatchObject({partial:true,rows:[{requests:1,estimated_usd:null,actual_quota:null}]});
+    expect((await read(query(dim),cookies.other)).statusCode).toBe(404);
+   }
+   for(const invalid of [query('user',1,0),query('project',-24),query('user',0.5),'&dimension=user&granularity=hour',
+    '&dimension=user&start_ms='+start+'&end_ms='+start,query('user')+'&view=cycle',query('project').split('&end_ms')[0]]){
+    expect((await read(invalid)).statusCode,invalid).toBe(400);
    }
   }finally{await usageReports.stopUsageReports();}
  },30000);
@@ -435,6 +505,11 @@ describe('Codex account environments and platform ACLs',()=>{
     for(const unit of ['day','hour']){
       const periods=await read('&view=periods&granularity='+unit);
       expect(periods.rows.reduce((sum:number,r:any)=>sum+r.tokens.total_tokens,0),unit).toBe(480);
+      if(unit==='hour'){
+       const stamp=Date.parse(periods.rows[0].hour);
+       const picked=await read('&dimension=user&granularity=hour&start_ms='+stamp+'&end_ms='+stamp);
+       expect(picked.rows).toEqual(users.rows);
+      }
     }
    }
    expect((await app.inject({url:url+'&dimension=user',headers:{cookie:cookies.other}})).statusCode).toBe(404);

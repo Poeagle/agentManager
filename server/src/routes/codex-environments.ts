@@ -79,11 +79,11 @@ const accountInsightsQuery = z.object({
  version: z.string().regex(/^[a-f0-9]{24}$/).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to)
   .refine(q=>!q.secondary||q.dimension&&q.dimension!==q.secondary)
-  .refine(q=>!q.dimension||q.view==='cycle'||(!q.view&&q.from&&q.from===q.to&&!q.granularity&&q.include_rankings==null))
+  .refine(q=>!q.dimension||q.view==='cycle'||(!q.view&&q.from&&q.from===q.to&&(!q.granularity||q.granularity==='hour'&&q.start_ms!=null)&&q.include_rankings==null))
   .refine(q=>q.view!=='cycle'||!q.from&&!q.to&&!q.granularity&&q.include_rankings==null)
   .refine(q=>!q.include_rankings||q.view==='periods')
   .refine(q=>!q.since||q.view==='periods'&&!q.from&&!q.to&&q.limit==null&&q.offset==null&&!q.version)
-  .refine(q=>q.start_ms==null&&q.end_ms==null||q.view==='rankings'&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
+  .refine(q=>q.start_ms==null&&q.end_ms==null||(q.view==='rankings'||q.dimension&&q.granularity==='hour')&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
 function reportMembers(userId:string,id:string,group=false){
  return allCodexEnvironments().filter(e=>{
@@ -111,7 +111,7 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
  if(dimension&&(target.group||getCodexEnvironment(target.ids[0]).kind==='provider'||cachedEngineBalance(target.ids[0]).auth_mode==='api'))
    return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});
- const usage=view==='cycle'||dimension?readAccountRanking(target,{dimension,secondary,date:options.from,limit:options.limit,offset:options.offset}):
+ const usage=view==='cycle'||dimension?readAccountRanking(target,{dimension,secondary,date:options.from,start_ms:options.start_ms,end_ms:options.end_ms,limit:options.limit,offset:options.offset}):
    view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
  if((encoded||dimension||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||

@@ -24,6 +24,8 @@
 
 ## 账号排名
 
+7.57.0 起，管理员可通过 `codex_account.insights` 按小时查询项目和用户用量。对可访问的单个订阅账号传同一天的 `from`、`to` 以及 `dimension=project|user`、`granularity=hour` 和首尾小时起点 `start_ms`、`end_ms`，不传 `view`。使用小时报表的带偏移时间转换出的 Unix 毫秒，首尾均计入。返回 `view=day`、选区边界和两层排名，按整个选区分摊。沿用账号权限、快照及分页约束。示例见内置 Skill 的 [usage.md](../server/src/data/agent-skills/agent-docs/references/usage.md)。
+
 7.45.0 起，管理员通过 `codex_account.insights` 查询「项目加速请求占比」。本轮和单日排名行可返回 `accelerated_requests`。分母是同一行的 `requests`，不跨层相加。参见[用量查询](../server/src/data/agent-skills/agent-docs/references/usage.md)。
 
 ## 创建与切换引擎

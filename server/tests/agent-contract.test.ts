@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.56.0');
+    expect(contract.version).toBe('7.57.0');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {
       const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);
@@ -68,6 +68,7 @@ describe('Agent API contract', () => {
       expect(contract.endpoints.find(e=>e.method==='POST' && e.path==='/api/agent-docs/'+path)?.description).toMatch(/notification-only/i);
     const quota=contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.response?.usage;
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.request?.dimension?.type).toBe('project | user');
+    expect(quota).toContain('start_ms and end_ms echo the selected hour starts');
     expect(quota).toContain('quota_segments[].rows');
     expect(quota).toContain('unattributed');
     expect(quota).toContain('directory_requests');

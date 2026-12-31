@@ -1447,16 +1447,20 @@
 .phone-switch form.phone-user-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .phone-user-add input:first-child { grid-column: 1 / -1; }
 
-.ranking-period[data-today=true] { grid-template-columns: repeat(3,1fr); }
-.ranking-period[data-today=true]::before { width: calc((100% - 4px) / 3); }
-.ranking-period[data-dimension=hour]::before { transform: translateX(200%); }
 .ranking-hours { font-size: var(--text-ui-13); }
 .ranking-hours .ci-plot { height: clamp(106px, 18dvh, 172px); }
 .ranking-hours .ci-trend { padding-top: 8px; }
 .ranking-hours .ci-chart { margin-bottom: 22px; }
-.ranking-hours .hourly-note { margin: 0 0 6px; font-size: var(--text-ui-11); }
+.ranking-hours .hourly-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  margin: 0 0 6px;
+  font-size: var(--text-ui-12);
+}
+.ranking-hours .hourly-note span:last-child { margin-left: auto; font-size: var(--text-ui-11); }
 .ranking-hours .table-wrap { max-height: none; overflow: clip; }
-.account-ranking:not(.personal-ranking) .ranking-hours tr > :first-child { width: auto; white-space: nowrap; }
 .ranking-hours .phone-ranking-table tbody th { font-weight: 500; }
 .ranking-hours .ci-ticks span { display: block; }
 .ranking-hours .ci-ticks[data-dense=true] span:first-child { transform: translateX(-35%); }

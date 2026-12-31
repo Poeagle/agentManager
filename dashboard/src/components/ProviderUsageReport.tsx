@@ -175,18 +175,31 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   return term?named.filter(r=>`${r.cwd} ${r.project_name||''} ${r.super_agent?.name||''}`.toLowerCase().includes(term)):named;
  },[data,datedRows,reportRange,search,apiMode,dimension,agentNames,period]);
  const calendar=data?.view==='periods';
- const local=useUsageTable(calendar?noRows:filteredRows,dimension,calendar?noRows:datedRows,reportRange,!analysis&&!calendar,apiMode&&!live&&!analysis);
- const {amountTotals}=local;
- const rows=calendar?datedRows:local.rows;
- // A brush narrows the ranking period without changing the trend axis.
- const scope=JSON.stringify([path,analysis,chartInterval,timezone,from,to,search]);
+ // A selection follows the same subscription and interval between chart and table.
+ const linked=!apiMode&&!live;
+ const scope=JSON.stringify([path,linked?dimension:analysis,chartInterval,timezone,from,to,search]);
  const [brush,setBrush]=useState<(UsageSelection&{scope:string})|null>(null);
- if (brush&&brush.scope!==scope) setBrush(null);
+ if(brush&&brush.scope!==scope&&(!usage.isPending||linked&&dimension!==chartInterval))setBrush(null);
  const selection=brush?.scope===scope?brush:null;
  function selectRange(next:UsageSelection|null) {
-  if (next?.from!==selection?.from||next?.to!==selection?.to) setBrush(next&&{...next,scope});
+  if(next?.from===selection?.from&&next?.to===selection?.to)return;
+  if(next&&linked){
+    setDimension(chartInterval);
+    setPage(0);
+    setExpansion({});
+    setExpandedPage(false);
+  }
+  setBrush(next&&{...next,scope});
  }
- const stamps=useMemo(()=>analysis?rows.map(row=>usageTimestamp(row,hourly)):[],[analysis,rows,hourly]);
+ const tableRows=useMemo(()=>analysis||!selection||calendar?filteredRows:filteredRows.filter(row=>{
+   const at=usageTimestamp(row,hourly);
+   return at>=selection.from&&at<=selection.to;
+ }),[analysis,selection,calendar,filteredRows,hourly]);
+ const local=useUsageTable(calendar?noRows:tableRows,dimension,calendar?noRows:datedRows,reportRange,!analysis&&!calendar,apiMode&&!live&&!analysis);
+ const {amountTotals}=local;
+ const rows=calendar?datedRows:local.rows;
+ const needStamps=analysis||!!selection;
+ const stamps=useMemo(()=>needStamps?rows.map(row=>usageTimestamp(row,hourly)):[],[needStamps,rows,hourly]);
  const summaryRows=useMemo(()=>{
   const visible=selection?rows.filter((_,index)=>stamps[index]>=selection.from&&stamps[index]<=selection.to):rows;
   if(!analysis||calendar||apiMode||!period||!data?.quota_hours)return visible;
@@ -229,7 +242,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    setFilter(...args:Parameters<typeof model.setFilter>){setPage(0);setDetails(true);model.setFilter(...args);},
  };
  const remoteGroups=live&&data?.groups!==undefined;
- const calendarRows=calendar&&!from&&!to?data.rows:datedRows;
+ const calendarRows=selection?summaryRows:calendar&&!from&&!to?data.rows:datedRows;
  const groups=useMemo(()=>analysis?[]:calendar?sortGroups(calendarGroups(calendarRows,hourly),model.sort):data?.groups??local.groups,
    [analysis,calendar,calendarRows,hourly,model.sort,data?.groups,local.groups]);
  const count=data?.total??groups.length;
@@ -273,11 +286,11 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const [showColumns,setShowColumns]=useState(false);
  const [showFilters,setShowFilters]=useState(false);
  const compact=phone&&!showColumns;
- const canOrder=!analysis&&!live&&!apiMode&&dimension==='day'&&periods;
+ const canOrder=!analysis&&linked&&periods;
  const drill=canOrder&&calendar?order:'';
  const visibleColumns=compact?columns.filter(column=>column.key==='label'||column.key==='total'):columns;
  const displayTable={...table,columns:drill?visibleColumns.map(column=>column.key==='label'
-   ?{...column,title:'日期 ｜ '+dayOrders[drill].replaceAll(' → ',' ｜ ')}:column):visibleColumns};
+   ?{...column,title:(hourly?'小时':'日期')+' ｜ '+dayOrders[drill].replaceAll(' → ',' ｜ ')}:column):visibleColumns};
  const fields=displayTable.columns.slice(1).map(column=>column.key);
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
@@ -303,9 +316,14 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
    start.setUTCDate(start.getUTCDate()-days+1);
    setBrush(null);setFrom(start.toISOString().slice(0,10));setTo(end);setPage(0);
   }
+  const stamp=(ms:number)=>hourly?new Intl.DateTimeFormat('sv-SE',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(ms):new Date(ms).toISOString().slice(0,10);
   const empty=usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录');
   return <section aria-label={analysis?'用量分析':'每日项目用量'} className="ci-section">
     <div className="ci-toolbar">{tabs}
+     {!analysis&&selection&&<>
+       <span>已选 {stamp(selection.from)}{selection.to!==selection.from&&' 至 '+stamp(selection.to)}</span>
+       <button type="button" className="ci-button" onClick={()=>{selectRange(null);setPage(0);}}>清除选区</button>
+     </>}
      {phone&&<>
       <button type="button" className="ci-button" aria-expanded={showFilters} onClick={()=>setShowFilters(!showFilters)}>筛选</button>
       {!analysis&&<button type="button" className="ci-button" aria-pressed={showColumns} onClick={()=>setShowColumns(!showColumns)}>{showColumns?'精简列':'完整明细'}</button>}
@@ -314,7 +332,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
      {analysis?<div className="ci-interval">
       {(['day','hour'] as const).map(key=><button key={key} aria-pressed={chartInterval===key} onClick={()=>setChartInterval(key)}>按{dimensionLabels[key]}</button>)}
      </div>:<label className="ci-dimension"><span>统计维度</span><select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});setExpandedPage(false);}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
-     {canOrder&&<select aria-label="展开顺序" title="按日期展开明细" value={order}
+     {canOrder&&<select aria-label="展开顺序" title={hourly?'按小时展开明细':'按日期展开明细'} value={order}
        onChange={e=>{setOrder(e.target.value);setExpansion({});setExpandedPage(false);}}>
        {Object.entries(dayOrders).map(([key,label])=><option key={key} value={key}>{label}</option>)}
      </select>}
@@ -374,7 +392,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       </div>}>
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{empty}</TableStateRow>}
      {shown.map((node,index)=><Group key={node.key} hideProjectCount={!!drill&&!drill.startsWith('project-')} fields={fields} remote={children} periodDetails={node.period&&data?.report_generated_at?(parent)=>
-       drill?<RankingDetails parent={parent} order={drill} date={node.period!.date} path={path} queryKey={queryKey}
+       drill&&(!hourly||Number.isFinite(usageTimestamp(node.period!,true)))?<RankingDetails parent={parent}
+         at={hourly?usageTimestamp(node.period!,true):undefined} order={drill} date={node.period!.date} path={path} queryKey={queryKey}
          snapshot={data.report_generated_at!} revision={usage.data?.detailKeys?.[node.period!.date]} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:
        <PeriodDetails parent={parent} path={path} queryKey={queryKey} snapshot={data.report_generated_at!} revision={usage.data?.detailKeys?.[node.period!.date]} hourly={hourly}
          period={node.period!} names={agentNames} refresh={()=>void usage.refetch()} sort={model.sort} expandAll={expandedPage}/>:undefined} node={node} amountTotal={node.period?node.metrics.estimated_usd??null:byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!remoteGroups&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}

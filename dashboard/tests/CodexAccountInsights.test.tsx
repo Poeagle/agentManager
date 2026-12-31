@@ -769,7 +769,7 @@ it('keeps the date on top while drilling through projects and submitting users',
  }
 });
 
-it('opens period totals before details and reuses a single authorized date across hourly expansions',async()=>{
+it('opens period totals before details and scopes hourly expansions to one hour',async()=>{
  const calls:string[]=[];
  const date='2026-12-20',hour=date+'T10:00:00+08:00';
  const token={input_tokens:90,cached_input_tokens:10,output_tokens:10,total_tokens:100};
@@ -794,6 +794,7 @@ it('opens period totals before details and reuses a single authorized date acros
  expect(screen.queryByText(/部分项目的模型明细未返回/)).not.toBeInTheDocument();
  expect(await screen.findByText('/fixture')).toBeVisible();
  expect(calls).toHaveLength(4);
+ expect(calls[3]).toContain('granularity=hour&start_ms='+Date.parse(hour)+'&end_ms='+Date.parse(hour));
  fireEvent.change(screen.getByLabelText('统计维度'),{target:{value:'day'}});
  expect(screen.getByText('/fixture')).toBeVisible();
  expect(calls).toHaveLength(4);
