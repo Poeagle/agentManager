@@ -104,7 +104,8 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
   const format=typeof value==='string' && !shell;
   const formatted=useMemo(()=>format && text ? formatToolText(text) : text,[format,text]);
   const code=command?.command??formatted;
-  const language=command?'shell':code && (/^\s*[{[]/.test(code)||/"[^"\n]+"[ \t]*:/.test(code))?'json':'';
+  const embedded=!shell && !clipped && fields && !Array.isArray(fields) && typeof (fields.command??fields.cmd)==='string';
+  const language=command?'shell':embedded?'tool-arguments':code && (/^\s*[{[]/.test(code)||/"[^"\n]+"[ \t]*:/.test(code))?'json':'';
   const Icon=command?SquareTerminal:status?TextAlignStart:ListFilter;
   const heading=command?'命令':title;
   const modeLabel=raw?'命令':detail?'参数预览':'原文';

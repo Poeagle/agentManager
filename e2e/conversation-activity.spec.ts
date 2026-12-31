@@ -300,12 +300,19 @@ test('live progress owns tool updates and result previews while public history s
   await details.screenshot({path:testInfo.outputPath('command-full-dark.png')});
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
   await page.keyboard.press('Escape');
-  const inputText=JSON.stringify({command:'node -v; echo "tool result" | head',description:'检查命令结果',timeout_s:10});
+  const commandChain=`git -c safe.directory=$PWD log -1 --oneline feature/usage -- dashboard/src/components/UsageDetail.tsx; git diff --stat main..feature/usage | tail -7; echo '{"action":"read","select":["state","messages.text"]}' | python3 -c 'import sys; print(sys.stdin.read())'`;
+  const inputText=JSON.stringify({command:commandChain,description:'检查命令结果',timeout_s:10});
   const mixed='…orm","private-project"],"dream_command":{}\n{"status":"failed","items":[1,2]}\nbash: command not found';
   push?.(frame([{...activity('shell-options','检查命令结果'),tool_name:'bash',arguments_preview:inputText,
     status:'failed',completed_at:stamp(0),result_preview:mixed}]));
   await ticker.getByRole('button',{name:/检查命令结果/}).click();
   expect(await args.locator('code').textContent()).toBe(JSON.stringify(JSON.parse(inputText),null,2));
+  await expect(args.locator('.tok-definition')).toHaveText(['git','git','tail','echo','python3']);
+  const shellSteps=args.locator('.tok-definition').filter({hasText:/^(git|echo)$/});
+  const positions=()=>shellSteps.evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top));
+  await args.getByRole('button',{name:'自动换行'}).click();
+  expect(new Set(await positions()).size).toBe(1);
+  await args.getByRole('button',{name:'自动换行'}).click();
   await expect(output).toContainText('预览已截断');
   await expect(output.locator('code')).toContainText('bash: command not found');
   await args.getByRole('button',{name:'复制传入参数'}).click();
@@ -313,7 +320,8 @@ test('live progress owns tool updates and result previews while public history s
   for(const width of [1280,390]) {
     await page.setViewportSize({width,height:820});
     expect(await details.evaluate(node=>[node,...node.querySelectorAll('pre,section')].every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true);
-    await details.screenshot({path:testInfo.outputPath('tool-original-'+width+'.png')});
+    expect(new Set(await positions()).size).toBe(3);
+    await details.screenshot({path:testInfo.outputPath('tool-shell-'+width+'.png')});
   }
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});

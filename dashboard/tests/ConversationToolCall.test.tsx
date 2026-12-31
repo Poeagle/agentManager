@@ -125,6 +125,22 @@ it.each(['command','cmd'])('keeps %s, working directory and numbered mixed outpu
   expect(within(args).getByRole('button',{name:'复制传入参数'})).toBeVisible();
 });
 
+it.each(['command','cmd'])('lays out shell steps inside %s without rewriting the argument text',async key=>{
+  const command=String.raw`git -c safe.directory=$PWD log -1; echo "one; two" && printf a\;b | head -7; python3 -c 'print("a;b")'`;
+  const input={[key]:command,description:'echo description; not a command',timeout_s:10};
+  const text=JSON.stringify(input,null,2);
+  render(<ToolCallDialog input={JSON.stringify(input)} result={text} status="completed" onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  expect(await within(args).findByText('git')).toBeVisible();
+  expect(Array.from(args.querySelectorAll('.tok-definition'),n=>n.textContent)).toEqual(['git','echo','printf','head','python3']);
+  expect(Array.from(args.querySelectorAll('.tool-shell-break'),n=>n.textContent)).toEqual([';','&&',';']);
+  expect(args.querySelector('code')?.textContent).toBe(text);
+  expect(screen.getByRole('region',{name:'输出结果'}).querySelector('.tool-shell-break')).toBeNull();
+  fireEvent.click(within(args).getByRole('button',{name:'自动换行'}));
+  expect(args.querySelector('pre')).not.toHaveClass('conversation-code-wrap');
+  expect(args.querySelector('code')?.textContent).toBe(text);
+});
+
 it('keeps extra command options and stderr accessible',()=>{
   render(<ToolCallDialog input={{cmd:'pwd',timeout:250}} status="failed"
     result={'{"stderr":"missing","exit_code":1}'} onClose={()=>{}}/>);
