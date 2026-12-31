@@ -9,7 +9,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
-import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
+import { sessionToolAccessLookup, userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
 import type { Session } from './session-manager.js';
@@ -279,9 +279,9 @@ export function authenticatedPlatformTab<T extends AgentSession>(header: string 
   if (session?.created_by_user_id && verifyAgentDocsToken(session, match[2])) return session;
 }
 
-export function agentDocsRecordGuidance(session: AgentSession) {
-  const canRecord = agentDocsAllowed(session, 'write');
-  if (!canRecord && !agentDocsAllowed(session)) return;
+export function agentDocsRecordGuidance(session: AgentSession, canUse = userCanUseSessionTool) {
+  const canRecord = agentDocsAllowed(session, 'write', canUse);
+  if (!canRecord && !agentDocsAllowed(session, 'read', canUse)) return;
   // Keep changeable guidance inside the block refreshed on follow-up or resume.
   return [
     '<agents_record_guidance>',
@@ -293,11 +293,12 @@ export function agentDocsRecordGuidance(session: AgentSession) {
 }
 
 export function agentDocsTabInstructions(session: AgentSession) {
-  if (!agentDocsAllowed(session)) return;
+  const canUse = sessionToolAccessLookup();
+  if (!agentDocsAllowed(session, 'read', canUse)) return;
   const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
   const artifactDirectory = tabArtifactDirectory(session.id!, true);
-  const guidance = agentDocsRecordGuidance(session);
+  const guidance = agentDocsRecordGuidance(session, canUse);
   return [
     '<agents_tab_identity>',
     `Platform agent identity: ${identity}`,

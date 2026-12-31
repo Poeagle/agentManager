@@ -561,18 +561,7 @@ export class ClaudeRuntime {
       this.publish();
       return "queued";
     }
-    this.upsert({
-      id: conversationMessageId("", "user", pending.userId),
-      role: "user",
-      text: pending.text.trim() || "请查看附件。",
-      timestamp: new Date().toISOString(),
-      turn_id: pending.userId,
-      client_id: pending.clientId,
-      queued: false,
-      streaming: false,
-    });
-    if (userId) pending.nativeUuid = userId;
-    this.publish();
+    // run() publishes the user message and running state together before its first await.
     this.start(pending);
     return true;
   }
@@ -1274,10 +1263,10 @@ export class ClaudeRuntime {
     this.assistantIds.add(id);
   }
 
-  private isTextDelta(message: SDKMessage, messageId: string) {
+  private textDeltaId(message: SDKMessage) {
     return message.type === 'stream_event' && message.parent_tool_use_id === null &&
       message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta' &&
-      this.currentAssistant?.nativeId === messageId;
+      this.currentAssistant?.nativeId;
   }
 
   private completedNativeTurn(message: SDKMessage) {
@@ -1535,7 +1524,7 @@ export class ClaudeRuntime {
         grant.timing.runAt = runAt;
         grant.timing.queryAt = performance.now();
         grant.timing.reused = connection === idle;
-        grant.timing.firstRequestSeen = false;
+        grant.timing.requestCount = 0;
       }
       input.push(currentInput);
       sent?.();
@@ -1580,12 +1569,13 @@ export class ClaudeRuntime {
             this.linkNativeUserMessage(item, item.userId);
           }
         }
-        const text = grant?.timing?.firstText;
-        const receivedAt = text && this.isTextDelta(message, text.messageId) ? performance.now() : undefined;
+        const deltaId = grant?.timing?.firstText && this.textDeltaId(message);
+        const published = deltaId && grant?.timing?.firstText?.get(deltaId);
+        const receivedAt = published ? performance.now() : undefined;
         this.consume(message, current);
-        if (receivedAt !== undefined && text && grant?.timing) {
-          grant.timing.firstText = undefined;
-          text.published(receivedAt);
+        if (published && receivedAt !== undefined) {
+          grant?.timing?.firstText?.delete(deltaId);
+          published(receivedAt);
         }
         if (this.submitted.length < outstanding) receiptDeadline = undefined;
         const nativeTurnCompleted = this.completedNativeTurn(message);

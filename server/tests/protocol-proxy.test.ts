@@ -162,12 +162,22 @@ it.each(['responses', 'chat_completions'])('keeps Claude cache affinity across S
     expect(answer.json().usage).toMatchObject({ input_tokens: 25, output_tokens: 3 });
     expect(db.prepare('SELECT requests, receipts, input_tokens, cached_tokens FROM internal_model_usage').all())
       .toEqual([{ requests: 6, receipts: 6, input_tokens: 150025, cached_tokens: 48000 }]);
+    const now = performance.now();
+    Object.assign(grant.timing!, {input:{requestId:'req-pair',receivedAt:now-80},runAt:now-60,queryAt:now-50});
+    const send = () => app.inject({method:'POST',url:`/api/claude-providers/${provider.id}/v1/messages`,
+      headers:{...grant.headers,'x-api-key':provider.authToken},
+      payload:{model,stream:true,messages:[{role:'user',content:'hello'}]}});
+    const replies = await Promise.all([send(), send()]);
+    const ids = replies.map(reply => JSON.parse(reply.body.split('data: ')[1].split('\n')[0]).message.id);
+    expect(timings.slice(-2).map(t=>t.sdkPrepareMs)).toEqual([10,10]);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(grant.timing?.firstText?.has(id)).toBe(true);
     db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(user.id);
     const denied = await app.inject({ method: 'POST', url: `/api/claude-providers/${provider.id}/v1/messages`,
       headers: { ...grant.headers, 'x-api-key': provider.authToken },
       payload: { model, stream: true, messages: [{ role: 'user', content: 'hello' }] } });
     expect(denied.statusCode).toBe(403);
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(fetchMock).toHaveBeenCalledTimes(8);
   } finally {
     await grant.close();
   }

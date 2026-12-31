@@ -58,9 +58,9 @@ type RunTiming = {
   input?: { requestId: string; receivedAt: number };
   runAt?: number;
   queryAt?: number;
-  firstRequestSeen?: boolean;
+  requestCount?: number;
   reused?: boolean;
-  firstText?: { messageId: string; published: (receivedAt: number) => void };
+  firstText?: Map<string, (receivedAt: number) => void>;
 };
 type Binding = {
   timing?: RunTiming;

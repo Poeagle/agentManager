@@ -118,8 +118,9 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
       }
       const run = runtime?.timing;
-      if (run?.runAt != null && run.queryAt != null && !run.firstRequestSeen) {
-        run.firstRequestSeen = true;
+      if (run?.runAt != null && run.queryAt != null) {
+        run.requestCount = (run.requestCount ?? 0) + 1;
+        timing.sdkRequestIndex = run.requestCount;
         if (run.input) timing.inputToSdkMs = run.queryAt - run.input.receivedAt;
         timing.sdkPrepareMs = run.queryAt - run.runAt;
         timing.sdkToBridgeMs = started - run.queryAt;
@@ -166,10 +167,13 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         const tokens = modelReceipt(usage);
         if (!tokens) return;
         recorded = true;
+        const writeAt = performance.now();
         try {
           recordModelUsage('internal', runtime.account, tokens);
         } catch {
           request.log.warn('Claude bridge usage recording failed');
+        } finally {
+          timing.usageWriteMs = performance.now() - writeAt;
         }
       }
       const chat = protocol === 'chat_completions';
@@ -191,7 +195,11 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
             if (run?.input && timing.sdkPrepareMs !== undefined && messageId) {
               const { receivedAt, requestId } = run.input;
               const log = request.log;
-              run.firstText = { messageId, published(sdkAt) {
+              // The CLI may request an automatic title concurrently. Match the
+              // SDK's actual root message, independent of HTTP completion order.
+              const pending = run.firstText ??= new Map();
+              if (pending.size >= 8) pending.delete(pending.keys().next().value!);
+              pending.set(messageId, (sdkAt: number) => {
                 const publishedAt = performance.now();
                 log.info({
                   inputReqId: requestId,
@@ -199,7 +207,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
                   sdkPublishMs: Math.round((publishedAt - sdkAt) * 1000) / 1000,
                   inputToFirstTextMs: Math.round((publishedAt - receivedAt) * 1000) / 1000,
                 }, 'Claude first text timing');
-              } };
+              });
             }
           }
           if (timing.firstToolMs === undefined && toolOpen && event.type === 'content_block_stop') {

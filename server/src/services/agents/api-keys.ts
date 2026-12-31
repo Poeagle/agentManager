@@ -78,6 +78,46 @@ export function apiSources() {
   }
   return keys;
 }
+// Cache only the latest routing metadata per database. Every lookup compares
+// the exact source rows, including legacy bindings. Grants and secrets remain live.
+function sourceLookup(db: ReturnType<typeof getDb>) {
+  const rows = db.prepare<[string], {key: string; value: string}>(
+    'SELECT key,value FROM settings WHERE key IN (SELECT value FROM json_each(?)) ORDER BY key',
+  );
+  let previous: {key:string; value:string}[] | undefined;
+  let sources: StoredProvider[] = [];
+  let registered = -1;
+  let names: string;
+  return db.transaction((id: string) => {
+    if (registered !== localSources.size) {
+      registered = localSources.size;
+      names = JSON.stringify([library, 'api-upstreams', ...localSources].map(agent => 'agent_management_' + agent));
+      previous = undefined;
+    }
+    const current = rows.all(names);
+    if (!previous || previous.length !== current.length ||
+        current.some((row, i) => row.key !== previous![i].key || row.value !== previous![i].value)) {
+      const updated = apiSources();
+      if (current.reduce((size, row) => size + row.value.length, 0) > 2_000_000) {
+        previous = undefined;
+        sources = [];
+        return updated.find(source => source.id === id);
+      }
+      sources = updated;
+      previous = current;
+    }
+    const source = sources.find(entry => entry.id === id);
+    return source && structuredClone(source);
+  }).deferred;
+}
+const sourceLookups = new WeakMap<ReturnType<typeof getDb>, ReturnType<typeof sourceLookup>>();
+export function apiSourceById(id: string) {
+  const db = getDb();
+  let lookup = sourceLookups.get(db);
+  if (!lookup) sourceLookups.set(db, lookup = sourceLookup(db));
+  return lookup(id);
+}
+
 function routeOwner(id: string, fields: StoredProvider['fields']): [string, string] {
   if (id.startsWith('_claude_')) return ['claude', id.slice(8)];
   if (id.startsWith('_key_')) return [String(fields.sourceAgent || library), String(fields.sourceId || id)];
@@ -87,8 +127,8 @@ export function routeConfigured(id: string, fields: StoredProvider['fields']) {
   return !!sealed(...routeOwner(id, fields));
 }
 export function routeSecret(id: string) {
-  const source = id.startsWith('_key_') ? apiSources().find(p => p.id === id && p.enabled) : undefined;
-  if (id.startsWith('_key_') && !source) return '';
+  const source = id.startsWith('_key_') ? apiSourceById(id) : undefined;
+  if (id.startsWith('_key_') && !source?.enabled) return '';
   return apiSecret(...routeOwner(id, source?.fields ?? {}));
 }
 export function assertKeyUnused(id: string) {

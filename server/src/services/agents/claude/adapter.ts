@@ -1,3 +1,4 @@
+import {platformRecordGuidance} from '../../../shared/conversation-context.js';
 import {historyTypes} from '../history-text.js';
 import { claudeCollaborationOptions, validateClaudeCollaborationLaunch } from "./collaboration.js";
 import { readModelPreference } from "../model-preferences.js";
@@ -172,12 +173,12 @@ export const claudeAdapter: AgentDefinition = {
     submit: async (context, text, clientId, attachments, options) => {
       const toolsAt = performance.now();
       const { sessionPlatformTools, saveManagedKnowledgeContext, managedPlatformPrefix, channelRoleContext } = await import('../session.js');
-      const { agentDocsRecordGuidance } = await import('../../agent-docs.js');
       const nativeId = requireNative(context);
       const sdk = await import('./sdk-runtime.js');
       const existing = sdk.claudeRuntime(nativeId);
       if (options?.afterCurrentTurn && !existing) return false;
-      const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge(agentDocsRecordGuidance(context.session), channelRoleContext(context.session) || undefined));
+      const platform = await sessionPlatformTools(context.session, instructions =>
+        !existing?.hasPlatformKnowledge(platformRecordGuidance(instructions), channelRoleContext(context.session) || undefined));
       const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
       const notice = (await import('../../program-results.js')).programTurnNotice(context);
       if (context.inputTiming) context.inputTiming.toolsMs = performance.now() - toolsAt;

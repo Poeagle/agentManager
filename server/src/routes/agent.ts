@@ -1684,7 +1684,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const browserInput=!delivery&&isBrowserInput(req);
     const guardOptions={browserInput:browserInput&&!afterCurrentTurn};
     if(target&&guarded){
+      const checkAt = performance.now();
       const check=await checkSendGuardSubmission(target,req.user!.id,guardPayload,guardToken,guardOptions);
+      timing.guardMs = performance.now() - checkAt;
       if(check)
         return reply.code(409).send({error:check.required_action?'当前会话命中发送保护自动规则，处理后才能发送':'请确认当前会话上下文用量后再发送',submission:'rejected',send_guard:check});
     }
@@ -1737,7 +1739,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         }
       };
       if(session&&guarded){
+        const checkAt = performance.now();
         const check=await checkSendGuardSubmission(session,req.user!.id,guardPayload,guardToken,{...guardOptions,queued:true});
+        timing.queuedGuardMs = performance.now() - checkAt;
         const nativeId=nativeConversationId(session);
         const latest=getSession(id);
         if(check||

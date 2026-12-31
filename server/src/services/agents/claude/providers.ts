@@ -1,7 +1,7 @@
 import {modelAccounts} from '../model-accounts.js';
 import {issueModelSecret,bindModelGateway} from '../model-gateway.js';
 import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} from '../codex/subscription.js';
-import {assertKeyUnused} from '../api-keys.js';
+import {apiSourceById,assertKeyUnused,forEngine} from '../api-keys.js';
 import { config } from '../../../config.js';
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders,canUseApiKey} from '../provider-interop.js';
@@ -205,6 +205,10 @@ function adaptiveThinkingField(
 
 // An exact API binding does not need catalogs for unrelated subscription engines.
 function configuredProvider(id: string) {
+  if (id.startsWith('_codex__key_')) {
+    const source = apiSourceById(id.slice(7));
+    return source && forEngine({ ...source, id }, 'claude');
+  }
   const providers = id.startsWith('_codex__sub_') ? subscriptionProviders() : runtimeProviders('claude');
   return providers.find(provider => provider.id === id);
 }
@@ -901,6 +905,8 @@ export function canUseClaudeEnvironment(
   const providerId = environmentId.startsWith('claude-provider:')
     ? environmentId.slice(16)
     : '';
+  // canUseApiKey already checks existence, enabled state and both source grants.
+  if (providerId.startsWith('_codex__key_')) return claudeProviderAccess(providerId, userId);
   const provider = configuredProvider(providerId);
   if (!provider) throw Object.assign(Error('原生 Anthropic 配置尚未就绪，请检查 API 地址和认证密钥'), {
     statusCode: 409,

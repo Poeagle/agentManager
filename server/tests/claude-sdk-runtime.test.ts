@@ -581,7 +581,7 @@ describe('Claude Agent SDK runtime',()=>{
     sdk.messages=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];
     const close=vi.fn(async()=>{});
     const published = vi.fn();
-    const timing = {firstText:{messageId:'reply',published}};
+    const timing = {firstText:new Map([['title',vi.fn()],['reply',published]])};
     sdk.messages.unshift(stream({type:'message_start',message:{id:'reply'}}),
       stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'ok'}}),
       stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'!'}}));
@@ -599,6 +599,19 @@ describe('Claude Agent SDK runtime',()=>{
     expect(sdk.queries.at(-1)?.options.env).toMatchObject({
       ANTHROPIC_CUSTOM_HEADERS:'x-octo-runtime: fixture-runtime',ANTHROPIC_API_KEY:'fixture',ANTHROPIC_AUTH_TOKEN:'',
     });
+  });
+  it('first publishes an immediate input together with its running turn', async () => {
+    sdk.messages = [success];
+    const runtime = ensureClaudeRuntime(session, '/tmp');
+    const frames: any[] = [];
+    const stop = runtime.observe(frame => frames.push(frame));
+    try {
+      await runtime.submit('hello', 'one');
+      await runtime.waitForIdle();
+      const first = frames.find(frame => frame.messages?.some((m:any) => m.client_id === 'one'));
+      expect(first.turn_id).toBeTruthy();
+      expect(first.messages).toHaveLength(1);
+    } finally { stop(); }
   });
   it('reuses a shared SDK only for compatible turns and revokes the gateway while idle', async () => {
     const { bindModelGateway, runtimeBinding } = await import('../src/services/agents/model-gateway.js');

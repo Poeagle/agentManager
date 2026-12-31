@@ -93,9 +93,9 @@ Claude Code 流式接收工具时，Responses 在 `response.output_item.done` �
 
 Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
 
-`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。首个请求的文本增量按原生消息 ID 匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
+`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
 
-本机代理每次向转换目标发起请求后，结束时以 `info` 记录一条 `Claude bridge timing`，通过 `reqId` 关联 HTTP 日志。每次 SDK 运行首次请求的 `sdkPrepareMs` 从运行时开始本轮计到投递 SDK 输入流，`sdkToBridgeMs` 从投递输入流 计到请求到达代理。两者都在 `totalMs` 之前。`beforeUpstreamMs` 从 Fastify 收到请求计到首次发出，含鉴权和请求转换。`requestConvertMs` 累计请求映射和直连序列化。`upstreamHeadersMs` 到最终响应头，包含兼容重试，`upstreamBodyWaitMs` 累计等待读取正文，`backpressureMs` 是下游写入暂停。`responseProcessMs` 从收到响应头起扣除这两类等待，含解析、转换、计量和写入。`localProcessMs` 为发送前和回包处理之和，`totalMs` 为处理全程。流式 `firstTextMs`、`firstToolMs` 从请求开始计到写入首个文本增量、首个工具块结束事件，对应的 `firstTextForwardMs`、`firstToolForwardMs` 从读到触发该事件的数据块起算。未发生的阶段省略。日志只计服务端时间，客户端收到的增量需用相同上游配对实测。
+本机代理每次向转换目标发起请求后，结束时以 `info` 记录一条 `Claude bridge timing`，通过 `reqId` 关联 HTTP 日志。同一 SDK 轮的各请求用 `sdkRequestIndex` 标记到达次序，`sdkPrepareMs` 从运行时开始本轮计到投递 SDK 输入流，`sdkToBridgeMs` 从投递输入流 计到请求到达代理。两者都在 `totalMs` 之前。`beforeUpstreamMs` 从 Fastify 收到请求计到首次发出，含鉴权和请求转换。`requestConvertMs` 累计请求映射和直连序列化。`upstreamHeadersMs` 到最终响应头，包含兼容重试，`upstreamBodyWaitMs` 累计等待读取正文，`backpressureMs` 是下游写入暂停。`responseProcessMs` 从收到响应头起扣除这两类等待，含解析、转换、计量和写入。`usageWriteMs` 单列计量写入。`localProcessMs` 为发送前和回包处理之和，`totalMs` 为处理全程。流式 `firstTextMs`、`firstToolMs` 从请求开始计到写入首个文本增量、首个工具块结束事件，对应的 `firstTextForwardMs`、`firstToolForwardMs` 从读到触发该事件的数据块起算。未发生的阶段省略。日志只计服务端时间，客户端收到的增量需用相同上游配对实测。
 
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。
 

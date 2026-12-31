@@ -166,12 +166,13 @@ export async function sessionPlatformSkills(session: AgentSession, localEntries 
     }
 }
 
-export async function sessionPlatformTools(session: AgentSession, includeCatalog = true): Promise<Partial<AgentContext>> {
+export async function sessionPlatformTools(session: AgentSession, catalog: boolean | ((instructions: string) => boolean) = true): Promise<Partial<AgentContext>> {
     const launch = agentForSession(session).launch;
     if (!launch.supportsPlatformTools) return {};
     const { agentDocsAllowed, agentDocsLaunch } = await import('../agent-docs.js');
     const docs = agentDocsLaunch(session);
     if (!docs) return {};
+    const includeCatalog = typeof catalog === 'function' ? catalog(docs.instructions) : catalog;
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     const privateUserId = privateKnowledgeAllowedForTab(session) ? userId : undefined;

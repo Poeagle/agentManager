@@ -1,5 +1,5 @@
 import {environmentRecord,environmentUserOverride,isRetiredEnvironment} from './environment-access.js';
-import {apiSources, forEngine} from './api-keys.js';
+import {apiSources, apiSourceById, forEngine} from './api-keys.js';
 import {getDb} from '../../db/index.js';
 import {readAgentManagement, storedProviderRemoved, type StoredProvider} from './management-store.js';
 
@@ -60,7 +60,7 @@ export function canUseApiKey(route: string, userId: string, operation: 'use'|'co
     return !!provider?.enabled && (user.role === 'admin' || (environmentUserOverride(binding,userId,operation) ?? operation === 'use'));
   }
   if (route.startsWith('_key_')) {
-    const provider = apiSources().find(p => p.id === route);
+    const provider = apiSourceById(route);
     if (!provider?.enabled) return false;
     const {sourceBinding,allowedUsers} = provider.fields;
     if (typeof sourceBinding === 'string' && (environmentUserOverride(sourceBinding,userId) === false ||

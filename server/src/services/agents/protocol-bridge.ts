@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { claudeRequestUsage, tokenCount } from './claude/usage.js';
 
 type Json = Record<string, any>;
@@ -343,7 +344,7 @@ export async function* toClaudeStream(
     }
   }
 
-  yield {type:'message_start',message:{id:`msg_${Date.now()}`,model,role:'assistant',type:'message',content:[],stop_reason:null,stop_sequence:null,usage:{}}};
+  yield {type:'message_start',message:{id:`msg_${randomUUID()}`,model,role:'assistant',type:'message',content:[],stop_reason:null,stop_sequence:null,usage:{}}};
   for await (const event of frames(response, timing)) {
     const choice = event.choices?.[0];
     const delta = chat ? choice?.delta?.content : event.type === 'response.output_text.delta' ? event.delta : '';

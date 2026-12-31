@@ -1,4 +1,4 @@
-import { accountLabel, keyInventory, routeConfigured, routeSecret } from './api-keys.js';
+import { accountLabel, apiSourceById, keyInventory, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import {canUseApiKey,providerRemoved,apiProviders,apiGrantOwner} from './provider-interop.js';
@@ -52,6 +52,12 @@ function providers(user: string, only?: string | null, agent?: string, sources =
   });
 }
 
+function enabledSource(binding: string) {
+  const id = binding.slice(9);
+  const source = id.startsWith('_key_') ? apiSourceById(id) : apiProviders().find(p => p.id === id && p.enabled);
+  return source?.enabled ? source : undefined;
+}
+
 function providerAccount(provider: StoredProvider) {
   const id = provider.id;
   const binding = 'provider:' + id;
@@ -71,7 +77,7 @@ function providerAccount(provider: StoredProvider) {
 // Resolve a fresh snapshot on every request. Check the grant, model and account
 // against that same snapshot before using its route.
 export function authorizedApiProvider(user: string, binding: string, model: string, account: string) {
-  const source = apiProviders().find(p => 'provider:' + p.id === binding && p.enabled);
+  const source = enabledSource(binding);
   if (!source || !providers(user, binding, undefined, [source])[0]?.models.includes(model)) return;
   if (providerAccount(source).id === account) return source;
 }
@@ -105,8 +111,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
   probe: detectProviderProtocol,
   choices: providers,
   account(user, binding) {
-    const id = binding.slice(9);
-    const provider = apiProviders().find((p) => p.id === id && p.enabled);
+    const provider = enabledSource(binding);
     if (!provider) throw Error('账号不可用');
     return providerAccount(provider);
   },

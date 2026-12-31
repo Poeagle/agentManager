@@ -8,7 +8,7 @@ import {
 import { protocolProxyPlugin } from '../src/services/agents/protocol-proxy.js';
 import { codexProviderProxyPlugin } from '../src/services/agents/codex/responses-chat-bridge.js';
 import { refreshStoredProviderBilling } from '../src/services/agents/provider-billing.js';
-import { library, apiSecret, uniqueKeyChoices } from '../src/services/agents/api-keys.js';
+import { library, apiSecret, uniqueKeyChoices, apiSourceById } from '../src/services/agents/api-keys.js';
 import Fastify from 'fastify';
 import { createTestDatabase } from './helpers/database.js';
 import { authHook, createSession, createUser } from '../src/auth.js';
@@ -71,6 +71,13 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   expect((await write({ action: 'delete_upstream', id: upstreamId })).statusCode).toBe(409);
   const id = first.json().upstreams[0].keys[0].id;
   const binding = 'provider:' + id;
+  const modelSource = apiSourceById(id)!;
+  expect(modelSource.fields.models).toEqual(['m1']);
+  (modelSource.fields.models as string[]).push('forged');
+  expect(apiSourceById(id)?.fields.models).toEqual(['m1']);
+  const claude = getAgent('claude').environment!;
+  const environment = 'claude-provider:_codex_' + id;
+  expect(claude.canUse!(environment,user)).toBe(true);
   expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toBe('Gateway · dev · day · A');
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(2);
   for (const agent of ['pi', 'opencode', 'deepseek', 'freehand']) {
@@ -83,11 +90,15 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   getDb()
     .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
     .run(binding, user);
+  expect(claude.canUse!(environment,user)).toBe(false);
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(1);
   for (const agent of ['pi', 'opencode', 'deepseek', 'freehand']) expect(choices(agent).map((p) => p.id)).not.toContain(binding);
   expect((await write({ ...payload, id, enabled: false })).statusCode).toBe(200);
+  expect(apiSourceById(id)?.enabled).toBe(false);
+  expect(claude.canUse!(environment,admin)).toBe(false);
   expect(modelAccounts.choices(admin).some((p) => p.id === binding)).toBe(false);
   expect((await write({ action: 'delete_key', id })).statusCode).toBe(200);
+  expect(apiSourceById(id)).toBeUndefined();
   expect(modelAccounts.removed(binding)).toBe(true);
 });
 
