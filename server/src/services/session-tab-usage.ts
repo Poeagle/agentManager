@@ -4,6 +4,7 @@ import {unboundNativeSource,nativeUsageRoots} from './native-usage.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
 import { agentForSession } from './agents/index.js';
+import { legacySessionAgentSql } from '../db/legacy-session-identity.js';
 import { factId } from './agents/session-fact-values.js';
 import type { SessionMetadata } from './agents/session-facts.js';
 import type { AgentCostEstimate, AgentSession } from './agents/types.js';
@@ -38,11 +39,11 @@ export function retainDeletedChildUsage(tab: Tab) {
 }
 
 const nativeIdSql = 'COALESCE(native_session_id,codex_session_id,claude_session_id)';
-const agentIdSql = "COALESCE(agent_id,cli_type,'claude')";
 const environmentSql = "COALESCE(agent_environment_id,'native')";
 
 const tabQueries=new WeakMap<Database.Database,{layout:string;read:Database.Statement}>();
 function compileTabUsage(db:ReturnType<typeof getDb>):Database.Statement {
+  const agentIdSql='COALESCE(agent_id,cli_type,'+legacySessionAgentSql+')';
   const schemas=statisticsSchemas(db);
   return db.prepare(`
     WITH RECURSIVE tabs(id) AS (
@@ -138,7 +139,7 @@ function prepareNotifications(db:ReturnType<typeof getDb>){
         WHERE COALESCE(agent_id,cli_type)=?1 AND ${nativeIdSql}=?3 AND ${environmentSql}=?2
       UNION
       SELECT id,parent_session_id,project_id,created_by_user_id FROM sessions
-        WHERE ?1='claude' AND COALESCE(agent_id,cli_type) IS NULL AND ${nativeIdSql}=?3 AND ${environmentSql}=?2
+        WHERE COALESCE(agent_id,cli_type) IS NULL AND ?1=${legacySessionAgentSql} AND ${nativeIdSql}=?3 AND ${environmentSql}=?2
       UNION
       SELECT tab_id,parent_tab_id,project_id,owner_id FROM session_tab_usage_sources WHERE source=?4
       UNION

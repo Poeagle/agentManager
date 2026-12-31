@@ -1,13 +1,13 @@
 import {useEffect,useState} from 'react';
 import {ChevronDown} from 'lucide-react';
-import {useLaunchEnvironments} from './launch-queries';
+import {useLaunchEnvironments,messagesCatalog} from './launch-queries';
 
 export function ClaudeCreateEnvironment({onChange,onReady,preferred,phone}:{
   phone?:boolean;
   preferred?:string;onChange:(id:string|undefined,key?:string,models?:string[])=>void;
   onReady:(ready:boolean)=>void;
 }) {
-  const query=useLaunchEnvironments('provider');
+  const query=useLaunchEnvironments(messagesCatalog);
   const [chosen,setChosen]=useState('');
   const available=query.data?.environments.filter(e=>e.enabled);
  const choice=available?.find(e=>e.id===chosen)??available?.find(e=>preferred&&e.api_key_id===preferred)??available?.[0];

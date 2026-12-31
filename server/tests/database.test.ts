@@ -417,6 +417,27 @@ describe('database schema and durable session identity', () => {
     expect(getDb().prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='api_keys'").get()).toBeTruthy();
     expect(getDb().pragma('user_version',{simple:true})).toBe(41);
   });
+  it('upgrades the old identity triggers once and keeps explicit engine assignments',async()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    const db=getDb();
+    db.exec(`DROP TRIGGER sessions_agent_identity_insert;
+      CREATE TRIGGER sessions_agent_identity_insert AFTER INSERT ON sessions BEGIN
+        UPDATE sessions SET agent_id=COALESCE(NEW.agent_id,NEW.cli_type,'claude') WHERE id=NEW.id;
+      END;
+      INSERT INTO sessions(id,task,status,cli_type,codex_session_id) VALUES('old','task','completed',NULL,'thread');
+      UPDATE sessions SET agent_id=NULL WHERE id='old';
+      INSERT INTO sessions(id,task,status,cli_type,agent_id,codex_session_id) VALUES('bound','task','completed',NULL,'pi','other');
+    `);
+    closeDb();await initDb();
+    const identity=(id:string)=>getDb().prepare('SELECT agent_id,native_session_id FROM sessions WHERE id=?').get(id);
+    expect(identity('old')).toEqual({agent_id:'codex',native_session_id:'thread'});
+    expect(identity('bound')).toEqual({agent_id:'pi',native_session_id:null});
+    getDb().exec("INSERT INTO sessions(id,task,status,cli_type,codex_session_id) VALUES('new','task','completed',NULL,'next')");
+    expect(identity('new')).toEqual({agent_id:'codex',native_session_id:'next'});
+    const schema=getDb().pragma('schema_version',{simple:true});
+    closeDb();await initDb();
+    expect(getDb().pragma('schema_version',{simple:true})).toBe(schema);
+  });
   it.each([22,23])('repairs actual legacy identity columns at version %s while preserving the native conversation and login',async (version)=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const user=createUser({username:'identity-upgrade-owner',password:'password1'}),token=createSession(user.id);

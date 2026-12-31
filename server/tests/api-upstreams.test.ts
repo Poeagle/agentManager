@@ -34,6 +34,7 @@ beforeEach(async () => {
   admin = createUser({ username: 'writer', password: 'password1', role: 'admin' }).id;
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await app.close();
   db.cleanup();
@@ -501,6 +502,9 @@ it('moves only the confirmed native and local bindings to one editable library k
   expect(uniqueKeyChoices(picker.filter(p=>p.id==='provider:native')).map(p=>p.id)).toEqual(['provider:native']);
   const {writeSharedNativeCatalog} = await import('../src/services/agents/codex/management.js');
   const {readFileSync,writeFileSync} = await import('node:fs');
+  // The migrated binding must be exercised with matching native API configuration.
+  vi.stubEnv('CODEX_HOME',db.dir);
+  writeFileSync(db.dir+'/config.toml', 'model_provider = "fixture"\n[model_providers.fixture]\nbase_url = "'+baseUrl+'"\nenv_key = "FIXTURE_KEY"\n');
   const sourceFile = db.dir+'/existing.json';
   const targetFile = db.dir+'/runtime.json';
   const original = JSON.stringify({models:[{slug:'astra',context_window:1050000,default_reasoning_level:'medium',

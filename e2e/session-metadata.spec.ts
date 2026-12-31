@@ -552,6 +552,56 @@ test('reconciles live Codex API Progress costs when a shared response crosses an
   await expect(step).toContainText('1 round | 1 call');
 });
 
+test('keeps progress usage and scroll position stable with cache drops under a stationary pointer', async ({page}) => {
+  const session = await setup(page, 'codex', 'detached');
+  const turn = 'progress-hover-cache';
+  writeFileSync(session.log, record(0, 'session_meta', {id:session.nativeId}) +
+    event(0.1, 'task_started', {turn_id:'earlier'}) + message(0.2, 'first', 'user', '上一轮') +
+    message(0.3, 'earlier', 'assistant', '历史答复。\n\n'.repeat(50), 'final_answer') +
+    event(0.4, 'task_complete', {turn_id:'earlier'}) +
+    event(1, 'task_started', {turn_id:turn}) + message(2, 'input', 'user', '核对缓存') +
+    message(3, 'baseline', 'assistant', '建立缓存基线', 'commentary') + request(4, turn, 'before', 10000, 9800) +
+    message(5, 'drop', 'assistant', '检查中', 'commentary') + request(6, turn, 'after', 11000, 1000));
+  await page.goto('/');
+  const progress = session.chat.locator('.session-chat-progress');
+  const summary = progress.locator('summary .session-chat-message-statistics');
+  const step = progress.locator('.session-chat-progress-entry .session-chat-message-statistics').first();
+  const notice = progress.locator('[data-cache-drop-id]');
+  const scroll = session.chat.locator('.session-chat-scroll');
+  await expect(notice).toHaveCount(1);
+  await expect(summary).toBeInViewport();
+  const toggle = progress.locator('summary');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await expect(step).toBeInViewport();
+  await expect(notice).toBeHidden();
+  const layout = (usage: Locator) => usage.evaluate(node => {
+    const area = node.closest('.session-chat-scroll')!;
+    return [area.scrollHeight, area.scrollTop, node.getBoundingClientRect().top];
+  });
+  for (const width of ['100%', '320px']) {
+    await progress.evaluate((node, width) => { node.style.maxWidth = width; }, width);
+    await scroll.evaluate(area => { area.scrollTop = area.scrollHeight; });
+    for (const usage of [summary, step]) {
+      const before = await layout(usage);
+      expect(before[1]).toBeGreaterThan(0);
+      const box = (await usage.boundingBox())!;
+      await page.mouse.move(box.x + 2, box.y + 1);
+      for (let frame = 0; frame < 8; frame++) {
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        expect(await layout(usage)).toEqual(before);
+        expect(await usage.locator('[data-usage="cache"]').isVisible()).toBe(true);
+        expect(await notice.isVisible()).toBe(usage === summary);
+      }
+      await page.mouse.move(0, 0);
+      await expect(notice).toBeHidden();
+    }
+    await summary.focus();
+    await expect(notice).toBeInViewport();
+    await summary.press('Escape');
+    await expect(notice).toBeHidden();
+  }
+});
+
 test('keeps final usage and scroll position stable while hovering at the bottom', async ({page}) => {
   const session = await setup(page, 'codex', 'detached');
   const turn = 'hover-cache';

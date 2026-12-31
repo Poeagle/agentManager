@@ -4,7 +4,8 @@ import {basename,dirname} from 'node:path';
 import {isAdmin} from '../../../auth.js';
 import {findCodexRollout} from './rollout.js';
 import {readCodexRuntime} from './runtime.js';
-import {getSession,ensureCodexConversationStreaming} from '../../session-manager.js';
+import {ensureCodexConversationStreaming} from './upgrade.js';
+import {getSession} from '../../session-manager.js';
 import {withCodexConnection} from './stream.js';
 
 const jobs=new Map<string,{native:string;stop:()=>void}>();

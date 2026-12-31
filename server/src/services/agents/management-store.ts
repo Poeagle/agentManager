@@ -1,9 +1,9 @@
+import { legacyBinding } from './legacy-provider-bindings.js';
 import { getDb } from '../../db/index.js';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { config } from '../../config.js';
-import { shellSingleQuote } from './shell.js';
 
 export interface StoredProvider {
   id: string;
@@ -126,7 +126,7 @@ export function readAgentManagement(agentId: string): StoredAgentManagement {
       const rates = JSON.parse(String(key.fields.modelRateVersions || '[]')) as {at:number}[];
       fields.modelRateVersions = JSON.stringify([...rates.filter(rate => rate.at >= since),...JSON.parse(priorRateVersions)]);
     }
-    if (agentId === 'codex' && provider.id === 'native') current.defaults.nativeDisplayName = name;
+    if (provider.id === legacyBinding(agentId)?.native) current.defaults.nativeDisplayName = name;
     return {...provider, name, enabled:provider.enabled && key.enabled, fields};
   });
   return current;
@@ -135,7 +135,7 @@ export function readAgentManagement(agentId: string): StoredAgentManagement {
 export function writeAgentManagement(agentId: string, value: StoredAgentManagement): void {
   if (value.providers.some(p => p.fields?.sharedKeyId)) {
     const defaults = {...value.defaults};
-    if (agentId === 'codex' && value.providers.some(p => p.id === 'native' && p.fields.sharedKeyId)) delete defaults.nativeDisplayName;
+    if (value.providers.some(p => p.id === legacyBinding(agentId)?.native && p.fields.sharedKeyId)) delete defaults.nativeDisplayName;
     value = {defaults, providers:value.providers.map(reference)};
   }
   getDb().prepare(
@@ -166,22 +166,6 @@ export function managedLaunchCommand(agentId: string, fallback: string): string 
   if (configured?.trim()) return configured.trim();
   const stored = readAgentManagement(agentId).defaults.command;
   return typeof stored === 'string' && stored.trim() ? stored.trim() : fallback;
-}
-
-export function applyManagedCommandDefaults(agentId: string, command: string): string {
-  const defaults = readAgentManagement(agentId).defaults;
-  const model = typeof defaults.model === 'string' ? defaults.model.trim() : '';
-  let result = command;
-  if (model && !/(?:^|\s)(?:--model|-m)(?:\s|=)/.test(result)) {
-    if (agentId === 'claude' || agentId === 'codex') result += ` --model ${shellSingleQuote(model)}`;
-  }
-  if (agentId === 'codex') {
-    const effort = typeof defaults.effort === 'string' ? defaults.effort.trim() : '';
-    if (effort && !/model_reasoning_effort/.test(result)) {
-      result += ` -c ${shellSingleQuote(`model_reasoning_effort="${effort}"`)}`;
-    }
-  }
-  return result;
 }
 
 export function managedModelPreference(agentId: string): { model: string; effort: string } | null {

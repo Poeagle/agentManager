@@ -8,6 +8,7 @@ export function resolveAgent(definition: AgentDefinition): AgentAdapter {
         // Derive public delivery modes from the same ports used by the dispatcher.
         descriptor: {
             ...definition.descriptor,
+            ...(definition.environment?.session && {environmentSelector:definition.environment.session.selector}),
             capabilities: {
                 ...definition.descriptor.capabilities,
                 immediateInput: definition.input?.supportsImmediate === true,

@@ -124,7 +124,7 @@ async function mount(target:Session=session,onNewConversation?:(preference?:impo
 beforeEach(() => {
   mockBriefRead();
   vi.spyOn(api.agent,'controls').mockResolvedValue(controls);
-  vi.spyOn(api.codexEnvironments,'forSession').mockResolvedValue({current:'native',environments:[]});
+  vi.spyOn(api.sessionEnvironments,'forSession').mockResolvedValue({current:'native',environments:[]});
   vi.spyOn(api.agent,'checkSend');
   vi.mocked(api.agent.checkSend,{partial:true}).mockResolvedValue({needs_confirmation:false});
   localStorage.clear();
@@ -621,16 +621,16 @@ describe('conversation send transaction', () => {
     });
     const currentEnvironment=agent==='claude'?'anthropic':'native';
     const nextEnvironment=agent==='claude'?'claude-provider:other':'account:other';
-    vi.mocked(api.codexEnvironments.forSession).mockResolvedValue({current:currentEnvironment,environments:[
+    vi.mocked(api.sessionEnvironments.forSession).mockResolvedValue({current:currentEnvironment,environments:[
       {id:currentEnvironment,name:'当前环境',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},
       {id:nextEnvironment,name:'目标环境',kind:agent==='claude'?'provider':'account',enabled:true,allowed_user_ids:null,can_control:true},
     ]});
     const setControls=vi.spyOn(api.agent,'setControls').mockResolvedValue({ok:true,pending:null,model:'model-b',effort:'high'});
     const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
-    const readModels=vi.spyOn(api.codexEnvironments,'sessionModels').mockResolvedValue({
+    const readModels=vi.spyOn(api.sessionEnvironments,'sessionModels').mockResolvedValue({
       state:'ready',default_model:'model-a',checked_at:null,models,
     });
-    const transfer=vi.spyOn(api.codexEnvironments,'transfer').mockResolvedValue({ok:true});
+    const transfer=vi.spyOn(api.sessionEnvironments,'transfer').mockResolvedValue({ok:true});
     await mount(target);
     act(() => Socket.latest.emit({type:'snapshot', messages:[], busy:false, stage:'idle', interactions:[
       {id:'question',turn_id:'turn',kind:'question',title:'Agent 需要回答',detail:'需要用户决定',blocking:true,submitted:false},
@@ -1735,11 +1735,11 @@ it.each(['claude','codex'] as const)('does not offer account transfer in a share
   const target={...session,created_by_user_id:'another',my_access_level:'write' as const,cli_type,native_session_id:'native'};
   vi.mocked(api.agent.controls).mockResolvedValue({...controls,agent:sessionAgent(target),
     models:[{model:'a',name:'A',description:'',efforts:[],defaultEffort:''}]});
-  vi.mocked(api.codexEnvironments.forSession).mockClear().mockRejectedValue(new ApiError('Session not found',404));
+  vi.mocked(api.sessionEnvironments.forSession).mockClear().mockRejectedValue(new ApiError('Session not found',404));
   const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
   try {
     await screen.findByRole('combobox',{name:'选择模型'});
-    expect(api.codexEnvironments.forSession).not.toHaveBeenCalled();
+    expect(api.sessionEnvironments.forSession).not.toHaveBeenCalled();
     expect(screen.queryByText(/重试加载账号|重试加载服务/)).toBeNull();
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });

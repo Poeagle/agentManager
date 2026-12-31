@@ -167,7 +167,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
     FROM project_bindings b
     JOIN engine_sources e ON e.source=b.receipt_source
     LEFT JOIN visible_agents v ON v.tab=b.original_tab AND b.channel IS NOT NULL
-  )${dailyFacts(db,true)}, receipts AS (
+  )${dailyFacts(db,dailyLedger.agent)}, receipts AS (
     SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(r.actor_project,p.project, ${dailyLedger.project(db)}) AS project,
       CASE WHEN r.actor_project IS NULL THEN p.channel END channel,p.engine,p.idx
     FROM facts r JOIN source_projects p USING(source)

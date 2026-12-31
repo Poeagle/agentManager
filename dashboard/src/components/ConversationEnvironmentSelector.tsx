@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Session } from '../lib/api';
-import { EnvironmentDiagnostic } from './CodexEnvironmentPanel';
+import { EnvironmentDiagnostic } from './EnvironmentDiagnostic';
 import { environmentSelector, type AgentDescriptor } from '../lib/agents';
 
 type RequestedModel = { provider: string; model: string; effort: string };
@@ -21,7 +21,7 @@ export function ConversationEnvironmentSelector({
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ['session-environments', sessionId],
-    queryFn: () => api.codexEnvironments.forSession(sessionId),
+    queryFn: () => api.sessionEnvironments.forSession(sessionId),
     enabled: active,
     retry: false,
     staleTime: 30_000,
@@ -42,10 +42,10 @@ export function ConversationEnvironmentSelector({
       const catalog = await client.fetchQuery({
         queryKey: ['session-environment-models', sessionId, environmentId],
         queryFn: async ({ signal }) => {
-          const snapshot = await api.codexEnvironments.sessionModels(sessionId, environmentId, signal);
-          if (snapshot.models.length || providerSelector) return snapshot;
+          const snapshot = await api.sessionEnvironments.sessionModels(sessionId, environmentId, signal);
+          if (snapshot.models.length || snapshot.state==='ready') return snapshot;
           // Shared Keys may never have a background snapshot. Only probe the explicitly chosen target.
-          const result = await api.codexEnvironments.sessionPreflight(sessionId, environmentId, signal);
+          const result = await api.sessionEnvironments.sessionPreflight(sessionId, environmentId, signal);
           if (!result.ok) throw Error(result.checks.find(check => !check.ok)?.message || '目标账号预检失败。');
           return { ...snapshot, models: result.models ?? [] };
         },
@@ -64,7 +64,7 @@ export function ConversationEnvironmentSelector({
         ?? model.efforts.find(option => option.value === model.defaultEffort)?.value
         ?? model.efforts[0]?.value ?? '';
       const expectedNativeId = await beforeTransfer?.() ?? nativeId;
-      const { session } = await api.codexEnvironments.transfer(sessionId, {
+      const { session } = await api.sessionEnvironments.transfer(sessionId, {
         environment_id: environmentId, model: model.model, effort: agent.capabilities.effort ? effort : '',
         ...(!providerSelector && model.provider && { provider: model.provider }),
         ...(expectedNativeId && { expected_native_id: expectedNativeId }),

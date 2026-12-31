@@ -1,3 +1,4 @@
+import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import * as usageReports from '../src/services/agents/codex/usage-reports.js';
 import * as collectionJobs from '../src/services/agents/codex/usage-collection-jobs.js';
@@ -32,7 +33,8 @@ describe('Codex account environments and platform ACLs',()=>{
   cookies={other:'agentmanager_session='+createSession(other.id),owner:'agentmanager_session='+createSession(owner.id),admin:'agentmanager_session='+createSession(admin.id)};
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','Project','/tmp/fixture-project',?)").run(owner.id);
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin.id});
-  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
+  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
+  await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
  it('groups shared Engine grants by upstream and credential while preserving each binding',async()=>{
@@ -278,7 +280,7 @@ describe('Codex account environments and platform ACLs',()=>{
   }]}));
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
    .run('agent_management_'+agent+'_provider_secret:shared',sealAgentSecret('fixture',agent+'-provider:shared'));
-  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('shared-menu','p','task','running','session','codex',?)").run(admin.id);
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES('shared-menu','p','task','running','session','codex','old',?)").run(admin.id);
   const headers={cookie:cookies.admin};
   const menu=await app.inject({url:'/api/sessions/shared-menu/environments',headers});
   const target=menu.json().environments.find((e:{id:string})=>e.id.startsWith('provider:_'));

@@ -11,8 +11,6 @@ export interface NativeConversationFields {
 }
 
 export {NATIVE_SESSION_ID_RE} from './agents/native-identifiers.js';
-export {explicitClaudeSessionId,selectClaudeSessionCandidate,type ClaudeLogCandidate} from './agents/claude/identity-parsing.js';
-export {codexSessionIdFromOpenTargets,codexRolloutCandidateFromPrefix,selectCodexRolloutCandidate,type CodexRolloutCandidate} from './agents/codex/identity-parsing.js';
 
 export function nativeConversationId(session: NativeConversationFields): string | null {
   return session.native_session_id??agentForSession(session).identity.read(session);

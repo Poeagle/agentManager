@@ -2,8 +2,8 @@ import type {FastifyInstance} from 'fastify';
 import {getDb} from '../db/index.js';
 import {isAdmin,stillAuthorizedRead,userCanUseToolForProject,getUserTabUsage} from '../auth.js';
 import * as sessionManager from '../services/session-manager.js';
-import {scanClaudeHistory} from '../services/session-scanner.js';
-import {deleteClaudeSession} from '../services/claude-history.js';
+import {scanProjectHistory} from '../services/session-scanner.js';
+import {deleteClaudeSession} from '../services/agents/claude/archive.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
 
@@ -45,7 +45,7 @@ export function registerClaudeHistory(app: FastifyInstance, purgeRecord: typeof 
     const r = resolveProject(req.user!.id, req.query.project_id, req.query.project_path);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
 
-    const history=await scanClaudeHistory(r.path);
+    const history=(await scanProjectHistory('claude',r.path)).map(({nativeId,...item})=>({...item,uuid:nativeId}));
     const current=resolveProject(req.user!.id,req.query.project_id,req.query.project_path);
     if(!stillAuthorizedRead(req)||!current.ok||current.id!==r.id||current.path!==r.path)
       return reply.code(403).send({error:'项目访问权限已变更'});

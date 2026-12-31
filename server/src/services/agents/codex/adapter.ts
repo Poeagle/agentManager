@@ -1,3 +1,4 @@
+import {sessionEnvironment} from './session-environment.js';
 import {codexEnvironmentAccess,controlCodexEnvironment} from './access.js';
 import { preferredChannelCodexAccount } from './account-status.js';
 import {readModelPreference} from '../model-preferences.js';
@@ -77,7 +78,7 @@ export const codexAdapter: AgentAdapter = {
     backgroundModels: async userId => (await import('./background-model.js')).nativeBackgroundModels(userId),
     backgroundModel: async (...args) => (await import('./background-model.js')).runAccountModel(...args),
     nativeChildren: codexNativeChildren,
-    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'contextBreakdown', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
+    descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', sessionHost: 'managed', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'contextBreakdown', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
         providerRemoved(session) {
             const id = sessionEnvironmentId(session);
@@ -190,7 +191,7 @@ export const codexAdapter: AgentAdapter = {
                     } : undefined, (await import('../../program-results.js')).programTurnNotice(context),workspace);
             });
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
-            if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
+            if (!result && !managed && !options?.afterCurrentTurn && session.id && await (await import('./upgrade.js')).ensureCodexConversationStreaming(session.id))
                 result = await submit();
             if(result===true)void warmFresh(context,'input').catch(()=>{});
             return result;
@@ -266,6 +267,7 @@ export const codexAdapter: AgentAdapter = {
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
     environment: {
+        session:sessionEnvironment,
         canUse: (id, user) => codexEnvironmentAccess(id,user,'use'),
         canControl: controlCodexEnvironment,
     },

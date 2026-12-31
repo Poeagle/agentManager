@@ -157,9 +157,11 @@ function ProgressSummary({agent,agentName,count,active,timestamp,timestampLabel,
     {showStatistics&&(elapsedMs!=null
       ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
       : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed: —</span>)}
-    {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
-    {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
-    <StepStatus count={showStatistics ? count : undefined} active={active}/>
+    <span className="session-chat-progress-usage">
+      {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
+      {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
+      <StepStatus count={showStatistics ? count : undefined} active={active}/>
+    </span>
   </span>;
 }
 

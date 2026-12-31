@@ -15,7 +15,7 @@ import { getSession, purgeSessionRecord } from '../src/services/session-manager.
 import { sessionAgentContext } from '../src/services/agents/session.js';
 import { beginSessionAction, readSessionListUsage, readTabUsageReport, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
 import { tabUsageReportQuery } from '../src/services/session-usage-report.js';
-import { notifyTabUsage, readTabUsage } from '../src/services/session-tab-usage.js';
+import { affectedUsageTabs, notifyTabUsage, readTabUsage } from '../src/services/session-tab-usage.js';
 import { createTestDatabase } from './helpers/database.js';
 
 let fixture:ReturnType<typeof createTestDatabase>, owner:string;
@@ -47,6 +47,19 @@ function receipt(native:string,tokens:number,amount:number,unit='credits',agent=
   }
   return source;
 }
+
+it('attributes legacy account notifications and child totals to the same engine as session recovery',()=>{
+  const root=tab('work','root');
+  tab('legacy','thread','work');
+  getDb().prepare("UPDATE sessions SET agent_id=NULL,cli_type=NULL,native_session_id=NULL,codex_session_id='thread' WHERE id='legacy'").run();
+  expect(getSession('legacy')).toMatchObject({agent_id:'codex',native_session_id:'thread'});
+  getDb().prepare("UPDATE sessions SET agent_id=NULL,native_session_id=NULL WHERE id='legacy'").run();
+  const source=receipt('thread',50,1);
+  const other=receipt('thread',900,80,'credits','claude');
+  expect(affectedUsageTabs(source,'codex','native','thread').map(row=>row.id).sort()).toEqual(['legacy','work']);
+  expect(affectedUsageTabs(other,'claude','native','thread')).toEqual([]);
+  expect(readTabUsage(root)).toMatchObject({total_tokens:50});
+});
 
 it.each(['codex','claude'])('totals %s forks without expanding compressed request bodies',agent=>{
   const session=tab('fork','native-fork',null,'own',agent);

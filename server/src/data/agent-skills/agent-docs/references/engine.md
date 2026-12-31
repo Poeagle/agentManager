@@ -42,7 +42,7 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定 agent 的任务均已结束。需要读取进度时使用同路径下的 `action-stream` 端点和文件传输工具。
 
-提交后读回当前绑定、模型和迁移后的对话。需要在同一引擎内更换账号时用[切换账号](allocation.md#切换已有-codex-agent-的账号)。
+提交后读回当前绑定、模型和迁移后的对话。需要在同一引擎内更换账号时用[切换账号](allocation.md#切换已有-agent-的账号)。
 
 ## 移动到项目
 
@@ -53,3 +53,25 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 ```
 
 每项使用独立请求 ID。成功后核对原 agent ID、目标 `session.project_id`、新的原生标识和可回查的历史。平台简要压缩后在目标目录继续，原项目文件留在原处。检查清理状态和 `warning`。403 检查权限，409 按提示核对关联、空闲状态或最新归属。503 或断线先核对原请求回执及当前归属，勿重新提交。
+
+## Agent 程序管理
+
+有平台设置读权限时，用 `platform_api` 查询服务器上注册的所有 Agent 程序。
+
+```json
+{"action":"call","resource":"agent_program","operation":"list","select":["programs.agent.label","programs.status","programs.version","programs.latestVersion","programs.publishedAt","programs.scope","programs.inUse","programs.canUpdate"]}
+```
+
+`version` 是本机程序版本，`publishedAt` 是 `latestVersion` 的发布时间。未知值为 null。`status` 为 installed、missing、error 或 unsupported。检测失败时查 `detail`，安装目标固定时查 `installVersion`。
+
+`scope` 指安装来源，managed 为平台独立目录，local 为平台本地 npm 包，global 为服务器全局 npm 包，environment 为 Python 虚拟环境。已安装但来源未知时显示「外部管理」。`inUse` 表示有 agent 绑定或正在启动，`canUpdate` 表示能确认有更高版本且来源可管理。
+
+有设置写权限的管理员在网页「平台设置 → Agent 程序 → 操作」执行变更。网页向 `POST /api/settings/agent-programs/:agentId/:action` 提交请求，`agentId` 取自 `programs[].agent.id`。
+
+| 操作 | action | 请求体与条件 | 成功结果 |
+|---|---|---|---|
+| 安装 | `install` | 未安装，提交 `{}` | installed 和验证版本 |
+| 更新 | `update` | `canUpdate=true`，提交该行来源，如 `{"scope":"global"}` | installed 和验证版本 |
+| 卸载 | `uninstall` | 已安装、来源已知且 `inUse=false`，确认后提交该行来源，如 `{"scope":"managed"}` | missing 和 null 版本 |
+
+全局 npm 包变更影响平台外的同一命令。400 检查参数，403 检查网页登录与权限，409 刷新核对占用、来源和版本，502 检查网络、安装工具和目录权限。连接中断后先重新查询状态。

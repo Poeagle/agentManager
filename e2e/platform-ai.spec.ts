@@ -102,10 +102,16 @@ test('retires web dispatch, preserves records and runs a signed channel without 
   const address=server.address();
   if (!address || typeof address==='string') throw new Error('Cannot start test provider');
   const provider=`http://127.0.0.1:${address.port}`;
+  let previousGuard:string|undefined;
   try {
     const auth=await (await page.request.get('/api/auth/status')).json();
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
     expect((await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}})).ok()).toBe(true);
+    // The default policy is disabled. This scenario explicitly exercises
+    // a channel reminder at 90% occupancy and the resulting brief handoff.
+    previousGuard=(await (await page.request.get('/api/settings')).json()).settings.conversation_send_guard;
+    const policy={enabled:true,rules:[{action:'remind',conditions:{operator:'or',conditions:[{type:'context_percent',value:80}]}}]};
+    expect((await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:JSON.stringify(policy)}}})).ok()).toBe(true);
     await page.goto('/');
     await page.getByTitle('My account').click();
     const navigation=page.getByRole('navigation',{name:'平台管理分类'});
@@ -249,6 +255,7 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     await records.getByRole('button',{name:'历史任务'}).click();
     await expect(records.getByText(/仅供查阅/)).toBeVisible();
   } finally {
+    if(previousGuard)await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:previousGuard}}}).catch(()=>{});
     await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
     await new Promise<void>(resolveClose=>server.close(()=>resolveClose()));
     await engine.close();

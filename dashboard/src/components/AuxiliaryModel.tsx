@@ -1,3 +1,4 @@
+import {isNativeClient} from '../lib/ai-source';
 import {StatusToggle} from './StatusToggle';
 import {AiSourceFields} from './AiSourceFields';
 import './PlatformAiConfiguration.css';
@@ -21,7 +22,7 @@ function AiConfigForm({initial}: {initial: PlatformAiConfig}) {
   const client = useQueryClient();
   const [config, setConfig] = useState(initial);
   const [savedConfig,setSavedConfig]=useState(initial);
-  const native=config.source?.kind==='codex'||config.source?.kind==='claude';
+  const native=isNativeClient(config.source);
   const local=!!config.source&&config.source.kind!=='api';
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState<'models' | 'test' | 'save' | null>(null);

@@ -8,7 +8,7 @@ import {ProviderModelTable} from './ProviderModelTable';
 type ModelOption=Pick<DetectedAgentModel,'model'|'name'>&AgentModelMetadata;
 type ModelPatch=Pick<AgentModelConfig,'provider'|'model'>&Partial<Pick<AgentModelConfig,'contextWindow'|'maxContextWindow'|'effectiveContextWindowPercent'|'supportsImages'>>;
 
-export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onChanged}:{agentId:string;provider:AgentProviderState;readOnly:boolean;detected:DetectedAgentModel[];onChanged:(state:AgentManagementState)=>void}){
+export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onChanged,imagesInNativeConfig}:{imagesInNativeConfig?:boolean;agentId:string;provider:AgentProviderState;readOnly:boolean;detected:DetectedAgentModel[];onChanged:(state:AgentManagementState)=>void}){
  const client=useQueryClient();
  const [selected,setSelected]=useState(provider.models);
  const [defaultModel,setDefaultModel]=useState(provider.defaultModel??'');
@@ -37,9 +37,9 @@ export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onCh
  };
  const save=useMutation({mutationFn:async(patches:ModelPatch[])=>{
   const activePatches=patches.filter(patch=>selected.includes(patch.model));
-  const nativeCodex=agentId==='codex'&&provider.id==='native';
-  const imageOverrides=nativeCodex?{}:modelImageOverridesPayload(activePatches);
-  const parameterPatches=activePatches.map(({supportsImages,...patch})=>nativeCodex?{...patch,supportsImages}:patch);
+  const fileImages=imagesInNativeConfig&&provider.id==='native';
+  const imageOverrides=fileImages?{}:modelImageOverridesPayload(activePatches);
+  const parameterPatches=activePatches.map(({supportsImages,...patch})=>fileImages?{...patch,supportsImages}:patch);
   const hasParameters=(patch:ModelPatch)=>patch.contextWindow!==undefined||patch.maxContextWindow!==undefined||
     patch.effectiveContextWindowPercent!==undefined||patch.supportsImages!==undefined;
   const settings=parameterPatches.filter(hasParameters);

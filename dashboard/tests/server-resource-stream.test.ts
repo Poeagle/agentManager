@@ -140,6 +140,7 @@ describe('shared resource stream cache', () => {
       expect(values()).toEqual([2, 2, 2, 2, 3, 3, 1]);
       expect(daily.observer.getCurrentResult().data).toBe(3);
       daily.close();
+      const future=watch(['fixture-insights','anthropic']);
       const native=watch(['claude-insights','anthropic']),otherProvider=watch(['claude-insights','other']);
       await vi.advanceTimersByTimeAsync(0);
       snapshot=7;
@@ -147,7 +148,11 @@ describe('shared resource stream cache', () => {
       await vi.advanceTimersByTimeAsync(1500);
       expect(native.observer.getCurrentResult().data).toBe(7);
       expect(otherProvider.observer.getCurrentResult().data).toBe(3);
-      native.close();otherProvider.close();
+      expect(future.observer.getCurrentResult().data).toBe(3);
+      socket.onmessage?.({data:JSON.stringify({type:'provider.usage.updated',data:JSON.stringify({agent:'fixture',environment:'anthropic'})})});
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(future.observer.getCurrentResult().data).toBe(7);
+      native.close();otherProvider.close();future.close();
       snapshot = 4;
       socket.onopen?.();
       await vi.advanceTimersByTimeAsync(50);

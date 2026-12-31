@@ -1,3 +1,4 @@
+import { legacyBinding } from './legacy-provider-bindings.js';
 import { apiKeyProbe } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -124,7 +125,7 @@ function describeKey(members: KeyRef[]) {
   fields.models = [...models];
   fields.availableModels = [...new Set([...models, ...available])];
   fields.defaultModel = fields.defaultModel || fields.models[0];
-  fields.protocol = first.agent === 'claude' ? 'anthropic_messages' : fields.protocol || 'responses';
+  fields.protocol = legacyBinding(first.agent)?.protocol || fields.protocol || 'responses';
   return {
     ...describe({ ...record, id: route, fields }, url),
     sources: members.flatMap(m => m.agent !== library ? [m.agent + ':' + m.record.id]
@@ -277,7 +278,7 @@ export function migrateNativeApiKey(target: {baseUrl:string; name:string; openco
     for (const [agent,local] of bindings) {
       updateAgentManagement(agent,current => {
         const old = current.providers.find(p => p.id === local)!.fields;
-        if (agent !== 'opencode' && typeof old.modelRateVersions === 'string') {
+        if (apiAlias(agent,local) !== id && typeof old.modelRateVersions === 'string') {
           const rates = JSON.parse(old.modelRateVersions) as {at:number}[];
           old.priorRateVersions = JSON.stringify(rates.filter(rate => rate.at < since));
           old.sharedSince = String(since);
@@ -408,11 +409,9 @@ export async function changeUpstreams(body: unknown, user: string) {
           group,
           baseUrl,
           protocol:
-            agent === 'claude'
-              ? 'anthropic_messages'
-              : member && member !== selected
-                ? (prior?.fields.protocol ?? f.protocol)
-                : f.protocol,
+            legacyBinding(agent)?.protocol ?? (member && member !== selected
+              ? (prior?.fields.protocol ?? f.protocol)
+              : f.protocol),
           models,
           availableModels: available,
           defaultModel,
@@ -442,7 +441,7 @@ export async function changeUpstreams(body: unknown, user: string) {
         saveModelCapabilities(fields, previousFields, f.modelCapabilities, available);
         saveModelImageOverrides(fields, previousFields, f.modelImageOverrides, available);
         if (agent === library) delete fields.baseUrl;
-        if (agent === 'codex' && f.modelContextOverrides !== undefined) fields.apiWindowsImported = true;
+        if (legacyBinding(agent)?.importsWindows && f.modelContextOverrides !== undefined) fields.apiWindowsImported = true;
         if (!prior || data.apiKey) {
           const key = credential(data.apiKey);
           getDb()

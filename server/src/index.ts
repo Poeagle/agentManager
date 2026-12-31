@@ -7,7 +7,7 @@ import {refreshUsageReports,restoreUsageReports,stopUsageReports} from './servic
 import {collectSessionStatisticsInventory,repairSessionPrices,startSessionStatistics,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
-import {startProviderBillingSync,stopProviderBillingSync} from './services/agents/provider-billing-sync.js';
+import {startProviderBillingSync,stopProviderBillingSync} from './services/agents/codex/provider-billing-sync.js';
 import { installApiFallback } from './http-fallback.js';
 // Increase libuv thread pool for async execFile / fs operations
 process.env.UV_THREADPOOL_SIZE = '16';

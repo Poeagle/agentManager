@@ -404,7 +404,9 @@ export const api = {
     save:(input:{name:string;enabled:boolean;allowed_user_ids:string[]|null;connection?:CodexEnvironment['connection']},id?:string)=>fetchJSON<{environment:CodexEnvironment}>('/codex/environments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PUT':'POST',body:JSON.stringify(input)}),
     checkConnection:(connection:NonNullable<CodexEnvironment['connection']>&{environment_id?:string;project_id?:string})=>fetchJSON<EnvironmentPreflight>('/codex/environments/check-connection',{method:'POST',body:JSON.stringify(connection)}),
     preflight:(id:string,projectId?:string)=>fetchJSON<EnvironmentPreflight>('/codex/environments/'+encodeURIComponent(id)+'/preflight',{method:'POST',body:JSON.stringify(projectId?{project_id:projectId}:{})}),
-    forSession:(id:string)=>fetchJSON<{current:string;environments:CodexEnvironment[]}>('/sessions/'+encodeURIComponent(id)+'/environments'),
+  },
+  sessionEnvironments: {
+    forSession:(id:string)=>fetchJSON<{current:string;history_mode?:'copy'|'fresh'|'full';preserve_settings?:boolean;environments:SessionEnvironment[]}>('/sessions/'+encodeURIComponent(id)+'/environments'),
     sessionModels:(id:string,environment:string,signal?:AbortSignal)=>fetchJSON<{
       models: ConversationControlsData['models'];
       state: 'pending' | 'ready' | 'stale' | 'unavailable';
@@ -1626,7 +1628,16 @@ export interface ConversationStatistics extends RequestTokenEdges {coverage?:Sta
 export interface ConversationProgressStatistics extends RequestTokenEdges {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:ConversationCostEstimate|null;segment?:ConversationProgressSegment;step?:ConversationInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
 export type ConversationContextBreakdown = import('../../../server/src/shared/context-breakdown').ContextBreakdown<ConversationControlsData['usage']>;
 export interface ConversationUsageUpdate {native_id:string;usage:NonNullable<ConversationControlsData['usage']>;observed_at:string}
-export interface CodexEnvironment {binding_aliases?:string[];launch_models?:string[];id:string;api_key_id?:string;name:string;kind:'native'|'provider'|'account';auth_mode?:'account'|'api'|'grok'|'gemini'|null;subscription_plan?:string|null;balance_group?:string|null;wallet_key_id?:string;source?:'managed_host'|'managed_provider'|'system_user';provider?:string;enabled:boolean;allowed_user_ids:string[]|null;can_control?:boolean;connection?:{username:string;port:number;identityFile:string;codexCommand:string;codexHome:string;authMethod?:'key'|'password';password?:string;passwordConfigured?:boolean}}
+export interface SessionEnvironment {
+  auth_mode?:'account'|'api'|'grok'|'gemini'|null;
+  id:string;
+  name:string;
+  kind:string;
+  enabled:boolean;
+  can_control?:boolean;
+  provider?:string;
+}
+export interface CodexEnvironment extends SessionEnvironment {binding_aliases?:string[];launch_models?:string[];api_key_id?:string;kind:'native'|'provider'|'account';subscription_plan?:string|null;balance_group?:string|null;wallet_key_id?:string;source?:'managed_host'|'managed_provider'|'system_user';allowed_user_ids:string[]|null;connection?:{username:string;port:number;identityFile:string;codexCommand:string;codexHome:string;authMethod?:'key'|'password';password?:string;passwordConfigured?:boolean}}
 export interface WalletUsage {
  requests?:number;inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number;
  totalTokens?:number;cost?:number;actualCost?:number;accountCost?:number;

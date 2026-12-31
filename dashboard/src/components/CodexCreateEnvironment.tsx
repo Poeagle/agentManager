@@ -1,10 +1,10 @@
 import {useEffect,useState} from 'react';
 import {ChevronDown, Loader2, ShieldCheck} from 'lucide-react';
-import {useLaunchEnvironments} from './launch-queries';
+import {useLaunchEnvironments,accountCatalog} from './launch-queries';
 import {api,type EnvironmentCheck} from '../lib/api';
 import {EnvironmentChecks} from './CodexEnvironmentPanel';
 export function CodexCreateEnvironment({projectId,onChange,onReady,preferred,phone}:{phone?:boolean;projectId:string;preferred?:string;onChange:(id:string|undefined,key?:string,models?:string[],control?:boolean)=>void;onReady:(ready:boolean)=>void}) {
- const query=useLaunchEnvironments('account');
+ const query=useLaunchEnvironments(accountCatalog);
   const [chosen,setChosen]=useState(''),[checking,setChecking]=useState(false),[checks,setChecks]=useState<EnvironmentCheck[]>([]),[error,setError]=useState('');
  const available=query.data?.environments.filter(e=>e.enabled);
  const choice=available?.find(e=>e.id===chosen)??available?.find(e=>preferred&&e.api_key_id===preferred)??available?.[0];

@@ -5,7 +5,7 @@ import {getDb} from '../../../db/index.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {rankingPage,rankingRulesVersion,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
-import type {BlockQuery,BlockReply} from '../../usage-block-worker.js';
+import type {BlockQuery,BlockReply} from './usage-block-worker.js';
 import {accumulateRanks,reportSnapshotRowLimit,usageReportPageSize,type ProjectUsage,type RankRange} from './usage-blocks.js';
 export {reportSnapshotRowLimit,usageReportPageSize} from './usage-blocks.js';
 import {recordActivity,mergeReferences,usageProjectName,usageProjectKey,aggregateMetrics,quotaShare,type Metrics,type RankingDimension,type UsageRank} from '../../../shared/account-metrics.js';
@@ -831,7 +831,7 @@ const rankingReads=new Map<string,Promise<UsageRank[]>>();
 let lastRanking:{key:string;version:string;rows:UsageRank[]}|undefined;
 
 // Start only when an expanded page or a filtered breakdown is actually needed.
-const openBlockReader=()=>createServiceReader<BlockQuery,BlockReply>('usage-block-worker',256);
+const openBlockReader=()=>createServiceReader<BlockQuery,BlockReply>('agents/codex/usage-block-worker',256);
 let blockReader:ReturnType<typeof openBlockReader>|undefined;
 let queuedBytes=0;
 async function readBlocks(key:string,query:BlockQuery) {

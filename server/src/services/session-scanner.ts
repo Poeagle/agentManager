@@ -1,11 +1,11 @@
 import {getDb} from '../db/index.js';
 import {statisticsIndex,statisticsSchemas} from '../db/statistics-database.js';
 import {createServiceReader} from './service-reader.js';
-import {listClaudeSessions,type ClaudeHistoryItem} from './claude-history.js';
+import {getAgent,type ProjectConversation} from './agents/index.js';
 import type {ScanRequest,ScanResult} from './session-statistics.js';
 
-export type ScannerQuery=ScanRequest|{archive:string};
-type Reply=ScanResult|{archive:ClaudeHistoryItem[]};
+export type ScannerQuery=ScanRequest|{archive:string;agent:string};
+type Reply=ScanResult|{archive:ProjectConversation[]};
 const openScanner=()=>createServiceReader<ScannerQuery,Reply>('session-scan-worker',384);
 type Lane={reader?:ReturnType<typeof openScanner>;running:number;waiting:Array<()=>void>};
 let lanes:Lane[]=[];
@@ -52,10 +52,16 @@ export async function scanFacts(key:string,source:string,query:ScanRequest,local
   }
 }
 
-export async function scanClaudeHistory(archive:string){
+export function projectConversations(agent:string,path:string){
+  const list=getAgent(agent).history.listProject;
+  if(!list)throw Object.assign(Error('当前引擎不支持项目原生历史'),{statusCode:409});
+  return list(path);
+}
+
+export async function scanProjectHistory(agent:string,archive:string){
   const reader=lanes[0]?.reader;
-  if(!reader)return listClaudeSessions(archive);
-  const result=await reader.run('archive:'+archive,{archive});
+  if(!reader)return projectConversations(agent,archive);
+  const result=await reader.run('archive:'+agent+':'+archive,{agent,archive});
   if(!('archive' in result))throw Error('History unavailable');
   return result.archive;
 }

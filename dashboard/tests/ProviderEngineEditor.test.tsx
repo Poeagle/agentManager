@@ -594,3 +594,10 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  expect(overview).not.toBeInTheDocument();
  expect(table.getByText('$12.00')).toBeVisible();
 });
+
+it('disables editing when an engine has no registered native editor or shared API editor',async()=>{
+ state={...state,agent:{...state.agent,id:'fixture-engine',label:'Fixture Engine'}};
+ mount();
+ expect(await screen.findByRole('button',{name:'编辑 Fixture API · Fixture Engine'})).toBeDisabled();
+ expect(api.codexEnvironments.management).not.toHaveBeenCalled();
+});

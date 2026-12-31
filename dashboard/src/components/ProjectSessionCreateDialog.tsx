@@ -1,11 +1,10 @@
 import {useLaunchModels} from './launch-queries';
 import {applyWorkspaceTabState} from '../lib/workspace-state';
 import {ChevronDown} from 'lucide-react';
-import {agentNativeId,environmentSelector,builtinAgentDescriptors} from '../lib/agents';
+import {agentNativeId,builtinAgentDescriptors} from '../lib/agents';
 import {StatusToggle} from './StatusToggle';
 import {useCallback,useRef,useState} from 'react';
-import {CodexCreateEnvironment} from './CodexCreateEnvironment';
-import {ClaudeCreateEnvironment} from './ClaudeCreateEnvironment';
+import {launchWidget} from './launch-widgets';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Project, type Session } from '../lib/api';
 import { ProjectOpenDialog } from './ProjectOpenDialog';
@@ -70,7 +69,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
   const [preferred,setPreferred]=useState<string>();
   const descriptor=(project.agent_catalog ?? builtinAgentDescriptors()).find(agent=>agent.id===engine);
-  const selector=environmentSelector(descriptor);
+  const widget=launchWidget(descriptor), Environment=widget?.component;
   const providers=descriptor?.launch_providers;
   const selected=providers?.find(item=>item.id===environmentId)??providers?.find(item=>preferred&&item.api_key_id===preferred)??providers?.[0];
   const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
@@ -103,7 +102,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
   const mutation = useMutation({
     mutationFn: async ({ cli, name }: { name:string; cli: string }) => {
       if (!projectOpenModes(project).some((option) => option.cli === cli)) throw new Error('该打开方式未获授权');
-      const clientId=selector==='provider'?initialClientId.current:undefined;
+      const clientId=widget?.initialClientId?initialClientId.current:undefined;
       const result=await api.sessions.create({ project_id: project.id, project_path: project.path, mode: 'session',
         ...(phone && name ? {tab_name:name} : {}),
         ...(selected?{environment_id:selected.id,launch_preference:{model_id:activeModel!,...effort&&{reasoning_effort:effort}}}:{}),
@@ -182,8 +181,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
         </div>
         <Effort levels={selected.reasoning_efforts?.[activeModel!]} value={effort} onChange={setEffort}/>
       </> : <p role="alert" className="project-open-error">暂无已授权的账号或 API Key，请先在 Agent 配置中添加或启用。</p>)}
-      {selector === 'account' ? <CodexCreateEnvironment preferred={preferred} phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
-        : selector === 'provider' ? <ClaudeCreateEnvironment preferred={preferred} phone={!!phone} onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      {Environment && <Environment preferred={preferred} phone={!!phone} projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />}
       {canPrepare && (standby.isError
         ? <p className="project-open-message" role="alert">{coldStart?'预备未完成，可直接新建或重试。':standby.error.message} <button type="button" onClick={()=>void standby.refetch()}>重新准备</button></p>
         : !standby.data?.ready && <p className="project-open-message" role="status">正在准备备用线程…</p>)}
@@ -196,7 +194,7 @@ export function ProjectSessionCreateDialog({ phone, project, onClose, onSessionC
       </label> : <label className="flex items-center gap-2 text-sm">
         使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>}
     </>}
-    isChoiceReady={() => prepare ? canPrepare && (coldStart || (!!standby.data?.ready && !standby.isError)) : providers ? !!selected : !selector||environmentReady}
+    isChoiceReady={() => prepare ? canPrepare && (coldStart || (!!standby.data?.ready && !standby.isError)) : providers ? !!selected : !Environment||environmentReady}
     onOpen={cli => {
       // Explicit phone taps must still work if the IME omitted compositionend.
       // Finish editing only after click so keyboard dismissal cannot move the target.

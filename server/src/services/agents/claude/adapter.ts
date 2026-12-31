@@ -1,3 +1,4 @@
+import {sessionEnvironment} from './session-environment.js';
 import {platformRecordGuidance} from '../../../shared/conversation-context.js';
 import {historyTypes} from '../history-text.js';
 import { claudeCollaborationOptions, validateClaudeCollaborationLaunch } from "./collaboration.js";
@@ -13,7 +14,7 @@ import { join } from "path";
 import { randomUUID } from "crypto";
 import { conversationMessageId } from "../../conversation-reader.js";
 import { rememberConversationInputMessage } from "../../conversation-input-links.js";
-import { resolveClaudeDir } from "./archive.js";
+import { listClaudeSessions,resolveClaudeDir } from "./archive.js";
 import { existsSync } from 'node:fs';
 import {claudePermissions} from "./commands.js";
 import {
@@ -60,7 +61,6 @@ async function pendingTransfer(sessionId: string | undefined, nativeId: string, 
   return (await import('../../engine-transfer.js')).readEngineHistory(sessionId, nativeId);
 }
 const descriptor: AgentDefinition['descriptor'] = {
-    environmentSelector: 'provider',
     sessionHost: "managed",
     id: "claude",
     label: "Claude",
@@ -107,6 +107,7 @@ export const claudeAdapter: AgentDefinition = {
       ),
   },
   history: {
+    listProject:path=>listClaudeSessions(path).map(({uuid,...item})=>({...item,nativeId:uuid})),
     file: {
       startupContext: claudeStartupContext,
       turns: extractClaudePromptContext,
@@ -143,6 +144,7 @@ export const claudeAdapter: AgentDefinition = {
     apply: applyClaudeControls,
   },
   environment: {
+    session:sessionEnvironment,
     storageId: claudeEnvironmentId,
     canUseDefault: user => canUseClaudeEnvironment("", user),
     canUse: canUseClaudeEnvironment,

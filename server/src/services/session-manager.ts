@@ -510,14 +510,6 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
   return operation.finally(()=>{if(sessionReloads.get(sessionId)===operation)sessionReloads.delete(sessionId);});
 }
 
-export const reloadCodexSessionById=reloadAgentSessionById;
-
-/** A terminal-only legacy engine writes text only on completion. Upgrade it
- * after an explicit chat send, before submitting that input, while idle. The
- * caller has already received notLoaded from the shared engine, so no user
- * input has been accepted there. Never load the same thread in two engines. */
-export {CodexStreamingUpgradeError,ensureCodexConversationStreaming} from './agents/codex/upgrade.js';
-
 /** Explicit operations on this tab only; share the existing lifecycle lock. */
 export function compactSessionConversation(sessionId:string,expectedNativeId?:string):Promise<SessionReloadResult> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});

@@ -5,7 +5,7 @@ import {beforeEach,afterEach,describe,expect,it,vi} from 'vitest';
 import {ConversationControls} from '../src/components/ConversationControls';
 import {api,type ConversationControlsData} from '../src/lib/api';
 import type {SessionMetadata} from '../src/lib/session-metadata';
-vi.mock('../src/lib/api',()=>({api:{codexEnvironments:{forSession:vi.fn(async()=>({current:'provider:provider-a',environments:[{id:'provider:provider-a',kind:'provider',provider:'provider-a',name:'A',auth_mode:'account',can_control:true},{id:'provider:provider-b',kind:'provider',provider:'provider-b',name:'B',can_control:true}]})),sessionModels:vi.fn(async()=>({state:'ready',models:[{model:'model-b',name:'B',provider:'provider-b',efforts:[{value:'low'}],defaultEffort:'low'}]})),transfer:vi.fn(async()=>({ok:true}))},agent:{tabUsage:vi.fn(async()=>({usage:null})),controls:vi.fn(),setControls:vi.fn(),contextBreakdown:vi.fn(),conversationMetadata:vi.fn(async()=>({metadata:null})),conversationUsageReport:vi.fn(async()=>({report:null})),conversationUsageIntervals:vi.fn(async()=>({intervals:null}))},sessions:{compactConversation:vi.fn().mockResolvedValue({ok:true})}}}));
+vi.mock('../src/lib/api',()=>({api:{sessionEnvironments:{forSession:vi.fn(async()=>({current:'provider:provider-a',environments:[{id:'provider:provider-a',kind:'provider',provider:'provider-a',name:'A',auth_mode:'account',can_control:true},{id:'provider:provider-b',kind:'provider',provider:'provider-b',name:'B',can_control:true}]})),sessionModels:vi.fn(async()=>({state:'ready',models:[{model:'model-b',name:'B',provider:'provider-b',efforts:[{value:'low'}],defaultEffort:'low'}]})),transfer:vi.fn(async()=>({ok:true}))},agent:{tabUsage:vi.fn(async()=>({usage:null})),controls:vi.fn(),setControls:vi.fn(),contextBreakdown:vi.fn(),conversationMetadata:vi.fn(async()=>({metadata:null})),conversationUsageReport:vi.fn(async()=>({report:null})),conversationUsageIntervals:vi.fn(async()=>({intervals:null}))},sessions:{compactConversation:vi.fn().mockResolvedValue({ok:true})}}}));
 let client:QueryClient,data:ConversationControlsData;
 beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}});data={agent:{...sessionAgent({cli_type:'codex'}),capabilities:{...sessionAgent({cli_type:'codex'}).capabilities,contextBreakdown:true}},engine_version:'0.166.0',git:{branch:'main',changes:2},state:'active',model:'model-a',effort:'high',provider:'openai',cwd:'/project',cli_version:'0.test',permission:'workspace-write',approval:'never',service_tier:null,usage:{total:{total_tokens:400000},last:{total_tokens:12000,input_tokens:11000,cached_input_tokens:9000,output_tokens:1000},window:40000},limits:[{used_percent:25,minutes:10080,resets_at:1900000000}],models:[{model:'model-a',name:'Model A',description:'默认',efforts:[{value:'high',description:''}],defaultEffort:'high'},{model:'model-b',name:'Model B',description:'另一模型',efforts:[{value:'low',description:''},{value:'medium',description:''}],defaultEffort:'low'}],can_edit:true,loaded:true,pending:null,warning:null,native_id:'native',checked_at:'2026-10-31T02:00:00Z',usage_observed_at:'2026-10-31T01:59:00Z'};vi.mocked(api.agent.controls).mockImplementation(async()=>data);vi.mocked(api.agent.setControls).mockImplementation(async(_id,value)=>({ok:true,pending:null,...value}));});
 afterEach(()=>client.clear());
@@ -56,7 +56,7 @@ describe('compact conversation controls',()=>{
   data.agent=sessionAgent({cli_type:agent});
   data.can_edit=false;
   const saving=vi.fn(), slot=document.createElement('div');
-  const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear().mockRejectedValueOnce(Error('目标不可用'));
+  const transfer=vi.mocked(api.sessionEnvironments.transfer).mockClear().mockRejectedValueOnce(Error('目标不可用'));
   const controls=(busy:boolean)=><QueryClientProvider client={client}>
    <ConversationControls active phone sessionId="s" busy={busy} accountTarget={slot} onSavingChange={saving}/>
   </QueryClientProvider>;
@@ -79,7 +79,7 @@ describe('compact conversation controls',()=>{
   expect(screen.queryByRole('alert')).toBeNull();
  });
  it('shows a phone account without switching rights and hides unauthorized alternatives',async()=>{
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
    {id:'shared',name:'只读',kind:'account',enabled:true,allowed_user_ids:null,can_control:false},
    {id:'hidden',name:'其他账号',kind:'account',enabled:true,allowed_user_ids:null,can_control:false},
    {id:'offline',name:'停用',kind:'account',enabled:false,allowed_user_ids:null,can_control:true},
@@ -120,7 +120,7 @@ describe('compact conversation controls',()=>{
  });
  it.each(['codex','claude'])('shows the current use-only environment without granting control for %s',async agent=>{
   data.agent=sessionAgent({cli_type:agent});
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'shared',environments:[
    {id:'native',name:'Native',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},
    {id:'shared',name:'Grok 2',kind:'provider',enabled:true,allowed_user_ids:null,can_control:false},
    {id:'other',name:'Other',kind:'provider',enabled:true,allowed_user_ids:null,can_control:false},
@@ -134,7 +134,7 @@ describe('compact conversation controls',()=>{
  });
  it('never displays the first alternative as the current provider when its binding is unavailable',async()=>{
   data.agent=sessionAgent({cli_type:'claude'});
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'missing',environments:[
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'missing',environments:[
    {id:'native',name:'Anthropic',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},
   ]});
   mount();
@@ -144,7 +144,7 @@ describe('compact conversation controls',()=>{
  });
  it('uses the provider selector even when the native environment is unavailable',async()=>{
   data.agent=sessionAgent({cli_type:'claude'});
-  const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear();
+  const transfer=vi.mocked(api.sessionEnvironments.transfer).mockClear();
   mount();
   const select=await screen.findByRole('combobox',{name:'选择 Claude Provider'});
   fireEvent.change(select,{target:{value:'provider:provider-b'}});
@@ -157,7 +157,7 @@ describe('compact conversation controls',()=>{
   const beforeBusyAction = vi.fn(() => new Promise<string>(resolve => { settle = resolve; }));
   const onCompact = vi.fn().mockResolvedValue(undefined);
   const onBrief = vi.fn().mockResolvedValue(undefined);
-  const transfer = vi.mocked(api.codexEnvironments.transfer).mockClear();
+  const transfer = vi.mocked(api.sessionEnvironments.transfer).mockClear();
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy
     beforeBusyAction={beforeBusyAction} onCompact={onCompact} onBrief={onBrief} /></QueryClientProvider>);
   if (action === 'account') {
@@ -272,20 +272,20 @@ describe('compact conversation controls',()=>{
  });
  it('does not present subscription reference credits as API pricing',async()=>{
   data.models[0]={...data.models[0],reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'}};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
-  mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.codexEnvironments.forSession).toHaveBeenCalled());fireEvent.focus(select);
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
+  mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.sessionEnvironments.forSession).toHaveBeenCalled());fireEvent.focus(select);
   const tooltip=screen.getByRole('tooltip');expect(tooltip).not.toHaveTextContent('Credits 每百万 Token');expect(tooltip).toHaveTextContent('计费标准未提供');expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
  });
  it('shows the official API model release and peak/off-peak tariff on hover',async()=>{
   data={...data,model:'deepseek-flash',models:[{...data.models[0],model:'deepseek-flash',name:'deepseek-flash',release_date:'2026-10-17',api_pricing:{currency:'CNY',peak:{cached:0.04,input:2,output:8},off_peak:{cached:0.02,input:1,output:4},timezone:'Asia/Shanghai',peak_hours:[[9,12],[14,18]],source:'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/'}}]};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[{id:'provider:a',name:'API',kind:'provider',auth_mode:'api',enabled:true,allowed_user_ids:null}]});
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.mouseEnter(select.closest('label')!);
   const tooltip=screen.getByRole('tooltip');expect(tooltip).toHaveTextContent('2026-10-17');expect(tooltip).toHaveTextContent(/高峰.*0.04.*2.*8/);expect(tooltip).toHaveTextContent(/空闲.*0.02.*1.*4/);expect(tooltip).toHaveTextContent(/09:00.*12:00.*14:00.*18:00/);
  });
  it('shows selected account model details and USD-equivalent reference pricing on focus',async()=>{
   data.models[0]={...data.models[0],context_window:128000,input_modalities:['text','image'],release_date:'2026-01-01',reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'}};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'native',environments:[{id:'native',name:'Account',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
-  mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.codexEnvironments.forSession).toHaveBeenCalled());
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'native',environments:[{id:'native',name:'Account',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
+  mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.sessionEnvironments.forSession).toHaveBeenCalled());
   fireEvent.focus(select);const tooltip=screen.getByRole('tooltip');
   expect(tooltip).toHaveTextContent('2026-01-01');expect(tooltip).toHaveTextContent('128,000 tokens');expect(tooltip).toHaveTextContent('text、image');expect(tooltip).toHaveTextContent('USD 等值 / 百万 Token');expect(tooltip).toHaveTextContent('输入 1 · 缓存 0.05 · 输出 5');expect(tooltip).toHaveTextContent('非实际账单');expect(tooltip).not.toHaveTextContent('Credits');
   fireEvent.blur(select);expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('compact conversation controls',()=>{
     reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'},
     api_pricing:{currency:'USD',source:'official',reference_only:true,provider_multiplier:0.07,
       bands:[{rates:{input:8,cached:0.4,output:40}},{rates:{input:16,cached:0.8,output:60}}]}};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[
     {id:'provider:a',name:'API',kind:'provider',provider:'provider-a',auth_mode:'api',enabled:true,allowed_user_ids:null,can_control:true},
   ]});
   mount();
@@ -345,7 +345,7 @@ describe('compact conversation controls',()=>{
  });
  it('uses the account display name only when a model belongs to another environment',async()=>{
   data={...data,provider:'provider-a',models:[{...data.models[0],provider:'provider-a',name:'DeepSeek V4.1 Flash'},{...data.models[1],provider:'provider-b'}]};
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:provider-a',environments:[{id:'provider:provider-a',name:'API',kind:'provider',provider:'provider-a',auth_mode:'api',enabled:true,allowed_user_ids:null,can_control:true},{id:'provider:provider-b',name:'Account',kind:'provider',provider:'provider-b',auth_mode:'account',enabled:true,allowed_user_ids:null,can_control:true}]});
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'provider:provider-a',environments:[{id:'provider:provider-a',name:'API',kind:'provider',provider:'provider-a',auth_mode:'api',enabled:true,allowed_user_ids:null,can_control:true},{id:'provider:provider-b',name:'Account',kind:'provider',provider:'provider-b',auth_mode:'account',enabled:true,allowed_user_ids:null,can_control:true}]});
   mount();
   const model=await screen.findByRole('combobox',{name:'选择模型'});
   expect(await within(model).findByRole('option',{name:'Account · Model B'})).toBeVisible();
@@ -571,7 +571,7 @@ describe('compact conversation controls',()=>{
   const open=vi.fn().mockResolvedValue(undefined);vi.mocked(api.agent.setControls).mockClear();render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   const model=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.change(model,{target:{value:JSON.stringify(['provider-b','model-b'])}});
   expect(api.agent.setControls).not.toHaveBeenCalled();expect(open).not.toHaveBeenCalled();
-  await waitFor(()=>expect(api.codexEnvironments.transfer).toHaveBeenCalledWith('s',{
+  await waitFor(()=>expect(api.sessionEnvironments.transfer).toHaveBeenCalledWith('s',{
    environment_id:'provider:provider-b',provider:'provider-b',model:'model-b',effort:'low',expected_native_id:'native',
   }));
   expect(screen.queryByRole('dialog',{name:'保留上下文切换 Codex 环境'})).not.toBeInTheDocument();

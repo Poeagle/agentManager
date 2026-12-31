@@ -1,4 +1,4 @@
-import {useLaunchModels,useLaunchEnvironments} from './launch-queries';
+import {useLaunchModels,useLaunchEnvironments,launchCatalog} from './launch-queries';
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
@@ -12,7 +12,7 @@ import { flushSync } from 'react-dom';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type UseMutationOptions, type UseMutationResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
-import { environmentSelector, agentSupports, builtinAgentDescriptors } from '../lib/agents';
+import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
 import { api, type Project, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
 import { formatScheduledDate, scheduleTimeFormatter } from '../lib/scheduled-tasks';
 import { ScheduleDialog } from './ScheduleDialog';
@@ -259,7 +259,7 @@ export function ScheduledTaskEditor({
   const project=projectMap.get(projectId ?? '') ?? queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
   const providers=(project?.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&(!project?.tool_access||project.tool_access.session_clients.includes(agent.id)));
   const newAgent = providers.find(agent=>agent.id===editor.newCliType) ?? (!editor.newCliType ? providers.find(agent=>agent.project_default) ?? providers[0] : undefined);
-  const selector = environmentSelector(newAgent);
+  const selector = launchCatalog(newAgent);
   const showSettings = editor.targetType === 'new' && editor.newMode === 'session' && !!(selector || newAgent?.launch_providers);
   const environments = useLaunchEnvironments(showSettings ? selector : undefined);
   const choices = newAgent?.launch_providers?.map(p=>({...p,enabled:true})) ?? environments.data?.environments;

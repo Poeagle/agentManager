@@ -717,11 +717,14 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
     }}><X size={15}/></button>}
     {dimensions}
   </>;
-  const controls=accountRanking?<><AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota} rangeActions={rangeActions}/>{actions}</>:actions;
+  const controls=accountRanking?<>
+    <AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota} rangeActions={rangeActions}/>
+    {subscription&&!narrow?<div className="ranking-switches">{dimensions}{actions}</div>:actions}
+  </>:actions;
   return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
     touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
-    {subscription && !compactHours && <div className="ranking-toolbar">{!narrow && dimensions}{resetOptions}
-      {!hourlyDay && !query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
+    {subscription && !hourlyDay && <div className="ranking-toolbar">{resetOptions}
+      {!query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
     </div>}
     {apiRanking&&!hourlyDay&&showNotes&&!query.isError&&report&&<div className="ranking-source" data-preview-interactive="">
       {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}上游独立采样，统计范围和时间可能不同。

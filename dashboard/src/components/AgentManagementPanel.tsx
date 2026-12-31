@@ -1,4 +1,4 @@
-import {environmentSelector} from '../lib/agents';
+import {providerEditors} from './provider-editors';
 import {WalletUsageDetails} from './WalletUsageDetails';
 import {CustomerKeys} from './CustomerKeys';
 import {EngineChoices,UpstreamLibrary,keyColumnCount,KeyUsageCells,type KeyData,type KeyEditor} from './UpstreamLibrary';
@@ -14,12 +14,9 @@ import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
 import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {useCodexAccountQuota} from './codex-account-status';
-import {CodexAccountModelExpansion,CodexAccountProvider} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
 import type {CodexEngineBalance} from '../lib/api';
 import {BalanceSummary} from './CodexEngineBalance';
-import {CodexAccountProviderEditor} from './CodexAccountProviderEditor';
-import {ClaudeProviderEditor} from './ClaudeProviderEditor';
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -615,7 +612,6 @@ function ProviderRateButton({agent,provider,field}:{
 }
 
 function ProviderEditor({
-  accountSelector,
   agentId,
   provider: initialProvider,
   defaults,
@@ -628,7 +624,6 @@ function ProviderEditor({
   apiMode = false,
   accountMode = false,
 }: {
-  accountSelector: boolean;
   agentId: string;
   provider: AgentProviderState;
   defaults: AgentManagementField[];
@@ -905,7 +900,7 @@ function ProviderEditor({
     const endpoint=fields.baseUrl?.trim();
     const options={providerId:provider.id,...(provider.id!=='native'||connectionChanged||provider.authentication.mode==='uninitialized'
       ? {endpoint,apiKey:fields.envKey||undefined} : {})};
-    const result=accountSelector&&(provider.id!=='native'||nativeApi&&connectionChanged)
+    const result=(provider.id!=='native'||nativeApi&&connectionChanged)
       ? await api.agentManagement.detectProvider(agentId,options)
       : await api.agentManagement.detectModels(agentId,options);
     if(!result.models.length)throw Error('Provider 未返回可用模型');
@@ -1570,8 +1565,11 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const rate = library?.rate ?? providerRate(row);
   const rateField = !readOnly && row.authMode==='api' && provider?.fields.find(field=>field.key==='providerRateMultiplier'&&!field.readOnly);
   const rateButton = rateField&&provider&&<ProviderRateButton agent={row.state.agent} provider={provider} field={library?.info?.upstreamRate!=null?{...rateField,value:String(library.info.upstreamRate)}:rateField}/>;
-  const codexEnvironmentCatalog=environmentSelector(agent)==='account'&&(row.authMode==='account'||row.environment?.kind==='account');
-  const quotaId=environmentSelector(agent)==='account'&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
+  const editors=providerEditors(agent);
+  const canOpen=!!editors || row.state.providerManagement?.editor==='api';
+  const Models=editors?.accounts?.Models;
+  const accountModels=Models&&(row.authMode==='account'||row.environment?.kind==='account');
+  const quotaId=editors?.accounts&&row.authMode==='account'?(row.environment?.id??'native'):undefined;
   const weekly = quotaId ? <CodexQuotaSummary id={quotaId}/>
     : row.authMode==='grok' && provider ? <GrokAllowanceSummary id={'provider:'+provider.id}/> : null;
   const balance = !enabled ? null : weekly ? <>{phone && '周额度剩余 '}{weekly}</>
@@ -1583,13 +1581,13 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const state = <span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
     <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`}/>{status}
   </span>;
-  const models = expanded && (codexEnvironmentCatalog
-    ? <CodexAccountModelExpansion id={row.environment?.id??'native'} enabled={!!enabled}/>
+  const models = expanded && (accountModels
+    ? <Models id={row.environment?.id??'native'} enabled={!!enabled}/>
     : row.state.providerManagement?.editor==='api' && provider ? <div className="provider-model-expansion">
       <ModelCatalogTable rows={storedApiModels(provider).filter(item=>provider.models.includes(item.model))
         .map(item=>({model:item.model,name:item.name,context:item.context_window,images:item.supportsImages,metadata:item}))}/>
     </div>
-    : provider ? <ProviderModelsExpansion agentId={agentId} provider={provider} detected={[]} readOnly={readOnly} onChanged={onChanged}/> : null);
+    : provider ? <ProviderModelsExpansion agentId={agentId} imagesInNativeConfig={editors?.imagesInNativeConfig} provider={provider} detected={[]} readOnly={readOnly||!canOpen} onChanged={onChanged}/> : null);
   const modelLabel = `Provider ${name} 的模型`;
   if(library)return <>
     <tr className="library-row">
@@ -1600,13 +1598,13 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
       <td className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</td>
       <td>{state}</td><td className="agent-provider-balance">{balance??'—'}</td>
       <KeyUsageCells row={library}/>
-      <td><TableActions><TableActionButton aria-label={label} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
+      <td><TableActions><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
     </tr>
     {expanded&&<TableDetailRow columnCount={keyColumnCount}><WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
   </>;
   if (phone) return <li>
     <div className="phone-provider-row">
-      <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" onClick={onOpen}>
+      <button type="button" className="phone-provider-main" aria-label={label} aria-haspopup="dialog" disabled={!canOpen} onClick={onOpen}>
         <strong>{name}</strong>
         <span>{agent.label} · {row.auth}{!rateButton && rate != null && ` · ${rate}×`}</span>
         {balance && <span className="phone-provider-balance">{balance}</span>}
@@ -1630,7 +1628,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     <td>{state}</td>
     <td className="agent-provider-balance">{balance ?? '—'}</td>
     <td className="agent-provider-actions"><TableActions>
-      <TableActionButton onClick={onOpen} aria-label={label}>{action==='编辑' && <Pencil size={12}/>}{action}</TableActionButton>
+      <TableActionButton disabled={!canOpen} onClick={onOpen} aria-label={label}>{action==='编辑' && <Pencil size={12}/>}{action}</TableActionButton>
     </TableActions></td>
   </tr>
   {expanded&&<TableDetailRow columnCount={providerColumns.length+2}>{models}</TableDetailRow>}</Fragment>;
@@ -1656,8 +1654,8 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     queryFn:()=>api.agentManagement.get(agent.id),
     enabled:dialog?.type === 'edit' && activeAgent === agent.id,
   }))});
-  const accountAgent = agents.find(({agent})=>environmentSelector(agent)==='account')?.agent;
-  const providerAgent = agents.find(({agent})=>environmentSelector(agent)==='provider')?.agent;
+  const accountAgent = agents.find(({agent})=>providerEditors(agent)?.accounts)?.agent;
+  const providerAgent = agents.find(({agent})=>providerEditors(agent)?.messages)?.agent;
   const accounts = useQuery({
     queryKey:['codex-environment-management'],
     queryFn:()=>api.codexEnvironments.management(),
@@ -1670,14 +1668,14 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     && (provider.authentication.mode==='api' || !provider.authentication.mode && provider.fields.some(field=>field.key==='envKey'&&field.configured)
     && !!valueText(provider.fields.find(field=>field.key==='baseUrl')?.value));
   const allStates = agents.map(({state},index)=>states[index].data?.state ?? state);
-  const codex = allStates.find(state=>environmentSelector(state.agent)==='account');
-  const liveProviders = useQueries({queries:(codex?.providers ?? []).map(provider=>liveProviderQuery(codex!.agent.id,provider))});
+  const accountState = allStates.find(state=>providerEditors(state.agent)?.accounts);
+  const liveProviders = useQueries({queries:(accountState?.providers ?? []).map(provider=>liveProviderQuery(accountState!.agent.id,provider))});
   const providerStates = new Map(liveProviders.flatMap(query=>query.data ? [[query.data.id,query.data] as const] : []));
   const providerRows: ProviderRow[] = allStates.flatMap(state=>{
-    const codex = environmentSelector(state.agent)==='account';
+    const managesAccounts = !!providerEditors(state.agent)?.accounts;
     const providers: ProviderRow[] = state.providers.map(provider=>{
-      const environment = codex ? environments.find(item=>item.id===(provider.id==='native'?'native':`provider:${provider.id}`)) : undefined;
-      const liveProvider = codex ? providerStates.get(provider.id) ?? provider : provider;
+      const environment = managesAccounts ? environments.find(item=>item.id===(provider.id==='native'?'native':`provider:${provider.id}`)) : undefined;
+      const liveProvider = managesAccounts ? providerStates.get(provider.id) ?? provider : provider;
       const grok = liveProvider.authentication.mode === 'grok' || liveProvider.authentication.method.startsWith('Grok 订阅');
       const gemini = liveProvider.authentication.mode === 'gemini' || liveProvider.authentication.method.startsWith('Gemini 订阅') || environment?.auth_mode === 'gemini';
       const mode = grok ? 'grok' : gemini ? 'gemini' : environment?.auth_mode
@@ -1688,10 +1686,10 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
         connection:valueText(liveProvider.fields.find(field=>field.key==='baseUrl')?.value),
         auth:mode==='grok'?'Grok 订阅':mode==='gemini'?'Gemini 订阅':mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
         authMode:mode,
-        balanceId:codex && mode==='api' ? environment?.id ?? (provider.id==='native'?'native':`provider:${provider.id}`) : undefined,
+        balanceId:managesAccounts && mode==='api' ? environment?.id ?? (provider.id==='native'?'native':`provider:${provider.id}`) : undefined,
       };
     });
-    if (codex) for (const environment of environments.filter(item=>item.kind==='account')) providers.push({
+    if (managesAccounts) for (const environment of environments.filter(item=>item.kind==='account')) providers.push({
       key:`${state.agent.id}:${environment.id}`,state,environment,name:environment.name,connection:environment.connection?.username,
       auth:environment.auth_mode==='api'?'API Key':environment.auth_mode==='account'?'账号':'SSH',
       authMode:environment.auth_mode,
@@ -1699,7 +1697,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     });
     return providers;
   });
-  const accountRows = phone || readOnly || settingsPage!=='accounts' ? [] : providerRows.filter(row=>environmentSelector(row.state.agent)==='account'&&row.authMode==='account'
+  const accountRows = phone || readOnly || settingsPage!=='accounts' ? [] : providerRows.filter(row=>providerEditors(row.state.agent)?.accounts&&row.authMode==='account'
     && (row.environment?.enabled ?? row.provider?.enabled));
   const accountIdentities = useQueries({queries:accountRows.map(row=>{
     const id=row.environment?.id??'native';
@@ -1750,6 +1748,8 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
   const editRow = dialog?.type === 'edit' ? rows.find(row=>row.key===dialog.row.key) ?? dialog.row : null;
   const editProvider = editRow?.state.providers.find(provider=>provider.id===editRow.provider?.id);
   const editEnvironment = editRow?.environment;
+  const editors=providerEditors(dialog?.type==='add'?{id:dialog.agentId}:editRow?.state.agent);
+  const MessagesEditor=editors?.messages, AccountEditor=editors?.accounts?.Editor, AccountDetails=editors?.accounts?.Details;
   const editNativeApi = editProvider?.id==='native' && editRow?.authMode==='api';
   const title = editRow ? `${readOnly ? '查看' : '编辑'} Provider · ${editRow.name}`
     : dialog?.type === 'add' && dialog.agentId === providerAgent?.id ? '添加 Anthropic Messages' : '添加官方账号';
@@ -1812,7 +1812,7 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     </>}
     {dialog && <Dialog appearance="manager" className="agent-provider-dialog" title={title} size="image" width={1160}
       maxWidth="calc(100vw - 32px)" busy={busy} onClose={close} initialFocus={dialogStart}
-      actions={dialog.type==='edit' && environmentSelector(editRow?.state.agent)==='account' &&
+      actions={dialog.type==='edit' && providerEditors(editRow?.state.agent)?.accounts &&
         (editEnvironment?.kind==='account'||editProvider?.id==='native'&&!editNativeApi) && !dialog.accountDetails &&
         <button type="button" className="agent-management-button" disabled={busy} onClick={toggleDetails}>配置文件与状态</button>}>
       <div ref={dialogStart} tabIndex={-1} className="agent-provider-dialog-content">
@@ -1822,21 +1822,21 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
             if (confirmDiscard()) { setDirty(false); setDialog({...dialog,kind:event.target.value as 'api'|'account'|'grok'|'gemini'}); }
           }}><option value="account">Codex 登录账号</option><option value="grok">Grok 订阅</option><option value="gemini">Gemini 订阅</option></select></label>}
         </div>
-        {dialog.agentId===providerAgent?.id?<ClaudeProviderEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : dialog.kind==='account' ? <CodexAccountProviderEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
-          : <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>}
+        {MessagesEditor?<MessagesEditor readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
+          : dialog.kind==='account' && AccountEditor ? <AccountEditor inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
+          : AccountEditor && dialog.kind==='grok' ? <GrokSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>
+          : AccountEditor && dialog.kind==='gemini' && <GeminiSubscriptionLogin agentId={dialog.agentId} readOnly={readOnly} onConnected={finish} onBusyChange={setBusy}/>}
       </> : editRow && <>
         {editRow.state.providerManagement?.editor==='api' && editProvider ?
           <ApiProviderForm key={editRow.key} agentId={editRow.state.agent.id} current={editProvider}
             readOnly={readOnly} onClose={finish} onEditingChange={setDirty} onBusyChange={setBusy}/>
-          : environmentSelector(editRow.state.agent)==='provider' && editProvider ?
-          <ClaudeProviderEditor key={editRow.key} provider={editProvider} readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : dialog.accountDetails && (editEnvironment?.kind==='account' || editProvider?.id==='native' && !editNativeApi) ?
-            <CodexAccountProvider key={editRow.key} environment={editEnvironment ?? {id:'native',name:editRow.name,kind:'native',enabled:editProvider!.enabled,allowed_user_ids:null}} readOnly={readOnly} onDirtyChange={setFileDirty} nativeInfo={editProvider} onNativeEdit={toggleDetails}/>
-          : editEnvironment?.kind==='account' ?
-            <CodexAccountProviderEditor key={editRow.key} environment={editEnvironment} readOnly={readOnly} inDialog onSaved={finish} onRemoved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
-          : editProvider && <ProviderEditor key={editRow.key} accountSelector={environmentSelector(editRow.state.agent)==='account'} agentId={editRow.state.agent.id} provider={editProvider}
+          : MessagesEditor && editProvider ?
+          <MessagesEditor key={editRow.key} provider={editProvider} readOnly={readOnly} inDialog onSaved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
+          : AccountDetails && dialog.accountDetails && (editEnvironment?.kind==='account' || editProvider?.id==='native' && !editNativeApi) ?
+            <AccountDetails key={editRow.key} environment={editEnvironment ?? {id:'native',name:editRow.name,kind:'native',enabled:editProvider!.enabled,allowed_user_ids:null}} readOnly={readOnly} onDirtyChange={setFileDirty} nativeInfo={editProvider} onNativeEdit={toggleDetails}/>
+          : AccountEditor && editEnvironment?.kind==='account' ?
+            <AccountEditor key={editRow.key} environment={editEnvironment} readOnly={readOnly} inDialog onSaved={finish} onRemoved={finish} onDirtyChange={setDirty} onBusyChange={setBusy}/>
+          : editors?.accounts && editProvider && <ProviderEditor key={editRow.key} agentId={editRow.state.agent.id} provider={editProvider}
             defaults={editRow.state.defaults ?? []} nativeApi={editNativeApi} apiMode={editRow.authMode==='api'} accountMode={editRow.authMode==='account'} readOnly={readOnly}
             onDirtyChange={setDirty} onFileDirtyChange={setFileDirty} onBusyChange={setBusy} onRemoved={finish}/>}
       </>}

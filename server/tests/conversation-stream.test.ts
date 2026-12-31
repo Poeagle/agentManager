@@ -37,7 +37,7 @@ beforeEach(async()=>{
       if((method==='turn/start'||method==='turn/steer')&&dropDispatch){socket.terminate();return;}
       if(method==='thread/queue/add')queueEntries.push({id:`queued-${queueEntries.length}`,clientUserMessageId:params.clientUserMessageId,input:params.input});
       if(method==='thread/queue/add'||method==='thread/queue/list'){socket.send(JSON.stringify({id,result:method==='thread/queue/add'?{queuedSubmission:queueEntries.at(-1)}:{data:queueEntries}}));return;}
-      const result=method==='turn/steer'?{turnId:params.expectedTurnId}:method==='thread/start'?{thread:{id:'019ff001-8888-7888-8888-888888888888'}}:method==='thread/resume'?{thread:{id:params.threadId,status:{type:'idle'}}}:method==='thread/read'?{thread:{status:{type:active?'active':loaded?'idle':'notLoaded'}}}:method==='thread/turns/list'?{data:active?[{id:'turn',status:'inProgress',items:params.itemsView==='summary'&&!oversizedSummary?baselineItems.map(item=>{const {aggregatedOutput,...summary}=item;return summary;}):baselineItems}]:baselineFailure?[{id:'turn',status:'failed',error:baselineFailure,completedAt:baselineFailureCompletedAt,items:[]}]:[]}:{};
+      const result=method==='turn/steer'?{turnId:params.expectedTurnId}:method==='thread/start'?{thread:{id:'019ff001-8888-7888-8888-888888888888'}}:method==='thread/resume'?{thread:{id:params.threadId,status:{type:'idle'}}}:method==='thread/read'?{thread:{status:{type:active?'active':loaded?'idle':'notLoaded'}}}:method==='thread/items/list'?{data:[{item:{type:'userMessage',clientId:'long-receipt'}}],nextCursor:null}:method==='thread/turns/list'?{data:active?[{id:'turn',status:'inProgress',items:params.itemsView==='notLoaded'&&baselineItems[0]?.id==='paged'?[]:params.itemsView==='summary'&&!oversizedSummary?baselineItems.map(item=>{const {aggregatedOutput,...summary}=item;return summary;}):baselineItems}]:baselineFailure?[{id:'turn',status:'failed',error:baselineFailure,completedAt:baselineFailureCompletedAt,items:[]}]:[]}:{};
       socket.send(JSON.stringify({id,result}));
     });
   });
@@ -233,6 +233,12 @@ describe('native Codex conversation streaming',()=>{
     await expect(submitStreamingCodexInput('thread','draft','prep-unreachable')).rejects.toMatchObject({submission:'rejected'});
     expect(requests.filter(method=>method==='thread/read')).toHaveLength(6);
     expect(submissions).toEqual([]);
+  });
+  it('finds a receipt through item pages when a turn summary exceeds the socket limit',async()=>{
+    active=true;oversizedSummary=true;baselineItems=[{type:'commandExecution',id:'paged',aggregatedOutput:'x'.repeat(3*1024*1024)}];
+    await expect(submitStreamingCodexInput('long-thread','received','long-receipt')).resolves.toBe(true);
+    expect(requests).toContain('thread/items/list');
+    expect(submissions).toHaveLength(0);
   });
   it('reports a preparation disconnect as unsent and a post-dispatch disconnect as unknown',async()=>{
     active=true;oversizedSummary=true;baselineItems=[{type:'commandExecution',id:'large',aggregatedOutput:'x'.repeat(3*1024*1024)}];

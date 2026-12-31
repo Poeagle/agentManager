@@ -4,3 +4,7 @@ export interface AiClientDiscovery {
  login:'detected'|'expired'|'not_detected';credential_source:'local'|'environment'|null;
  expires_at:string|null;default_model:string|null;models:Array<{id:string;name:string}>;models_observed_at:string|null;
 }
+
+export function isNativeClient(source?:Pick<AiSource,'kind'>){
+ return !!source?.kind && source.kind!=='api' && source.kind!=='command';
+}

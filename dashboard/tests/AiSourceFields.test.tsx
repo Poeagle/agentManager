@@ -16,3 +16,11 @@ describe('automatic client metadata',()=>{
   vi.mocked(fetchJSON).mockResolvedValueOnce({clients:[{kind:'codex',installed:true}]});mount();await waitFor(()=>expect(query.getQueryData(['ai-sources','discovery'])).toBeDefined());fireEvent.click(screen.getByRole('radio',{name:/Codex/}));expect(screen.getByRole('combobox',{name:'客户端模型'})).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'重新探测'}));await waitFor(()=>expect(fetchJSON).toHaveBeenCalledTimes(2));expect(vi.mocked(fetchJSON).mock.calls[1][0]).toBe('/ai-sources?refresh=true');expect(await screen.findByText('已找到 codex 0.166.0')).toBeVisible();
  });
 });
+
+it('offers a newly discovered client without treating it as an API or custom command',async()=>{
+ vi.mocked(fetchJSON).mockResolvedValueOnce({clients:[{...codex,kind:'fixture-client'}]});
+ mount();
+ fireEvent.click(await screen.findByRole('radio',{name:/fixture-client/}));
+ expect(screen.getByRole('combobox',{name:'客户端模型'})).toHaveValue('model-a');
+ expect(screen.queryByLabelText('AI 程序参数')).toBeNull();
+});

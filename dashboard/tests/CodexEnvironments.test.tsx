@@ -3,18 +3,18 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {render,screen,fireEvent,waitFor,within,act} from '@testing-library/react';
 import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {CodexAccountProviderEditor} from '../src/components/CodexAccountProviderEditor';
-import {EnvironmentDiagnostic} from '../src/components/CodexEnvironmentPanel';
+import {EnvironmentDiagnostic} from '../src/components/EnvironmentDiagnostic';
 import {ConversationEnvironmentSelector} from '../src/components/ConversationEnvironmentSelector';
 import {ProjectSessionCreateDialog} from '../src/components/ProjectSessionCreateDialog';
 import {copyConversationText} from '../src/lib/conversation-clipboard';
 import {api,type Project,type CodexEnvironment,type Session} from '../src/lib/api';
-vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,projects:{...actual.api.projects,list:vi.fn(async()=>({projects:[]}))},codexEnvironments:{management:vi.fn(),list:vi.fn(),save:vi.fn(),checkConnection:vi.fn(),preflight:vi.fn(),forSession:vi.fn(),sessionModels:vi.fn(),sessionPreflight:vi.fn(),transfer:vi.fn(),usage:vi.fn(),remove:vi.fn(),closeTabs:vi.fn()},claudeEnvironments:{list:vi.fn()},sessions:{...actual.api.sessions,prepare:vi.fn(async()=>({ready:true})),create:vi.fn()}}};});
+vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,projects:{...actual.api.projects,list:vi.fn(async()=>({projects:[]}))},codexEnvironments:{management:vi.fn(),list:vi.fn(),save:vi.fn(),checkConnection:vi.fn(),preflight:vi.fn(),usage:vi.fn(),remove:vi.fn(),closeTabs:vi.fn()},sessionEnvironments:{forSession:vi.fn(),sessionModels:vi.fn(),sessionPreflight:vi.fn(),transfer:vi.fn()},claudeEnvironments:{list:vi.fn()},sessions:{...actual.api.sessions,prepare:vi.fn(async()=>({ready:true})),create:vi.fn()}}};});
 vi.mock('../src/lib/conversation-clipboard',()=>({copyConversationText:vi.fn(async()=>{})}));
 const native:CodexEnvironment={id:'native',name:'xlli 默认账号',kind:'native',enabled:true,allowed_user_ids:null};
 const account:CodexEnvironment={id:'account:ymchen',name:'ymchen Codex',kind:'account',enabled:true,allowed_user_ids:['ymchen'],connection:{authMethod:'key',username:'ymchen',port:22,identityFile:'',codexCommand:'codex',codexHome:''}};
 const model={model:'fixture-model',provider:'openai',name:'Fixture',description:'',efforts:[{value:'high',description:''}],defaultEffort:'high'};
 let client:QueryClient;
-beforeEach(()=>{vi.clearAllMocks();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[native,account],users:[{id:'ymchen',username:'ymchen',display_name:null},{id:'xlli',username:'xlli',display_name:null}]});vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[account]});vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[{id:'anthropic',name:'Anthropic 原生',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},{id:'claude-provider:xindu',name:'Xindu',kind:'provider',enabled:true,allowed_user_ids:null,provider:'xindu',auth_mode:'api',can_control:true}]});vi.mocked(api.codexEnvironments.forSession).mockResolvedValue({current:'native',environments:[{...native,can_control:true},{...account,can_control:true}]});vi.mocked(api.codexEnvironments.sessionModels).mockResolvedValue({state:'ready',default_model:model.model,checked_at:null,checks:[{stage:'codex_authentication',ok:true,message:'已登录'}],models:[model]});vi.mocked(api.codexEnvironments.transfer).mockResolvedValue({ok:true});vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:false,verified:true});vi.mocked(api.codexEnvironments.remove).mockResolvedValue({ok:true});});
+beforeEach(()=>{vi.clearAllMocks();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[native,account],users:[{id:'ymchen',username:'ymchen',display_name:null},{id:'xlli',username:'xlli',display_name:null}]});vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[account]});vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[{id:'anthropic',name:'Anthropic 原生',kind:'native',enabled:true,allowed_user_ids:null,can_control:true},{id:'claude-provider:xindu',name:'Xindu',kind:'provider',enabled:true,allowed_user_ids:null,provider:'xindu',auth_mode:'api',can_control:true}]});vi.mocked(api.sessionEnvironments.forSession).mockResolvedValue({current:'native',environments:[{...native,can_control:true},{...account,can_control:true}]});vi.mocked(api.sessionEnvironments.sessionModels).mockResolvedValue({state:'ready',default_model:model.model,checked_at:null,checks:[{stage:'codex_authentication',ok:true,message:'已登录'}],models:[model]});vi.mocked(api.sessionEnvironments.transfer).mockResolvedValue({ok:true});vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:false,verified:true});vi.mocked(api.codexEnvironments.remove).mockResolvedValue({ok:true});});
 afterEach(()=>client.clear());
 const mount=(child:React.ReactNode)=>render(<QueryClientProvider client={client}>{child}</QueryClientProvider>);
 describe('Codex environments UI',()=>{
@@ -41,8 +41,8 @@ describe('Codex environments UI',()=>{
   const dialog=await screen.findByRole('dialog',{name:'删除 Provider · ymchen Codex'});
   expect(await within(dialog).findByText('Busy agent')).toBeVisible();expect(within(dialog).getByRole('button',{name:'确认删除 Provider'})).toBeDisabled();
   fireEvent.click(within(dialog).getByRole('button',{name:'取消',exact:true}));
-  expect(api.codexEnvironments.sessionPreflight).not.toHaveBeenCalled();
-  expect(api.codexEnvironments.sessionPreflight).not.toHaveBeenCalled();
+  expect(api.sessionEnvironments.sessionPreflight).not.toHaveBeenCalled();
+  expect(api.sessionEnvironments.sessionPreflight).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.queryByRole('table')).not.toBeInTheDocument();expect(api.codexEnvironments.remove).not.toHaveBeenCalled();
  });
 
@@ -55,11 +55,11 @@ describe('Codex environments UI',()=>{
  });
  it('selects an account and submits once without a confirmation dialog', async () => {
   let finish!: (value: {ok:boolean;session:Session}) => void;
-  vi.mocked(api.codexEnvironments.transfer).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(api.sessionEnvironments.transfer).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:'codex'})} sessionId="s" busy={false} nativeId="old" />);
   const select = await screen.findByRole('combobox', {name:'选择 Codex 账号环境'});
   fireEvent.change(select, {target:{value:account.id}});
-  await waitFor(() => expect(api.codexEnvironments.transfer).toHaveBeenCalledExactlyOnceWith('s',{
+  await waitFor(() => expect(api.sessionEnvironments.transfer).toHaveBeenCalledExactlyOnceWith('s',{
    environment_id:account.id,model:model.model,effort:'high',provider:'openai',expected_native_id:'old',
   }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -69,30 +69,30 @@ describe('Codex environments UI',()=>{
   expect(select).toBeEnabled();
  });
  it('uses the collected default model if the current model is unavailable at the destination', async () => {
-  vi.mocked(api.codexEnvironments.sessionModels).mockResolvedValueOnce({
+  vi.mocked(api.sessionEnvironments.sessionModels).mockResolvedValueOnce({
    state:'ready',checked_at:null,default_model:'preferred',models:[model,{...model,model:'preferred',efforts:[{value:'medium',description:''}],defaultEffort:'medium'}],
   });
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:'codex'})} sessionId="s" busy={false} currentModel="missing" currentEffort="extra"/>);
   fireEvent.change(await screen.findByRole('combobox',{name:'选择 Codex 账号环境'}),{target:{value:account.id}});
-  await waitFor(()=>expect(api.codexEnvironments.transfer).toHaveBeenCalledWith('s',expect.objectContaining({model:'preferred',effort:'medium'})));
+  await waitFor(()=>expect(api.sessionEnvironments.transfer).toHaveBeenCalledWith('s',expect.objectContaining({model:'preferred',effort:'medium'})));
  });
  it.each(['pending','unavailable'] as const)('checks the chosen destination once and switches when its model snapshot is %s', async state => {
-  vi.mocked(api.codexEnvironments.sessionModels).mockResolvedValueOnce({state,default_model:null,checked_at:null,models:[]});
-  vi.mocked(api.codexEnvironments.sessionPreflight).mockResolvedValueOnce({ok:true,checks:[],models:[{...model,model:'other'},model]});
+  vi.mocked(api.sessionEnvironments.sessionModels).mockResolvedValueOnce({state,default_model:null,checked_at:null,models:[]});
+  vi.mocked(api.sessionEnvironments.sessionPreflight).mockResolvedValueOnce({ok:true,checks:[],models:[{...model,model:'other'},model]});
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:'codex'})} sessionId="s" busy={false} nativeId="old" currentModel={model.model} currentEffort="high"/>);
   const select = await screen.findByRole('combobox', {name:'选择 Codex 账号环境'});
-  expect(api.codexEnvironments.sessionPreflight).not.toHaveBeenCalled();
+  expect(api.sessionEnvironments.sessionPreflight).not.toHaveBeenCalled();
   fireEvent.change(select, {target:{value:account.id}});
-  await waitFor(()=>expect(api.codexEnvironments.transfer).toHaveBeenCalledExactlyOnceWith('s',{
+  await waitFor(()=>expect(api.sessionEnvironments.transfer).toHaveBeenCalledExactlyOnceWith('s',{
    environment_id:account.id,model:model.model,effort:'high',provider:'openai',expected_native_id:'old',
   }));
-  expect(api.codexEnvironments.sessionPreflight).toHaveBeenCalledExactlyOnceWith('s',account.id,expect.any(AbortSignal));
+  expect(api.sessionEnvironments.sessionPreflight).toHaveBeenCalledExactlyOnceWith('s',account.id,expect.any(AbortSignal));
   expect(screen.queryByRole('alert')).toBeNull();
  });
  it('keeps the original account and running turn when destination preflight fails, then allows manual retry', async () => {
   const stop=vi.fn(async()=>'old');
-  vi.mocked(api.codexEnvironments.sessionModels).mockResolvedValue({state:'pending',default_model:null,checked_at:null,models:[]});
-  vi.mocked(api.codexEnvironments.sessionPreflight)
+  vi.mocked(api.sessionEnvironments.sessionModels).mockResolvedValue({state:'pending',default_model:null,checked_at:null,models:[]});
+  vi.mocked(api.sessionEnvironments.sessionPreflight)
    .mockResolvedValueOnce({ok:false,checks:[{stage:'login',ok:false,message:'目标账号未登录'}],models:[model]})
    .mockResolvedValueOnce({ok:true,checks:[],models:[model]});
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:'codex'})} sessionId="s" busy={false} beforeTransfer={stop}/>);
@@ -101,20 +101,20 @@ describe('Codex environments UI',()=>{
   expect(await screen.findByRole('alert')).toHaveTextContent('目标账号未登录');
   expect(select).toHaveValue('native');
   expect(stop).not.toHaveBeenCalled();
-  expect(api.codexEnvironments.transfer).not.toHaveBeenCalled();
+  expect(api.sessionEnvironments.transfer).not.toHaveBeenCalled();
   fireEvent.change(select, {target:{value:account.id}});
-  await waitFor(()=>expect(api.codexEnvironments.transfer).toHaveBeenCalledOnce());
+  await waitFor(()=>expect(api.sessionEnvironments.transfer).toHaveBeenCalledOnce());
   expect(stop).toHaveBeenCalledOnce();
  });
  it.each(['codex','claude'] as const)('keeps %s transfer diagnostics copyable and allows retry', async agent => {
   const isClaude = agent === 'claude';
   const source = isClaude ? {...native,id:'claude-provider:anthropic'} : native;
   const target = isClaude ? {...account,id:'claude-provider:other',kind:'provider' as const} : account;
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValue({current:source.id,environments:[
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValue({current:source.id,environments:[
    {...source,can_control:true},{...target,can_control:true},
   ]});
   const message = "历史附件权限不足：/fixture/paste.png\n目标系统用户：fixture\nsudo setfacl -m 'u:fixture:r--' -- '/fixture/paste.png'";
-  vi.mocked(api.codexEnvironments.transfer).mockRejectedValueOnce(Error(message));
+  vi.mocked(api.sessionEnvironments.transfer).mockRejectedValueOnce(Error(message));
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:agent})} sessionId="s" busy={false}/>);
   const select = await screen.findByRole('combobox', {name:isClaude?'选择 Claude Provider':'选择 Codex 账号环境'});
   fireEvent.change(select, {target:{value:target.id}});
@@ -125,7 +125,7 @@ describe('Codex environments UI',()=>{
   await waitFor(() => expect(copyConversationText).toHaveBeenCalledWith(message));
   expect(select).toHaveValue(source.id);
   fireEvent.change(select,{target:{value:target.id}});
-  await waitFor(() => expect(api.codexEnvironments.transfer).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(api.sessionEnvironments.transfer).toHaveBeenCalledTimes(2));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
  });
  it('keeps diagnostics selectable when clipboard access fails',async()=>{
@@ -139,15 +139,15 @@ describe('Codex environments UI',()=>{
   const target=isClaude?{...account,id:'claude-provider:other',kind:'provider' as const}:account;
   const source=isClaude?{...native,id:'claude-provider:anthropic'}:native;
   const selectName=isClaude?'选择 Claude Provider':'选择 Codex 账号环境';
-  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:source.id,environments:[{...source,can_control:true},{...target,can_control:true}]});
+  vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:source.id,environments:[{...source,can_control:true},{...target,can_control:true}]});
   let complete!:(result:{ok:boolean;session:Session})=>void;
-  vi.mocked(api.codexEnvironments.transfer).mockReturnValueOnce(new Promise(resolve=>{complete=resolve;}));
+  vi.mocked(api.sessionEnvironments.transfer).mockReturnValueOnce(new Promise(resolve=>{complete=resolve;}));
   const onTransferred=vi.fn();
   mount(<ConversationEnvironmentSelector agent={sessionAgent({cli_type:agent})} sessionId="s" busy={false} onTransferred={onTransferred}/>);
   const select=await screen.findByRole('combobox',{name:selectName});
   fireEvent.change(select,{target:{value:target.id}});
-  await waitFor(()=>expect(api.codexEnvironments.transfer).toHaveBeenCalled());
-  vi.mocked(api.codexEnvironments.forSession).mockImplementationOnce(()=>new Promise(()=>{}));
+  await waitFor(()=>expect(api.sessionEnvironments.transfer).toHaveBeenCalled());
+  vi.mocked(api.sessionEnvironments.forSession).mockImplementationOnce(()=>new Promise(()=>{}));
   expect(screen.getByRole('status')).toHaveTextContent(`正在切换到 ${target.name}`);
   expect(select).toBeDisabled();
   await act(async()=>complete({ok:true,session:{id:'s',project_id:'p',agent_environment_id:target.id} as Session}));

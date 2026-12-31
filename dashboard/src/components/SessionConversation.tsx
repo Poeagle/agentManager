@@ -19,7 +19,7 @@ import {
   applyConversationPatches,
   type ConversationPatch,
 } from "../lib/conversation-stream";
-import { sessionAgent, agentNativeId, agentSupports } from "../lib/agents";
+import { conversationName, sessionAgent, agentNativeId, agentSupports } from "../lib/agents";
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import { ConversationBubble, ConversationQuoteEnabled, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
@@ -1945,7 +1945,7 @@ export function SessionConversation({
       previous.filter((item) => item.clientId !== saved.clientId),
     );
   }
-  const agentName = sessionAgent(session).id === "codex" ? "codex" : sessionAgent(session).label;
+  const agentName = conversationName(sessionAgent(session));
   const lastUserTime = messages[lastUserIndex]?.timestamp;
   const currentAnswer = messages.some(
     (message, index) =>

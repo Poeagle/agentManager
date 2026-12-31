@@ -10,7 +10,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
-import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
+import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {config} from '../src/config.js';
@@ -164,7 +164,7 @@ describe('full native environment transfer preparation',()=>{
   const mcp=new McpClient({name:'switch-fixture',version:'1'});
   const previousPort=config.port;
   try{
-   await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+   await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
    await app.register(agentRoutes,{prefix:'/api'});
    await app.register(agentDocsRoutes,{prefix:'/api'});
    const address=await app.listen({host:'127.0.0.1',port:0});
@@ -218,7 +218,7 @@ describe('full native environment transfer preparation',()=>{
   expect(forkConfig).not.toHaveProperty('shell_environment_policy');
  });
  it('accepts the listed account ID through preflight and copies history through the switch API',async()=>{
-  const app=Fastify();app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  const app=Fastify();app.addHook('onRequest',authHook);await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
   const headers={cookie:'agentmanager_session='+createSession(owner)};
   const url='/api/sessions/s/environment';
   try{
@@ -251,7 +251,7 @@ describe('full native environment transfer preparation',()=>{
   expect(usageOrigins(targetId)[fresh]).toEqual({after:expect.any(String)});
  });
  it('keeps the native model and reasoning effort for an account-only switch',async()=>{
-  const app=Fastify();app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  const app=Fastify();app.addHook('onRequest',authHook);await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
   const headers={cookie:'agentmanager_session='+createSession(owner)};
   try{
    const switched=await app.inject({method:'POST',url:'/api/sessions/s/environment',headers,

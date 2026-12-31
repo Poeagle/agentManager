@@ -1,3 +1,4 @@
+import {readReceiptTurns,withReceiptConnection} from './receipt-pages.js';
 import {getDb} from '../../../db/index.js';
 import {currentCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
@@ -39,10 +40,10 @@ function hasOwnedCodexQueuedInput(thread:string):boolean {
 }
 export async function hasCodexQueuedFollowUp(thread:string):Promise<boolean> {
  if(!hasOwnedCodexQueuedInput(thread))return false;
- return withCodexConnection(async request=>{
+ return withReceiptConnection(async (request,paged)=>{
   const queue=await request('thread/queue/list',{threadId:thread,limit:1});
   if(!Array.isArray(queue.data)||queue.data.length)return true;
-  const turns=await request('thread/turns/list',{threadId:thread,limit:1,itemsView:'summary'});
+  const turns=await readReceiptTurns(request,thread,1,paged);
   // Another native client can consume the entry. Clear ownership only with
   // a matching receipt, since a queue/add might still be in flight.
   for(const item of turns.data?.[0]?.items??[]){

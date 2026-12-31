@@ -1,7 +1,7 @@
 import {targetSupportsQuota} from '../src/services/agents/scheduling.js';
 import {attachManagedAgent,observeAgentConversation,detachManagedAgents,isManagedAgentActive} from '../src/services/agents/host.js';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {readFileSync,mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'fs';
+import {readdirSync,readFileSync,mkdtempSync,writeFileSync,rmSync,mkdirSync} from 'fs';
 import {join} from 'path';import {tmpdir} from 'os';
 import Fastify from 'fastify';
 import {registerAgent,getAgent,agentContext,agentDescriptors,agentForSession} from '../src/services/agents/index.js';
@@ -14,6 +14,7 @@ import {sessionClients} from '../src/services/session-clients.js';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import {authHook,createUser,createSession,userCanUseToolForProject} from '../src/auth.js';
+import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import * as manager from '../src/services/session-manager.js';
@@ -47,17 +48,53 @@ function fixture(path:string):AgentAdapter {
 let unregister:(()=>void)|undefined;
 afterEach(()=>{detachManagedAgents();unregister?.();unregister=undefined;vi.restoreAllMocks();});
 describe('provider-neutral agent features',()=>{
+ it('keeps native module imports and re-exports out of all platform services and shared routes',()=>{
+   for(const area of ['services','routes']){
+     const dir=new URL('../src/'+area+'/',import.meta.url);
+     for(const file of readdirSync(dir,{recursive:true,encoding:'utf8'})){
+       if(!file.endsWith('.ts')||file.startsWith('agents/'))continue;
+       // Named provider endpoints keep the published URL and own wire schema.
+       if(area==='routes'&&['claude-history.ts','codex-environments.ts','codex-management.ts','codex-provider-proxy.ts'].includes(file))continue;
+       const source=readFileSync(new URL(file,dir),'utf8');
+       expect(source,file).not.toMatch(/(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)['"][^'"]*\/agents\/[\w-]+\//);
+     }
+   }
+ });
+ it('keeps shared settings, API keys and live events independent of engine names',()=>{
+   const engines=agentDescriptors().map(agent=>agent.id).join('|');
+   const dispatch=new RegExp("(?:[!=]==?|case|\\?\\?|\\|\\|)\\s*['\"](?:"+engines+")['\"]");
+   for(const path of ['../src/services/agents/management-store.ts','../src/services/agents/api-keys.ts',
+     '../src/services/agents/api-upstreams.ts','../../dashboard/src/lib/websocket.ts',
+     ...['SettingsModal','AiSourceFields','AgentManagementPanel'].map(file=>'../../dashboard/src/components/'+file+'.tsx')]){
+     const source=readFileSync(new URL(path,import.meta.url),'utf8');
+     expect(source.match(dispatch)?.[0],path).toBeUndefined();
+   }
+ });
+ it('rejects incomplete account switching declarations',()=>{
+   const adapter=fixture('/unused');
+   adapter.descriptor.environmentSelector='provider';
+   expect(()=>registerAgent(adapter)).toThrow('environment.session');
+   delete adapter.descriptor.environmentSelector;
+   adapter.environment={canUse:()=>true,canControl:()=>false};
+   adapter.launch.supportsAccountTransfer=true;
+   expect(()=>registerAgent(adapter)).toThrow('launch.transferEnvironments');
+ });
  it('keeps engine identifiers and adapter imports out of common launch and access paths',()=>{
   const files=[
-   ...['sessions','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
+   '../src/services/session-tab-usage.ts','../../dashboard/src/lib/websocket.ts','../../dashboard/src/components/AgentGuide.tsx',
+   '../src/services/usage-queries.ts','../src/services/usage-query-worker.ts',
+   ...['sessions','session-environments','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
    ...['agent-launch','ai-source','ai-source-discovery','ai-sandbox','provider-report-worker','scheduled-task-runner','agents/scheduling','engine-transfer','platform-ai/channel-session',
     'platform-ai/channel-tabs','platform-ai/agents','user-daily-usage'].map(name=>'../src/services/'+name+'.ts'),
    '../../dashboard/src/App.tsx',
-   ...['ProjectView','ChannelWorkspace','ScheduledTaskEditor','ProjectSessionCreateDialog','AgentProviderStatuses','SessionAccountStatus'].map(name=>'../../dashboard/src/components/'+name+'.tsx'),
+   ...['ProjectView','ChannelWorkspace','ScheduledTaskEditor','ProjectSessionCreateDialog','AgentProviderStatuses','SessionAccountStatus','ConversationEnvironmentSelector','ConversationControls','ProviderModelsExpansion','SessionConversation','SharedTabPage','AuxiliaryModel'].map(name=>'../../dashboard/src/components/'+name+'.tsx'),
   ];
   const engines=new Set(agentDescriptors().map(agent=>agent.id));
   for(const file of files){
    const source=readFileSync(new URL(file,import.meta.url),'utf8');
+   if(file.endsWith('.tsx')){
+    expect(source,file).not.toMatch(/(?:from\s*|import\s*\(\s*)['"][^'"]*\/(?:Codex|Claude)[\w-]*(?:\.js)?['"]|\bapi\.(codex|claude)Environments\b/);
+   }
    const literals=Array.from(source.matchAll(/['"]([a-z][a-z0-9_-]*)['"]/g),match=>match[1]);
    expect(literals.filter(id=>engines.has(id)),file).toEqual([]);
    if(!file.endsWith('/agent-launch.ts'))expect(source,file).not.toMatch(/\bspawnSession\s*\(/);
@@ -68,6 +105,40 @@ describe('provider-neutral agent features',()=>{
    expect(agentContext({agent_id:'pi',cli_type:'claude',native_session_id:'opaque:1'}).nativeId).toBe('opaque:1');
    expect(agentForSession({agent_id:'pi',cli_type:'claude'}).descriptor.id).toBe('pi');
    expect(agentForSession({codex_session_id:'legacy'}).descriptor.id).toBe('codex');
+ });
+ it('routes environment actions through the registered adapter with opaque IDs and access checks',async()=>{
+  const database=createTestDatabase(),app=Fastify();
+  try {
+   const adapter=fixture('/unused');
+   const target='Tenant_42:region.alpha', change=vi.fn(async()=>({ok:true as const}));
+   const catalog=()=>({models:controls('id').models,state:'ready' as const,default_model:'future-model',checked_at:null});
+   adapter.environment={canUse:id=>id===target,canControl:id=>id===target,session:{
+     selector:'account',historyMode:'copy',list:()=>[{id:target,name:'Fixture',kind:'provider',enabled:true,can_control:true}],
+     models:catalog,preflight:async()=>({ok:true,checks:[],models:catalog().models}),switch:change,
+   }};
+   adapter.launch.boundEnvironmentId=()=>target;
+   unregister=registerAgent(adapter);
+   const user=createUser({username:'env-admin',password:'password1',role:'admin'}),headers={cookie:'agentmanager_session='+createSession(user.id)};
+   const other=createUser({username:'env-other',password:'password2',role:'admin'});
+   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('env-p','Adapters',?,?)").run(database.dir,user.id);
+   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id) VALUES('env-s','env-p','Task','running','session','fixture_agent','fixture_agent','opaque/thread:1',?)").run(user.id);
+   app.addHook('onRequest',authHook);await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
+   const url='/api/sessions/env-s/environment';
+   expect((await app.inject({url:url+'s',headers})).json()).toMatchObject({current:target,environments:[{id:target}]});
+   expect((await app.inject({url:url+'s',headers:{cookie:'agentmanager_session='+createSession(other.id)}})).statusCode).toBe(404);
+   for(const [method,suffix] of [['GET','models'],['POST','preflight']] as const){
+     const read=(id:string)=>app.inject({headers,method,url:url+'s/'+encodeURIComponent(id)+'/'+suffix});
+     expect((await read(target)).json().models[0].model).toBe('future-model');
+     expect((await read('forbidden')).statusCode).toBe(403);
+   }
+   const apply=(id:string)=>app.inject({url,headers,method:'POST',payload:{environment_id:id,model:'future-model',effort:'standard',expected_native_id:'opaque/thread:1'}});
+   expect((await apply('forbidden')).statusCode).toBe(403);
+   expect((await apply('..')).statusCode).toBe(400);
+   const stale=await app.inject({url,headers,method:'POST',payload:{environment_id:target,model:'future-model',effort:'standard',expected_native_id:'stale'}});
+   expect(stale.statusCode).toBe(409);
+   expect((await apply(target)).statusCode).toBe(200);
+   expect(change).toHaveBeenCalledOnce();
+  }finally{await app.close();database.cleanup();}
  });
  it('registers an agent with an opaque native ID and its own log syntax, without a vendor branch',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'agent-contract-')),path=join(dir,'history.log');
@@ -91,11 +162,14 @@ describe('provider-neutral agent features',()=>{
    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('adapter-p','Adapters',?,?)").run(database.dir,user.id);
    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,native_session_id,created_by_user_id) VALUES('adapter-s','adapter-p','Task','running','fixture_agent','opaque/thread:1',?)").run(user.id);
    vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
-   app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
+   app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
    expect(userCanUseToolForProject(user.id,'adapter-p','session','fixture_agent')).toBe(true);
    expect(getAgent('fixture_agent').commands).not.toHaveProperty('build');
    await manager.spawnSession('adapter-s',database.dir,'Fixture task', 'fixture_agent');expect(isManagedAgentActive('adapter-s')).toBe(true);
    const read=await app.inject({url:'/api/sessions/adapter-s/controls',headers:{cookie}});expect(read.statusCode).toBe(200);expect(read.json()).toMatchObject({agent:{id:'fixture_agent'},native_id:'opaque/thread:1',can_edit:true});
+   const unavailable=await app.inject({url:'/api/sessions/adapter-s/environments',headers:{cookie}});
+   expect(unavailable.statusCode).toBe(409);
+   expect(unavailable.json().code).toBe('unsupported');
    const unsupported=await app.inject({url:'/api/sessions/adapter-s/context-breakdown',headers:{cookie}});
    expect(unsupported.statusCode).toBe(409);
    expect(unsupported.json().code).toBe('unsupported');

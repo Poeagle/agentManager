@@ -12,7 +12,7 @@ const legacy:Record<string,AgentDescriptor>={
  claude:{environmentSelector:'provider',sessionHost:'managed',id:'claude',label:'Claude',capabilities:capabilities(all.filter(feature=>!['contextBreakdown','stopTurn','cancelQueuedInput','serviceTier','runtime','effort','questions','statistics','retry','quota','nativeChildren'].includes(feature))),presentation:{icon:'claude',color:'#D97757'}},
 };
 export function environmentSelector(agent?:AgentDescriptor) {
-  if (agent?.launch_providers) return undefined;
+  if (agent?.launch_providers) return agent.environmentSelector;
   return agent?.environmentSelector ?? (agent && legacy[agent.id]?.environmentSelector);
 }
 const legacyIds:Record<string,'codex_session_id'|'claude_session_id'>={codex:'codex_session_id',claude:'claude_session_id'};
@@ -23,3 +23,7 @@ export function agentNativeId(session:AgentSessionInfo):string|null {if(session.
 export function agentSupports(session:AgentSessionInfo,feature:AgentFeature):boolean{return !!sessionAgent(session).capabilities[feature];}
 
 export function builtinAgentDescriptors():AgentDescriptor[]{return [legacy.claude,legacy.codex];}
+
+// Preserve the established name in conversation quotes and status labels.
+const conversationNames=new Map([['codex','codex']]);
+export function conversationName(agent:AgentDescriptor){return conversationNames.get(agent.id)??agent.label;}

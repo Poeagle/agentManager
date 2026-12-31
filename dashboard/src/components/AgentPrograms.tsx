@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { api, type AgentProgram, type AgentProgramAction } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
+import { TableFrame } from './table/DataTable';
 
 const labels = { installed: '已安装', missing: '未安装', error: '检测失败', unsupported: '不支持检测' };
 const actions = { install: '安装', update: '更新', uninstall: '卸载' };
@@ -52,12 +53,11 @@ export function AgentPrograms({ userId, canManage }: { userId: string; canManage
     </div>
     {list.error && <p role="alert">{list.error.message}</p>}
     {change.error && <p role="alert">{change.variables.row.agent.label} {change.error.message}</p>}
-    {rows && <table aria-label="Agent 程序版本" aria-busy={list.isFetching}>
-      <thead><tr>
+    {rows && <TableFrame label="Agent 程序版本" tableClassName="program-versions" loading={list.isFetching} fitWidth pagination={false} header={<>
         <th>Agent</th><th>安装状态</th><th>已装版本</th><th>最新版本</th><th>最新发布时间</th>
         {canManage && <th className="agent-program-actions">操作</th>}
-      </tr></thead>
-      <tbody>{rows.map(row => {
+      </>}>
+      {rows.map(row => {
         const { agent, status, detail, version, latestVersion, publishedAt } = row;
         const progress = pending?.row.agent.id === agent.id ? `${actions[pending.action]}中…` : null;
         const disabled = busy || list.isFetching;
@@ -82,8 +82,8 @@ export function AgentPrograms({ userId, canManage }: { userId: string; canManage
             </div> : <small>外部管理</small>)}
           </td>}
         </tr>;
-      })}</tbody>
-    </table>}
+      })}
+    </TableFrame>}
     {rows?.some(row => row.status !== 'unsupported' && !row.latestVersion) &&
       <p className="agent-program-note">部分发布信息暂时无法获取，可稍后刷新。</p>}
   </section>;

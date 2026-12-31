@@ -12,7 +12,8 @@ import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
-import {reloadCodexSessionById,getSession,killSession,purgeSessionRecord,ensureCodexConversationStreaming} from '../src/services/session-manager.js';
+import {reloadAgentSessionById,getSession,killSession,purgeSessionRecord} from '../src/services/session-manager.js';
+import {ensureCodexConversationStreaming} from '../src/services/agents/codex/upgrade.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {readCodexRuntime} from '../src/services/agents/codex/runtime.js';
 import * as stream from '../src/services/agents/codex/stream.js';
@@ -23,11 +24,11 @@ afterEach(async()=>{await stopUsageJobs();await killSession('reload-test');vi.re
 describe('explicit agent reload',()=>{
  it('leaves a busy legacy engine untouched when an automatic streaming upgrade is requested',async()=>{
   vi.mocked(readCodexRuntime).mockResolvedValue({state:'running'} as any);
-  expect(await reloadCodexSessionById('reload-test',{idleOnly:true})).toMatchObject({ok:false});expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.status).toBe('running');
+  expect(await reloadAgentSessionById('reload-test',{idleOnly:true})).toMatchObject({ok:false});expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.status).toBe('running');
  });
  it('rechecks native state after preflight so newly started work is not stopped',async()=>{
   vi.mocked(prepareCodexReload).mockImplementationOnce(async()=>{vi.mocked(readCodexRuntime).mockResolvedValue({state:'running'} as any);return '0.166.0';});
-  expect((await reloadCodexSessionById('reload-test',{idleOnly:true})).ok).toBe(false);expect(fork).not.toHaveBeenCalled();
+  expect((await reloadAgentSessionById('reload-test',{idleOnly:true})).ok).toBe(false);expect(fork).not.toHaveBeenCalled();
  });
  it('upgrades an idle legacy wrapper onto the exact native thread without starting a model turn',async()=>{
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/streaming-upgrade-test.sock');const methods:string[]=[];
@@ -35,15 +36,15 @@ describe('explicit agent reload',()=>{
   try{expect(await ensureCodexConversationStreaming('reload-test')).toBe(true);expect(getSession('reload-test')?.codex_session_id).toBe(native);expect(methods).toEqual(['thread/read','thread/resume']);expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.agent?.sessionHost).toBe('managed');}finally{await killSession('reload-test');vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture.sock');rpc.mockRestore();}
  });
  it('reconnects the managed host on the same native thread and preserves its record and attachments',async()=>{
-  expect(await reloadCodexSessionById('reload-test')).toMatchObject({ok:true,client_version:'0.166.0'});expect(getSession('reload-test')).toMatchObject({id:'reload-test',codex_session_id:native,status:'running'});expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='reload-test'").get()).toEqual({n:1});expect(fork).not.toHaveBeenCalled();
+  expect(await reloadAgentSessionById('reload-test')).toMatchObject({ok:true,client_version:'0.166.0'});expect(getSession('reload-test')).toMatchObject({id:'reload-test',codex_session_id:native,status:'running'});expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='reload-test'").get()).toEqual({n:1});expect(fork).not.toHaveBeenCalled();
  });
  it('shares duplicate reload requests and does not fork duplicate clients',async()=>{
-  const [a,b]=await Promise.all([reloadCodexSessionById('reload-test'),reloadCodexSessionById('reload-test')]);expect(a).toEqual(b);expect(a.ok).toBe(true);expect(fork).not.toHaveBeenCalled();
+  const [a,b]=await Promise.all([reloadAgentSessionById('reload-test'),reloadAgentSessionById('reload-test')]);expect(a).toEqual(b);expect(a.ok).toBe(true);expect(fork).not.toHaveBeenCalled();
  });
  it('preserves the running session when installed and engine versions cannot be matched',async()=>{
-  vi.mocked(prepareCodexReload).mockRejectedValueOnce(new Error('请先升级共享服务'));expect(await reloadCodexSessionById('reload-test')).toMatchObject({ok:false,error:'请先升级共享服务'});expect(getSession('reload-test')?.status).toBe('running');expect(fork).not.toHaveBeenCalled();
+  vi.mocked(prepareCodexReload).mockRejectedValueOnce(new Error('请先升级共享服务'));expect(await reloadAgentSessionById('reload-test')).toMatchObject({ok:false,error:'请先升级共享服务'});expect(getSession('reload-test')?.status).toBe('running');expect(fork).not.toHaveBeenCalled();
  });
  it('cancels a reload if the user closes it while the version check is in flight',async()=>{
-  let release!:(version:string)=>void,entered!:()=>void;const ready=new Promise<void>(resolve=>entered=resolve);vi.mocked(prepareCodexReload).mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;entered();}));const reload=reloadCodexSessionById('reload-test');await ready;await killSession('reload-test');expect((await purgeSessionRecord('reload-test')).ok).toBe(false);release('0.166.0');expect((await reload).ok).toBe(false);expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.status).toBe('cancelled');expect((await purgeSessionRecord('reload-test')).ok).toBe(true);
+  let release!:(version:string)=>void,entered!:()=>void;const ready=new Promise<void>(resolve=>entered=resolve);vi.mocked(prepareCodexReload).mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;entered();}));const reload=reloadAgentSessionById('reload-test');await ready;await killSession('reload-test');expect((await purgeSessionRecord('reload-test')).ok).toBe(false);release('0.166.0');expect((await reload).ok).toBe(false);expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.status).toBe('cancelled');expect((await purgeSessionRecord('reload-test')).ok).toBe(true);
  });
 });

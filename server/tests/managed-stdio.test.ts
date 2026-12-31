@@ -1,3 +1,4 @@
+import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 vi.mock('../src/services/agents/environment-store.js', async original => ({
   ...await original<typeof import('../src/services/agents/environment-store.js')>(),
@@ -112,7 +113,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     app = Fastify();
     app.addHook('onRequest', authHook);
     await app.register(projectRoutes, { prefix: '/api' });
-    await app.register(sessionRoutes, { prefix: '/api' });
+    await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
+  await app.register(sessionRoutes, { prefix: '/api' });
     await app.register(agentRoutes, { prefix: '/api' });
     await app.register(agentDocsRoutes, { prefix: '/api' });
     await app.register(scheduledTaskRoutes, {prefix: '/api'});
@@ -286,6 +288,15 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const before=await controls();
     expect(before.account_target.environments).toContainEqual(expect.objectContaining({id:environment_id,name:'127.0.0.1:1 · Second'}));
     expect(before.engine_targets.some((item:any)=>item.id===agent)).toBe(false);
+    const menu=await app.inject({url:root+'/environments',headers});
+    expect(menu.json()).toMatchObject({history_mode:'full',preserve_settings:false,current:binding,environments:expect.arrayContaining([expect.objectContaining({id:environment_id,can_control:true})])});
+    const account=root+'/environments/'+encodeURIComponent(environment_id);
+    const readModels=()=>app.inject({url:account+'/models',headers});
+    expect((await readModels()).json()).toMatchObject({state:'ready',models:[{model:'model2'}]});
+    expect((await app.inject({url:account+'/preflight',method:'POST',headers,payload:{model:'model2'}})).json().ok).toBe(true);
+    const change=()=>app.inject({url:root+'/environment',method:'POST',headers,payload:{
+      expected_native_id:before.native_id,environment_id,model:'model2',effort:'',
+    }});
     const url=root+'/engine-models?agent_id='+agent+'&environment_id='+environment_id;
     expect((await app.inject({url,headers})).json().models.map((m:any)=>m.model_id)).toEqual(['model2']);
     const transfer=(overrides={},prepare=false)=>app.inject({url:root+(prepare?'/engine/prepare':'/engine'),method:'POST',headers,payload:{
@@ -297,13 +308,15 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect((await controls()).native_id).toBe(before.native_id);
     getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run(environment_id,user);
     expect((await app.inject({url,headers})).statusCode).toBe(403);
+    expect((await readModels()).statusCode).toBe(403);
+    expect((await change()).statusCode).toBe(403);
     expect((await transfer({},true)).statusCode).toBe(403);
     expect((await transfer()).statusCode).toBe(403);
     getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(environment_id,user);
     const c=agentContext({...session,project_path:db.dir});
     await engine.input.submit(c,'source-question');
     await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
-    const result=await transfer();
+    const result=await change();
     expect(result.statusCode,result.body).toBe(200);
     expect(result.json().session).toMatchObject({id:session.id,agent_id:agent,agent_environment_id:environment_id});
     expect((await transfer()).statusCode).toBe(409);
