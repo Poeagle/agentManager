@@ -1,3 +1,5 @@
+import {appendApiUsage} from './api-usage-report.js';
+import {registerApiSource} from '../api-keys.js';
 import { reportPreview } from './usage-csv-export.js';
 import { usageCodec, withMinuteProjection } from './usage-csv.js';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -69,6 +71,7 @@ async function build(targets:ReportTarget[]) {
             hour: cachedGroupUsage(target.ids, 'hour', false, {}, reportSnapshotRowLimit),
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
+        appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit);
         if(preview&&(next.day.checked_at!==preview.checkpoint||next.hour.checked_at!==preview.checkpoint))
           throw Error('Stale usage checkpoint');
         if(context&&next.day.initialized&&next.hour.initialized&&next.day.storage.kind==='csv'&&
@@ -146,6 +149,7 @@ async function build(targets:ReportTarget[]) {
   port.postMessage({done:true});
 }
 
+for(const agent of workerData.apiSourceAgents??[])registerApiSource(agent);
 openWorkerDatabase(path,true);
 port.once('close', closeDb);
 void build(targets);

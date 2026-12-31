@@ -1,3 +1,4 @@
+import {apiSourceAgents} from '../api-keys.js';
 import {createServiceWorker} from '../../service-worker.js';
 
 export function createCodexWorker(
@@ -5,5 +6,5 @@ export function createCodexWorker(
   data: Record<string, unknown>,
   maxOldGenerationSizeMb: number,
 ){
-  return createServiceWorker(import.meta.url,module,data,maxOldGenerationSizeMb);
+  return createServiceWorker(import.meta.url,module,{...data,apiSourceAgents:apiSourceAgents()},maxOldGenerationSizeMb);
 }

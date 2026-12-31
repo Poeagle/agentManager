@@ -1,3 +1,4 @@
+import {registerApiSource} from '../api-keys.js';
 import {importSubscriptionUsage} from './subscription-usage.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {stopResidentScans} from './usage-scan-process.js';
@@ -12,6 +13,7 @@ import { drainPreparedUsage, exportUsageCsv, persistUsageCsv, usageCsvPending } 
 import type { UsageJob, UsageJobResult } from './usage-collection-jobs.js';
 
 const port = parentPort!;
+for(const agent of workerData.apiSourceAgents??[])registerApiSource(agent);
 openWorkerDatabase(workerData.path, false);
 // Prepared closures belong to one writer. After worker loss the RAM
 // ledger is still dirty and the next flush reconstructs the generation.
@@ -38,7 +40,7 @@ async function run(job: UsageJob) {
   }
   switch (job.kind) {
     case 'collect':
-      if(!job.account.startsWith('provider:'))importSubscriptionUsage(job.account);
+      importSubscriptionUsage(job.account);
       await collectAccountUsage(job.account, job.options ?? {deferExport:true,resident:true});
       break;
     case 'prepare':

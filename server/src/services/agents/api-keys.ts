@@ -6,6 +6,7 @@ import { openAgentSecret, readAgentManagement, type StoredProvider } from './man
 // The alias is a routing ID only. It must never be accepted as a stored engine ID.
 export const library = 'api-library';
 const localSources = new Set<string>();
+export const apiSourceAgents = () => [...localSources];
 export function registerApiSource(id: string) {
   localSources.add(id);
 }

@@ -59,7 +59,13 @@ function CodexAccount({session, phone, user, id}: {id:string; session:Session; p
 
 function ClaudeAccount({session, phone, id}: {session:Session; phone?:boolean; id:string}) {
   const status = useClaudeSessionStatus(id);
-  return <SessionAccountStatus session={session} phone={phone} status={status} report={{
+  const {query,enabled}=useCodexProviderList(!!status?.apiKeyId);
+  const matches=status?.apiKeyId&&!query.isError
+    ? enabled.filter(item=>item.auth_mode==='api'&&item.api_key_id===status.apiKeyId) : [];
+  const shared=matches.length===1?matches[0]:undefined;
+  return <SessionAccountStatus session={session} phone={phone} status={status} report={status?.apiKeyId&&query.isPending?undefined:shared?{
+    id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
+  }:{
     id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
   }} />;
 }

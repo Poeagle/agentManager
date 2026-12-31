@@ -1,3 +1,4 @@
+import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
@@ -201,7 +202,12 @@ export async function openGateway(
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
       // A successful SSE connection can precede the first model event by seconds.
       if (stream) res.flushHeaders();
-      const record=(tokens:Record<string,number|null>)=>recordModelUsage('internal',accountId,tokens);
+      const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost)=>{
+        recordModelUsage('internal',accountId,tokens);
+        if(account.kind==='API'&&selected.api_key_id)
+          recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
+            context.projectPath??'',sender,model,tokens,id,estimate);
+      };
       const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record)
         ?? monitorModelUsage(stream,record);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);

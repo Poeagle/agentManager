@@ -1,5 +1,7 @@
+import {apiSourceAgents,apiSources} from '../api-keys.js';
 import Database from 'better-sqlite3';
-import { createHash, randomUUID } from 'node:crypto';
+import {insertReceipt as insert,receiptDigest as digest} from '../gateway-receipts.js';
+import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { lstatSync } from 'node:fs';
 import { getDb } from '../../../db/index.js';
@@ -25,6 +27,30 @@ export function initSubscriptionUsage(db: Database.Database) {
       FROM sessions s JOIN projects p ON p.id=s.project_id
       WHERE s.agent_id IN ('deepseek','opencode','pi') AND s.agent_environment_id GLOB 'provider:_sub_*'
         AND s.native_session_id IS NOT NULL;`);
+  // Take one migration snapshot before the gateway starts recording
+  // individual API calls. A journal row must still match its original binding.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_usage_import') WHERE name='api_account'").get()) {
+    db.transaction(()=>{
+      db.exec('ALTER TABLE subscription_usage_import ADD COLUMN api_account TEXT');
+      const aliases=apiSources().flatMap(p=>typeof p.fields.sourceBinding==='string'
+        ? [{binding:p.fields.sourceBinding,account:'provider:'+p.id}] : []);
+      db.prepare(`INSERT INTO subscription_usage_import
+        WITH bindings AS (
+          SELECT s.id,s.agent_id,s.native_session_id,s.agent_environment_id,s.created_by_user_id,s.project_id,
+            coalesce(a.value->>'$.account',CASE
+            WHEN s.agent_environment_id LIKE 'linked:'||s.agent_id||':%'
+              THEN 'provider:'||substr(s.agent_environment_id,length('linked:'||s.agent_id||':')+1)
+            ELSE s.agent_environment_id END) AS target_account
+          FROM sessions s LEFT JOIN json_each(@aliases) a ON a.value->>'$.binding'=s.agent_environment_id
+          WHERE s.native_session_id IS NOT NULL AND s.agent_id IN (SELECT value FROM json_each(@agents))
+        )
+        SELECT s.agent_id,s.native_session_id,s.agent_environment_id,s.created_by_user_id,p.path,0,@cutoff,
+          EXISTS(SELECT 1 FROM session_user_access a WHERE a.session_id=s.id),s.target_account
+        FROM bindings s JOIN projects p ON p.id=s.project_id
+        WHERE s.target_account GLOB 'provider:*' AND s.target_account NOT GLOB 'provider:_sub_*'`)
+        .run({agents:JSON.stringify(apiSourceAgents()),aliases:JSON.stringify(aliases),cutoff:Date.now()});
+    })();
+  }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_receipts') WHERE name='customer_key_id'").get()) {
     db.transaction(() => {
       db.exec('ALTER TABLE subscription_receipts ADD COLUMN customer_key_id TEXT');
@@ -47,10 +73,6 @@ export function initSubscriptionUsage(db: Database.Database) {
     })();
   }
 }
-
-const insert = `INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,customer_key_id)
- VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`;
-const digest = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 export function observeSubscription(response:Response, account:string, model:string, at:number,
                                     context:{cwd:string;actor?:string;customerKeyId?:string}) {
@@ -81,10 +103,11 @@ type ImportJob = {rowid:number;native:string;agent:string;binding:string;owner:s
 export function importSubscriptionUsage(account:string) {
   const db=getDb();
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_usage_import'").get())return;
-  const alias='provider:'+subscriptionAlias(account);
-  const jobs=db.prepare('SELECT rowid,* FROM subscription_usage_import WHERE binding=? LIMIT 8').all(alias) as ImportJob[];
+  const api=account.startsWith('provider:');
+  const binding=api?account:'provider:'+subscriptionAlias(account);
+  const jobs=db.prepare(`SELECT rowid,* FROM subscription_usage_import WHERE ${api?'api_account':'binding'}=? LIMIT 8`).all(binding) as ImportJob[];
   if(!jobs.length)return;
-  const identity=db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account)
+  const identity=api?'api':db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account)
     ??db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
   if(typeof identity!=='string')return;
   const save=db.prepare(insert);
@@ -99,18 +122,20 @@ export function importSubscriptionUsage(account:string) {
         if(lstatSync(path).isSymbolicLink())throw Error('Unexpected journal link');
       }
       journal=new Database(path,{readonly:true,fileMustExist:true,timeout:100});
-      if(!journal.prepare('SELECT 1 FROM binding WHERE owner=? AND environment=?').get(job.owner,alias)){
+      if(!journal.prepare('SELECT 1 FROM binding WHERE owner=? AND environment=?').get(job.owner,job.binding)){
         done.run(job.rowid);continue;
       }
-      const rows=journal.prepare(`SELECT seq,body->'$.statistics' stats FROM messages
-        WHERE seq>? ORDER BY seq LIMIT 128`).all(job.cursor) as {seq:number;stats:string|null}[];
+      const rows=journal.prepare(`SELECT seq,CASE WHEN body->>'$.role'='assistant'
+        AND coalesce(body->>'$.phase','')!='commentary' THEN body->'$.statistics' END stats
+        FROM messages WHERE seq>? ORDER BY seq LIMIT 128`).all(job.cursor) as {seq:number;stats:string|null}[];
       db.transaction(()=>{
         for(const row of rows){
           if(!row.stats)continue;
           const stats=JSON.parse(row.stats) as AgentStatistics;
           const at=Date.parse(stats.conclusion?.start_at??stats.item_at??'');
+          if(api&&!(Date.parse(stats.item_at??'')<job.cutoff))continue;
           if(!(at<job.cutoff)||!stats.tokens||!stats.requests)continue;
-          const estimate=stats.cost?.unit==='USD'&&stats.cost.complete?JSON.stringify(stats.cost):null;
+          const estimate=stats.cost?.complete&&(api||stats.cost.unit==='USD')?JSON.stringify(stats.cost):null;
           save.run(account,identity,digest(job.agent,job.native,row.seq),at,job.cwd,job.shared?null:job.owner,
             null,stats.requests,JSON.stringify(stats.tokens),estimate,null);
         }

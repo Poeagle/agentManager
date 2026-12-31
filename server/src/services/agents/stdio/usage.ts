@@ -1,3 +1,4 @@
+import type {ReceiptCost} from '../gateway-receipts.js';
 import { Transform } from 'node:stream';
 import { responseUsage } from '../response-usage.js';
 import type { StoredProvider } from '../management-store.js';
@@ -31,7 +32,7 @@ export function referenceRate(model: string, at: string, tokens: Tokens, fields?
     };
 }
 
-export function monitorModelUsage(stream: boolean, record: (tokens: Tokens) => void, observe?: (event: any) => void) {
+export function monitorModelUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void, observe?: (event: any) => void) {
   const usage = responseUsage(stream, record, observe);
   return new Transform({
     transform(bytes, _encoding, next) {
@@ -123,13 +124,13 @@ export class TurnUsage {
     }
   }
 
-  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens)=>void) {
+  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens, id?: string, estimate?: ReceiptCost)=>void) {
     const request = ++this.turn.requests;
     // An overlapping request still belongs to the item that opened it.
     const item = this.item;
     item.requests++;
     this.last = undefined;
-    return monitorModelUsage(stream, (tokens) => {
+    return monitorModelUsage(stream, (tokens, id) => {
       if (request === 1) this.firstInput = tokens.input_tokens ?? null;
       if (request === this.turn.requests) this.last = tokens;
       const estimate =
@@ -137,7 +138,7 @@ export class TurnUsage {
       this.turn.record(tokens, estimate);
       item.record(tokens, estimate);
       this.onReceipt?.();
-      record?.(tokens);
+      record?.(tokens,id,estimate);
     });
   }
 

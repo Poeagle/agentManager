@@ -81,8 +81,8 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   </div>;
 }
 
-type Row = {name:string;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Row = {name:string;requests?:number;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
+type Report = {rows:Row[];retained?:boolean;hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -187,10 +187,10 @@ async function loadAccount(account:AccountReport,day:string,signal:AbortSignal):
   if (usage.report_pending===false) throw Error('报表生成失败');
   if (usage.report_pending || usage.initialized===false) return null;
   const groups=usage.groups ?? groupUsage(usage.rows,'project');
-  return {partial:usage.partial,rows:groups.map(({label,metrics})=>{
-    const apiCost=metrics.api_cost;
+  return {partial:usage.partial,retained:usage.progress?.history_state==='retained',rows:groups.map(({label,metrics})=>{
+    const apiCost=account.mode==='provider'||usage.api_pricing?.currency ? metrics.api_cost : undefined;
     const coverage=apiCost?.coverage ?? metrics.usd_coverage;
-    return {name:label,tokens:metrics.tokens.total_tokens,quota:metrics.actual_quota,
+    return {name:label,requests:metrics.usd_coverage?.total??metrics.api_cost?.coverage.total,tokens:metrics.tokens.total_tokens,quota:metrics.actual_quota,
       amount:apiCost ? apiCost.amount : metrics.estimated_usd,unit:apiCost ? usage.api_pricing?.currency : 'USD',
       partial:!!coverage && coverage.covered<coverage.total};
   })};
@@ -511,6 +511,7 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
   const key=byQuota?'quota':'amount';
   const rows=report?.rows.slice().sort((a,b)=>
     ((b[key]??-1)-(a[key]??-1)) || ((b.amount??-1)-(a.amount??-1)) || ((b.tokens??-1)-(a.tokens??-1)));
+  const apiRanking=!subscription&&!personal&&!byQuota;
   const partial=report?.partial || rows?.some(row=>row.partial);
   const segments=subscription&&!cycle?splitRanking(report):undefined;
   const viewKey=hourlyDay??label+(cycle?'cycle':report?.segment?.start_ms??report?.segment?.start??'today');
@@ -529,23 +530,25 @@ function Ranking({title,hourlyDay,hourlyKey,dimension='project',dimensions,byQuo
   else body=<>
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
-    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
+    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking&&partial?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     subscription?<SubscriptionTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>{label}</th>
-        {personal && <><th aria-label="调用次数">次数</th><th>缓存率</th></>}
+        {(apiRanking||personal)&&<th aria-label="调用次数">次数</th>}{personal&&<th>缓存率</th>}
         <th>Token</th><th aria-sort={byQuota?undefined:'descending'}>预估金额</th>
         {byQuota&&<th aria-sort="descending">耗用额度</th>}
       </>}>
       {rows.map((row,index)=>
         personal && row.project ? <PersonalEntry key={JSON.stringify(row.project.key)} row={row} usage={row.project.usage} rank={index+1}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
+        {apiRanking&&<td>{exact(row.requests)}</td>}
         <td title={exact(row.tokens)}>{formatUsageTokens(row.tokens)}</td>
         <td>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
         {byQuota && <td>{dailyQuotaText(row.quota)??'—'}</td>}
       </tr>)}
     </TableFrame>}
-    {!subscription && partial && <p>部分用量或金额尚未确认</p>}
+    {apiRanking&&report?.retained&&<p>部分历史回执缺失，已保留原统计。</p>}
+    {!subscription && partial && (!report?.retained||rows?.some(row=>row.partial)) && <p>部分用量或金额尚未确认</p>}
   </>;
   const heading=subscription && rows?.length && !query.isError?title+'（'+rows.length+'）':title;
   const dialogClass=personal?'phone-ranking account-ranking personal-ranking':subscription?'phone-ranking account-ranking':'phone-ranking';

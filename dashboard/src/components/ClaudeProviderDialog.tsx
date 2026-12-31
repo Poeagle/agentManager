@@ -41,6 +41,7 @@ export function useClaudeSessionStatus(id: string) {
   const amount = walletAmount(wallet);
   return {
     name: provider.name,
+    apiKeyId: provider.api_key_id,
     plan: 'API',
     value: '余额 ' + (amount ?? (wallet.isPending ? '…' : '暂不可用')),
     checkedAt: amount ? wallet.data?.checkedAt : undefined,

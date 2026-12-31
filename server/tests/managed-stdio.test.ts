@@ -392,6 +392,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });
   it('validates Provider rates and prices each gateway request at its own rate', async () => {
+    (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
     const url = path + '/fixture';
     const change = (fields: object, headers = write) =>
       app.inject({ url, method: 'PUT', headers, payload: { fields } });
@@ -431,6 +432,12 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(multiplier()).toBe(2);
       const total = await request(true);
       expect(total.amount).toBeCloseTo(0.000262 * 2.09, 10);
+      const key = managed.source.choices(user,binding).find(p=>p.id===binding)!.api_key_id;
+      const recorded = getDb().prepare(`SELECT count(*) n,sum(estimate->>'$.amount') cost,
+        sum(tokens->>'$.total_tokens') tokens FROM subscription_receipts WHERE account=? AND identity='api'`)
+        .get('provider:'+key) as {n:number;cost:number;tokens:number};
+      expect(recorded).toMatchObject({n:2,tokens:220});
+      expect(recorded.cost).toBeCloseTo(total.amount!,10);
       expect(total.breakdown!.cache).toBeCloseTo(first.breakdown!.cache * 2.09 / 0.09, 10);
       expect((await rate('')).statusCode).toBe(200);
       expect(multiplier()).toBeUndefined();

@@ -994,3 +994,46 @@ test.describe('personal phone ranking',()=>{
     await expect(dialog).toBeVisible();
   });
 });
+
+test('shared API project ranking shows calls and separates retained history in Projects and Channels',async({page},info)=>{
+  const tab='api-ranking-tab';
+  const owner=await reportProject(page,tab);
+  const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+  try{
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('api-ranking','API Bot','wecom_bot',0)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('api-binding','api-ranking','api-sender',?)").run(owner);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title,session_id)
+      VALUES('api-conversation',?,'api-ranking','api-chat','api-sender','API Chat',?)`).run(owner,tab);
+  }finally{db.close();}
+  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+    {id:'native',name:'Demo',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
+  ]}}));
+  await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7}}));
+  await page.route('**/api/codex/environments/native/insights?from=*',route=>route.fulfill({json:{usage:{
+    initialized:true,partial:true,progress:{history_state:'retained'},rows:[
+      {date:new URL(route.request().url()).searchParams.get('from'),project_name:'Demo Project',cwd:'/fixture',
+       usd_coverage:{total:12,covered:12},tokens:{total_tokens:249613},estimated_usd:0.19},
+    ],
+  }}}));
+  async function check(scope:Locator,view:string){
+    for(const width of [1440,390,320]){
+      await page.setViewportSize({width,height:844});
+      if(width===390)await scope.getByRole('button',{name:'账号用量',exact:true}).click();
+      await scope.getByRole('button',{name:/查看今日项目排名/}).click();
+      const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+      await expect(dialog.getByText('Demo Project')).toBeVisible();
+      await expect(dialog.getByText('12',{exact:true})).toBeInViewport();
+      await expect(dialog.getByText(/历史回执/)).toBeVisible();
+      expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      await dialog.screenshot({path:info.outputPath('api-ranking-'+view+'-'+width+'.png')});
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+  }
+  await page.goto('/');
+  await check(page.getByRole('region',{name:'会话对话'}).filter({visible:true}),'projects');
+  await page.setViewportSize({width:1440,height:844});
+  await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
+  await page.getByLabel('企微渠道目录').getByRole('button',{name:'API Chat',exact:true}).click();
+  await check(page.getByRole('region',{name:'API Bot 渠道工作区'}),'channels');
+});

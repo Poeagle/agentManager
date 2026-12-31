@@ -890,3 +890,26 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(dialog.queryByRole('slider')).toBeNull();
   vi.mocked(fetchJSON).mockReset();
 });
+
+it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the same API project ranking from %s',async agent_id=>{
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  const id=agent_id==='codex'?'provider:main':agent_id==='claude'?'claude-provider:team':'launch';
+  client.setQueryData(['projects'],{agents:[{id:agent_id,launch_providers:[{id,api_key_id:'shared'}]}]});
+  const shared={kind:'provider',can_control:true,auth_mode:'api',api_key_id:'shared'} as const;
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('provider:main',shared)]});
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[provider('claude-provider:team',shared)]});
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{status:'available',amount:7}:{
+    usage:{partial:true,progress:{history_state:'retained'},rows:[{project_name:'Project',cwd:'/fixture',date:'2026-12-31',
+      tokens:{total_tokens:249613},usd_coverage:{total:12,covered:12},estimated_usd:0.19}]},
+  });
+  render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={agent_id==='freehand'}
+    session={{agent_id,cli_type:agent_id,agent_environment_id:id,agent_account_label:'Team'} as Session}/></QueryClientProvider>);
+  const button=await screen.findByRole('button',{name:/余额 .*7.*查看今日项目排名/});
+  fireEvent.click(button);
+  const dialog=within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText('Project')).toBeVisible();
+  expect(dialog.getByText('12')).toBeVisible();
+  expect(dialog.getByText(/历史回执/)).toBeVisible();
+  expect(fetchJSON).toHaveBeenCalledWith(expect.stringContaining('/codex/environments/provider%3Amain/insights?'),expect.anything());
+});

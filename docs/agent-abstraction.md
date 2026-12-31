@@ -859,3 +859,7 @@ Codex 订阅的模型请求复用 HTTPS 连接。仅在客户端尚未取得可�
 默认只能从服务端回环地址直接调用，拒绝前端代理和转发头。开发实例在可信内网可显式配置 `AGENTMANAGER_CUSTOMER_LAN_ORIGIN=http://<服务器私网 IPv4>:<Vite 端口>`，仅手动 Key 可通过指定 Host 和本机 Vite 代理使用，要求代理覆盖真实来源为私网 IPv4，拒绝其他转发头及浏览器 Origin。HTTP 无传输加密，不能向公网暴露。内部 Key 始终限本机。HTTPS 配置优先。
 
 对外部署须另行配置同机 HTTPS 反向代理和服务端 `AGENTMANAGER_CUSTOMER_ORIGIN`（如 `https://api.example.org`，不带路径或尾斜线）。仅代理 `/api/v1/` 至回环后端，覆盖 Host 为指定域名并设置 `X-Forwarded-Proto: https`，覆盖 `X-Real-IP` 为客户端地址（缺失或无效则记为未知），关闭流式缓冲。保护后端监听端口，禁止对外转发管理接口。该变量本身不会创建监听器或修改防火墙。
+
+### 共享 API Key 的项目统计
+
+同一 API Key 在各引擎的账号入口共用项目报表。平台通过已授权的 `api_key_id` 匹配报表，按请求来源去重。原生统计和托管网关的采集范围见[账号用量](codex-account-usage.md)。统计写入失败不应中断引擎的响应流。

@@ -71,9 +71,10 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
   }
   function append(day:UsageReport,hourly:UsageReport,changed:Set<string>|undefined,
                   directory:ReturnType<typeof usageDirectoryPresenter>,limit:number){
+    const merge=usageMerger(day,hourly,directory,limit);
     for(const date of revisions.keys()){
       if(changed&&!changed.has(date))continue;
-      const groups=new Map<string,{cwd:string;customerName?:string;hour:string;models:Map<string|null,Metrics>}>();
+      const groups=new Map<string,Group>();
       for(const row of receipts(date)){
         for(const bucket of ['',row.hour]){
           const key=JSON.stringify([row.cwd,bucket]);
@@ -83,30 +84,44 @@ export function subscriptionReport(account:string,identity:string,zone:string,ch
           groups.set(key,group);
         }
       }
-      for(const group of groups.values()){
-        const report=group.hour?hourly:day;
-        const rows:Row[]=report.rows;
-        const label=group.customerName?{cwd:group.cwd,project_name:group.customerName}:directory(group.cwd);
-        const index=rows.findIndex(r=>r.date===date&&r.cwd===label.cwd&&(('hour' in r&&r.hour)||'')===group.hour);
-        const old=rows[index];
-        for(const model of old?.models??[]){
-          const extra=group.models.get(model.model);
-          group.models.set(model.model,extra?aggregateMetrics([model,extra]):model);
-        }
-        const models=[...group.models].map(([model,values])=>({...values,model,actual_quota:null}));
-        const totals=aggregateMetrics(models);
-        const next={...label,...totals,date,models,...group.hour?{hour:group.hour,requests:totals.usd_coverage!.total}:{}};
-        if(index>=0)rows[index]=next as Row;
-        else rows.push(next as Row);
-      }
+      for(const group of groups.values())merge.add(date,group);
     }
+    merge.finish();
+  }
+  const versionsByDay=new Map([...revisions].map(([date,seq])=>[date,seq+'-'+namesVersion]));
+  return {receipts,append,revisions:versionsByDay,checkpoint:JSON.stringify({zone,identity,cutoff,cursor,days:[...revisions]})};
+}
+export type SubscriptionReport=ReturnType<typeof subscriptionReport>;
+
+type Group={cwd:string;customerName?:string;hour:string;models:Map<string|null,Metrics>};
+export function usageMerger(day:UsageReport,hourly:UsageReport,directory:ReturnType<typeof usageDirectoryPresenter>,limit:number){
+  const positions=new Map<string,number>();
+  for(const report of [day,hourly])report.rows.forEach((row,index)=>{
+    positions.set(JSON.stringify([row.date,row.cwd,('hour' in row&&row.hour)||'']),index);
+  });
+  function add(date:string,group:Group){
+    const report=group.hour?hourly:day;
+    const rows:Row[]=report.rows;
+    const label=group.customerName?{cwd:group.cwd,project_name:group.customerName}:directory(group.cwd);
+    const key=JSON.stringify([date,label.cwd,group.hour]);
+    const index=positions.get(key)??-1;
+    const old=rows[index];
+    for(const model of old?.models??[]){
+      const extra=group.models.get(model.model);
+      group.models.set(model.model,extra?aggregateMetrics([model,extra]):model);
+    }
+    const models=[...group.models].map(([model,values])=>({...values,model,actual_quota:null}));
+    const totals=aggregateMetrics(models);
+    const next={...label,...totals,date,models,...group.hour?{hour:group.hour,requests:totals.usd_coverage!.total}:{}};
+    if(index>=0)rows[index]=next as Row;
+    else positions.set(key,rows.push(next as Row)-1);
+  }
+  function finish(){
     for(const report of [day,hourly]){
       const rows:Row[]=report.rows;
       rows.sort((a,b)=>b.date.localeCompare(a.date)||String('hour' in b?b.hour:'').localeCompare(String('hour' in a?a.hour:''))||a.cwd.localeCompare(b.cwd));
       if(rows.length>limit){report.partial=true;rows.length=limit;}
     }
   }
-  const versionsByDay=new Map([...revisions].map(([date,seq])=>[date,seq+'-'+namesVersion]));
-  return {receipts,append,revisions:versionsByDay,checkpoint:JSON.stringify({zone,identity,cutoff,cursor,days:[...revisions]})};
+  return {add,finish};
 }
-export type SubscriptionReport=ReturnType<typeof subscriptionReport>;

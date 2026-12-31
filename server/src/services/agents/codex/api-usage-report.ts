@@ -1,0 +1,99 @@
+import {getDb} from '../../../db/index.js';
+import {aggregateMetrics,type Metrics} from '../../../shared/account-metrics.js';
+import {readProviderUsage} from '../../provider-usage.js';
+import {keyInventory} from '../api-keys.js';
+import type {AgentCostEstimate} from '../types.js';
+import {usageDirectoryPresenter} from './account-usage.js';
+import {localHour} from './quota-ledger.js';
+import {cachedEngineBalance} from './engine-balance.js';
+import {codexApiPricing} from './statistics-cost.js';
+import {usageDay} from './usage-time.js';
+import {usageMerger} from './subscription-report.js';
+import type {UsageReport} from './usage-reports.js';
+
+type Receipt={at:number;cwd:string;model:string|null;tokens:string;requests:number;estimate:string|null};
+
+// Codex receipts are already in the base report. Claude's native projection
+// excludes inherited messages. Only the stdio engines write the API journal.
+export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number){
+  const accounts=new Set(ids.filter(id=>id.startsWith('provider:')));
+  if(ids.includes('native')&&cachedEngineBalance('native').auth_mode==='api')accounts.add('provider:native');
+  if(!accounts.size)return;
+  const db=getDb();
+  for(const group of keyInventory().all){
+    if(!group.some(key=>accounts.has('provider:'+key.route)))continue;
+    for(const key of group)accounts.add('provider:'+key.route);
+  }
+  const environments=[...accounts].map(id=>{
+    const route=id.slice('provider:'.length);
+    return 'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route);
+  });
+  const hourAt=localHour(day.timezone);
+  const groups=new Map<string,{date:string;hour:string;cwd:string;models:Map<string|null,Metrics>}>();
+  const currency=('api_pricing' in hourly&&hourly.api_pricing?.currency)||codexApiPricing([...accounts][0])?.unit||'USD';
+  let partial=false;
+  function add(hour:string,cwd:string,model:string|null,tokens:Metrics['tokens'],requests:number,
+    cost:AgentCostEstimate|null,covered=cost?.amount!=null?requests:0){
+    const date=hour.slice(0,10);
+    if(!cwd)partial=true;
+    const usd=cost?.unit==='USD'?cost:null;
+    const billed=cost?.unit===currency?cost:null;
+    const metrics:Metrics={tokens,estimated_usd:usd?.amount??null,usd_breakdown:usd?.breakdown,
+      usd_coverage:{total:requests,covered:usd?covered:0},credit_coverage:{total:requests,covered:0},
+      api_cost:{amount:billed?.amount??null,coverage:{total:requests,covered:billed?covered:0},breakdown:billed?.breakdown}};
+    if(!billed||covered<requests||tokens.total_tokens==null)partial=true;
+    for(const bucket of ['',hour]){
+      const key=JSON.stringify([date,cwd,bucket]);
+      let group=groups.get(key);
+      if(!group){
+        if(groups.size>=limit*2){partial=true;continue;}
+        group={date,hour:bucket,cwd,models:new Map()};
+        groups.set(key,group);
+      }
+      const previous=group.models.get(model);
+      group.models.set(model,previous?aggregateMetrics([previous,metrics]):metrics);
+    }
+  }
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()){
+    const rows=db.prepare(`SELECT at,cwd,model,tokens,requests,estimate FROM subscription_receipts
+      WHERE account IN (SELECT value FROM json_each(?)) AND identity='api' ORDER BY at DESC`);
+    for(const row of rows.iterate(JSON.stringify([...accounts])) as Iterable<Receipt>){
+      add(hourAt(row.at),row.cwd,row.model,JSON.parse(row.tokens),row.requests,row.estimate?JSON.parse(row.estimate):null);
+    }
+  }
+  if(db.prepare("SELECT 1 FROM session_statistics_sources WHERE agent='claude' AND environment IN (SELECT value FROM json_each(?)) LIMIT 1")
+    .get(JSON.stringify(environments))){
+    const claude=readProviderUsage(db,'claude',environments,'hour');
+    partial ||= claude.partial;
+    for(const row of claude.rows){
+      if(!row.hour)continue;
+      const {amount,coverage,breakdown}=row.api_cost;
+      const units=Object.keys(row.units);
+      const unit=units.length===1?units[0]:undefined;
+      add(hourAt(Date.parse(row.hour)),row.cwd,row.models[0].model,row.tokens,coverage.total,
+        unit==='USD'||unit==='CNY'?{unit,amount,breakdown,basis:'api',complete:coverage.covered===coverage.total}:null,
+        coverage.covered);
+    }
+  }
+  if(!groups.size){
+    if(partial)day.partial=hourly.partial=true;
+    return;
+  }
+  const merge=usageMerger(day,hourly,usageDirectoryPresenter(),limit);
+  for(const group of groups.values())merge.add(group.date,group);
+  merge.finish();
+  for(const report of [day,hourly]){
+    report.partial ||= partial||!report.initialized;
+    report.initialized=true;
+    report.checked_at??=new Date().toISOString();
+    const timezone=('api_pricing' in report&&report.api_pricing?.timezone)||report.timezone;
+    const date=usageDay(Date.now(),timezone);
+    const todayRows=report.rows.filter(row=>row.date===date);
+    const cost=aggregateMetrics(todayRows).api_cost;
+    if(cost?.coverage.covered){
+      const total=todayRows.reduce((sum,row)=>sum+row.usd_coverage.total,0);
+      const today={...cost,coverage:{...cost.coverage,total},date,partial:report.partial||cost.coverage.covered<total};
+      Object.assign(report,{api_pricing:{currency,timezone,today}});
+    }
+  }
+}
