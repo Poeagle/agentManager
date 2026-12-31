@@ -897,11 +897,27 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         const box=(await plot.boundingBox())!;
         if(width<=390){
           await hourly.screenshot({path:info.outputPath('hours-overview-'+width+'.png')});
-          await expect(hourly.locator('.ranking-week')).toContainText(/已用 8%.*剩余 92%.*重置/);
+          await expect(hourly.locator('.ranking-week')).toContainText(/已用 8%.*剩余 92%/);
+          const reset=hourly.getByText(/^重置 \d{2}-\d{2} /);
+          await expect(reset).toBeInViewport({ratio:1});
+          if(width===390){
+            // The default account has a long name. Give it space to fit alongside both percentages.
+            await page.setViewportSize({width:480,height:900});
+            const name=(await hourly.getByRole('heading').boundingBox())!;
+            const quota=(await hourly.locator('.ranking-week').boundingBox())!;
+            expect(Math.abs(name.y+name.height/2-quota.y-quota.height/2)).toBeLessThan(4);
+            expect(quota.x).toBeGreaterThanOrEqual(name.x+name.width);
+            expect((await hourly.locator(':scope > header').boundingBox())!.height).toBeLessThan(90);
+            await page.setViewportSize({width,height:900});
+          }
           await expect(hourly.locator('.ci-trend header, .hourly-note, .ci-mean, .ranking-activity').filter({visible:true})).toHaveCount(0);
-          const range=await hourly.locator('.ranking-range > span').first().boundingBox();
+          const range=await hourly.getByText(/00:00 至 09:42/).boundingBox();
           const switcher=await hourly.getByRole('group',{name:'排名维度'}).boundingBox();
-          expect(Math.abs(range!.y+range!.height/2-switcher!.y-switcher!.height/2)).toBeLessThan(4);
+          const resetBox=(await reset.boundingBox())!;
+          const middle=(resetBox.y+range!.y+range!.height)/2;
+          expect(Math.abs(middle-switcher!.y-switcher!.height/2)).toBeLessThan(4);
+          if(width===390)expect(Math.abs(resetBox.y-range!.y)).toBeLessThan(4);
+          else expect(resetBox.y+resetBox.height).toBeLessThanOrEqual(range!.y);
           const first=await hourly.getByRole('rowheader').first().boundingBox();
           const space=dialogBox!.y+dialogBox!.height-first!.y;
           expect(space).toBeGreaterThanOrEqual(9*first!.height);

@@ -1594,15 +1594,23 @@
   .ranking-hours .ci-metrics:has(button:nth-child(4)) strong { font-size: var(--text-ui-14); }
 }
 
-/* Keep the range, its reset action and the breakdown switch on the same line. */
-.compact-hours > header { padding: 8px 10px 4px; gap: 3px 6px; }
+/* Let quota follow the account name and keep the two times together. */
+.compact-hours > header { padding: 6px 8px 4px; gap: 1px 4px; }
 .compact-hours > header > button { width: 32px; height: 32px; }
 .compact-hours > header + div { padding-bottom: 8px; }
 .compact-hours .table-wrap { min-height: 0; }
-.compact-hours .ranking-account > .ranking-week { column-gap: 12px; }
-.compact-hours .ranking-account > .ranking-range { align-items: center; min-height: 34px; column-gap: 3px; }
+.compact-hours .ranking-account > .ranking-identity {
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 0 8px;
+  min-width: 0;
+}
+.ranking-identity .ranking-week { display: flex; flex-wrap: wrap; column-gap: 7px; }
+.compact-hours:not(.api-ranking) .ranking-views button { padding-inline: 5px; }
+.compact-hours .ranking-reset-time { margin-right: 6px; color: var(--text-primary); }
+.compact-hours .ranking-account > .ranking-range { align-items: center; min-height: 34px; column-gap: 2px; font-size: var(--text-ui-12); }
 .compact-hours .ranking-range .ranking-period { margin-left: auto; }
-.compact-hours .ranking-range .ranking-period button { font-size: var(--text-ui-12); padding: 5px 9px; }
+.compact-hours .ranking-range .ranking-period button { font-size: var(--text-ui-12); padding: 5px 6px; }
 .ranking-clear { display: grid; place-items: center; width: 32px; height: 32px; color: var(--accent-ink); }
 .compact-hours .ci-trend header, .compact-hours .ci-mean,
 .compact-hours .hourly-note, .compact-hours .ranking-activity,
@@ -1622,10 +1630,25 @@
 .compact-hours:not(.api-ranking) .phone-ranking-table :is(td,th) { padding: 6px 5px; font-size: var(--text-ui-12); }
 .compact-hours:not(.api-ranking) .ci-group-label { font-size: var(--text-ui-12); letter-spacing: normal; }
 .compact-hours .ci-badged-name { flex-wrap: nowrap; }
+@media (max-width: 389px) {
+  .compact-hours:not(.api-ranking) .ranking-range > span { font-family: Arial, sans-serif; }
+  .compact-hours:not(.api-ranking) .ranking-range .ranking-period button { padding-inline: 5px; }
+}
+@media (max-width: 374px) {
+  .compact-hours:not(.api-ranking) .ranking-views button { font-size: var(--text-ui-12); padding-inline: 4px; }
+}
 @media (max-width: 359px) {
   .compact-hours:not(.api-ranking) .phone-ranking-table :is(td,th) { padding-inline: 3px; font-size: var(--text-ui-11); }
-  .compact-hours .ranking-account > .ranking-week { column-gap: 8px; }
-  .compact-hours .ranking-range .ranking-period button { padding-inline: 6px; }
+  .compact-hours:not(.api-ranking) .ranking-chart-toggle svg { display: none; }
+  .compact-hours .ranking-account > .ranking-identity { column-gap: 5px; }
+  .ranking-identity .ranking-week { font: 400 var(--text-ui-12)/1.5 Arial, sans-serif; column-gap: 5px; }
+  .compact-hours .ranking-account > .ranking-range:has(.ranking-reset-time) {
+    display: grid;
+    grid-template: auto auto / auto auto 1fr;
+    grid-auto-flow: column;
+  }
+  .compact-hours .ranking-range:has(.ranking-reset-time) .ranking-clear { grid-area: 1 / 2 / -1; }
+  .compact-hours .ranking-range:has(.ranking-reset-time) .ranking-period { grid-area: 1 / 3 / -1; }
 }
 
 /* A short viewport needs one scroll area for both the plot and its rows. */

@@ -336,13 +336,20 @@ function AccountHeading({name,report,quota,rangeActions}:{rangeActions?:ReactNod
     reset_at:quota.resetsAt?new Date(quota.resetsAt*1000).toISOString():null,quota_checked_at:quota.checkedAt,
   }:null);
   const today=report?.observed===undefined?allocatedQuota(report?.rows??[]):report.observed;
-  return <div className="ranking-account">
-    <h3>{name}</h3>{weekly && <div className="ranking-week">
+  const reset=weekly?.reset_at && <span className="ranking-reset-time">重置 {shortTime(weekly.reset_at)}</span>;
+  const inlineQuota=!!(rangeActions && report?.today && weekly);
+  const identity=<>
+    <h3>{name}</h3>
+    {weekly && <div className="ranking-week">
       <span>已用 <b style={{color:usedColor(weekly.used_percent)}}>{weekly.used_percent}%</b></span>
       <span>剩余 <b style={{color:usedColor(weekly.remaining_percent)}}>{weekly.remaining_percent}%</b></span>
-      {weekly.reset_at && <span>重置 {shortTime(weekly.reset_at)}</span>}
+      {!inlineQuota && reset}
     </div>}
+  </>;
+  return <div className="ranking-account">
+    {inlineQuota?<div className="ranking-identity">{identity}</div>:identity}
     {(cycle||report?.today) && <div className="ranking-range">
+      {inlineQuota && reset}
       <span aria-live={rangeActions?'polite':undefined}>{cycle?shortTime(cycle.start_at)+' 至 '+shortTime(cycle.checked_at):report?.today}</span>
       {!cycle && (report?.segment||today!=null) && <span>{report?.segment?'本段':'今日'}耗用 <QuotaShare value={today}/></span>}
       {rangeActions}
