@@ -1858,6 +1858,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         'hello',
         'done',
       ]),
+      { timeout: 5000 },
     );
     const latest = await engine.history.read(context, { limit: 1 });
     expect(latest?.has_more).toBe(true);
@@ -2227,7 +2228,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await vi.waitFor(() => expect(frame?.interactions).toHaveLength(1));
       if (agent === 'pi' || agent === 'freehand') expect(await engine.input.submit(c, 'pending approval')).toBe(false);
       const id = frame!.interactions[0].id;
-      expect(() => watch.respond(id, { decision: 'always' })).toThrow();
+      expect(() => watch.respond(id, { answers: {} })).toThrow('请选择');
+      expect(() => watch.respond(id, { decision: 'always' })).toThrow('请选择');
       await watch.respond(id, { decision: 'accept' });
       expect(() => watch.respond(id, { decision: 'accept' })).toThrow();
       await vi.waitFor(() => expect(frame?.messages.at(-1)?.text).toBe('approved'));

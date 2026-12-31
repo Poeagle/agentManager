@@ -1,4 +1,4 @@
-import {conversationQuestions,questionAnswer,type ConversationInteraction,type ConversationAsyncQuestion} from '../../conversation-interactions.js';
+import {approvalDecision,conversationQuestions,questionAnswer,type ConversationInteraction,type ConversationAsyncQuestion} from '../../conversation-interactions.js';
 import {conversationQuestionReply as platformReply} from '../../conversation-question-reply.js';
 const object=(value:unknown):value is Record<string,any>=>!!value && typeof value==='object' && !Array.isArray(value);
 const text=(value:unknown,max=12000)=>typeof value==='string'?value.slice(0,max):'';
@@ -20,11 +20,10 @@ export function nativeInteraction(frame:any,threadId:string):ConversationInterac
 /** Construct a response from the request we actually received; never relay a
  * browser-supplied protocol frame, permission profile, or persistent grant. */
 export function nativeInteractionAnswer(request:ConversationInteraction,params:any,value:unknown):unknown {
-  if(!object(value))throw new Error('回答格式无效');
   if(request.kind!=='question') {
-    if(!['accept','decline','cancel'].includes(value.decision))throw new Error('请选择允许本次、拒绝或取消');
-    if(request.kind==='permissions')return {permissions:value.decision==='accept'?Object.fromEntries(Object.entries(params.permissions).filter(([,v])=>v!==null)):{},scope:'turn'};
-    return {decision:value.decision};
+    const decision=approvalDecision(value);
+    if(request.kind==='permissions')return {permissions:decision==='accept'?Object.fromEntries(Object.entries(params.permissions).filter(([,v])=>v!==null)):{},scope:'turn'};
+    return {decision};
   }
   return questionAnswer(request,value);
 }

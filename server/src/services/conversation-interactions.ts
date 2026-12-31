@@ -24,6 +24,12 @@ export function conversationQuestions(items: unknown): ConversationQuestion[] | 
   }
   return questions;
 }
+export function approvalDecision(value:unknown):'accept'|'decline'|'cancel' {
+  if(!object(value))throw Error('回答格式无效');
+  const {decision}=value;
+  if(decision!=='accept'&&decision!=='decline'&&decision!=='cancel')throw Error('请选择允许本次、拒绝或取消');
+  return decision;
+}
 export function questionAnswer(request:ConversationInteraction,value:unknown) {
   if(request.kind!=='question'||!object(value))throw new Error('回答格式无效');
   if(!object(value.answers)||Object.keys(value.answers).length!==request.questions!.length)throw new Error('请回答全部问题');
