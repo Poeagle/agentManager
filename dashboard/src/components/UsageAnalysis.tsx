@@ -6,18 +6,18 @@ import {usageTimestamp,type UsageSelection} from './usage-date-range';
 import {Dialog} from './Dialog';
 import './UsageAnalysis.css';
 
-const labels = {amount:'预估金额', quota:'分摊额度', tokens:'Token 总量'};
+const labels = {amount:'预估金额', quota:'分摊额度', tokens:'Token 总量', requests:'调用次数'};
 type Metric = keyof typeof labels;
 type Totals = Record<Metric, number | null>;
 type Entry = {label:string; path?:string; totals:Totals};
-const metrics = Object.keys(labels) as Metric[];
-const blank = ():Totals => ({amount:null,quota:null,tokens:null});
+const metrics:Metric[] = ['amount','quota','tokens'];
+const blank = ():Totals => ({amount:null,quota:null,tokens:null,requests:null});
 const money = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2});
 const axis = new Intl.NumberFormat('en-US',{notation:'compact',maximumSignificantDigits:4});
 const quotaPoints = new Intl.NumberFormat('en-US',{maximumFractionDigits:4});
 
-function format(key:Metric|'requests', value:number|null, currency?:string) {
+function format(key:Metric, value:number|null, currency?:string) {
  if (value==null) return '—';
  if (key==='amount') {
   const prefix=currency==='USD'?'$':currency==='CNY'?'¥':currency?currency+' ':'';
@@ -38,19 +38,24 @@ function entry(map:Map<string,Entry>, id:string, label:string, path?:string) {
 }
 
 // The table passes a single filtered row per project and time bucket. Never sum the parent a second time.
-function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean) {
+function summarize(rows:UsageRow[], hourly:boolean, apiMode:boolean, accountHours=false) {
  const projects=new Map<string,Entry>(), series=new Map<number,Totals>();
  const totals=blank(), incomplete=new Set<Metric>();
  const referenced=new Set<number>(),partialAmounts=new Set<number>();
  const references=apiMode?undefined:referenceSummary(rows).usd_references;
- const available=metrics.filter(key=>!apiMode||key!=='quota');
+ const available:Metric[]=accountHours?[...metrics,'requests']:metrics.filter(key=>!apiMode||key!=='quota');
  let undated=false;
  for (const row of rows) {
-  const values:Totals={amount:(apiMode?row.api_cost?.amount:row.estimated_usd)??null,quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null};
+  // Subscription periods count every request in the denominator, even without a price.
+  const values:Totals={
+   requests:accountHours?row.usd_coverage?.total??null:null,
+   amount:(apiMode?row.api_cost?.amount:row.estimated_usd)??null,
+   quota:row.actual_quota??null,tokens:row.tokens.total_tokens??null,
+  };
   const stamp=usageTimestamp(row,hourly);
   if (!Number.isFinite(stamp)) {undated=true;continue;}
   const targets=[totals];
-  if(row.project_count==null){
+  if(!accountHours&&row.project_count==null){
    const project=row.project_name||row.cwd.split(/[\\/]/).filter(Boolean).pop()||'未归属';
    targets.push(entry(projects,usageProjectKey(row),project,row.super_agent?undefined:row.cwd));
   }
@@ -127,7 +132,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
 }
 
 type Point={at:number;value:number};
-type Rate={key:Metric|'requests';points:Point[];peak:Point;mean:number};
+type Rate={key:Metric;points:Point[];peak:Point;mean:number};
 type Overview=Rate&{
  firstAt:number;lastAt:number;
  series?:Map<number,Partial<Record<Rate['key'],number|null>>>;
@@ -135,8 +140,8 @@ type Overview=Rate&{
 };
 type RangeProps={selection:UsageSelection|null;onSelect:(range:UsageSelection|null)=>void};
 type Drag={pointer:number;anchor:number;offsetX:number;previous:UsageSelection|null};
-function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}:RangeProps&{
- rate:Rate;overview:Overview;currency?:string;hourly:boolean;timezone:string;title?:string;
+function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,timeOnly}:RangeProps&{
+ rate:Rate;overview:Overview;currency?:string;hourly:boolean;timezone:string;title?:string;timeOnly?:boolean;
 }) {
  const {key:metric,peak,mean}=rate;
  const {points}=overview;
@@ -154,7 +159,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}
    const target=event.target;
    if (event.button!==0||drag.current||!(target instanceof Element)||plot.current?.contains(target)) return;
    // Switching metrics and inspecting a ranking both use the selected range.
-   if (target.closest('.ci-analysis button, .ci-ranking-dialog, .wallet-fields, .wallet-usage-table')) return;
+   if (target.closest('.ci-analysis button, .ci-ranking-dialog, .wallet-fields, .wallet-usage-table, .ranking-hours .table-wrap')) return;
    setCursor(null);
    onSelect(null);
   }
@@ -165,9 +170,10 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}
  const [offset,setOffset]=useState(()=>selection
   ?Math.floor((hourly?Math.max(0,latest-selection.to)/hour:points.filter(p=>p.at>selection.to).length)/capacity):0);
  const date=useMemo(()=>new Intl.DateTimeFormat('sv-SE',{
-  timeZone:hourly?timezone:'UTC',year:'numeric',month:'2-digit',day:'2-digit',
+  timeZone:hourly?timezone:'UTC',
+  ...(!timeOnly?{year:'numeric',month:'2-digit',day:'2-digit'}:{}),
   ...(hourly?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{}),
- }),[hourly,timezone]);
+ }),[hourly,timezone,timeOnly]);
  const page=Math.min(offset,Math.floor((count-1)/capacity));
  const end=count-page*capacity;
  const start=Math.max(0,end-capacity);
@@ -236,7 +242,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}
     {date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}
     <button aria-label="下一段时间" disabled={!page} onClick={()=>move(-1)}><ChevronRight size={15}/></button>
    </div>}
-   {!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
+   {!timeOnly&&!selection&&count<=capacity&&size>1&&<span>{date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}</span>}
    {selection?<span className="ci-selected-time">
     <span role="status">已选 {rangeLabel}</span>
     <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}><X size={14}/></button>
@@ -289,7 +295,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title}
     <div className="ci-ticks" data-dense={size>10||hourly&&size>4}>{Array.from({length:ticks},(_,i)=>{
      const slot=Math.round(i*(size-1)/Math.max(ticks-1,1));
      const t=visible[slot].at;
-     return <span key={t} style={{left:100*(slot+.5)/size+'%'}}>{date.format(t).slice(5)}</span>;
+     return <span key={t} style={{left:100*(slot+.5)/size+'%'}}>{timeOnly?date.format(t):date.format(t).slice(5)}</span>;
     })}</div>
    </div>
   </div>
@@ -330,21 +336,21 @@ export function DailyUsageTrend({metrics,currency,selection,onSelect}:RangeProps
  </div>;
 }
 
-export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{
- ranks?:UsageRank[];rankingControl?:ReactNode;
+export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{
+ accountHours?:boolean;ranks?:UsageRank[];rankingControl?:ReactNode;
  summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
  rows:UsageRow[];hourly:boolean;timezone:string;gaps?:number;empty:ReactNode;
 }) {
- const overview=useMemo(()=>summarize(rows,hourly,apiMode),[rows,hourly,apiMode]);
- const summary=useMemo(()=>summaryRows===rows?overview:summarize(summaryRows,hourly,apiMode),
-  [summaryRows,rows,overview,hourly,apiMode]);
+ const overview=useMemo(()=>summarize(rows,hourly,apiMode,accountHours),[rows,hourly,apiMode,accountHours]);
+ const summary=useMemo(()=>summaryRows===rows?overview:summarize(summaryRows,hourly,apiMode,accountHours),
+  [summaryRows,rows,overview,hourly,apiMode,accountHours]);
  const ranking=useMemo(()=>{
   if(!ranks)return summary;
   const projects=new Map<string,Entry>();
   for(const item of ranks){
    if(item.kind==='project')projects.set(item.key,{label:item.label,path:item.path,
-    totals:{amount:apiMode?item.api_amount:item.amount,tokens:item.tokens,quota:item.quota}});
+    totals:{amount:apiMode?item.api_amount:item.amount,tokens:item.tokens,quota:item.quota,requests:null}});
   }
   return {projects};
  },[summary,ranks,apiMode]);
@@ -363,7 +369,7 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
    {rates.map(({key,mean})=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>
     <span>{labels[key]}{incomplete.has(key)&&totals[key]!=null?' *':''}</span>
     <strong>{format(key,totals[key],currency)}</strong>
-    <span>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>
+    {!accountHours&&<span>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>}
    </button>)}
   </div>
   {(hasPartial||summary.undated||metric==='amount'&&summary.references)&&<div className="ci-muted" role="status">
@@ -372,11 +378,14 @@ export function UsageAnalysis({ranks,rankingControl,rows,summaryRows,selection,o
    {metric==='amount'&&summary.references?.map(r=><span key={r.reason+r.model}>
     {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}
-  <Trend selection={selection} onSelect={onSelect} overview={fullRate}
+  <Trend timeOnly={accountHours} title={accountHours?'每小时'+labels[metric]+(metric==='amount'?' · USD':''):undefined}
+   selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
-  {rankingControl??<div className="ci-rankings">
-   <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
-  </div>}
-  <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按所选时段内的预估金额占比分摊，1 点为 1 个百分点。'}</p>
+  {!accountHours&&<>
+   {rankingControl??<div className="ci-rankings">
+    <Ranking currency={currency} title="项目占比" entries={ranking.projects} metric={metric} total={totals[metric]}/>
+   </div>}
+   <p className="ci-muted">按 {timezone} 统计。{hourly?'空档表示无记录，圆点表示零。均值只计算有读数的小时。':'只统计有读数的日期。'}含未结束时段。占比以{selection?'选区内':'筛选后'}该指标的已知总量为基数。{apiMode?'金额按 API 报表费率估算，实际扣费以钱包为准。':'金额按 API 费率估算，非实际账单。周额度按所选时段内的预估金额占比分摊，1 点为 1 个百分点。'}</p>
+  </>}
  </div>;
 }

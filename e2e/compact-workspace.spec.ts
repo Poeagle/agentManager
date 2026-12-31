@@ -1064,6 +1064,11 @@ test.describe('mobile workspace', () => {
       const date=params.get('from');
       expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(params.get('to')).toBe(date);
+      if(params.get('view')==='periods')return route.fulfill({json:{usage:{view:'periods',timezone:'Asia/Shanghai',
+        checked_at:date+'T07:15:00+08:00',rows:Array.from({length:8},(_,i)=>({
+          date,hour:date+'T0'+i+':00:00+08:00',project_count:1,tokens:{total_tokens:(i+1)*1000},
+          usd_coverage:{covered:i+1,total:i+1},estimated_usd:i+1,actual_quota:i/10,
+        }))}}});
       if(users)return route.fulfill({json:{usage:{dimension:'user',checked_at:date+'T00:42:50+08:00',timezone:'Asia/Taipei',
         quota_segments:[{start:'00:00',end:'00:17',quota:1.5},{start:'00:17',end:'00:42',quota:2.5}],
         observed:4,partial:true,rows:[{name:'成员甲',requests:42,tokens:{total_tokens:145000000},estimated_usd:112,actual_quota:3.93,
@@ -1315,6 +1320,16 @@ test.describe('mobile workspace', () => {
     await page.setViewportSize({width:320,height:844});
     expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
     await accountRanking.screenshot({path:info.outputPath('account-320.png')});
+    await accountRanking.getByRole('button',{name:'每小时'}).tap();
+    const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
+    const plot=hourly.getByRole('slider');
+    await expect(plot).toBeInViewport({ratio:1});
+    await drag(plot,96);
+    await expect(hourly.getByRole('button',{name:'今日',pressed:true})).toBeVisible();
+    await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
+    await hourly.getByRole('button',{name:/分摊额度/}).tap();
+    await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
+    await hourly.getByRole('button',{name:'项目',exact:true}).tap();
     await drag(accountRanking.getByRole('rowheader').first(),96);
     await expect(accountRanking.getByRole('button',{name:'本轮'})).toHaveAttribute('aria-pressed','true');
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（12）');

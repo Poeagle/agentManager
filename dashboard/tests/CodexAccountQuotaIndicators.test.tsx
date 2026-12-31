@@ -544,6 +544,7 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   const cycle={start_at:at(-2),reset_at:at(5),checked_at:at(0),quota_checked_at:at(0),used_percent:46,remaining_percent:54};
   vi.mocked(fetchJSON).mockImplementation(async path=>{
     if(path.endsWith('/reset-credits'))return {};
+    if(path.includes('view=periods'))return {usage:{view:'periods',rows:[]}};
     if(path.includes('view=cycle'))return {usage:{dimension:'project',cycle,rows:[{name:'上个自然日',requests:23,
       actual_quota:1.23,estimated_usd:0.99,usd_breakdown:{input:0.4,cache:0.1,output:0.49,reasoning:null},usd_coverage:{covered:23,total:23},
       tokens:{input_tokens:12345,cached_input_tokens:100,output_tokens:22,total_tokens:12367}}]}};
@@ -569,6 +570,10 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(screen.queryByRole('group',{name:'今日时段'})).toBeNull();
   expect(screen.getByText(/等待今日采集/)).toBeVisible();
   expect(screen.queryByText('上个自然日')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'每小时'}));
+  expect(await screen.findByText('今日暂无每小时用量')).toBeVisible();
+  expect(screen.queryByRole('slider')).toBeNull();
+  expect(screen.queryByRole('table')).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'本轮'}));
   expect(await screen.findByText('上个自然日')).toBeVisible();
   view.rerender(codexHeader('b'));
@@ -802,4 +807,59 @@ it('does not present an unavailable cycle as zero and retries without switching 
   fireEvent.click(screen.getByRole('button',{name:'重试'}));
   expect(await screen.findByRole('alert')).toHaveTextContent('无法读取项目用量');
   expect(fetchJSON).toHaveBeenLastCalledWith('/codex/environments/a/insights?view=cycle&dimension=project',expect.anything());
+});
+
+it('loads only today’s hourly snapshot on demand and keeps zero, missing and unpriced hours distinct',async()=>{
+  client.setQueryData(['auth-status'],{user:{id:'admin',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(90));
+  const hourly:URLSearchParams[]=[];
+  vi.mocked(fetchJSON).mockImplementation(async path=>{
+    const params=new URL(path,'https://example.test').searchParams;
+    if(params.get('view')!=='periods')return {usage:{dimension:'project',rows:[]}};
+    hourly.push(params);
+    if(hourly.length===1)throw Error('Unavailable');
+    const date=params.get('from');
+    const row=(hour:string|null,cost:number|null,total:number)=>({date,hour:hour&&date+'T'+hour+':00:00+08:00',
+      project_count:1,estimated_usd:cost,usd_coverage:{covered:cost==null?0:total,total},
+      actual_quota:cost==null?null:cost/10,tokens:{total_tokens:total*1000}});
+    return {usage:{view:'periods',timezone:'Asia/Shanghai',checked_at:date+'T04:17:10+08:00',
+      rows:[row('04',null,3),row('02',0,2),row('00',4,1),row(null,100,100)]}};
+  });
+  render(codexHeader('a'));
+  fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
+  const dialog=within(screen.getByRole('dialog'));
+  expect(dialog.queryByRole('button',{name:'每小时'})).toBeNull();
+  fireEvent.click(dialog.getByRole('button',{name:'今日'}));
+  await dialog.findByText('今天暂无项目用量');
+  expect(hourly).toHaveLength(0);
+  fireEvent.click(dialog.getByRole('button',{name:'每小时'}));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('无法读取每小时用量');
+  fireEvent.click(dialog.getByRole('button',{name:'重试'}));
+  const plot=await dialog.findByRole('slider');
+  expect(hourly).toHaveLength(2);
+  expect(hourly[1].get('granularity')).toBe('hour');
+  expect(hourly[1].get('from')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(hourly[1].get('from')).toBe(hourly[1].get('to'));
+  expect(hourly[1].has('dimension')).toBe(false);
+  expect(dialog.getByText(/00:00 至 04:17/)).toBeVisible();
+  expect(plot).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 未计价'));
+  expect(plot.querySelectorAll('[data-zero=true]')).toHaveLength(1);
+  expect(dialog.getByText(/均值 \$2.00 · 2 小时/)).toBeVisible();
+  expect(dialog.getByText(/时间未知/)).toBeVisible();
+  expect(dialog.getAllByRole('rowheader').map(el=>el.textContent)).toEqual(['04:00','02:00','00:00']);
+  fireEvent.click(dialog.getByRole('button',{name:/调用次数/}));
+  const calls=dialog.getByRole('slider');
+  expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 3'));
+  fireEvent.keyDown(calls,{key:'ArrowLeft'});
+  expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('03:00 · 无记录'));
+  fireEvent.keyDown(calls,{key:'ArrowLeft'});
+  fireEvent.keyDown(calls,{key:'Enter'});
+  expect(dialog.getByRole('rowheader')).toHaveTextContent('02:00');
+  fireEvent.click(dialog.getByRole('button',{name:'清除选区'}));
+  expect(dialog.getAllByRole('rowheader')).toHaveLength(3);
+  fireEvent.click(dialog.getByRole('button',{name:'本轮'}));
+  expect(dialog.queryByRole('slider')).toBeNull();
+  vi.mocked(fetchJSON).mockReset();
 });
