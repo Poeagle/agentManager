@@ -284,6 +284,8 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('cost.breakdown');
     const stream=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream');
     expect(stream?.description).toContain('Browser-only optional fresh_interest');
+    expect(stream?.description).toContain('currently bound idle Claude SDK');
+    expect(stream?.description).toContain('before the first validated tool call');
     expect(stream?.description).toContain('tool_command_result');
     expect(stream?.description).toContain('write_preview');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation' && e.method==='GET')).toMatchObject({

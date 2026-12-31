@@ -61,6 +61,7 @@ type RunTiming = {
   requestCount?: number;
   reused?: boolean;
   firstText?: Map<string, (receivedAt: number) => void>;
+  toolGeneration?: (active: boolean) => void;
 };
 type Binding = {
   timing?: RunTiming;

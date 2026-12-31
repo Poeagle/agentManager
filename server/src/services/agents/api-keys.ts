@@ -62,7 +62,7 @@ export function apiSources() {
   const keys: StoredProvider[] = libraryKeys().map((p) => ({ ...p, kind: 'shared' }));
   for (const agent of localSources) {
     for (const p of readAgentManagement(agent).providers) {
-      if (p.kind !== 'api' || !p.fields.baseUrl || !Array.isArray(p.fields.models) || !p.fields.models.length) continue;
+      if (p.kind !== 'api' || !p.fields?.baseUrl || !Array.isArray(p.fields.models) || !p.fields.models.length) continue;
       const binding = (p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id;
       if (p.fields.sharedKeyId === apiAlias(agent,p.id)) {
         const canonical = keys.find(key => key.id === p.fields.sharedKeyId);
@@ -79,44 +79,56 @@ export function apiSources() {
   }
   return keys;
 }
-// Cache only the latest routing metadata per database. Every lookup compares
-// the exact source rows, including legacy bindings. Grants and secrets remain live.
-function sourceLookup(db: ReturnType<typeof getDb>) {
-  const rows = db.prepare<[string], {key: string; value: string}>(
-    'SELECT key,value FROM settings WHERE key IN (SELECT value FROM json_each(?)) ORDER BY key',
-  );
-  let previous: {key:string; value:string}[] | undefined;
-  let sources: StoredProvider[] = [];
-  let registered = -1;
-  let names: string;
-  return db.transaction((id: string) => {
-    if (registered !== localSources.size) {
-      registered = localSources.size;
-      names = JSON.stringify([library, 'api-upstreams', ...localSources].map(agent => 'agent_management_' + agent));
-      previous = undefined;
-    }
-    const current = rows.all(names);
-    if (!previous || previous.length !== current.length ||
-        current.some((row, i) => row.key !== previous![i].key || row.value !== previous![i].value)) {
-      const updated = apiSources();
-      if (current.reduce((size, row) => size + row.value.length, 0) > 2_000_000) {
+// Hold at most one snapshot per database and namespace. Compare the exact
+// settings inside the same read transaction as the rebuild, including legacy
+// references. Only the metering aliases also depend on encrypted key changes.
+export function routingSnapshot<T>(namespace: 'codex' | 'claude' | 'keys' | 'aliases', load: () => T) {
+  function prepare(db: ReturnType<typeof getDb>) {
+    const aliases = namespace === 'aliases';
+    const rows = db.prepare<[string], {key: string; value: string}>(
+      `SELECT key,value FROM settings WHERE key IN (SELECT value FROM json_each(?))
+        ${aliases ? "OR key GLOB 'agent_management_*_provider_secret:*'" : ''} ORDER BY key`,
+    );
+    let previous: {key:string; value:string}[] | undefined;
+    let cached: T;
+    let registered = -1;
+    let names: string;
+    return db.transaction(() => {
+      if (registered !== localSources.size) {
+        registered = localSources.size;
+        const engines = aliases ? [...legacySources(), ...localSources]
+          : namespace === 'keys' ? [...localSources] : [namespace];
+        names = JSON.stringify([library, 'api-upstreams', ...engines].map(agent => 'agent_management_' + agent));
         previous = undefined;
-        sources = [];
-        return updated.find(source => source.id === id);
       }
-      sources = updated;
-      previous = current;
-    }
-    const source = sources.find(entry => entry.id === id);
-    return source && structuredClone(source);
-  }).deferred;
+      const current = rows.all(names);
+      if (previous && previous.length === current.length &&
+          current.every((row, i) => row.key === previous![i].key && row.value === previous![i].value)) return cached;
+      const updated = load();
+      if (current.reduce((size, row) => size + row.value.length, 0) <= 2_000_000) {
+        cached = updated;
+        previous = current;
+      }
+      return updated;
+    }).deferred;
+  }
+  const snapshots = new WeakMap<ReturnType<typeof getDb>, ReturnType<typeof prepare>>();
+  return () => {
+    const db = getDb();
+    let read = snapshots.get(db);
+    if (!read) snapshots.set(db, read = prepare(db));
+    return read();
+  };
 }
-const sourceLookups = new WeakMap<ReturnType<typeof getDb>, ReturnType<typeof sourceLookup>>();
-export function apiSourceById(id: string) {
-  const db = getDb();
-  let lookup = sourceLookups.get(db);
-  if (!lookup) sourceLookups.set(db, lookup = sourceLookup(db));
-  return lookup(id);
+
+const sources = {
+  keys: routingSnapshot('keys', apiSources),
+  codex: routingSnapshot('codex', () => readAgentManagement('codex').providers),
+  claude: routingSnapshot('claude', () => readAgentManagement('claude').providers),
+};
+export function apiSourceById(id: string, engine?: 'codex' | 'claude') {
+  const source = sources[engine ?? 'keys']().find(entry => entry.id === id);
+  return source && structuredClone(source);
 }
 
 function routeOwner(id: string, fields: StoredProvider['fields']): [string, string] {
@@ -188,6 +200,7 @@ export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
     const binding=legacyBinding(agent);
     for (const p of readAgentManagement(agent).providers) {
       if (
+        !p.fields ||
         (scope === 'editable' && (p.fields.sharedKeyId || p.id === binding?.native)) ||
         (p.fields.authMode && p.fields.authMode !== 'api') ||
         p.id === binding?.reserved ||

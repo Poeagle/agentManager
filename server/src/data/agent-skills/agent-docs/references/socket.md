@@ -2,7 +2,7 @@
 
 查询 agent 状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后收到 `session.lifecycle`、`session_end` 或 `session_resume` 时以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。浏览器专用的 `program-log.changed` 只通知本人运行和阶段编号，不含日志正文。用 [scheduled_task.logs](run-results.md#实时日志) 查询输出。`user.daily-usage`、`codex.account-status.updated` 和 `codex.insights.updated` 是浏览器专用刷新通知，Agent 凭据不会收到。断线重连后重新读取关注的会话和任务。
 
-对话流 `WS /api/sessions/:id/conversation/stream?protocol=2` 的 `{"type":"fresh_interest","native_id":"当前原生会话 ID"}` 仅由网页在前台操作时发送，提示服务端可提前准备空白会话。需管理员所有者具备写权限。Codex 还要求账号控制权，OpenCode、dsh、Pi 和 Freehand 按当前 Provider 授权准备。提示没有回执，绑定过期、无权限或不支持时忽略。它不提交输入或切换会话，Agent 客户端无需发送。实际切换见[会话操作](sessions.md)。
+对话流 `WS /api/sessions/:id/conversation/stream?protocol=2` 的 `{"type":"fresh_interest","native_id":"当前原生会话 ID"}` 仅由网页在前台操作时发送，提示服务端可提前准备空白会话，Claude Code 使用共享账号时可预热当前已绑定、已结束上一轮的 SDK。需管理员所有者具备写权限。Codex 还要求账号控制权，OpenCode、dsh、Pi 和 Freehand 按当前 Provider 授权准备。提示没有回执，绑定过期、无权限或不支持时忽略。它不提交输入或切换会话，Agent 客户端无需发送。Claude 共享账号收到首个工具参数增量时可通过 `progress_label` 显示生成进度，参数通过校验并交付或流结束时清除，提示中不含参数。实际切换见[会话操作](sessions.md)。
 
 在 Node.js 22 的受管运行时中使用 `call-socket`。传 `endpoint_id`、`path_params`、`query`，可选 `frames`、`until_type`、`max_messages` 和 `timeout_ms`。客户端输出逐行事件。写入超时后先核对实际状态。
 

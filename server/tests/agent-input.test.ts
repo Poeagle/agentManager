@@ -89,6 +89,35 @@ describe('immediate session input',()=>{
       }finally{admin.close();}
     }finally{socket.close();detachManagedAgent('own');}
   });
+  it('prepares an existing Claude binding only on authorized foreground interest', async () => {
+    const native = '019ff001-8888-7888-8888-888888888888';
+    const db = getDb();
+    db.prepare("UPDATE users SET role='admin' WHERE username='owner'").run();
+    db.prepare(`UPDATE sessions SET mode='session',agent_id='claude',cli_type='claude',agent_session_host='managed',
+      native_session_id=?,claude_session_id=?,agent_environment_id='claude-provider:_codex_native' WHERE id='own'`).run(native, native);
+    const agent = getAgent('claude');
+    vi.spyOn(agent.environment!, 'canUse').mockReturnValue(true);
+    vi.spyOn(agent.stream, 'observe').mockImplementation(() => Object.assign(vi.fn(), {respond:vi.fn()}));
+    const warm = vi.spyOn(agent.lifecycle, 'warmInput').mockResolvedValue(undefined);
+    const socket = await app.injectWS('/api/sessions/own/conversation/stream?protocol=2', {headers:{cookie}});
+    try {
+      const hint = (native_id: string) => socket.send(JSON.stringify({type:'fresh_interest', native_id}));
+      hint('obsolete');
+      await new Promise(resolve => setImmediate(resolve));
+      expect(warm).not.toHaveBeenCalled();
+      hint(native);
+      hint(native);
+      await vi.waitFor(() => expect(warm).toHaveBeenCalledTimes(1));
+      expect(warm).toHaveBeenCalledWith(expect.objectContaining({nativeId:native}), expect.any(Function));
+      const current = warm.mock.calls[0][1];
+      expect(current()).toBe(true);
+      db.prepare("UPDATE sessions SET native_session_id='another',claude_session_id='another' WHERE id='own'").run();
+      expect(current()).toBe(false);
+    } finally {
+      socket.close();
+      detachManagedAgent('own');
+    }
+  });
   it('reads only the redacted command delivered on this browser socket while the binding is current',async()=>{
     const native='019ff001-8888-7888-8888-888888888888';
     getDb().prepare("UPDATE sessions SET codex_session_id=? WHERE id='own'").run(native);

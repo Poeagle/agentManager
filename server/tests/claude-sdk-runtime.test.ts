@@ -603,6 +603,35 @@ describe('Claude Agent SDK runtime',()=>{
       ANTHROPIC_CUSTOM_HEADERS:'x-octo-runtime: fixture-runtime',ANTHROPIC_API_KEY:'fixture',ANTHROPIC_AUTH_TOKEN:'',
     });
   });
+  it('signals tool argument generation during a live turn and clears concurrent hints independently', async () => {
+    const timing: { toolGeneration?: (active: boolean) => void } = {};
+    const bindMessages = () => ({token:'fixture', url:'http://127.0.0.1', headers:{'x-octo-runtime':'fixture'},
+      close:async()=>{}, timing, suspend:()=>false, resume:()=>false});
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, {model:'demo', effort:''}, false, {
+      id:'_codex_demo', name:'Shared', baseUrl:'http://127.0.0.1', authToken:'fixture', bindMessages,
+      models:['demo'], defaultModel:'demo', haikuModel:null, subagentModel:null, effort:null, autoCompactWindow:null,
+      adaptiveThinking:false, contextWindow:null, maxOutputTokens:null,
+    });
+    let finish!: (result: unknown) => void;
+    sdk.messages = [new Promise(resolve => { finish = resolve; })];
+    const frames: any[] = [];
+    const stop = runtime.observe(frame => frames.push(frame));
+    try {
+      await runtime.submit('create a file');
+      await vi.waitFor(() => expect(timing.toolGeneration).toBeTypeOf('function'));
+      timing.toolGeneration!(true);
+      timing.toolGeneration!(true);
+      timing.toolGeneration!(false);
+      expect(frames.at(-1)).toMatchObject({progress_label:'正在生成工具参数', activities:[], stage:'answering'});
+      timing.toolGeneration!(false);
+      expect(frames.at(-1).progress_label).toBeUndefined();
+    } finally {
+      finish(success);
+      await runtime.waitForIdle();
+      stop();
+    }
+    expect(timing.toolGeneration).toBeUndefined();
+  });
   it('first publishes an immediate input together with its running turn', async () => {
     sdk.messages = [success];
     const runtime = ensureClaudeRuntime(session, '/tmp');
@@ -615,6 +644,55 @@ describe('Claude Agent SDK runtime',()=>{
       expect(first.turn_id).toBeTruthy();
       expect(first.messages).toHaveLength(1);
     } finally { stop(); }
+  });
+  it('publishes the first visible text without sending empty SDK envelopes to subscribers', async () => {
+    const runtime = ensureClaudeRuntime(session, '/fixture');
+    const frames: any[] = [];
+    const stop = runtime.observe(frame => frames.push(frame));
+    sdk.messages = [
+      stream({type:'message_start', message:{id:'reply'}}),
+      stream({type:'content_block_start', index:0, content_block:{type:'text', text:''}}),
+      stream({type:'content_block_delta', index:0, delta:{type:'text_delta', text:'first'}}),
+      success,
+    ];
+    try {
+      await runtime.submit('hello');
+      await runtime.waitForIdle();
+      const updates = frames.filter(frame => frame.busy);
+      expect(updates[0].messages.at(-1).text).toBe('hello');
+      expect(updates[1].messages.at(-1).text).toBe('first');
+    } finally { stop(); }
+  });
+  it('warms a restored conversation once without sending input or retaining idle gateway access', async () => {
+    const { bindModelGateway, runtimeBinding } = await import('../src/services/agents/model-gateway.js');
+    const { createTestDatabase } = await import('./helpers/database.js');
+    const database = createTestDatabase();
+    sdk.persistent = true;
+    const bindMessages = vi.fn((model: string) => bindModelGateway('fixture', 'messages', {
+      id:'tab', agent_id:'claude', created_by_user_id:'owner',
+    }, model));
+    const provider = { id:'_codex_native', name:'Shared', baseUrl:'http://127.0.0.1', authToken:'fixture', bindMessages,
+      runtimeScope:'scope', models:['demo'], defaultModel:'demo', haikuModel:null, subagentModel:null,
+      effort:null, autoCompactWindow:null, adaptiveThinking:false, contextWindow:null, maxOutputTokens:null };
+    const runtime = ensureClaudeRuntime(session, database.dir, undefined, { model:'demo', effort:'' }, true, provider);
+    try {
+      await runtime.prewarm(() => false);
+      expect(sdk.queries).toHaveLength(0);
+      await Promise.all([runtime.prewarm(), runtime.prewarm()]);
+      expect(sdk.queries).toHaveLength(1);
+      expect(sdk.queries[0].options.resume).toBe(session);
+      expect(runtime.snapshot().messages).toEqual([]);
+      const grant = bindMessages.mock.results[0].value;
+      expect(runtimeBinding(grant.token, grant.headers['x-octo-runtime'])).toBeUndefined();
+      await runtime.submit('continue');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(1);
+      expect(runtime.snapshot().messages.map(message => message.text)).toEqual(['continue']);
+      expect(runtimeBinding(grant.token, grant.headers['x-octo-runtime'])).toBeUndefined();
+    } finally {
+      releaseClaudeRuntime(session);
+      database.cleanup();
+    }
   });
   it('reuses a shared SDK only for compatible turns and revokes the gateway while idle', async () => {
     const { bindModelGateway, runtimeBinding } = await import('../src/services/agents/model-gateway.js');
@@ -659,7 +737,11 @@ describe('Claude Agent SDK runtime',()=>{
       vi.useFakeTimers();
       await runtime.submit('last warm turn');
       await runtime.waitForIdle();
-      await vi.advanceTimersByTimeAsync(300_001);
+      await vi.advanceTimersByTimeAsync(240_000);
+      expect(runtime.needsPrewarm()).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect(sdk.queries[2].closed).toBeFalsy();
+      await vi.advanceTimersByTimeAsync(240_000);
       expect(sdk.queries[2].closed).toBe(true);
       vi.useRealTimers();
       await runtime.submit('after expiry');

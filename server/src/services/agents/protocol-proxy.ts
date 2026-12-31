@@ -1,6 +1,8 @@
 import {recordApiReceipt} from './gateway-receipts.js';
 import {factId} from './session-fact-values.js';
 import {estimateProviderApiCost} from './provider-pricing.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import {sendSubscription,subscriptionProviders} from './codex/subscription.js';
 import {getDb} from '../../db/index.js';
@@ -16,7 +18,7 @@ import {apiProviders} from './provider-interop.js';
 import { authorizedApiProvider } from './shared-api.js';
 import { codexEngineBaseUrl, isXaiResponsesHost } from './codex/xai-responses.js';
 import { routeSecret } from './api-keys.js';
-import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream } from './protocol-bridge.js';
+import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream, type StreamTiming } from './protocol-bridge.js';
 
 type Json = Record<string, any>;
 const loopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || address.startsWith('::ffff:127.');
@@ -36,7 +38,38 @@ function failure(reply: any, statusCode: number, message: string, streaming = fa
   return reply.code(statusCode).send({ type: 'error', error: { type: 'upstream_error', message } });
 }
 
+type TransportTiming = { ready?: number; uploaded?: number; headers?: number };
+
+// Pooled sockets can dispatch callbacks in another request's async context.
+// Correlate only the POST created by this fetch, never the proxy CONNECT.
+function observeTransport(app: import('fastify').FastifyInstance) {
+  const trace = new AsyncLocalStorage<TransportTiming>();
+  const requests = new WeakMap<object, TransportTiming>();
+  function listen(event: string, observe: (request: {method?: string}) => void) {
+    const source = channel('undici:' + event);
+    const receive = (message: unknown) => {
+      const {request} = message as {request?: {method?: string}};
+      if (request) observe(request);
+    };
+    source.subscribe(receive);
+    app.addHook('onClose', async () => { source.unsubscribe(receive); });
+  }
+  listen('request:create', request => {
+    const current = trace.getStore();
+    if (current && request.method === 'POST') requests.set(request, current);
+  });
+  for (const [event, field] of [['client:sendHeaders','ready'], ['request:bodySent','uploaded'], ['request:headers','headers']] as const) {
+    listen(event, request => {
+      const current = requests.get(request);
+      if (current) current[field] = performance.now();
+    });
+  }
+  app.addHook('onClose', async () => { trace.disable(); });
+  return trace;
+}
+
 export const protocolProxyPlugin: FastifyPluginAsync = async app => {
+  const transport = observeTransport(app);
   app.post<{ Params: { providerId: string }; Body: Json }>('/claude-providers/:providerId/v1/messages', { bodyLimit: modelBodyLimit, errorHandler: modelBodyError }, async (request, reply) => {
     const started = performance.now() - reply.elapsedTime;
     const alias = request.params.providerId;
@@ -101,7 +134,15 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
     }
     let requestConvertMs = performance.now() - convertStart;
     const timing: Record<string, number> = {};
-    const reads = { waitMs: 0, lastChunkAt: 0 };
+    const reads: StreamTiming = { waitMs: 0, lastChunkAt: 0 };
+    const wire: TransportTiming = {};
+    const toolGeneration = runtime?.timing?.toolGeneration;
+    let generating = false;
+    function finishGeneration() {
+      if (!generating) return;
+      generating = false;
+      toolGeneration?.(false);
+    }
     let sentAt = 0;
     let headersAt = 0;
     let backpressureMs = 0;
@@ -142,14 +183,14 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         requestConvertMs += performance.now() - encodeStart;
         attempts++;
         sentAt ||= performance.now();
-        return fetch(url, {
+        return transport.run(wire, () => fetch(url, {
           method: 'POST', headers: {
             authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
             accept: body.stream ? 'text/event-stream' : 'application/json',
             ...(affinity && upstreamSessionHeaders(affinity)),
           },
           body: payload, redirect: 'error', signal: controller.signal,
-        });
+        }));
       };
       const limits = ticket && runtime && sdkSettings(runtime.account);
       const sdk = runtime && limits?.forwarding === 'sdk'
@@ -166,6 +207,13 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       headersAt = performance.now();
       timing.upstreamHeadersMs = headersAt - sentAt;
       timing.upstreamStatus = response.status;
+      const {ready, uploaded, headers} = wire;
+      if (attempts === 1 && ready && uploaded && headers && ready <= uploaded && uploaded <= headers) {
+        timing.transportReadyMs = ready - sentAt;
+        timing.uploadMs = uploaded - ready;
+        timing.responseHeadersWaitMs = headers - uploaded;
+        timing.headersDispatchMs = headersAt - headers;
+      }
       const delay = retryAfter(response);
       if (delay) reply.header('retry-after',delay);
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
@@ -196,6 +244,12 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });
         reply.hijack();
         reply.raw.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' });
+        // A UI hint only. Claude receives no executable block until validation.
+        if (toolGeneration) reads.onFirstToolDelta = () => {
+          if (timing.firstToolMs !== undefined) return;
+          generating = true;
+          toolGeneration(true);
+        };
         let toolOpen = false;
         for await (const event of toClaudeStream(response, model, chat, recordUsage, reads)) {
           const writable = reply.raw.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
@@ -239,6 +293,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
             const now = performance.now();
             timing.firstToolMs = now - started;
             timing.firstToolForwardMs = now - reads.lastChunkAt;
+            finishGeneration();
           }
           if (!writable) {
             const paused = performance.now();
@@ -271,6 +326,7 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
       request.log.warn({ providerId: id }, 'Claude to Codex protocol bridge failed');
       return failure(reply, timedOut ? 504 : 502, timedOut ? 'Codex 上游请求超时' : 'Codex 上游请求失败', reply.raw.headersSent);
     } finally {
+      finishGeneration();
       runtime?.active.delete(controller);
       clearTimeout(timeout);
       if (sentAt) {
@@ -279,6 +335,8 @@ export const protocolProxyPlugin: FastifyPluginAsync = async app => {
         if (request.headers['content-length']) timing.requestBytes = Number(request.headers['content-length']);
         timing.requestConvertMs = requestConvertMs;
         if (headersAt) {
+          if (reads.firstChunkAt) timing.firstChunkMs = reads.firstChunkAt - started;
+          if (reads.firstToolDeltaAt) timing.firstToolDeltaMs = reads.firstToolDeltaAt - started;
           timing.upstreamBodyWaitMs = reads.waitMs;
           timing.backpressureMs = backpressureMs;
           timing.responseProcessMs = Math.max(0, end - headersAt - reads.waitMs - backpressureMs);

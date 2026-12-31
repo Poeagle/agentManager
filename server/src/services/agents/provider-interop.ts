@@ -18,8 +18,22 @@ export function apiProviders(): StoredProvider[] {
   return [...readAgentManagement('codex').providers, ...sharedProviders('claude'), ...apiSources()];
 }
 
-function sharedProviders(source: string): StoredProvider[] {
-  return readAgentManagement(source).providers.flatMap(provider => {
+// A bound request needs one source. Only list views should walk other engines' catalogs.
+export function boundApiProvider(id: string): StoredProvider | undefined {
+  if (id.startsWith('_key_')) return apiSourceById(id);
+  if (id.startsWith('_claude_')) return sharedProviders('claude', id.slice(8))[0];
+  return apiSourceById(id, 'codex');
+}
+
+export function sharedCodexProvider(id: string) {
+  const provider = sharedProviders('codex', id)[0];
+  return provider && forEngine(provider, 'claude');
+}
+
+function sharedProviders(source: 'codex' | 'claude', only?: string): StoredProvider[] {
+  const providers = only === undefined ? readAgentManagement(source).providers : [apiSourceById(only, source)];
+  return providers.flatMap(provider => {
+    if (!provider?.fields) return [];
     const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides } = provider.fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
     if (source === 'codex' && provider.id === 'native' && provider.fields.authMode === 'account') return [];
@@ -50,12 +64,15 @@ export const apiGrantOwner='codex';
 export function canUseApiKey(route: string, userId: string, operation: 'use'|'control' = 'use'): boolean {
   const id = route === 'native' ? route : 'provider:' + route;
   if (isRetiredEnvironment(id)) return false;
-  if (route === 'native' && !readAgentManagement('codex').providers.some(p => p.id === route && p.enabled && p.fields.authMode !== 'account')) return false;
+  if (route === 'native') {
+    const native = apiSourceById(route, 'codex');
+    if (!native?.enabled || native.fields.authMode === 'account') return false;
+  }
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   if (!user) return false;
   if (route.startsWith('_claude_')) {
     const source = route.slice(8);
-    const provider = readAgentManagement('claude').providers.find(p => p.id === source);
+    const provider = apiSourceById(source, 'claude');
     const binding = 'claude-provider:' + source;
     return !!provider?.enabled && (user.role === 'admin' || (environmentUserOverride(binding,userId,operation) ?? operation === 'use'));
   }
@@ -75,7 +92,7 @@ export function storedAccountAccess(id:string,userId:string,operation:'use'|'con
   const admin=(getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined)?.role==='admin';
   if(!row && id!=='native' && !id.startsWith('provider:'))return false;
   if(id.startsWith('provider:')&&!id.startsWith('provider:_key_')) {
-    const provider=readAgentManagement(apiGrantOwner).providers.find(p=>p.id===id.slice(9));
+    const provider=apiSourceById(id.slice(9), apiGrantOwner);
     if(!provider||!provider.enabled&&!admin)return false;
   }
   if(admin)return true;

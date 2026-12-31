@@ -53,6 +53,55 @@ async function setup() {
   return { app, fetchMock, codexId, claudeId, timings, firstTexts };
 }
 
+it('separates transport setup, upload, upstream header wait and tool generation on a real HTTP stream', async () => {
+  const localFetch = globalThis.fetch;
+  const {app, codexId, fetchMock, timings} = await setup();
+  const upstream = Fastify();
+  onTestFinished(() => upstream.close());
+  const call = {type:'function_call', id:'item', call_id:'call', name:'Write', arguments:'{"data":"private"}'};
+  const frame = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
+  upstream.post('/v1/responses', async (_req, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, {'content-type':'text/event-stream'});
+    reply.raw.write(frame({type:'response.function_call_arguments.delta', output_index:0, delta:call.arguments}));
+    await new Promise(resolve => setImmediate(resolve));
+    reply.raw.end(frame({type:'response.output_item.done', output_index:0, item:call}) +
+      frame({type:'response.completed', response:{status:'completed',output:[call]}}));
+  });
+  const origin = await upstream.listen({host:'127.0.0.1',port:0});
+  updateAgentManagement('codex', current => ({...current, providers:current.providers.map(p => ({
+    ...p, fields:{...p.fields, baseUrl:origin + '/v1'},
+  }))}));
+  fetchMock.mockImplementation(localFetch);
+  const alias = `_codex_${codexId}`;
+  const user = createUser({username:'tool-owner',password:'password1',role:'admin'});
+  const session = {id:'tool-tab',created_by_user_id:user.id,agent_environment_id:'claude-provider:'+alias};
+  const db = getDb();
+  db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p','test','/tmp/tool-fixture',user.id);
+  db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+    VALUES(?,'p','test','running','session','claude','claude','original-native',?,?)`)
+    .run(session.id,user.id,session.agent_environment_id);
+  const provider = claudeRuntimeProvider(session)!;
+  const grant = provider.bindMessages!('codex-model');
+  onTestFinished(() => grant.close());
+  const progress = vi.fn();
+  grant.timing!.toolGeneration = progress;
+  const response = await app.inject({method:'POST', url:`/api/claude-providers/${alias}/v1/messages`,
+    headers:{...grant.headers,'x-api-key':provider.authToken},
+    payload:{model:'codex-model',stream:true,messages:[{role:'user',content:'private'}]}});
+  expect(response.statusCode).toBe(200);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(progress.mock.calls).toEqual([[true], [false]]);
+  const [record] = timings;
+  expect(record).toMatchObject({outcome:'ok',attempts:1,transportReadyMs:expect.any(Number),
+    uploadMs:expect.any(Number),responseHeadersWaitMs:expect.any(Number),headersDispatchMs:expect.any(Number)});
+  expect(record.transportReadyMs + record.uploadMs + record.responseHeadersWaitMs + record.headersDispatchMs)
+    .toBeCloseTo(record.upstreamHeadersMs, 2);
+  expect(record.firstChunkMs).toBeLessThanOrEqual(record.firstToolDeltaMs);
+  expect(record.firstToolDeltaMs).toBeLessThanOrEqual(record.firstToolMs);
+  expect(JSON.stringify(record)).not.toContain('private');
+});
+
 it('bridges Anthropic Messages to a Codex Responses Provider with its scoped credential', async () => {
   const { app, fetchMock, codexId, timings } = await setup();
   fetchMock.mockResolvedValueOnce(Response.json({

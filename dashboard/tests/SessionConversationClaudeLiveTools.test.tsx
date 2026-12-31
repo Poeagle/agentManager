@@ -49,12 +49,16 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows a singl
   expect(document.querySelector('.lucide-bot')).toBeNull();
   act(()=>Socket.latest.emit({type:'snapshot',messages:[prompt,round],activities:[{...tool,status:'completed'}],busy:true,stage:'waiting',progress_label:'等待模型响应',turn_id:'turn',started_at:stamp}));
   expect(screen.queryByText('等待模型响应')).toBeNull();
+  act(()=>Socket.latest.emit({type:'snapshot',messages:[prompt,round],activities:[{...tool,status:'completed'}],
+    busy:true,stage:'answering',progress_label:'正在生成工具参数',turn_id:'turn',started_at:stamp}));
+  expect(screen.getByText('正在生成工具参数')).toBeVisible();
   const trigger=slot.querySelector('.session-chat-live-tool')!;
   expect(trigger).toHaveAttribute('aria-expanded','false');
   fireEvent.click(trigger);
   const details=screen.getByRole('dialog',{name:'工具调用详情'});
   act(()=>Socket.latest.emit({type:'snapshot',messages:[prompt,round],activities:[tool,{...tool,result_preview:'Tests passed'}],busy:true,stage:'tools',turn_id:'turn',started_at:stamp}));
   expect(slot.querySelectorAll('.session-chat-live-tool')).toHaveLength(1);
+  expect(screen.queryByText('正在生成工具参数')).toBeNull();
   expect(details).toHaveTextContent('Tests passed');
   act(()=>Socket.latest.emit({type:'snapshot',messages:[prompt,round],activities:[{...tool,status:'completed',result_preview:'Tests passed'}],busy:true,stage:'tools',turn_id:'turn',started_at:stamp}));
   expect(slot.querySelectorAll('.session-chat-live-tool')).toHaveLength(1);

@@ -241,7 +241,13 @@ export function messagesResult(message: Json): Json {
     incomplete_details:incomplete?{reason:'max_output_tokens'}:null, usage};
 }
 
-type StreamTiming = { waitMs: number; lastChunkAt: number };
+export type StreamTiming = {
+  waitMs: number;
+  lastChunkAt: number;
+  firstChunkAt?: number;
+  firstToolDeltaAt?: number;
+  onFirstToolDelta?: () => void;
+};
 
 export async function* frames(response: Response, timing?: StreamTiming): AsyncGenerator<Json> {
   if (!response.body) throw Error('流为空');
@@ -262,6 +268,7 @@ export async function* frames(response: Response, timing?: StreamTiming): AsyncG
         }
       }
       const { value, done } = chunk;
+      if (timing && value?.length) timing.firstChunkAt ??= timing.lastChunkAt;
       size += value?.length ?? 0;
       if (size > 64 * 1024 * 1024) throw Error('流超限');
       buffer += decoder.decode(value,{stream:!done});
@@ -347,6 +354,11 @@ export async function* toClaudeStream(
   yield {type:'message_start',message:{id:`msg_${randomUUID()}`,model,role:'assistant',type:'message',content:[],stop_reason:null,stop_sequence:null,usage:{}}};
   for await (const event of frames(response, timing)) {
     const choice = event.choices?.[0];
+    if (timing && timing.firstToolDeltaAt === undefined && (chat ? choice?.delta?.tool_calls?.some((part: Json) => part.function?.arguments)
+      : event.type === 'response.function_call_arguments.delta' && event.delta)) {
+      timing.firstToolDeltaAt = timing.lastChunkAt;
+      timing.onFirstToolDelta?.();
+    }
     const delta = chat ? choice?.delta?.content : event.type === 'response.output_text.delta' ? event.delta : '';
     if (delta) {
       if (!chat) {

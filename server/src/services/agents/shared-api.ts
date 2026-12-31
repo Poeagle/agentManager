@@ -1,7 +1,7 @@
-import { accountLabel, apiSourceById, keyInventory, routeConfigured, routeSecret } from './api-keys.js';
+import { accountLabel, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
-import {canUseApiKey,providerRemoved,apiProviders,apiGrantOwner} from './provider-interop.js';
+import {canUseApiKey,providerRemoved,apiProviders,apiGrantOwner,boundApiProvider} from './provider-interop.js';
 import {type StoredProvider,deriveAgentSecret} from './management-store.js';
 import {modelEffortChoices,modelAccount,type AccountSource} from './model-source.js';
 
@@ -14,6 +14,7 @@ type Login = {
 let loginFor: (id: string, fields: StoredProvider['fields']) => Login | undefined = () => undefined;
 export function registerApiLogin(resolve: typeof loginFor) {
   loginFor = resolve;
+  readAliases = routingSnapshot('aliases', buildAliases);
 }
 
 function providers(user: string, only?: string | null, agent?: string, sources = apiProviders()) {
@@ -54,7 +55,7 @@ function providers(user: string, only?: string | null, agent?: string, sources =
 
 function enabledSource(binding: string) {
   const id = binding.slice(9);
-  const source = id.startsWith('_key_') ? apiSourceById(id) : apiProviders().find(p => p.id === id && p.enabled);
+  const source = boundApiProvider(id);
   return source?.enabled ? source : undefined;
 }
 
@@ -84,7 +85,12 @@ export function authorizedApiProvider(user: string, binding: string, model: stri
 
 // The identity map is for internal addresses and metering only. Resolve it on
 // connection setup, never in the request path or to select credentials or grants.
+let readAliases = routingSnapshot('aliases', buildAliases);
 export function gatewayAliases() {
+  return new Map(readAliases());
+}
+
+function buildAliases() {
   const aliases = new Map<string, string>();
   const groups = keyInventory().all.filter((group) => group.length > 1);
   if (!groups.length) return aliases;

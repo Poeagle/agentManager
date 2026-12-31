@@ -26,6 +26,7 @@ import {
 import {
   readClaudeControls,
   readClaudeRuntime,
+  canWarmClaudeHistory,
   indexedClaudeExecution,
   applyClaudeControls,
   validateClaudeControls,
@@ -64,6 +65,7 @@ const descriptor: AgentDefinition['descriptor'] = {
     sessionHost: "managed",
     id: "claude",
     label: "Claude",
+    freshInterestIntervalMs: 4 * 60_000,
     presentation: { icon: "claude", order: 10, color: "#D97757" },
     capabilities: capabilities([
       "history",
@@ -267,6 +269,17 @@ export const claudeAdapter: AgentDefinition = {
   lifecycle: {
     hasActiveTurns: () => [...claudeRuntimes.values()].some(runtime =>
       runtime.executionState() !== 'idle' || runtime.hasQueuedFollowUp()),
+    warmInput: async (context, stillCurrent) => {
+      const nativeId = requireNative(context);
+      const runtime = claudeRuntimes.get(nativeId);
+      if (!runtime || runtime.cwd !== context.projectPath || !runtime.needsPrewarm()) return;
+      if (!await canWarmClaudeHistory(context)) return;
+      const { sessionPlatformTools, managedPlatformPrefix, channelRoleContext } = await import('../session.js');
+      const platform = await sessionPlatformTools(context.session, instructions =>
+        !runtime.hasPlatformKnowledge(platformRecordGuidance(instructions), channelRoleContext(context.session) || undefined));
+      const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
+      await runtime.prewarm(stillCurrent, platform, prefix);
+    },
     drainForShutdown: async signal => (await import('./sdk-runtime.js')).drainClaudeRuntimes(signal),
     freshRollback: context => captureClaudeFreshRollback(context),
     supportsFreshModel: true,

@@ -4,7 +4,7 @@ import {subscriptionAccounts,subscriptionProviders,subscriptionUsageProviders} f
 import {apiSourceById,assertKeyUnused,forEngine} from '../api-keys.js';
 import { config } from '../../../config.js';
 import {deriveAgentSecret} from '../management-store.js';
-import {runtimeProviders,canUseApiKey} from '../provider-interop.js';
+import {runtimeProviders,canUseApiKey,sharedCodexProvider} from '../provider-interop.js';
 import {environmentRecord} from '../environment-access.js';
 import { getDb } from '../../../db/index.js';
 import {
@@ -209,8 +209,10 @@ function configuredProvider(id: string) {
     const source = apiSourceById(id.slice(7));
     return source && forEngine({ ...source, id }, 'claude');
   }
-  const providers = id.startsWith('_codex__sub_') ? subscriptionProviders() : runtimeProviders('claude');
-  return providers.find(provider => provider.id === id);
+  if (id.startsWith('_codex__sub_')) return subscriptionProviders().find(provider => provider.id === id);
+  if (id.startsWith('_codex_')) return sharedCodexProvider(id.slice(7));
+  const local = apiSourceById(id, 'claude');
+  return local && forEngine(local, 'claude');
 }
 
 function configuredProviders(): StoredProvider[] {
