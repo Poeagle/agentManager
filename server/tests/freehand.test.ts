@@ -91,6 +91,9 @@ it('runs an administrator’s own project on the host with a private bridge and 
     expect(freehand.executionMode?.(context,actor)).toBe('sandbox');
     const mode = freehand.executionMode?.(context,actor,browser);
     expect(mode).toBe('host');
+    expect(freehand.executionMode?.(context,actor,{userId:actor,projectId:'host'})).toBe('host');
+    expect(freehand.executionMode?.(context,actor,{userId:actor,projectId:'other'})).toBe('sandbox');
+    expect(freehand.executionMode?.(context,actor,{userId:'other',projectId:'host'})).toBe('sandbox');
     expect(freehand.executionMode?.(context,undefined)).toBe('sandbox');
     expect(freehand.executionMode?.({...context,sharedAccess:true},actor,browser)).toBe('host');
     expect(freehand.executionMode?.({...context,session:{...context.session,private_knowledge_state:'isolated'}},actor,browser)).toBe('sandbox');
@@ -144,6 +147,7 @@ it('restricts a desktop grant to the named private web workspace and its current
     vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', '');
     expect(freehand.executionMode?.(context, actor, browser)).toBe('host');
     expect(freehand.executionMode?.(context, actor)).toBe('sandbox');
+    expect(freehand.executionMode?.(context, actor, {userId:actor,projectId:'project'})).toBe('sandbox');
     expect(freehand.executionMode?.(context, actor, {userId:'someone-else'})).toBe('sandbox');
     const grant = () => workspaceMode(context, actor, browser, desktop);
     for (const value of ['{', 'null', ...['.', '..', '../other', 'alias', 'missing', root].map(web=>JSON.stringify({web}))]) {

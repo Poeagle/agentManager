@@ -60,7 +60,9 @@
 
 7.65.0 起，项目 agent 可用 `agents.create` 指定授权项目、引擎与账号。同项目保留父子关系，跨项目建立独立会话并通过委派消息关联。用「查看授权聊天」和「主动发送 QQ 消息」（指定 `method=POST`）发现 `agent_chat.list`、`agent_chat.send`。网页所有者在单个 agent 的渠道通知里按聊天设置接收、回复和主动发送，存量订阅不会自动授权。收发使用授权版本核验，变更或撤销后旧队列不能沿新授权投递。详见[渠道指引](../server/src/data/agent-skills/agent-docs/references/channels.md)。
 
-7.69.0 起，用「Freehand 默认授权」「Freehand 免审批」或「Freehand QQ 私聊读取桌面」查 `session.input`。管理员本人网页直发默认在自有项目、私人网页和独享 QQ 私聊使用宿主机权限。平台 API、后台、代发和渠道入站使用沙箱。详见 [Freehand 默认授权](../server/src/data/agent-skills/agent-docs/references/sessions.md#freehand-默认授权)。
+7.73.0 起，管理员自有项目中由本人创建的 Freehand agent 接收本人自有项目的协作消息（含子 agent 回报）、已授权配对实例投递、本人项目定时任务时，默认以服务账号在宿主机执行，命令自动批准。服务端按每次投递核对来源和项目，普通 API 调用无参数可开启宿主机执行。
+
+7.69.0 起，用「Freehand 默认授权」「Freehand 免审批」或「Freehand QQ 私聊读取桌面」查 `session.input`。管理员本人网页直发默认在自有项目、私人网页和独享 QQ 私聊使用宿主机权限。普通 API、未核实的代发和渠道入站使用沙箱。详见 [Freehand 默认授权](../server/src/data/agent-skills/agent-docs/references/sessions.md#freehand-默认授权)。
 
 7.64.0 起，用「Freehand 宿主机」或「Freehand 沙箱」查 `session.create`。服务端按发送者和项目及 agent 归属自动选择执行模式，客户端不能指定。
 

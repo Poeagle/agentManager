@@ -106,7 +106,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.72.0',
+    version:'7.73.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -391,7 +391,7 @@ export function getAgentApiContract() {
           background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input.' },
           mode: { type: 'session', required: false, default: 'session' },
-          cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode. On Linux and macOS, Freehand runs on the host as the service OS user only for direct browser input when the submitting administrator owns both the project and the agent in its registered workspace. Other senders run in a sandbox without direct network access. The server selects the mode on each input.' },
+          cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode. On Linux and macOS, Freehand runs on the host as the service OS user for direct browser input and verified project automation when the submitting administrator owns both the project and the agent in its registered workspace. Other senders run in a sandbox without direct network access. The server selects the mode on each input.' },
           environment_id: { type:'string', required:false, description:'For agents with launch_providers (opencode, deepseek, pi, freehand), required. Choose its id from GET /api/projects, optionally set launch_preference.model_id and a reasoning_effort advertised for that model. Pass only the chosen environment_id, never a separate Provider or login. Missing binding returns 400, denied 403, invalid model 409. For Codex the default native environment requires authorization.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. Use session.id for control endpoints.' },
@@ -509,8 +509,8 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input', resource: 'session', operations: ['input'],
-        keywords: ['会话发送附件', 'dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图', 'Freehand 运行中插话', 'Freehand QQ 私聊读取桌面', 'Freehand 默认授权', 'Freehand 免审批', 'Mac 桌面只读授权', 'Freehand 立即发送追问', 'Pi 运行中插话', 'Pi 立即发送追问', '渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
-        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. For a busy session, check agent.capabilities.immediateInput in session.controls before submitting. Without this capability, wait until idle. Only request after_current_turn when followUpInput is true. Pi accepts same-writer steering before the next model call after current tools finish. Freehand accepts same-writer text and image steering only for the active prompt. On Linux and macOS Freehand defaults to host execution with automatic command approval for a direct browser session of the owning admin in their own registered project, private web superAgent or exclusively owned bound QQ private chat. QQ results stay on the web for these inputs. Explicit desktop restrictions remain read-only. No per-turn directive or client flag is needed. API, delegated, scheduled and inbound channel messages cannot grant desktop access or automatic command approval. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Immediate browser input during a running turn continues that turn without automatic transformations. Queued follow-ups and agent API calls still enforce automatic rules. The runtime is checked again at dispatch. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
+        keywords: ['会话发送附件', 'dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图', 'Freehand 运行中插话', 'Freehand QQ 私聊读取桌面', 'Freehand 默认授权', 'Freehand 免审批', 'Freehand 子 agent 回报', 'Freehand 定时任务授权', 'Freehand 配对任务', 'Mac 桌面只读授权', 'Freehand 立即发送追问', 'Pi 运行中插话', 'Pi 立即发送追问', '渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
+        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. For a busy session, check agent.capabilities.immediateInput in session.controls before submitting. Without this capability, wait until idle. Only request after_current_turn when followUpInput is true. Pi accepts same-writer steering before the next model call after current tools finish. Freehand accepts same-writer text and image steering only for the active prompt. On Linux and macOS Freehand defaults to host execution with automatic command approval for a direct browser session of the owning admin in their own registered project, private web superAgent or exclusively owned bound QQ private chat. QQ results stay on the web for these inputs. Explicit desktop restrictions remain read-only. No per-turn directive or client flag is needed. In owned projects this also applies to verified handoffs from the same admin’s projects, paired deliveries and project schedules. Ordinary API calls and inbound channel messages cannot grant desktop access or automatic command approval. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Immediate browser input during a running turn continues that turn without automatic transformations. Queued follow-ups and agent API calls still enforce automatic rules. The runtime is checked again at dispatch. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue. A busy target without queue capacity rejects the input.'},
@@ -1029,7 +1029,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/remote',resource:'remote',operations:['list'],keywords:['远程实例','跨机器协作','查询远程回执'],description:'List paired agents for the calling agent, including remote_tab_id, remote_name and remote_engine when online. Optional link_id returns 20 recent messages, with message_id returns one full message. Other agents receive 403.',
         request:{link_id:{type:'string',required:false,description:'Paired link UUID. Omit for discovery.'},message_id:{type:'string',required:false,description:'Message UUID, requires link_id.'}},
         response:{links:'Paired endpoints, agent identity when online.',messages:'Up to 20 messages or a single full message with its status.'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/remote',resource:'remote',operations:['send'],keywords:['跨实例派工','远程实例回传'],description:'Use agents.remote_send with link_id, request_id, intent, text (1–12000 chars). For progress, blocker or result include reply_to from the incoming task. Queued is not execution. Check remote_list by link_id and message_id. 403 unauthorized, 409 conflict. Reuse the identical request ID on uncertain submission.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/remote',resource:'remote',operations:['send'],keywords:['跨实例派工','远程实例回传'],description:'Use agents.remote_send with link_id, request_id, intent, text (1–12000 chars). For progress, blocker or result include reply_to from the incoming task. Paired delivery to an owning admin’s Freehand project agent allows host commands without approval. Queued is not execution. Check remote_list by link_id and message_id. 403 unauthorized, 409 conflict. Reuse the identical request ID on uncertain submission.',
         request:{link_id:{type:'string',required:true,description:'UUID from remote_list.'},request_id:{type:'string',required:true,description:'Unique per link, 1–100 letters, digits, underscores or hyphens.'},intent:{type:'string',required:true,description:'task, note, progress, blocker or result.'},text:{type:'string',required:true},reply_to:{type:'string',required:false,description:'Original incoming task UUID, at most one final result.'}},
         response:{message_id:'Stable message UUID.',status:'queued, submitted, inbox, unknown or rejected.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox', resource: 'message', operations: ['inbox'],keywords:['查看协作收件箱', '收取子 agent 回传结果', '读取子任务阻塞'],description:'Read the current agent’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent agent.',
@@ -1188,7 +1188,7 @@ export function getAgentApiContract() {
       'Batch input example: POST /api/sessions/:id/input with '+JSON.stringify({input:'one\n\ntwo',source:'conversation',client_id:'unique-batch-id',batch:[{length:3,attachments:0},{length:3,attachments:0}]}),
       'GET /api/notifications?filter=unread excludes notices from explicitly closed agents. A failed deletion still offers cleanup retry.',
       'Notification reply example: POST /api/sessions/:id/input with '+JSON.stringify({input:'Use the isolated environment',source:'conversation',client_id:'notification-reply-id',expected_native_id:'opaque-native-id',expected_environment_id:'native'}),
-      'Freehand host access requires the owning admin’s direct web input. Never impersonate browser input. See agent-docs references/sessions.md.',
+      'Freehand host access requires the owning admin’s web input or verified project automation (owned project handoffs, paired deliveries or project schedules). Never impersonate browser input. See agent-docs references/sessions.md.',
       'POST /api/sessions/:id/input submits managed input. Check the receipt before retrying.',
     ],
     operationalGuidance: {
@@ -1775,7 +1775,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const initial=getSession(id);
     if (!initial||!canAccessAgentSession(req.user!.id,initial)) return reply.code(404).send({error:'Session not found'});
     const clientId=req.body?.client_id;
-    const handoff=agentDocsHandoff(id,req.user!.id,clientId);
+    const delivery=agentDocsHandoff(id,req.user!.id,clientId);
+    const handoff=delivery?.paired ? undefined : delivery;
     if(initial.parent_session_id&&!handoff)return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR,submission:'rejected'});
     const input = req.body?.input;
     if (typeof input !== 'string' || (!input.trim() && !(Array.isArray(req.body?.attachments) && req.body.attachments.length)) || Buffer.byteLength(input) > MAX_INPUT_BYTES) return reply.code(400).send({error:'input must be text of at most 64 KiB, with text or at least one attachment'});
@@ -1802,7 +1803,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const guarded=req.body?.source==='conversation'&&!conversationQuestionReply(input);
     const guardPayload={input,attachments,batch:req.body?.batch??null};
     const guardToken=req.body?.guard_token;
-    const browserInput=!handoff&&isBrowserInput(req);
+    const browserInput=!delivery&&isBrowserInput(req);
     const guardOptions={browserInput:browserInput&&!afterCurrentTurn};
     if(target&&guarded){
       const check=await checkSendGuardSubmission(target,req.user!.id,guardPayload,guardToken,guardOptions);
@@ -1889,15 +1890,24 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             }
             if(message_id)bindInputSourceMessage(id,handoff.clientId,message_id);
           }
-          const directBrowser = browserInput && guarded && !report && !batch &&
-            !afterCurrentTurn && !switchedAccount && adapter.input.browserInput && isBrowserInput(req)
+          // Only server-side delivery context can authorize a project handoff.
+          // Channel tabs have no owned source project. Never infer trust from text or client IDs.
+          const projectAutomation = adapter.input.supportsProjectAutomation && bound.project_id && delivery &&
+            (delivery.paired || (delivery.projectSourceId && getDb().prepare(`
+              SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
+              WHERE s.id=? AND s.created_by_user_id=? AND p.owner_id=? AND s.private_knowledge_state IS NOT 'isolated'
+            `).get(delivery.projectSourceId,req.user!.id,req.user!.id)))
+            ? {userId:req.user!.id,projectId:bound.project_id} : undefined;
+          const directBrowser = browserInput && !report && !afterCurrentTurn &&
+            (bound.project_id || (guarded && !batch && !switchedAccount)) && adapter.input.browserInput && isBrowserInput(req)
             ? adapter.input.browserInput(context) : undefined;
           const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input,
             !bound.project_id && browserInput, !!directBrowser) : undefined;
           let native;
           try {
             native=await adapter.input.submit(context,text,identity,files,
-              handoff?{immediate:true}:afterCurrentTurn?{afterCurrentTurn}:directBrowser?{directBrowser}:undefined);
+              projectAutomation ? {projectAutomation,immediate:true} :
+              handoff ? {immediate:true} : afterCurrentTurn ? {afterCurrentTurn} : directBrowser ? {directBrowser} : undefined);
             if (!native) channelReceipt?.(true);
           } catch (error) {
             channelReceipt?.((error as {submission?:string})?.submission==='rejected');

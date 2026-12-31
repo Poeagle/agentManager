@@ -1,5 +1,5 @@
 import type { ConversationImage } from '../../conversation-attachments.js';
-import type { AgentContext, DirectBrowserInput } from '../types.js';
+import type { AgentContext, DirectBrowserInput, VerifiedExecutionInput } from '../types.js';
 import type { Gateway } from './provider.js';
 import type { Json, Program, Rpc } from './rpc.js';
 import type { ConversationInteraction } from '../../conversation-interactions.js';
@@ -46,7 +46,8 @@ export type Setup = {
 };
 export interface Driver {
   /** A change of execution privileges requires a fresh process before the next input. */
-  executionMode?(context: AgentContext, actor?: string, directBrowser?: DirectBrowserInput): ExecutionMode;
+  supportsProjectAutomation?: boolean;
+  executionMode?(context: AgentContext, actor?: string, executionInput?: VerifiedExecutionInput): ExecutionMode;
   browserInput?(context: AgentContext): DirectBrowserInput | undefined;
   /** Receives validated files by reference and raster images as native blocks. */
   supportsAttachments?: boolean;

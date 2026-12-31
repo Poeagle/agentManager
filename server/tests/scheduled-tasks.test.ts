@@ -1186,6 +1186,26 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect(submit.mock.calls[0].slice(0,2)).toEqual([expect.objectContaining({nativeId}), 'inspect']);
     expect(dispatch).not.toHaveBeenCalled();
   });
+  it('binds Freehand scheduled execution to the owner and project without browser authority',async()=>{
+    const db=getDb();
+    const admin=db.prepare("SELECT owner_id FROM projects WHERE id='project-1'").pluck().get() as string;
+    const headers={cookie:'agentmanager_session='+createAuthSession(admin)};
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
+      VALUES ('scheduled-fh','project-1','Work','running','session','freehand','native-fh',?)`).run(admin);
+    manager.getSession.mockReturnValue(db.prepare("SELECT * FROM sessions WHERE id='scheduled-fh'").get() as any);
+    const adapter=getAgent('freehand');
+    vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
+    const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+    const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers,payload:{
+      project_id:'project-1',name:'Freehand schedule',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',
+      target_type:'existing',target_session_id:'scheduled-fh',
+    }});
+    expect(created.statusCode,created.body).toBe(200);
+    const result=await app.inject({method:'POST',url:'/api/scheduled-tasks/'+created.json().task.id+'/run',headers});
+    expect(result.json().run.status,result.body).toBe('success');
+    expect(submit.mock.calls[0][4]).toEqual({projectAutomation:{userId:admin,projectId:'project-1'}});
+  });
+
   it('does not send or leave source metadata when a managed target cannot accept an identified input',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('unbound','project-1','Work','running','session','claude',?)").run(ownerId);
     manager.getSession.mockReturnValue({id:'unbound',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:'claude'});

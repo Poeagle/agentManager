@@ -330,7 +330,7 @@ export function agentDocsEnvironment(session:AgentSession) {
   };
 }
 
-interface HandoffInput { targetId: string; userId: string; clientId: string; label: string }
+interface HandoffInput { targetId: string; userId: string; clientId: string; label: string; projectSourceId?: string; paired?: boolean }
 const handoffInput = new AsyncLocalStorage<HandoffInput>();
 
 /** Attribute platform-routed input without accepting sender identity in public request data. */

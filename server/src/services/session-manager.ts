@@ -1,4 +1,4 @@
-import type {DirectBrowserInput,IdleLaunch} from './agents/types.js';
+import type {VerifiedExecutionInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
@@ -141,7 +141,7 @@ export function createSession(
   return db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Session;
 }
 
-async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | DirectBrowserInput): Promise<void> {
+async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
   if (isManagedAgentActive(sessionId)) return;
   const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
@@ -173,7 +173,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   throw Error('此会话需要托管引擎');
 }
 
-export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | DirectBrowserInput): Promise<void> {
+export function spawnSession(sessionId: string, projectPath: string, task: string, cliType: string = 'claude',initialClientId?:string,prepared?:IdleLaunch,sender?:string | VerifiedExecutionInput): Promise<void> {
   return runSessionLifecycle(
     sessionId,
     () => spawnSessionUnlocked(sessionId, projectPath, task, cliType,initialClientId,prepared,sender),

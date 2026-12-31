@@ -570,6 +570,7 @@ function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typ
 }
 
 interface HandoffSubmission {
+  projectSourceId?: string;
   targetId: string;
   userId: string;
   clientId: string;
@@ -643,7 +644,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
 }
 
 async function submitHandoff(app: Parameters<typeof platformApi>[0], input: HandoffSubmission, scope?: Scope) {
-  const submit = (text:string,native:string,environment=input.environment) => withAgentDocsHandoff(input, () =>
+  const submit = (text:string,native:string,environment=input.environment) => withAgentDocsHandoff({...input, projectSourceId: scope?.source.project_id ? scope.source.id : input.projectSourceId}, () =>
     platformApi(app, input.userId, 'POST', `/api/sessions/${encodeURIComponent(input.targetId)}/input`, {
       input: text, source: 'conversation', client_id: input.clientId, expected_native_id: native,
       expected_environment_id:environment,
@@ -749,7 +750,7 @@ export async function relayChildAgentAttention(app: Parameters<typeof platformAp
     const target = ownedTab(scope, parent.id), targetNative = target && nativeConversationId(target);
     if (!target || !targetNative || !agentDocsAllowed(target, 'write') || deliveryBlocked(target, target.id)) return;
     const wake = `子 Agent 有待协调事项。用 agents 的 read_message 读取 message_id=${id}，按协作协议处理。MCP 未加载时用 agent-docs 的 read-message。`;
-    const receipt = await submitHandoff(app, { targetId: target.id, userId: scope.userId, clientId: id, label, native: targetNative,
+    const receipt = await submitHandoff(app, { targetId: target.id, userId: scope.userId, clientId: id, label, native: targetNative, projectSourceId: child.id,
       text: handoffText(child.id, id, wake, task?.id, !!target.parent_session_id), environment: target.agent_environment_id || 'native' });
     if (receipt.status === 'submitted' || receipt.status === 'queued')
       db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, id);
@@ -785,7 +786,7 @@ function wakeBatchParent(app: Parameters<typeof platformApi>[0], batch: AgentDoc
       return { status: 'rejected', reason: '来源或父 agent 权限已变化' };
     const blocked = deliveryBlocked(target, target.id);
     if (blocked) return { status: 'rejected', reason: blocked };
-    return submitHandoff(app, { targetId: target.id, userId: target.created_by_user_id, clientId, label,
+    return submitHandoff(app, { targetId: target.id, userId: target.created_by_user_id, clientId, label, projectSourceId: scope ? undefined : target.id,
       text: !scope && target.parent_session_id ? `${childAgentInstructions()}\n\n${text}` : text,
       native: current.native_id, environment: current.environment_id }, scope);
   });

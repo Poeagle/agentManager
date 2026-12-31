@@ -336,7 +336,8 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
     }
       const clientId=randomUUID();
       rememberInputSource(session.id,clientId,{kind:'scheduled',label:task.name},task.dispatchRunId);
-      await sessionManager.spawnSession(session.id, projectPath, task.prompt, cliType,clientId);
+      const execution = getAgent(cliType).input.supportsProjectAutomation ? {userId:task.user_id,projectId} : undefined;
+      await sessionManager.spawnSession(session.id, projectPath, task.prompt, cliType,clientId,undefined,execution);
     return session.id;
   } catch (error) {
     if (!(error instanceof AgentSubmissionError && error.submission==='unknown')) failSessionSpawn(session.id);
@@ -513,7 +514,9 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
         try {
           const result = await (adapter.input.supportsFollowUp
             ? adapter.input.submit(context,prompt,clientId,undefined,{afterCurrentTurn:true})
-            : adapter.input.submit(context,prompt,clientId));
+            : task.project_id && adapter.input.supportsProjectAutomation
+              ? adapter.input.submit(context,prompt,clientId,undefined,{projectAutomation:{userId:task.user_id,projectId:task.project_id}})
+              : adapter.input.submit(context,prompt,clientId));
           if (!result) channelReceipt?.(true);
           return result;
         } catch (error) {

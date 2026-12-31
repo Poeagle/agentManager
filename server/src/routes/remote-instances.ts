@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastif
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { findUserById, managedTabTransport, readSessionCookie } from '../auth.js';
-import { agentDocsAllowed } from '../services/agent-docs.js';
+import { agentDocsAllowed, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
 import { getSession } from '../services/session-manager.js';
 import { isSessionTabPermanentlyClosed, savedSessionTabName } from '../services/session-tabs.js';
@@ -91,7 +91,9 @@ export const remoteInstanceRoutes: FastifyPluginAsync = async (app) => {
       const session = getSession(tab);
       if (!session || !allowed(owner, tab)) return 'rejected';
       try {
-        const receipt = await platformApi(
+        const receipt = await withAgentDocsHandoff({
+          targetId: tab, userId: owner, clientId: client_id, label: '远程实例', paired: true,
+        }, () => platformApi(
           app,
           owner,
           'POST',
@@ -103,7 +105,7 @@ export const remoteInstanceRoutes: FastifyPluginAsync = async (app) => {
             expected_native_id: nativeConversationId(session) || undefined,
             expected_environment_id: session.agent_environment_id || 'native',
           },
-        );
+        ));
         return receipt?.status === 'submitted' || receipt?.status === 'queued' ? 'submitted' : 'unknown';
       } catch (e) {
         if (e instanceof PlatformApiError) {

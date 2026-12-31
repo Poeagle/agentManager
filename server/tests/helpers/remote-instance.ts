@@ -54,7 +54,11 @@ function inspect(token: string) {
     });
   });
 }
-getAgent('claude').input.submit = async (_ctx, input) => {
+// Opt the fixture into the project-only dispatch contract.
+getAgent('claude').input.supportsProjectAutomation = true;
+let verifiedProject = false;
+getAgent('claude').input.submit = async (_ctx, input, _clientId, _attachments, options) => {
+  verifiedProject = options?.projectAutomation?.userId === user && options.projectAutomation.projectId === 'p' && !options.directBrowser;
   submissions.push(input);
   if (input.endsWith('drop-ack')) {
     for (const socket of app.websocketServer.clients) socket.terminate();
@@ -111,7 +115,8 @@ process.on('message', async (action) => {
   } else if (action === 'disable') {
     getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(user);
     process.send!('done');
-  } else if (action === 'submitted') process.send!(submissions);
+  } else if (action === 'verified') process.send!(verifiedProject);
+  else if (action === 'submitted') process.send!(submissions);
 });
 process.send({
   origin,

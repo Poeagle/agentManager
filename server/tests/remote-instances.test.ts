@@ -134,6 +134,7 @@ it('pairs independent servers, authorizes only selected agents and delivers each
         .status,
     ).toBe(409);
     expect(await b.control('submitted')).toEqual([expect.stringContaining('Run a fixture')]);
+    expect(await b.control('verified')).toBe(true);
     const progress = await b.call('remote_send', {
       ...task,
       text: 'encrypted fixture',

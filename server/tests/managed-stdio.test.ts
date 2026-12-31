@@ -16,7 +16,7 @@ import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { captureTabConversationMemory, listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { ensureSuperAgentWorkspace, tabFileDirectory, tabStoragePath } from '../src/services/tab-storage.js';
 import { loadRecentPromptContext } from '../src/services/prompt-context.js';
-import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { agentDocsLaunch, withAgentDocsHandoff } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { freehand, freehandCodec } from '../src/services/agents/freehand/driver.js';
 import { openCode } from '../src/services/agents/opencode/driver.js';
@@ -1836,6 +1836,39 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(await engine.input.submit(c,'background')).toBe(true);
     await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
     expect(launches().at(-1)?.executionMode).toBe('sandbox');
+  });
+  if (agent === 'freehand') it('runs owned project automation on the host after a sandbox worker, then drops access', async () => {
+    getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session,project_path:db.dir},{actorUserId:user});
+    const mode = () => vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
+      .filter(setup=>setup.context.nativeId===c.nativeId).at(-1)?.executionMode;
+    let frame: AgentStreamSnapshot | undefined;
+    const stop = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+    try {
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(mode()).toBe('sandbox');
+      const post = (client_id:string) => app.inject({method:'POST',url:'/api/sessions/'+session.id+'/input',headers:{cookie},
+        payload:{source:'conversation',client_id,input:'approve'}});
+      const child = manager.createSession(db.dir,'child','test',agent,user,'session',session.id);
+      const reply = await withAgentDocsHandoff({targetId:session.id,userId:user,clientId:'blocker',label:'child',projectSourceId:child.id},
+        async()=>post('blocker'));
+      expect(reply.statusCode,reply.body).toBe(202);
+      expect(mode()).toBe('host');
+      await vi.waitFor(()=>expect(frame?.messages.at(-1)?.text).toBe('approved'));
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(await engine.input.submit({...c,actorUserId:undefined},'approve','schedule',[],{projectAutomation:{userId:user,projectId:"test"}})).toBe(true);
+      await vi.waitFor(()=>expect(frame?.messages.filter(m=>m.text==='approved')).toHaveLength(2));
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(mode()).toBe('host');
+      const channel = await withAgentDocsHandoff({targetId:session.id,userId:user,clientId:'remote-fake',label:'channel'},
+        async()=>post('remote-fake'));
+      expect(channel.statusCode,channel.body).toBe(202);
+      await vi.waitFor(()=>expect(frame?.interactions).toHaveLength(1));
+      expect(mode()).toBe('sandbox');
+      await stop.respond(frame!.interactions[0].id,{decision:'decline'});
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+    } finally { stop(); }
   });
   if (agent === 'freehand') it('auto-approves private browser commands across turns but prompts a worker with the same actor', async () => {
     const sql = getDb();

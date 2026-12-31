@@ -267,11 +267,13 @@ export const freehand: Driver = {
     const actor = context.actorUserId;
     if (actor && (context.session.project_id || privateWorkspace(context, actor))) return {userId:actor};
   },
-  executionMode(context, actor, directBrowser) {
+  supportsProjectAutomation: true,
+  executionMode(context, actor, input) {
     const { session, projectPath } = context;
-    if (!actor || directBrowser?.userId !== actor || session.private_knowledge_state === 'isolated' ||
+    if (!actor || input?.userId !== actor || session.private_knowledge_state === 'isolated' ||
         actor !== session.created_by_user_id || !projectPath) return 'sandbox';
-    if (!session.project_id) return workspaceMode(context, actor, directBrowser);
+    if ('projectId' in input && (!session.project_id || input.projectId !== session.project_id)) return 'sandbox';
+    if (!session.project_id) return workspaceMode(context, actor, input);
     const owner = getDb().prepare(`
       SELECT 1 FROM projects p JOIN users u ON u.id=p.owner_id
       WHERE p.id=? AND p.path=? AND p.owner_id=? AND u.role='admin' AND u.disabled=0

@@ -811,7 +811,15 @@ export interface AgentEnvironmentPort {
 export interface DirectBrowserInput {
   readonly userId: string;
 }
+/** Bound by the server to an authenticated automation dispatch. Never a browser or channel grant. */
+export interface ProjectAutomationInput {
+  readonly userId: string;
+  readonly projectId: string;
+}
+export type VerifiedExecutionInput = DirectBrowserInput | ProjectAutomationInput;
 export interface AgentInputPort {
+  /** Recheck project ownership for platform-routed work on every submission. */
+  supportsProjectAutomation?: boolean;
   /** Derive a per-submit identity only for verified browser input. Keep its channel reply on the web. */
   browserInput?(context: AgentContext): DirectBrowserInput | undefined;
   /** Submit preserves platform-generated UUIDs in live and durable message identities. */
@@ -835,7 +843,7 @@ export interface AgentInputPort {
     text: string,
     clientId?: string,
     attachments?: ConversationAttachment[],
-    options?: {afterCurrentTurn?: boolean; immediate?: boolean; directBrowser?: DirectBrowserInput},
+    options?: {afterCurrentTurn?: boolean; immediate?: boolean; directBrowser?: DirectBrowserInput; projectAutomation?: ProjectAutomationInput},
   ): Promise<boolean | "queued">;
 }
 export interface AgentQuestionAnswer {
@@ -974,7 +982,7 @@ export interface AgentLaunchPort {
     task: string,
     resume?: boolean,
     initialClientId?: string,
-    directBrowser?: DirectBrowserInput,
+    executionInput?: VerifiedExecutionInput,
   ): Promise<AgentLaunchPlan>;
 }
 export interface AgentCommandPort {

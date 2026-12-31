@@ -4,7 +4,7 @@ import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
-import { capabilities, type AgentContext, type DirectBrowserInput, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
+import { capabilities, type AgentContext, type VerifiedExecutionInput, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
 import { contextDetails } from './context-breakdown.js';
 import { Journal, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
@@ -126,7 +126,7 @@ export function stdioAdapter(
     await release(c);
     purge(id, c);
   }
-  async function launch(c: AgentContext, resume = false, requested?: ModelPreference, signal?: AbortSignal, directBrowser?: DirectBrowserInput) {
+  async function launch(c: AgentContext, resume = false, requested?: ModelPreference, signal?: AbortSignal, executionInput?: VerifiedExecutionInput) {
     if (draining) throw Error('服务正在关闭，未启动会话');
     if (!c.projectPath || !c.session.id || !c.session.created_by_user_id)
       throw Error('缺少会话身份或工作目录');
@@ -174,7 +174,7 @@ export function stdioAdapter(
         for (const changed of changes.get(k) ?? []) changed();
       });
       live.set(handle, runtime);
-      await runtime.start(signal, c.actorUserId, directBrowser);
+      await runtime.start(signal, c.actorUserId, executionInput);
       return runtime;
     } catch (error) {
       if (live.get(handle) === runtime) live.delete(handle);
@@ -276,16 +276,16 @@ export function stdioAdapter(
           return { error: '无权使用所选 Provider 或模型配置不可用' };
         return { preference: { model: s.model_id || p.defaultModel, effort: s.reasoning_effort || '' } };
       },
-      prepare: async (c, task, resume, clientId, directBrowser) => {
+      prepare: async (c, task, resume, clientId, executionInput) => {
         const blank = !resume && !task && c.engineTransfer?.sourceNativeId
           ? await standby.fresh(c, c.engineTransfer.preference) : undefined;
-        const runtime = blank ?? await launch(c, resume, c.engineTransfer?.preference, undefined, directBrowser);
+        const runtime = blank ?? await launch(c, resume, c.engineTransfer?.preference, undefined, executionInput);
         const nativeId = runtime.context.nativeId!;
         if (!resume && task.trim()) {
           const identity = clientId ?? randomUUID();
           const initialMessageId = messageId(identity);
           try {
-            await runtime.submit(task, initialMessageId, identity, c.actorUserId, [], directBrowser);
+            await runtime.submit(task, initialMessageId, identity, c.actorUserId, [], executionInput);
           } catch (e) {
             await discard(runtime.context);
             throw e;
@@ -408,6 +408,7 @@ export function stdioAdapter(
     input: {
       supportsIdleHandoff: true,
       browserInput: driver.browserInput,
+      supportsProjectAutomation: driver.supportsProjectAutomation,
       supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
       supportsInitialClientIdentity: true,
@@ -415,11 +416,14 @@ export function stdioAdapter(
       submit: async (c, text, clientId, attachments, options) => {
         if (draining || (attachments?.length && !driver.supportsAttachments) || options?.afterCurrentTurn) return false;
         provider(source, c);
+        const automation = driver.supportsProjectAutomation ? options?.projectAutomation : undefined;
+        const executionInput = automation ?? options?.directBrowser;
+        const actor = c.actorUserId ?? automation?.userId;
         const runtime =
           get(c) ??
           (await launch(
-            { ...c, ...(await (await import('../session.js')).sessionPlatformTools(c.session)) },
-            true, undefined, undefined, options?.directBrowser,
+            { ...c, actorUserId:actor, ...(await (await import('../session.js')).sessionPlatformTools(c.session)) },
+            true, undefined, undefined, executionInput,
           ));
         const identity = clientId ?? randomUUID();
         if (attachments?.some(item => item.kind === 'image')) {
@@ -427,7 +431,7 @@ export function stdioAdapter(
           if (inputs?.length && !inputs.includes('image'))
             throw new AgentSubmissionError('当前模型不支持图片，请切换到支持图片输入的模型', 'rejected');
         }
-        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId, attachments, options?.directBrowser);
+        const accepted = await runtime.submit(text, messageId(identity), identity, actor, attachments, executionInput);
         if (accepted && c.actorUserId) void warmFresh(c).catch(() => {});
         return accepted;
       },
