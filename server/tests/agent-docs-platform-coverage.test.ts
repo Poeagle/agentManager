@@ -137,6 +137,17 @@ it('keeps manual cross-agent searches while blocking agent reads through ordinar
   }finally{history.mockRestore();}
 });
 
+it('finds direct dispatch and creation without a cleanup prerequisite', async () => {
+  const headers = { authorization: 'Bearer ' + memberToken };
+  for (const [q, path] of [['直接派工', 'messages'], ['直接创建 agent', 'tabs']]) {
+    const endpoint_id = 'POST /api/agent-docs/' + path;
+    const search = await app.inject({ url: '/api/agent-docs/apis', query: { q, method: 'POST', limit: '1' }, headers });
+    expect(search.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+    const detail = await app.inject({ url: '/api/agent-docs/apis', query: { endpoint_id }, headers });
+    expect(detail.json().endpoint.description).toContain('No prior child cleanup is required');
+  }
+});
+
 it('discovers injected context and applies session access to startup and continuation requests', async () => {
   const endpoint_id = 'GET /api/sessions/:id/conversation';
   const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});

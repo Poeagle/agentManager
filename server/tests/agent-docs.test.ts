@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { mkdir, readFile, readdir, symlink, truncate, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -37,6 +38,7 @@ import { platformRecordGuidance, platformTurnNotices } from '../src/shared/conve
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { saveManagedKnowledgeContext, sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
 import { claudeRuntime, ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
+import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
 import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
@@ -3477,16 +3479,23 @@ it('delivers several sources immediately in receipt order and routes each reply 
   expect((await app.inject({ url: base + '/operations/request-a', headers: header('dev-one') })).json()).toEqual(dispatch);
 });
 
-it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed children before %s can dispatch again', async (parent, parentAgent) => {
-  const child = 'test';
-  const otherTarget = parent === 'dev-one' ? 'dev-two' : 'dev-one';
+it.each(handoffAgents)('lets %s dispatch and create without first reviewing completed children', async parentAgent => {
+  const parent = 'dispatch-parent', child = 'test', otherTarget = 'dev-two';
+  tab(parent, owner, 'p', parentAgent);
+  if (getAgent(parentAgent).environment?.choices) {
+    writeAgentManagement('codex', { defaults: {}, providers: [{
+      id: 'fixture', name: 'Fixture', enabled: true, kind: 'responses',
+      fields: { models: ['model1'], defaultModel: 'model1', protocol: 'responses', baseUrl: 'http://127.0.0.1:1/v1' },
+    }] });
+    getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+      .run('agent_management_codex_provider_secret:fixture', sealAgentSecret(randomUUID(), 'codex-provider:fixture'));
+    getDb().prepare("UPDATE sessions SET agent_environment_id='provider:fixture' WHERE id=?").run(parent);
+  }
   getDb().prepare('UPDATE sessions SET parent_session_id=? WHERE id=?').run(parent, child);
-  vi.spyOn(getAgent('claude').runtime, 'read').mockResolvedValue({
-    state:'idle', source:'fixture', session_id:native, observed_at:'2026-12-02T13:12:00.000Z',
-    last_activity_at:null, reason:'',
+  const submissions = [...new Set(['claude', 'codex', parentAgent])].map(agent => {
+    mockHandoffState(agent, 'idle');
+    return vi.spyOn(getAgent(agent).input, 'submit').mockResolvedValue(true);
   });
-  const claude = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
-  const codex = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);
   const spawn = vi.spyOn(manager, 'spawnSession').mockImplementation(async id => {
     getDb().prepare("UPDATE sessions SET status='running',native_session_id=? WHERE id=?").run(native, id);
   });
@@ -3502,51 +3511,48 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
   const returned = (await post(child, '/messages', { request_id: 'first-result', reply_to: taskId, text: '验收完成', intent: 'result' })).json();
   const review = { task_message_id: taskId, result_message_id: returned.result.results[0].message_id };
 
-  const children = (await app.inject({ url: base + '/tabs?children=true', headers: header(parent) })).json();
-  expect(children.tabs).toContainEqual(expect.objectContaining({ tab_id: child, state:'idle', session_status:'running', cleanup_review: review }));
   expect((await post(parent, '/messages', assign)).json()).toEqual(sent);
-  const { batch_id: batchId } = (await post(parent, '/batches', { request_id: 'second-batch' })).json().result;
+  const supportsBatch = getAgent(parentAgent).input.supportsImmediate;
+  const batchId = supportsBatch
+    ? (await post(parent, '/batches', { request_id: 'second-batch' })).json().result.batch_id
+    : undefined;
+  if (supportsBatch) expect(batchId).toEqual(expect.any(String));
   const task = { request_id: 'second-task', target_tab_ids: [otherTarget], batch_id: batchId, text: '核对回归', intent: 'task' };
   const create = { request_id: 'new-child', name: '独立验收', initial_message: '检查窄屏', batch_id: batchId };
-  for (const [path, payload] of [['/messages', task], ['/tabs', create]] as const) {
-    const blocked = await post(parent, path, payload);
-    expect(blocked.statusCode).toBe(409);
-    expect(blocked.json()).toMatchObject({
-      code: 'child_cleanup_required', state: 'not_started',
-      cleanup_candidates: [{ tab_id: child, state:'idle', session_status:'running', cleanup_review: review }],
-    });
-    expect((await app.inject({ url: base + '/operations/' + payload.request_id, headers: header(parent) })).statusCode).toBe(404);
-  }
-  const blockedCall = { tool: 'agents', arguments: { action: 'create', ...create } };
-  const mixed = await post(parent, '/invoke-batch', { calls: [
-    blockedCall,
-    ...Array.from({ length: 31 }, () => ({ tool: 'misspelled', arguments: { action: 'list' } })),
-  ] });
-  expect(mixed.json().results[0]).toMatchObject({
-    status:'rejected', result:{state:'not_started',code:'child_cleanup_required',cleanup_candidates:[{tab_id:child}]},
-  });
-  const abbreviated = await post(parent, '/invoke-batch', {calls:Array(32).fill(blockedCall)});
-  expect(abbreviated.json().results.at(-1)).toMatchObject({
-    status: 'rejected', truncated: true, result: { state: 'not_started', code: 'child_cleanup_required' },
-  });
-  const batch = await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) });
-  expect(batch.json().task_count).toBe(0);
-  expect(spawn).not.toHaveBeenCalled();
-  expect(kill).not.toHaveBeenCalled();
-  expect(claude.mock.calls.length + codex.mock.calls.length).toBe(2);
-
-  const retained = await post(parent, '/messages', { ...task, retain_child_tab_ids: [child] });
-  expect(retained.json().result.results[0].status).toBe('submitted');
-  expect(manager.getSession(child)?.status).toBe('running');
-  const closed = await post(parent, '/tabs/' + child + '/delete', { request_id: 'close-returned' });
-  expect(closed.json()).toMatchObject({ result: { status: 'closed', history_status: 'retained' } });
+  const sentAgain = await post(parent, '/messages', task);
+  expect(sentAgain.statusCode).toBe(200);
+  expect(sentAgain.json().result.results[0].status).toBe('submitted');
   const created = await post(parent, '/tabs', create);
-  expect(created.json()).toMatchObject({ result: { launch_status: 'ready', initial_message_status: 'submitted' } });
+  expect(created.statusCode).toBe(200);
+  expect(created.json(), created.json().result.reason).toMatchObject({ result: { launch_status: 'ready', initial_message_status: 'submitted' } });
   expect(manager.getSession(created.json().result.tab_id)?.cli_type).toBe(parentAgent);
+
+  const replay = await post(parent, '/invoke-batch', { calls: [
+    { tool: 'agents', arguments: { action: 'send', ...task } },
+    { tool: 'agents', arguments: { action: 'create', ...create } },
+  ] });
+  expect(replay.json().results).toMatchObject([{ result: sentAgain.json() }, { result: created.json() }]);
+  if (supportsBatch) {
+    const batch = await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) });
+    expect(batch.json().task_count).toBe(2);
+  }
+  expect(spawn).toHaveBeenCalledTimes(1);
+  expect(kill).not.toHaveBeenCalled();
+  expect(submissions.flatMap(submit => submit.mock.calls)).toHaveLength(4);
+  expect(manager.getSession(child)?.status).toBe('running');
+  const children = (await app.inject({ url: base + '/tabs?children=true', headers: header(parent) })).json();
+  expect(children.tabs).toContainEqual(expect.objectContaining({ tab_id: child, state:'idle', session_status:'running', cleanup_review: review }));
+
+  const legacy = { ...task, request_id: 'legacy-task', retain_child_tab_ids: [child] };
+  const retained = await post(parent, '/messages', legacy);
+  expect(retained.json().result.results[0].status).toBe('submitted');
+  expect((await post(parent, '/messages', legacy)).json()).toEqual(retained.json());
+  const closed = await post(parent, '/tabs/' + child + '/delete', { request_id: 'close-returned', reviewed_result_id: review.result_message_id });
+  expect(closed.json()).toMatchObject({ result: { status: 'closed', history_status: 'retained' } });
   expect(manager.getSession(child)?.native_session_id).toBe(native);
 });
 
-it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('prompts %s to close the accepted child and preserves its history', async (parent, agent) => {
+it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('lets %s optionally close a reviewed idle child and preserves its history', async (parent, agent) => {
   const child = 'closeout-child';
   tab(child, owner, 'p', agent);
   getDb().prepare('UPDATE sessions SET parent_session_id=? WHERE id=?').run(parent, child);
@@ -3572,10 +3578,12 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('prompts %s to close the 
   const initial = await assign('task-before-close');
   const reviewed = await result('first-review', initial);
   const direct = submit.mock.calls.at(-1)![1];
-  expect(direct).toContain('closeout=验收后用 agents 的 close');
-  expect(direct).toContain('MCP 未加载时用 agent-docs 的 delete-tab');
-  expect(linkConversationInputs(parent, native, [{ id: 'return-echo', role: 'user', text: direct,
-    timestamp: null, client_id: reviewed }])[0].text).toBe('窄屏布局通过。');
+  expect(direct).not.toContain('closeout=');
+  expect(direct).toContain(`reply_to=${initial}`);
+  for (const text of [direct, direct.replace(']\n', ' · closeout=旧版收尾提示]\n')]) {
+    expect(linkConversationInputs(parent, native, [{ id: 'return-echo', role: 'user', text,
+      timestamp: null, client_id: reviewed }])[0].text).toBe('窄屏布局通过。');
+  }
 
   const sibling = parent === 'dev-one' ? 'dev-two' : 'dev-one';
   expect((await close(sibling, 'foreign-close', reviewed)).json().result.status).toBe('rejected');
@@ -3610,7 +3618,7 @@ it('keeps the current batch moving and leaves children with unresolved work out 
   const first = (await send('first-child-task', child, batch)).json().result.results[0].message_id;
   await post(child, '/messages', {request_id: 'done', reply_to: first, intent: 'result', text: '通过'});
   expect((await send('another-same-batch', 'dev-two', batch)).statusCode).toBe(200);
-  expect((await send('unreviewed-other-batch', 'dev-two')).statusCode).toBe(409);
+  expect((await send('outside-batch', 'dev-two')).json()).toMatchObject({ result: { results: [{ status: 'submitted' }] } });
 
   // Explicitly reusing the child makes it ineligible for cleanup until this
   // new task returns a result, even though an older task already has one.
@@ -4041,7 +4049,7 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']].flatMap(([parent, agent]) 
   if (replacedForBlocker || replacedForSummary) expect(replacedForBlocker ?? replacedForSummary).toHaveBeenCalledTimes(1);
   const wake = submit.mock.calls[1][1];
   expect(wake).toContain(batchId);
-  expect(wake).toContain('验收后立即关闭');
+  expect(wake).not.toContain('关闭');
   if (guard === 'summary') expect(parseBriefContext(wake)).toMatchObject({ context: { turns: [{input: '验收两个事项'}] } });
   expect(linkConversationInputs(parent, wakeNative, [{ id: 'batch-echo', role: 'user', text: wake, timestamp: null, client_id: batchId }]))
     .toMatchObject([{ text: wake, input_source: { kind: 'agent_handoff', label: '协作结果' } }]);

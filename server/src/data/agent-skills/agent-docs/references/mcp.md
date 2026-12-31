@@ -92,7 +92,7 @@
 
 ## 相关流程
 
-- [查询进展与派工前核查](tabs.md) · [创建、停止和关闭](lifecycle.md) · [即时投递和回传](messages.md)
+- [查询进展与按需复用](tabs.md) · [创建、停止和关闭](lifecycle.md) · [即时投递和回传](messages.md)
 - [渠道与通知](channels.md) · [查知识与授权](knowledge-use.md) · [写入知识](knowledge-write.md) · [协作命令](cli.md)
 
 ## 按需取字段
@@ -103,7 +103,7 @@
 {"action":"list","limit":5,"select":["projects.name"]}
 ```
 
-`platform_api.call` 只允许对 GET 使用 `select`，从 `data` 内部写路径，例如 `tasks.title`。定时任务和归档把 `select` 放在原工具的 `arguments` 中。保留分页游标和运行概览计数。空数组表示该页没有记录，部分行可缺少字段。路径没有匹配时检查字段名，不把错误当空列表。写入和操作回执保留完整结果。派工前仍须核对未回传任务。
+`platform_api.call` 只允许对 GET 使用 `select`，从 `data` 内部写路径，例如 `tasks.title`。定时任务和归档把 `select` 放在原工具的 `arguments` 中。保留分页游标和运行概览计数。空数组表示该页没有记录，部分行可缺少字段。路径没有匹配时检查字段名，不把错误当空列表。写入和操作回执保留完整结果。
 
 只取标识时，服务端可跳过未请求的运行状态、CLI 或文件差异检查。例如给 `agents` 传 `{"action":"list","select":["tabs.tab_id"]}`。要查实时状态，同时取 `tabs.state`。只取 `codex_account.read` 的 `details.id` 不能判断连接是否可用。核对账号占用用以下调用，只有 `verified` 为真且 `busy` 为假时才能确认空闲。
 
@@ -128,7 +128,7 @@
 
 每批最多 32 项，服务端为批量调用共享 8 个并发位。同批中按已识别的 agent 或定时任务 ID 串行处理。路径、文件名或正文里的目标未必自动识别，需保序的项设置相同的 `sequence`。顺序执行也会在前项失败后继续，不能保证事务回滚。依赖上一项成功、返回的 ID 或版本时，先核对结果再提交下一项。
 
-拼错工具名时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，有操作回执的写入查看 `result.result.status`，缩略后可用的业务状态在 `result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"` 该次派工尚未提交。单独调用以读取完整的候选列表。
+拼错工具名时该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，有操作回执的写入查看 `result.result.status`，缩略后可用的业务状态在 `result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置单独调用 `agents.controls`，传该项的 `tab_id`。
 
 32 项是单次调用数量上限。完整 result 合计最多 10,500 字节，外层回执和缩略信息另计，先容纳较小结果，回执按输入顺序排列。被截短的 `describe` 可用 `result.endpoint_id` 单独读取。读取反馈、Skill 或历史的完整正文时可从每批 4 条开始，按正文体积调整。逐项查看 `truncated`。遇到 `truncated:true` 时只对读取操作用原参数单独查询，再核对对象 ID、归属或作用域、可用的 `revision` 或 `version` 以及完整正文。写入先查原操作回执或目标状态，不能因缩略重发。
 

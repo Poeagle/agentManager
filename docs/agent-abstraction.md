@@ -492,7 +492,7 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 平台在创建子 agent 时由经过认证的来源写入 `sessions.parent_session_id`，同一次会话创建事务保存该关系。会话列表返回该字段，协作列表与回执对外使用 `parent_tab_id`。项目导航把可见子 agent 排在创建者下方，仍可逐个打开和关闭。父 agent 移除时，子 agent 继续运行并在项目层展示，创建来源仍保留。现有 agent 只有在存在可核对的创建回执时才能补上关系。子 agent 继承直接创建者的 Agent 类型和持久化 Provider 或账号绑定。协作执行选项只列该绑定支持的模型与配置，创建时拒绝跨绑定。旧会话沿用其适配器的隐式默认环境。
 
-派工方先核查直属子 agent，优先沿用任务匹配的 agent。平台根据仍可查询的协作任务和原消息回传标记 `cleanup_review`。新建 agent 和直接派工时，如果还有未决定去向的候选，返回 `child_cleanup_required`，本次操作不消耗批次名额。派工方可以沿用、关闭并保留历史，或通过 `retain_child_tab_ids` 明确保留。跨用户或项目、仍在执行或有已知待回传任务的 agent 不列为候选。
+创建 agent 和直接派工均不依赖其他子 agent 的收尾状态。派工方可按需查询直属子 agent。平台仅在查询和按结果关闭时核查相关记录，`cleanup_review` 给出近期可查任务均已回传时的任务和结果 ID。关闭时另行校验权限、运行状态和最新回传。
 
 父 agent 可用 `list-tabs --children` 查找直属子 agent，并通过 `tab-controls` 查看其当前绑定支持的模型和参数。`update-tab-controls` 复用会话设置的授权、校验、原生应用及恢复配置。局部更新核对原生会话和环境绑定，沿用目标的 Provider、账号与历史。已发出的请求继续执行，后续请求使用已确认设置。Codex Engine 支持目录列出的模型、推理强度和速度档位，Claude Harness 支持切换下一次 SDK 查询的模型。可保存但尚未应用的设置与已确认设置分别展示。
 
@@ -502,7 +502,7 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 协作约定参考 DeepSeek Harness 的持久父子关系、由平台记录发送方以及区分消息接收与工作结果。派工 agent 负责把项目目标拆成可验收的任务，协调依赖、核对证据并安排补验。Skill 的 [协作规范](../server/src/data/agent-skills/agent-docs/references/collaboration.md#派工与验收) 提供派工示例及进展、阻塞和结果的正文约定。
 
-[协作批次](../server/src/data/agent-skills/agent-docs/references/batches.md)用原任务消息关联回传。同一 agent 的多项任务分别计数。平台持久化已登记的操作、收件箱和唤醒状态，封批后收齐或到期时由原派发 agent 的 Agent 输入适配器接收一次汇总。紧急阻塞可提前通过同一适配器进入会话，派发方原生会话或账号变更时已有结果仍可在收件箱读取。直接结果和批次汇总向父 Agent 提示及时收尾。父 Agent 验收后，在汇总前关闭已空闲且无后续安排的直属子 agent。
+[协作批次](../server/src/data/agent-skills/agent-docs/references/batches.md)用原任务消息关联回传。同一 agent 的多项任务分别计数。平台持久化已登记的操作、收件箱和唤醒状态，封批后收齐或到期时由原派发 agent 的 Agent 输入适配器接收一次汇总。紧急阻塞可提前通过同一适配器进入会话，派发方原生会话或账号变更时已有结果仍可在收件箱读取。单项回传和批次汇总均保留会话，派工方可继续跟进或按需关闭。
 
 ## 远程实例
 

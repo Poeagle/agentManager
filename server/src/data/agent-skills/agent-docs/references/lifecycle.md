@@ -4,7 +4,7 @@
 
 用户可在 Dashboard 直接点击「关闭并永久删除」。服务端受理时撤销该 agent 的定时投递和分享链接，后台完成 Token 核算与独占数据清理。Agent 发起关闭时使用本页的协作入口及其回执。
 
-先按[派工前核查](tabs.md#派工前核查)确认目标和待回传工作。创建用 `agents.create`，停止直属子 agent 的指定轮次用 `agents.stop`，验收后用 `agents.close` 并传已核对的 `reviewed_result_id`。
+创建用 `agents.create`，停止直属子 agent 的指定轮次用 `agents.stop`。验收后需要关闭时用 `agents.close` 并传已核对的 `reviewed_result_id`。
 
 ## 继续原会话
 
@@ -19,7 +19,7 @@ python3 scripts/platform_api.py stop-child-turn --request-id="$request_id" \
 
 ## 创建并交付任务
 
-`POST /tabs` 对应 `create-tab`。项目 agent 省略参数时继承当前项目、引擎和账号。指定 `project_id` 可在其他授权项目创建独立 agent，同项目创建的仍为子 agent。先按[派工前核查](tabs.md#派工前核查)确认暂无合适的现有 agent，再按[资源分配](allocation.md#资源分配)选择授权的引擎、账号和模型。用有辨识度的任务或角色命名，例如 Jira 工单号。
+`POST /tabs` 对应 `create-tab`。项目 agent 省略参数时继承当前项目、引擎和账号。指定 `project_id` 可在其他授权项目创建独立 agent，同项目创建的仍为子 agent。需要自选配置时按[资源分配](allocation.md#资源分配)选择授权的引擎、账号和模型。用有辨识度的任务或角色命名，例如 Jira 工单号。
 
 ```sh
 # Codex 示例。先确认当前 Provider 支持所列配置。
@@ -48,20 +48,20 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 渠道 superAgent 处理后台事件时，按[后台回收临时 agent](channels.md#后台回收临时-agent)核验授权和清理回执。渠道跨项目创建的 agent 可以没有父 ID。
 
-单项结果、批次回传或接手已有协作后，先核对该项证据。验收通过且没有跟进或明确待命用途时，在本轮汇总前关闭空闲的直属子 agent。通过 `list-tabs --children --include-ended` 查 `cleanup_review`，用其中的 `result_message_id` 关闭：
+要关闭已验收且空闲的直属子 agent 时，先核对结果。通过 `list-tabs --children --include-ended` 查 `cleanup_review`，用其中的 `result_message_id` 关闭：
 
 ```sh
 python3 scripts/platform_api.py delete-tab --request-id="$request_id" \
   --reviewed-result-id="$result_message_id" -- "$child_tab_id"
 ```
 
-平台检查直属关系、最新结果、未回传任务、后代、当前执行与队列，关闭后保留历史。待子 Agent 的回传轮次结束前可能返回 `child_close_not_ready`。先处理其他验收项，再核对状态，用新的请求 ID 重试。仍未关闭的只记录具体原因，后续继续收尾。只把明确还有用途的 agent 保留到下次。
+平台检查直属关系、最新结果、未回传任务、后代、当前执行与队列，关闭后保留历史。待子 Agent 的回传轮次结束前可能返回 `child_close_not_ready`。如仍需关闭，核对状态后用新的请求 ID 重试。
 
 ## 关闭或删除 agent
 
 `POST /tabs/{tab_id}/delete` 对应 `delete-tab`。根据用户或项目授权确认目标，优先用 `list-tabs --include-ended` 核对名称、ID、父级与 `can_delete`。接口处理当前用户在当前项目中有权操作的其他 agent。关闭会结束目标 agent 正在进行的工作。每次只处理指定 agent。
 
-任务收尾走[验收后关闭](#验收后关闭)。以下不带结果 ID 的命令用于明确要求关闭指定 agent 的场景。
+按回传结果关闭时走[验收后关闭](#验收后关闭)。以下不带结果 ID 的命令用于明确要求关闭指定 agent 的场景。
 
 ```sh
 python3 scripts/platform_api.py delete-tab --request-id="$request_id" -- "$target_tab_id"

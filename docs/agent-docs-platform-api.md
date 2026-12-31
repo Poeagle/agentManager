@@ -134,6 +134,8 @@
 
 ## 同用户检索、工作记忆和协作验收
 
+7.72.0 起，`POST /api/agent-docs/tabs` 和 `POST /api/agent-docs/messages` 可直接[创建和派工](../server/src/data/agent-skills/agent-docs/references/collaboration.md#派工与验收)。不再因其他子 agent 已回传而返回 `child_cleanup_required`。新请求省略 `retain_child_tab_ids`，旧客户端重试仍按原参数匹配操作回执。批次容量、请求 ID 冲突等检查继续生效。`agents.list` 的 `cleanup_review` 仍供[按需关闭](../server/src/data/agent-skills/agent-docs/references/lifecycle.md#验收后关闭)使用。
+
 7.52.0 新增 Agent Docs 入口，参数与示例见[检索](../server/src/data/agent-skills/agent-docs/references/memory.md)、[工作笔记和使用结果](../server/src/data/agent-skills/agent-docs/references/knowledge-use.md#工作笔记和使用结果)和[批次](../server/src/data/agent-skills/agent-docs/references/batches.md#提前唤醒与验收)。
 
 - `GET /api/agent-docs/memory/global` 按 `q`、`category` 和可选项目或 agent 检索。`context` 用 `hit` 定位，`artifacts` 和 `artifact` 用 `tab_id` 加目录或文件相对路径分页读取。`history.search/read` 新增可选 `tab_id`。跨 agent 查阅要求本人身份、来源可使用个人知识、目标仍可访问，文件另查文件权限。游标只定位，访问时重新授权。

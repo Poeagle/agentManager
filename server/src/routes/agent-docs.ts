@@ -206,13 +206,6 @@ async function tabProgress(target: Session) {
     latest_agent_message:excerpt(latestAgent),latest_final_message:latestFinal === latestAgent ? null : excerpt(latestFinal)};
 }
 
-interface ChildCleanupOptions {
-  onlyIds?: string[];
-  excludeIds?: string[];
-  batchId?: string;
-  lockedTabId?: string;
-}
-
 const matchingTaskResult = `
   SELECT result.id FROM agent_docs_handoffs result
   WHERE result.reply_to=task.id AND result.source_tab_id=task.target_tab_id
@@ -263,13 +256,19 @@ function channelCleanupReview(scope: Scope, tab: Session, locked = false) {
   if (!db.prepare(`SELECT 1 FROM agent_docs_operations WHERE tab_id=? AND state='settled'
     AND CASE WHEN json_valid(result) THEN json_extract(result,'$.tab_id')=? AND json_extract(result,'$.launch_status')='ready' END`)
     .get(scope.source.id,tab.id)) return;
-  return db.prepare(`WITH tasks AS MATERIALIZED (
+  return completedTaskReview().get(tab.id,scope.source.id) as CleanupReview | undefined;
+}
+
+type CleanupReview = { task_message_id: string; result_message_id: string };
+
+function completedTaskReview() {
+  return getDb().prepare(`WITH tasks AS MATERIALIZED (
     SELECT task.id AS task_message_id, task.source_tab_id, task.rowid AS task_order, (${matchingTaskResult}) AS result_message_id
     FROM agent_docs_handoffs task WHERE ${trackedTask}
   )
   SELECT task_message_id,result_message_id FROM tasks
   WHERE source_tab_id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE result_message_id IS NULL)
-  ORDER BY task_order DESC LIMIT 1`).get(tab.id,scope.source.id) as {task_message_id:string;result_message_id:string}|undefined;
+  ORDER BY task_order DESC LIMIT 1`);
 }
 
 async function idleForClose(target:Session, verifyIdentity=false) {
@@ -334,7 +333,9 @@ async function availableBackgroundCloses(scope:Scope, ids?:Set<string>) {
   return ready;
 }
 
-function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {}) {
+function childCleanupReviews(scope: Scope, ids: string[], lockedTabId?: string) {
+  const reviews = new Map<string, CleanupReview>();
+  if (!ids.length) return reviews;
   const db = getDb();
   const saved = db.prepare(`
     SELECT CASE WHEN json_valid(value)
@@ -344,7 +345,8 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
   `).get(scope.userId, `project:${scope.projectId}`) as { tabs: string | null } | undefined;
   const children = db.prepare(`
     SELECT child.* FROM sessions child
-    WHERE parent_session_id=? AND created_by_user_id=? AND project_id=? AND mode='session'
+    WHERE child.id IN (SELECT value FROM json_each(?))
+    AND parent_session_id=? AND created_by_user_id=? AND project_id=? AND mode='session'
     AND (status IN ('running','detached') OR (
       status IN ('completed','failed','cancelled') AND id IN (
         SELECT json_extract(value, '$.id') FROM json_each(?) WHERE type='object'
@@ -355,37 +357,16 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
         AND descendant.status IN ('running','detached','released','pending','launching')
     )
     ORDER BY child.rowid
-  `).all(scope.source.id, scope.userId, scope.projectId, saved?.tabs ?? '[]') as Session[];
-  const completedTask = db.prepare(`
-    WITH tasks AS MATERIALIZED (
-      SELECT task.id AS task_message_id, task.source_tab_id, task.batch_id, task.rowid AS task_order,
-        (${matchingTaskResult}) AS result_message_id
-      FROM agent_docs_handoffs task WHERE ${trackedTask}
-    )
-    SELECT task_message_id, result_message_id, batch_id FROM tasks
-    WHERE source_tab_id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE result_message_id IS NULL)
-    ORDER BY task_order DESC LIMIT 1
-  `);
-  const only = options.onlyIds && new Set(options.onlyIds), excluded = new Set(options.excludeIds);
-  const present = sessionPresenter(scope.userId);
-  const candidates: Array<{tab_id: string; name: string; can_delete: boolean;
-    cleanup_review: {task_message_id: string; result_message_id: string}}> = [];
+  `).all(JSON.stringify(ids), scope.source.id, scope.userId, scope.projectId, saved?.tabs ?? '[]') as Session[];
+  const completed = completedTaskReview();
   for (const child of children) {
     const deliveryDepth = deliveryTails.get(child.id)?.depth ?? 0;
-    const ownClose = options.lockedTabId === child.id ? 1 : 0;
-    if (excluded.has(child.id) || only && !only.has(child.id) || !agentDocsTabAccessible(child)
-      || sessionRecordDeletionState(child.id) === 'pending' || deliveryDepth > ownClose) continue;
-    const completed = completedTask.get(child.id, scope.source.id) as
-      { task_message_id: string; result_message_id: string; batch_id: string | null } | undefined;
-    if (!completed || options.batchId && completed.batch_id === options.batchId) continue;
-    candidates.push({
-      tab_id: child.id, name: present(child).tab_name,
-      can_delete: agentDocsAllowed(scope.source, 'write') && agentDocsTabAccessible(child, 'write'),
-      cleanup_review: { task_message_id: completed.task_message_id, result_message_id: completed.result_message_id },
-    });
-    if (candidates.length > LIMITS.page_size) break;
+    if (deliveryDepth > Number(lockedTabId === child.id) || !agentDocsTabAccessible(child)
+      || sessionRecordDeletionState(child.id) === 'pending') continue;
+    const review = completed.get(child.id, scope.source.id) as CleanupReview | undefined;
+    if (review) reviews.set(child.id, review);
   }
-  return candidates;
+  return reviews;
 }
 
 function canControlTab(scope: Scope, target: Session) {
@@ -423,8 +404,8 @@ function recordResult(scope: Scope, requestId: string, result: Json, settled = f
 }
 
 async function mutate(scope: Scope, kind: string, input: { request_id: string }, work: () => Promise<Json>,
-  options?: { dispatch?: { batchId: string; size: number }; childReview?: ChildCleanupOptions }) {
-  const db = getDb(), dispatch = options?.dispatch;
+  dispatch?: { batchId: string; size: number }) {
+  const db = getDb();
   const requestId = input.request_id;
   const fingerprint = createHash('sha256').update(JSON.stringify([kind, input])).digest('hex');
   // Expire text separately. Retain only correlation data for long-running work.
@@ -442,38 +423,12 @@ async function mutate(scope: Scope, kind: string, input: { request_id: string },
     if (previous.fingerprint !== fingerprint) throw Object.assign(Error('同一 request_id 对应了不同请求'), { statusCode: 409 });
     return operationView(requestId, previous);
   }
-  const blocked = db.transaction(() => {
-    if (options?.childReview) {
-      const candidates = childCleanupCandidates(scope, options.childReview);
-      if (candidates.length) return {
-        request_id: requestId, state: 'not_started', code: 'child_cleanup_required',
-        error: '派工前请复核已有子 agent，优先沿用匹配的 agent，关闭已验收的 agent 或明确保留待命',
-        cleanup_candidates: candidates.slice(0, LIMITS.page_size),
-        more_cleanup_candidates: candidates.length > LIMITS.page_size,
-      };
-    }
+  db.transaction(() => {
     if (dispatch && !reserveAgentDocsBatch(dispatch.batchId, scope.source.id, dispatch.size))
       throw Object.assign(Error('批次不可登记任务：不存在、已封批、已到期或任务数已达上限'), { statusCode: 409 });
     db.prepare("INSERT INTO agent_docs_operations(tab_id,request_id,fingerprint,state,batch_id,batch_size) VALUES(?,?,?,'pending',?,?)")
       .run(scope.source.id, requestId, fingerprint, dispatch?.batchId ?? null, dispatch?.size ?? null);
   })();
-  if (blocked) {
-    // Resolve runtime after the write transaction. This is advisory evidence for review.
-    const cleanupCandidates = [];
-    for (let offset = 0; offset < blocked.cleanup_candidates.length; offset += 6) {
-      const batch = await Promise.all(blocked.cleanup_candidates.slice(offset, offset + 6).map(async candidate => {
-        const target = accessibleOwnedTab(scope.userId, candidate.tab_id, true);
-        if (!target) return null;
-        const execution = await readSessionExecutionState(target);
-        const current = accessibleOwnedTab(scope.userId, candidate.tab_id, true);
-        if (!current || !sameTabBinding(current, target)) return null;
-        return {...candidate, session_status:current.status,
-          ...(current.status === target.status ? execution : unknownSessionExecutionState)};
-      }));
-      cleanupCandidates.push(...batch.filter(candidate => candidate !== null));
-    }
-    return {...blocked, cleanup_candidates:cleanupCandidates};
-  }
   let result: Json;
   try { result = await work(); }
   catch {
@@ -528,11 +483,10 @@ function deliveryBlocked(target: Session | undefined, id: string) {
   if (observedSessionRuntime(target)?.state==='waiting_for_input') return '目标正在等待用户交互';
 }
 
-function handoffText(sourceId: string, messageId: string, text: string, replyTo?: string, child = false, closeout = false) {
+function handoffText(sourceId: string, messageId: string, text: string, replyTo?: string, child = false) {
   const fields = [`source_tab_id=${sourceId}`, `message_id=${messageId}`];
   if (replyTo) fields.push(`reply_to=${replyTo}`);
   if (child) fields.push(`child_tab=${childAgentInstructions()}`);
-  if (closeout) fields.push('closeout=验收后用 agents 的 close 立即关闭已空闲且无后续工作的子 agent。tab_id 用 source_tab_id，reviewed_result_id 用 message_id，并传 request_id。MCP 未加载时用 agent-docs 的 delete-tab --reviewed-result-id。');
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
 
@@ -755,15 +709,12 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   if (!messageId) return duplicateResult(id);
   if (batchId && intent==='task') await captureBatchMeter(messageId,target,scope.userId).catch(()=>undefined);
   if (rootTask) db.prepare('UPDATE agent_docs_handoffs SET task_key=? WHERE id=?').run(rootTask,messageId);
-  const closesChildTask = intent === 'result' && !!replyTo && source.parent_session_id === id
-    && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
-      .get(source.id, replyTo, id);
   const channelTask = intent === 'task' && channelConversationForSession(source.id);
   if (scope.channelRequestId) db.prepare('UPDATE agent_docs_handoffs SET channel_request_id=?,channel_direct=? WHERE id=?')
     .run(scope.channelRequestId,channelTask && directReply ? 1 : 0,messageId);
   const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。${directReply?'用户指定原聊天直发，正文写给用户看。':'superAgent 根据任务和回传决定下一步。仅确认已完成临时 agent 清理时在 result 加 cleanup_completed=true。'}避免敏感信息。关键进展用 intent=progress，需要立即决定用 intent=blocker，内部协调才用 intent=note。无需等待 superAgent 询问。` : text;
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
-    text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id, closesChildTask),
+    text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id),
     native: nativeConversationId(target)!,
     environment: target.agent_environment_id || 'native' }, scope);
   db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, messageId);
@@ -1511,10 +1462,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const mayDelete = !!scope.source && !backgroundCloses && agentDocsAllowed(scope.source, 'write',check);
       const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
       const mayCollaborate = !channelScope || agentDocsAllowed(scope.source,'collaborate',check);
-      const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: visible.map(row => row.current.id)})
-        .map(child => [child.tab_id, child.cleanup_review]) : []);
+      const reviews = parent && scope.source ? childCleanupReviews(scope, visible.map(row => row.current.id)) : undefined;
       const tabs = visible.map(({current,project_id,execution,progress}) => {
-        const review = reviews.get(current.id) ?? (channelScope && channelCleanupReview(channelScope, current));
+        const review = reviews?.get(current.id) ?? (channelScope && channelCleanupReview(channelScope, current));
         const agent = agentForSession(current);
         const self = current.id === scope.source?.id;
         const maySend = mayCollaborate && !self && !!nativeConversationId(current) && ['running','detached','released'].includes(current.status);
@@ -1776,9 +1726,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           recordResult(scope, input.request_id, { results });
         }));
         return { results };
-      }, { dispatch, childReview: input.intent === 'task' && input.target_tab_ids
-        ? { excludeIds: [...input.target_tab_ids, ...(input.retain_child_tab_ids ?? [])], batchId: input.batch_id } : undefined });
-      if ('cleanup_candidates' in action) return reply.code(409).send(action);
+      }, dispatch);
       if (receivedBatch) await batches.check(receivedBatch.id, receivedBatch.tab_id);
       if (dispatch) await batches.check(dispatch.batchId, scope.source.id);
       return action;
@@ -1815,7 +1763,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
             if (scope.backgroundClose) return backgroundCloseAllowed(scope,current,input.reviewed_result_id!,true);
             return agentDocsTabAccessible(current,'write') && (!channelClose || agentDocsAllowed(scope.source,'write'))
               && (channelClose ? channelCleanupReview(scope,current,true)
-                : childCleanupCandidates(scope, { onlyIds: [id], lockedTabId: id })[0]?.cleanup_review)?.result_message_id === input.reviewed_result_id;
+                : childCleanupReviews(scope, [id], id).get(id))?.result_message_id === input.reviewed_result_id;
           };
           const deferred = { ...result, code: 'child_close_not_ready', reason: '子 agent 有后续工作、状态未确认或验收结果已变化，请核对后再关闭' };
           if (!reviewed()) return deferred;
@@ -1913,9 +1861,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { ...state, ...('next_action' in result && {next_action:result.next_action}), initial_message_id: 'message_id' in result ? result.message_id : undefined, initial_message_reason: 'reason' in result ? result.reason : undefined };
         }
         return state;
-      }, { dispatch: input.batch_id ? { batchId: input.batch_id, size: 1 } : undefined,
-        childReview: { excludeIds: input.retain_child_tab_ids, batchId: input.batch_id } });
-      if ('cleanup_candidates' in action) return reply.code(409).send(action);
+      }, input.batch_id ? { batchId: input.batch_id, size: 1 } : undefined);
       if (input.batch_id) await batches.check(input.batch_id, scope.source.id);
       return action;
     });

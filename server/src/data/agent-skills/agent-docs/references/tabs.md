@@ -1,4 +1,4 @@
-# 查询 agent 与派工前核查
+# 查询 agent 与按需复用
 
 问哪些项目在跑，直接用 `projects.running`，可传 `project_id`。每页最多检查 100 个项目 agent，按项目分组返回确认执行中的 agent。返回 `checked_count`、`running_count`、`unknown_count`。有 `next_cursor` 时即使本页为空也传 `cursor` 继续，同一项目可能跨页，按 ID 合并。备用命令 `running-projects [--project-id ID] [--cursor CURSOR]`。一次调用返回执行概览，无需逐个读取会话。状态来自实时事件或已核验的原生记录，断连且无法核验时计入 `unknown_count`，不要据此断言全部空闲。只关心一个项目时传 `project_id`。需要具体工作内容再按目标查进度。
 
@@ -43,16 +43,10 @@ python3 scripts/platform_api.py read-tab -- "$target_tab_id"
 
 按每个 agent 的本轮进展、阻塞和最终回传区分执行中、待协助、待验收和已完成。缺少证据时标明待核实。
 
-## 派工前核查
+## 按需复用与关闭
 
-派工或开批前用 `list-tabs --children --include-ended`，按 `next_cursor` 查完直属子 agent。先按角色、任务依据和当前状态找适合复用的 agent，有需要再改模型参数。用 `can_receive` 核对[即时投递](messages.md#投递机制)能力和权限，提交结果以回执为准。只有找不到合适 agent 时才新建，新一批任务也可以沿用上一批的 agent。
+已知目标时直接[派工](messages.md#投递机制)，需要独立会话时直接[创建](lifecycle.md#创建并交付任务)。两者都无需先列出、关闭或声明保留已有子 agent。
 
-`cleanup_review` 包含父 agent 发出的 `task_message_id` 和收到的 `result_message_id`，表示在近期可核对的派工记录中已有结果且无待回传任务。也会提示仍显示在项目中的已结束的 agent。用 `read-message` 核对结果；需要确认是否仍在做其他工作时用 `read-tab`。核查后按用途处理：
+想找可复用的子 agent 时用 `agents.list` 加 `children:true`，或用 `list-tabs --children --include-ended` 查看包括已结束的 agent。参考 `can_receive` 判断能否接收消息，实际投递以回执为准。
 
-- **沿用。** 按[资源分配](allocation.md#资源分配)核对匹配的 agent 的设置后派工，它是本次目标，无须另行列为保留。
-- **关闭。** 已验收、无后续工作且具备权限时，用默认的 `delete-tab` 关闭并保留历史。
-- **保留。** 仍需待命、承担其他职责，或状态有待核实的 agent 继续保留。在本次派工或创建 JSON 的 `retain_child_tab_ids` 中填写已核查且需保留的 ID。
-
-创建 agent 或通过 `intent: "task"` 直接派工前，服务端会重查。若还有候选未处理，返回 HTTP 409，`code: "child_cleanup_required"`、`state: "not_started"` 和 `cleanup_candidates`。本次尚未创建 agent、投递消息或登记批次任务。候选项包含与列表一致的 `state` 和 `session_status`。按响应逐个核对，处理完可使用原 `request_id` 重新提交。若 `more_cleanup_candidates` 为真，按原列表分页继续核查。同批已分配的 agent 留到本批收尾时处理。
-
-继续任务用 [消息投递](messages.md)，需要创建、停止或关闭时见[生命周期](lifecycle.md)。
+`cleanup_review` 提供原任务的 `task_message_id` 和回传的 `result_message_id`，表示近期可查的派工均已有结果。需要[关闭并保留历史](lifecycle.md#验收后关闭)时，核对结果后将 `result_message_id` 作为 `reviewed_result_id`。保留会话无需操作。

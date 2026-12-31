@@ -28,7 +28,7 @@ python3 scripts/platform_api.py send-message
 
 不同目标需要不同内容时分别发送并使用不同请求 ID。并行任务需要等齐汇总时设置 `intent: "task"` 并附上 [`batch_id`](batches.md)。带其他 Agent 文件内容或日志时只包含当前任务需要的证据。
 
-`agents.send` 通过 `target_tab_ids` 指定接收方。`blocker` 用 `agents.reply` 并引用原消息。派工前先做[子 agent 核查](tabs.md#派工前核查)。有写权限时 `agents.read` 的 `has_unreturned_task` 会指出是否有派工待回传。即使目标空闲，待回传任务仍会阻止新派工触发简要压缩。
+`agents.send` 通过 `target_tab_ids` 指定接收方。`blocker` 用 `agents.reply` 并引用原消息。已知目标可直接发送，也可[查找可复用的 agent](tabs.md#按需复用与关闭)。有写权限时 `agents.read` 的 `has_unreturned_task` 会指出是否有派工待回传。即使目标空闲，待回传任务仍会阻止新派工触发简要压缩。
 
 目标已回复并等待通知时，原派工方用 `agents.reply` 引用目标在派工后发来的 `note`、`progress` 或 `blocker`。仅当目标有唯一一条已确认投递且来自当前派工方的待回传任务，平台才允许这条补充通知触发简要压缩。多项待回传或投递待确认时先查原回执。接收方用原委派 ID 核对任务，完成后对原委派回传一次 `result`。补充通知不结案。
 
