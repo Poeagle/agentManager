@@ -86,7 +86,7 @@ export function storedManagement(agentId: string): StoredAgentManagement {
 
 export const library = 'api-library';
 
-export function storedLibraryKeys() {
+export function storedLibraryKeys(): Array<StoredProvider & {upstreamName:string}> {
   const parents = new Map(storedManagement('api-upstreams').providers.map(p => [p.id, p]));
   return storedManagement(library).providers.flatMap(key => {
     const upstream = parents.get(String(key.fields.upstreamId));

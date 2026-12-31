@@ -1,7 +1,7 @@
 import { apiKeyProbe } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { getDb } from '../../db/index.js';
+import { getDb, mainWrite } from '../../db/index.js';
 import {
   apiAlias,
   keyInventory,
@@ -219,7 +219,7 @@ function parentFor(data: { upstreamId?: string; baseUrl?: string; id?: string })
 // grants, signed addresses, usage records and session bindings stay valid.
 export function migrateNativeApiKey(target: {baseUrl:string; name:string; opencode:string; deepseek:string}) {
   const db = getDb();
-  return db.transaction(() => {
+  return mainWrite(db, () => {
     const id = apiAlias('opencode',target.opencode);
     const since = Date.now();
     const bindings = [['codex','native'],['opencode',target.opencode],['deepseek',target.deepseek]];
@@ -259,7 +259,7 @@ export function migrateNativeApiKey(target: {baseUrl:string; name:string; openco
     const available = records.flatMap(p => Array.isArray(p.fields.availableModels) ? p.fields.availableModels : []);
     const fields: StoredProvider['fields'] = {
       upstreamId:parent.id, apiBindings:sources, protocol:'responses', models,
-      availableModels:[...new Set([...models,...available])], defaultModel:primary.fields.defaultModel,
+      availableModels:[...new Set([...models,...available])], defaultModel:native.fields.defaultModel,
       initialize:bindings.map(([agent]) => agent),
     };
     for (const field of ['providerRateMultiplier','modelRateMultipliers','providerRateSource','providerBillingSnapshot',
@@ -285,10 +285,11 @@ export function migrateNativeApiKey(target: {baseUrl:string; name:string; openco
         old.sharedKeyId = id;
         return current;
       });
-      db.prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(agent,local));
+      const removed = db.prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(agent,local));
+      if (removed.changes !== 1) fail('旧凭据未完整清除，迁移已回滚', 409);
     }
     return id;
-  })();
+  });
 }
 
 export async function changeUpstreams(body: unknown, user: string) {

@@ -449,6 +449,20 @@ it('moves only the confirmed native and local bindings to one editable library k
   expect(migrate).toThrow();
   expect(readAgentManagement(library).providers).toHaveLength(0);
   seed('deepseek','other','fixture-only');
+  // A skipped final deletion must roll back the canonical key and all earlier bindings.
+  const snapshot = () => sources.map(([agent]) => readAgentManagement(agent));
+  const before = snapshot();
+  getDb().exec(`CREATE TEMP TRIGGER skip_last_cleanup BEFORE DELETE ON settings
+    WHEN OLD.key = 'agent_management_deepseek_provider_secret:other'
+    BEGIN SELECT RAISE(IGNORE); END`);
+  try {
+    expect(migrate).toThrow(/旧凭据/);
+  } finally {
+    getDb().exec('DROP TRIGGER skip_last_cleanup');
+  }
+  expect(snapshot()).toEqual(before);
+  expect(readAgentManagement(library).providers).toHaveLength(0);
+  expect(sources.every(([agent,local]) => apiSecret(agent,local) === 'fixture-only')).toBe(true);
   expect(migrate()).toBe(id);
   expect(migrate()).toBe(id);
   expect(readAgentManagement(library).providers).toHaveLength(1);
@@ -464,6 +478,13 @@ it('moves only the confirmed native and local bindings to one editable library k
   expect(providerApiKeyConfigured('native')).toBe(true);
   expect(modelAccounts.choices(user,'provider:native','codex')[0].defaultModel).toBe('sol');
   expect(modelAccounts.choices(user,'provider:'+id,'opencode')[0].defaultModel).toBe('astra');
+  for (const [agent, defaultModel] of Object.entries({pi:'sol',freehand:'sol',opencode:'astra',deepseek:'astra'})) {
+    expect(uniqueKeyChoices(choices(agent)), agent).toMatchObject([{defaultModel}]);
+  }
+  const picker = choices('freehand');
+  expect(uniqueKeyChoices(picker).map(p=>p.id)).toEqual(['provider:'+id]);
+  expect(uniqueKeyChoices(picker,undefined,'provider:native').map(p=>p.id)).toEqual(['provider:native']);
+  expect(uniqueKeyChoices(picker.filter(p=>p.id==='provider:native')).map(p=>p.id)).toEqual(['provider:native']);
   const {writeSharedNativeCatalog} = await import('../src/services/agents/codex/management.js');
   const {readFileSync,writeFileSync} = await import('node:fs');
   const sourceFile = db.dir+'/existing.json';

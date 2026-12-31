@@ -54,7 +54,7 @@ export function accountLabel(source: string, name: string, fields?: StoredProvid
 }
 
 export function libraryKeys(): StoredProvider[] {
-  return storedLibraryKeys().map(key => ({...key, name:accountLabel(key.upstreamName,key.name,key.fields)}));
+  return storedLibraryKeys().map(({upstreamName,...key}) => ({...key, name:accountLabel(upstreamName,key.name,key.fields)}));
 }
 
 export function apiSources() {
@@ -217,8 +217,14 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
     // Wallet reports must expose every distinct credential, even with identical display names.
     const name = 'balance_group' in binding ? canonical.route : JSON.stringify([canonical.url, canonical.record.name.trim()]);
     const prior = selected.get(name);
+    if (prior && current && prior.id === current) continue;
+    // Prefer the ordinary Key for new sessions. A historical session keeps
+    // its original binding, and a restricted user can only select visible rows.
+    const migrated = canonical.agent === library && Array.isArray(canonical.record.fields.apiBindings);
     if (!prior || (current && choice.id === current) ||
-        ((!current || prior.id !== current) && prior.enabled === false && choice.enabled !== false)) selected.set(name, choice);
+        (choice.enabled !== false && (prior.enabled === false || (migrated && choice === binding)))) {
+      selected.set(name, choice);
+    }
   }
   const visible = new Set(selected.values());
   return choices.flatMap((choice) => {

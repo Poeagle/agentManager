@@ -755,6 +755,15 @@ test('shows a migrated native and two local bindings as one ordinary editable Ke
       migrateNativeApiKey({baseUrl,name:'single-key',opencode:'old-open',deepseek:'old-dsh'});
       closeDb();
     `],{cwd:join(process.cwd(),'server'),env:{...process.env,AGENTMANAGER_DB_PATH:path,CODEX_HOME:home}});
+    const checkLaunchDefaults = async (name:string) => {
+      const {agents} = await (await page.request.get('/api/projects')).json();
+      for (const [id,defaultModel] of Object.entries({pi:'sol',freehand:'sol',opencode:'astra',deepseek:'astra'})) {
+        const engine = agents.find((agent:{id:string}) => agent.id===id);
+        const matches = engine.launch_providers.filter((provider:{name:string}) => provider.name.includes(name));
+        expect(matches,id).toMatchObject([{defaultModel}]);
+      }
+    };
+    await checkLaunchDefaults('single-key');
     await page.goto('/');
     await showProviderSettings(page);
     const group = page.getByRole('region',{name:'migration.invalid',exact:true});
@@ -771,6 +780,7 @@ test('shows a migrated native and two local bindings as one ordinary editable Ke
     await page.reload();
     await showProviderSettings(page);
     await expect(group.getByRole('button',{name:'编辑 Key updated-fixture'})).toHaveCount(1);
+    await checkLaunchDefaults('updated-fixture');
     await expect(group.locator('tbody > tr').filter({hasText:/updated-fixture|single-key|old-open|old-dsh/})).toHaveCount(1);
   } finally {
     db.transaction(()=>{
