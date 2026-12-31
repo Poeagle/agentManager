@@ -118,8 +118,7 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
 
 export const freehand: Driver = {
   command,
-  mcpOnlySkills:
-    "Use freehand mcp tools agent_manager to list tools and freehand mcp call agent_manager <tool> '<JSON>' to call them. For skill.read use tool skill with action read. Direct network access is disabled.",
+  mcpOnlySkills: 'Use the agent_manager MCP server via freehand mcp. Direct network access is disabled.',
   supportsQuestions: false,
   supportsAttachments: true,
   ...acp({ load: true, name: 'freehand', cwd: realpathSync, mcpUrl: origin + '/mcp' }),

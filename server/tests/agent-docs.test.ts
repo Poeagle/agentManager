@@ -39,7 +39,7 @@ import { claudeRuntime, ensureClaudeRuntime, releaseClaudeRuntime } from '../src
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
 import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
-import { getAgent } from '../src/services/agents/index.js';
+import { agentDescriptors, getAgent } from '../src/services/agents/index.js';
 import { attachManagedAgent, detachManagedAgent } from '../src/services/agents/host.js';
 import { linkConversationInputs } from '../src/services/conversation-input-links.js';
 import { broadcastEphemeral, subscribe } from '../src/services/event-store.js';
@@ -2451,24 +2451,14 @@ it.each([
   expect(platformTurnNotices(prompt)).toContain(guidance);
   expect(identityBlock).toMatch(/需要交付文件时.*绝对路径链接/);
   expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 任务结束前主动反思', '## 工作要求', '## 平台操作']);
-  expect(identityBlock).toMatch(/下次.*无新增价值就不写.*工单.*文档或测试/);
-  expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*权限约束.*memory\.search.*原地更新.*不追加工单.*个人.*私有/m);
-  expect(identityBlock).toMatch(/结论.*条件.*例外.*reason/);
-  expect(identityBlock).toMatch(/一条.*问题.*标题.*描述.*首句/);
-  expect(identityBlock).toMatch(/区分事实与偏好.*明确纠正.*不靠时间.*冲突未解/);
-  expect(identityBlock).toContain('先在本任务内补齐并复核');
-  expect(identityBlock).toContain('一次追问只算一次');
-  expect(identityBlock).toContain('仅凭被追问或缺少预防措施不足以提交');
-  expect(identityBlock).toContain('同类反复遗漏且有实际影响');
-  expect(identityBlock).toContain('首次发现有证据的具体流程、提示、工具或 Skill 缺陷');
-  expect(identityBlock).toContain('已验证可推广的解法');
-  expect(identityBlock).not.toContain('包括已补回归和仅补交');
-  expect(identityBlock).not.toMatch(/尚待改进|影响明显|同一根因.*更新/);
-  expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新 Skill/m);
+  expect(identityBlock.length).toBeLessThan(1800);
+  expect(guidance).toMatch(/retention=requested.*长期偏好.*纠正.*权限约束.*memory\.search.*原地更新.*个人.*私有/);
+  expect(guidance).toContain('knowledge-write.md');
+  expect(guidance).toMatch(/memory\.working.*replace_working.*目标.*硬约束.*未验收.*回执 ID.*回查原文/);
+  expect(guidance).toMatch(/先在本任务内补齐并复核.*feedback\.record.*agent-feedback\.md/);
+  expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新/m);
   expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*独立 feedback.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);
-  expect(identityBlock).toContain('8–12 个这个领域专家会用的专业词，再重述需求');
-  expect(identityBlock).toContain('完整覆盖且原读者可访问时归档冗余记忆');
-  expect(identityBlock).toContain('memory.defer');
+  expect(identityBlock).not.toMatch(/8–12|专业词|一次追问只算一次|每点有新信息/);
   const memoryNotice = prompt.match(/<agents_knowledge>\nLatest published shared memory titles[\s\S]*?<\/agents_knowledge>/)?.[0];
   expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
   expect(identityBlock).toContain('memory.purge');
@@ -3194,44 +3184,128 @@ it.each([['test','claude'],['dev-two','codex']])('rejects obsolete queue options
     payload:{request_id:'bad-reply',reply_to:receipt.message_id,after_current_turn:true,text:'不排队回传'}})).statusCode).toBe(400);
 });
 
-it('returns notes and results once to the Pi agent that assigned the task', async () => {
-  tab('pi-source', owner, 'p', 'pi');
-  vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
-  const submit = vi.spyOn(getAgent('pi').input, 'submit').mockResolvedValue(true);
+const handoffAgents = agentDescriptors().map(({id})=>id);
+const idleOnly = handoffAgents.filter(id=>{
+  const input=getAgent(id).input;
+  return input.supportsIdleHandoff && !input.supportsImmediate;
+});
+function mockHandoffState(agent:string, state:'idle'|'running'|'waiting_for_input'|'unknown') {
+  return vi.spyOn(getAgent(agent).runtime,'read').mockImplementation(async context=>({
+    state, source:'fixture', session_id:context.nativeId, observed_at:new Date().toISOString(), last_activity_at:null, reason:'',
+  }));
+}
+
+it.each(handoffAgents)('delivers one reply per request to idle %s and exposes it in the inbox', async agent => {
+  const source = 'source-' + agent;
+  tab(source,owner,'q',agent);
+  mockHandoffState(agent,'idle');
+  vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
   const send = async (id: string, payload: Record<string, unknown>) =>
     (await app.inject({method:'POST', url:base + '/messages', headers:header(id), payload})).json();
-  const task = await send('pi-source', {request_id:'pi-task', target_tab_ids:['test'], intent:'task', text:'检查画面'});
+  const task = await send(source, {request_id:'idle-task',target_tab_ids:['test'],intent:'task',text:'检查画面'});
   const reply_to = task.result.results[0].message_id;
-  for (const intent of ['note', 'result']) {
-    const payload = {request_id:'pi-' + intent, reply_to, intent, text:'画面检查反馈'};
-    const receipt = await send('test', payload);
-    expect(receipt).toMatchObject({result:{results:[{tab_id:'pi-source', status:'submitted'}]}});
-    expect(await send('test', payload)).toEqual(receipt);
+  const submit = vi.spyOn(getAgent(agent).input,'submit').mockClear().mockResolvedValue(true);
+  for (const intent of ['note','result']) {
+    const payload = {request_id:'idle-' + intent, reply_to, intent, text:'画面检查反馈'};
+    const receipt = await send('test',payload);
+    expect(receipt).toMatchObject({result:{results:[{tab_id:source,status:'submitted'}]}});
+    expect(await send('test',payload)).toEqual(receipt);
+    const id=receipt.result.results[0].message_id;
+    expect((await app.inject({url:base+'/inbox/'+id,headers:header(source)})).json().message)
+      .toMatchObject({content:payload.text,reply_to,intent});
   }
   expect(submit).toHaveBeenCalledTimes(2);
-  expect(submit.mock.calls.every(call => call[4]?.immediate)).toBe(true);
+  expect(submit.mock.calls.every(call=>call[4]?.immediate)).toBe(true);
+});
+
+it.each(handoffAgents)('handles busy %s replies without queueing, duplicating or losing receipts',async agent=>{
+  const source='busy-'+agent;
+  tab(source,owner,'p',agent);
+  vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
+  const send=async(id:string,payload:object)=>(await app.inject({method:'POST',url:base+'/messages',headers:header(id),payload})).json().result.results[0];
+  const task=await send(source,{request_id:'busy-task',target_tab_ids:['test'],intent:'task',text:'验收'});
+  const input=getAgent(agent).input;
+  const submit=vi.spyOn(input,'submit').mockClear().mockResolvedValue(true);
+  mockHandoffState(agent,'running');
+  const payload={request_id:'busy-reply',reply_to:task.message_id,intent:'result',text:'已验收'};
+  const receipt=await send('test',payload);
+  expect(receipt).toMatchObject(input.supportsImmediate?{status:'submitted'}:{status:'stored',wake_status:'not_attempted'});
+  expect(await send('test',payload)).toEqual(receipt);
+  expect(await send('test',{...payload,request_id:'other'})).toMatchObject({code:'result_already_reported'});
+  expect((await app.inject({url:base+'/inbox/'+receipt.message_id,headers:header(source)})).json().message)
+    .toMatchObject({content:'已验收',reply_to:task.message_id});
+  expect((await app.inject({url:base+'/inbox/'+receipt.message_id,headers:header('dev-two')})).statusCode).toBe(404);
+  if(!input.supportsImmediate){
+    expect(await send('test',{request_id:'new',target_tab_ids:[source],intent:'task',text:'新任务'})).toMatchObject({status:'rejected'});
+  }
+  expect(submit).toHaveBeenCalledTimes(input.supportsImmediate?1:0);
+});
+
+it.each(idleOnly)('discovers task replies via MCP and verifies the original assignment before storing for %s',async agent=>{
+  tab('requester',owner,'p',agent);
+  const submit=vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue(true);
+  mockHandoffState(agent,'waiting_for_input');
+  vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const source=await clients.connect('requester'), peer=await clients.connect('test'), stranger=await clients.connect('dev-two');
+    const catalog=await peer.callTool({name:'platform_api',arguments:{action:'search',method:'POST',query_text:'Freehand 回传'}});
+    expect(catalog.structuredContent?.endpoints).toContainEqual(expect.objectContaining({endpoint_id:'POST '+base+'/messages'}));
+    const call=async(client:typeof peer,args:Record<string,unknown>)=>
+      (await client.callTool({name:'agents',arguments:args})).structuredContent as any;
+    const task=await call(source,{action:'send',request_id:'assignment',target_tab_ids:['test'],intent:'task',text:'查接口'});
+    const reply_to=task.result.results[0].message_id;
+    const reply={action:'reply',request_id:'receipt',reply_to,intent:'result',text:'查验完成'};
+    expect((await call(stranger,reply)).result).toMatchObject({status:'rejected'});
+    const receipt=(await call(peer,reply)).result.results[0];
+    expect(receipt).toMatchObject({status:'stored',wake_status:'not_attempted'});
+    expect((await call(source,{action:'read_message',message_id:receipt.message_id})).message)
+      .toMatchObject({content:'查验完成',intent:'result',reply_to});
+    expect((await call(peer,{action:'inbox'})).messages).toContainEqual(expect.objectContaining({message_id:reply_to,result_replied:true}));
+    expect(submit).not.toHaveBeenCalled();
+  } finally {await clients.close();}
+});
+
+it.each(['unknown','changed','revoked'])('fails closed during idle-only handoff preflight when target is %s',async scenario=>{
+  const agent=idleOnly[0];
+  tab('requester',owner,'p',agent);
+  const submit=vi.spyOn(getAgent(agent).input,'submit').mockResolvedValue(true);
+  vi.spyOn(getAgent('claude').input,'submit').mockResolvedValue(true);
+  const task=await app.inject({method:'POST',url:base+'/messages',headers:header('requester'),
+    payload:{request_id:'create',target_tab_ids:['test'],intent:'task',text:'请验收'}});
+  const reply_to=task.json().result.results[0].message_id;
+  vi.spyOn(getAgent(agent).runtime,'read').mockImplementation(async context=>{
+    if(scenario==='changed')getDb().prepare("UPDATE sessions SET native_session_id='other' WHERE id='requester'").run();
+    if(scenario==='revoked')getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='requester'").run(other);
+    return {source:'fixture',session_id:context.nativeId,state:scenario==='unknown'?'unknown':'running',
+      observed_at:new Date().toISOString(),last_activity_at:null,reason:''};
+  });
+  const response=await app.inject({method:'POST',url:base+'/messages',headers:header('test'),
+    payload:{request_id:'reply',reply_to,intent:'result',text:'已完成'}});
+  expect(response.json().result.results[0]).toMatchObject({status:'rejected'});
+  expect(getDb().prepare('SELECT 1 FROM agent_docs_handoffs WHERE reply_to=?').get(reply_to)).toBeUndefined();
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it('never falls back to queued input when an engine cannot confirm immediate delivery', async () => {
-  const { agentDescriptors } = await import('../src/services/agents/registry.js');
   const headers = header('dev-one');
   for (const { id } of agentDescriptors()) {
     const target = 'handoff-' + id;
     tab(target, owner, 'p', id);
     const input = getAgent(id).input;
+    mockHandoffState(id,'idle');
     const submit = vi.spyOn(input, 'submit');
     const tabs = (await app.inject({url:base + '/tabs',headers})).json().tabs;
-    expect(tabs).toContainEqual(expect.objectContaining({tab_id:target,can_receive:!!input.supportsImmediate}));
+    expect(tabs).toContainEqual(expect.objectContaining({tab_id:target,can_receive:true}));
     for (const status of ['rejected', 'unknown'] as const) {
-      if (!input.supportsImmediate && status === 'unknown') continue;
       submit.mockReset().mockRejectedValue(new AgentSubmissionError('fixture', status));
       const payload = { request_id: target + '-' + status, target_tab_ids:[target], text:'补充验收要求' };
       const send = async () => (await app.inject({method:'POST',url:base + '/messages',headers,payload})).json();
       const receipt = await send();
       expect(receipt, id).toMatchObject({result:{results:[{tab_id:target,status}]}});
       expect(await send()).toEqual(receipt);
-      expect(submit).toHaveBeenCalledTimes(input.supportsImmediate ? 1 : 0);
-      if (input.supportsImmediate) expect(submit.mock.calls[0][4]).toEqual({immediate:true});
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(submit.mock.calls[0][4]).toEqual({immediate:true});
     }
   }
 });
@@ -5103,7 +5177,6 @@ it('wakes on structured progress and a chosen dependency, then records a single 
 });
 
 it('continues a global scan across empty pages and opens public matches on every registered session engine',async()=>{
-  const {agentDescriptors}=await import('../src/services/agents/registry.js');
   const engines=agentDescriptors().map(({id})=>id);
   for (const agent of engines) tab('lookup-'+agent,owner,'q',agent);
   for (let i=0;i<25;i++) tab('empty-'+i,owner,'q');

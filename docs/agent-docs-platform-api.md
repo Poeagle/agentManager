@@ -234,6 +234,8 @@ agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、�
 
 7.54.1 在 `platform.settings` 和 `platform.update_settings` 标注 `app_font_family` 与 `app_font_size` 的历史兼容用途。当前网页按账号在浏览器本地保存字体和字号，详见[外观设置](platform-appearance.md)。
 
+7.60.0 起，普通协作消息按当前输入能力即时投递。目标空闲时所有受管引擎可以接收。忙碌且不支持插话时，向原任务发出的回复仅保存到收件箱，返回 `stored` 和 `wake_status=not_attempted`，不自动唤醒或排队。其他新输入明确拒绝。`can_receive` 描述当前新输入能力，回执按原委派和当前权限校验。批次与渠道仍走各自流程。
+
 7.54.0 起，`agents.send` 和 `POST /api/agent-docs/messages` 的直接投递统一即时提交。旧客户端需删除 `after_current_turn` 字段，传入任何值均返回 400。查询 `agents.list` 时改用 `can_receive`，已移除 `can_queue_follow_up`。历史 `queued` 回执可继续查询。批次回传仍按批次汇总。网页输入、定时任务和渠道进线沿用各自规则。见[投递机制](../server/src/data/agent-skills/agent-docs/references/messages.md#投递机制)。
 
 协作发送请求在单实例内最多同时处理 4 条普通投递，待处理和正在处理的普通投递合计最多 32 条。向同一 agent 发送的消息按接收顺序处理。超出队列容量的目标收到明确的 `rejected` 回执。发送过程中可以查询原 `request_id`，读取已经生成的逐目标回执。

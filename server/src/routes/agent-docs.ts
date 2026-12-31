@@ -27,7 +27,7 @@ import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
 import { canScheduleChannelSession, scheduleForSender } from '../services/agents/scheduling.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
-import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath, presentAgentSession } from '../services/agents/session.js';
+import { canReplaceAgentConversation, readAgentRuntime, sessionAgentContext, sessionWorkspacePath, presentAgentSession } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
 import { inPlaceModelChoices } from '../services/agents/model-preferences.js';
 import type { AgentControls, ModelPreference } from '../services/agents/types.js';
@@ -637,7 +637,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   };
   const target = assertTarget(input.native);
   const agent = agentForSession(target);
-  if (!agent.input.supportsImmediate)
+  if (!agent.input.supportsImmediate && !agent.input.supportsIdleHandoff)
     throw rejectHandoff('目标 Agent 不支持本次投递方式，消息尚未发送');
   const continuation = scope && continuationTask(target.id, scope.source.id, input.clientId);
   const assertNoOtherTasks = () => {
@@ -720,8 +720,31 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   if (!source || !collaborationStillAllowed(scope,source)) return rejected('来源 agent 权限或原渠道请求已变化');
   const channel = channelConversationForSession(id);
   if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId,scope.cleanupCompleted,scope.delivery);
-  const blocked = id === source.id ? '目标 agent 不可投递' : deliveryBlocked(target, id);
-  if (blocked || !target) return rejected(blocked || '目标 agent 不可投递');
+  if (!target || id === source.id) return rejected('目标 agent 不可投递');
+  const input = agentForSession(target).input;
+  if (!input.supportsImmediate && input.supportsIdleHandoff) {
+    const execution = await readSessionExecutionState(target);
+    // The observation may outlive a project move, a grant or a native binding.
+    const current = accessibleOwnedTab(scope.userId, id, false, 'write');
+    const sender = ownedTab(scope, scope.source.id);
+    if (!current || !sameTabBinding(current,target) || current.status !== target.status ||
+        !agentDocsAllowed(current,'write') || !canUseSessionEnvironment(current,scope.userId) ||
+        !sender || !sameTabBinding(sender,source) || !collaborationStillAllowed(scope,sender))
+      return rejected('来源或目标会话已变化，消息尚未发送');
+    if (execution.state === 'running' || execution.state === 'waiting_for_input') {
+      // Store replies only. No synthetic input, automatic wake-up or delayed task.
+      const task = replyTo && intent !== 'task' && getDb().prepare(
+        'SELECT 1 FROM agent_docs_handoffs task WHERE ' + trackedTask + ' AND task.id=? AND task.source_tab_id=?'
+      ).get(source.id,replyTo,id);
+      if (!task) return rejected('目标正在执行且不支持插话，消息尚未发送');
+      const messageId = insertHandoff(source.id,sessionPresenter(scope.userId)(source).tab_name,
+        id,requestId,'stored',text,intent,replyTo,undefined,scope.delivery);
+      return messageId ? {tab_id:id,message_id:messageId,status:'stored',wake_status:'not_attempted'} : duplicateResult(id);
+    }
+    if (!canReplaceAgentConversation(execution)) return rejected('无法确认目标空闲，消息尚未发送');
+  }
+  const blocked = deliveryBlocked(target,id);
+  if (blocked) return rejected(blocked);
   const db = getDb();
   const label = sessionPresenter(scope.userId)(source).tab_name;
   const rootTask=intent==='task' ? await (scope.rootTask ??= taskKey(source.id).catch(()=>undefined)) : undefined;
@@ -1446,7 +1469,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           session_status:current.status, ...execution,
           ...(review ? {cleanup_review:review} : {}), ...progress,
           can_delete:canDelete,
-          can_receive:canWrite && !!agent.input.supportsImmediate};
+          can_receive:canWrite && (!!agent.input.supportsImmediate ||
+            (!!agent.input.supportsIdleHandoff && canReplaceAgentConversation(execution)))};
       });
       return { tabs, next_cursor };
     });

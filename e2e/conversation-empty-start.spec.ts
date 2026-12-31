@@ -88,11 +88,13 @@ test('new empty Codex session survives its creation connection, reload and first
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();expect(persisted).toBe(true);expect(inputs).toEqual([]);
   expect(starts).toHaveLength(1);
   expect(starts[0]).not.toHaveProperty('developerInstructions');
-  const startup=()=>injected.filter(text=>text.includes('8–12 个这个领域专家会用的专业词'));
+  const startup=()=>injected.filter(text=>text.includes('<agents_tab_identity>'));
   expect(startup()).toHaveLength(1);
   expect(startup()[0].match(/<agents_tab_identity>/g)).toHaveLength(1);
   expect(startup()[0].match(/<agents_platform_skills>/g)).toHaveLength(1);
   expect(startup()[0]).toContain('agent-docs');
+  expect(startup()[0]).not.toContain('8–12 个');
+  expect(startup()[0]).toContain('未验收项');
   expect(startup()[0].match(/<agents_knowledge>/g)).toHaveLength(1);
   const check=async()=>{
    const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);
