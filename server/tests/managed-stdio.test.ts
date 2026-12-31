@@ -1807,6 +1807,35 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
     expect(launches()).toHaveLength(1);
   });
+  if (agent === 'freehand') it('isolates browser directory access from steering, recovery and later inputs', async () => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });
+    const scoped = `sandbox-read:${db.dir}/Sample` as const;
+    const options = {directBrowser: {readDirectory:'Sample'}};
+    vi.spyOn(freehand,'executionMode').mockImplementation((_c,actor,request) =>
+      actor === user && request?.readDirectory === 'Sample' ? scoped : 'sandbox');
+    const launches = () => vi.mocked(freehand.program).mock.calls.map(([setup])=>setup)
+      .filter(setup=>setup.context.nativeId===c.nativeId);
+    let frame: AgentStreamSnapshot | undefined;
+    const detach = engine.stream.observe(c, f => { if (f.type === 'snapshot') frame = f; });
+    try {
+      expect(await engine.input.submit(c,'partial','private',[],options)).toBe(true);
+      await vi.waitFor(()=>expect(frame?.messages.at(-1)?.text).toBe('working'));
+      expect(launches().at(-1)?.executionMode).toBe(scoped);
+      expect(await engine.input.submit(c,'same account via worker')).toBe(false);
+      expect(await engine.input.submit(c,'normal browser','ordinary',[],{directBrowser:{}})).toBe(false);
+      expect(await engine.input.submit(c,'finish','follow',[],options)).toBe(true);
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      const count = launches().length;
+      expect(await engine.input.submit(c,'hello','new-private',[],options)).toBe(true);
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(launches()).toHaveLength(count+1);
+      expect(await engine.input.submit(c,'hello','external')).toBe(true);
+      await vi.waitFor(()=>expect(frame?.busy).toBe(false));
+      expect(launches().at(-1)?.executionMode).toBe('sandbox');
+      expect(launches().at(-1)?.remote).toBeTruthy();
+    } finally { detach(); }
+  });
   if (agent === 'freehand') it('rechecks host access on reuse, actor changes and revocation without changing native sessions', async () => {
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir }, { actorUserId: user });

@@ -20,7 +20,9 @@ import { config as platformConfig } from '../../../config.js';
 import { projectWorktrees } from './worktrees.js';
 import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import { redactText } from '../../conversation-activity.js';
-import { canUsePrivateKnowledgeTab } from '../../shared-knowledge.js';
+import { personalChannelIds } from '../../platform-ai/channels.js';
+import type { DirectBrowserInput } from '../types.js';
+import { canUsePrivateKnowledgeTab, claimPrivateKnowledgeTab } from '../../shared-knowledge.js';
 import { privateResourcePath } from '../../shared-resources/path-guard.js';
 import { superAgentWorkspaceRoot, tabArtifactDirectory, tabFileDirectory, tabStorageRoot } from '../../tab-storage.js';
 import { dispatchAgentRequest } from '../model-gateway.js';
@@ -139,27 +141,50 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
 
 // Only the service operator can name an additional directory. A user's
 // message, a command approval or a notification binding cannot grant access.
-export function desktopReadRoot(context: Setup['context'], actor: string, desktop: string) {
+export function desktopReadRoot(context: Setup['context'], actor: string, desktop: string, directBrowser?: DirectBrowserInput) {
   const { session, projectPath } = context;
   const id = session.id;
   const raw = process.env.AGENTMANAGER_FREEHAND_DESKTOP_READ;
-  if (!raw || raw.length > 16384 || !id || session.project_id ||
+  if (!directBrowser || !raw || raw.length > 16384 || !id || session.project_id ||
       session.created_by_user_id !== actor || session.private_knowledge_state === 'isolated' ||
       projectPath !== join(superAgentWorkspaceRoot(), id)) return;
   try {
     const grants = JSON.parse(raw);
     if (!grants || typeof grants !== 'object' || Array.isArray(grants)) return;
-    const name = grants[id];
+    const grant = grants[id];
+    const web = typeof grant === 'string';
+    const name = web ? grant : grant?.directory;
     if (typeof name !== 'string' || !name.trim() || name.startsWith('.') || /[\/\\\x00-\x1f]/.test(name)) return;
-    const owner = getDb().prepare(`
-      SELECT 1 FROM sessions s JOIN users u ON u.id=s.created_by_user_id
+    const db = getDb();
+    const owner = db.prepare(`
+      SELECT c.id, c.channel_id FROM sessions s JOIN users u ON u.id=s.created_by_user_id
       JOIN platform_ai_conversations c ON c.session_id=s.id AND c.user_id=u.id
-      JOIN platform_ai_channel_tabs t ON t.conversation_id=c.id AND t.user_id=u.id
       WHERE s.id=? AND u.id=? AND u.role='admin' AND u.disabled=0
         AND s.project_id IS NULL AND s.parent_session_id IS NULL
-        AND c.channel_id IS NULL AND t.channel_id IS NULL AND c.external_chat_id='manager:'||c.id
-    `).get(id, actor);
-    if (!owner || !canUsePrivateKnowledgeTab(id, actor) || realpathSync(projectPath) !== projectPath) return;
+    `).get(id, actor) as {id:string; channel_id:string|null} | undefined;
+    if (!owner || !canUsePrivateKnowledgeTab(id, actor)) return;
+    if (web) {
+      if (owner.channel_id !== null || !db.prepare(`
+        SELECT 1 FROM platform_ai_conversations c JOIN platform_ai_channel_tabs t ON t.conversation_id=c.id
+        WHERE c.id=? AND t.user_id=c.user_id AND t.channel_id IS NULL AND c.external_chat_id='manager:'||c.id
+      `).get(owner.id)) return;
+    } else {
+      // The browser principal, the bot's C2C identity and the local operator's
+      // allowlist are independent. A channel callback never supplies browser intent.
+      if (!owner.channel_id || directBrowser.readDirectory !== name ||
+          typeof grant.binding_id !== 'string' || !grant.binding_id.trim() ||
+          typeof grant.app_id !== 'string' || !grant.app_id.trim() ||
+          !personalChannelIds(actor, owner.channel_id).includes(owner.channel_id)) return;
+      if (!db.prepare(`
+        SELECT 1 FROM platform_ai_conversations c JOIN platform_ai_channels ch ON ch.id=c.channel_id
+        JOIN platform_ai_bindings b ON b.channel_id=ch.id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
+        WHERE c.id=? AND ch.kind='qq' AND ch.enabled=1 AND ch.owner_id=c.user_id
+          AND trim(c.external_user_id)<>'' AND c.external_chat_id=c.external_user_id
+          AND json_extract(c.reply_context,'$.kind')='c2c'
+          AND b.id=? AND json_extract(ch.config,'$.app_id')=?
+      `).get(owner.id, grant.binding_id, grant.app_id)) return;
+    }
+    if (realpathSync(projectPath) !== projectPath) return;
     const path = join(desktop, name);
     const root = realpathSync(path);
     const info = lstatSync(path);
@@ -168,7 +193,8 @@ export function desktopReadRoot(context: Setup['context'], actor: string, deskto
     for (const excluded of [realpathSync(dirname(platformConfig.dbPath)), resolveRuntimeRoot()]) {
       if (root === excluded || excluded.startsWith(root + '/') || root.startsWith(excluded + '/')) return;
     }
-    return root;
+    // Keep future readers of this transcript subject to the private-tab gate.
+    return claimPrivateKnowledgeTab(id, actor) ? root : undefined;
   } catch {
     // A missing folder or invalid grant must leave the ordinary sandbox usable.
   }
@@ -181,7 +207,7 @@ function macAccess(mode: ExecutionMode) {
   if (mode.startsWith('sandbox-read:'))
     return sandbox + '桌面仅额外授权只读目录 ' + JSON.stringify('$HOME/Desktop/' + basename(mode)) + '。' + privacy;
   return sandbox + '请从工作目录访问已授权项目。未额外授权桌面，勿改用其他工具尝试越界。' +
-    '可将目标子目录登记为项目，或由服务管理员为本人网页 superAgent 设置 AGENTMANAGER_FREEHAND_DESKTOP_READ（agent ID 到桌面子目录名的 JSON 映射）并重启服务。';
+    '可将目标子目录登记为项目，或由服务管理员按 agent-docs 的 sessions.md 设置 AGENTMANAGER_FREEHAND_DESKTOP_READ 并重启服务。本人自有 QQ 私聊还需管理员本人从网页直接发送，首行写「/读取桌面 子目录名」。';
 }
 
 const steerMethod = '_octoally/steer';
@@ -227,12 +253,16 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 
 export const freehand: Driver = {
   command,
-  executionMode(context, actor) {
+  browserInput(firstLine) {
+    const readDirectory = /^\/读取桌面 (.+)$/u.exec(firstLine)?.[1];
+    return readDirectory ? { readDirectory } : {};
+  },
+  executionMode(context, actor, directBrowser) {
     const { session, projectPath } = context;
     if (!actor || session.private_knowledge_state === 'isolated' || actor !== session.created_by_user_id || !projectPath)
       return 'sandbox';
     if (!session.project_id) {
-      const root = process.platform === 'darwin' && desktopReadRoot(context, actor, join(userInfo().homedir, 'Desktop'));
+      const root = process.platform === 'darwin' && desktopReadRoot(context, actor, join(userInfo().homedir, 'Desktop'), directBrowser);
       return root ? `sandbox-read:${root}` : 'sandbox';
     }
     const owner = getDb().prepare(`

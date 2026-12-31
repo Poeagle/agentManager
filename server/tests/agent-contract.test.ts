@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.67.0');
+    expect(contract.version).toBe('7.68.0');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');
@@ -204,6 +204,8 @@ describe('Agent API contract', () => {
     expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent agent');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child agents is rejected with 403');
+    expect(contract.endpoints.find(e=>e.keywords?.includes('Freehand QQ 私聊读取桌面')))
+      .toMatchObject({path:'/api/sessions/:id/input',method:'POST',description:expect.stringContaining('inbound channel messages cannot grant desktop access')});
     for (const keyword of ['Pi 运行中插话', 'Freehand 运行中插话']) expect(contract.endpoints.find(e=>e.keywords?.includes(keyword)))
       .toMatchObject({path:'/api/sessions/:id/input',method:'POST',description:expect.stringContaining('same-writer steering')});
     for (const keyword of ['dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图']) {

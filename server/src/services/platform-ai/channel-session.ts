@@ -161,7 +161,7 @@ function cleanupDirective(text:string) {
 
 /** Register the transport receipt before the shared input path crosses the
  * native boundary. An uncertain acceptance is reconciled from native identity. */
-export function recordChannelSubmission(session: Session, clientId: string, text: string, browserInput = false) {
+export function recordChannelSubmission(session: Session, clientId: string, text: string, browserInput = false, webOnly = false) {
   const conversation = channelConversationForSession(session.id);
   const current = ingress.getStore();
   if (!conversation || !conversation.channel_id && !current && (!browserInput || !nativeChannelConversation(conversation))) return;
@@ -176,6 +176,7 @@ export function recordChannelSubmission(session: Session, clientId: string, text
   const directive = userRequest && conversation.user_id === session.created_by_user_id
     ? cleanupDirective(current?.content ?? text) : undefined;
   const binding = JSON.stringify({native_id:nativeId, client_id:clientId, started_at:now, user_request:userRequest,
+    ...(webOnly && {web_only:true}),
     ...(directive && {cleanup:{...directive,user:conversation.user_id,session:session.id}})});
   const id = current?.id ?? randomUUID();
   const {bot_message_id:_previousMessage, direct_route:_previousRoute, native_submission:_previousBinding, ...destination} = JSON.parse(conversation.reply_context);
@@ -468,7 +469,10 @@ function finishChannelTransport(conversation: Conversation, message: InboxMessag
   db.transaction(() => {
     db.prepare('UPDATE platform_ai_messages SET status=?,error=?,progress=\'\',checkpoint=\'[]\',lease_until=0,reply_context=json_remove(reply_context, \'$.send_guard_payload\', \'$.send_guard_compaction\') WHERE id=?')
       .run(status, status==='failed' ? text : null, message.id);
-    const {report_id,coordination} = JSON.parse(message.reply_context);
+    // A browser-only turn may contain local file contents. Keep that boundary
+    // on the receipt through recovery, including failed or timed-out turns.
+    const {report_id,coordination,native_submission} = JSON.parse(message.reply_context);
+    if (native_submission?.web_only) return;
     if (report_id) {
       const decision = status === 'done' && channelReportDecision(text,coordination);
       const report = decision || {action:'hold', content:''};

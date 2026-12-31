@@ -807,7 +807,13 @@ export interface AgentEnvironmentPort {
   /** Permit this user to control sessions bound to the environment. */
   canControl(id: string, userId: string): boolean;
 }
+/** Per-submit intent from a verified browser user. Never restore it from history or a request body. */
+export interface DirectBrowserInput {
+  readonly readDirectory?: string;
+}
 export interface AgentInputPort {
+  /** Interpret only the original first line, before any platform-generated context. */
+  browserInput?(firstLine: string): DirectBrowserInput;
   /** Submit preserves platform-generated UUIDs in live and durable message identities. */
   supportsClientIdentity?: boolean;
   /** A client identity can be attached before the native transcript exists. */
@@ -829,7 +835,7 @@ export interface AgentInputPort {
     text: string,
     clientId?: string,
     attachments?: ConversationAttachment[],
-    options?: {afterCurrentTurn?: boolean; immediate?: boolean},
+    options?: {afterCurrentTurn?: boolean; immediate?: boolean; directBrowser?: DirectBrowserInput},
   ): Promise<boolean | "queued">;
 }
 export interface AgentQuestionAnswer {

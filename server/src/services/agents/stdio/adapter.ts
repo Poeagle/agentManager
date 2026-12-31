@@ -407,6 +407,7 @@ export function stdioAdapter(
     },
     input: {
       supportsIdleHandoff: true,
+      browserInput: driver.browserInput,
       supportsImmediate: !!driver.steer,
       supportsClientIdentity: true,
       supportsInitialClientIdentity: true,
@@ -426,7 +427,7 @@ export function stdioAdapter(
           if (inputs?.length && !inputs.includes('image'))
             throw new AgentSubmissionError('当前模型不支持图片，请切换到支持图片输入的模型', 'rejected');
         }
-        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId, attachments);
+        const accepted = await runtime.submit(text, messageId(identity), identity, c.actorUserId, attachments, options?.directBrowser);
         if (accepted && c.actorUserId) void warmFresh(c).catch(() => {});
         return accepted;
       },

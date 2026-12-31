@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import {mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {SUPER_AGENT_PROMPT} from '../src/services/platform-ai/channel-tabs.js';
 import {sessionWorkspacePath} from '../src/services/agents/session.js';
@@ -16,7 +16,7 @@ import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { projectChannelInputs } from '../src/services/platform-ai/channel-inputs.js';
-import { saveChannel } from '../src/services/platform-ai/channels.js';
+import { decodeQqMessage, saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
@@ -28,6 +28,7 @@ import { sessionRoutes } from '../src/routes/sessions.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
+import { desktopReadRoot } from '../src/services/agents/freehand/driver.js';
 import { detachManagedAgent } from '../src/services/agents/host.js';
 import { AgentAccountHandoffError, AgentSubmissionError } from '../src/services/agents/submission.js';
 import * as dreams from '../src/services/knowledge-dreams.js';
@@ -36,6 +37,7 @@ import { getAgentDocsBatch, openAgentDocsBatch } from '../src/services/agent-doc
 import { listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
+import { platformApi } from '../src/services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
 import { ensureChannelSession, recordChannelContinuation, reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { findOrCreateConversation, getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
@@ -1462,6 +1464,116 @@ describe('persistent channel workspace', () => {
     expect(task.status).toBe('submitted');
     expect(getDb().prepare(`SELECT m.external_id FROM agent_docs_handoffs t
       JOIN platform_ai_messages m ON t.channel_request_id=m.id WHERE t.id=?`).pluck().get(task.message_id)).toBe('web:web-request');
+  });
+
+  it('requires direct browser consent for a private QQ Freehand desktop read and keeps the result on the web', async () => {
+    const db = getDb();
+    const channel = {...boundChannel('qq'), secrets:{}};
+    db.prepare('UPDATE platform_ai_channels SET owner_id=? WHERE id=?').run(userId,channel.id);
+    const desktop = realpathSync(mkdtempSync('/tmp/fh-personal-'));
+    const root = join(desktop, 'Sample');
+    const request = '/读取桌面 Sample\nlist files';
+    const inbound = (id:string) => acceptChannelMessage(channel,decodeQqMessage({
+      op:0,t:'C2C_MESSAGE_CREATE',d:{id,author:{user_openid:'external-owner'},content:request},
+    })!);
+    try {
+      mkdirSync(root);
+      const first = inbound('first');
+      const session = await ensureChannelSession(getConversation(first.conversation_id)!, userId, false);
+      const id = managedSession = session.id;
+      db.prepare("UPDATE sessions SET agent_id='freehand',cli_type='freehand',agent_environment_id='fixture',native_session_id='current',status='running' WHERE id=?").run(id);
+      const adapter = getAgent('freehand');
+      vi.spyOn(adapter.environment!, 'canUse').mockReturnValue(true);
+      vi.spyOn(adapter.environment!, 'choices').mockReturnValue([{id:'fixture',name:'Fixture',models:['test'],defaultModel:'test'}]);
+      vi.spyOn(adapter.runtime,'read').mockResolvedValue({
+        source:'fixture',session_id:'current',state:'idle',observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+      });
+      const submit = vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+      const grant = (binding_id='binding1',app_id='channels-test') =>
+        vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', JSON.stringify({[id]:{directory:'Sample',binding_id,app_id}}));
+      const read = () => {
+        const [c,,,,options] = submit.mock.calls.at(-1)!;
+        return desktopReadRoot(c,c.actorUserId!,desktop,options?.directBrowser);
+      };
+      const send = async (client_id:string,input=request,auth=cookie) => {
+        const count = submit.mock.calls.length;
+        const sent = await app.inject({method:'POST',url:'/api/sessions/'+id+'/input',headers:{cookie:auth},
+          payload:{source:'conversation',client_id,input,directBrowser:{readDirectory:'Sample'}}});
+        expect(sent.statusCode,sent.body).toBe(202);
+        expect(submit).toHaveBeenCalledTimes(count+1);
+      };
+      const finish = () => db.exec("UPDATE platform_ai_messages SET status='done'");
+      grant();
+      finish();
+      await send('browser');
+      expect(read()).toBe(root);
+      expect(db.prepare('SELECT private_knowledge_state FROM sessions WHERE id=?').pluck().get(id)).toBe('used');
+      const [context] = submit.mock.calls[0];
+      expect(desktopReadRoot(context,userId,desktop)).toBeUndefined();
+      expect(desktopReadRoot(context,otherUserId,desktop,submit.mock.calls[0][4]?.directBrowser)).toBeUndefined();
+      grant('other');
+      expect(read()).toBeUndefined();
+      grant('binding1','other');
+      expect(read()).toBeUndefined();
+      vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ',JSON.stringify({[id]:'Sample'}));
+      expect(read()).toBeUndefined();
+      grant();
+      db.prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES(?,?,'read')").run(id,otherUserId);
+      expect(read()).toBeUndefined();
+      db.exec('DELETE FROM session_user_access');
+      db.exec("UPDATE platform_ai_channels SET enabled=0");
+      expect(read()).toBeUndefined();
+      db.exec("UPDATE platform_ai_channels SET enabled=1");
+      db.prepare('UPDATE platform_ai_channels SET owner_id=?').run(otherUserId);
+      expect(read()).toBeUndefined();
+      db.prepare('UPDATE platform_ai_channels SET owner_id=?').run(userId);
+      db.exec("UPDATE platform_ai_bindings SET id='new-binding'");
+      expect(read()).toBeUndefined();
+      db.exec("UPDATE platform_ai_bindings SET id='binding1'");
+      db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('extra',?,'additional',?)").run(channel.id,otherUserId);
+      expect(read()).toBeUndefined();
+      db.exec("DELETE FROM platform_ai_bindings WHERE id='extra'");
+      const update = db.prepare("UPDATE platform_ai_conversations SET external_chat_id=?,reply_context=?");
+      for (const [chat,kind] of [['external-owner','group'],['group','c2c'],['external-owner','']]) {
+        update.run(chat,JSON.stringify({kind}));
+        expect(read()).toBeUndefined();
+      }
+      update.run('external-owner',JSON.stringify({kind:'c2c'}));
+      expect(read()).toBe(root);
+      vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
+        {id:'in',role:'user',turn_id:'t',client_id:'browser',text:request,timestamp:null},
+        {id:'out',role:'assistant',phase:'final',turn_id:'t',text:'private result',timestamp:null},
+      ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true});
+      wakeChannelSession(id);
+      await reconcileChannelSession(id,Date.now());
+      expect(db.prepare("SELECT status FROM platform_ai_messages WHERE external_id='web:browser'").pluck().get()).toBe('done');
+      expect(db.prepare('SELECT count(*) FROM platform_ai_outbox').pluck().get()).toBe(0);
+      await send('internal',request,'agentmanager_session='+createSession(userId,{ip:null,userAgent:null,kind:'internal'}));
+      expect(read()).toBeUndefined();
+      finish();
+      const prior = submit.mock.calls.length;
+      await platformApi(app,userId,'POST','/api/sessions/'+id+'/input',{
+        source:'conversation',client_id:'platform',input:request,directBrowser:{readDirectory:'Sample'},
+      });
+      expect(submit).toHaveBeenCalledTimes(prior+1);
+      expect(read()).toBeUndefined();
+      finish();
+      await send('quote','quote\n'+request);
+      expect(read()).toBeUndefined();
+      finish();
+      await send('wrong','/读取桌面 Other');
+      expect(read()).toBeUndefined();
+      finish();
+      const count = submit.mock.calls.length;
+      inbound('external');
+      db.exec('UPDATE platform_ai_messages SET available_at=0');
+      worker.tick(); await worker.drain();
+      expect(submit).toHaveBeenCalledTimes(count+1);
+      expect(read()).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(desktop,{recursive:true,force:true});
+    }
   });
 
   it('deduplicates inbound delivery and reconciles only the associated native turn across ticks', async () => {

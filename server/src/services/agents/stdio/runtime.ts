@@ -10,7 +10,7 @@ import { config } from '../../../config.js';
 import { ActivityCommands, redactText, activityArgumentsPreview, activityResultPreview, activityLabelPreview, type ConversationActivity } from '../../conversation-activity.js';
 import { encodeConversationImages, formatConversationInput, type ConversationAttachment, type ConversationImage } from '../../conversation-attachments.js';
 import { nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
-import type { AgentContext, AgentMessage, AgentRuntime, ModelPreference } from '../types.js';
+import type { AgentContext, DirectBrowserInput, AgentMessage, AgentRuntime, ModelPreference } from '../types.js';
 import type { AgentStreamFrame, AgentStreamSnapshot } from '../events.js';
 import { AgentSubmissionError, submissionFailure } from '../submission.js';
 import { Journal } from './history.js';
@@ -184,12 +184,12 @@ export class Runtime implements Events {
     this.effort = effort;
     this.model = model;
   }
-  async start(signal?: AbortSignal, actor?: string) {
+  async start(signal?: AbortSignal, actor?: string, directBrowser?: DirectBrowserInput) {
     if (this.stopping) await this.stopping;
     if (this.retired) throw Error('会话已释放');
     if (this.starting) return this.starting;
     if (this.rpc) return;
-    this.executionMode = this.driver.executionMode?.(this.context, actor);
+    this.executionMode = this.driver.executionMode?.(this.context, actor, directBrowser);
     this.starting = this.connect(signal);
     try {
       await this.starting;
@@ -532,11 +532,11 @@ export class Runtime implements Events {
       this.output = undefined;
     }
   }
-  private async steer(message: AgentMessage, prompt: string, images: ConversationImage[], actor?: string) {
+  private async steer(message: AgentMessage, prompt: string, images: ConversationImage[], actor?: string, directBrowser?: DirectBrowserInput) {
     const turn = this.turn, rpc = this.rpc;
     // A second writer must not inherit the first writer's automatic tool approvals.
     if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
-        this.actor !== actor || this.executionMode !== this.driver.executionMode?.(this.context, actor) ||
+        this.actor !== actor || this.executionMode !== this.driver.executionMode?.(this.context, actor, directBrowser) ||
         this.steering || this.retired) return false;
     message.turn_id = turn;
     this.journal.reserveInput(message);
@@ -562,7 +562,7 @@ export class Runtime implements Events {
       this.steering = false;
     }
   }
-  async submit(text: string, id: string, clientId: string, actor?: string, attachments: ConversationAttachment[] = []) {
+  async submit(text: string, id: string, clientId: string, actor?: string, attachments: ConversationAttachment[] = [], directBrowser?: DirectBrowserInput) {
     const prior = this.journal.prior(id);
     if (prior) {
       if (prior.message.role !== 'user' || prior.message.text !== text ||
@@ -584,18 +584,20 @@ export class Runtime implements Events {
       ...(attachments.length ? { attachments } : {}),
     };
     const body = formatConversationInput(text, attachments);
-    if (activeTurn) return this.steer(message, body, images, actor);
+    if (activeTurn) return this.steer(message, body, images, actor, directBrowser);
     try {
       if (!provider(this.source, this.context).models.includes(this.model))
         throw Error('模型已停用，请切换到可用模型');
       // A prepared or resumed process may belong to a different sender. Never
       // dispatch through it after a change of role or project ownership.
-      const mode = this.driver.executionMode?.(this.context, actor);
+      const mode = this.driver.executionMode?.(this.context, actor, directBrowser);
       if (this.gateway && !this.starting && (this.gateway.model !== this.model || this.executionMode !== mode))
         await this.disconnect();
-      await this.start(undefined, actor);
-      if (this.executionMode !== this.driver.executionMode?.(this.context, actor))
+      await this.start(undefined, actor, directBrowser);
+      if (this.executionMode !== this.driver.executionMode?.(this.context, actor, directBrowser)) {
+        await this.disconnect();
         throw Error('执行权限已变化，请重新发送');
+      }
       if (this.gateway?.model !== this.model) throw Error('模型设置已变化，请重新发送');
     } catch (e) {
       throw submissionFailure(e, false);
@@ -648,7 +650,8 @@ export class Runtime implements Events {
     if (this.turn !== turn) return;
     // A late queue acknowledgement belongs to this process only. Retire it
     // before a subsequent prompt can accidentally consume the pending input.
-    if (this.steering) void this.disconnect();
+    // A process with extra filesystem access must never idle between turns.
+    if (this.steering || this.executionMode?.startsWith('sandbox-read:')) void this.disconnect();
     clearTimeout(this.interruptTimer);
     this.progress = undefined;
     this.endSummary();

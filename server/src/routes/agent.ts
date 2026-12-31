@@ -36,7 +36,7 @@ import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 import {waitForSessionLifecycle,isSessionActive,getSession} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
-import {selectsOnly,stillAuthorizedRead,managedTabTransport,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
+import {selectsOnly,stillAuthorizedRead,managedTabTransport,browserOwner,requestSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
@@ -96,9 +96,7 @@ const updatingControls = new Set<string>();
 const programApiHelp = 'Prefer platform_api:"read" for read-only reporting GET endpoints. Set platform_api:true only on a trusted standalone program or individual program step (default off). Run python3 "$AGENT_MANAGER_PLATFORM_API" call-api with JSON on stdin. The sandbox receives AGENT_MANAGER_COLLABORATION_URL and AGENT_MANAGER_COLLABORATION_SESSION for GET /apis and POST /invoke (Bearer, invoke=true JSON only). Each call checks current task owner permissions. Writes require request_id. Expires on step exit or stop. External API keys cannot delegate owner identity. ';
 
 function isBrowserInput(req: import('fastify').FastifyRequest) {
-  return !platformInvocationRoute.getStore() && !req.headers.authorization && !req.apiKeyGrants && !managedTabTransport(req) &&
-    !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND session_kind='browser' AND user_id=?")
-      .get(readSessionCookie(req),req.user!.id);
+  return !platformInvocationRoute.getStore() && !req.headers.authorization && browserOwner(req);
 }
 
 /**
@@ -113,7 +111,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.67.0',
+    version:'7.68.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -516,8 +514,8 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input', resource: 'session', operations: ['input'],
-        keywords: ['会话发送附件', 'dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图', 'Freehand 运行中插话', 'Freehand 立即发送追问', 'Pi 运行中插话', 'Pi 立即发送追问', '渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
-        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. For a busy session, check agent.capabilities.immediateInput in session.controls before submitting. Without this capability, wait until idle. Only request after_current_turn when followUpInput is true. Pi accepts same-writer steering before the next model call after current tools finish. Freehand accepts same-writer text and image steering only for the active prompt. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Immediate browser input during a running turn continues that turn without automatic transformations. Queued follow-ups and agent API calls still enforce automatic rules. The runtime is checked again at dispatch. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
+        keywords: ['会话发送附件', 'dsh 粘贴截图', 'Pi 图片附件', 'OpenCode 图片附件', 'Freehand 图片附件', 'Freehand 粘贴截图', 'Freehand 运行中插话', 'Freehand QQ 私聊读取桌面', 'Mac 桌面只读授权', 'Freehand 立即发送追问', 'Pi 运行中插话', 'Pi 立即发送追问', '渠道跟进项目会话', '追问项目原会话', 'Codex 模型不支持自动换号', 'follow up in the original project conversation'],
+        description: 'Submit a follow-up to an existing project conversation, including from a channel superAgent with target write access. For a busy session, check agent.capabilities.immediateInput in session.controls before submitting. Without this capability, wait until idle. Only request after_current_turn when followUpInput is true. Pi accepts same-writer steering before the next model call after current tools finish. Freehand accepts same-writer text and image steering only for the active prompt. macOS Freehand desktop access requires local configuration and a direct browser session of the owning admin. QQ private chats also require explicit first-line consent per turn. API, delegated and inbound channel messages cannot grant desktop access. A submitted receipt confirms acceptance only. Pending interactions and stopping runs reject steering. Sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Immediate browser input during a running turn continues that turn without automatic transformations. Queued follow-ups and agent API calls still enforce automatic rules. The runtime is checked again at dispatch. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota or account model rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue. A busy target without queue capacity rejects the input.'},
@@ -1194,6 +1192,7 @@ export function getAgentApiContract() {
       'Batch input example: POST /api/sessions/:id/input with '+JSON.stringify({input:'one\n\ntwo',source:'conversation',client_id:'unique-batch-id',batch:[{length:3,attachments:0},{length:3,attachments:0}]}),
       'GET /api/notifications?filter=unread excludes notices from explicitly closed agents. A failed deletion still offers cleanup retry.',
       'Notification reply example: POST /api/sessions/:id/input with '+JSON.stringify({input:'Use the isolated environment',source:'conversation',client_id:'notification-reply-id',expected_native_id:'opaque-native-id',expected_environment_id:'native'}),
+      'Freehand desktop reads in QQ private chats require a local grant and the admin’s own web input. See agent-docs references/sessions.md. Never submit consent on behalf of the user.',
       'POST /api/sessions/:id/input submits managed input. Check the receipt before retrying.',
     ],
     operationalGuidance: {
@@ -1894,10 +1893,15 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             }
             if(message_id)bindInputSourceMessage(id,handoff.clientId,message_id);
           }
-          const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input, !bound.project_id && browserInput) : undefined;
+          const directBrowser = !bound.project_id && browserInput && guarded && !report && !batch &&
+            !afterCurrentTurn && !switchedAccount && adapter.input.browserInput && isBrowserInput(req)
+            ? adapter.input.browserInput(input.split(/\r?\n/,1)[0]) : undefined;
+          const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input,
+            !bound.project_id && browserInput, !!directBrowser?.readDirectory) : undefined;
           let native;
           try {
-            native=await adapter.input.submit(context,text,identity,files,handoff?{immediate:true}:afterCurrentTurn?{afterCurrentTurn}:undefined);
+            native=await adapter.input.submit(context,text,identity,files,
+              handoff?{immediate:true}:afterCurrentTurn?{afterCurrentTurn}:directBrowser?{directBrowser}:undefined);
             if (!native) channelReceipt?.(true);
           } catch (error) {
             channelReceipt?.((error as {submission?:string})?.submission==='rejected');

@@ -138,16 +138,17 @@ it('restricts a desktop grant to the named private web workspace and its current
     const root = join(desktop,'样例 folder');
     mkdirSync(root);
     symlinkSync(root, join(desktop, 'alias'));
-    const grant = () => desktopReadRoot(context, actor, desktop);
+    const grant = () => desktopReadRoot(context, actor, desktop, {});
     for (const value of ['', '{', '{"other":"样例 folder"}', ...['.', '..', '../other', 'alias', 'missing', root].map(web=>JSON.stringify({web}))]) {
       vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', value);
       expect(grant()).toBeUndefined();
     }
     vi.stubEnv('AGENTMANAGER_FREEHAND_DESKTOP_READ', JSON.stringify({web:'样例 folder'}));
     expect(grant()).toBe(root);
-    expect(desktopReadRoot(context, 'delegate', desktop)).toBeUndefined();
+    expect(desktopReadRoot(context, actor, desktop)).toBeUndefined();
+    expect(desktopReadRoot(context, 'delegate', desktop, {})).toBeUndefined();
     // An administrator can manage shared accounts without sharing this tab.
-    expect(desktopReadRoot({...context,sharedAccess:true}, actor, desktop)).toBe(root);
+    expect(desktopReadRoot({...context,sharedAccess:true}, actor, desktop, {})).toBe(root);
     const other = createUser({username:'guest',password:'password1'}).id;
     sql.prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('web',?,'read')").run(other);
     expect(grant()).toBeUndefined();
@@ -156,7 +157,7 @@ it('restricts a desktop grant to the named private web workspace and its current
     expect(grant()).toBeUndefined();
     sql.exec("DELETE FROM session_share_links");
     expect(grant()).toBe(root);
-    expect(desktopReadRoot({...context,projectPath:desktop}, actor, desktop)).toBeUndefined();
+    expect(desktopReadRoot({...context,projectPath:desktop}, actor, desktop, {})).toBeUndefined();
     sql.prepare("UPDATE users SET role='member' WHERE id=?").run(actor);
     expect(grant()).toBeUndefined();
     sql.prepare("UPDATE users SET role='admin' WHERE id=?").run(actor);
