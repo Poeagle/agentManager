@@ -795,7 +795,20 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(tops).toHaveLength(4);
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(3);
       };
+      const checkSwitches=async(dialog:Locator)=>{
+        if(width<=580)return;
+        const header=dialog.locator(':scope > header');
+        const dimension=header.getByRole('group',{name:'排名维度'});
+        const period=header.getByRole('group',{name:'统计范围'});
+        await expect(dimension).toBeInViewport({ratio:1});
+        await expect(period).toBeInViewport({ratio:1});
+        const a=(await dimension.boundingBox())!,b=(await period.boundingBox())!;
+        expect(a.x+a.width).toBeLessThan(b.x);
+        expect(Math.abs(a.y+a.height/2-b.y-b.height/2)).toBeLessThan(2);
+        expect(await header.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+      };
       const checkHeading=async()=>{
+        await checkSwitches(ranking);
         if(width<=580)return checkCompactHeading(ranking);
         if(width<1004)return;
         const tops=await ranking.locator('header h3, .ranking-week span, .ranking-range span').evaluateAll(
@@ -867,8 +880,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const chartButton=ranking.getByRole('group',{name:'统计范围'}).getByRole('button',{name:'每小时'});
       await expect(chartButton).toBeInViewport({ratio:1});
       await expect(chartButton.locator('svg')).toBeVisible({visible:width>=360});
-      const dimension=ranking.getByRole('group',{name:'排名维度'});
-      if(width>580)expect(Math.abs((await periods.boundingBox())!.y-(await dimension.boundingBox())!.y)).toBeLessThan(3);
+      await expect(periods).toBeInViewport({ratio:1});
       for(const [name,time,amount,share,calls] of [
         ['总计','00:00 至 00:42','77.35','1.50%','33'],
         ['重置前','00:00 至 00:37','75.35','1.50%','31'],
@@ -916,6 +928,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await users.getByRole('button',{name:'每小时'}).click();
         const hourly=page.getByRole('dialog',{name:'账号今日每小时用量'});
         await expect(hourly.getByRole('rowheader',{name:'成员甲'})).toBeVisible();
+        await checkSwitches(hourly);
+        await expect(hourly.locator('.ranking-toolbar')).toHaveCount(0);
         await expect(hourly.locator('.ranking-range')).toContainText('00:00 至 09:42');
         await expect(hourly.getByRole('button',{name:/调用次数/})).toContainText('723');
         const plot=hourly.getByRole('slider');

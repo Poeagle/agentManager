@@ -632,7 +632,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(within(first).getByTitle('34,000,000,000 Token')).toHaveTextContent('34B (0.99)');
   expect(within(first).getByTitle('23,450,000 Token')).toHaveTextContent('23.45M');
   expect(within(header).getByRole('group',{name:'统计范围'})).toBeVisible();
-  expect(within(header).queryByRole('group',{name:'排名维度'})).toBeNull();
+  expect(within(header).getByRole('group',{name:'排名维度'})).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button',{name:'展开 项目'}));
   expect(within(dialog).queryByRole('button',{name:'展开 成员甲'})).toBeNull();
   expect(within(dialog).queryByRole('columnheader',{name:'排名'})).toBeNull();
