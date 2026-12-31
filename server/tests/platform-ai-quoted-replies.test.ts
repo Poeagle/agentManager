@@ -7,7 +7,6 @@ import {getDb} from '../src/db/index.js';
 import {saveChannel} from '../src/services/platform-ai/channels.js';
 import {acceptChannelMessage} from '../src/services/platform-ai/ingress.js';
 import {storeUploadedImages} from '../src/services/platform-ai/attachments.js';
-import {readAiConfig,updateAiConfig} from '../src/services/platform-ai/config.js';
 import {setBotTransport} from '../src/services/platform-ai/channel-runtime.js';
 import {enqueueNotice,getConversation,receiveMessage,trackTask,claimMessage} from '../src/services/platform-ai/store.js';
 import {notificationReplyTarget,quotedReplyRoute as resolveQuotedReplyRoute,replyTurnKey,prepareReplyNotification} from '../src/services/platform-ai/quoted-replies.js';
@@ -35,7 +34,6 @@ beforeEach(async()=>{
  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','Project','/fixture',?)").run(user);
  setProjectToolAccess({projectId:'p',userId:user,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:user});
  for(const id of ['a','b'])getDb().prepare("INSERT INTO sessions(id,project_id,task,mode,status,cli_type,codex_session_id,created_by_user_id) VALUES(?,'p',?,'session','running','codex',?,?)").run(id,id,'native-'+id,user);
- updateAiConfig({enabled:true,endpoint:'https://model.example/v1',model:'fixture',api_key:'dummy'});
  channel=saveChannel({name:'BOT',kind:'wecom_bot',enabled:true,config:{bot_id:'fixture'},secrets:{bot_secret:'dummy'}});
  for(const [external,uid] of [['wx-owner',user],['wx-other',other]])getDb().prepare('INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES(?,?,?,?)').run(external,channel.id,external,uid);
  conversation=receiveMessage({userId:user,channelId:channel.id,externalUserId:'wx-owner',chatId:'wx-owner',messageId:'initial',content:'hello'}).conversation_id;

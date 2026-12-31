@@ -17,7 +17,6 @@ import { sessionRoutes } from '../src/routes/sessions.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import * as manager from '../src/services/session-manager.js';
 import * as conversationReader from '../src/services/conversation-reader.js';
-import { readAiConfig, updateAiConfig } from '../src/services/platform-ai/config.js';
 import { decodeCallback, decryptWechatMessage, getChannel, hmacSignature, saveChannel, xmlText } from '../src/services/platform-ai/channels.js';
 import { enqueueNotice, getConversation, receiveMessage, trackTask} from '../src/services/platform-ai/store.js';
 import {PlatformAiWorker} from '../src/services/platform-ai/worker.js';
@@ -121,9 +120,6 @@ afterEach(async () => {
   cleanup();
 });
 
-function configure() {
-  updateAiConfig({enabled: true, endpoint: 'https://model.example/v1', model: 'test-model', api_key: 'model-secret-never-expose'});
-}
 function inbound(content = '检查项目情况', messageId = 'message-1', userId = member, chatId = 'web-test') {
   return receiveMessage({userId, externalUserId: userId, chatId, messageId, content});
 }
@@ -158,7 +154,7 @@ describe('project-wide automatic notifications', () => {
   function notices() { return getDb().prepare("SELECT * FROM platform_ai_outbox WHERE dedupe_key LIKE 'project-notice:%'").all() as Array<{status: string; content: string; error: string}>; }
 
   it('keeps login status available during notification write contention and delivers once after release', async () => {
-    configure(); seedSession(); subscription(); provider();
+    seedSession(); subscription(); provider();
     const authApp = Fastify();
     authApp.addHook('onRequest', authHook);
     await authApp.register(authRoutes, {prefix: '/api'});
@@ -219,7 +215,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('notifies native manual work without registering a tracked task, even while the agent continues busy', async () => {
-    configure(); subscription(); seedSession();
+    subscription(); seedSession();
     nativeMessages = [finalMessage()]; display.processState = 'busy';
     display.output = 'private terminal tool output';
     const fetchMock = provider();
@@ -235,7 +231,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('sends structured questions under the input switch without a model', async () => {
-    configure(); const {rule}=subscription();seedSession();
+    const {rule}=subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-question' WHERE id='session-1'").run();
     saveProjectNotification(member,{project_id:'p',recipient_id:rule.recipient_id,enabled:true,on_complete:false,on_input:true},rule.id);
     const now=new Date(Date.now()+1000).toISOString();
@@ -246,7 +242,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('links a structured question to a proven native user turn for replies',async()=>{
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-question' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-question' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     nativeMessages=[{role:'user',phase:'user',text:'开始任务',timestamp:now,task_reference:'native:turn'}];
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-question','question:q','question-msg','question','pending','问题','请选择',?,?)").run(member,now,now);
@@ -257,14 +253,14 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('sends any final response without calling a model', async () => {
-    configure();subscription();seedSession();nativeMessages=[finalMessage('这是操作说明。')];const fetchMock=provider();
+    subscription();seedSession();nativeMessages=[finalMessage('这是操作说明。')];const fetchMock=provider();
     await checkAndDeliver();
     expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining('这是操作说明。')})]);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
   });
 
   it('uses the saved project tab name when the new conversation still has automatic placeholder titles', async () => {
-    configure(); subscription(); seedSession();
+    subscription(); seedSession();
     getDb().prepare("UPDATE sessions SET task='新会话' WHERE id='session-1'").run();
     saveNativeSessionTitle('session-1','新会话');
     getDb().prepare('INSERT INTO user_ui_state(user_id,key,value) VALUES (?,?,?)').run(member,'project:p',
@@ -279,7 +275,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('lets the superAgent send a queued result read on the web before assessment', async () => {
-    configure();subscription();seedSession();
+    subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     let time=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>time);
     const message=finalMessage('本轮已完成');nativeMessages=[message];const now=new Date(time).toISOString();
@@ -298,7 +294,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('sends a manual result once without an extra delay and skips the scheduled result above it',async()=>{
-    configure();subscription();seedSession();
+    subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-schedule' WHERE id='session-1'").run();
     getDb().prepare("INSERT INTO conversation_input_sources(session_id,client_id,kind,label,message_id) VALUES ('session-1','scheduled-client','scheduled','巡检','scheduled-input')").run();
     let time=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>time);
@@ -320,7 +316,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('records an already-read result and keeps it on the web when superAgent holds it', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('已查看的答复');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','msg-1','msg-1','result','info','完成',?,?,?,?)").run(member,message.text,now,now,now);
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'msg-1',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
@@ -332,7 +328,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('lets superAgent hold a question already viewed in the web', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('请选择环境');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','question:q','question-msg','question','pending','问题','选择环境',?,?,?)").run(member,now,now,now);
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'question-msg',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
@@ -345,7 +341,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('does not suppress another turn with identical text and a different message id', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('相同答复');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','old-id','old-id','result','info','完成',?,?,?,?)").run(member,message.text,now,now,now);
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'new-id',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
@@ -353,7 +349,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('does not enqueue child notices and cancels a result queued before lineage was known', async () => {
-    configure();subscription();seedSession();
+    subscription();seedSession();
     nativeMessages=[finalMessage('子任务完成')];const fetchMock=provider();
     worker.tick();await worker.drain();
     expect(notices()).toHaveLength(1);
@@ -367,7 +363,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('lets superAgent send a structured error and hold an already-read question', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-events' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-events' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     const insert=getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-events',?,?, 'pending','提示',?,?,?,?)");
     insert.run(member,'question:q','question','已经看过的问题',now,now,now);insert.run(member,'error:e','error','执行失败',null,now,now);
@@ -380,7 +376,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('gives superAgent the handled state of an error after recovery', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-recovery' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-recovery' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-recovery','error:turn','failure-1','error','recovering','出错','失败',?,?)").run(member,now,now);
     const fetchMock=provider();await checkAndDeliver();expect(notices()).toHaveLength(0);
@@ -395,7 +391,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it.each(['resolved', 'pending', 'superseded'] as const)('holds a queued error during recovery and rechecks the %s outcome', async (state) => {
-    configure();subscription();seedSession();
+    subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-recheck' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at)
@@ -417,7 +413,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('cancels a queued completion after the original conversation has been replaced', async () => {
-    configure();subscription();seedSession();
+    subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-before' WHERE id='session-1'").run();
     nativeMessages=[finalMessage()];
     const fetchMock=provider();
@@ -430,7 +426,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('does not duplicate a structured approval with the terminal prompt', async () => {
-    configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-approval' WHERE id='session-1'").run();
+    subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-approval' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-approval','approval:1','approval-1','approval','pending','授权','是否允许？',?,?)").run(member,now,now);
     display.processState='waiting_for_input';display.promptType='confirmation';provider();await checkAndDeliver();
@@ -460,7 +456,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('detects interactive confirmation without a model, and deduplicates repeated state events', async () => {
-    configure(); subscription(); seedSession();
+    subscription(); seedSession();
     nativeMessages = [{role:'user',phase:'user',text:'修复问题',timestamp:new Date().toISOString(),task_reference:'native:question'}];
     display.processState = 'waiting_for_input'; display.promptType = 'confirmation';
     const fetchMock = provider();
@@ -472,7 +468,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('never treats an ordinary idle input box, old final, or commentary as completion', async () => {
-    configure(); subscription(); seedSession();
+    subscription(); seedSession();
     nativeMessages = [{...finalMessage(),timestamp:new Date(Date.now()-60000).toISOString()}, {...finalMessage(),phase:'commentary'}];
     display.processState='waiting_for_input'; display.promptType='text';
     const fetchMock=provider();
@@ -480,7 +476,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('automatically includes newly created agents through session events and recovers delayed native finals', async () => {
-    configure(); subscription(); provider(); worker.start();
+    subscription(); provider(); worker.start();
     worker.tick(); await worker.drain();
     seedSession('new-tab');
     broadcastEphemeral({type:'session.state',session_id:'new-tab',project_id:'p',data:{processState:'idle'}});
@@ -494,7 +490,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('wakes a project watch immediately when the shared native stream reports a final', async () => {
-    configure(); subscription(); seedSession(); provider(); worker.start();
+    subscription(); seedSession(); provider(); worker.start();
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=?,rechecks=0').run(Date.now()+30000);
     nativeMessages=[finalMessage()];
     broadcastEphemeral({type:'session.final',session_id:'session-1',project_id:'p'});
@@ -505,14 +501,14 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('does not notify another users sessions in a shared project', async () => {
-    configure(); subscription(); seedSession();
+    subscription(); seedSession();
     getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='session-1'").run(other);
     nativeMessages=[finalMessage()]; const fetchMock=provider();
     await checkAndDeliver(); expect(notices()).toHaveLength(0); expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('revokes a queued notification when the rule is removed', async () => {
-    configure(); const {rule}=subscription(); seedSession(); nativeMessages=[finalMessage()]; const fetchMock=provider();
+    const {rule}=subscription(); seedSession(); nativeMessages=[finalMessage()]; const fetchMock=provider();
     worker.tick(); await worker.drain(); expect(notices()).toHaveLength(1);
     getDb().prepare('DELETE FROM platform_ai_project_notifications WHERE id=?').run(rule.id);
     await checkAndDeliver(); expect(notices()[0].status).toBe('failed');
@@ -520,7 +516,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('rechecks project permission before delivering an already-queued notification', async () => {
-    configure(); subscription(); seedSession(); nativeMessages=[finalMessage()]; const fetchMock=provider();
+    subscription(); seedSession(); nativeMessages=[finalMessage()]; const fetchMock=provider();
     worker.tick(); await worker.drain(); expect(notices()).toHaveLength(1);
     setProjectToolAccess({projectId:'p',userId:member,canSession:false,canTerminal:false,sessionClients:[],grantedBy:admin});
     await checkAndDeliver(); expect(notices()[0].status).toBe('failed');
@@ -528,7 +524,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('does not deliver notices from an earlier enabled window after pause and resume', async () => {
-    configure(); const {rule}=subscription(); seedSession(); nativeMessages=[finalMessage()]; provider();
+    const {rule}=subscription(); seedSession(); nativeMessages=[finalMessage()]; provider();
     worker.tick(); await worker.drain(); expect(notices()).toHaveLength(1);
     const value={project_id:'p',recipient_id:rule.recipient_id,enabled:false,on_complete:true,on_input:true};
     saveProjectNotification(member,value,rule.id);
@@ -539,14 +535,13 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('preserves deduplication through worker recreation', async () => {
-    configure(); subscription(); seedSession(); nativeMessages=[finalMessage()]; provider(); await checkAndDeliver();
+    subscription(); seedSession(); nativeMessages=[finalMessage()]; provider(); await checkAndDeliver();
     await worker.stop(); worker=new PlatformAiWorker(app);
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
     await checkAndDeliver(); expect(notices()).toHaveLength(1);
   });
 
   it('keeps a channel program on the sender when using a project and verifies the exact run for notification', async () => {
-    configure();
     subscription();
     provider();
     const db = getDb();
@@ -571,7 +566,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('delivers only opted-in program summaries without invoking a model and honors revocation', async()=>{
-    configure();seedSession();
+    seedSession();
     expect(programProjectNotices(member,'p','session-1','first','ignored')).toBe(0);
     const {rule}=subscription();
     const fetchMock=provider();
@@ -586,7 +581,7 @@ describe('project-wide automatic notifications', () => {
   });
 
   it('sends manual results to a WeCom group while excluding scheduled outcomes', async () => {
-    configure(); seedSession();
+    seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-schedule' WHERE id='session-1'").run();
     getDb().prepare("INSERT INTO conversation_input_sources(session_id,client_id,kind,label,message_id) VALUES ('session-1','scheduled-client','scheduled','巡检','scheduled-input')").run();
     const channel=saveChannel({name:'团队通知',kind:'wecom_webhook',enabled:true,config:{},secrets:{webhook_url:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=project-test'}});
@@ -608,7 +603,7 @@ describe('project-wide automatic notifications', () => {
 
 });
 
-describe('platform AI configuration and access boundaries', () => {
+describe('channel access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
@@ -618,48 +613,36 @@ describe('platform AI configuration and access boundaries', () => {
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));
     expect(endpoints.find((item: any) => item.endpoint_id === 'GET /api/platform-ai/conversations/:id'))
       .toMatchObject({invoke:true});
-    for (const id of ['GET /api/platform-ai/config', 'POST /api/platform-ai/config/models',
-      'POST /api/platform-ai/config/test', 'POST /api/platform-ai/bindings']) {
-      expect(endpoints.find((item: any) => item.endpoint_id === id)?.invoke).not.toBe(true);
-    }
+    expect(endpoints.some((item: any) => item.endpoint_id.includes('/api/platform-ai/config'))).toBe(false);
+    expect(endpoints.find((item: any) => item.endpoint_id === 'POST /api/platform-ai/bindings')?.invoke).not.toBe(true);
     expect(new Set(endpoints.map((item: any) => item.endpoint_id)).size).toBe(endpoints.length);
   });
-  it('is disabled by default and requires login outside exact signed callback paths', async () => {
-    expect(readAiConfig().enabled).toBe(false);
-    for (const path of ['/api/platform-ai/config', '/api/platform-ai/tasks', '/api/platform-ai/callbacks/channel/extra']) {
+  it('retires every auxiliary configuration route for administrators and members',async()=>{
+    for(const token of [adminCookie,cookie]) {
+      for(const [method,suffix] of [['GET',''],['PUT',''],['POST','/models'],['POST','/test']] as const) {
+        const reply=await app.inject({method,url:'/api/platform-ai/config'+suffix,headers:{cookie:token}});
+        expect(reply.statusCode).toBe(404);
+      }
+    }
+  });
+  it('requires login outside exact signed callback paths', async () => {
+    for (const path of ['/api/platform-ai/tasks', '/api/platform-ai/callbacks/channel/extra']) {
       expect((await app.inject({url: path})).statusCode).toBe(401);
     }
     expect((await app.inject({url: '/api/platform-ai/callbacks/missing'})).statusCode).toBe(404);
     const send = await app.inject({method: 'POST', url: '/api/platform-ai/messages', headers: {cookie}, payload: {content: 'hello', request_id: 'one'}});
     expect(send.statusCode).toBe(404);
   });
-  it('encrypts model and channel credentials and never returns them to the browser', async () => {
-    configure();
+  it('encrypts channel credentials and never returns them to the browser', async () => {
     const channel = saveChannel({name: 'Gateway', kind: 'webhook', enabled: true, config: {outbound_url: 'https://gateway.example/reply'}, secrets: {signing_secret: 'a'.repeat(40)}});
-    const stored = getDb().prepare('SELECT value FROM settings WHERE key=?').get('platform_ai_api_key');
-    expect(JSON.stringify(stored)).not.toContain('model-secret');
-    expect(readAiConfig().api_key).toBe('model-secret-never-expose');
     expect(getChannel(channel.id)?.secrets.signing_secret).toBe('a'.repeat(40));
     expect(statSync(join(databaseDir, '.platform-ai.key')).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(databaseDir, '.platform-ai.key')).length).toBe(32);
-    const response = await app.inject({url: '/api/platform-ai/config', headers: {cookie: adminCookie}});
-    expect(response.json().config.api_key_configured).toBe(true);
-    expect(response.body).not.toContain('model-secret');
-    expect((await app.inject({url: '/api/platform-ai/config', headers: {cookie}})).statusCode).toBe(403);
     const channels = await app.inject({url: '/api/platform-ai/channels', headers: {cookie: adminCookie}});
     expect(channels.body).not.toContain('a'.repeat(40));
     expect(channels.json().channels[0].secret_fields_configured).toEqual(['signing_secret']);
   });
-  it('preserves a configured secret on empty updates and validates readiness', async () => {
-    expect(() => updateAiConfig({enabled: true})).toThrow('配置');
-    configure();
-    updateAiConfig({api_key: '', model: 'replacement'});
-    expect(readAiConfig().api_key).toBe('model-secret-never-expose');
-    expect(() => updateAiConfig({endpoint: 'file:///etc/passwd'})).toThrow('HTTP');
-    expect(() => updateAiConfig({observation_interval_seconds: 0})).toThrow();
-  });
   it('isolates conversations even for users sharing an external chat id', async () => {
-    configure();
     const first = inbound();
     const second = inbound('other', 'second', other);
     expect(first.conversation_id).not.toBe(second.conversation_id);
@@ -670,10 +653,6 @@ describe('platform AI configuration and access boundaries', () => {
   });
 
   it('keeps legacy web content read-only and never replays interrupted work on restart', async () => {
-    configure();
-    getDb().exec("UPDATE settings SET value=json_set(value,'$.max_tool_rounds',8,'$.assessment_interval_seconds',30) WHERE key='platform_ai_config'");
-    expect(readAiConfig()).not.toHaveProperty('max_tool_rounds');
-    expect(readAiConfig().api_key).toBe('model-secret-never-expose');
     const web=inbound('上次的工作','legacy',member,'web:archived');
     seedSession();
     trackTask(getConversation(web.conversation_id)!,'session-1','历史工作');
@@ -694,7 +673,6 @@ describe('platform AI configuration and access boundaries', () => {
 
 describe('signed external channel ingestion', () => {
   it('authenticates before mapping users, persists before acknowledging, and rejects replay/tampering', async () => {
-    configure();
     const secret = 'webhook-secret-'.repeat(4);
     const channel = saveChannel({name: 'Webhook', kind: 'webhook', enabled: true, config: {outbound_url: 'https://gateway.example/reply'}, secrets: {signing_secret: secret}});
     const timestamp = String(Math.floor(Date.now() / 1000));
@@ -758,7 +736,6 @@ describe('channel delivery and archives',()=>{
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM platform_ai_messages WHERE role='notice'").get()).toEqual({n:3});
   });
   it('retries failed outbound delivery with a stable idempotency key', async () => {
-    configure();
     const saved=saveChannel({name:'Gateway',kind:'webhook',enabled:true,config:{outbound_url:'https://gateway.example/reply'},secrets:{signing_secret:'s'.repeat(40)}});
     getDb().prepare('INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)').run('binding',saved.id,'external',member);
     const received=receiveMessage({userId:member,channelId:saved.id,externalUserId:'external',chatId:'chat',messageId:'msg',content:'hello'});

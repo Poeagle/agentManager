@@ -11,7 +11,7 @@ import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { providerApiUrl } from '../provider-probe.js';
 import { chatInput } from '../protocol-bridge.js';
 import { chatCompletion } from '../customer-chat.js';
-import { ModelRequestError } from '../../platform-ai/model.js';
+import { AccountModelError } from '../background-model.js';
 import type { AgentBackgroundModel } from '../types.js';
 import { loadEnvironmentModelCatalog } from './controls.js';
 const authLimit = 128 * 1024;
@@ -67,7 +67,7 @@ const runNativeModel: AgentBackgroundModel = async (userId,messages,signal,model
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new ModelRequestError('账号模型请求失败',true,response.status);
+    throw new AccountModelError('账号模型请求失败',response.status);
   }
   const sse = response.headers.get('content-type')?.includes('text/event-stream') ?? false;
   const {choices} = await chatCompletion(response,sse,model,()=>{});

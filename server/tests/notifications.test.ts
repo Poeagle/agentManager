@@ -16,8 +16,6 @@ import {notificationRoutes} from '../src/routes/notifications.js';
 import {streamRoutes} from '../src/routes/stream.js';
 import {broadcastEphemeral,subscribe} from '../src/services/event-store.js';
 import {rememberInputSource} from '../src/services/conversation-input-links.js';
-import {updateAiConfig} from '../src/services/platform-ai/config.js';
-import * as platformModel from '../src/services/platform-ai/model.js';
 import {receiveMessage} from '../src/services/platform-ai/store.js';
 import {savedSessionTabName,rememberNewTabName} from '../src/services/session-tabs.js';
 import {saveNativeSessionTitle} from '../src/services/native-session-titles.js';
@@ -473,13 +471,22 @@ describe('automatic conversation tab titles',()=>{
   const input=()=>message('title-question',{role:'user',phase:undefined,text:'为什么构建缓存没有命中？'});
   const conclusion=()=>message('title-answer',{text:'锁文件变化导致缓存键变化，需要重新构建。'});
   const completed=()=>snapshot({completed_at:now()});
-  const enableModel=()=>updateAiConfig({enabled:true,endpoint:'http://127.0.0.1:1',model:'title-test',api_key:'fixture'});
   const title=()=>savedSessionTabName('s',owner,'p');
+
+  it('requests a title only with the creator’s authorized account and leaves it empty without access',async()=>{
+    getDb().prepare("UPDATE sessions SET task='' WHERE id='s'").run();
+    const invoke=vi.spyOn(getAgent('codex'),'backgroundModel').mockResolvedValue(undefined);
+    try {
+      streams.get('s')!(snapshot({...completed(),messages:[input(),conclusion()]}));
+      await vi.waitFor(()=>expect(invoke).toHaveBeenCalledOnce());
+      expect(invoke.mock.calls[0][0]).toBe(owner);
+      expect(title()).toBeFalsy();
+    } finally {invoke.mockRestore();}
+  });
 
   it('waits for a successful completed round and names an unnamed project tab once',async()=>{
     getDb().prepare("UPDATE sessions SET task='' WHERE id='s'").run();
-    enableModel();
-    const model=vi.spyOn(platformModel,'callModel').mockResolvedValue({role:'assistant',content:'**构建缓存排查**'});
+    const model=vi.spyOn(getAgent('codex'),'backgroundModel').mockResolvedValue({content:'**构建缓存排查**'});
     try {
       const emit=streams.get('s')!;
       emit(snapshot({busy:true,stage:'answering',messages:[input(),conclusion()]}));
@@ -487,8 +494,10 @@ describe('automatic conversation tab titles',()=>{
       emit(completed());
       await vi.waitFor(()=>expect(title()).toBe('构建缓存排查'));
       expect(model).toHaveBeenCalledTimes(1);
-      const [,messages,tools]=model.mock.calls[0];
-      expect(tools).toBeUndefined();
+      const [userId,messages,signal,modelId]=model.mock.calls[0];
+      expect(userId).toBe(owner);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(modelId).toBeUndefined();
       expect(JSON.parse(messages[1].content!)).toEqual({question:input().text,answer:conclusion().text});
       emit(snapshot({...completed(),messages:[input(),conclusion()]}));
       expect(model).toHaveBeenCalledTimes(1);
@@ -497,11 +506,10 @@ describe('automatic conversation tab titles',()=>{
   });
 
   it.each(['task','native','manual'] as const)('preserves an existing %s title',async source=>{
-    enableModel();
     if(source!=='task') getDb().prepare("UPDATE sessions SET task='' WHERE id='s'").run();
     if(source==='manual') rememberNewTabName('s',owner,'p','手动名称');
     if(source==='native') saveNativeSessionTitle('s','原生名称');
-    const model=vi.spyOn(platformModel,'callModel').mockResolvedValue({role:'assistant',content:'模型标题'});
+    const model=vi.spyOn(getAgent('codex'),'backgroundModel').mockResolvedValue({content:'模型标题'});
     try {
       streams.get('s')!(snapshot({...completed(),messages:[input(),conclusion()]}));
       await vi.waitFor(()=>expect(stored('result')).toHaveLength(1));
@@ -510,22 +518,20 @@ describe('automatic conversation tab titles',()=>{
   });
 
   it('preserves a manual name set while the model is generating',async()=>{
-    enableModel();
     getDb().prepare("UPDATE sessions SET task='' WHERE id='s'").run();
-    let resolve!: (response:platformModel.ModelMessage)=>void;
-    const model=vi.spyOn(platformModel,'callModel').mockImplementation(()=>new Promise(done=>{resolve=done;}));
+    let resolve!: (response:{content:string})=>void;
+    const model=vi.spyOn(getAgent('codex'),'backgroundModel').mockImplementation(()=>new Promise(done=>{resolve=done;}));
     try {
       streams.get('s')!(snapshot({...completed(),messages:[input(),conclusion()]}));
       await vi.waitFor(()=>expect(model).toHaveBeenCalledOnce());
       rememberNewTabName('s',owner,'p','用户保存的名称');
-      resolve({role:'assistant',content:'模型标题'});
+      resolve({content:'模型标题'});
       await Promise.resolve();
       expect(title()).toBe('用户保存的名称');
     } finally {model.mockRestore();}
   });
 
   it('leaves an external channel title empty at ingestion and publishes the generated name after the answer',async()=>{
-    enableModel();
     const db=getDb();
     db.prepare("UPDATE sessions SET project_id=NULL,task='' WHERE id='s'").run();
     db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('bot','企微','wecom_bot',1)").run();
@@ -534,11 +540,12 @@ describe('automatic conversation tab titles',()=>{
     db.prepare("UPDATE platform_ai_conversations SET session_id='s' WHERE id=?").run(incoming.conversation_id);
     const channelTitle=()=>db.prepare('SELECT title FROM platform_ai_conversations WHERE id=?').get(incoming.conversation_id);
     expect(channelTitle()).toEqual({title:''});
-    const model=vi.spyOn(platformModel,'callModel').mockResolvedValue({role:'assistant',content:'构建缓存排查'});
+    const model=vi.spyOn(getAgent('codex'),'backgroundModel').mockResolvedValue({content:'构建缓存排查'});
     try {
       streams.get('s')!(snapshot({...completed(),messages:[input(),conclusion()]}));
       await vi.waitFor(()=>expect(channelTitle()).toEqual({title:'构建缓存排查'}));
       expect(model).toHaveBeenCalledOnce();
+      expect(model.mock.calls[0][0]).toBe(owner);
     } finally {model.mockRestore();}
   });
 });

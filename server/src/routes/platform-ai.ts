@@ -7,7 +7,7 @@ import { getDb } from '../db/index.js';
 import { chatSettings } from '../services/platform-ai/agent-chats.js';
 import { browserOwner, findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, grantsAllow, requirePermission, userHasPermission, type PermissionKey } from '../services/rbac.js';
-import { safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
+import { publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, personalChannelIds, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { QqBotManager } from '../services/platform-ai/qq-bot.js';
@@ -17,7 +17,6 @@ import { findOrCreateConversation, getConversation } from '../services/platform-
 import { featureLimits } from '../services/feature-permissions.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
-import { discoverModels, testModelConnection } from '../services/platform-ai/model-probes.js';
 import { publicMessageColumns, publicQuote, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
 import { canReadChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
@@ -100,22 +99,6 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     reply.code(statusCode && statusCode < 500 ? statusCode : 400).send({ error: publicFailure(error) });
   });
 
-  app.get('/platform-ai/config', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    return { config: safeAiConfig() };
-  });
-  app.put('/platform-ai/config', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    return { config: updateAiConfig(req.body) };
-  });
-  app.post('/platform-ai/config/models', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    return discoverModels(req.body);
-  });
-  app.post('/platform-ai/config/test', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write')) return;
-    return testModelConnection(req.body);
-  });
   app.get('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     const {scope,agents} = z.object({agents:z.enum(['true','false']).optional(),scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);

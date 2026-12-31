@@ -90,10 +90,10 @@ describe('provider-neutral agent features',()=>{
    '../src/services/session-tab-usage.ts','../../dashboard/src/lib/websocket.ts','../../dashboard/src/components/AgentGuide.tsx',
    '../src/services/usage-queries.ts','../src/services/usage-query-worker.ts',
    ...['sessions','engine-access','session-environments','agent','scheduled-tasks','projects','stream','events','history-search','files','agent-feedback','tab-share'].map(name=>'../src/routes/'+name+'.ts'),
-   ...['agent-launch','ai-source','ai-source-discovery','ai-sandbox','provider-report-worker','scheduled-task-runner','agents/scheduling','engine-transfer','platform-ai/channel-session',
+   ...['agent-launch','ai-source','ai-source-discovery','ai-sandbox','provider-report-worker','scheduled-task-runner','agents/scheduling','agents/background-model','engine-transfer','platform-ai/channel-session',
     'platform-ai/channel-tabs','platform-ai/agents','user-daily-usage'].map(name=>'../src/services/'+name+'.ts'),
    '../../dashboard/src/App.tsx',
-   ...['ProjectView','ChannelWorkspace','ScheduledTaskEditor','ProjectSessionCreateDialog','AgentProviderStatuses','SessionAccountStatus','ConversationEnvironmentSelector','ConversationControls','ProviderModelsExpansion','SessionConversation','SharedTabPage','AuxiliaryModel'].map(name=>'../../dashboard/src/components/'+name+'.tsx'),
+   ...['ProjectView','ChannelWorkspace','ScheduledTaskEditor','ProjectSessionCreateDialog','AgentProviderStatuses','SessionAccountStatus','ConversationEnvironmentSelector','ConversationControls','ProviderModelsExpansion','SessionConversation','SharedTabPage'].map(name=>'../../dashboard/src/components/'+name+'.tsx'),
   ];
   const engines=new Set(agentDescriptors().map(agent=>agent.id));
   for(const file of files){

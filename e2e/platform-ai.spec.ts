@@ -80,22 +80,13 @@ test('retires web dispatch, preserves records and runs a signed channel without 
   const engine = await fixtureNativeChannelEngine();
   const deliveries: Array<{body: string; headers: Record<string, unknown>}> = [];
   const modelRequests: any[] = [];
-  const probeRequests: any[] = [];
   const server=createServer(async (request,response) => {
     let body='';for await (const chunk of request) body+=chunk;
     response.setHeader('Content-Type','application/json');
     if (request.url==='/delivery') {
       deliveries.push({body,headers:request.headers});response.end('{}');return;
     }
-    if (request.url==='/v1/models' && request.method==='GET') {
-      expect(request.headers.authorization).toBe('Bearer e2e-platform-ai-secret');
-      response.end(JSON.stringify({data:[{id:'e2e-text-model'},{id:'e2e-tools-model'}]}));return;
-    }
-    const payload=JSON.parse(body);
-    if (payload.messages[0]?.content==='This is a connectivity test. Reply with OK.') {
-      probeRequests.push(payload);response.end(JSON.stringify({choices:[{message:{content:'OK'}}]}));return;
-    }
-    modelRequests.push(payload);
+    modelRequests.push(request.url);
     response.end(JSON.stringify({choices:[{message:{content:'unexpected'}}]}));
   });
   await new Promise<void>(resolveListen => server.listen(0,'127.0.0.1',resolveListen));
@@ -124,26 +115,9 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     await expect(page.getByText('GET /api/platform-ai/deliveries',{exact:true})).toBeVisible();
     await navigation.getByRole('button',{name:'平台设置',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'平台管理'});
-    await dialog.getByRole('button',{name:'辅助模型',exact:true}).click();
-    await dialog.getByRole('radio',{name:/外部 API/}).check();
-    const beforeProbe=await (await page.request.get('/api/platform-ai/config')).json();
-    await dialog.getByLabel('模型 API 地址',{exact:true}).fill(provider+'/v1');
-    await dialog.getByRole('form',{name:'辅助模型配置'}).getByLabel('API Key',{exact:true}).fill('e2e-platform-ai-secret');
-    await dialog.getByRole('button',{name:'获取模型列表',exact:true}).click();
-    await expect(dialog.getByLabel('选择探测到的模型')).toBeVisible();
-    await dialog.getByLabel('选择探测到的模型').selectOption('e2e-tools-model');
-    await expect(dialog.getByLabel('模型名称',{exact:true})).toHaveValue('e2e-tools-model');
-    await dialog.getByRole('button',{name:'测试连通性',exact:true}).click();
-    await expect(dialog.getByRole('status')).toContainText('测试通过，可用于辅助模型');
-    expect(probeRequests).toHaveLength(1);
-    expect(await (await page.request.get('/api/platform-ai/config')).json()).toEqual(beforeProbe);
-    await page.screenshot({path:testInfo.outputPath('platform-ai-model-probes.png')});
-    await dialog.getByLabel('启用辅助模型',{exact:true}).check();
-    await dialog.getByRole('button',{name:'保存模型配置',exact:true}).click();
-    await expect(dialog.getByRole('status')).toHaveText('配置已保存');
-    await dialog.getByLabel('启用辅助模型',{exact:true}).uncheck();
-    await dialog.getByRole('button',{name:'保存模型配置',exact:true}).click();
-    await expect(dialog.getByRole('status')).toHaveText('配置已保存');
+    await expect(dialog.getByRole('button',{name:'辅助模型',exact:true})).toHaveCount(0);
+    await expect(dialog.getByRole('button',{name:'提示词增强',exact:true})).toBeVisible();
+    expect((await page.request.get('/api/platform-ai/config')).status()).toBe(404);
     await expect(dialog.getByRole('button',{name:'渠道与用户映射',exact:true})).toHaveCount(0);
     await expect(dialog.getByRole('button',{name:'项目通知',exact:true})).toHaveCount(0);
     await page.getByRole('button',{name:'关闭平台管理'}).click();
@@ -256,7 +230,6 @@ test('retires web dispatch, preserves records and runs a signed channel without 
     await expect(records.getByText(/仅供查阅/)).toBeVisible();
   } finally {
     if(previousGuard)await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:previousGuard}}}).catch(()=>{});
-    await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
     await new Promise<void>(resolveClose=>server.close(()=>resolveClose()));
     await engine.close();
   }

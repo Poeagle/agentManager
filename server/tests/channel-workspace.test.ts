@@ -14,7 +14,6 @@ import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { saveFeatureLimits } from '../src/services/feature-permissions.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
-import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { projectChannelInputs } from '../src/services/platform-ai/channel-inputs.js';
 import { decodeQqMessage, saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
@@ -72,7 +71,6 @@ beforeEach(async () => {
   await app.register(platformAiRoutes, {prefix: '/api', runWorker: false});
   await app.ready();
   worker = new PlatformAiWorker(app);
-  updateAiConfig({enabled:true, endpoint:'https://model.invalid/v1', api_key:'test-credential', model:'test'});
 });
 afterEach(async () => {
   await worker.stop();

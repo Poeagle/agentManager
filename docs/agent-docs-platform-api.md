@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.90.0 起，会话命名和 AI 梦境共用已授权的账号模型。移除 `/api/platform-ai/config` 的读写、模型列表和连接测试四个入口。用「梦境账号模型」查 `memory.dream`，读取 `availableModels` 后可按范围指定模型，省略时使用执行者的授权账号。详见[后台模型推理](agent-abstraction.md#后台模型推理)。
+
 7.89.0 起，`memory.dream` 定时整理与 `pendingOnly=true` 同轮处理所有待查版本，模型按需读取关联正文。指定 `items` 的试跑仍严格限制在所选版本内。未处理的记忆保持待查，参见[梦境](tab-memory-and-knowledge.md#梦境)。
 
 7.87.0 起，用户环境授权沿用 `user.codex_accounts` 和 `user.update_codex_accounts`。列表来自所有注册了独立授权目标的适配器，按 `agent_id` 识别来源。用户及设置读写权限保持不变。提交转发行自身 ID 返回 400，改用该行的 grant_id 更新来源授权。会话切换按返回的模型记录保留 Provider 标识。
@@ -271,7 +273,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 - `memory` 与 `skill` 使用 `access`、`grant`、`revoke` 管理自己个人条目的读取授权。获授权的条目通过搜索或目录返回 `owner_id`，读取时带回该值。浏览器和 Agent 接口使用相同的条目归属与项目权限校验。
 - `history` 默认查询当前 agent 的归档。服务端按绑定的会话身份执行权限校验。旧网页对话和任务在 SuperAgent 的「通知记录」只读展示。`GET /api/platform-ai/conversations?scope=platform` 列出历史，`GET /api/platform-ai/tasks` 返回历史任务，`GET /api/platform-ai/deliveries` 返回当前用户的投递状态。旧网页输入与停止跟踪接口已移除。
 - 「Agent API」中的能力目录使用 `GET /api/platform-ai/tools` 返回的 `catalog_version` 和 `endpoints`。新请求通过原生会话和 MCP 处理。
-- 辅助模型的凭据、渠道连接和身份绑定由用户在平台页面配置。个人连接管理需要 `channels:write`，服务端检查所有权和绑定归属。共享渠道与跨用户绑定仍检查平台设置及角色写权限。原话转发、图片送达、进展摘要和结果订阅沿用渠道投递流程。已有渠道回合中记录的旧工具名仍可恢复回执。新模型回合通过 `platform_api` 查找通用接口并执行。
+- 渠道连接和身份绑定由用户在平台页面配置。个人连接管理需要 `channels:write`，服务端检查所有权和绑定归属。共享渠道与跨用户绑定仍检查平台设置及角色写权限。原话转发、图片送达、进展摘要和结果订阅沿用渠道投递流程。已有渠道回合中记录的旧工具名仍可恢复回执。新模型回合通过 `platform_api` 查找通用接口并执行。
 - 渠道 superAgent 用 `GET /api/agent-docs/channel-notices` 获取当前输入 ID，用 `POST /api/agent-docs/channel-update` 提交 request_id、message_id、text。仅允许当前 QQ 或企微输入，返回排队回执。派工 messages 和带初始任务的 tabs 可按用户要求指定 `direct_reply:true`。项目回传与智能定时事件送入同一个 superAgent。派工需要当前用户输入。服务端自动关联原用户消息，调用者无须传递来源标识。只有可追溯到同一会话原用户输入的委派回传或批次才能继续协作。普通项目通知、定时结果及未匹配的事件仅可通知用户，发消息、创建 agent、开批与封批均返回 403。原聊天回复独立校验，其他后台写入继续受限。事件最终答复直接面向用户，静默用 `NO_REPLY`，已用 channel-update 发出的事件不会再发一次。后台评估收到明确的发送保护拒绝时，具备会话新开权限的渠道 agent 可在简要压缩后以原汇报标识继续评估。评估失败时协调 agent 保留原结果和失败原因。
 - 批次进展及阻塞可提前触发协调，结果直接入收件箱。批次收齐或到达时限后以批次 ID 串联一份汇报和一次评估，超时项在这次汇报中注明，到期汇报排队后的迟到结果单独协调。需要立即决策的阻塞单独优先排队。评估和送达前均检查批次结果来源的访问权限。 [渠道批次](../server/src/data/agent-skills/agent-docs/references/batches.md#回传与汇总)
 - 网页 superAgent 输入、原生渠道普通进线和直发已有项目会话各有入口。核对目标会话的发送保护和原生接收见 [渠道工作流](../server/src/data/agent-skills/agent-docs/references/channels.md#渠道-agent)。
