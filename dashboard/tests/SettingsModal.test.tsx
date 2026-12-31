@@ -147,6 +147,8 @@ describe('settings', () => {
     }));
     render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
     fireEvent.click(screen.getByRole('button',{name:'远程实例'}));
+    await screen.findByText(/暂无远程连接/);
+    fireEvent.click(screen.getByRole('button', {name: '添加连接'}));
     await screen.findByRole('option',{name:/Review/});
     fireEvent.change(screen.getByRole('combobox',{name:/本机 agent/}),{target:{value:'local'}});
     fireEvent.change(screen.getByLabelText('对方设备备注'),{target:{value:'Mac'}});
@@ -165,12 +167,17 @@ describe('settings', () => {
     expect(JSON.stringify(client.getQueryData(['remote-instances','alice']))).not.toContain('fixture-secret');
     expect(screen.queryByRole('combobox', {name: '本机 agent'})).toBeNull();
     expect(screen.getByText(/另一台设备.*已有配对码/)).toBeTruthy();
+    expect(screen.getByRole('dialog', {name: '连接详情'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: '关闭连接详情'}));
+    expect(screen.queryByLabelText('一次性配对码')).toBeNull();
     fireEvent.click(screen.getByText('详情'));
+    expect(screen.getByLabelText('一次性配对码')).toHaveValue('fixture-secret');
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
     await waitFor(()=>expect((screen.getByRole('button',{name:'撤销配对'}) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button',{name:'撤销配对'}));
     await waitFor(()=>expect(screen.queryByText('等待配对')).toBeNull());
-    await waitFor(()=>expect((screen.getByRole('button',{name:'已有配对码'}) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', {name: '添加连接'})).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', {name: '添加连接'}));
     confirm.mockRestore();
     fireEvent.click(screen.getByRole('button',{name:'已有配对码'}));
     expect(screen.getByLabelText('对方服务地址')).toBeTruthy();
@@ -188,6 +195,8 @@ describe('settings', () => {
     }));
     render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
     fireEvent.click(screen.getByRole('button',{name:'远程实例'}));
+    await screen.findByText(/暂无远程连接/);
+    fireEvent.click(screen.getByRole('button', {name: '添加连接'}));
     await screen.findByRole('option',{name:/Review/});
     const set=(name:string,value:string)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
     set('本机 agent','local');
@@ -223,7 +232,11 @@ describe('settings', () => {
     expect(screen.queryByRole('combobox', {name: '本机 agent'})).toBeNull();
     expect(screen.getByText('Review')).toBeVisible();
     expect(screen.getByText('Design')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', {name: '添加配对'}));
+    const table = screen.getByRole('table', {name: '远程连接'});
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', {name: '添加连接'}));
+    expect(screen.getByRole('dialog', {name: '添加连接'})).toBeVisible();
+    expect(table).toBeVisible();
     expect(screen.getByRole('combobox', {name: '本机 agent'})).toHaveValue('local');
     fireEvent.click(screen.getByRole('checkbox', {name: /我信任/}));
     fireEvent.click(screen.getByRole('button', {name: '已有配对码'}));
@@ -250,6 +263,8 @@ describe('settings', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
     render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()}/></QueryClientProvider>);
     fireEvent.click(screen.getByRole('button', { name: '远程实例' }));
+    await screen.findByText(/暂无远程连接/);
+    fireEvent.click(screen.getByRole('button', {name: '添加连接'}));
     fireEvent.change(await screen.findByLabelText('对方设备备注'), { target: { value: 'Mac' } });
     fireEvent.click(screen.getByRole('checkbox', { name: /我信任/ }));
     fireEvent.click(screen.getByRole('button', { name: '生成配对码' }));
