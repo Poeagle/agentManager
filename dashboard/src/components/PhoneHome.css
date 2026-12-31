@@ -445,6 +445,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ranking-summary > div { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
+.ranking-estimate { display: inline-flex; align-items: center; gap: 4px; }
 .ranking-summary .ranking-amount { font-weight: 700; }
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
 .account-ranking .table-wrap { max-height: 57dvh; border-color: var(--ranking-divider, var(--border)); }

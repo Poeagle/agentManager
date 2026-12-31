@@ -29,7 +29,7 @@ function SubscriptionCredits({id}: {id:string}) {
 function CodexAccount({session, phone, user, id}: {id:string; session:Session; phone?:boolean; user:AuthStatus['user']}) {
   const isAdmin = user?.role === 'admin';
   const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
-  const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
+  const {query, providers, quotas, balances, keyBalances, grokAllowances} = useCodexProviderStatuses(isAdmin, new Set([id]));
   const provider = providers[0];
   const quota = quotas.get(id);
   const details = isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
@@ -49,6 +49,7 @@ function CodexAccount({session, phone, user, id}: {id:string; session:Session; p
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} phone={phone} report={{
+    wallet:keyBalances.get(id)?.isError ? undefined : keyBalances.get(id)?.data,
     id,quota:quota?.data?.quota,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
     ...status, value, pointAmount, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
@@ -64,9 +65,9 @@ function ClaudeAccount({session, phone, id}: {session:Session; phone?:boolean; i
     ? enabled.filter(item=>item.auth_mode==='api'&&item.api_key_id===status.apiKeyId) : [];
   const shared=matches.length===1?matches[0]:undefined;
   return <SessionAccountStatus session={session} phone={phone} status={status} report={status?.apiKeyId&&query.isPending?undefined:shared?{
-    id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
+    wallet:status?.keyWallet,id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
   }:{
-    id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
+    wallet:status?.keyWallet,id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
   }} />;
 }
 

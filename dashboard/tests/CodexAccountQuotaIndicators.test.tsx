@@ -907,13 +907,19 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
   const id=agent_id==='codex'?'provider:main':agent_id==='claude'?'claude-provider:team':'launch';
   client.setQueryData(['projects'],{agents:[{id:agent_id,launch_providers:[{id,api_key_id:'shared'}]}]});
-  const shared={kind:'provider',can_control:true,auth_mode:'api',api_key_id:'shared'} as const;
-  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('provider:main',shared)]});
+  const shared={kind:'provider',can_control:true,auth_mode:'api',api_key_id:'shared',balance_group:'wallet'} as const;
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    provider('provider:main',shared),provider('provider:other',{...shared,api_key_id:'different'}),
+  ]});
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[provider('claude-provider:team',shared)]});
-  vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{status:'available',amount:7}:{
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{
+    status:'available',amount:7,accountName:'shared wallet',currency:'USD',todayRequests:1655,
+    todayActualCost:url.includes('other')?99:8.5234,
+    checkedAt:new Date(Date.now()+(url.includes('other')?1000:0)).toISOString(),
+  }:{
     usage:{partial:true,progress:{history_state:'retained'},api_pricing:{currency:'CNY'},rows:[{project_name:'Project',cwd:'/fixture',date:'2026-12-31',
-      api_cost:{amount:0.034821072,coverage:{total:12,covered:12}},
-      tokens:{total_tokens:249613},usd_coverage:{total:12,covered:12},estimated_usd:0.19}]},
+      api_cost:{amount:0.034821072,coverage:{total:12,covered:8}},
+      tokens:{total_tokens:249613},usd_coverage:{total:12,covered:8},estimated_usd:0.19}]},
   });
   render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={agent_id==='freehand'}
     session={{agent_id,cli_type:agent_id,agent_environment_id:id,agent_account_label:'Team'} as Session}/></QueryClientProvider>);
@@ -924,7 +930,11 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(dialog.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
   expect(dialog.getByRole('cell',{name:'12'})).toBeVisible();
   expect(dialog.getByRole('columnheader',{name:/Token.*CNY/})).toBeVisible();
-  expect(dialog.getByText(/0.0348 CNY/)).toBeVisible();
+  expect(dialog.getByText(/0.0348\* CNY/)).toBeVisible();
+  expect(dialog.getByText('今日平台用量')).toBeVisible();
+  expect(dialog.getByText(/4 次未计价/)).toBeVisible();
+  expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('8.5234 USD');
+  expect(dialog.getByText(/上游今日实际扣费/)).toHaveTextContent('1,655 次请求');
   expect(dialog.queryByText(/0.19/)).toBeNull();
   expect(dialog.queryByRole('button',{name:'本轮'})).toBeNull();
   expect(dialog.getByText(/历史回执/)).toBeVisible();
