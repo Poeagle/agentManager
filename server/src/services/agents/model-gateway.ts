@@ -209,7 +209,13 @@ export function sdkSettings(account: string) {
     { forwarding: 'direct' as const, concurrency: 4, instances: 1, idle_seconds: 120, prewarm: false };
 }
 
-export function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {
+export type ModelLink = Pick<Binding,'account'|'agent'|'owner'|'project'>;
+export function modelLinks():ModelLink[] {
+  return [...bindings.values()].map(({account,agent,owner,project})=>({account,agent,owner,project}));
+}
+let remoteLinks: (()=>Promise<ModelLink[]>) | undefined;
+export function setRemoteModelLinks(read:()=>Promise<ModelLink[]>) { remoteLinks = read; }
+export async function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {
   const members = new Map<string,string[]>();
   for (const [alias, id] of aliases) {
     const group = members.get(id) ?? [id];
@@ -218,7 +224,7 @@ export function internalKeys(user: string, accounts: { id: string; models: { mod
   }
   const labels = new Map(agentDescriptors().map((a) => [a.id, a.label]));
   const links = new Map<string, { agent_id: string; label?: string; model: string; name?: string }[]>();
-  for (const { account, agent, owner, project } of bindings.values()) {
+  for (const { account, agent, owner, project } of remoteLinks ? await remoteLinks() : modelLinks()) {
     const list = links.get(account) ?? [];
     list.push({
       agent_id: agent.agent_id,

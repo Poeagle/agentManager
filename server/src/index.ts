@@ -45,6 +45,7 @@ import {sweepProgramLogs} from './services/program-logs.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {cleanupStaleRunningSessions,startPendingSessionWatchdog,} from './services/session-manager.js';
 import {agentDescriptors,getAgent} from './services/agents/index.js';
+import { installRunner } from './services/agents/runner/client.js';
 import {detachManagedAgents} from './services/agents/host.js';
 import {config} from './config.js';
 import {authHook} from './auth.js';
@@ -58,6 +59,7 @@ const tlog = (message: string) => {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
+let detachRunner: (() => Promise<void>) | undefined;
 let stopDreams: (() => Promise<void>) | undefined;
 let stopSkillWatcher: (() => Promise<void>) | undefined;
 let stopHistoryReads: (() => Promise<void>) | undefined;
@@ -138,6 +140,7 @@ async function start() {
   }
   tlog(`[STARTUP] initProjects: ${Date.now() - t}ms`);
   t = Date.now();
+  if (process.env.NODE_ENV !== 'test' && !process.env.AGENTMANAGER_TEST_INLINE_AGENTS) detachRunner = installRunner();
   await cleanupStaleRunningSessions();
   tlog(`[STARTUP] cleanupStale: ${Date.now() - t}ms`);
   t = Date.now();
@@ -300,6 +303,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   phase = 'server connections and close hooks';
   if (closeServer) await closeServer;
+  await detachRunner?.();
   phase = 'workers and identity recovery';
   try { await stopSessionStatistics(); } catch (error) { recordFailure('session statistics stop', error); }
   await backgroundIdentityRecovery;

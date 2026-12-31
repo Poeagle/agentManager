@@ -493,6 +493,7 @@ export function stdioAdapter(
       },
     },
     lifecycle: {
+      hasActiveTurns: () => [...live.values()].some(runtime => runtime.snapshot().busy),
       drainForShutdown: async signal => {
         draining = true;
         if (signal.aborted) return;

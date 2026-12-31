@@ -1053,6 +1053,55 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(messages.filter(item=>item.text.includes('verified once'))).toHaveLength(1);
     expect(messages.some(item=>item.text.includes('stored progress'))).toBe(false);
   });
+  it('retains the same active turn across a platform restart', async () => {
+    const { serveRunner } = await import('../src/services/agents/runner/host.js');
+    const { remoteAdapter } = await import('../src/services/agents/runner/client.js');
+    const { RunnerTransport } = await import('../src/services/agents/runner/transport.js');
+    const stop = await serveRunner(async () => {});
+    const connect = () => new RunnerTransport(async () => { throw Error('unexpected second host'); });
+    const first = connect(), second = connect(), third = connect();
+    const before = remoteAdapter(engine, first);
+    const after = remoteAdapter(engine, second);
+    const next = remoteAdapter(engine, third);
+    const c = agentContext({id:'restart',agent_id:agent,created_by_user_id:user,
+      agent_environment_id:binding,project_path:db.dir});
+    try {
+      c.nativeId = (await before.launch.prepare(c,'')).nativeId!;
+      let snapshot: AgentStreamSnapshot | undefined;
+      const read = (f:AgentStreamSnapshot) => { if (f.type === 'snapshot') snapshot = f; };
+      before.stream.observe(c,read);
+      expect(await before.input.submit(c,'wait','one')).toBe(true);
+      await vi.waitFor(()=>expect(snapshot?.busy).toBe(true));
+      const turn = snapshot!.turn_id!;
+      await before.stream.shutdown?.();
+      await first.close();
+      expect((await after.runtime.read(c)).state).toBe('running');
+      snapshot = undefined;
+      after.stream.observe(c,read);
+      await vi.waitFor(()=>expect(snapshot?.turn_id).toBe(turn));
+      expect(await after.lifecycle.stopTurn(c,turn)).toBe(true);
+      await vi.waitFor(()=>expect(snapshot?.busy).toBe(false));
+      expect(await after.input.submit(c,'approve','two')).toBe(true);
+      await vi.waitFor(()=>expect(snapshot?.interactions).toHaveLength(1));
+      const question = snapshot!.interactions[0].id;
+      await second.close(); // abrupt disconnect without unsubscribing
+      snapshot = undefined;
+      const watch = next.stream.observe(c,read);
+      await vi.waitFor(()=>expect(snapshot?.interactions[0]?.id).toBe(question));
+      await watch.respond(question,{decision:'accept'});
+      await vi.waitFor(()=>expect(snapshot?.messages.at(-1)?.text).toBe('approved'));
+      await expect(watch.respond(question,{decision:'accept'})).rejects.toThrow();
+      const rows = (await next.history.read(c,{}))!.messages;
+      expect(rows.filter(m=>m.role==='user').map(m=>m.text)).toEqual(['wait','approve']);
+      expect(rows.some(m=>m.text.includes('服务关闭'))).toBe(false);
+      deny();
+      await expect(next.input.submit(c,'revoked')).rejects.toThrow();
+    } finally {
+      await Promise.all([first.close(),second.close(),third.close()]);
+      if (c.nativeId) await engine.lifecycle.release(c);
+      await stop();
+    }
+  },20000);
   it('drains an active turn before server shutdown and respects the deadline', async () => {
     const {session} = (await create(binding)).json();
     const c = agentContext({...session, project_path:db.dir});
@@ -1441,6 +1490,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });
     await engine.lifecycle.release(c);
+    const legacy = new Database(join(homeFor(agent,c.nativeId!), 'public.sqlite'), {fileMustExist:true});
+    try { legacy.pragma('user_version=0'); } finally { legacy.close(); }
     const log = new Journal(homeFor(agent, c.nativeId!));
     try {
       log.save({ id: 'user-old', role: 'user', text: 'previous', timestamp: null });
@@ -1472,6 +1523,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     try {
       const insert = legacy.prepare('INSERT INTO messages(id,body) VALUES(?,?)');
       legacy.transaction(() => {
+        legacy.pragma('user_version=0');
         for (let i = 0; i < 72; i++) {
           const userId = 'user-line-' + i;
           const replyId = randomUUID();

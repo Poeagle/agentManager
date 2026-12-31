@@ -39,7 +39,22 @@ function sourceIdentity(id:string,e=getCodexEnvironment(id),p=sourceProvider(e))
  return createHash('sha256').update(JSON.stringify([e.kind,e.connection,fields,p?.id.startsWith('_key_')?sealedApiSecret(p):sealed??'',env,home,files])).digest('hex');
 }
 type ModelSnapshot = Awaited<ReturnType<typeof loadEnvironmentModelCatalog>>;
-const modelCatalogs = new Map<string, { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean }>();
+type CatalogEntry = { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean };
+const modelCatalogs = new Map<string,CatalogEntry>();
+const listeners = new Set<(id:string,entry:CatalogEntry)=>void>();
+// Share only the model inventory. The runner checks sourceIdentity and current
+// grants itself, including during a platform outage.
+export function observeModelCatalogs(send:(id:string,entry:CatalogEntry)=>void) {
+  for(const [id,entry] of modelCatalogs) if(entry.data)send(id,entry);
+  listeners.add(send);
+  return ()=>listeners.delete(send);
+}
+export function receiveModelCatalog(id:string,entry:CatalogEntry) {
+  const previous=modelCatalogs.get(id);
+  if (!entry.data || !entry.checked_at || (previous?.checked_at && previous.checked_at>entry.checked_at)) return;
+  modelCatalogs.set(id,entry);
+  if(modelCatalogs.size>100)modelCatalogs.delete(modelCatalogs.keys().next().value!);
+}
 const loadingModels = new Map<string, Promise<void>>();
 
 export function cachedEngineModelCatalog(id: string, environment?:ReturnType<typeof getCodexEnvironment>) {
@@ -70,6 +85,8 @@ export function refreshEngineModelCatalog(id: string): Promise<void> {
    }
   }
   if(modelCatalogs.size>100)modelCatalogs.delete(modelCatalogs.keys().next().value!);
+  const current = modelCatalogs.get(id);
+  if(current?.data)for(const send of listeners)send(id,current);
  })().finally(() => loadingModels.delete(id));
  loadingModels.set(id,refresh);
  return refresh;

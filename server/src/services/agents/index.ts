@@ -11,6 +11,8 @@ import { codexAccounts } from './codex/subscription.js';
 registerApiLogin((id, fields) => loginFor(id, fields));
 registerModelAccounts(() => codexAccounts);
 export { modelAccounts };
+export { observeModelCatalogs, receiveModelCatalog } from './codex/engine-balance.js';
+export { codexProviderProxyPlugin as modelBridge } from './codex/responses-chat-bridge.js';
 // Current quota reconciliation uses one account ledger. Usage from all other
 // engines still comes from the native statistics ports.
 export {dailyLedger} from './codex/daily-ledger.js';

@@ -76,3 +76,46 @@ it('drains accepted SDK work before shutdown and rejects new submissions', async
     sdkRuntime.releaseClaudeRuntime(session);
   }
 });
+
+it('reattaches to the running Claude query and preserves its accepted queue across a Web restart',async()=>{
+  const {createTestDatabase} = await import('./helpers/database.js');
+  const db = createTestDatabase();
+  const {getAgent} = await import('../src/services/agents/index.js');
+  const {serveRunner} = await import('../src/services/agents/runner/host.js');
+  const {remoteAdapter} = await import('../src/services/agents/runner/client.js');
+  const {RunnerTransport} = await import('../src/services/agents/runner/transport.js');
+  const sdkRuntime = await import('../src/services/agents/claude/sdk-runtime.js');
+  const local = getAgent('claude');
+  const stop = await serveRunner(async()=>{});
+  const connect = () => new RunnerTransport(async()=>{throw Error('unexpected host launch');});
+  const first = connect(), second = connect();
+  const before = remoteAdapter(local,first), after = remoteAdapter(local,second);
+  const c = {session:{agent_id:'claude'},nativeId:session,projectPath:db.dir};
+  const runtime = sdkRuntime.ensureClaudeRuntime(session,db.dir);
+  let finish!:(value:unknown)=>void;
+  sdk.messages=[new Promise(resolve=>{finish=resolve;})];
+  try {
+    await runtime.submit('question');
+    await runtime.submit('follow-up','queued',[],undefined,true);
+    expect((await before.runtime.read(c)).state).toBe('running');
+    await first.close();
+    expect(local.lifecycle.hasActiveTurns!()).toBe(true);
+    expect(await after.input.hasQueuedFollowUp!(c)).toBe(true);
+    expect((await after.runtime.read(c)).state).toBe('running');
+    expect(sdk.queries).toHaveLength(1);
+    sdk.messages=[Promise.resolve(success)];
+    finish(success);
+    await runtime.waitForIdle();
+    expect(sdk.queries).toHaveLength(2);
+    expect(local.lifecycle.hasActiveTurns!()).toBe(false);
+    expect((await after.runtime.read(c)).state).toBe('idle');
+    expect(sdk.interrupts).toBe(0);
+  } finally {
+    finish(success);
+    await first.close();
+    await second.close();
+    sdkRuntime.releaseClaudeRuntime(session);
+    await stop();
+    db.cleanup();
+  }
+},20000);

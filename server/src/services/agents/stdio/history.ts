@@ -76,6 +76,9 @@ export class Journal {
         this.db.exec('CREATE TABLE binding(owner TEXT,remote TEXT,model TEXT,environment TEXT,effort TEXT)');
         this.db.exec('CREATE TABLE messages(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,body TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0)');
         this.db.exec('CREATE TABLE startup(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+        // New journals already use canonical IDs. The first Web read must
+        // never compete with the runner for the writer lock.
+        this.db.pragma('user_version=1');
       })();
     } catch (error) {
       this.db.close();
@@ -105,6 +108,8 @@ export class Journal {
   // after checking ownership. Keep the original body and acceptance receipt.
   private upgradeMessageIds() {
     if (this.db.pragma('user_version', { simple: true }) !== 0) return;
+    // A Web reader may upgrade IDs while the runner commits the final
+    // receipt. Reserve the writer before reading to avoid a stale WAL snapshot.
     this.db.transaction(() => {
       const rows = this.db.prepare('SELECT seq,id FROM messages WHERE seq>? ORDER BY seq LIMIT 128');
       const update = this.db.prepare('UPDATE messages SET id=? WHERE seq=?');
@@ -120,7 +125,7 @@ export class Journal {
         if (batch.length < 128) break;
       }
       this.db.pragma('user_version=1');
-    })();
+    }).immediate();
   }
   prior(id: string) {
     const row = this.db.prepare('SELECT body,accepted FROM messages WHERE id=?').get(id) as
@@ -141,7 +146,7 @@ export class Journal {
       const sequence = this.save(message);
       this.accept(message.id);
       return sequence;
-    })();
+    }).immediate();
   }
   accept(id: string) {
     this.db.prepare('UPDATE messages SET accepted=1 WHERE id=?').run(id);
@@ -197,7 +202,7 @@ export class Journal {
       this.db.exec('CREATE TABLE IF NOT EXISTS usage(id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
       this.db.prepare('INSERT OR REPLACE INTO usage VALUES(1, ?)').run(JSON.stringify(receipt));
       return sequence;
-    })();
+    }).immediate();
   }
   saveStartup(records: AgentMessage[]) {
     if (!records.length) return;

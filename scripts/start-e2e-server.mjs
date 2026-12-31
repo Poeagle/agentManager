@@ -65,6 +65,7 @@ async function startFixtureServer(testRoot, scratch) {
     AGENTMANAGER_DB_PATH: join(testRoot, 'agentmanager.db'),
     AGENTMANAGER_CODEX_STREAM_SOCKET: join(testRoot, 'codex.sock'),
     AGENTMANAGER_MANAGE_CODEX_ENGINES: 'false',
+    AGENTMANAGER_TEST_INLINE_AGENTS: '1',
     AGENTMANAGER_SKIP_UPDATE_CHECK: '1',
   });
 

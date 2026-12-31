@@ -957,7 +957,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         return {ready:true,count};
       }
     }
-    const prepared=required?pool!.claim(scope):undefined;
+    const prepared=required?await pool!.claim(scope):undefined;
     if(required&&!prepared)return reply.code(409).send({error:'备用线程不可用，请重新准备'});
     const afterCommit:Array<()=>void>=[];
     let session:sessionManager.Session;

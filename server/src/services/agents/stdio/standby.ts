@@ -86,10 +86,10 @@ export function stdioStandby(
     return slot.ready;
   }
   const idlePool = {
-    async warm(scope: IdleLaunchScope, count = 1) {
+    async warm(scope: IdleLaunchScope, count = 1, reservedId?:string) {
       if (count !== 1) return false;
       const {userId, projectId, path, environment, preference} = scope;
-      const session = {id:nanoid(12), project_id:projectId, created_by_user_id:userId, cli_type:id,
+      const session = {id:reservedId ?? nanoid(12), project_id:projectId, created_by_user_id:userId, cli_type:id,
         agent_id:id, mode:'session', agent_environment_id:environment};
       const {agentDocsEnvironment, withStandbyHandshake} = await import('../../agent-docs.js');
       return reserve(idleKey(scope), session.id, true, signal => withStandbyHandshake(session, () =>

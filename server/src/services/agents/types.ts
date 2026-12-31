@@ -896,6 +896,8 @@ export interface AgentStreamSeed {
   generation: string | null;
 }
 export interface AgentLifecyclePort {
+  /** An in-process adapter can be hosted outside the Web service. Include pending questions and accepted follow-ups. */
+  hasActiveTurns?(): boolean;
   /** Stop accepting local work and finish already accepted turns before the server detaches. */
   drainForShutdown?(signal: AbortSignal): Promise<void>;
   /** Static capability: preparing a fresh session can accept a model preference. */
@@ -975,8 +977,8 @@ export interface AgentLaunchPort {
   availability?(): Promise<{status:'available'|'unavailable'|'unknown'; reason:string}>;
   /** Preparation must not create a platform session or send a turn. A miss never launches synchronously. */
   idlePool?: {
-    warm(scope: IdleLaunchScope,count?:number): Promise<boolean>;
-    claim(scope: IdleLaunchScope): IdleLaunch | undefined;
+    warm(scope: IdleLaunchScope,count?:number, reservedId?:string): Promise<boolean>;
+    claim(scope: IdleLaunchScope): IdleLaunch | undefined | Promise<IdleLaunch | undefined>;
   };
   /** Browser-only speculation. Never attach a task, imported history or a new binding. */
   warmTransfer?(context: AgentContext, sourceNativeId: string, preference: ModelPreference): Promise<boolean>;
