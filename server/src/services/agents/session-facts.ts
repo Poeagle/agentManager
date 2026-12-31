@@ -57,6 +57,7 @@ export interface NativeRequestFact {
   evidence: 'request' | 'legacy';
   inherited?: boolean;
   cost: AgentCostEstimate | null;
+  tariff?: import('./types.js').UsageTariff;
   cache_input_pricing?: CacheInputPricing;
   cache_write_tokens?: CacheWriteTokens;
   pricing?: {version?:string;multiplier?:number;configuration?:string;reason?:string};

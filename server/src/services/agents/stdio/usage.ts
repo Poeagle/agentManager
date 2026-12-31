@@ -1,10 +1,11 @@
+import {addTariff,pricedGroup,intervalTariffs} from '../usage-tariffs.js';
 import type {ReceiptCost} from '../gateway-receipts.js';
 import { Transform } from 'node:stream';
 import { responseUsage } from '../response-usage.js';
 import type { StoredProvider } from '../management-store.js';
 import { applyProviderRate, estimateProviderApiCost, officialModelId, modelApiCatalog } from '../provider-pricing.js';
 import { bundledModelRecords, tokenPriceBreakdown } from '../model-pricing.js';
-import type { AgentCostEstimate, AgentStatistics, TokenCostBreakdown } from '../types.js';
+import type { AgentCostEstimate, AgentStatistics, TokenCostBreakdown, UsageTariff } from '../types.js';
 
 type Tokens = Record<string, number | null>;
 // Fresh installations can have a bundled rate before the first pricing sync.
@@ -25,11 +26,10 @@ export function referenceRate(model: string, at: string, tokens: Tokens, fields?
   const band = bands?.at(-1);
   if (!band || (bands!.length > 1 && band.min_input_tokens == null)) return;
   const breakdown = tokenPriceBreakdown(tokens, band.rates);
-  if (breakdown)
-    return {
-      unit: pricing.currency,
-      ...applyProviderRate(fields, model, Date.parse(at), breakdown),
-    };
+  if (breakdown) {
+    const scaled=applyProviderRate(fields,model,Date.parse(at),breakdown);
+    return {unit:pricing.currency,...scaled,tariff:{model,rates:band.rates,multiplier:scaled.multiplier}};
+  }
 }
 
 export function monitorModelUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void, observe?: (event: any) => void) {
@@ -55,7 +55,7 @@ class UsageCounters {
   private cost?: AgentCostEstimate;
   private priced = 0;
 
-  record(tokens: Tokens, estimate?: { unit: string; amount: number; breakdown: TokenCostBreakdown }) {
+  record(tokens: Tokens, estimate?: { tariff: UsageTariff; unit: string; amount: number; breakdown: TokenCostBreakdown }) {
     this.receipts++;
     if (!this.totals) this.totals = { ...tokens };
     else
@@ -67,6 +67,7 @@ class UsageCounters {
     this.priced++;
     const a = this.cost?.breakdown, b = estimate.breakdown;
     this.cost = {
+      tariffs:addTariff(this.cost?.tariffs,pricedGroup(estimate.tariff,tokens)),
       unit: estimate.unit,
       amount: (this.cost?.amount ?? 0) + estimate.amount,
       complete: true,
@@ -88,7 +89,7 @@ class UsageCounters {
       tool_rounds: this.rounds,
       tokens: this.totals && { ...this.totals },
       complete,
-      cost: this.cost ? { ...this.cost, complete: complete && this.priced === this.requests } : null,
+      cost: this.cost ? { ...this.cost, tariffs:intervalTariffs(this.cost.tariffs,undefined,this.priced), complete: complete && this.priced === this.requests } : null,
     };
   }
 }

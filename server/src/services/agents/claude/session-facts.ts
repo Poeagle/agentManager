@@ -72,6 +72,7 @@ async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environm
         if(!p||pricingIdentity(p)!==f.pricing?.configuration)continue;
         const price=estimateProviderApiCost(p.baseUrl,p.billingFields,f.dimensions.model,f.at,f.tokens,f.cache_write_tokens);
         if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
+        f.tariff=price.tariff;
         f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
         f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
         if(save(source).get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
@@ -149,7 +150,7 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
           configuration:provider?pricingIdentity(provider):undefined};
       const inputPricing=priced ? cacheInputPricing(group.tokens,(usage,writes)=>price(usage,writes)?.breakdown,true) : undefined;
       facts.push({kind: 'request', source_offset: group.offset, request: {
-        id: group.id, at: group.at, turn_id: group.turn, tokens: group.tokens, dimensions, cost: unit?{unit,basis:'api',amount:priced?.amount??null,breakdown:priced?.breakdown,complete:priced!==null}:null, evidence: 'request',
+        id: group.id, at: group.at, turn_id: group.turn, tokens: group.tokens, dimensions, tariff:priced?.tariff, cost: unit?{unit,basis:'api',amount:priced?.amount??null,breakdown:priced?.breakdown,complete:priced!==null}:null, evidence: 'request',
         cache_write_tokens:cacheWrites??undefined,pricing,
         ...(inputPricing ? {cache_input_pricing:inputPricing} : {}),
       }});

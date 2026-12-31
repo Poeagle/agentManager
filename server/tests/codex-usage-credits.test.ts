@@ -58,6 +58,6 @@ it('uses one evaluation time for the native ranking plan and per-receipt credit 
   expect(receiptPlan(model,tier,before)?.multiplier).toBe(3);
   expect(receiptPlan(model,tier,after)?.multiplier).toBe(6);
   const tokens={input_tokens:1000000,cached_input_tokens:0,output_tokens:0};
-  expect(receiptUsdEstimate(model,tier,tokens)).toEqual({amount:12,breakdown:{input:12,cache:0,output:0,reasoning:null}});
+  expect(receiptUsdEstimate(model,tier,tokens)).toEqual({amount:12,tariff:{model,multiplier:6,rates:{input:2,cached:0.1,output:10}},breakdown:{input:12,cache:0,output:0,reasoning:null}});
  }finally{clock.mockRestore();}
 });

@@ -12,6 +12,27 @@ export function mergeConversationStatistics(previous:ConversationStatistics[],in
   return [...result.values()];
 }
 
+// A pending Item may have only cumulative segment snapshots. Never pair a
+// delta amount with cumulative tariff counters, even across a price change.
+function tariffDifference(current:ConversationCostEstimate,previous:ConversationCostEstimate) {
+  if(!current.tariffs || !previous.tariffs)return undefined;
+  const rows=current.tariffs.slice();
+  for(const prior of previous.tariffs){
+    const i=rows.findIndex(({model,multiplier,rates})=>model===prior.model && multiplier===prior.multiplier &&
+      rates.input===prior.rates.input && rates.cached===prior.rates.cached && rates.output===prior.rates.output &&
+      rates.cache_write_5m===prior.rates.cache_write_5m && rates.cache_write_1h===prior.rates.cache_write_1h);
+    if(i<0)return undefined;
+    const row=rows[i],a=row.tokens,b=prior.tokens;
+    const requests=row.requests-prior.requests;
+    const tokens={input:a.input-b.input,cache:a.cache-b.cache,output:a.output-b.output,
+      reasoning:a.reasoning==null||b.reasoning==null?null:a.reasoning-b.reasoning,
+      write5:a.write5-b.write5,write60:a.write60-b.write60};
+    if(requests<0||Object.values(tokens).some(n=>n!=null&&n<0))return undefined;
+    rows[i]={...row,requests,tokens};
+  }
+  return rows.filter(row=>row.requests>0);
+}
+
 function costDifference(current: ConversationCostEstimate|null|undefined, previous: ConversationCostEstimate|null|undefined) {
   if (!current || !previous) return current;
   if (!previous.complete || current.unit!==previous.unit || current.basis!==previous.basis ||
@@ -21,7 +42,7 @@ function costDifference(current: ConversationCostEstimate|null|undefined, previo
     input:a.input-b.input, cache:a.cache-b.cache, output:a.output-b.output,
     reasoning:a.reasoning!=null&&b.reasoning!=null&&a.reasoning>=b.reasoning ? a.reasoning-b.reasoning : null,
   } : undefined;
-  return {...current,amount:current.amount-previous.amount,breakdown};
+  return {...current,amount:current.amount-previous.amount,breakdown,tariffs:tariffDifference(current,previous)};
 }
 
 /** Difference only matching recorded segment counters, never cumulative totals
@@ -135,7 +156,10 @@ function aggregateCost(segments:Usage[]):ConversationCostEstimate|null|undefined
   }:undefined;
   const amount=priced.length?priced.reduce((sum,value)=>sum+value.amount!,0):null;
   const complete=segments.every(segment=>!segment.requests||segment.cost?.complete===true);
-  return {...latest,amount,complete,breakdown};
+  // Never use just the last segment's tariff for the entire answer.
+  const tariffs=priced.length && priced.every(cost=>cost.tariffs?.length)
+    ? priced.flatMap(cost=>cost.tariffs!) : undefined;
+  return {...latest,amount,complete,breakdown,tariffs};
 }
 
 function aggregateUsage(segments:Usage[]):Usage {

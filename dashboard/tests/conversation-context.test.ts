@@ -113,7 +113,7 @@ it('uses the group segment when recorded and falls back to cumulative native tur
  expect(progressGroupStatistics(messages.map(message=>({...message,statistics:{...message.statistics!,segment:undefined}})))).toMatchObject({turn_id:'user',tokens:{total_tokens:300},requests:2,tool_calls:4,tool_rounds:2});
 });
 it('sums distinct Item segments once and replaces a segment with its live snapshot',()=>{
- const segment=(id:string,total:number,requests:number,calls:number)=>({id,start_at:'2026-01-01T00:00:00Z',end_at:'2026-01-01T00:00:05Z',elapsed_ms:5000,end_reason:'completed' as const,tokens:{total_tokens:total},requests,tool_calls:calls,tool_rounds:requests,complete:true,cost:{unit:'credits',amount:total/100,complete:true,basis:'api',rate_date:'2026-01-01'}});
+ const segment=(id:string,total:number,requests:number,calls:number)=>({id,start_at:'2026-01-01T00:00:00Z',end_at:'2026-01-01T00:00:05Z',elapsed_ms:5000,end_reason:'completed' as const,tokens:{total_tokens:total},requests,tool_calls:calls,tool_rounds:requests,complete:true,cost:{unit:'credits',amount:total/100,complete:true,basis:'api',rate_date:'2026-01-01',tariffs:[{model:id,multiplier:1,rates:{input:10000,cached:1,output:1},requests,tokens:{input:total,cache:0,output:0,reasoning:0,write5:0,write60:0}}]}});
  const first=segment('first',100,1,2),second=segment('second',300,2,3);
  const messages=[
   {id:'one',role:'assistant' as const,phase:'commentary' as const,text:'one',timestamp:null,statistics:{sequence:1,turn_id:'turn',tokens:first.tokens,requests:1,tool_calls:2,tool_rounds:1,complete:true,segment:first}},
@@ -121,7 +121,7 @@ it('sums distinct Item segments once and replaces a segment with its live snapsh
   {id:'two',role:'assistant' as const,phase:'commentary' as const,text:'two',timestamp:null,statistics:{sequence:3,turn_id:'turn',tokens:second.tokens,requests:2,tool_calls:3,tool_rounds:2,complete:true,segment:second}},
  ];
  const current=segment('second',350,3,4);
- expect(progressGroupStatistics(messages,null,current)).toMatchObject({tokens:{total_tokens:450},requests:4,tool_calls:6,tool_rounds:4,cost:{amount:4.5},segment:{id:'second',tokens:{total_tokens:450},elapsed_ms:10000}});
+ expect(progressGroupStatistics(messages,null,current)).toMatchObject({tokens:{total_tokens:450},requests:4,tool_calls:6,tool_rounds:4,cost:{amount:4.5,tariffs:[{model:"first",tokens:{input:100}},{model:"second",tokens:{input:350}}]},segment:{id:'second',tokens:{total_tokens:450},elapsed_ms:10000}});
 });
 const rules='# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>\n# 项目治理\n自动规则\n</INSTRUCTIONS>';
 describe('memory titles in platform information', () => {

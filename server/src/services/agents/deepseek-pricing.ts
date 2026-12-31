@@ -80,7 +80,7 @@ export function deepseekDay(epoch:number){return beijingTime(epoch).toISOString(
 
 // Bound estimates to the verified pricing period. Earlier model IDs could route to a different tariff.
 const verifiedFrom=Date.parse('2026-11-18T12:00:00+08:00');
-export function estimateDeepseekBreakdown(model:string|null,epoch:number,tokens:Record<string,number|null>){
+export function deepseekRates(model:string|null,epoch:number){
  if(!Number.isFinite(epoch)||epoch<verifiedFrom)return null;
  const tariff=modelTariff(model,epoch);
  if(!tariff)return null;
@@ -90,7 +90,11 @@ export function estimateDeepseekBreakdown(model:string|null,epoch:number,tokens:
  if(duringPeakHours&&!holidays)return null;
  const date=at.toISOString().slice(5,10);
  const peak=duringPeakHours&&!holidays?.some(([start,end])=>date>=start&&date<=end);
- return tokenPriceBreakdown(tokens,peak?tariff.peak:tariff.off_peak);
+ return peak?tariff.peak:tariff.off_peak;
+}
+export function estimateDeepseekBreakdown(model:string|null,epoch:number,tokens:Record<string,number|null>){
+ const rates=deepseekRates(model,epoch);
+ return rates&&tokenPriceBreakdown(tokens,rates);
 }
 
 export function estimateDeepseekCost(model:string|null,epoch:number,tokens:Record<string,number|null>):number|null{

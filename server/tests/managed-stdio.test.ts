@@ -464,6 +464,9 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect((await change({ defaultModel: model })).statusCode).toBe(200);
       expect(multiplier()).toBe(2);
       const total = await request(true);
+      expect(total.tariffs).toMatchObject([0.09,2].map(multiplier=>({model,multiplier,
+        rates:{input:2,cached:0.1,output:10},tokens:{input:80,cache:20,output:10,reasoning:3}})));
+      expect(first.tariffs).toHaveLength(1);
       expect(total.amount).toBeCloseTo(0.000262 * 2.09, 10);
       const key = managed.source.choices(user,binding).find(p=>p.id===binding)!.api_key_id;
       const recorded = getDb().prepare(`SELECT count(*) n,sum(estimate->>'$.amount') cost,

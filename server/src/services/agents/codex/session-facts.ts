@@ -17,6 +17,7 @@ import { cacheInputPricing } from '../cache-read-pricing.js';
 import { pricingSnapshot } from '../model-pricing.js';
 import { estimateUsageUsdBreakdown, flatUsdEstimate } from './usage-credits.js';
 import { conversationImagePaths } from '../../conversation-attachments.js';
+import { receiptCost } from '../usage-tariffs.js';
 import { codexApiEstimate, codexApiPricing, costSnapshot, emptyCostTotals, recordCost } from './statistics-cost.js';
 import { cachedEngineBalance } from './engine-balance.js';
 
@@ -405,7 +406,7 @@ async function repairCodexPrices(signal: AbortSignal) {
           recordCost(total,model,speed,tokens);
           const cost=costSnapshot(total);
           if(!cost.complete||cost.amount==null||Math.abs(cost.amount-old)<1e-10)continue;
-          fact.cost=cost;
+          Object.assign(fact,receiptCost(cost));
           fact.cache_input_pricing=cacheInputPricing(tokens,usage=>estimateUsageUsdBreakdown(model,speed,usage));
           if(save(source).get(JSON.stringify(fact),source,request,row.fact))changed++;
           continue;
@@ -420,7 +421,7 @@ async function repairCodexPrices(signal: AbortSignal) {
         })) continue;
         const cost = codexApiEstimate(pricing, pricing.provider, model, speed, at, tokens);
         if (!cost.complete) continue;
-        fact.cost = cost;
+        Object.assign(fact,receiptCost(cost));
         fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
           codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
         if (save(source).get(JSON.stringify(fact), source, request, row.fact)) changed++;
@@ -466,7 +467,7 @@ function receipt(
   const inputPricing=cost?.complete ? cacheInputPricing(pricedTokens,usage=>pricing
     ? codexApiEstimate(pricing,provider,dimensions.model,dimensions.speed,at,usage).breakdown
     : credits ? estimateUsageUsdBreakdown(dimensions.model,dimensions.speed,usage) : null) : undefined;
-  return {id, turn_id: turn, at, tokens, evidence, dimensions, ...(inherited ? {inherited} : {}), cost,
+  return {id, turn_id: turn, at, tokens, evidence, dimensions, ...(inherited ? {inherited} : {}), ...receiptCost(cost),
     cache_write_tokens:hasWrites ? undefined : [0,0], ...(inputPricing ? {cache_input_pricing:inputPricing} : {})};
 }
 

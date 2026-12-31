@@ -1536,7 +1536,12 @@ export interface Task {
 }
 
 
-export interface ConversationCostEstimate {amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:{input:number;cache:number;output:number;reasoning:number|null}}
+export interface UsageTariff {model:string; multiplier:number; rates:ApiTokenRates}
+export interface UsageTariffGroup extends UsageTariff {
+  requests:number;
+  tokens:{input:number;cache:number;output:number;reasoning:number|null;write5:number;write60:number};
+}
+export interface ConversationCostEstimate {tariffs?:UsageTariffGroup[];amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:{input:number;cache:number;output:number;reasoning:number|null}}
 export interface ConversationInterval {coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;shared_messages:number;shared_reference?:boolean;unassigned?:ConversationInterval}
 interface DailyUsageTotals {
   usage: ConversationInterval & { costs?: ConversationCostEstimate[] };

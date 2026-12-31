@@ -1,6 +1,6 @@
 import type {StoredProvider} from './management-store.js';
-import {apiTariffAt,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
-import {deepseekCatalogModel,deepseekReferenceId,estimateDeepseekBreakdown,isOfficialDeepSeek} from './deepseek-pricing.js';
+import {apiTariffAt,tokenPriceBreakdown,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
+import {deepseekCatalogModel,deepseekReferenceId,deepseekRates,isOfficialDeepSeek} from './deepseek-pricing.js';
 import type {AgentModelMetadata} from './types.js';
 import {storedModelCapabilities,parseModelCapabilities} from './model-capabilities.js';
 
@@ -224,13 +224,15 @@ export function estimateProviderApiCost(base:unknown,fields:Fields|undefined,mod
   const estimate=useProvider?estimatePublicApiCost('openrouter',model,at,tokens,cacheWrites):
     catalog&&!useDeepseek?estimatePublicApiCost(catalog,id,at,tokens,cacheWrites):null;
   const priceId=useDeepseek&&!deepseek?deepseekReferenceId(id,epoch):id;
-  const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:estimateDeepseekBreakdown(priceId,epoch,tokens)):estimate?.breakdown;
+  const rates=useDeepseek?deepseekRates(priceId,epoch):estimate?.rates;
+  if(!rates)return null;
+  const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:tokenPriceBreakdown(tokens,rates)):estimate?.breakdown;
   if(!breakdown)return null;
   const {versionAt,multiplier,amount,breakdown:scaled}=applyProviderRate(fields,model,epoch,breakdown,!!official||deepseek||useProvider);
   const source=useDeepseek?'deepseek':useProvider?'openrouter':catalog;
   const snapshot=source&&pricingSnapshot(source,epoch);
   const rateVersion=`${source}@${snapshot?.from??'bundled'}/${versionAt}`;
-  return {rateVersion,multiplier,unit:useDeepseek?'CNY' as const:'USD' as const,amount,breakdown:scaled};
+  return {rateVersion,multiplier,tariff:{model,multiplier,rates},unit:useDeepseek?'CNY' as const:'USD' as const,amount,breakdown:scaled};
 }
 
 export function applyProviderRate(fields:Fields|undefined,model:string,epoch:number,

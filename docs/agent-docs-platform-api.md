@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+## 回答分项计价
+
+7.61.0 起，按“回答分项模型单价和倍率”查 `conversation.read`。有权读取的对话及实时消息的 `statistics` 中，`conclusion.cost` 和 `interval.cost` 可含 `tariffs[]`。每组记录模型、每百万 Token 单价、倍率、请求数和分类 Token。缺失表示未记录完整费率，金额仍取 `amount` 和 `breakdown`。不增加权限或参数。
+
 ## 会话上下文分类
 
 7.60.0 起，`session.controls` 的 `agent.capabilities.contextBreakdown` 标识分类能力。仅原生绑定有效且声明支持时调用 `session.context`。依据 `source`、`method`、`exact` 和 `partial` 区分原生日志、主请求输入与部分历史。权限、错误与口径见[会话上下文分类](context-breakdown.md)。
