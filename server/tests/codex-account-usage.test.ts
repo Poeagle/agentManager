@@ -873,6 +873,15 @@ it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %
   expect(report).toMatchObject({api_pricing:{today:{amount:expect.closeTo(0.505,8),coverage:{covered:2,total:2}}}});
  }
  expect(mixed.hour.rows).toHaveLength(2);
+ const native={...provider,id:'native',kind:'native',fields:{...provider.fields,codexHome:fixture.dir,providerRateMultiplier:'0.50'}};
+ updateAgentManagement('codex',()=>({defaults:{},providers:[provider,native]}));
+ vi.spyOn(engineBalance,'cachedEngineBalance').mockReturnValue({auth_mode:'api',status:'unavailable'});
+ respond([],{events:[{...event,key:'b'.repeat(64),provider:'legacy'}]});
+ await collectAccountUsage('native');
+ for(const unit of ['day','hour'] as const){
+  const combined=cachedGroupUsage(['native',account],unit,true);
+  expect(combined.rows[0].api_cost).toMatchObject({amount:expect.closeTo(1.365,8),coverage:{covered:2,total:2}});
+ }
 });
 
 it('keeps the old generation through interruption, resumes a replay, and rejects a replaced input',async()=>{

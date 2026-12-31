@@ -64,7 +64,7 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，按项目展开用户。
 
-查共享 API Key 全引擎项目用量，先在 `codex_account.list` 定位授权的 API 环境。下例将 `ENV_ID` 换成该环境的 id，日期换成目标本地日。省略 `dimension`，翻页沿用 `usage.version`。同一项目按顶层行汇总 `usd_coverage.total` 和 Token，模型子行不重复相加。上游账号合并用 `codex_account.group_insights`。上游钱包总量可能包含没有本地项目证据的请求。
+查共享 API Key 全引擎项目用量，先在 `codex_account.list` 定位授权的 API 环境。下例将 `ENV_ID` 换成该环境的 id，日期换成目标本地日。省略 `dimension`，翻页沿用 `usage.version`。同一项目按顶层行汇总 `usd_coverage.total` 和 Token，模型子行不重复相加。同一上游、同一凭据的已授权 Codex 新旧绑定按请求去重，`sources` 可含多个来源。例如旧 `native` 合入共享 Key 后，只查共享 Key 一次，勿再加旧绑定总数。上游账号合并用 `codex_account.group_insights`。上游钱包总量可能包含没有本地项目证据的请求。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"ENV_ID"},"query":{"from":"2026-12-31","to":"2026-12-31","granularity":"hour"},"select":["usage.rows.project_name","usage.rows.hour","usage.rows.usd_coverage.total","usage.rows.tokens.total_tokens","usage.partial","usage.version","usage.next_offset"]}

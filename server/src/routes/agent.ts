@@ -96,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.79.0',
+    version:'7.80.0',
     updatedAt:'2026-12-31',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1084,7 +1084,7 @@ export function getAgentApiContract() {
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments/:id/insights', resource: 'codex_account', operations: ['insights'],
         keywords: ['共享 API Key 全引擎项目用量','API Key 今日项目排名','按小时查询项目和用户用量','共享订阅跨引擎用量','30 天额度','项目加速请求占比','项目最后活跃时间','用户最后活跃时间','账号本轮重置后项目排名','账号用户排名','按工作目录统计非平台用户','账号按用户排名','项目用户交叉用量','按日期查 Codex 账号额度消耗项目', 'Codex 账号用量明细', '每小时消耗金额', '参考估价', 'Codex 渠道用量归属', 'superAgent 用量统计', '平台内与待确认 Token', '未分摊额度', '周额度项目分摊', 'Codex subscription quota usage by project date'],
-        description: 'Read Codex account reports by local date, project or user. Includes shared subscription gateway receipts for Claude Code, OpenCode, dsh, Pi and Freehand. API Key reports combine recorded project usage from all engines. Use from and to without dimension for API project rows. The upstream wallet may include requests without local receipts. The collector generates reports in the background. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected environment. Detail actual_quota values estimate shares of observed account changes using reference costs.',
+        description: 'Read Codex account reports by local date, project or user. Includes shared subscription gateway receipts for Claude Code, OpenCode, dsh, Pi and Freehand. API Key reports combine recorded project usage from all engines and deduplicate Codex receipts across authorized historical bindings of the same credential. Use from and to without dimension for API project rows. The upstream wallet may include requests without local receipts. The collector generates reports in the background. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected environment. Detail actual_quota values estimate shares of observed account changes using reference costs.',
         request: {
           id: { type: 'string', required: true, description: 'Engine ID from GET /api/codex/environments.' },
           since:{type:'string',required:false,description:'For an unfiltered view=periods refresh only. Send the 24-hex usage.version of a complete result for the same account, granularity and include_rankings. Omit pagination and version. A missing or stale base returns the normal snapshot.'},

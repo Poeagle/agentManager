@@ -5,7 +5,7 @@ import {rankingDimensions} from '../shared/account-metrics.js';
 import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
-import {readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
+import {sharedKeyAccounts,readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {grokCredentialConfigured, readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
@@ -87,12 +87,19 @@ const accountInsightsQuery = z.object({
   .refine(q=>q.start_ms==null&&q.end_ms==null||(q.view==='rankings'||q.dimension&&q.granularity==='hour')&&q.start_ms!=null&&q.end_ms!=null&&q.start_ms<=q.end_ms);
 
 function reportMembers(userId:string,id:string,group=false){
- return allCodexEnvironments().filter(e=>{
-   if(!e.enabled || (!group&&e.id!==id) || !canUseEnvironment('codex',e.id,userId))return false;
-   if(!group)return e.kind!=='native'||canControlEnvironment(e.id,userId,'codex');
+ const environments=allCodexEnvironments();
+ const allowed=(e:typeof environments[number])=>e.enabled && canUseEnvironment('codex',e.id,userId);
+ if(group)return environments.filter(e=>{
+   if(!allowed(e))return false;
    const balance=cachedEngineBalance(e.id);
    return balance.auth_mode==='api'&&balance.groupKey===id;
  });
+ const readable=(e:typeof environments[number])=>allowed(e)&&(e.kind!=='native'||canControlEnvironment(e.id,userId,'codex'));
+ const account=environments.find(e=>e.id===id && readable(e));
+ if(!account)return [];
+ if(account.kind==='account')return [account];
+ const shared=sharedKeyAccounts(environments).find(members=>members.includes(account));
+ return shared?.every(readable)?shared:[account];
 }
 
 function stillVisibleReport(target:ReturnType<typeof usageTargetForEnvironments>,userId:string,group?:string) {
@@ -115,7 +122,7 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  const usage=view==='cycle'||dimension?readAccountRanking(target,{dimension,secondary,date:options.from,start_ms:options.start_ms,end_ms:options.end_ms,limit:options.limit,offset:options.offset}):
    view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
- if((encoded||dimension||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
+ if((target.ids.length>1||encoded||dimension||view==='rankings'||view==='cycle')&&(!stillAuthorizedRead(req)||!isAdmin(req.user!.id)||
      !userHasPermission(req.user!.id,'agent_api')||!stillVisibleReport(target,req.user!.id,(req.params as {group?:string}).group))){
    return reply.code(403).send({error:'账号访问权限已变更'});
  }
@@ -238,13 +245,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  const [account]=reportMembers(req.user!.id,req.params.id);
-  if(!account)return reply.code(404).send({error:'账号不存在或无权访问'});
+  const accounts=reportMembers(req.user!.id,req.params.id);
+  if(!accounts.length)return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   const query = accountInsightsQuery.safeParse(req.query);
   if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
-  return accountReport(req,reply,usageTargetForEnvironments([account],false),query.data,
-    {sources:[accountUsageSources(account)],rebuild:rebuilds.get(account.id)?.status});
+  return accountReport(req,reply,usageTargetForEnvironments(accounts,false),query.data,
+    {sources:accounts.map(accountUsageSources),rebuild:rebuilds.get(req.params.id)?.status});
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

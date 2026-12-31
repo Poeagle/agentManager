@@ -47,7 +47,8 @@ async function build(targets:ReportTarget[]) {
       const started=performance.now();
       const prior=warm.get(target.key);
       warm.delete(target.key);
-      const previous=target.group?undefined:prior??cache?.read(target.key);
+      const combined=target.group||target.ids.length>1;
+      const previous=combined?undefined:prior??cache?.read(target.key);
       let expanded: Pick<ReportResult,'day'|'hour'> | undefined;
       let binding:{token:string;rules:ReturnType<typeof reportRules>}|undefined;
       const timings={historyMs:0,closedDays:0,closedRows:0,senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
@@ -55,20 +56,20 @@ async function build(targets:ReportTarget[]) {
       // The identity and all SQLite inputs belong to the same read snapshot.
       const report = getDb().transaction(() => withMinuteProjection(() => {
         if (usageReportTarget(target.ids, target.group).key !== target.key) return undefined;
-        const preview=target.group?undefined:reportPreview(target.ids[0]);
+        const preview=combined?undefined:reportPreview(target.ids[0]);
         if(preview)binding={token:preview.digest,rules:reportRules()};
-        const context=target.group||preview?undefined:restoreContext(target.ids[0],reportRules());
+        const context=combined||preview?undefined:restoreContext(target.ids[0],reportRules());
         if(previous?.packed)expandReport(previous);
         restored=performance.now();
         const id=target.ids[0];
-        const shared=target.group?undefined:subscriptionReport(id,usageIdentity(getCodexEnvironment(id)),
+        const shared=combined?undefined:subscriptionReport(id,usageIdentity(getCodexEnvironment(id)),
           usageStoredTimezone(id),getDb().prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(id) as string|null,previous?.revisions?.subscription);
         const next:Omit<ReportResult,'bytes'>={
           key: target.key,
           generatedAt: new Date().toISOString(),
-          ...(target.group ? {
-            day: cachedGroupUsage(target.ids, 'day', false, {}, reportSnapshotRowLimit),
-            hour: cachedGroupUsage(target.ids, 'hour', false, {}, reportSnapshotRowLimit),
+          ...(combined ? {
+            day: cachedGroupUsage(target.ids, 'day', !target.group, {}, reportSnapshotRowLimit),
+            hour: cachedGroupUsage(target.ids, 'hour', !target.group, {}, reportSnapshotRowLimit),
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
         appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit);
@@ -81,7 +82,7 @@ async function build(targets:ReportTarget[]) {
         if(next.revisions)expanded={day:{...next.day},hour:{...next.hour}};
         packReport(next,prior,budget);
         packed=performance.now();
-        if(!target.group&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
+        if(!combined&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
           const days=rankingDays(next);
           next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings,shared);
         }
@@ -103,7 +104,7 @@ async function build(targets:ReportTarget[]) {
           retainedBytes+=size;
         }
       }
-      if(cache&&!target.group&&(report.day.initialized||report.hour.initialized)&&queuedBytes+bytes<=warmLimit){
+      if(cache&&!combined&&(report.day.initialized||report.hour.initialized)&&queuedBytes+bytes<=warmLimit){
         queuedBytes+=bytes;
         pending.push(()=>{
           if(binding){

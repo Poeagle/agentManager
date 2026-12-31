@@ -1,3 +1,4 @@
+import {keyInventory} from '../api-keys.js';
 import {localHour} from './quota-ledger.js';
 import {engine} from '../usage-native.js';
 import {getDb} from '../../../db/index.js';
@@ -225,6 +226,23 @@ export function usageReportTarget(ids: string[], group: boolean): ReportTarget {
   return usageTargetForEnvironments(ids.map(getCodexEnvironment), group);
 }
 
+// A wallet may contain several different credentials. Only identical keys
+// on the same upstream can share a per-key receipt index.
+export function sharedKeyAccounts(environments:CodexEnvironment[]) {
+  const enabled=new Map(environments.filter(e=>e.enabled && e.kind!=='account').map(e=>[e.id,e]));
+  const groups:CodexEnvironment[][]=[];
+  for(const keys of keyInventory().all){
+    if(keys.length<2)continue;
+    const members=keys.flatMap(({route})=>{
+      const account=enabled.get(route==='native'?'native':'provider:'+route);
+      if(!account || (account.kind==='native' && cachedEngineBalance(account.id).auth_mode!=='api'))return [];
+      return [account];
+    });
+    if(members.length>1)groups.push(members);
+  }
+  return groups;
+}
+
 function reportTargets() {
   const environments = allCodexEnvironments().filter(environment => environment.enabled);
   const groups = new Map<string, CodexEnvironment[]>();
@@ -237,6 +255,7 @@ function reportTargets() {
   }
   return [
     ...environments.map(environment => usageTargetForEnvironments([environment], false)),
+    ...sharedKeyAccounts(environments).map(members=>usageTargetForEnvironments(members,false)),
     ...[...groups.values()].filter(members => members.length <= 100).map(members => usageTargetForEnvironments(members, true)),
   ];
 }
@@ -267,7 +286,7 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   const targets:ReportTarget[] = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
   if(first){
     for(const target of targets){
-      target.waitForCollection=target.group||target.ids[0]!==first.account;
+      target.waitForCollection=target.group||target.ids.length>1||target.ids[0]!==first.account;
       target.deferCache=!!first.persist;
     }
     targets.sort((a,b)=>Number(a.waitForCollection)-Number(b.waitForCollection));

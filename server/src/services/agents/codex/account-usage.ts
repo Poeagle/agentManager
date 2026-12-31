@@ -940,10 +940,14 @@ function addApiCost(target:ApiCost,source:ApiCost){
 }
 /** Combine per-request snapshots using their content fingerprints. Conflicting
  * copies are excluded and marked partial rather than counted twice. */
-export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',single=false,range:UsageDateRange={},rowLimit=usageResponseRowLimit,
+export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sameKey=false,range:UsageDateRange={},rowLimit=usageResponseRowLimit,
  prepared?: { input: UsageInput; day: ReturnType<typeof cachedAccountUsage> }){
- type GroupEvent={day:string;hour:string|null;at?:string|null;cwd:string;model:string|null;tier:string|null;provider:string|null;tokens:string};
- const official=!single&&ids.length>0&&ids.every(id=>balanceGroup(id)===deepseekGroup);
+ // One credential can have several Codex histories after a Key migration.
+ // Only a wallet spanning different keys needs the upstream provider filter.
+ const single=sameKey && ids.length===1;
+ const wallet=!sameKey;
+ type GroupEvent={source?:string;day:string;hour:string|null;at?:string|null;cwd:string;model:string|null;tier:string|null;provider:string|null;tokens:string};
+ const official=wallet&&ids.length>0&&ids.every(id=>balanceGroup(id)===deepseekGroup);
  const apiProviders=new Map(ids.map(id=>{
   const authMode=id==='native'?cachedEngineBalance(id).auth_mode:null;
   return [id==='native'?'native':id.slice('provider:'.length),codexApiPricing(id,authMode)] as const;
@@ -963,8 +967,10 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   const current=events.get(key);
   if(current===undefined){events.set(key,event);return;}
   if(!current)return;
-  const {hour:a,at:leftAt,...left}=current,{hour:b,at:rightAt,...right}=event;
+  const {hour:a,at:leftAt,source:leftSource,...left}=current,{hour:b,at:rightAt,source:rightSource,...right}=event;
   if(JSON.stringify(left)!==JSON.stringify(right)||a&&b&&a!==b){events.set(key,null);partial=true;return;}
+  // A copied receipt retains the original provider even in another history.
+  if(rightSource===event.provider && leftSource!==event.provider)current.source=rightSource;
   current.hour??=b;
   if(currency&&leftAt&&rightAt&&Date.parse(leftAt)!==Date.parse(rightAt))ambiguousTimes.add(key);
   current.at??=rightAt;
@@ -974,9 +980,9 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  const canonical=(path:string)=>{try{return realpathSync(path);}catch{return resolve(path);}};
  const homeFor=(e:ReturnType<typeof getCodexEnvironment>)=>e.kind==='account'?(e.connection?.codexHome||((e.connection?.username===userInfo().username)?join(homedir(),'.codex'):'')):usageHome(e);
  for(const id of ids){
-  const environment=getCodexEnvironment(id),home=homeFor(environment),group=balanceGroup(id),providerId=single?undefined:cachedEngineBalance(id).providerId;
-  if(!single&&!providerId){partial=true;continue;}
-  if(!single&&(!home||all.some(other=>{const otherHome=homeFor(other);return other.id!==id&&!!otherHome&&canonical(otherHome)===canonical(home)&&(!group||balanceGroup(other.id)!==group);}))){partial=true;continue;}
+  const environment=getCodexEnvironment(id),home=homeFor(environment),group=balanceGroup(id),providerId=wallet?cachedEngineBalance(id).providerId:undefined;
+  if(wallet&&!providerId){partial=true;continue;}
+  if(wallet&&(!home||all.some(other=>{const otherHome=homeFor(other);return other.id!==id&&!!otherHome&&canonical(otherHome)===canonical(home)&&(!group||balanceGroup(other.id)!==group);}))){partial=true;continue;}
   const input=single?(prepared?.input??readUsageInput(id)):undefined;
   const snapshot=single&&prepared?prepared.day:cachedAccountUsage(id,input,range,rowLimit);
   if(single)singleAccountUsage=snapshot;
@@ -988,10 +994,10 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
   const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
   for(const {event_key,...raw} of rows){
-   if(!single&&!raw.provider){partial=true;continue;}if(!single&&raw.provider!==providerId)continue;
+   if(wallet&&!raw.provider){partial=true;continue;}if(wallet&&raw.provider!==providerId)continue;
    const parsed=JSON.parse(raw.tokens),legacyKey=typeof parsed._legacy_key==='string'?parsed._legacy_key:null;
    const requestKey=typeof parsed._request_key==='string'?parsed._request_key:null;
-   const event={...raw,tokens:JSON.stringify({...Object.fromEntries(tokenFields.map(k=>[k,parsed[k]??null])),cache_write_input_tokens:parsed.cache_write_input_tokens,requests:parsed.requests??1})};
+   const event={...raw,source:sameKey&&!single?environment.provider??id:undefined,tokens:JSON.stringify({...Object.fromEntries(tokenFields.map(k=>[k,parsed[k]??null])),cache_write_input_tokens:parsed.cache_write_input_tokens,requests:parsed.requests??1})};
    const unassigned=(parsed._timezone??'UTC')!==timezone;
    const canonical=requestKey??event_key;
    if(requestKey)aliases.set(event_key,canonical);
@@ -1022,7 +1028,8 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   model.credit_coverage.total+=requests;const estimate=estimateUsageCredits(event.model,event.tier,tokens,basis),usd=flatUsdEstimate(event.model,event.tier,tokens);if(estimate!==null){model.estimated_credits=(model.estimated_credits??0)+estimate;model.credit_coverage.covered+=requests;const cost=estimateUsageBreakdown(event.model,event.tier,tokens,basis);if(cost)model.cost_breakdown=addBreakdown(model.cost_breakdown,cost);}model.usd_coverage.total+=requests;if(usd!==null){model.estimated_usd=(model.estimated_usd??0)+usd;model.usd_coverage.covered+=requests;const cost=flatUsdBreakdown(event.model,event.tier,tokens);if(cost)model.usd_breakdown=addBreakdown(model.usd_breakdown,cost);}
   if(currency){
    const at=Date.parse(event.at??''),timeKnown=Number.isFinite(at)&&!ambiguousTimes.has(requestId);
-   const pricing=single?[...apiProviders.values()][0]??null:event.provider?apiProviders.get(event.provider):null;
+   const route=event.source??event.provider;
+   const pricing=single?[...apiProviders.values()][0]??null:route?apiProviders.get(route):null;
    const breakdown=requests===1&&timeKnown?(official?estimateDeepseekBreakdown(event.model,at,tokens)
     :pricing?.unit===currency?codexApiEstimate(pricing,event.provider,event.model,event.tier,event.at??null,tokens).breakdown:null):null;
    const amount=breakdown?breakdown.input+breakdown.cache+breakdown.output:null;

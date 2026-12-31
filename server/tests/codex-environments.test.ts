@@ -524,12 +524,19 @@ describe('Codex account environments and platform ACLs',()=>{
   const time=await import('../src/services/agents/codex/usage-time.js');
   (await import('../src/services/agents/model-pricing.js')).initModelPricing();
   const db=getDb(),env='provider:shared',now=Date.now()-60000,at=new Date(now).toISOString(),day=time.usageDay(now);
+  const {mkdirSync,writeFileSync}=await import('node:fs');
+  const home=process.env.CODEX_HOME!;
+  mkdirSync(home,{recursive:true});
+  writeFileSync(join(home,'config.toml'),[
+    'model_provider = "legacy"','[model_providers.legacy]',
+    'base_url = "https://fixture.invalid/v1"','env_key = "TEST_NATIVE_WALLET"',
+  ].join('\n'));
   const tokens={input_tokens:100,cached_input_tokens:10,output_tokens:20,total_tokens:120,reasoning_output_tokens:5};
-  updateAgentManagement('codex',()=>({defaults:{},providers:['shared','different'].map(id=>({
-    id,name:'Same name',kind:'responses',enabled:true,fields:{models:['m'],baseUrl:'https://fixture.invalid/v1'},
+  updateAgentManagement('codex',()=>({defaults:{},providers:['shared','different','native'].map(id=>({
+    id,name:'Same name',kind:id==='native'?'native':'responses',enabled:true,fields:{authMode:'api',models:['m'],baseUrl:'https://fixture.invalid/v1'},
   }))}));
-  for(const name of ['shared','different'])db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
-    .run('agent_management_codex_provider_secret:'+name,sealAgentSecret('fixture-'+name,'codex-provider:'+name));
+  for(const name of ['shared','different','native'])db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:'+name,sealAgentSecret('fixture-'+(name==='native'?'shared':name),'codex-provider:'+name));
   for(const [agent,binding] of [['freehand',env],['pi','linked:pi:shared'],['opencode',env],['deepseek',env],['freehand','provider:different']]){
     const id=randomUUID();
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
@@ -546,10 +553,12 @@ describe('Codex account environments and platform ACLs',()=>{
   importSubscriptionUsage(env);
   importSubscriptionUsage('provider:different');
   importSubscriptionUsage(env);
-  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(env,new Date().toISOString());
-  db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(env);
-  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(env);
-  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(env,day,time.usageTimezone());
+  for(const account of [env,'native']){
+    db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,new Date().toISOString());
+    db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(account);
+    db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(account);
+    db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,time.usageTimezone());
+  }
   const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
   for(let i=0;i<2;i++)recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,'same-response',{unit:'USD',amount:0});
   db.prepare("INSERT INTO session_statistics_sources VALUES('claude-api','claude','thread',?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')").run('claude-provider:_codex_shared');
@@ -563,15 +572,23 @@ describe('Codex account environments and platform ACLs',()=>{
     .run(env,day,(await import('../src/services/agents/codex/quota-ledger.js')).localHour(time.usageTimezone())(now),at,
       '/tmp/fixture-project','m',JSON.stringify({...tokens,_timezone:time.usageTimezone()}));
   db.prepare("INSERT INTO codex_usage_events VALUES(?,'native',?,'/tmp/fixture-project','m',NULL,?)").run(env,day,JSON.stringify({...tokens,requests:1}));
+  // One copied receipt and one request made only through the historical binding.
+  for (const key of ['native','historical']) {
+    db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,tokens)
+      SELECT 'native',?,day,hour,at,cwd,model,tokens FROM codex_usage_dedup_events WHERE account=?`).run(key,env);
+    db.prepare(`INSERT INTO codex_usage_events SELECT 'native',?,day,cwd,model,tier,tokens FROM codex_usage_events WHERE account=?`).run(key,env);
+  }
   const url='/api/codex/environments/'+env+'/insights?from='+day+'&to='+day;
   try{
     for(let i=0;i<2;i++){
       await usageReports.refreshUsageReports();
       for(const granularity of ['day','hour']){
-        const result=await app.inject({url:url+'&granularity='+granularity,headers:{cookie:cookies.admin}});
+        const endpoint=i===0?url:url.replace(env,'native');
+        const result=await app.inject({url:endpoint+'&granularity='+granularity,headers:{cookie:cookies.admin}});
         expect(result.statusCode).toBe(200);
-        if(day===time.usageDay())expect(result.json().usage.api_pricing.today).toMatchObject({coverage:{total:15,covered:14}});
-        expect(result.json().usage.rows).toMatchObject([{project_name:'Project',usd_coverage:{total:15,covered:14},tokens:{total_tokens:840},estimated_usd:0.1}]);
+        expect(result.json().sources).toHaveLength(2);
+        if(day===time.usageDay())expect(result.json().usage.api_pricing.today).toMatchObject({coverage:{total:16,covered:14}});
+        expect(result.json().usage.rows).toMatchObject([{project_name:'Project',usd_coverage:{total:16,covered:14},tokens:{total_tokens:960},estimated_usd:0.1}]);
       }
     }
     expect((await app.inject({url,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
