@@ -96,6 +96,48 @@ describe('settings', () => {
     expect(screen.getByRole('button', { name: '卸载 Pi' })).toBeEnabled();
   });
 
+  it('tracks concurrent changes per program, restores stages and isolates failed updates', async () => {
+    const programs = ['Pi', 'Codex'].map(label => ({
+      agent: { id: label.toLowerCase(), label, presentation: { icon: label.toLowerCase(), color: '#666' } },
+      status: 'installed', version: '1.0.0', latestVersion: '2.0.0', scope: 'managed', inUse: false, canUpdate: true,
+    }));
+    const jobs: Record<string, unknown>[] = [];
+    let accept!: () => void;
+    const waiting = new Promise<void>(resolve => { accept = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/agent-programs')) return Response.json({ programs });
+      if (url.endsWith('/progress')) return Response.json({ jobs });
+      if (url.endsWith('/update')) {
+        const agentId = url.split('/').at(-2);
+        const job = { id: agentId, agentId, action: 'update', state: 'running', stage: 'applying', elapsedMs: 12000 };
+        jobs.push(job);
+        if (agentId === 'pi') await waiting;
+        expect(new Headers(init?.headers).get('Prefer')).toBe('respond-async');
+        return Response.json({ job }, { status: 202 });
+      }
+      return Response.json({ clients: [] });
+    }));
+    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()} /></QueryClientProvider>);
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '更新 Pi' }));
+    await waitFor(() => expect(jobs).toHaveLength(1));
+    const other = screen.getByRole('button', { name: '更新 Codex' });
+    expect(other).toBeEnabled();
+    fireEvent.click(other);
+    accept();
+    await waitFor(() => expect(screen.getAllByRole('progressbar')).toHaveLength(2));
+    expect(screen.getAllByText(/12s/)).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '外观' }));
+    Object.assign(jobs[0], { state: 'failed', error: '更新或验证失败' });
+    Object.assign(jobs[1], { stage: 'verifying' });
+    open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pi 更新或验证失败');
+    expect(screen.getByRole('button', { name: '更新 Pi' })).toBeEnabled();
+    expect(screen.getByRole('progressbar', { name: 'Codex 更新进度' })).toHaveAttribute('aria-valuenow', '3');
+    expect(jobs).toHaveLength(2);
+  });
+
   it('pairs only through an administrator action, shows the complete invitation by default and revokes after confirmation',async()=>{
     let paired=false;
     const calls:string[]=[];

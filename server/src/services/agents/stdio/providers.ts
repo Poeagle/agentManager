@@ -73,9 +73,11 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   // Both the picker and the gateway's per-request authorization must keep
   // the original route. Display aliases cannot identify a billable key.
   const sharedKey = (id: string) => id.slice(owner.bindingFor('').length);
-  function providers(user: string,localOnly=false) {
+  function providers(user: string, selected?: string | null) {
     const local = all().flatMap((p) => {
       const id = binding(p);
+      // A bound request needs only its own authorization, credentials and model choices.
+      if (selected && selected !== id) return [];
       if (!p.enabled || environmentUserOverride(id, user) === false) return [];
       if (p.kind === 'shared_api') {
         const item = owner.choices(user).find((o) => o.id === owner.bindingFor(p.id));
@@ -94,7 +96,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         { id, name: p.name, api_key_id:apiAlias(agent,p.id), models, ...modelEffortChoices(models,protocol), defaultModel: models.find((m) => m === defaultModel) ?? models[0] },
       ];
     });
-    if(localOnly)return local;
+    if (selected) return local;
     const sources=new Map(apiSources().map(p=>[owner.bindingFor(p.id),p]));
     const shared=owner.choices(user,undefined,agent).flatMap(choice=>{
       const p=sources.get(choice.id);
@@ -123,7 +125,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         if(key?.fields.sourceAgent===agent)return [];
         return [{...choice,api_key_id:sharedKey(id),defaultModel:key?String(forEngine(key,agent).fields.defaultModel||choice.defaultModel):choice.defaultModel}];
       }
-      return providers(user,!!id);
+      return providers(user, id);
     },
     removed(id) {
       const p = all().find((item) => binding(item) === id);

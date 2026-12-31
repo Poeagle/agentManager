@@ -153,6 +153,11 @@ def install_steering(acp, control):
                         self.cfg["max_turns"] = limit
 
     class Conversation(acp.Conversation):
+        def replay(self):
+            # The controller already loaded the native session. The platform reads
+            # its own journal and discards historical ACP updates during startup.
+            pass
+
         def prompt(self, rid, blocks, finish):
             with self.ctl.lock, self.lock:
                 if self.active:

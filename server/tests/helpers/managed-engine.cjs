@@ -209,6 +209,7 @@ require('node:readline')
             input: [{ role: 'user', content: 'not a system instruction' }],
             tools: [{ type: 'function', name: 'read' }, { type: 'function', name: 'write' }],
             test: mode,
+            fixtureWindow: load?.contextWindow,
           }),
         }).then(async (r) => {
           if (sdk || mode !== 'stream') return r.text();

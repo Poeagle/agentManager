@@ -210,6 +210,61 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   await expect(page.getByRole('dialog', {name:'图片预览 · 截图.png'})).toBeVisible();
 });
 
+test('freehand streams before completion and applies a resized window on the next turn', async ({page}, info) => {
+  await prepareProjects(page);
+  const windows: number[] = [];
+  let proceed: (() => void) | undefined;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    windows.push(JSON.parse(body).fixtureWindow);
+    res.writeHead(200, {'Content-Type':'text/event-stream'});
+    const delta = (delta:string) => res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta})+'\n\n');
+    delta('首段' + windows.length);
+    await new Promise<void>(resolve => { proceed = resolve; res.once('close', resolve); });
+    delta('结束');
+    res.end('data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":3}}}\n\ndata: [DONE]\n\n');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try {
+    const id = 'window' + info.retry;
+    const host = '127.0.0.1:' + (server.address() as AddressInfo).port;
+    const path = '/api/agent-management/freehand/providers';
+    const fields = (size:number) => ({baseUrl:'http://'+host+'/v1', models:['fixture'], protocol:'responses',
+      modelContextOverrides:JSON.stringify({fixture:{context_window:size}})});
+    expect((await page.request.post(path, {data:{id,name:id,kind:'api',apiKey:'fixture-only',fields:fields(256000)}})).ok()).toBeTruthy();
+    await page.goto('/');
+    await page.getByRole('button',{name:'项目列表',exact:true}).click();
+    await page.getByRole('button',{name:'打开项目 '+projectName}).click();
+    const dialog = page.getByRole('dialog').last();
+    await dialog.getByLabel('选择打开方式').selectOption('freehand');
+    await dialog.getByLabel('账号 / API Key',{exact:true}).selectOption({label:host+' · '+id});
+    await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
+    const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+    for (const n of [1,2]) {
+      await expect(chat.getByText('Event stream connected')).toBeVisible();
+      await editor.fill('stream');
+      await editor.press('Enter');
+      await expect(chat.getByText('首段'+n,{exact:true})).toBeVisible();
+      if (n === 1) {
+        expect((await page.request.put(path+'/'+id, {data:{fields:fields(192000)}})).ok()).toBeTruthy();
+      }
+      proceed!();
+      await expect(chat.getByText('首段'+n+'结束',{exact:true})).toBeVisible();
+      await expect(chat.getByRole('button',{name:'新开',exact:true})).toBeEnabled();
+    }
+    expect(windows).toEqual([256000,192000]);
+    await page.reload();
+    for (const n of [1,2]) await expect(chat.getByText('首段'+n+'结束',{exact:true})).toHaveCount(1);
+  } finally {
+    proceed?.();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, tool receipts, history and reload',async({page},info)=>{
   test.setTimeout(90_000);
   await prepareProjects(page);

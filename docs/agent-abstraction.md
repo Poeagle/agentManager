@@ -607,6 +607,10 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 Freehand 在 Linux 和 macOS 上默认让网页登录的管理员直接在自己拥有的项目登记目录内、自己创建的 agent 上以服务进程的系统账号执行。宿主机模式可联网，文件、SSH 和 Git 受该账号的系统权限约束。工具可访问该账号的个人目录和可读数据，使用前应确认项目及输入可信。仅传入运行所需的环境变量，平台模型与 MCP 凭据由服务端持有，模型、MCP 和命令审批通过每个进程独立的 Unix Socket 转发。其他发送者、共享访问、目录不符或身份未确认时使用沙箱，不接受客户端指定模式。
 
+托管驱动通过 `usesContextWindow` 声明是否在进程启动时接收平台有效窗口。Freehand 使用与用量详情一致的模型目录，按用户覆盖值、上游探测值、目录默认值的顺序解析。新建和恢复时写入原生 `context_window`。未知时传 `null`，清除旧模型留下的值。已有会话在下一轮输入前重新核对，窗口改变时重连同一原生会话。执行中的一轮和同轮插话保留原有窗口。压缩由 Freehand 决定，目录值不代表引擎已压缩或上游保证支持该长度。
+
+恢复 Freehand 时，原生控制器照常加载会话。平台从自己的会话日志恢复公开历史，跳过 ACP 的历史消息、工具和图片回放。新回复继续通过 ACP 增量传送。
+
 Freehand 使用 [ACP v1](https://github.com/microsoft/FreeHand/blob/main/docs/acp.md)。服务账号需要独立 Python 环境。沙箱模式下，macOS 使用系统 `/usr/bin/sandbox-exec`，Linux 使用支持非特权用户命名空间的 `/usr/bin/bwrap`。可用 `python3 -m venv ~/.local/share/octoally/freehand-0.2.1` 后运行 `~/.local/share/octoally/freehand-0.2.1/bin/pip install freehand-ai==0.2.1`。自定义环境用 `AGENTMANAGER_FREEHAND_HOME` 指向该虚拟环境根目录。沙箱模式缺少隔离工具时拒绝启动。
 
 沙箱模式下，Linux 在独立进程、挂载和网络命名空间内运行 Freehand。macOS 按会话限制文件和网络访问，模型、命令审批和 MCP 通过该进程专用的 Unix Socket 通信。原生 ACP 的 MCP 服务在私有临时目录创建 Socket，多会话可以并行。系统工具与虚拟环境只读，项目、当前会话的原生文件和产物目录可写。Bash 通过只读配置的 `pre_bash` 钩子申请单次批准。110 秒后撤下审批卡，拒绝迟到答复。拒绝、取消、超时和轮次已结束分别提示，均不执行命令。管理员本人在符合下方条件的网页会话中直接发送时自动批准命令。会话专用 Unix Socket 只在当前轮开放模型请求、已授权的 MCP 和审批。模型请求复用现有内部网关的运行时绑定，账号、模型和用量仍逐次校验。凭据留在宿主，命令没有直接外网访问。项目内已有文件和服务端授权给当前 agent 的 MCP 操作仍需按项目权限管理。Freehand 0.2.1 的 ACP 只转发流式文本增量。兼容上游返回完整 JSON 时，适配器在最后一次模型调用没有文本增量且正常完成时补发一次最终回答。

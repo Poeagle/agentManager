@@ -101,8 +101,9 @@ it('runs an administrator’s own project on the host with a private bridge and 
     getDb().prepare("UPDATE projects SET owner_id=NULL WHERE id='host'").run();
     expect(freehand.executionMode?.(context,actor,browser)).toBe('sandbox');
     getDb().prepare("UPDATE projects SET owner_id=? WHERE id='host'").run(actor);
-    program = await freehand.program({context,home,executionMode:mode,env:{PATH:process.env.PATH},
+    program = await freehand.program({context,home,contextWindow:256000,executionMode:mode,env:{PATH:process.env.PATH},
       gateway:{model:'test',token:'model-fixture'},active:()=>false} as unknown as Setup);
+    expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:256000});
     expect(program.command).toBe(join(realpathSync(venv),'bin/python3'));
     expect(JSON.stringify(program)).not.toMatch(/model-fixture|PRIVATE_SERVER_VALUE/);
     local.listen(0,'127.0.0.1');
@@ -277,6 +278,7 @@ it.runIf(mac || (process.platform === 'linux' && existsSync('/usr/bin/bwrap')))(
         freehand.program({ ...setup, context: { ...context, projectPath: db.dir } }),
       ).rejects.toThrow('平台数据');
       program = await freehand.program(setup);
+      expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:null});
       const grants = mac
         ? program.args.filter(value => /^WORKTREE_\d+=/.test(value)).map(value => value.slice(value.indexOf('=') + 1))
         : program.args.filter((_, i, args) => args[i - 1] === '--bind' && args[i + 1] === args[i]);
@@ -497,7 +499,7 @@ agent.submit(False)
   expect(result.stdout.trim().split('\n')).toEqual(['first', 'progress', 'second']);
 });
 
-it('restricts native steering to the running ACP prompt, including its final response race', () => {
+it('skips historical ACP replay and restricts steering to the running prompt through its final response race', () => {
   const result = spawnSync('python3', ['-I', '-B', 'tests/helpers/freehand-steer.py'], {
     encoding: 'utf8', timeout: 10000,
   });

@@ -36,6 +36,8 @@ export interface Events {
 export type ExecutionMode = 'host' | 'sandbox' | `sandbox-read:${string}`;
 export type Setup = {
   executionMode?: ExecutionMode;
+  /** Effective provider window. null explicitly clears a previous model's override. */
+  contextWindow?: number | null;
   context: AgentContext;
   home: string;
   env: Record<string, string>;
@@ -56,6 +58,8 @@ export interface Driver {
   installation?: import('../types.js').AgentPackage;
   /** Limits applied to every custom model by this CLI profile, when known. */
   readonly modelLimits?: { contextWindow: number; maxTokens: number };
+  /** The native process takes its context window at launch or resume. */
+  readonly usesContextWindow?: boolean;
   /** The driver sends complete public messages only, with no native deltas. */
   completedMessagesOnly?: boolean;
   /** Only MCP is reachable inside a filesystem-isolated runtime. */

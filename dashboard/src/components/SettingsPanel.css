@@ -345,21 +345,38 @@
 .agent-programs :is(th, td) { padding: 9px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .agent-programs th { font-weight: 500; }
 .agent-programs thead { color: var(--text-secondary); background: var(--bg-secondary); }
-.agent-programs [data-status] span { display: inline-flex; align-items: center; gap: 6px; }
-.agent-programs [data-status] span::before {
+.agent-programs [data-status] > span { display: inline-flex; align-items: center; gap: 6px; }
+.agent-programs [data-status] > span::before {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--text-secondary);
 }
-.agent-programs [data-status=installed] span::before { background: var(--success, #16a34a); }
-.agent-programs [data-status=error] span::before { background: var(--error); }
+.agent-programs [data-status=installed] > span::before { background: var(--success, #16a34a); }
+.agent-programs [data-status=error] > span::before { background: var(--error); }
+.agent-programs [data-status=running] > span::before { background: var(--accent-ink); }
+.agent-programs .program-progress {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 3px;
+  width: 110px;
+  max-width: 100%;
+  margin-inline-start: auto;
+  color: var(--accent-ink);
+  font-size: var(--text-ui-12);
+  line-height: 1.35;
+}
+.agent-programs .program-progress span:first-child { grid-column: span 2; text-align: left; white-space: nowrap; }
+.agent-programs .program-progress b { font-weight: inherit; }
+.agent-programs .program-progress span + span { text-align: right; color: var(--text-secondary); }
+.agent-programs .program-progress i { height: 4px; border-radius: 2px; background: var(--border); }
+.agent-programs .program-progress i[data-active=true] { background: currentColor; }
 .agent-programs small { display: block; max-width: 14em; font-size: var(--text-ui-12); color: var(--text-secondary); }
 .agent-programs p { padding-block: 8px; }
 .agent-programs [role=alert] { color: var(--error); }
 .agent-programs .agent-program-action { width: 130px; padding-block: 5px; }
-.agent-programs .agent-program-action div { display: flex; justify-content: flex-end; gap: 6px; }
+.agent-programs .agent-program-action div:not(.program-progress) { display: flex; justify-content: flex-end; gap: 6px; }
 .agent-programs .agent-program-action > button { margin-left: auto; }
 .agent-programs .agent-program-action, .agent-programs thead th.agent-program-actions { text-align: right; }
 .agent-programs .agent-program-remove { color: var(--error); }
@@ -383,9 +400,12 @@
   .agent-programs [data-label]::before { display: block; content: attr(data-label); font-size: var(--text-ui-12); color: var(--text-secondary); }
   .agent-programs tr:has(.agent-program-action:not(:empty)) th { grid-column: 1; }
   .agent-programs tr:has(.agent-program-action:not(:empty)) [data-status] { grid-column: 2; text-align: center; }
-  .agent-programs .agent-program-action { grid-column: 3; grid-row: 1; justify-self: end; padding: 0; width: auto; }
+  .agent-programs .agent-program-action { grid-column: 3; grid-row: 1; justify-self: end; padding: 0; width: auto; max-width: 100%; }
   .agent-programs .agent-program-action:empty { display: none; }
   .agent-programs .agent-program-action button { min-height: 36px; padding-inline: 8px; }
+}
+@container (max-width: 320px) {
+  .agent-programs .program-progress b { display: none; }
 }
 @container (max-width: 265px) {
   .agent-programs tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }

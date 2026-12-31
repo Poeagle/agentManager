@@ -370,6 +370,9 @@ it('finds Agent programs and limits program changes to the settings page', async
   const endpoint_id = 'GET /api/settings/agent-programs';
   const list = await app.inject({ url: '/api/agent-docs/apis', headers, query: { q: '检查 Agent 安装状态', method: 'GET' } });
   expect(list.json().endpoints[0]).toMatchObject({ endpoint_id, resource: 'agent_program', invoke: true });
+  const progress = await app.inject({ url: '/api/agent-docs/apis', headers, query: { q: '查看 Agent 程序更新进度', method: 'GET' } });
+  expect(progress.json().endpoints[0]).toMatchObject({ resource: 'agent_program', operations: ['progress'], invoke: true });
+  expect((await invocation({ endpoint_id: `${endpoint_id}/progress` })).json().data).toEqual({ jobs: [] });
   setUserRoles(member.id, ['admin']);
   for (const [action, q] of [['install', '一键安装 Agent 程序'], ['update', '更新 Agent 程序'], ['uninstall', '卸载无人使用的 Agent 程序']]) {
     const result = await app.inject({ url: '/api/agent-docs/apis', headers, query: { q, method: 'POST' } });

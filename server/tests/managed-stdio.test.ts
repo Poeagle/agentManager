@@ -153,6 +153,19 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     getDb()
       .prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
       .run(binding, user);
+  it('limits a bound input lookup to the selected account and rechecks access', async () => {
+    const second = {...data, id:'second', name:'Second', apiKey:'second-fixture'};
+    expect((await app.inject({url:path, method:'POST', headers:write, payload:second})).statusCode).toBe(200);
+    const {source} = managedProviders(agent, modelAccounts);
+    const ids = (id?:string) => source.choices(user,id).map(item => item.id);
+    expect(ids()).toEqual(expect.arrayContaining([binding, 'api:'+agent+':second']));
+    expect(ids(binding)).toEqual([binding]);
+    deny();
+    expect(ids(binding)).toEqual([]);
+    expect(ids('api:'+agent+':missing')).toEqual([]);
+    expect(ids('api:'+agent+':second')).toEqual(['api:'+agent+':second']);
+  });
+
   it('offers the same model efforts in project creation and collaboration', async () => {
     const model = 'gpt-6.3-astra';
     const fields = {...data.fields, defaultModel: model, models: [model, 'model2']};
@@ -1985,6 +1998,37 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(existsSync(homeFor(agent, c.nativeId!))).toBe(false);
     expect(manager.getSession(receipt.history_id!)).toBeNull();
     expect(manager.isSessionActive(session.id)).toBe(true);
+  });
+  if (agent === 'freehand') it('applies the configured window on launch and refreshes only between turns on the same session', async () => {
+    const setWindow = (value: number | null) => engine.management.updateProvider('fixture', {fields: {
+      modelContextOverrides: JSON.stringify(value === null ? {} : {model2:{context_window:value}}),
+    }});
+    await setWindow(256000);
+    const {session} = (await create(binding)).json();
+    const c = agentContext({...session, project_path:db.dir});
+    const launches = () => vi.mocked(freehand.program).mock.calls.map(([setup]) => setup)
+      .filter(setup => setup.context.nativeId === c.nativeId);
+    const windows = () => launches().map(setup => setup.contextWindow);
+    const idle = () => vi.waitFor(async () => expect((await engine.runtime.read(c)).state).toBe('idle'));
+    expect(windows()).toEqual([256000]);
+    expect(await engine.input.submit(c, 'partial')).toBe(true);
+    await setWindow(192000);
+    expect(await engine.input.submit(c, 'continue')).toBe(true);
+    await idle();
+    expect(windows()).toEqual([256000]);
+    for (let i = 0; i < 2; ++i) {
+      expect(await engine.input.submit(c, 'model')).toBe(true);
+      await idle();
+    }
+    expect(windows()).toEqual([256000,192000]);
+    await setWindow(null);
+    expect(await engine.input.submit(c, 'model')).toBe(true);
+    await idle();
+    expect(windows()).toEqual([256000,192000,null]);
+    expect(launches().slice(1).map(setup => setup.remote)).toEqual(['opaque/remote:1','opaque/remote:1']);
+    const history = await engine.history.read(c, {});
+    expect(history?.messages.filter(m => m.role === 'user').map(m => m.text))
+      .toEqual(['partial','continue','model','model','model']);
   });
   if (agent === 'freehand') it('uses authenticated host access for the initial HTTP task and the next input', async () => {
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);

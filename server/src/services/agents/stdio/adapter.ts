@@ -168,6 +168,7 @@ export function stdioAdapter(
           if (runtime && live.get(handle) === runtime) void release(runtime.context);
         },
         usageFrame,
+        driver.usesContextWindow ? model => metadataFor(item.id)(model).context_window ?? null : undefined,
         binding?.remote,
         history,
       );

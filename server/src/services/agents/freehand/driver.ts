@@ -270,6 +270,7 @@ export const freehand: Driver = {
     if (actor && (context.session.project_id || privateWorkspace(context, actor))) return {userId:actor};
   },
   supportsProjectAutomation: true,
+  usesContextWindow: true,
   executionMode(context, actor, input) {
     const { session, projectPath } = context;
     if (!actor || input?.userId !== actor || session.private_knowledge_state === 'isolated' ||
@@ -365,6 +366,7 @@ export const freehand: Driver = {
         JSON.stringify({
           api_base: origin + '/v1',
           model: gateway.model,
+          context_window: setup.contextWindow ?? null,
           auth: 'none',
           provider: gateway.chat ? 'openai-chat' : 'openai-responses',
           request_max_retries: 0,
