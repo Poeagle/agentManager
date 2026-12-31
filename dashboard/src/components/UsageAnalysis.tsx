@@ -34,7 +34,7 @@ export function UsageMetric({metric,value,currency,partial,showTokens,label,colo
 }) {
  return <>
   <span>{label??labels[metric]}{partial&&value!=null?' *':''}</span>
-  <strong style={{color}} title={showTokens&&metric==='tokens'?value?.toLocaleString('en-US')+' Token':undefined}>{format(metric,value,currency)}</strong>
+  <strong style={{color}} title={showTokens&&metric==='tokens'&&value!=null?value.toLocaleString('en-US')+' Token':undefined}>{format(metric,value,currency)}</strong>
  </>;
 }
 
@@ -165,9 +165,10 @@ type Overview=Rate&{
  series?:Map<number,Partial<Record<Rate['key'],number|null>>>;
  referenced?:Set<number>;partialAmounts?:Set<number>;
 };
-type RangeProps={selection:UsageSelection|null;onSelect:(range:UsageSelection|null)=>void};
+export type HourPreview={at:number;move:(at:number)=>void};
+type RangeProps={preview?:HourPreview;selection:UsageSelection|null;onSelect:(range:UsageSelection|null)=>void};
 type Drag={pointer:number;anchor:number;offsetX:number;previous:UsageSelection|null};
-function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,timeOnly}:RangeProps&{
+function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,preview,title,timeOnly}:RangeProps&{
  rate:Rate;overview:Overview;currency?:string;hourly:boolean;timezone:string;title?:string;timeOnly?:boolean;
 }) {
  const {key:metric,peak,mean}=rate;
@@ -214,7 +215,12 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
  let last=selection?size-1:-1;
  while (selection&&last>=0&&visible[last].at>selection.to) last--;
  const highlighted=first>=0&&last>=first;
- const index=Math.min(size-1,cursor??(highlighted?last:size-1));
+ const previewIndex=preview&&!selection?visible.findIndex(p=>p.at===preview.at):-1;
+ const index=previewIndex>=0?previewIndex:Math.min(size-1,cursor??(highlighted?last:size-1));
+ function inspect(slot:number){
+  if(preview&&!selection)preview.move(visible[slot].at);
+  else setCursor(slot);
+ }
  const {at,value}=visible[index];
  // Keep the original scale and bars fixed while the brush changes the statistics.
  const maximum=overview.peak.value;
@@ -273,7 +279,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
    {selection?<span className="ci-selected-time">
     <span role="status">已选 {rangeLabel}</span>
     <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}><X size={14}/></button>
-   </span>:<span className="ci-select-hint">拖动选择时段</span>}
+   </span>:<span className="ci-select-hint">{preview?'点击固定，拖动选择时段':'拖动选择时段'}</span>}
    <strong>{label}</strong>
   </header>
   <span className="sr-only" id={instructions}>拖动选择时段，点击或按回车选择单个时段。按住 Shift 并按方向键扩展选区，点击图表外或按 Esc 清除选区。</span>
@@ -284,7 +290,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
     onPointerDown={startDrag}
     onPointerMove={event=>{
      const slot=slotAt(event);
-     if (!drag.current) setCursor(slot);
+     if (!drag.current) {if (!preview||!selection) inspect(slot);}
      else if (drag.current.pointer===event.pointerId) select(drag.current.anchor,slot);
     }}
     onPointerUp={event=>{
@@ -301,7 +307,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,title,
      const target=({ArrowRight:index+1,ArrowUp:index+1,ArrowLeft:index-1,ArrowDown:index-1,Home:0,End:size-1} as Record<string,number>)[e.key];
      if(target==null)return;
      e.preventDefault();
-     if (!e.shiftKey) setCursor(clamp(target));
+     if (!e.shiftKey) inspect(clamp(target));
      else {
       const anchor=at===selection?.from?selection.to:at===selection?.to?selection.from:at;
       select(anchor,clamp(target));
@@ -363,7 +369,7 @@ export function DailyUsageTrend({metrics,currency,selection,onSelect}:RangeProps
  </div>;
 }
 
-export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{
+export function UsageAnalysis({accountHours,preview,ranks,rankingControl,rows,summaryRows,selection,onSelect,hourly,timezone,gaps,empty,apiMode,currency}:RangeProps&{
  accountHours?:boolean;ranks?:UsageRank[];rankingControl?:ReactNode;
  summaryRows:UsageRow[];
  apiMode:boolean;currency?:string;
@@ -383,7 +389,9 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
  },[summary,ranks,apiMode]);
  const [selected,setMetric]=useState<Metric>('amount');
  if (!rows.length) return <p className="ci-muted">{empty}</p>;
- const {rates,totals,incomplete}=summary;
+ const {totals,incomplete}=summary;
+ // A preview changes totals, not the available metrics or the comparison period.
+ const rates=preview&&!selection?overview.rates:summary.rates;
  const rate=rates.find(item=>item.key===selected)??rates[0];
  if (!rate) return <p className="ci-no-chart">此范围暂无可统计的用量数据
   {selection&&<button className="ci-button" onClick={()=>onSelect(null)}>清除选区</button>}</p>;
@@ -405,7 +413,7 @@ export function UsageAnalysis({accountHours,ranks,rankingControl,rows,summaryRow
     {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}
   <Trend timeOnly={accountHours} title={accountHours?'每小时 '+labels[metric]+(metric==='amount'?' · '+currency:''):undefined}
-   selection={selection} onSelect={onSelect} overview={fullRate}
+   preview={preview} selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {!accountHours&&<>
    {rankingControl??<div className="ci-rankings">

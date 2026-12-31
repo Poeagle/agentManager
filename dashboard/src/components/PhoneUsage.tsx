@@ -17,7 +17,7 @@ import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { aggregateMetrics,groupUsage,usageUserTitle,type Metrics,type UsageRow } from './codex-usage-groups';
-import { UsageAnalysis, UsageMetric } from './UsageAnalysis';
+import { UsageAnalysis, UsageMetric, type HourPreview } from './UsageAnalysis';
 import { usageTimestamp, type UsageSelection } from './usage-date-range';
 import type { UsageResponse } from './ProviderUsageReport';
 import { formatUsageTokens, readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
@@ -597,18 +597,18 @@ function selectedTime(hours:NonNullable<Report['hours']>,selection:UsageSelectio
   return hours.date.slice(5)+' '+time.format(selection.from)+' 至 '+time.format(end);
 }
 
-function HourlyUsage({rows,timezone,partial,dimension,selection,summaryRows,onSelect,...source}:NonNullable<Report['hours']>&{
+function HourlyUsage({rows,timezone,partial,dimension,selection,preview,summaryRows,onSelect,...source}:NonNullable<Report['hours']>&{
   dimension:RankingDimension;partial?:boolean;queryKey:string[];refresh:()=>void;
-  selection:UsageSelection|null;summaryRows:UsageRow[];onSelect:(next:UsageSelection|null)=>void;
+  preview:HourPreview;selection:UsageSelection|null;summaryRows:UsageRow[];onSelect:(next:UsageSelection|null)=>void;
 }){
-  const {usage,isError,refetch}=useAccountRanking({...source,dimension,selection});
+  const {usage,isError,refetch}=useAccountRanking({...source,dimension,selection:selection??{from:preview.at,to:preview.at}});
   const hit=recordedCachePercent(aggregateMetrics(summaryRows).tokens);
   const label=labels[dimension];
   return <div className="ranking-hours" data-preview-interactive="">
-    <UsageAnalysis accountHours hourly apiMode={false} currency="USD" timezone={timezone} empty={null}
+    <UsageAnalysis accountHours preview={preview} hourly apiMode={false} currency="USD" timezone={timezone} empty={null}
       rows={rows} summaryRows={summaryRows} selection={selection} onSelect={onSelect}/>
     <div className="hourly-note">
-      <strong>{selection?'选区':'全天'}{label}明细</strong>
+      <strong>{selection?'选区':'该小时'}{label}明细</strong>
       <span>缓存率 {hit==null?'—':hit.toFixed(2)+'%'}</span>
       {(partial||usage?.partial)&&<span>部分数据待确认</span>}
       <span>空档无记录，圆点为零。均值只计有读数的小时。</span>
@@ -621,17 +621,17 @@ function HourlyUsage({rows,timezone,partial,dimension,selection,summaryRows,onSe
   </div>;
 }
 
-function ApiHours({hours,pricing,selection,onSelect,summaryRows}:{
-  hours:NonNullable<Report['hours']>;pricing:ApiPricing;selection:UsageSelection|null;
+function ApiHours({hours,pricing,selection,preview,onSelect,summaryRows}:{
+  hours:NonNullable<Report['hours']>;pricing:ApiPricing;preview:HourPreview;selection:UsageSelection|null;
   onSelect:(next:UsageSelection|null)=>void;summaryRows:UsageRow[];
 }){
   const projects=apiProjects(groupUsage(summaryRows,'project'),pricing);
   return <div className="ranking-hours" data-preview-interactive="">
-    <UsageAnalysis accountHours hourly apiMode={pricing.useApiCost} currency={pricing.currency}
+    <UsageAnalysis accountHours preview={preview} hourly apiMode={pricing.useApiCost} currency={pricing.currency}
       timezone={hours.timezone} empty={null} rows={hours.rows} summaryRows={summaryRows} selection={selection} onSelect={onSelect}/>
-    <div className="hourly-note"><strong>{selection?'选区':'全天'}项目明细</strong>
+    <div className="hourly-note"><strong>{selection?'选区':'该小时'}项目明细</strong>
     </div>
-    <ApiProjectTable title="今日每小时项目明细" rows={projects} pricing={pricing}/>
+    {projects.length?<ApiProjectTable title="今日每小时项目明细" rows={projects} pricing={pricing}/>:<p role="status">该时段暂无请求</p>}
   </div>;
 }
 
@@ -647,13 +647,23 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   const personal=report?.personal;
   const [range,setRange]=useState<UsageSelection|null>(null);
   const hours=report?.hours;
+  const [hover,setHover]=useState<number|null>(null);
+  const latest=hours?.rows.reduce((last,row)=>{
+    const at=usageTimestamp(row,true);
+    return Number.isFinite(at)?Math.max(last,at):last;
+  },-Infinity)??-Infinity;
+  if(hover!==null&&(!hourlyDay||hover>latest))setHover(null);
+  const preview={at:hover??latest,move:setHover};
+  function select(next:UsageSelection|null){setRange(next);setHover(null);}
   const selected=range&&hours?hours.rows.filter(row=>{
     const at=usageTimestamp(row,true);
     return at>=range.from&&at<=range.to;
   }):[];
   const selection=selected.length?range:null;
   if(range&&(!hourlyDay||hours&&!selection))setRange(null);
-  const headingReport=hours&&selection?{...report!,today:selectedTime(hours,selection)}:report;
+  const period=selection??{from:preview.at,to:preview.at};
+  const summaryRows=selection?selected:hours?.rows.filter(row=>usageTimestamp(row,true)===preview.at)??[];
+  const headingReport=hours&&Number.isFinite(latest)?{...report!,today:selectedTime(hours,period)}:report;
   const label=hourlyDay?'每小时':labels[dimension];
   const key=byQuota?'quota':'amount';
   const rows=report?.rows.slice().sort((a,b)=>
@@ -674,11 +684,11 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   let body:ReactNode;
   if(query.isError)body=<p role="alert">无法读取{label}用量 {retry}</p>;
   else if(query.isPending || report===null)body=<p role="status">正在读取{label}用量…</p>;
-  else if(hourlyDay && hours && report)body=!hours.rows.some(row=>Number.isFinite(usageTimestamp(row,true)))?
+  else if(hourlyDay && hours && report)body=!Number.isFinite(latest)?
     <p role="status">{hours.rows.length?'请求时间未知，无法按小时统计':report.partial?'每小时用量暂不可用':'今日暂无每小时用量'}</p>:
-    report.pricing?<ApiHours hours={hours} pricing={report.pricing} selection={selection} summaryRows={selection?selected:hours.rows} onSelect={setRange}/>:
-    <HourlyUsage {...hours} queryKey={hourlyKey!} selection={selection} summaryRows={selection?selected:hours.rows}
-      onSelect={setRange} dimension={dimension} partial={report.partial} refresh={query.refetch}/>;
+    report.pricing?<ApiHours hours={hours} pricing={report.pricing} selection={selection} preview={preview} summaryRows={summaryRows} onSelect={select}/>:
+    <HourlyUsage {...hours} queryKey={hourlyKey!} selection={selection} preview={preview} summaryRows={summaryRows}
+      onSelect={select} dimension={dimension} partial={report.partial} refresh={query.refetch}/>;
   else if(cycle && (!report?.cycle || Date.parse(report.cycle.reset_at)<=estimatedServerNow()))
     body=<p role="status">本轮重置时间或用量尚未确认，可切换到今日。{retry}</p>;
   else body=<>
@@ -711,7 +721,7 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
     <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={showNotes}
       onClick={()=>setShowNotes(value=>!value)}><Info size={15}/></button>
   </>:narrow && (dimensions||selection) && <>
-    {selection&&<button type="button" className="ranking-clear" aria-label="清除选区" title="查看全天" onClick={event=>{
+    {selection&&<button type="button" className="ranking-clear" aria-label="清除选区" title="返回最新小时" onClick={event=>{
       event.currentTarget.closest('[role=dialog]')?.querySelector<HTMLElement>('[role=slider]')?.focus({preventScroll:true});
       setRange(null);
     }}><X size={15}/></button>}

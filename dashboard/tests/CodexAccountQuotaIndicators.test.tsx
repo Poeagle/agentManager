@@ -532,12 +532,20 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   vi.mocked(fetchJSON).mockImplementationOnce(async path=>{
     const date=new URL(path,'http://localhost').searchParams.get('from');
     const metrics={tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:8,total:8}}};
-    return {usage:{rows:[{date,hour:date+'T08:00:00+08:00',cwd:'/docs',project_name:'文档',
+    return {usage:{rows:[{date,hour:date+'T07:00:00+08:00',cwd:'/old',project_name:'早间',
+      ...metrics,models:[{model:'demo',...metrics}]},{date,hour:date+'T08:00:00+08:00',cwd:'/docs',project_name:'文档',
       ...metrics,models:[{model:'demo',...metrics}]}],api_pricing:{currency:'CNY'},timezone:'Asia/Shanghai'}};
   });
   fireEvent.click(screen.getByRole('button',{name:'每小时'}));
   expect(await screen.findByRole('button',{name:/调用次数/})).toHaveTextContent('8');
-  expect(screen.getByRole('cell',{name:'8'})).toBeVisible();
+  expect(screen.getAllByRole('cell',{name:'8'})).toHaveLength(1);
+  expect(screen.queryByText('早间')).toBeNull();
+  const plot=screen.getByRole('slider');
+  fireEvent.keyDown(plot,{key:'ArrowLeft'});
+  expect(screen.getByText('早间')).toBeVisible();
+  expect(screen.queryByText('文档')).toBeNull();
+  fireEvent.keyDown(plot,{key:'Enter'});
+  expect(screen.getByText('选区项目明细')).toBeVisible();
   act(()=>{client.setQueryData(['rbac-me'],{permissions:{}})});
   await waitFor(()=>expect(host).not.toHaveTextContent('0.00'));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -866,19 +874,21 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(hourly[1].get('from')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(hourly[1].get('from')).toBe(hourly[1].get('to'));
   expect(hourly[1].has('dimension')).toBe(false);
-  expect(dialog.getByText(/00:00 至 04:17/)).toBeVisible();
+  expect(dialog.getByText(/04:00 至 04:17/)).toBeVisible();
   expect(plot).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 未计价'));
   expect(plot.querySelectorAll('[data-zero=true]')).toHaveLength(1);
   expect(dialog.getByText(/均值 \$2.00 · 2 小时/)).toBeVisible();
-  expect(dialog.getByText(/时间未知/)).toBeVisible();
-  expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('106');
-  expect(dialog.getByTitle('106,000 Token')).toBeVisible();
-  expect(await dialog.findByRole('rowheader',{name:'全天记录'})).toBeVisible();
+  expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('3');
+  expect(dialog.getByTitle('3,000 Token')).toBeVisible();
+  expect(await dialog.findByRole('rowheader',{name:'示例项目'})).toBeVisible();
+  expect(details.at(-1)?.get('start_ms')).toBe(String(Date.parse(hourly[1].get('from')+'T04:00:00+08:00')));
   fireEvent.click(dialog.getByRole('button',{name:/调用次数/}));
   const calls=dialog.getByRole('slider');
   expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 3'));
   fireEvent.keyDown(calls,{key:'ArrowLeft'});
   expect(calls).toHaveAttribute('aria-valuetext',expect.stringContaining('03:00 · 无记录'));
+  expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('—');
+  expect(dialog.queryByRole('rowheader')).toBeNull();
   fireEvent.keyDown(calls,{key:'ArrowLeft'});
   fireEvent.keyDown(calls,{key:'Enter'});
   const project=await dialog.findByRole('rowheader',{name:'示例项目'});
@@ -898,8 +908,9 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(dialog.getByRole('rowheader',{name:'示例项目'})).toBeVisible();
   expect(dialog.getAllByRole('table')).toHaveLength(1);
   fireEvent.click(dialog.getByRole('button',{name:'清除选区'}));
-  expect(await dialog.findByRole('rowheader',{name:'全天记录'})).toBeVisible();
-  expect(details.at(-1)?.has('start_ms')).toBe(false);
+  expect(await dialog.findByRole('rowheader',{name:'测试用户'})).toBeVisible();
+  expect(dialog.getByText(/04:00 至 04:17/)).toBeVisible();
+  expect(details.at(-1)?.get('start_ms')).toBe(String(Date.parse(hourly[1].get('from')+'T04:00:00+08:00')));
   fireEvent.click(dialog.getByRole('button',{name:'本轮'}));
   expect(dialog.queryByRole('slider')).toBeNull();
   vi.mocked(fetchJSON).mockReset();
