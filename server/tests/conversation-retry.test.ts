@@ -68,6 +68,20 @@ describe('bounded durable conversation retries',()=>{
   await failRetry();await vi.advanceTimersByTimeAsync(40000);expect(start).toHaveBeenCalledTimes(3);await failRetry();expect(status()).toMatchObject({attempt:3,status:'exhausted'});
   manager.failure('session','user','native',native.turn.id,capacity,false);failure();await vi.advanceTimersByTimeAsync(600000);expect(start).toHaveBeenCalledTimes(3);
  });
+ it.each(['restart','reconnect'])('checks revoked access before restoring a %s observer',async mode=>{
+  failure();
+  const previous=emit;
+  if(mode==='restart')manager.close();
+  else emit({type:'unavailable',reason:'recovering',retrying:false,reconnect:true});
+  allowed=false;
+  if(mode==='restart')manager=create();
+  else await vi.advanceTimersByTimeAsync(2500);
+  expect(emit).toBe(previous);
+  expect(readJob()).toMatchObject({status:'cancelled',stop_reason:'access_changed',next_retry_at:null});
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(inspect).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+ });
  it('shares one budget across page reloads and browser subscriptions',async()=>{
   failure();await vi.advanceTimersByTimeAsync(4000);manager.close();manager=create();const restored:ConversationRetryFrame[]=[];const unsubscribe=manager.subscribe('session','native',frame=>restored.push(frame));failure();unsubscribe();
   await vi.advanceTimersByTimeAsync(5999);expect(start).not.toHaveBeenCalled();await vi.advanceTimersByTimeAsync(1);expect(start).toHaveBeenCalledTimes(1);expect(readJob()).toMatchObject({attempt:1,status:'running'});

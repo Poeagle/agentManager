@@ -48,6 +48,7 @@ export class ConversationRetryManager {
   private jobs=new Map<string,ConversationRetry>();
   private quotaJobs=new Map<string,{job:ConversationRetry;pendingTurns:Set<string>}>();
   private timers=new Map<string,ReturnType<typeof setTimeout>>();
+  private reconnects=new Map<string,ReturnType<typeof setTimeout>>();
   private observers=new Map<string,ReturnType<AgentRetryObserver>>();
   private listeners=new Map<string,Set<(frame:ConversationRetryFrame)=>void>>();
   private monitors=new Map<string,{nativeId:string;stop:()=>void;timer?:ReturnType<typeof setTimeout>}>();
@@ -211,6 +212,7 @@ export class ConversationRetryManager {
   close() {
     clearTimeout(this.restoreTimer);
     this.stopped=true;this.quotaJobs.clear();for(const entry of this.monitors.values()){clearTimeout(entry.timer);entry.stop();}this.monitors.clear();
+    for(const timer of this.reconnects.values())clearTimeout(timer);this.reconnects.clear();
     for(const timer of this.timers.values())clearTimeout(timer);this.timers.clear();
     for(const stop of this.observers.values())stop();this.observers.clear();this.listeners.clear();
   }
@@ -225,9 +227,11 @@ export class ConversationRetryManager {
     if(!this.current(job))return;
     job.status=status;job.next_retry_at=null;job.stop_reason=reason;this.save(job);this.jobs.delete(job.session_id);
     clearTimeout(this.timers.get(job.session_id));this.timers.delete(job.session_id);
+    clearTimeout(this.reconnects.get(job.session_id));this.reconnects.delete(job.session_id);
     this.observers.get(job.session_id)?.();this.observers.delete(job.session_id);
   }
   private arm(job:ConversationRetry) {
+    if(!this.current(job))return;
     clearTimeout(this.timers.get(job.session_id));
     this.timers.set(job.session_id,setTimeout(()=>{this.timers.delete(job.session_id);void this.run(job);},Math.max(0,Date.parse(job.next_retry_at!)-Date.now())));
   }
@@ -236,19 +240,32 @@ export class ConversationRetryManager {
     if(job.attempt>=3){this.finish(job,'exhausted');return;}
     job.status='waiting';job.next_retry_at=new Date(Date.now()+DELAYS[job.attempt]).toISOString();this.save(job);this.arm(job);
   }
+  private checkAccess(job:ConversationRetry) {
+    if(!this.current(job))return false;
+    if(this.authorized(job))return true;
+    this.finish(job,job.status==='waiting'?'cancelled':'unknown','access_changed');
+    return false;
+  }
   private watch(job:ConversationRetry) {
-    if(!this.current(job)||this.observers.has(job.session_id))return;
+    if(!this.checkAccess(job)||this.observers.has(job.session_id))return;
     const stop=this.observe(job.native_id,frame=>{
-      if(!this.current(job))return;
-      if(!this.authorized(job)){this.finish(job,'cancelled','access_changed');return;}
+      if(!this.checkAccess(job))return;
       if(frame.type==='unavailable'&&frame.reconnect){
         this.observers.delete(job.session_id);
         // Reconnect the observer without resubmitting any input.
-        const timer=setTimeout(()=>{if(this.current(job)){this.watch(job);if(job.status==='running'||job.status==='submitting')void this.reconcile(job);}},2500);timer.unref?.();return;
+        clearTimeout(this.reconnects.get(job.session_id));
+        const timer=setTimeout(()=>{
+          this.reconnects.delete(job.session_id);
+          this.watch(job);
+          if(job.status==='running'||job.status==='submitting')void this.reconcile(job);
+        },2500);
+        this.reconnects.set(job.session_id,timer);
+        timer.unref?.();return;
       }
       this.frame(job,frame);
     },(turnId,error,willRetry)=>this.failure(job.session_id,job.user_id,job.native_id,turnId,error,willRetry),job.session_id);
-    this.observers.set(job.session_id,stop);
+    if(this.current(job)&&!this.reconnects.has(job.session_id))this.observers.set(job.session_id,stop);
+    else stop();
   }
   private frame(job:ConversationRetry,frame:ConversationStreamFrame) {
     if(frame.type==='queue'&&frame.messages.length){this.finish(job,'cancelled','queued_input');return;}
@@ -263,9 +280,10 @@ export class ConversationRetryManager {
   }
   private async reconcile(job:ConversationRetry) {
     try {
+      if(!this.checkAccess(job))return;
       const snapshot=await this.inspect(job.native_id,job.session_id);
       if(!this.current(job)||!['running','submitting'].includes(job.status))return;
-      if(!this.authorized(job)){this.finish(job,'cancelled','access_changed');return;}
+      if(!this.checkAccess(job))return;
       const turn=snapshot.turn;
       if(job.status==='submitting') {
         if(turn?.user_client_ids.includes(job.client_id)){

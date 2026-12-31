@@ -1222,7 +1222,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
   },allowed:(id,userId,nativeId)=>{
     const session=getSession(id);
-    return !!session&&agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId&&session.status==='running'&&canAccessAgentSession(userId,id)&&userHasPermission(userId,'agent_api','write');
+    if(!session||session.status!=='running')return false;
+    try {
+      return agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId
+        &&userCanUseSessionTool(userId,id,sessionAgentId(session),normalizeMode(session.mode),'write')
+        &&userHasPermission(userId,'agent_api','write');
+    } catch { return false; }
   }});
   const monitorBinding=(session: ReturnType<typeof getSession>)=>{
     if(!session?.created_by_user_id||!agentForSession(session).descriptor.capabilities.retry)return;
