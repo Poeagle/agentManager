@@ -247,6 +247,8 @@ export const codexAdapter: AgentAdapter = {
             return prepare();
         },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
+        prepareCompacted: (context,event) => inCodexThread(requireNative(context),async()=>
+            (await import('./compaction-handoff.js')).prepareCompacted(context,event)),
         prepareFresh: async (context, preference) => {
             if (context.projectMoveBrief !== undefined && context.session.agent_environment_id) {
                 const target = getCodexEnvironment(context.session.agent_environment_id);

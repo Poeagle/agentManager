@@ -23,7 +23,7 @@ import { archivedBoundaryUsage, retainedArchiveSource } from './conversation-bou
 import { conversationMessageId, readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
-type Boundary = { action: 'new' | 'brief'; timestamp: string; duration_ms?:number; before_tokens?:number; before_window?:number };
+type Boundary = { action: 'new' | 'brief' | 'compact'; timestamp: string; duration_ms?:number; before_tokens?:number; before_window?:number };
 // Keep only measurements and placement. A model summary is private context,
 // never a public message or a searchable entry in the agent archive.
 type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
@@ -734,6 +734,7 @@ export async function previousTabConversations(context: AgentContext, before?: s
       const first=before && i===start ? (cursor ? cursor.offset : entries.length)-1 : entries.length;
       for (let j = first; j >= 0; j--) {
         const entry = entries[j];
+        if(!entry&&source.end?.action==='compact'&&entries.some(item=>item.kind==='compact'))continue;
         const id = entry?.id ?? 'end-' + source.number;
         const remaining = pageSize - rows.length;
         if (!remaining || (entry && 'bytes' in entry && bytes && bytes + entry.bytes > 512 * 1024))

@@ -1,4 +1,5 @@
 import { claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge } from '../shared-knowledge.js';
+import {watchCompaction} from './compaction-handoff.js';
 import {agentForSession} from './index.js';
 import {sessionAgentContext,sessionAgentHost} from './session.js';
 import {getDb} from '../../db/index.js';
@@ -98,15 +99,18 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
  }
  function changed(){if(!closed&&!timer)timer=setTimeout(()=>void publish(),50);}
  const knowledge=subscribeKnowledgeUpdates(session,context.nativeId);
+ const compaction=session.mode==='session'&&session.created_by_user_id&&adapter.lifecycle.prepareCompacted
+    ?watchCompaction(session,context.nativeId):undefined;
  function notify(frame:AgentStreamFrame){if(closed)return;
   knowledge?.observe(frame);
+  compaction?.observe(frame);
   const fingerprint=frame.type==='snapshot'?JSON.stringify([frame.busy,frame.turn_id,frame.stage,frame.interactions,frame.compaction]):frame.type==='queue'?JSON.stringify(frame.messages.map(message=>message.client_id)):null;
   if(fingerprint!==null&&scheduled!==fingerprint){scheduled=fingerprint;changed();}
  }
  let connection:AgentConnection;
  try{connection=adapter.stream.observe({...context,streamFormat:'state'},notify);}
- catch(error){knowledge?.stop();throw error;}
- const stop=Object.assign(()=>{closed=true;clearTimeout(timer);knowledge?.stop();connection();},{respond:connection.respond});
+ catch(error){compaction?.stop();knowledge?.stop();throw error;}
+ const stop=Object.assign(()=>{closed=true;clearTimeout(timer);compaction?.stop();knowledge?.stop();connection();},{respond:connection.respond});
  hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
  try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,started_at=COALESCE(started_at,datetime('now')),completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();

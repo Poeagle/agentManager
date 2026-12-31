@@ -6,3 +6,9 @@ export function codexCompactionSummaryBody(payload: {message?: unknown; compacti
   if (!message.startsWith(handoffPrefix + '\n')) return undefined;
   return message.slice(handoffPrefix.length).trim() || undefined;
 }
+
+// Rehydrated items are context, not a new user request or a running tool.
+export const inheritedTurn='octoally-compacted-context';
+export function inheritedContext(record:any) {
+  return record?.type==='response_item'&&record.payload?.internal_chat_message_metadata_passthrough?.turn_id===inheritedTurn;
+}

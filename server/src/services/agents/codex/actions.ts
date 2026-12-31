@@ -92,7 +92,7 @@ export function warmFreshCodexConversation(threadId:string,cwd:string,tools:Reco
 }
 
 /** Persist and verify the new thread before the old binding may be stopped. */
-export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string,projectMoveBrief?:string) {
+export async function prepareFreshCodexConversation(threadId:string,cwd:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,skillInstructions?:string,projectMoveBrief?:string,compactedItems?:object[]) {
   const started=performance.now();
   return withFreshPlan(threadId,cwd,preference,environmentEngine,toolEnvironment,async(target,params)=>{
     const prepared=performance.now();
@@ -132,7 +132,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       const ready=performance.now();
       await persistIdleCodexThread(measured,id,projectMoveBrief,skillInstructions,settings=>{
         const actualCwd = settings.cwd ?? settings.thread.cwd;
-        if (projectMoveBrief !== undefined && actualCwd !== cwd) {
+        if ((projectMoveBrief !== undefined || compactedItems) && actualCwd !== cwd) {
           try {
             if (typeof actualCwd !== 'string' || realpathSync(actualCwd) !== realpathSync(cwd)) throw Error();
           } catch {
@@ -148,14 +148,14 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
            (expectedEffort&&effort!==undefined&&effort!==expectedEffort)||
            (params.serviceTier&&settings.serviceTier!==undefined&&(settings.serviceTier??'default')!==params.serviceTier))
           throw Error('新会话设置与预期不一致，原会话已保留');
-      });
+      },compactedItems);
       const done=performance.now();
       console.info('[Codex fresh]',{warm:!!warm,planMs:Math.round(prepared-started),startMs:Math.round(ready-prepared),
         persistAndVerifyMs:Math.round(done-ready),...timings});
       return id;
     } catch(error){
       forgetFreshCodexConversation(id);
-      try{await target('thread/archive',{threadId:id});}
+      try{await target(compactedItems?'thread/delete':'thread/archive',{threadId:id});}
       catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
       throw error;
     }

@@ -541,6 +541,7 @@ export function newSessionConversation(
   expectedNativeId?:string,
   targetEnvironmentId?:string,
   options?:{
+    compaction?:import('./agents/events.js').AgentCompaction;
     automated?:boolean;
     verifySource?:()=>Promise<void>;
     deferArchive?:boolean;
@@ -564,6 +565,17 @@ export function newSessionConversation(
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再新开'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const sourceEnvironment=session.agent_environment_id||'native';
+    const compaction=options?.compaction;
+    if(compaction&&(!expectedNativeId||!adapter.lifecycle.prepareCompacted||compaction.status!=='completed'||
+       preference||replacement||targetEnvironmentId!==undefined||options?.transfer||options?.move||options?.autoHandoffUserId))
+      return {ok:false,error:'无法确认压缩来源，已保留原会话'};
+    const canRotate=(current:Session)=>{
+      const owner=session.created_by_user_id;
+      return !!owner&&current.mode==='session'&&sessionAgentHost(current)==='managed'&&
+        current.private_knowledge_state!=='isolated'&&canHandoffSessionAccount(current,owner)&&
+        userCanUseSessionTool(owner,current.id,adapter.descriptor.id,'session','write');
+    };
+    if(compaction&&!canRotate(session))return {ok:false,error:'无权切换压缩后的会话'};
     const transfer = options?.transfer;
     const move = options?.move;
     if (transfer && (!preference || expectedNativeId !== transfer.expected_native_id))
@@ -589,6 +601,7 @@ export function newSessionConversation(
         current.agent_id!==session.agent_id||current.project_id!==session.project_id||
         current.mode!==session.mode||(current.agent_environment_id||'native')!==sourceEnvironment)
         throw Error(expectedNativeId?'原会话已变化，未发送简要历史':'原会话已变化，请重新打开后重试');
+      if(compaction&&!canRotate(current))throw Error('会话权限已变化');
       if(replacement?.promoteToConversation&&(!current.created_by_user_id||current.created_by_user_id!==session.created_by_user_id||
         !canPromoteForUser(current,current.created_by_user_id)))throw Error('会话权限已变化');
       return current;
@@ -597,11 +610,15 @@ export function newSessionConversation(
       if(!expectedNativeId||!adapter.lifecycle.prepareFreshInEnvironment)return {ok:false,error:'此 Agent 不支持在目标账号创建独立会话'};
       try{checkTarget();}catch(error){return {ok:false,error:error instanceof Error?error.message:'目标账号不可用'};}
     }
-    const checkFollowUps = options?.automated || transfer || move;
+    const checkFollowUps = options?.automated || transfer || move || compaction;
     const stateContext={...context,executionOnly:true};
+    const sourceIdle=async()=>{
+      const runtime=await adapter.runtime.read(stateContext);
+      return compaction ? runtime?.state==='idle' : canReplaceAgentConversation(runtime);
+    };
     if(expectedNativeId){
       try{
-        if(!canReplaceAgentConversation(await adapter.runtime.read(stateContext)) ||
+        if(!await sourceIdle() ||
           checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           return {ok:false,error:'原会话尚未结束，请等待当前任务完成后再新开'};
       }
@@ -610,12 +627,13 @@ export function newSessionConversation(
     const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
     if(!transfer&&!move&&!replacement&&!environmentChange)adapter.lifecycle.probeFresh?.(context);
-    const recordNew=beginSessionAction(context,replacement?'environment':'new');
+    const recordNew=compaction?undefined:beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
     let memoryUnavailable = false, usageIncomplete = false;
     // A terminal promotion can still use the original thread as its native fork base.
     const keepSource = !!replacement?.promoteToConversation;
-    const archiveInBackground = !replacement?.copiesHistory && !!(replacement || transfer || options?.deferArchive);
+    const archiveInBackground = !replacement?.copiesHistory && !!(compaction || replacement || transfer || options?.deferArchive);
+    let checkpoint:Awaited<ReturnType<NonNullable<typeof adapter.lifecycle.prepareCompacted>>>|undefined;
     let queued = false;
     let archiveTransferred = false;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
@@ -659,7 +677,11 @@ export function newSessionConversation(
             ?await adapter.controls.validate(context,preference,{forFresh:true})
             :await adapter.controls.validate(context,preference);
         }
-        if (transfer && preference) {
+        if(compaction){
+          checkSource();
+          checkpoint=await adapter.lifecycle.prepareCompacted!(launchContext,compaction);
+          prepared=checkpoint.nativeId;
+        } else if (transfer && preference) {
           imported = await prepareEngineHistory(context, transfer.mode);
           historyMs=Math.round(performance.now()-launchReady);
           checkSource();
@@ -721,7 +743,7 @@ export function newSessionConversation(
       if(environmentChange)checkTarget();
       checkSource();
       if(expectedNativeId){
-        if(!canReplaceAgentConversation(await adapter.runtime.read(stateContext)) ||
+        if(!await sourceIdle() ||
           checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           throw Error('准备期间原会话开始运行，未发送简要历史');
         checkSource();
@@ -733,6 +755,7 @@ export function newSessionConversation(
       const reading = !adapter.statistics.facts && !replacement?.copiesHistory
         ? await adapter.telemetry.read(context).catch(() => null) : null;
       const before = reading?.usage;
+      if(checkpoint)await checkpoint.verifySource();
       checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -742,7 +765,11 @@ export function newSessionConversation(
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
 
-      await killSession(sessionId,{preserveLifecycle:true,replacingIdle:!!archiveInBackground && !!expectedNativeId});
+      if(compaction){
+        // Detach our idle lease only. Never interrupt work racing the cutover.
+        detachManagedAgent(sessionId);
+        markSessionCancelledIfProcessBearing(sessionId);
+      }else await killSession(sessionId,{preserveLifecycle:true,replacingIdle:!!archiveInBackground && !!expectedNativeId});
       stopped=true;
       const sourceStopped=performance.now();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -771,7 +798,8 @@ export function newSessionConversation(
           saveEngineHistory(sessionId,fresh!,imported,adapter.descriptor.label,transfer.mode);
         }
         if(environmentChange)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(targetEnvironmentId==='native'?null:targetEnvironmentId,sessionId);
-        if(!transfer && (options?.automated||promote||move)){
+        if(!transfer && (options?.automated||promote||move||compaction)){
+          if(compaction)getDb().prepare('UPDATE sessions SET created_at=? WHERE id=?').run(session.created_at,sessionId);
           getDb().prepare('UPDATE sessions SET task=? WHERE id=?').run(session.task,sessionId);
           getDb().prepare(`INSERT OR IGNORE INTO user_ui_state(user_id,key,value,updated_at)
             SELECT user_id,?,value,updated_at FROM user_ui_state WHERE key=?`).run(`session-control:${sessionId}`,`session-control:${history}`);
@@ -796,6 +824,10 @@ export function newSessionConversation(
       const catalogInjected=!!session.project_id && !move && !transfer && !replacement && !environmentChange &&
         target.launch.platformSkillDiscovery==='catalog' && !!platformTools.platformSkillInstructions;
       await resumeCrashedSessionUnlocked(getSession(sessionId)!,move?.path ?? project.path,true,true,catalogInjected);
+      if(checkpoint){
+        await checkpoint.verifySource();
+        if(cancelledSessionLifecycles.has(sessionId))throw Error('压缩后切换已取消');
+      }
       const current=getSession(sessionId);
       if(!current||nativeConversationId(current)!==fresh||!isSessionActive(sessionId))throw Error('新会话尚未就绪');
       if (move) {
@@ -810,17 +842,20 @@ export function newSessionConversation(
         archiveTransferred = true;
       }
       const active=performance.now();
-      const kind=options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new';
+      if(compaction&&(!canRotate(current)||current.project_id!==session.project_id||
+         agentForSession(current)!==adapter||(current.agent_environment_id||'native')!==sourceEnvironment))
+        throw Error('会话权限或绑定已变化');
+      const kind=compaction?'compact':options?.brief || transfer?.mode === 'brief' ? 'brief' : 'new';
       // Commit the boundary, switch receipt and both statistics facts together.
       // No observer may see a success that could still roll back.
       const afterCommit:Array<()=>void>=[];
       const {finished,eventStored}=getDb().transaction(()=>{
         if (!replacement?.copiesHistory && transfer?.mode !== 'full')
-          finishTabConversation(context,kind,Math.round(active-started)+(options?.preparationMs??0),
+          finishTabConversation(context,kind,compaction ? compaction.duration_ms??undefined : Math.round(active-started)+(options?.preparationMs??0),
             before ? {before_tokens:before.last.total_tokens ?? undefined, before_window:before.window ?? undefined} : undefined);
         const finished=performance.now();
         insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}},undefined,afterCommit);
-        recordNew('completed',{related_native_id:fresh},afterCommit);
+        recordNew?.('completed',{related_native_id:fresh},afterCommit);
         const eventStored=performance.now();
         recordSessionBinding(current,fresh!,context.nativeId,afterCommit);
         if (replacement) {
@@ -843,6 +878,7 @@ export function newSessionConversation(
             .run(sessionId,context.nativeId);
           // Commit the cleanup intent with the switch. A retry must still archive an unreadable source.
           queued = enqueueSessionRecordDeletion(history!, archiveInBackground || memoryUnavailable ? sessionId : undefined);
+          if(compaction&&!queued)throw Error('无法安排压缩前会话清理，已取消切换');
         }
         return {finished,eventStored};
       })();
@@ -869,7 +905,7 @@ export function newSessionConversation(
         });
       }
     } catch(error) {
-      recordNew('unknown');
+      recordNew?.('unknown');
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}
       if(history){
         if(activated){
@@ -895,7 +931,11 @@ export function newSessionConversation(
       if(fresh){
         const failed = move ? sessionAgentContext({...session,project_id:move.target,native_session_id:fresh}) : targetSession ? sessionAgentContext({...targetSession,native_session_id:fresh}) : {...context,nativeId:fresh};
         const discard = (environmentChange||expectedNativeId) && target.lifecycle.discardFresh || target.lifecycle.release;
-        await discard(failed).catch(()=>{});
+        if(checkpoint){
+          await checkpoint.discard().catch(()=>{
+            console.warn('[Conversation switch] staged context cleanup unconfirmed');
+          });
+        }else await discard(failed).catch(()=>{});
       }
       return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留',
         ...(error instanceof AgentSubmissionError&&error.submission==='unknown'?{submission:'unknown' as const}:{})};

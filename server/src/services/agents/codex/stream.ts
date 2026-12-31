@@ -137,14 +137,24 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
 
 /** Flush native storage without a user message or a model turn so the agent
  * can resume the otherwise empty thread after this RPC connection closes. */
-export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string,skills?:string,verify?:(settings:any)=>void):Promise<void> {
+export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string,skills?:string,verify?:(settings:any)=>void,compactedItems?:object[]):Promise<void> {
   const text = history ? (await import('../../../shared/conversation-context.js')).engineHistoryBlock(history)
     : 'A fresh conversation was opened in this agent. Wait for the user to provide a task. Previous conversation history has not been carried over.';
   const message=(value:string,role='developer')=>({type:'message',role,content:[{type:'input_text',text:value}]});
-  const items=[...(skills?[message(skills)]:[]),message(text,history?'user':'developer')];
-  await request('thread/inject_items',{threadId:id,items});
+  const items=[...(skills?[message(skills)]:[]),...(compactedItems??[message(text,history?'user':'developer')])];
+  // Bound each request without splitting a native item or starting a turn.
+  let batch:object[]=[],bytes=0;
+  for(const item of items){
+    const size=Buffer.byteLength(JSON.stringify(item))+1;
+    if(batch.length&&bytes+size>1024*1024){
+      await request('thread/inject_items',{threadId:id,items:batch});
+      batch=[];bytes=0;
+    }
+    batch.push(item);bytes+=size;
+  }
+  await request('thread/inject_items',{threadId:id,items:batch});
   const verified=await request('thread/resume',{threadId:id,excludeTurns:true});
-  if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded')throw Error('新会话尚不可恢复');
+  if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded'||(compactedItems&&verified.thread.status?.type!=='idle'))throw Error('新会话尚不可恢复');
   verify?.(verified);
   if(skills)rememberContextHash(platformSkillContextKey(id),contextHash(skills),skills);
 }

@@ -1046,6 +1046,182 @@ describe('fresh conversation in the same agent',()=>{
   expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text))
    .toEqual(['阶段一，第一条。','阶段一，第二条。','阶段二，第一条。']);
  });
+ function compactionFixture() {
+  const owner=createUser({username:'compact-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed' WHERE id='new-test'").run(owner.id);
+  const stamp=new Date().toISOString();
+  const compaction={id:'live-compaction',status:'completed' as const,started_at:stamp,completed_at:stamp,duration_ms:42};
+  writeFileSync(rollout(native),codexRecord('session_meta',{id:native})+
+   codexRecord('event_msg',{type:'task_started',turn_id:'t'},stamp)+
+   codexRecord('event_msg',{type:'user_message',turn_id:'t',message:'需要归档的问题'},stamp)+codexMessage('prior','final_answer','仅旧记录')+
+   codexRecord('compacted',{message:'原生压缩',latest_token_usage_record:{usage:{input_tokens:987654}},
+    replacement_history:[{type:'compaction',encrypted_content:'sealed-context'}]},stamp)+
+   codexRecord('event_msg',{type:'item_completed',thread_id:native,item:{type:'ContextCompaction',id:compaction.id}},stamp)+
+   codexMessage('later','final_answer','压缩后继续的工作',stamp)+
+   codexRecord('token_usage_record',{turn_id:'t',response_id:'receipt',usage:{input_tokens:100,cached_input_tokens:30,output_tokens:10,total_tokens:110}},stamp)+
+   codexRecord('event_msg',{type:'task_complete',turn_id:'t'},stamp));
+  writeFileSync(rollout(defaultFresh),'{}\n');
+  const queue:object[]=[],deleted:string[]=[];
+  vi.mocked(withCodexConnection).mockImplementation(action=>action(async (method,params)=>{
+   if(method==='thread/delete'){deleted.push((params as {threadId:string}).threadId);return {};}
+   if(method==='thread/read')return {thread:{id:native,status:{type:'idle'}}};
+   if(method==='thread/queue/list'||method==='thread/list')return {data:queue};
+   if(method==='thread/archive')return {};
+   throw Error(method);
+  },{userAgent:null}));
+  return {compaction,queue,deleted};
+ }
+ it('rotates after live native compaction only at idle, retaining the tail and archiving before purge',async()=>{
+  let done!:()=>void;
+  const switched=new Promise<void>(resolve=>{done=resolve;});
+  const stop=subscribe(event=>{if(event.type==='conversation_new'&&event.session_id==='new-test')done();});
+  const adapter=getAgent('codex');
+  let emit!:(frame:AgentStreamFrame)=>void;
+  const stream=vi.spyOn(adapter.stream,'observe').mockImplementation((_context,callback)=>{
+   emit=callback;return Object.assign(()=>{},{respond:vi.fn()});
+  });
+  const {compaction}=compactionFixture();
+  const {attachManagedAgent}=await import('../src/services/agents/host.js');
+  attachManagedAgent(getSession('new-test')!);
+  try{
+   expect(emit).toBeDefined();
+   const state={type:'snapshot' as const,compaction,busy:false,connected:true,turn_id:'t',started_at:null,
+    completed_at:compaction.completed_at,stage:'idle' as const,messages:[],activities:[],interactions:[]};
+   emit({...state,baseline:true});
+   emit({...state,compaction:{...compaction,started_at:new Date().toISOString(),completed_at:new Date().toISOString()},busy:true,stage:'tools'});
+   await vi.advanceTimersByTimeAsync(1200);
+   expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
+   emit({...state,compaction:null});
+   emit({...state,compaction:null});
+   await vi.advanceTimersByTimeAsync(1000);
+   vi.useRealTimers();
+   await switched;
+   await waitForSessionLifecycle('new-test');
+   expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
+   expect(prepareFreshCodexConversation).toHaveBeenCalledTimes(1);
+   const seed=vi.mocked(prepareFreshCodexConversation).mock.calls[0].at(-1);
+   expect(seed).toMatchObject([{type:'compaction',encrypted_content:'sealed-context'},{id:'later'}]);
+   expect(JSON.stringify(seed)).not.toMatch(/987654|仅旧记录/);
+   expect(submitStreamingCodexInput).not.toHaveBeenCalled();
+   expect(getSession('new-test')?.task).toBe('Do not submit old task');
+   const worker=startCleanupWorker();
+   try{expect(await worker.result).toEqual({ok:true});}finally{await worker.close();}
+   expect(existsSync(rollout(native))).toBe(false);
+   expect(existsSync(rollout(defaultFresh))).toBe(true);
+   expect(readFileSync(archivePath(),'utf8')).toContain('压缩后继续的工作');
+   const context=sessionAgentContext(getSession('new-test')!);
+   expect(readTabUsageIntervals(context,{})?.rows.some(row=>row.usage?.tokens?.total_tokens===110)).toBe(true);
+   const previous=await previousTabConversations(context);
+   expect(previous?.rows.filter(row=>row.kind==='compact')).toHaveLength(1);
+   expect(previous?.rows.some(row=>row.kind==='new'||row.kind==='switch')).toBe(false);
+   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').get()).toBeUndefined();
+  }finally{stop();stream.mockRestore();}
+ },15000);
+ it('accepts only owned manual compression and leaves the original intact at dispatch',async()=>{
+  const owner=createUser({username:'compact-authorized',password:'password1',role:'admin'});
+  const other=createUser({username:'compact-other',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(sessionRoutes,{prefix:'/api'});
+  const compact=(user:string,expected_native_id:string)=>app.inject({method:'POST',url:'/api/sessions/new-test/compact',
+   payload:{expected_native_id},headers:{cookie:'agentmanager_session='+createAuthSession(user)}});
+  try{
+   expect((await compact(other.id,native)).statusCode).toBe(404);
+   expect((await compact(owner.id,defaultFresh)).statusCode).toBe(409);
+   expect(compactCodexConversation).not.toHaveBeenCalled();
+   expect((await compact(owner.id,native)).statusCode).toBe(200);
+   expect(compactCodexConversation).toHaveBeenCalledOnce();
+   expect(getSession('new-test')?.codex_session_id).toBe(native);
+   expect(getDb().prepare('SELECT 1 FROM session_record_deletions').get()).toBeUndefined();
+  }finally{await app.close();}
+ });
+ it('rehydrates a multiblock plaintext checkpoint without replaying inherited prompts, answers or tool activity',async()=>{
+  const {compaction}=compactionFixture();
+  const text='原生摘要'.repeat(50000);
+  const before=readFileSync(rollout(native),'utf8').split('\n').map(line=>{
+   if(!line)return '';
+   const record=JSON.parse(line);
+   if(record.type==='compacted')record.payload={message:text,replacement_history:[
+    {type:'additional_tools',role:'developer',tools:[]},
+    {type:'message',role:'developer',content:[{type:'input_text',text:'old system prompt'}],
+      internal_chat_message_metadata_passthrough:{content_item_kinds:['model.base_instructions']}},
+    {type:'message',role:'developer',content:[{type:'input_text',text:'old tools'}],
+      internal_chat_message_metadata_passthrough:{content_item_kinds:['permissions.instructions','tools.deferred_namespaces']}},
+    {type:'message',role:'user',content:[{type:'input_text',text}]},
+    {type:'function_call',name:'command',call_id:'test'},
+   ]};
+   return JSON.stringify(record);
+  });
+  writeFileSync(rollout(native),before.join('\n'));
+  const adapter=getAgent('codex');
+  const staged=await adapter.lifecycle.prepareCompacted!(sessionAgentContext(getSession('new-test')!),compaction);
+  const items=vi.mocked(prepareFreshCodexConversation).mock.calls[0].at(-1) as any[];
+  expect(items.map(item=>item.type)).toEqual(['message','function_call','message']);
+  expect(items[0].content[0].text).toBe(text);
+  const records=items.map(item=>codexRecord('response_item',item));
+  writeFileSync(rollout(defaultFresh),codexRecord('session_meta',{id:defaultFresh})+records.join(''));
+  const {parseCodexMessage}=await import('../src/services/agents/codex/history.js');
+  const {extractCodexPromptContext}=await import('../src/services/agents/codex/prompt-context.js');
+  const {readCodexRuntime}=await import('../src/services/agents/codex/runtime.js');
+  expect(records.every(record=>!parseCodexMessage(Buffer.from(record)))).toBe(true);
+  expect(extractCodexPromptContext(records.map(line=>JSON.parse(line)),5)).toEqual([]);
+  expect((await readCodexRuntime(defaultFresh,{executionOnly:true})).state).toBe('ready');
+  await staged.discard();
+ });
+ it('ignores a replay and warns the owner when a live checkpoint cannot be transferred safely',async()=>{
+  const {compaction}=compactionFixture();
+  const {watchCompaction}=await import('../src/services/agents/compaction-handoff.js');
+  const monitor=watchCompaction(getSession('new-test')!,native);
+  const replace=vi.spyOn(await import('../src/services/session-manager.js'),'newSessionConversation').mockResolvedValue({ok:false});
+  try{
+   const state={type:'snapshot' as const,compaction:{...compaction,completed_at:new Date().toISOString()},
+    busy:false,connected:true as const,turn_id:'t',started_at:null,completed_at:null,stage:'idle' as const,
+    messages:[],activities:[],interactions:[]};
+   monitor.observe({...state,baseline:true});
+   await vi.advanceTimersByTimeAsync(8000);
+   expect(replace).not.toHaveBeenCalled();
+   monitor.observe(state);
+   await vi.advanceTimersByTimeAsync(8000);
+   await vi.waitFor(()=>expect(replace).toHaveBeenCalledTimes(3));
+   await vi.waitFor(()=>expect(getDb().prepare("SELECT title FROM notifications WHERE user_id=?").pluck()
+    .get(getSession('new-test')!.created_by_user_id)).toBe('压缩后未完成会话切换'));
+  }finally{monitor.stop();replace.mockRestore();}
+ });
+ it('rolls back native compaction if durable cleanup cannot be scheduled',async()=>{
+  const {compaction,deleted}=compactionFixture();
+  getDb().exec("CREATE TRIGGER no_queue BEFORE INSERT ON session_record_deletions BEGIN SELECT RAISE(ABORT,'full'); END");
+  const interrupt=vi.spyOn(getAgent('codex').lifecycle,'interrupt').mockResolvedValue(undefined);
+  try{
+   const result=await newSessionConversation('new-test',undefined,undefined,native,undefined,{compaction});
+   expect(result).toMatchObject({ok:false,error:'full'});
+   expect(deleted).toEqual([defaultFresh]);
+   expect(getSession('new-test')?.codex_session_id).toBe(native);
+   expect(existsSync(rollout(native))).toBe(true);
+   expect(getDb().prepare("SELECT 1 FROM events WHERE type='conversation_new'").get()).toBeUndefined();
+   expect(getDb().prepare("SELECT session_id FROM conversation_attachments").pluck().get()).toBe('new-test');
+  }finally{interrupt.mockRestore();}
+ });
+ it.each(['queue','incomplete','changed','permission','stale','mismatch','rollback','missing','newer'])('preserves original on unsafe native compaction handoff (%s)',async reason=>{
+  const {compaction,queue,deleted}=compactionFixture();
+  if(reason==='mismatch')compaction.id='different';
+  if(reason==='rollback')appendFileSync(rollout(native),codexRecord('event_msg',{type:'thread_rolled_back'}));
+  if(reason==='missing')writeFileSync(rollout(native),readFileSync(rollout(native),'utf8').replace('replacement_history','other'));
+  if(reason==='newer')appendFileSync(rollout(native),codexRecord('compacted',{replacement_history:[{type:'compaction',encrypted_content:'other'}]},compaction.completed_at));
+  if(reason==='queue')queue.push({id:'pending'});
+  if(reason==='incomplete')appendFileSync(rollout(native),'{"type":"response_item"');
+  if(reason==='permission')getDb().prepare("UPDATE sessions SET created_by_user_id=NULL WHERE id='new-test'").run();
+  if(reason==='stale')compaction.started_at=compaction.completed_at=new Date(Date.now()+30000).toISOString();
+  if(reason==='changed')vi.mocked(prepareFreshCodexConversation).mockImplementationOnce(async()=>{
+    appendFileSync(rollout(native),codexMessage('another','final_answer','又有新消息'));return defaultFresh;
+  });
+  const result=await newSessionConversation('new-test',undefined,undefined,native,undefined,{compaction});
+  expect(result.ok).toBe(false);
+  expect(prepareFreshCodexConversation).toHaveBeenCalledTimes(reason==='changed'?1:0);
+  expect(deleted).toEqual(reason==='changed'?[defaultFresh]:[]);
+  expect(getSession('new-test')?.codex_session_id).toBe(native);
+  expect(existsSync(rollout(native))).toBe(true);
+ });
  it.each(['codex','claude'])('captures %s self-compaction from live and file events without a browser',async agent=>{
   vi.useRealTimers();
   const user=createUser({username:'native-archive-owner',password:'password1',role:'admin'});

@@ -1,3 +1,4 @@
+import {inheritedContext} from './compaction.js';
 import {scopedExecutionIndex,executionCheckpoint,saveExecutionCheckpoint,fileMetadata} from '../execution-checkpoints.js';
 import {open} from 'fs/promises';
 import {publicTokenCounters,type ConversationUsage} from '../../conversation-usage.js';
@@ -93,6 +94,7 @@ export function codexUsageCounters(info:any):ConversationUsage{
 /** Only native execution records affect this clock. Reading/repainting a PTY cannot update it. */
 function applyRecord(cursor: RuntimeCursor, entry: any, sessionId: string): void {
   const p = entry?.payload;
+  if (inheritedContext(entry)) return;
   if (!p || typeof p !== 'object' || (p.thread_id && p.thread_id !== sessionId)) return;
   if (entry.type === 'session_meta' && p.id === sessionId && cursor.state === 'unknown' && !cursor.last) cursor.state='ready';
   const event = entry.type === 'event_msg' ? p.type : '';

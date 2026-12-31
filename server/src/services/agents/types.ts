@@ -959,6 +959,10 @@ export interface AgentLifecyclePort {
   promoteTerminalConversation?(context: AgentContext): Promise<{ok:boolean;error?:string;warning?:string}>;
   bind(context: AgentContext, nativeId: string): Promise<void>;
   compact(context: AgentContext): Promise<void>;
+  /** Stage a distinct, resumable thread from a completed native checkpoint.
+   * Revalidate the idle source and its exact revision before switching. */
+  prepareCompacted?(context: AgentContext, event: import('./events.js').AgentCompaction):
+    Promise<{nativeId:string; verifySource:()=>Promise<void>; discard:()=>Promise<void>}>;
   prepareFresh(
     context: AgentContext,
     preference?: ModelPreference,

@@ -142,12 +142,13 @@ async function hasHistoryBase(path:string){
 
 /** Account files remain private to the OS user. The platform reads only an
  * explicitly bound rollout through that user's authenticated local SSH path. */
-export async function environmentRollout(context:{nativeId:string|null;session:{agent_environment_id?:string|null}},boundEngine?:CodexEngine):Promise<string|null> {
+export async function environmentRollout(context:{nativeId:string|null;session:{agent_environment_id?:string|null}},boundEngine?:CodexEngine,fresh=false):Promise<string|null> {
  if(!context.nativeId)return null;
  const engine=boundEngine??await engineForThread(context.nativeId);
  const environmentId=engine.environmentId??(context.session.agent_environment_id||'native');
  const key=JSON.stringify([config.dbPath,environmentId,context.nativeId]);
- const prior=cached.get(key);if(prior&&prior.until>Date.now())return prior.path;
+ if(fresh)await pending.get(key)?.catch(()=>null);
+ const prior=cached.get(key);if(!fresh&&prior&&prior.until>Date.now())return prior.path;
  if(pending.has(key))return pending.get(key)!;
  const work=(async()=>{
   const e=getCodexEnvironment(environmentId);

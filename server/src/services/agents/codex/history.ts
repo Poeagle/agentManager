@@ -5,7 +5,7 @@ import { conversationImagePaths } from '../../conversation-attachments.js';
 import { displayablePlatformDeveloperContext, isEngineHistory } from '../../../shared/conversation-context.js';
 import type { AgentHistoryRecord } from '../types.js';
 import { decodeCodexText } from './text.js';
-import { codexCompactionSummaryBody } from './compaction.js';
+import { codexCompactionSummaryBody, inheritedContext } from './compaction.js';
 import { codexReasoningParts, codexReasoningText } from './reasoning.js';
 const MAX_RECORD = 512 * 1024;
 const MAX_IMAGE_RECORD = 16 * 1024 * 1024;
@@ -168,6 +168,7 @@ export function parseCodexMessage(line: Buffer, questionCallId?: string, context
         return null;
     try {
         const entry = parsedRecords.get(line) ?? JSON.parse(text);
+        if (inheritedContext(entry)) return null;
         if (entry.payload?.role === 'user' && isEngineHistory(entry.payload.content?.[0]?.text)) return null;
         if (entry.type === 'compacted') parsedRecords.set(line, entry);
         if (compactionSummary && entry.type === 'compacted') {

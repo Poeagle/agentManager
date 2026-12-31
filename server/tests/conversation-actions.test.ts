@@ -24,7 +24,7 @@ let effort:string|null='high';
 let coldSource: 'cold'|'mismatch'|undefined;
 let reservedState:'changed'|'blank'|'queued'|'used'|'materialized'|'active'='blank';
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
-beforeEach(async()=>{coldSource=undefined;blockedStarts=undefined;uniqueStarts=false;differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
+beforeEach(async()=>{coldSource=undefined;blockedStarts=undefined;uniqueStarts=false;differentReceipt=false;tier='priority';effort='high';reservedState='blank';dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;holdCatalog=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,cwd:'/work',status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
 if(f.method==='model/list'&&holdCatalog)return;
 if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread:{...thread,reasoningEffort:effort},serviceTier:differentReceipt&&f.params.threadId===fresh?'default':tier,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
 if(f.method==='thread/settings/update'&&f.params.threadId===fresh)effort=f.params.effort;
@@ -53,6 +53,22 @@ if(f.method==='thread/start'){
 ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
 afterEach(async()=>{await closeFreshCodexConversations();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.restoreAllMocks();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
+it('injects the native checkpoint and tail into a distinct idle thread without another model turn',async()=>{
+ const items=[{type:'compaction',encrypted_content:'x'.repeat(700000)},
+   {type:'message',role:'assistant',content:[{type:'output_text',text:'y'.repeat(500000)}]}];
+ expect(await prepareFreshCodexConversation(old,'/work',undefined,undefined,undefined,'catalog',undefined,items)).toBe(fresh);
+ const blocks=calls.filter(call=>call.method==='thread/inject_items');
+ expect(blocks.map(block=>block.params.threadId)).toEqual([fresh,fresh]);
+ expect(blocks.flatMap(block=>block.params.items)).toMatchObject([{role:'developer'},...items]);
+ expect(calls.filter(call=>call.method==='thread/resume').map(call=>call.params.threadId)).toEqual([old,fresh]);
+ expect(calls.some(call=>call.method==='turn/start'||call.method==='thread/fork')).toBe(false);
+});
+it('discards only a staged checkpoint if the settings receipt is inconsistent',async()=>{
+ differentReceipt=true;
+ await expect(prepareFreshCodexConversation(old,'/work',undefined,undefined,undefined,undefined,undefined,
+   [{type:'compaction',encrypted_content:'context'}])).rejects.toThrow('设置');
+ expect(calls.filter(call=>call.method==='thread/delete').map(call=>call.params.threadId)).toEqual([fresh]);
+});
 it('loads one platform context on fresh startup without a user turn', async () => {
   const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this agent.';
   await prepareFreshCodexConversation(old, '/work', undefined, undefined, undefined, catalog);

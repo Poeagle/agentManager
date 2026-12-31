@@ -1,3 +1,4 @@
+import { inheritedContext } from './compaction.js';
 import { isRecord, contentText, cleanText } from '../history-text.js';
 import { limitPromptContext, type PromptContextTurn } from '../../prompt-context.js';
 const isCodexContinuation = (text: string) => /^<codex_internal_context\b[^>]*>[\s\S]*<\/codex_internal_context>$/.test(text);
@@ -14,7 +15,7 @@ export function extractCodexPromptContext(entries: Iterable<unknown>, rounds: nu
         finalAnswer = '';
     };
     for (const value of entries) {
-        if (!isRecord(value) || !isRecord(value.payload))
+        if (!isRecord(value) || !isRecord(value.payload) || inheritedContext(value))
             continue;
         const payload = value.payload;
         if ((value.type === 'event_msg' && payload.type === 'user_message')

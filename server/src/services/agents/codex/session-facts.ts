@@ -13,7 +13,7 @@ import type { AgentSessionFactsPort, NativeFactLocation, NativeRequestFact, Nati
 import { consistentUsage, factId, factString, factTime, nativeItemId, parsedUsage, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
 import { recordedPricingSettings } from './statistics-settings.js';
 import { codexMessagePhase, codexUserText } from './text.js';
-import { codexCompactionSummaryBody } from './compaction.js';
+import { codexCompactionSummaryBody, inheritedContext } from './compaction.js';
 import { cacheInputPricing } from '../cache-read-pricing.js';
 import { pricingSnapshot } from '../model-pricing.js';
 import { estimateUsageUsdBreakdown, flatUsdEstimate } from './usage-credits.js';
@@ -127,6 +127,7 @@ export const codexSessionFacts: AgentSessionFactsPort = {
     const facts: NativeSessionFact[] = [];
     let usageParentId: string | undefined;
     const result = () => ({state, facts, usageParentId});
+    if (inheritedContext(record)) return result();
     if ((kind === 'event_msg' || kind === 'response_item' || kind === 'token_usage_record' ||
       kind === 'session_meta' || kind === 'turn_context') && (!payload || typeof payload !== 'object')) {
       facts.push({kind: 'gap', reason: 'unreadable_record'});
