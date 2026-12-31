@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url);
 import * as sessionManager from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
 import {inspectSendGuard} from '../services/conversation-send-guard.js';
-import {managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
+import {browserOwner,managedTabTransport,userCanUseSessionTool,requestSessionUser,stillAuthorizedRead,selectsOnly,getUserTabUsage,isAdmin,userCanAccessSession,sessionAccessLevel,readableSessionLevels,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {scanClaudeHistory} from '../services/session-scanner.js';
 import {deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
@@ -103,12 +103,6 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
     )
   `).all(JSON.stringify(cancelled)) as { id: string }[];
   return new Set(rows.map(row => row.id));
-}
-
-function browserOwner(req:import('fastify').FastifyRequest){
-  return !req.apiKeyGrants && !managedTabTransport(req) && !!req.user &&
-    !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND user_id=? AND session_kind='browser'")
-      .get(readSessionCookie(req),req.user.id) && requestSessionUser(req)?.id===req.user.id;
 }
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {

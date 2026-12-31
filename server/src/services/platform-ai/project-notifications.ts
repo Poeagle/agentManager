@@ -1,3 +1,4 @@
+import {chatSelection,replaceChats} from './agent-chats.js';
 import {verifyScheduledNotice} from '../scheduled-notices.js';
 import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import {canScheduleChannelSession} from '../agents/scheduling.js';
@@ -514,7 +515,7 @@ const agentId=z.string().min(1).max(256);
 export const noticeSelection=z.discriminatedUnion('scope',[
   z.object({scope:z.literal('project'),project_id:agentId,recipient_ids:recipientIds}).strict(),
   z.object({scope:z.literal('agents'),project_id:agentId,session_ids:z.array(agentId).min(1).max(500),
-    mode:z.enum(['inherit','custom','off']),policy:z.enum(['smart','always','alerts']).optional(),recipient_ids:recipientIds.optional()}).strict(),
+    chats:chatSelection.optional(),mode:z.enum(['inherit','custom','off']),policy:z.enum(['smart','always','alerts']).optional(),recipient_ids:recipientIds.optional()}).strict(),
 ]);
 export const chatOverrides=z.array(z.object({session_id:agentId,project_id:agentId,selected:z.boolean()}).strict()).max(500);
 type Preference={mode:'inherit'|'custom'|'off';policy:'smart'|'always'|'alerts';since_ms:number};
@@ -581,6 +582,10 @@ export function setNoticeSelection(user:string,input:z.infer<typeof noticeSelect
       return;
     }
     if((input.mode==='custom')!==!!recipients.size)throw new ChannelError('仅自定义模式需要选择至少一个接收会话');
+    if(input.chats){
+      if(input.session_ids.length!==1)throw new ChannelError('请逐个设置 agent 收发权限',400);
+      replaceChats(user,project,input.session_ids[0],input.chats);
+    }
     const rules=[...recipients].map(r=>address(user,project,r,false));
     for(const id of new Set(input.session_ids)){
       const session=getSession(id);

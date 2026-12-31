@@ -4,7 +4,8 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
-import { findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
+import { chatSettings } from '../services/platform-ai/agent-chats.js';
+import { browserOwner, findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, grantsAllow, requirePermission, userHasPermission, type PermissionKey } from '../services/rbac.js';
 import { safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, personalChannelIds, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
@@ -118,11 +119,16 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   app.get('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     const {scope,agents} = z.object({agents:z.enum(['true','false']).optional(),scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);
-    return projectNotificationSettings(req.user!.id, scope,agents==='true');
+    const user=req.user!.id;
+    return {...projectNotificationSettings(user,scope,agents==='true'),
+      ...(agents==='true' && scope==='owned' && browserOwner(req) && {chats:chatSettings(user)})};
   });
   app.put('/platform-ai/project-notifications',async(req,reply)=>{
     if(!requirePermission(req,reply,'agent_api','write'))return;
-    setNoticeSelection(req.user!.id,noticeSelection.parse(req.body));
+    const selection=noticeSelection.parse(req.body);
+    if(selection.scope==='agents' && selection.chats && !browserOwner(req))
+      return reply.code(403).send({error:'仅本人网页登录可授权聊天收发'});
+    setNoticeSelection(req.user!.id,selection);
     return {ok:true};
   });
   app.post('/platform-ai/project-notifications', async (req, reply) => {

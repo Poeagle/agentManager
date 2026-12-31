@@ -1,23 +1,13 @@
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type ScheduleNotice, type ScheduledTaskRun, type ScheduledTask } from '../lib/api';
-import { effectiveTargets, NoticeSettings, useNotices } from './NoticeSettings';
+import { api, type ScheduleNotice, type ScheduledTaskRun } from '../lib/api';
+import { NoticeSettings } from './NoticeSettings';
+import { effectiveTargets, useNotices } from './useNotices';
 
 const site = { never: '关闭', always: '每次通知', alerts: '异常及恢复' };
 const policies = { ...site, smart: '智能判断', custom: '自定义条件', signal: '程序输出 notify 为 true' };
 const content = { result: '任务最终结果', summary: 'AI 精简摘要', status: '仅执行状态' };
-export function initialNotice(source?: ScheduledTask): ScheduleNotice {
-  const program = source?.program;
-  return (
-    source?.notification ?? {
-      site: program?.notify ?? 'never',
-      channel: program?.channel_notify && program.notify ? program.notify : 'never',
-      content: 'result',
-    }
-  );
-}
-
 export function ScheduleNotices({
   project,
   agent,

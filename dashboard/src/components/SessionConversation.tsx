@@ -3043,6 +3043,9 @@ export function SessionConversation({
         }:undefined}/>);
     }
   };
+  const noticeBell = active && canRead && canWrite && !notificationView && !childAgent &&
+    session.project_id && session.created_by_user_id===userId &&
+    <NoticeBell key={session.id} id={session.id} project={session.project_id}/>;
   const separator = touchPhone ? phoneTimeSeparators() : null;
   const appendRows = (rows: TranscriptRow[], archived = false, frozen = false) => {
     for (const row of rows) {
@@ -3138,8 +3141,7 @@ export function SessionConversation({
               {readingActions}
               <SessionScheduledTasks session={session} projectPath={projectPath}
                 canManage={canWrite} onNavigate={navigate} />
-              {session.project_id&&session.created_by_user_id===userId&&canWrite&&!session.parent_session_id&&
-                <NoticeBell key={session.id} id={session.id} project={session.project_id}/>}
+              {noticeBell}
               {sessionTools}
             </> : sessionTools ?? readingActions}
             context={!touchPhone && active && canRead && (!notificationView || contextEntries.length > 0) &&
@@ -3534,6 +3536,7 @@ export function SessionConversation({
             <div className="session-chat-input-tools">
               {touchPhone && canAttach && canWrite && !childAgent && <ConversationAttachmentPicker
                 accept="image/*" disabled={!canUploadDraft || !canEditDraft} onFiles={attachments.enqueue} />}
+              {touchPhone && noticeBell}
               {touchPhone && !notificationView && <div className="phone-model-slot" ref={setToolbarTarget}/>}
               {!touchPhone && !notificationView && <button type="button" className="conversation-mobile-toggle"
                 aria-expanded={composerOptionsOpen} onClick={() => setComposerOptionsOpen(value => !value)}>

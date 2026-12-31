@@ -178,6 +178,8 @@ def parse_args():
     tabs.add_argument("--include-latest", action="store_true")
     tabs.add_argument("--include-ended", action="store_true")
     tabs.add_argument("--children", action="store_true")
+    commands.add_parser("channel-targets", help="List authorized QQ and WeCom chats")
+    commands.add_parser("channel-send", help="Send {request_id,conversation_id,text} from stdin to an authorized chat")
     commands.add_parser("channel-notices", help="Read the current QQ or WeCom message ID and relevant delivered notices")
     commands.add_parser("channel-update", help="Read {request_id,message_id,text} from stdin to update the current QQ or WeCom chat")
     continuation = commands.add_parser("continue-channel-notice", help="Continue the selected delivered notice using the current WeCom input")
@@ -380,6 +382,8 @@ def make_request(args):
                 query["include_ended"] = "true"
             if args.children:
                 query["children"] = "true"
+    elif command == "channel-targets":
+        route = "/channel-targets"
     elif command == "channel-notices":
         route = "/channel-notices"
     elif command == "continue-channel-notice":
@@ -472,7 +476,7 @@ def make_request(args):
             return "/knowledge/working", "", body
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", urlencode(query), body
-        return {"create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
+        return {"channel-send": "/channel-send", "create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
                 "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None
 

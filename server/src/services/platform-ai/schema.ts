@@ -24,6 +24,26 @@ export function migratePlatformAi(db: Database.Database): void {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_ai_conversation_source
       ON platform_ai_conversations(COALESCE(channel_id,''), external_chat_id, external_user_id, user_id);
+    CREATE TABLE IF NOT EXISTS platform_ai_agent_chats (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL REFERENCES platform_ai_conversations(id) ON DELETE CASCADE,
+      binding_id TEXT NOT NULL REFERENCES platform_ai_bindings(id) ON DELETE CASCADE,
+      receive INTEGER NOT NULL, reply INTEGER NOT NULL, send INTEGER NOT NULL,
+      UNIQUE(session_id,conversation_id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_receiver ON platform_ai_agent_chats(conversation_id) WHERE receive=1;
+    CREATE TRIGGER IF NOT EXISTS agent_chat_binding_changed AFTER UPDATE OF user_id,channel_id,external_user_id ON platform_ai_bindings
+      WHEN OLD.user_id<>NEW.user_id OR OLD.channel_id<>NEW.channel_id OR OLD.external_user_id<>NEW.external_user_id
+      BEGIN DELETE FROM platform_ai_agent_chats WHERE binding_id=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS agent_chat_bot_changed AFTER UPDATE OF config ON platform_ai_channels
+      WHEN json_extract(OLD.config,'$.app_id') IS NOT json_extract(NEW.config,'$.app_id')
+        OR json_extract(OLD.config,'$.bot_id') IS NOT json_extract(NEW.config,'$.bot_id')
+      BEGIN DELETE FROM platform_ai_agent_chats WHERE binding_id IN
+        (SELECT id FROM platform_ai_bindings WHERE channel_id=OLD.id); END;
+    CREATE TRIGGER IF NOT EXISTS agent_chat_source_changed AFTER UPDATE OF project_id,created_by_user_id ON sessions
+      WHEN OLD.project_id IS NOT NEW.project_id OR OLD.created_by_user_id IS NOT NEW.created_by_user_id
+      BEGIN DELETE FROM platform_ai_agent_chats WHERE session_id=OLD.id; END;
     CREATE TABLE IF NOT EXISTS platform_ai_messages (
       id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES platform_ai_conversations(id) ON DELETE CASCADE,
       external_id TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('user','assistant','notice')),

@@ -186,7 +186,7 @@ export class WecomBotManager {
       // Download expiring media immediately, independently from model queue load.
       if (images.length) receiveImages(result.message_id);
       // A task notification reply only produces errors or the work Agent's answer.
-      if(directRoute)return;
+      if(directRoute||result.routed)return;
       if (connection.streams.size >= 100) { this.reject(connection, frame, '指令已接收，将通过后续消息返回结果。'); return; }
       const owner = getDb().prepare('SELECT user_id FROM platform_ai_conversations WHERE id=?').get(result.conversation_id) as {user_id: string};
       const stream: Stream = {messageId, userId: owner.user_id, externalUserId: userId, frame: {headers: {req_id: frame.headers.req_id}},

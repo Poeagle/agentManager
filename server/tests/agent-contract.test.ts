@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.64.0');
+    expect(contract.version).toBe('7.65.0');
     const history=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation');
     expect(history?.keywords).toContain('回答分项模型单价和倍率');
     expect(history?.response?.messages).toContain('cost.tariffs');
@@ -186,7 +186,9 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('cleanup_completed=true');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage')?.description).toContain('verified native children');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage'&&e.method==='GET')?.description).toContain('descendant agents');
-    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='POST')?.description).toContain('same Agent, Provider and account');
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='POST')?.description).toMatch(/project_id.*cross-project.*execution.agent_id.*environment_id/);
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/channel-send')?.operations).toEqual(['send']);
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/channel-targets')?.operations).toEqual(['list']);
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/execution-options')?.description).toContain('source_execution');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='GET')?.description).toContain('cleanup_review');
     for (const path of ['/api/agent-docs/tabs','/api/agent-docs/messages']) {

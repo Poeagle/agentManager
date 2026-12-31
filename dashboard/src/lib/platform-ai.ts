@@ -25,7 +25,9 @@ export interface ProjectNotificationRule {
 }
 export type AgentNotice={id:string;project_id:string;name:string;mode:'inherit'|'custom'|'off';policy:'smart'|'alerts'|'always';recipient_ids:string[]};
 export type ChatOverride={session_id:string;project_id:string;selected:boolean};
+export type ChatGrant = {conversation_id:string;receive:boolean;reply:boolean;send:boolean};
 export interface ProjectNotificationSettings {
+  chats?: {targets: {conversation_id:string;name:string;kind:'qq'|'wecom_bot'}[]; grants: (ChatGrant & {session_id:string})[]};
   agents?:AgentNotice[];
   custom_rules?:ProjectNotificationRule[];
   projects: Array<{id: string; name: string}>;
@@ -45,7 +47,7 @@ const json = (method: string, value: unknown) => ({ method, body: JSON.stringify
 const base = '/platform-ai';
 export const platformAiApi = {
   projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications?scope=owned&agents=true`),
-  setNotification:(value:{project_id:string;recipient_ids:string[];scope:'agents'|'project';session_ids?:string[];mode?:AgentNotice['mode'];policy?:AgentNotice['policy']})=>fetchJSON<{ok:true}>(`${base}/project-notifications`,json('PUT',value)),
+  setNotification:(value:{project_id:string;recipient_ids:string[];scope:'agents'|'project';session_ids?:string[];chats?:ChatGrant[];mode?:AgentNotice['mode'];policy?:AgentNotice['policy']})=>fetchJSON<{ok:true}>(`${base}/project-notifications`,json('PUT',value)),
   config: () => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`),
   saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
   discoverModels: (value: ModelConnectionDraft) => fetchJSON<{models: string[]}>(`${base}/config/models`, json('POST', value)),

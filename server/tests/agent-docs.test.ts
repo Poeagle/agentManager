@@ -1448,7 +1448,11 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     tools.push(...deferred);
     const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
-    expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update'])});
+    expect(schema('agents')?.action).toMatchObject({enum:expect.arrayContaining(['channel_update','channel_targets','channel_send'])});
+    const targets=await client.callTool({name:'agents',arguments:{action:'channel_targets'}});
+    expect(targets.structuredContent).toMatchObject({targets:[]});
+    const forbidden=await client.callTool({name:'agents',arguments:{action:'channel_send',conversation_id:'private',request_id:'blocked',text:'test'}});
+    expect(forbidden.structuredContent).toMatchObject({status_code:403});
     const denied = await client.callTool({name:'agents',arguments:{action:'channel_update',request_id:'outside-channel',message_id:'foreign',text:'进度'}});
     expect(denied.structuredContent).toMatchObject({status_code:409});
     expect(schema('agents')).not.toHaveProperty('after_current_turn');
@@ -2398,9 +2402,10 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
     expect(guide, task).toContain(field);
     expect(Buffer.byteLength(guide), task).toBeLessThan(12 * 1024);
     if (topic === 'channels') {
-      expect(guide).toMatch(/项目 agent.*不支持.*原样.*QQ 私聊/);
+      expect(guide).toMatch(/channel_targets.*send=true.*channel_send/);
+      expect(guide).toContain('delivery_id');
       expect(guide).toMatch(/禁止.*本机脚本.*出站队列/);
-      expect(guide).toMatch(/原聊天.*回复.*项目通知/);
+      expect(guide).toMatch(/项目通知独立.*回复.*原聊天/);
       expect(guide).toMatch(/sent.*未确认.*不得声称送达/);
     }
   }
@@ -2959,6 +2964,10 @@ it('discovers, dispatches and replies across entitled projects and rechecks targ
     ], next_cursor: null });
     expect((await call(source, 'list', { project_id: 'q' })).structuredContent).toMatchObject({ tabs: [expect.objectContaining({ tab_id: 'cross-target' })] });
     expect((await call(source, 'list', { project_id: 'r' })).structuredContent).toMatchObject({ tabs: [] });
+    expect((await call(source,'create',{project_id:'r',request_id:'restricted-project',name:'Forbidden'})).structuredContent)
+      .toMatchObject({result:{launch_status:'rejected'}});
+    expect((await call(source,'create',{project_id:'q',execution:{agent_id:'codex'},request_id:'restricted-engine',name:'Forbidden'})).structuredContent)
+      .toMatchObject({result:{launch_status:'rejected'}});
     const opened = await call(source, 'open_batch', { request_id: 'open-cross' });
     const { batch_id } = opened.structuredContent!.result as { batch_id: string };
     const delivery = { request_id: 'cross-send', target_tab_ids: ['cross-target', 'cross-restricted', 'different-project'],
@@ -3198,6 +3207,33 @@ function mockHandoffState(agent:string, state:'idle'|'running'|'waiting_for_inpu
     state, source:'fixture', session_id:context.nativeId, observed_at:new Date().toISOString(), last_activity_at:null, reason:'',
   }));
 }
+
+it.each(handoffAgents)('allows only authorized chats and cross-project creation from %s',async agent=>{
+  const {setNoticeSelection}=await import('../src/services/platform-ai/project-notifications.js');
+  const db=getDb();
+  tab('requester',owner,'p',agent);
+  const headers=header('requester');
+  const spawn=vi.spyOn(manager,'spawnSession').mockImplementation(async id=>{
+    db.prepare("UPDATE sessions SET status='running',native_session_id=? WHERE id=?").run(native,id);
+  });
+  const result=await app.inject({url:base+'/tabs',method:'POST',headers,
+    payload:{name:'Review',request_id:'review',project_id:'q',execution:{agent_id:'claude'}}});
+  expect(result.json()).toMatchObject({result:{project_id:'q',launch_status:'ready',applied_execution:{agent_id:'claude'}}});
+  expect(spawn).toHaveBeenCalledTimes(1);
+  db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('qq','QA','qq',1)").run();
+  db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('qa','qq','qa',?)").run(owner);
+  db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_user_id,external_chat_id) VALUES('room',?,'qq','qa','group')").run(owner);
+  const chats=[{conversation_id:'room',receive:true,reply:true,send:true}];
+  setNoticeSelection(owner,{scope:'agents',project_id:'p',session_ids:['requester'],mode:'inherit',chats});
+  const targets=async()=> (await app.inject({url:base+'/channel-targets',headers})).json().targets;
+  expect(await targets()).toMatchObject(chats);
+  const send=async()=>app.inject({method:'POST',url:base+'/channel-send',headers,
+    payload:{conversation_id:'room',request_id:'update',text:'测试进展'}});
+  expect((await send()).json()).toMatchObject({result:{status:'queued'}});
+  db.prepare("UPDATE sessions SET project_id='q' WHERE id='requester'").run();
+  expect(db.prepare('SELECT id FROM platform_ai_agent_chats').all()).toEqual([]);
+  expect((await send()).statusCode).not.toBe(200);
+});
 
 it.each(handoffAgents)('delivers one reply per request to idle %s and exposes it in the inbox', async agent => {
   const source = 'source-' + agent;
@@ -4103,7 +4139,7 @@ it('does not retry a batch wake with an uncertain native receipt', async () => {
 it.each([
   { agent: 'codex', source: 'dev-two', environment: 'account:parent', otherEnvironment: 'account:other' },
   { agent: 'claude', source: 'dev-one', environment: 'claude-provider:parent', otherEnvironment: 'claude-provider:other' },
-])('inherits and restricts the source $agent Provider', async ({ agent, source, environment, otherEnvironment }) => {
+])('inherits by default and accepts authorized alternatives to the source $agent Provider', async ({ agent, source, environment, otherEnvironment }) => {
   for (const id of ['parent', 'other']) {
     if (agent === 'claude') {
       createClaudeProvider({
@@ -4129,14 +4165,6 @@ it.each([
     })
   ).json();
 
-  const initialCount = getDb().prepare('SELECT count(*) AS count FROM sessions').get();
-  expect(await post('other-provider', { agent_id: agent, environment_id: otherEnvironment }))
-    .toMatchObject({ state: 'settled', result: { launch_status: 'rejected' } });
-  expect(await post('other-agent', { agent_id: agent === 'codex' ? 'claude' : 'codex' }))
-    .toMatchObject({ state: 'settled', result: { launch_status: 'rejected' } });
-  expect(spawn).not.toHaveBeenCalled();
-  expect(getDb().prepare('SELECT count(*) AS count FROM sessions').get()).toEqual(initialCount);
-
   const options = (await app.inject({ url: base + '/execution-options', headers })).json();
   expect(options).toMatchObject({
     source_execution: { agent_id: agent, environment_id: environment },
@@ -4152,6 +4180,20 @@ it.each([
   const grandchild = await post('same-provider', { agent_id: agent, environment_id: environment }, header(child.result.tab_id));
   expect(grandchild).toMatchObject({ result: { launch_status: 'ready', applied_execution: { agent_id: agent, environment_id: environment } } });
   expect(manager.getSession(grandchild.result.tab_id)).toMatchObject({ parent_session_id: child.result.tab_id, agent_environment_id: environment });
+  expect(await post('inaccessible-provider', {agent_id:agent,environment_id:'missing-provider'}))
+    .toMatchObject({result:{launch_status:'rejected'}});
+  expect(await post('other-provider', { agent_id: agent, environment_id: otherEnvironment }))
+    .toMatchObject({ result: { launch_status: 'ready', applied_execution:{agent_id:agent,environment_id:otherEnvironment} } });
+  const alternate = agent === 'codex' ? 'claude' : 'codex';
+  const cross = (project_id:string) => app.inject({method:'POST',url:base+'/tabs',headers,
+    payload:{request_id:'cross-'+project_id,project_id,name:'Inspect',execution:{agent_id:alternate,
+      ...(alternate==='codex'?{environment_id:'native'}:{})}}});
+  expect((await cross('missing')).json()).toMatchObject({result:{launch_status:'rejected'}});
+  const created=(await cross('q')).json().result;
+  expect(created,JSON.stringify(created)).toMatchObject({project_id:'q',launch_status:'ready',parent_tab_id:null,applied_execution:{agent_id:alternate}});
+  expect(manager.getSession(created.tab_id)).toMatchObject({project_id:'q',parent_session_id:null});
+  expect(spawn).toHaveBeenCalledTimes(4);
+
 });
 
 it('closes only accessible tabs in the same project and reuses the receipt without restarting cleanup', async () => {

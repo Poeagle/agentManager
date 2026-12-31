@@ -1,4 +1,4 @@
-import {useNotices,effectiveTargets} from './NoticeSettings';
+import {useNotices,effectiveTargets} from './useNotices';
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { api, ApiError, type Project, type Session } from '../lib/api';

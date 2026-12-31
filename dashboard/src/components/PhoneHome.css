@@ -865,6 +865,13 @@
   gap: 4px;
   flex-wrap: nowrap;
 }
+.workspace-root[data-handset='true'] .session-chat-input-tools > .agent-notice-bell {
+  flex: 0 0 36px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
 .workspace-root[data-handset='true'] .session-chat-input-tools > .session-chat-attach {
   color: var(--text-primary);
   background-color: var(--bg-tertiary);

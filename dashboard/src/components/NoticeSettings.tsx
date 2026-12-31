@@ -1,47 +1,20 @@
 import { useRef, useState } from 'react';
 import { Bell, BellOff } from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { AuthStatus } from '../lib/api';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { effectiveTargets, noticesKey, useNotices } from './useNotices';
 import {
   platformAiApi,
   channelTabsKey,
   type AgentNotice,
+  type ChatGrant,
   type ProjectNotificationSettings as Settings,
 } from '../lib/platform-ai';
 import { Dialog } from './Dialog';
 import { ReadingToolButton } from './ReadingToolButton';
 
-const key = ['platform-ai-project-notifications'];
-export function useNotices(enabled = true) {
-  const user = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user?.id;
-  return useQuery({
-    queryKey: [...key, user],
-    queryFn: platformAiApi.projectNotifications,
-    enabled,
-    retry: false,
-    staleTime: 15000,
-  });
-}
 const modes = { inherit: '继承项目', custom: '自定义', off: '关闭' };
 const policies = { smart: '智能判断', always: '每次完成', alerts: '仅异常和需要输入' };
 const hint = 'text-xs leading-5 text-[var(--text-secondary)] break-words';
-export function effectiveTargets(data: Settings | undefined, project: string, agent?: string, completion = false) {
-  const pref = data?.agents?.find((a) => a.id === agent && a.project_id === project);
-  const rules =
-    pref?.mode === 'custom'
-      ? [...(data?.rules ?? []), ...(data?.custom_rules ?? [])].filter((r) =>
-          pref.recipient_ids.includes(r.recipient_id),
-        )
-      : pref?.mode === 'off'
-        ? []
-        : (data?.rules ?? []);
-  return rules
-    .filter((r) => r.project_id === project && r.enabled && (!completion || r.on_complete))
-    .flatMap((r) => {
-      const target = data?.recipients.find((c) => c.id === r.recipient_id);
-      return target ? [target] : [];
-    });
-}
 type Scope = { project: string; ids?: string[] };
 export function NoticeBell({ project, id }: { project: string; id: string }) {
   const query = useNotices(),
@@ -55,14 +28,15 @@ export function NoticeBell({ project, id }: { project: string; id: string }) {
     : query.isError
       ? '读取失败，点击重试'
       : [modes[pref?.mode ?? 'inherit'], targets.map((t) => t.name).join('、') || '无有效渠道'].join(' · ');
-  const Icon = targets.length || !query.data ? Bell : BellOff;
+  const linked = query.data?.chats?.grants.filter((g) => g.session_id === id).length ?? 0;
+  const Icon = targets.length || linked || !query.data ? Bell : BellOff;
   return (
     <>
       <ReadingToolButton
         ref={trigger}
-        aria-label={'渠道通知 · ' + status}
+        aria-label={'渠道通知 · ' + status + (linked ? ' · 聊天收发 ' + linked : '')}
         aria-haspopup="dialog"
-        className="relative"
+        className="relative agent-notice-bell"
         onClick={() => setOpen(true)}
       >
         <Icon size={14} aria-hidden />
@@ -98,7 +72,7 @@ export function NoticeSettings({ project, ids, onClose }: Scope & { onClose: () 
     mutationFn: platformAiApi.setNotification,
     onSuccess: async () => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: key }),
+        client.invalidateQueries({ queryKey: noticesKey }),
         client.invalidateQueries({ queryKey: channelTabsKey }),
       ]);
       onClose();
@@ -155,6 +129,10 @@ function Selection({
   const [checked, setChecked] = useState(
     () => new Set((pref?.mode === 'custom' ? effectiveTargets(data, project, pref.id) : defaults).map((t) => t.id)),
   );
+  const [changes, setChanges] = useState<ChatGrant[]>();
+  const chats = pref && data.chats;
+  const grants = changes ?? chats?.grants.filter((g) => g.session_id === pref?.id)
+    .map(({ conversation_id, receive, reply, send }) => ({ conversation_id, receive, reply, send })) ?? [];
   const custom = agents.filter((a) => a.mode !== 'inherit');
   const targets = data.recipients.filter(
     (t) =>
@@ -255,6 +233,48 @@ function Selection({
           </div>
         </details>
       )}
+      {chats && (
+        <section className="space-y-1 border-t border-[var(--border)] pt-2 text-xs" aria-label="聊天收发">
+          <strong>聊天收发</strong>
+          <p className={hint}>
+            {chats.targets.length
+              ? '接收后，新消息交给当前 agent 处理。回复仅回原聊天，主动发送可另发消息。通知设置独立生效。'
+              : '绑定 QQ 或企微机器人聊天后，可在这里设置收发权限。'}
+          </p>
+          <div className="max-h-44 overflow-auto">
+            {chats.targets.map(({ conversation_id, name }) => {
+              const current = grants.find((g) => g.conversation_id === conversation_id)
+                ?? { conversation_id, receive: false, reply: false, send: false };
+              const receiver = chats.grants.find((g) =>
+                g.conversation_id === conversation_id && g.session_id !== pref.id && g.receive);
+              return (
+                <div key={conversation_id} className="flex flex-wrap items-center justify-between gap-1 py-1">
+                  <span className="min-w-0 break-words">{name}</span>
+                  <div className="flex flex-wrap gap-x-3">
+                    {(['receive', 'reply', 'send'] as const).map((field) => {
+                      const label = { receive: '接收', reply: '回复', send: '主动发送' }[field];
+                      return (
+                        <label key={field} className="flex items-center gap-1 py-1">
+                          <input type="checkbox" aria-label={name + ' · ' + label} checked={current[field]}
+                            disabled={field === 'receive' ? !!receiver : field === 'reply' && !current.receive}
+                            onChange={(e) => {
+                              const next = { ...current, [field]: e.target.checked };
+                              if (!next.receive) next.reply = false;
+                              const rest = grants.filter((g) => g.conversation_id !== conversation_id);
+                              setChanges(next.send || next.receive ? [...rest, next] : rest);
+                            }} />
+                          {label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {receiver && <span className={hint}>由{agents.find((a) => a.id === receiver.session_id)?.name ?? '其他 agent'}接收</span>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
       {error && (
         <p role="alert" className="text-xs text-[var(--error)]">
           {error}
@@ -272,7 +292,7 @@ function Selection({
             save({
               project_id: project,
               recipient_ids: pick ? [...checked] : [],
-              ...(ids ? { scope: 'agents', session_ids: ids, mode, policy } : { scope: 'project' }),
+              ...(ids ? { scope: 'agents', session_ids: ids, mode, policy, ...(changes && { chats: changes }) } : { scope: 'project' }),
             })
           }
         >

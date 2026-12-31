@@ -77,6 +77,7 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   ]));
   await page.reload();
   await page.setViewportSize({width:390,height:844});
+  await main.getByRole('button',{name:'对话工具',exact:true}).click();
   await main.getByRole('button',{name:'会话设置'}).click();
   await expect(edit.getByRole('textbox',{name:'外部用户 ID',exact:true})).toHaveValue('notification-user');
   await picker.click();
@@ -100,7 +101,7 @@ test('sets project and agent delivery, then selects a schedule condition at both
   const db=new (createRequire(import.meta.url)('../server/node_modules/better-sqlite3'))(join(root,'agentmanager.db'));
   try{
     db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('notice-agent',?,'发布日报','running','session','codex',?)").run(project.id,user.id);
-    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('demo-notices','运维机器人','webhook',1)").run();
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('demo-notices','运维机器人','wecom_bot',1)").run();
     db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('demo-notice-binding','demo-notices','example',?)").run(user.id);
     db.prepare("INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES ('demo-notice-chat',?,'demo-notices','dev','example','发布群')").run(user.id);
   }finally{db.close()}
@@ -118,11 +119,35 @@ test('sets project and agent delivery, then selects a schedule condition at both
   await bell.click();
   await dialog.getByText('自定义',{exact:true}).click();
   await dialog.getByLabel('普通对话').selectOption('always');
+  const chat=dialog.getByRole('region',{name:'聊天收发'});
+  await expect(chat.getByLabel(/回复$/)).toBeDisabled();
+  await chat.getByLabel(/接收$/).check();
+  await chat.getByLabel(/回复$/).check();
+  await chat.getByLabel(/主动发送$/).check();
   await dialog.screenshot({path:info.outputPath('notice.png')});
   await dialog.getByText('保存设置').click();
   await expect(bell).toHaveAccessibleName(/自定义.*发布群/);
   await page.reload();
   await expect(bell).toHaveAccessibleName(/自定义.*发布群/);
+  await bell.click();
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:850});
+    for(const action of ['接收','回复','主动发送'])await expect(chat.getByLabel(new RegExp(action+'$'))).toBeChecked();
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  }
+  await dialog.getByText('取消',{exact:true}).click();
+  await page.setViewportSize({width:390,height:850});
+  await page.getByRole('button',{name:'对话工具',exact:true}).click();
+  await bell.click();
+  await chat.getByLabel(/接收$/).uncheck();
+  await expect(chat.getByLabel(/回复$/)).not.toBeChecked();
+  await chat.getByLabel(/主动发送$/).uncheck();
+  await dialog.getByText('保存设置').click();
+  await expect(dialog).toHaveCount(0);
+  await page.setViewportSize({width:1440,height:850});
+  await bell.click();
+  await expect(chat.getByLabel(/主动发送$/)).not.toBeChecked();
+  await dialog.getByText('取消',{exact:true}).click();
   await page.getByRole('button',{name:'定时任务',exact:true}).filter({visible:true}).last().click();
   await dialog.getByText('新建定时任务',{exact:true}).click();
   const controls=page.getByRole('group',{name:'通知设置'});

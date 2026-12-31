@@ -19,7 +19,7 @@ python3 scripts/platform_api.py stop-child-turn --request-id="$request_id" \
 
 ## 创建并交付任务
 
-`POST /tabs` 对应 `create-tab`。新 agent 继承创建者的 Agent 类型、Provider 和账号。先按[派工前核查](tabs.md#派工前核查)确认暂无合适的现有 agent，再按[资源分配](allocation.md#资源分配)在同一 Provider 内选配置。用有辨识度的任务或角色命名，例如 Jira 工单号。
+`POST /tabs` 对应 `create-tab`。项目 agent 省略参数时继承当前项目、引擎和账号。指定 `project_id` 可在其他授权项目创建独立 agent，同项目创建的仍为子 agent。先按[派工前核查](tabs.md#派工前核查)确认暂无合适的现有 agent，再按[资源分配](allocation.md#资源分配)选择授权的引擎、账号和模型。用有辨识度的任务或角色命名，例如 Jira 工单号。
 
 ```sh
 # Codex 示例。先确认当前 Provider 支持所列配置。

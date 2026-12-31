@@ -473,3 +473,79 @@ describe('quoted notification quick replies',()=>{
   expect(replyTurnKey(m)).toBe(replyTurnKey({...m}));expect(replyTurnKey({...m,text:'other'})).not.toBe(replyTurnKey(m));expect(replyTurnKey({...m,timestamp:null})).toBeNull();
  });
 });
+
+describe('agent chat permissions',()=>{
+ async function configure(receive=true,reply=true,id='a'){
+  const {setNoticeSelection}=await import('../src/services/platform-ai/project-notifications.js');
+  setNoticeSelection(user,{scope:'agents',project_id:'p',session_ids:[id],mode:'off',
+    chats:receive?[{conversation_id:conversation,receive,reply,send:false}]:[]});
+ }
+ function inbound(messageId='one'){
+   return acceptChannelMessage(channel,{externalUserId:'wx-owner',chatId:'wx-owner',messageId,content:'检查发布状态',replyContext:{bot_message_id:messageId}});
+ }
+ it('routes one inbound and one matching final without coordinator or fan-out',async()=>{
+   await configure();
+   const received=inbound();
+   expect(inbound().duplicate).toBe(true);
+   await process();
+   expect(inputs).toHaveLength(1);
+   expect(inputs[0]).toMatchObject({id:'a',body:{client_id:'quoted_'+received.message_id}});
+   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a'").get() as any;
+   finalText='无关轮次';
+   await worker.reconcileQuotedResult(task);await process();
+   expect(delivered).toEqual([]);
+   currentRef.a=task.source_ref;finalText='已发布';
+   await worker.reconcileQuotedResult(task);await worker.reconcileQuotedResult(task);await deliverAfterGrace();
+   expect(delivered).toEqual(['已发布']);
+   expect(channelSession.readOrQueueChannelReport).not.toHaveBeenCalled();
+ });
+ it('keeps successive chat requests in order while an earlier final is pending',async()=>{
+   await configure();inbound();await process();inbound('two');await process();
+   expect(inputs).toHaveLength(1);
+   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a'").get() as any;
+   currentRef.a=task.source_ref;finalText='第一条';await worker.reconcileQuotedResult(task);
+   await deliverAfterGrace();expect(delivered).toEqual(['第一条']);
+   expect(inputs).toHaveLength(2);
+   expect(inputs[0].body.client_id).not.toBe(inputs[1].body.client_id);
+ });
+ it('serializes parallel inbound chats sharing one receiver',async()=>{
+   const {setNoticeSelection}=await import('../src/services/platform-ai/project-notifications.js');
+   const {findOrCreateConversation}=await import('../src/services/platform-ai/store.js');
+   const group=findOrCreateConversation({userId:user,channelId:channel.id,externalUserId:'wx-owner',chatId:'group'},'Team');
+   setNoticeSelection(user,{scope:'agents',project_id:'p',session_ids:['a'],mode:'inherit',
+     chats:[conversation,group.id].map(conversation_id=>({conversation_id,receive:true,reply:true,send:false}))});
+   inbound();
+   acceptChannelMessage(channel,{externalUserId:'wx-owner',chatId:'group',messageId:'group',content:'查看进度'});
+   await process();expect(inputs).toHaveLength(1);
+   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a'").get() as any;
+   currentRef.a=task.source_ref;finalText='私聊结果';
+   await worker.reconcileQuotedResult(task);await deliverAfterGrace();
+   expect(inputs).toHaveLength(2);
+   expect(getDb().prepare("SELECT conversation_id FROM platform_ai_outbox WHERE content='私聊结果'").all())
+     .toEqual([{conversation_id:conversation}]);
+ });
+ it('does not reply with receive-only access and prevents stealing another receiver',async()=>{
+   await configure(true,false);
+   await expect(configure(true,true,'b')).rejects.toMatchObject({statusCode:409});
+   inbound();await process();await process();
+   expect(inputs.map(i=>i.id)).toEqual(['a']);
+   expect(delivered).toEqual([]);
+   expect(getDb().prepare('SELECT id FROM platform_ai_tasks').all()).toEqual([]);
+ });
+ it('does not redirect a queued request after revoke and reassignment',async()=>{
+   await configure();inbound();await configure(false);await configure(true,true,'b');await process();
+   expect(inputs).toEqual([]);expect(delivered).toEqual([]);
+ });
+ it('rechecks authorization between reading state and submitting',async()=>{
+   await configure();inbound();
+   beforeDisplay=()=>{getDb().prepare('DELETE FROM platform_ai_agent_chats').run();};
+   await process();expect(inputs).toEqual([]);expect(delivered).toEqual([]);
+ });
+ it('does not deliver a queued final after the grant is replaced',async()=>{
+   await configure();inbound();await process();
+   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a'").get() as any;
+   currentRef.a=task.source_ref;finalText='已发布';await worker.reconcileQuotedResult(task);
+   await configure(false);await configure();await deliverAfterGrace();
+   expect(delivered).toEqual([]);
+ });
+});

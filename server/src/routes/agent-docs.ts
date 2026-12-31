@@ -6,6 +6,7 @@ import {claimPrivateKnowledgeTab} from '../services/shared-knowledge.js';
 import {hasPendingConversationInput} from '../services/conversation-input-queue.js';
 import {observedSessionRuntime} from '../services/session-runtime-watch.js';
 import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
+import { chatTargets, requireChat } from '../services/platform-ai/agent-chats.js';
 import { enqueueChannelUpdate, channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { searchInput } from '../shared/history-search.js';
@@ -964,6 +965,30 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 
+    scoped.get('/channel-targets', async req => {
+      const {userId,source}=readScope(req);
+      return {targets:chatTargets(userId,source.id)};
+    });
+    scoped.post('/channel-send', async (req,reply) => {
+      const parsed=collaborationInputs.channelSend.safeParse(req.body);
+      if(!parsed.success)return reply.code(400).send({error:'需要聊天、请求标识和 1 至 4000 字正文',fields:inputErrorFields(parsed.error)});
+      const scope=readScope(req), input=parsed.data, db=getDb();
+      const grant=db.prepare('SELECT id FROM platform_ai_agent_chats WHERE session_id=? AND conversation_id=? AND send=1')
+        .pluck().get(scope.source.id,input.conversation_id) as string|undefined;
+      if(!grant)return reply.code(403).send({error:'当前 agent 未获此聊天发送授权'});
+      requireChat(scope.userId,input.conversation_id,grant,'send');
+      return mutate(scope,'channel-send',input,async ()=>{
+        const key='agent-send:'+scope.source.id+':'+input.request_id;
+        const delivery_id=db.transaction(()=>{
+          enqueueNotice(input.conversation_id,key,input.text,{chat_grant:grant});
+          return db.prepare('SELECT id FROM platform_ai_outbox WHERE conversation_id=? AND dedupe_key=?')
+            .pluck().get(input.conversation_id,key) as string;
+        })();
+        refreshConversation(input.conversation_id);
+        return {status:'queued',delivery_id};
+      });
+    });
+
     scoped.get('/channel-notices', async req => {
       const scope = readScope(req);
       return channelNoticesForInput(scope.source.id, scope.userId);
@@ -1263,6 +1288,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (agentDocsAllowed(scope.source, 'write')) operations.push('update-tab-controls', 'switch-tab-environment', 'delete-tab', 'stop-child-turn', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       else if ((await availableBackgroundCloses(scope)).size) operations.push('delete-tab');
       if (agentDocsAllowed(scope.source,'collaborate')) operations.push('create-tab','send-message','open-batch','seal-batch','review-batch');
+      if (scope.projectId && agentDocsAllowed(scope.source,'write')) {
+        operations.push('channel-targets');
+        if(chatTargets(scope.userId,scope.source.id).some(t=>t.send))operations.push('channel-send');
+      }
       if (channelConversationForSession(scope.source.id)?.channel_id && agentDocsAllowed(scope.source,'notify'))
         operations.push('channel-update');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
@@ -1803,16 +1832,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(400).send({error:'仅外部渠道派工可指定直发'});
       const action = await mutate(scope, 'create', input, async () => {
         const rejected = (reason: string) => ({ launch_status: 'rejected', initial_message_status: input.initial_message ? 'rejected' : null, reason });
-        const projectId = scope.projectId ?? input.project_id;
-        if (!projectId || scope.projectId && input.project_id && input.project_id !== scope.projectId)
-          return rejected('请选择有权操作的目标项目');
+        const projectId = input.project_id ?? scope.projectId;
+        if (!projectId) return rejected('请选择有权操作的目标项目');
+        const sameProject = scope.projectId === projectId;
         const sourceExecutionSettings = sourceExecution(scope.source);
         const { agent_id: requestedAgent, environment_id: requestedEnvironment, model_id, reasoning_effort, service_tier } = input.execution ?? {};
-        const agent_id = !scope.projectId && requestedAgent ? requestedAgent : sourceExecutionSettings.agent_id;
-        const agent = getAgent(agent_id);
-        if (scope.projectId && requestedAgent && requestedAgent !== agent_id) return rejected('子 agent 必须使用创建者的 Agent');
-        if (scope.projectId && requestedEnvironment && (agent.environment?.storageId?.(requestedEnvironment) ?? requestedEnvironment) !== sourceExecutionSettings.environment_id)
-          return rejected('子 agent 必须使用创建者绑定的 Provider 或账号');
+        const agent_id = requestedAgent ?? sourceExecutionSettings.agent_id;
+        let agent;
+        try { agent=getAgent(agent_id); } catch { return rejected('未知引擎'); }
+        const environment = requestedEnvironment ?? (scope.projectId && agent_id === sourceExecutionSettings.agent_id
+          ? scope.source.agent_environment_id || undefined : undefined);
         if (!agent.descriptor.capabilities.launch || !userCanUseToolForProject(scope.userId, projectId, 'session', agent_id))
           return rejected('项目未授权此 Agent');
         const launchPreference = model_id || reasoning_effort || service_tier ? { model_id, reasoning_effort, service_tier } : undefined;
@@ -1822,10 +1851,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         try {
           const createProjectTab = () => platformApi(app, scope.userId, 'POST', '/api/sessions', {
             project_id: projectId, project_path: project.path, mode: 'session', cli_type: agent_id,
-            environment_id: scope.projectId ? scope.source.agent_environment_id || undefined : requestedEnvironment,
+            environment_id: environment,
             launch_preference: launchPreference, tab_name: input.name,
           });
-          existing = scope.projectId
+          existing = sameProject
             ? await withAgentDocsCreation({id:scope.source.id,userId:scope.userId,projectId}, createProjectTab)
             : await createProjectTab();
         } catch (error) {
@@ -1833,7 +1862,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           throw error;
         }
         const id = existing.session.id as string;
-        const state = { tab_id: id, ...(!scope.projectId && {project_id:projectId}), parent_tab_id: scope.projectId ? scope.source.id : null, launch_status: 'starting', applied_execution: null as Json | null,
+        const state = { tab_id: id, ...(!sameProject && {project_id:projectId}), parent_tab_id: sameProject ? scope.source.id : null, launch_status: 'starting', applied_execution: null as Json | null,
           initial_message_status: input.initial_message ? 'unknown' : null };
         recordResult(scope, input.request_id, state);
         await waitForSessionLifecycle(id);

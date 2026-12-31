@@ -2,11 +2,17 @@
 
 ## 渠道发信与回执
 
-项目 agent 不支持原样发信到 QQ 私聊。通过 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 仅查询可见机器人和会话。`binding_id` 和 `can_send: true` 都不授予主动外发权限。`agents.send`、`agents.reply` 和会话输入用于平台内协作。
+发 QQ 或企微消息前用 `agents.channel_targets`（`agent_chat.list`）查授权。只向用户指定且 `send=true` 的唯一目标发送，重名时先确认。用 `agents.channel_send`（`agent_chat.send`）传 1 至 4000 字正文。例如：
 
-项目 agent 被要求主动发给指定 QQ 私聊时，说明限制并提供可复制正文。未发起投递就说明未发送，已有尝试但缺回执则说明送达情况未知。禁止用本机脚本、机器人凭据、内部接口或写入出站队列绕过限制。用户可从已绑定的 QQ 原聊天提问，由渠道 agent 在该聊天回复。已授权的项目通知按订阅规则触发，可能只发摘要。
+```json
+{"action":"channel_send","conversation_id":"CHAT_ID","request_id":"release-01","text":"部署完成，健康检查通过。"}
+```
 
-用 `GET /api/platform-ai/deliveries` 查本人最近 100 条投递，按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
+备用命令 `python3 scripts/platform_api.py channel-targets` 和从标准输入读取上例（去掉 action）的 `channel-send`。返回 `result.status=queued` 和 `delivery_id`。结果未知先查 `agents.operation`，重试沿用原 request_id。403 时请本人在网页「渠道通知 → 聊天收发」授权，禁止用本机脚本、机器人凭据或写入出站队列绕过权限。
+
+[聊天收发授权](notices.md#聊天收发授权)与项目通知独立。开启回复后，最终答复自动回原聊天，勿重复发送。
+
+用 `GET /api/platform-ai/deliveries` 查最近 100 条，按 `conversation_id` 和投递 `id` 核对 `status`、`error`。QQ 的 `sent` 表示渠道已接受，不能证明已读。排队、失败或未确认对应回执时不得声称送达，结果不明时不要重发。
 
 ## 会话与原生回执
 
@@ -48,7 +54,7 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 
 ## 追问通知
 
-企微原文随普通会话输入提交。用户可能在追问已送达的通知时用 `agents.channel_notices`，或运行 `python3 scripts/platform_api.py channel-notices`。确认目标后用返回的 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`，备用命令为 `python3 scripts/platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限再转发用户原话。候选不唯一时按项目和 agent 澄清。
+企微原文随普通会话输入提交。用户可能在追问已送达的通知时用 `agents.channel_notices`，或运行 `python3 scripts/platform_api.py channel-notices`。确认目标后用返回的 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`，备用命令 `python3 scripts/platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限再转发用户原话。候选不唯一时按项目和 agent 澄清。
 
 ## 派工与汇报
 

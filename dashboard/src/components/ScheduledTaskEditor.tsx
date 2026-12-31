@@ -1,7 +1,8 @@
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
 import { ScheduleTiming, scheduleValue, timingError, timingFromTask, type Timing } from './ScheduleTiming';
-import {ScheduleNotices,initialNotice,DeliveryDetails} from './ScheduleNotices';
+import {ScheduleNotices,DeliveryDetails} from './ScheduleNotices';
+import {initialNotice} from './useNotices';
 import {ProgramEditor} from './ProgramEditor';
 import {ProgramHistory} from './ProgramResults';
 import type {ScheduledProgram} from '../lib/api';

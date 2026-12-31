@@ -429,14 +429,14 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'GET /api/platform-ai/project-notifications': {
     input: {scope: query('owned|accessible'), agents: query('boolean')},
-    fields: ['agents', 'custom_rules', 'projects', 'recipients', 'rules'],
+    fields: ['agents', 'custom_rules', 'projects', 'recipients', 'rules', 'chats'],
   },
   'POST /api/platform-ai/project-notifications': {
     input: {project_id: body('string',true), recipient_id: body('string',true), enabled: body('boolean',true), on_complete: body('boolean',true), on_input: body('boolean',true)},
     fields: ['rule'],
   },
   'PUT /api/platform-ai/project-notifications': {
-    input: {scope: body('project|agents',true), project_id: body('string',true), recipient_ids: body('string[]'), session_ids: body('string[]'), mode: body('inherit|custom|off'), policy: body('smart|always|alerts')},
+    input: {scope: body('project|agents',true), project_id: body('string',true), recipient_ids: body('string[]'), session_ids: body('string[]'), mode: body('inherit|custom|off'), policy: body('smart|always|alerts'), chats: body('browser only: {conversation_id,receive,reply,send}[]')},
     fields: ['ok'],
   },
   'DELETE /api/platform-ai/project-notifications/:id': {

@@ -76,7 +76,11 @@ export function receiveMessage(input: Omit<InboundMessage, 'replyContext'> & {
     const availableAt = input.sentAt == null ? 0 : Date.now() + 250;
     const {qq_msg_idx,qq_ref_idx,quote_unavailable,quoted_text,quoted_image_count,...conversationContext} = input.replyContext ?? {};
     const quote = typeof qq_ref_idx === 'string' ? qqQuote(conversation.id,qq_ref_idx) : {quoted_text,quote_unavailable};
-    const replyContext = JSON.stringify({...conversationContext,channel_time_ms:input.sentAt,quoted_image_count,qq_ref_idx,...quote});
+    // Signed inbound traffic only. Explicit notice continuations keep their original destination.
+    const receiver = input.channelId && !conversationContext.direct_route && !input.rejection
+      ? getDb().prepare('SELECT id FROM platform_ai_agent_chats WHERE conversation_id=? AND receive=1')
+          .pluck().get(conversation.id) as string|undefined : undefined;
+    const replyContext = JSON.stringify({...conversationContext,...(receiver && {direct_route:'agent:'+receiver}),channel_time_ms:input.sentAt,quoted_image_count,qq_ref_idx,...quote});
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
       (id,conversation_id,external_id,role,content,reply_context,status,error,available_at) VALUES (?,?,?,'user',?,?,?,?,?)`)
       .run(id, conversation.id, input.messageId, input.content, replyContext,
@@ -96,7 +100,7 @@ export function receiveMessage(input: Omit<InboundMessage, 'replyContext'> & {
     }
     const message = getDb().prepare("SELECT id,status FROM platform_ai_messages WHERE conversation_id=? AND external_id=? AND role='user'")
       .get(conversation.id, input.messageId) as { id: string; status: string };
-    return { conversation_id: conversation.id, message_id: message.id, status: message.status, duplicate: !inserted.changes };
+    return { conversation_id: conversation.id, message_id: message.id, status: message.status, duplicate: !inserted.changes, ...(receiver && {routed:true}) };
   })();
   if (!result.duplicate) {
     if (input.rejection || input.sentAt != null) publishMessage(result.message_id);
@@ -154,6 +158,12 @@ export function claimMessage(now: number, leaseMs: number, direct = false): Inbo
       AND EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
         AND (c.channel_id IS NOT NULL OR c.external_chat_id LIKE 'manager:%'
           OR json_extract(m.reply_context,'$.report_id') IS NOT NULL))
+      ${direct ? `AND NOT EXISTS (
+        SELECT 1 FROM platform_ai_agent_chats dest
+        JOIN platform_ai_agent_chats other ON other.session_id=dest.session_id AND other.receive=1
+        JOIN platform_ai_messages busy ON busy.conversation_id=other.conversation_id AND busy.status='processing'
+        WHERE dest.id=substr(json_extract(m.reply_context,'$.direct_route'),7)
+          AND json_extract(busy.reply_context,'$.direct_route')='agent:'||other.id)` : ''}
       AND NOT EXISTS (SELECT 1 FROM platform_ai_messages prior WHERE prior.conversation_id=m.conversation_id
         AND prior.role='user' AND (json_extract(prior.reply_context,'$.direct_route') IS NOT NULL) = ${direct?1:0}
         AND (prior.status='processing'

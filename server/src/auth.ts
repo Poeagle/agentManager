@@ -887,3 +887,9 @@ export function getSessionAccess(sessionId: string): {
     | { project_id: string | null; mode: string | null; cli_type: string | null; created_by_user_id: string | null }
     | null;
 }
+
+export function browserOwner(req:import('fastify').FastifyRequest){
+  return !req.apiKeyGrants && !managedTabTransport(req) && !!req.user &&
+    !!getDb().prepare("SELECT 1 FROM auth_sessions WHERE token=? AND user_id=? AND session_kind='browser'")
+      .get(readSessionCookie(req),req.user.id) && requestSessionUser(req)?.id===req.user.id;
+}

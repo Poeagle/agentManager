@@ -146,6 +146,7 @@ export function featureRequirement(method: string, path: string) {
   if (family === 'agent' && detail === 'quota') features.push('usage');
   if (family === 'agent-docs') {
     if (['mcp','invoke','invoke-batch'].includes(action)) level = 'read';
+    if (['channel-send','channel-targets'].includes(action)) features.push('platform_ai','channel_notifications','collaboration','sessions');
     if (action === 'channel-update') features.push('platform_ai','collaboration','sessions');
     if (action === 'scheduled-tasks') features.push('scheduled');
     if (action === 'feedback') features.push('feedback');

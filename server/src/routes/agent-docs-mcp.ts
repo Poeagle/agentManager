@@ -87,6 +87,10 @@ const actionContracts = {
       schema:dispatchIntent, fields:['intent'], message:'Batch dispatch or direct reply requires task. For a blocker use reply.',
     }),
     reply: writeAction(['request_id', 'reply_to', 'text'], ['intent','cleanup_completed','delivery']),
+    channel_targets: readAction(),
+    channel_send: writeAction(['request_id','conversation_id','text'],[],{
+      schema:z.looseObject({text:collaborationInputs.channelSend.shape.text}),fields:['text'],message:'发送内容须为 1 至 4000 字',
+    }),
     channel_notices: readAction(),
     channel_update: writeAction(['request_id','message_id','text'], [], {
       schema:z.looseObject({text:collaborationInputs.channelUpdate.shape.text}), fields:['text'],
@@ -305,7 +309,8 @@ const scheduledTasks = z.strictObject({
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
   select: readSelection,
-  action: actionSchema('agents', 'Use reply with reply_to for blockers. Get switch IDs from environments and channel_update message_id from channel_notices.'),
+  action: actionSchema('agents', 'Use reply with reply_to for blockers. For requested QQ or WeCom sends, use channel_targets then channel_send. Get switch IDs from environments and channel_update message_id from channel_notices.'),
+  conversation_id: tabId.optional().describe('Use a send-enabled chat from channel_targets for channel_send.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Unique per write. Retry with original ID and inputs.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -528,6 +533,8 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
         [...(!input.target_tab_ids ? ['target_tab_ids'] : []), ...(input.reply_to ? ['reply_to'] : [])]);
       return write('/messages', send, { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
         direct_reply:input.direct_reply, retain_child_tab_ids });
+    case 'channel_targets': return read('/channel-targets');
+    case 'channel_send': return write('/channel-send',collaborationInputs.channelSend,{conversation_id:input.conversation_id,text:input.text});
     case 'channel_notices': return read('/channel-notices');
     case 'channel_update': return write('/channel-update', collaborationInputs.channelUpdate, {message_id:input.message_id,text:input.text});
     case 'continue_channel_notice':
@@ -603,7 +610,7 @@ function validateAction(contract: Record<string, ActionFields>, input: Fields) {
 // Values are illustrative only. The contract selects the fields, including newly
 // required ones. Tests validate each example against both published schemas.
 const samples: Fields = {
-  request_id:'example-write-01', item_id:'preview-zoom', reason:'Verified in a mobile preview',
+  conversation_id:'chat-id', request_id:'example-write-01', item_id:'preview-zoom', reason:'Verified in a mobile preview',
   notes:'Verify export. Read-only. PDF checks pending. See archived message MESSAGE_ID.',outcome:'passed',verdict:'accepted',evidence:'Checks passed',path:'report.txt',hit:'HIT',query:'preview',
   title:'Preview zoom', description:'When checking pinch gestures', content:'Keep the point between the fingers fixed.',
   base_revision:2, revision:1, scope:'private-project', preference_signal:'support',

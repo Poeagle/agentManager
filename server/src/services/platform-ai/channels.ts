@@ -468,7 +468,7 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
         payload.msg_id = replyContext.msg_id;
         payload.msg_seq = sequence + index;
       }
-      if (parts.length > 1) beforeQqPart?.(index + 1);
+      if (parts.length > 1 || replyContext.chat_grant) beforeQqPart?.(index + 1);
       let result;
       try {
         result = await requestJson(url, { method: 'POST', signal, headers: {

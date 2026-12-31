@@ -774,3 +774,64 @@ describe('channel delivery and archives',()=>{
     expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe(fetchMock.mock.calls[1][1].headers['Idempotency-Key']);
   });
 });
+
+it.each(['qq','wecom_bot'] as const)('only lets the browser owner grant an agent %s sends and checks revocation at delivery',async kind=>{
+ const {agentDocsLaunch}=await import('../src/services/agent-docs.js');
+ const db=getDb();
+ const channel=saveChannel({name:'Team',enabled:true,...(kind==='qq'
+   ?{kind,config:{app_id:'112233',transport:'websocket'},secrets:{app_secret:'test-secret'}}
+   :{kind,config:{bot_id:'bot'},secrets:{bot_secret:'test-secret'}})});
+ db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('chat-binding',?,'u',?)").run(channel.id,member);
+ const {conversation_id}=receiveMessage({userId:member,channelId:channel.id,externalUserId:'u',chatId:'u',messageId:'hello',content:'test'});
+ db.prepare("UPDATE platform_ai_messages SET status='done'").run();
+ for(const id of ['sender','sibling'])db.prepare("INSERT INTO sessions(id,project_id,task,mode,status,cli_type,codex_session_id,created_by_user_id) VALUES(?,'p',?,'session','running','codex',?,?)").run(id,id,'native-'+id,member);
+ const headers=(id='sender')=>({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+ const url='/api/platform-ai/project-notifications';
+ const chats=[{conversation_id,receive:false,send:true,reply:false}];
+ const body={scope:'agents',project_id:'p',session_ids:['sender'],mode:'off',chats};
+ const send=(id='sender',text='done')=>app.inject({method:'POST',url:'/api/agent-docs/channel-send',headers:headers(id),payload:{conversation_id,text,request_id:'once'}});
+ expect((await send()).statusCode).toBe(403);
+ expect((await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers:headers(),payload:{endpoint_id:'PUT '+url,request_id:'self-grant',body}})).json()).toMatchObject({result:{status:'rejected',status_code:403}});
+ const grant=await app.inject({method:'PUT',url,headers:{cookie},payload:body});
+ expect(grant.statusCode,grant.body).toBe(200);
+ expect((await app.inject({url:url+'?scope=owned&agents=true',headers:{cookie}})).json().chats.grants).toEqual([{session_id:'sender',...chats[0]}]);
+ const discovery=await app.inject({url:'/api/agent-docs/apis',headers:headers(),query:{q:'主动发送 QQ 消息',method:'POST'}});
+ expect(discovery.json().endpoints[0].endpoint_id).toBe('POST /api/agent-docs/channel-send');
+ const list=await app.inject({url:'/api/agent-docs/channel-targets',headers:headers()});
+ expect(list.json().targets).toMatchObject([{...chats[0],kind}]);
+ expect((await send('sibling')).statusCode).toBe(403);
+ const receipt=(await send()).json();
+ expect(receipt).toMatchObject({result:{status:'queued',delivery_id:expect.any(String)}});
+ expect((await send()).json()).toEqual(receipt);
+ expect((await send('sender','changed')).statusCode).toBe(409);
+ expect(db.prepare("SELECT id FROM platform_ai_outbox").all()).toEqual([{id:receipt.result.delivery_id}]);
+ expect((await app.inject({method:'PUT',url,headers:{cookie},payload:{...body,chats:[]}})).statusCode).toBe(200);
+ worker.tick();await worker.drain();
+ expect(db.prepare('SELECT status FROM platform_ai_outbox').get()).toEqual({status:'failed'});
+ expect((await send()).statusCode).toBe(403);
+ expect((await app.inject({method:'PUT',url,headers:{cookie},payload:body})).statusCode).toBe(200);
+ const {setBotTransport}=await import('../src/services/platform-ai/channel-runtime.js');
+ const delivered:string[]=[];
+ const fetch=vi.fn(async (url:string,init:RequestInit)=>{
+   if(url.includes('getAppAccessToken'))return new Response(JSON.stringify({access_token:'mock',expires_in:300}));
+   expect(url).toMatch(/users\/u\/messages$/);
+   const message=JSON.parse(String(init.body));
+   expect(message.msg_id).toBeUndefined();
+   delivered.push(message.markdown.content);
+   return new Response('{}');
+ });
+ vi.stubGlobal('fetch',fetch);
+ if(kind==='wecom_bot')setBotTransport(channel.id,{status:{state:'connected',message:'fixture',updated_at:''},
+   deliver:async (chat,text)=>{expect(chat).toBe('u');delivered.push(text);return text;}});
+ try {
+   const request=async()=>app.inject({method:'POST',url:'/api/agent-docs/channel-send',headers:headers(),
+     payload:{conversation_id,text:'已完成',request_id:'second'}});
+   const sent=(await request()).json();
+   expect((await request()).json()).toEqual(sent);
+   worker.tick();await worker.drain();
+   expect(delivered).toEqual(['已完成']);
+   expect(db.prepare('SELECT status FROM platform_ai_outbox WHERE id=?').get(sent.result.delivery_id)).toEqual({status:'sent'});
+   db.prepare('DELETE FROM platform_ai_bindings WHERE id=?').run('chat-binding');
+   expect(db.prepare('SELECT id FROM platform_ai_agent_chats').all()).toEqual([]);
+ } finally {setBotTransport(channel.id);}
+});

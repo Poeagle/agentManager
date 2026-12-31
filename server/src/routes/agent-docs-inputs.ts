@@ -120,7 +120,8 @@ const wakeWhen=z.strictObject({
 const sealBatch = z.object({ request_id: tabId,wake_when:wakeWhen.optional() }).strict();
 const reviewBatch = z.strictObject({request_id:tabId,message_id:tabId,verdict:z.enum(['accepted','rework','rejected']),evidence:detail});
 
-export const collaborationInputs = { channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, reviewBatch, batchTimeout };
+const channelSend = z.strictObject({request_id:tabId,conversation_id:tabId,text:z.string().trim().min(1).max(4000)});
+export const collaborationInputs = { channelSend, channelUpdate, create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, reviewBatch, batchTimeout };
 
 export const apiMethod = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']);
 export const apiName = z.string().max(64).regex(/^[a-z][a-z0-9_]*$/);

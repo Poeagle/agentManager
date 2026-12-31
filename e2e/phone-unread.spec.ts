@@ -314,6 +314,11 @@ test('adds a project on the phone and keeps it after the last agent is deleted u
   await agentDialog.getByRole('button', { name: '新建 agent', exact: true }).tap();
   await expect(page.getByRole('button', { name: '项目导航', exact: true })).toContainText('手机项目');
   await expect(page.getByRole('button', { name: '切换 agent', exact: true })).toContainText('首次对话');
+  const notice = page.getByRole('button', { name: /^渠道通知 · / });
+  await notice.tap();
+  const settings = page.getByRole('dialog', { name: /^渠道通知/ });
+  await expect(settings.getByRole('region', { name: '聊天收发' })).toBeVisible();
+  await settings.getByText('取消', { exact: true }).tap();
   await page.reload();
   await expect(group.locator('span')).toHaveText('1');
   expect(await layout()).toEqual(emptyLayout);

@@ -2,6 +2,7 @@ import type {FastifyInstance} from 'fastify';
 import {createHash} from 'crypto';
 import {basename} from 'node:path';
 import {customAlphabet} from 'nanoid';
+import {requireChat} from './agent-chats.js';
 import {getDb} from '../../db/index.js';
 import {userCanUseSessionTool} from '../../auth.js';
 import {agentForSession} from '../agents/index.js';
@@ -151,7 +152,14 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   // Load the MCP tool registry only when actually dispatching a reply.
   const {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages}=await import('./tools.js');
   const id=routeId ?? JSON.parse(message.reply_context).direct_route;
-  const route=getDb().prepare('SELECT * FROM platform_ai_reply_routes WHERE id=?').get(id) as ReplyRoute|undefined;
+  const grantId=typeof id==='string' && id.startsWith('agent:') ? id.slice(6) : undefined;
+  const grant=grantId ? requireChat(conversation.user_id,conversation.id,grantId,'receive') : undefined;
+  const target=grant && notificationReplyTarget(grant.session_id,null);
+  if(grant&&!target)throw new ChannelError('接收 agent 尚未就绪，请先在网页恢复会话。',409,true);
+  const route:ReplyRoute|undefined=target ? {...target,id,notice_id:'',notice_key:'',expires_at:Infinity,
+    user_id:conversation.user_id,channel_id:conversation.channel_id!,external_user_id:conversation.external_user_id,
+    chat_id:conversation.external_chat_id} :
+    getDb().prepare('SELECT * FROM platform_ai_reply_routes WHERE id=?').get(id) as ReplyRoute|undefined;
   if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原 agent 或引用最新通知。',409,true);
   if(route.user_id!==conversation.user_id||route.channel_id!==conversation.channel_id||route.external_user_id!==conversation.external_user_id||route.chat_id!==conversation.external_chat_id)throw new ChannelError('这条通知不属于当前用户或聊天，未投递。',403,true);
   const operationId=quotedReplyOperationId(message.id);
@@ -163,6 +171,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   if(previous&&!resume)return previous.status==='done'&&previous.result?previous.result:'上次投递结果待核对，为避免重复执行，未再次发送。请查看原 agent。';
   const sourceTaskId=route.notice_key.startsWith('task:')?route.notice_key.split(':')[1]:null;
   const assertSource=()=>{
+    if(grant)requireChat(conversation.user_id,conversation.id,grant.id,'receive');
     // Project rules and tracked tasks remain the source of notification authorization.
     if(route.notice_key.startsWith('project-notice:')){
       const recipient=authorizeProjectNotice(route.notice_key,(getDb().prepare('SELECT conversation_id FROM platform_ai_outbox WHERE id=?').get(route.notice_id) as {conversation_id:string}|undefined)?.conversation_id||'');
@@ -183,12 +192,17 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const checkTarget=()=>checkSession(resume?.nativeId,resume?.environmentId);
   let session=checkTarget();
   const expectedQuestionTurn=route.turn_key?.startsWith('turn:')?route.turn_key.slice(5):undefined;
-  const question=!route.turn_key||expectedQuestionTurn?quotedQuestion(route):undefined;
+  const question=!grant&&(!route.turn_key||expectedQuestionTurn)?quotedQuestion(route):undefined;
   const questionTurn=question?.turn_id;
   const pendingQuestionError=()=>new ChannelError('原问题已更新、已回答或无法确认，请打开原 agent 核对',409,true);
   if(expectedQuestionTurn&&questionTurn!==expectedQuestionTurn)throw pendingQuestionError();
-  if(!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开 agent 核对后回复',409,true);
+  if(!grant&&!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开 agent 核对后回复',409,true);
   if(question?.turn_id&&question.state!=='pending')throw pendingQuestionError();
+  // Check before copying attachments. Multiple chats may address the same agent.
+  if(grant?.reply && db.prepare("SELECT 1 FROM platform_ai_tasks WHERE session_id=? AND status IN ('running','blocked','uncertain')").get(session.id)){
+    if(message.attempts<8)throw new ChannelError('上一条渠道任务尚未结束',503);
+    throw new ChannelError('此 agent 仍在处理上一条渠道任务，请等回复后再发',409,true);
+  }
   if(!resume)await prepareImages(message.id,signal);
   const attachments=resume?[]:messageAttachments(message.id);
   if(attachments.some(image=>image.status!=='ready'))throw new ChannelError('图片接收失败，文字和图片均未投递，请重新发送。',400,true);
@@ -207,7 +221,8 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   if(!questionTurn) {
     const native=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
     const latest=[...(native.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-    if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('agent 已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
+    if(grant)route.turn_key=replyTurnKey(latest);
+    else if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('agent 已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
   }
   const display=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/state`);
   if(['confirmation','choice'].includes(display.promptType))throw new ChannelError('该 agent 正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
@@ -227,6 +242,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   assertSource();
   if(signal?.aborted)throw new Error('图片回复处理已暂停');
   const active=getDb().prepare("SELECT id FROM platform_ai_tasks WHERE session_id=? AND status IN ('running','blocked','uncertain')").get(session.id) as {id:string}|undefined;
+  if(grant?.reply && active)throw new ChannelError('当前 agent 已有其他渠道任务，请稍后再发',409,true);
   if(sourceTaskId&&active&&active.id!==sourceTaskId)throw new ChannelError('agent 已有更新的任务，请引用最新通知。',409,true);
   const boundary=notificationInputBoundary(session,conversation.user_id);
   const source=getDb().prepare("SELECT json_extract(reply_context,'$.personal_notification_id') AS id FROM platform_ai_outbox WHERE id=?").get(route.notice_id) as {id:number|null}|undefined;
@@ -247,7 +263,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const inputUrl=`/api/sessions/${encodeURIComponent(session.id)}/input`;
   // The current operation reference must remain the final marker, even when
   // older messages in the brief history contain their own task references.
-  const quotedText=conversation.external_chat_id!==conversation.external_user_id
+  const quotedText=grant||conversation.external_chat_id!==conversation.external_user_id
     ? JSON.parse(message.reply_context).quoted_text as string|undefined : undefined;
   const input=answers?encodeConversationQuestionReply(answers):message.content+
     (quotedText?channelQuoteSuffix(quotedText):'')+imagePrompt+`\n\n[Platform task reference: ${operationId}]`;
@@ -368,7 +384,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     catch {quietSuccess=false;result+=' 网页通知状态未能更新，请在原 agent 核对。';}
   }
   if(briefWarning){quietSuccess=false;result+=' '+briefWarning;}
-  if(acceptedOrUnknown){
+  if(acceptedOrUnknown && (!grant||grant.reply)){
     try{getDb().transaction(()=>{
       const previous=sourceTaskId?getDb().prepare('SELECT requirement FROM platform_ai_tasks WHERE id=?').get(sourceTaskId) as {requirement:string}|undefined:undefined;
       if(sourceTaskId)getDb().prepare("UPDATE platform_ai_tasks SET status='superseded',updated_at=datetime('now') WHERE id=? AND status IN ('running','blocked','uncertain')").run(sourceTaskId);

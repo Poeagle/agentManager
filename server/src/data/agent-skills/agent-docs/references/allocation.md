@@ -1,10 +1,10 @@
-# 在同一 Provider 内选择执行配置
+# 选择执行配置
 
 ## 资源分配
 
 - 按用户授权、时间和费用预算，从当前账号实际可用的目录选择模型、推理强度和速度。按需查看 `agents.meter` 最近的验收结果、用量与上下文，考虑任务风险、返工代价和剩余预算。
 - 下方 `gpt-6.2-sol` 配 `high` 或 `gpt-6-luna` 配 `max` 是组合示例。按实际目录核对，`service_tier: "default"` 表示标准速度。
-- 尽量复用已有子 agent。新建和复用都在派工前核对配置。同一 Provider 或账号找不到确认符合要求的配置时报告受阻。
+- 尽量复用已有子 agent。新建和复用都在派工前核对配置。在已授权的引擎和账号中选择符合要求的配置。
 
 ## 修改已有 agent 的模型
 
@@ -59,7 +59,7 @@ python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id
 
 ## 新建子 agent
 
-**子 agent 沿用创建者的 Agent 类型、Provider 和账号。** 新建 Codex 子 agent 时显式填写 `execution`，按预算选择模型、推理强度与速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。
+先查 `GET /api/projects` 的 `tool_access`、可用引擎及 `launch_providers`。示例 `{"action":"create","request_id":"verify-01","project_id":"PROJECT_ID","name":"验收","execution":{"agent_id":"codex","environment_id":"ACCOUNT_ID"}}`。按回执核对 `applied_execution`，切换引擎时不会继承其他引擎的账号。 新建 Codex 子 agent 时显式填写 `execution`，按预算选择模型、推理强度与速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。
 
 先调用 `agents.execution_options` 核对可用配置，需要额度时加 `include_quota: true`。响应的 `source_execution` 报告当前 agent 的 `agent_id` 和 `environment_id`，`environments` 只包含该环境可用的选项。每个模型列出 `model_id`、`reasoning_efforts` 和 `service_tiers`。
 

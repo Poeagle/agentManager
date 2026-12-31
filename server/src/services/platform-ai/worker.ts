@@ -1,3 +1,4 @@
+import {requireChat} from './agent-chats.js';
 import { progressExcerpt } from './tab-progress.js';
 import { nativeChannelConversation} from './channel-tabs.js';
 import { dueChannelSessions, readOrQueueChannelReport, reconcileChannelSession, submitChannelIngress, wakeChannelSession } from './channel-session.js';
@@ -263,7 +264,14 @@ export class PlatformAiWorker {
       }else content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原 agent。'):`未投递：${publicFailure(error)}。请核对原 agent 后重试。`;
     }
     const operation=getDb().prepare("SELECT json_extract(arguments,'$.quiet_success') AS quiet FROM platform_ai_operations WHERE id=? AND status='done'").get(quotedReplyOperationId(message.id)) as {quiet:number|null}|undefined;
-    this.finishMessage(message,conversation,content,operation?.quiet===1);
+    const route=JSON.parse(message.reply_context).direct_route;
+    const bound=typeof route==='string'&&route.startsWith('agent:');
+    this.finishMessage(message,conversation,content,operation?.quiet===1 || (bound && !this.canReply(conversation,route.slice(6))));
+  }
+
+  private canReply(conversation:Conversation,grantId:string) {
+    try { return !!requireChat(conversation.user_id,conversation.id,grantId,'reply'); }
+    catch { return false; }
   }
 
   private finishMessage(message: InboxMessage, conversation: Conversation, content: string, quietDelivery = false): void {
@@ -300,6 +308,16 @@ export class PlatformAiWorker {
         db.transaction(() => {
           const updated = db.prepare(`UPDATE platform_ai_tasks SET status='reported_complete',summary='Agent 已回复',evidence=?,updated_at=datetime('now')
             WHERE id=? AND status IN ('running','uncertain')`).run(nativeFinal.slice(0,3000),task.id);
+          // A direct chat reply must never fan out to notification subscribers or another model.
+          const inbound=db.prepare(`SELECT m.reply_context FROM platform_ai_operations o JOIN platform_ai_messages m ON m.id=o.message_id
+            WHERE o.id=? AND m.conversation_id=?`).get(task.source_ref,conversation.id) as {reply_context:string}|undefined;
+          const context=inbound && JSON.parse(inbound.reply_context);
+          if(context?.direct_route?.startsWith('agent:')){
+            const grantId=context.direct_route.slice(6);
+            if(updated.changes && this.canReply(conversation,grantId))
+              enqueueNotice(conversation.id,'agent-reply:'+task.id,nativeFinal,{...context,chat_grant:grantId});
+            return;
+          }
           if (updated.changes && canNotify && !getSession(task.session_id)?.parent_session_id)
             enqueueNotice(task.conversation_id, 'task:' + task.id + ':result', formatTaskNotification(taskLocation(task), nativeFinal),
               {notification_target:notificationReplyTarget(task.session_id,'ref:'+task.source_ref),personal_notification_id:personalId,completion});
@@ -325,6 +343,11 @@ export class PlatformAiWorker {
       const conversation = getConversation(item.conversation_id);
       if (!conversation) throw new ChannelError('通知对话不存在',404,true);
       this.assertConversation(conversation);
+      const context=JSON.parse(item.reply_context);
+      if(item.dedupe_key.startsWith('agent-send:') || item.dedupe_key.startsWith('agent-reply:'))
+        requireChat(conversation.user_id,conversation.id,context.chat_grant,item.dedupe_key.startsWith('agent-send:')?'send':'reply');
+      if(item.dedupe_key.startsWith('reply:') && context.direct_route?.startsWith('agent:'))
+        requireChat(conversation.user_id,conversation.id,context.direct_route.slice(6),'reply');
       if(item.dedupe_key.startsWith('scheduled-result:'))verifyScheduledNotice(item.schedule_run_id,item.dedupe_key.split(':')[1],undefined,conversation.id);
       const projectRecipient = item.dedupe_key.startsWith('project-notice:') ? authorizeProjectNotice(item.dedupe_key, conversation.id) : undefined;
       const task = /^(task|observation-error):/.test(item.dedupe_key) ? getDb().prepare('SELECT session_id FROM platform_ai_tasks WHERE id=?')
@@ -389,6 +412,8 @@ export class PlatformAiWorker {
           .get(metadata.update_for,item.conversation_id) as {status:string}|undefined;
         if (inbound?.status !== 'native_pending') {cancel('本轮已经结束');return;}
       }
+      if (metadata.chat_send_started)
+        throw new ChannelError('企微投递结果待核对，已停止重发',409,true);
       if (metadata.qq_part_started) {
         throw new ChannelError(`QQ 分条投递中断，第 ${metadata.qq_part_started} 条结果待核对，已停止重发`, 409, true);
       }
@@ -515,20 +540,26 @@ export class PlatformAiWorker {
         await transport.sendImage(destination.projectRecipient?.chat_id||destination.conversation.external_chat_id,image.media_id);
       }else if(destination.channel){
         let body=reportedBody;
-        if(!metadata.update_for&&!metadata.scheduled_notice&&!programSummary&&destination.channel.kind==='wecom_bot'){
+        if(!metadata.chat_grant&&!metadata.update_for&&!metadata.scheduled_notice&&!programSummary&&destination.channel.kind==='wecom_bot'){
           body=await prepareOutboundImages({...item,content:body},destination.conversation.user_id,destination.projectPath);
           destination=this.deliveryDestination(item);
         }
         const {conversation,channel,projectRecipient}=destination;
         if(!channel)throw new ChannelError('通知渠道不存在',403,true);
         // Task notices are active messages, never updates to a user's still-open reply stream.
-        const context = channel.kind === 'wecom_bot' && !item.dedupe_key.startsWith('reply:') ? {} : JSON.parse(item.reply_context);
+        const context = channel.kind === 'wecom_bot' && !item.dedupe_key.startsWith('reply:') && noticeType!=='agent-reply' ? {} : JSON.parse(item.reply_context);
         // Asynchronous notices have no inbound message to reply to. Preserve
         // the original QQ chat type without borrowing another input's msg_id.
         if (channel.kind==='qq' && !context.kind) context.kind=JSON.parse(conversation.reply_context).kind;
         const target=metadata.notification_target;
         const content=channel.kind==='wecom_bot'&&target?prepareReplyNotification({noticeId:item.id,noticeKey:item.dedupe_key,target,userId:conversation.user_id,channelId:channel.id,externalUserId:projectRecipient?.external_user_id||conversation.external_user_id,chatId:projectRecipient?.chat_id||conversation.external_chat_id,content:body}):body;
         if(skipNotice())return;
+        if(metadata.chat_grant && channel.kind==='wecom_bot'){
+          if(getBotTransport(channel.id)?.status.state!=='connected')throw new ChannelError('企微机器人尚未连接',503);
+          const started=getDb().prepare(`UPDATE platform_ai_outbox SET reply_context=json_set(reply_context,'$.chat_send_started',1)
+            WHERE id=? AND status='sending'`).run(item.id);
+          if(!started.changes)throw new ChannelError('企微投递已停止',409,true);
+        }
         const deliveredText = await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal, part => {
           // Persist the send boundary before I/O so lease recovery cannot replay an uncertain part.
           const current = this.deliveryDestination(item);
@@ -566,7 +597,9 @@ export class PlatformAiWorker {
         return;
       }
       const attempts = item.attempts + 1;
-      const failed = attempts >= 8 || (error instanceof ChannelError && error.permanent);
+      const boundSend=/^agent-(send|reply):/.test(item.dedupe_key);
+      // A channel timeout after submission cannot safely be replayed.
+      const failed = boundSend && (!(error instanceof ChannelError) || error.statusCode!==503) || attempts >= 8 || (error instanceof ChannelError && error.permanent);
       getDb().prepare('UPDATE platform_ai_outbox SET status=?,available_at=?,error=?,lease_until=0 WHERE id=?')
         .run(failed ? 'failed' : 'pending', Date.now() + Math.min(3600000, 5000 * 2 ** attempts), publicFailure(error), item.id);
       if(failed&&image&&!image.problem){
