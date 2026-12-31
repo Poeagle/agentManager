@@ -12,10 +12,10 @@ import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
 import {providerRemoved} from '../provider-interop.js';
-import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
+import {allCodexEnvironments,assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
-import {retryableConversationError} from '../../conversation-error.js';
+import {retryableConversationError} from './conversation-error.js';
 import { unlinkSync } from 'fs';
 import { codexBindingFile, purgeCodexHistory } from './identity.js';
 import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './binding.js';
@@ -147,7 +147,13 @@ export const codexAdapter: AgentAdapter = {
         handoffAccounts: codexHandoffAccounts,
         verifyHandoffAccount: verifyCodexHandoffAccount,
     },
-    retry: { retryable:retryableConversationError,inspect: async (id) => inCodexThread(id,async()=>(await import('./retry.js')).inspectCodexRetry(id)), start: async (id, failed, client) => inCodexThread(id,async()=>(await import('./retry.js')).startRetryTurn(id, failed, client)) },
+    retry: {
+        retryable:retryableConversationError,
+        inspect:async context=>runInCodexEngine(await engineForEnvironment(sessionEnvironmentId(context.session)),
+          async()=>(await import('./retry.js')).inspectCodexRetry(requireNative(context))),
+        start:async (context,failed,client)=>runInCodexEngine(await engineForEnvironment(sessionEnvironmentId(context.session)),
+          async()=>(await import('./retry.js')).startRetryTurn(requireNative(context),failed,client)),
+    },
     input: {
         supportsClientIdentity: true,
         supportsFollowUp: true,
@@ -267,6 +273,7 @@ export const codexAdapter: AgentAdapter = {
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
     environment: {
+        grantTargets:()=>allCodexEnvironments().map(({id,name,kind,enabled})=>({id,name,kind,enabled})),
         session:sessionEnvironment,
         canUse: (id, user) => codexEnvironmentAccess(id,user,'use'),
         canControl: controlCodexEnvironment,

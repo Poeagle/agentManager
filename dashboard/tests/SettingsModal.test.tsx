@@ -79,6 +79,15 @@ describe('settings', () => {
     fireEvent.click(edit);
     expect(screen.getByLabelText('普通会话启动命令')).toHaveValue('/opt/cli/pi');
   });
+  it('renders a registered command without fixed engine fields',async()=>{
+    vi.mocked(api.settings.get).mockResolvedValue({settings:{session_fixture_agent_command:'fixture-runner'}});
+    const agent = {id:'fixture_agent',label:'Fixture',presentation:{icon:'agent'}};
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({programs:[{agent,status:'unsupported'}],jobs:[],clients:[]})));
+    await mount();
+    fireEvent.click(await screen.findByRole('button',{name:'编辑 Fixture'}));
+    expect(screen.getByLabelText('普通会话启动命令')).toHaveValue('fixture-runner');
+    expect(screen.getAllByRole('button',{name:/^编辑 /})).toHaveLength(1);
+  });
   it('shows program versions read-only and allows an administrator to retry an installation failure', async () => {
     const row = {
       agent: { id: 'pi', label: 'Pi', presentation: { icon: 'pi', color: '#666' } },

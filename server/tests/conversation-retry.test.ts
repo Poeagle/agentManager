@@ -2,7 +2,8 @@ import {normalizeCodexRetry} from '../src/services/agents/codex/retry.js';
 import {codexQuotaExhausted} from '../src/services/agents/codex/quota-error.js';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import Database from 'better-sqlite3';
-import {ConversationRetryManager,RetrySuperseded,retryableConversationError,type ConversationRetryFrame,type RetryDependencies} from '../src/services/conversation-retry.js';
+import {retryableConversationError} from '../src/services/agents/codex/conversation-error.js';
+import {ConversationRetryManager,RetrySuperseded,type ConversationRetryFrame,type RetryDependencies} from '../src/services/conversation-retry.js';
 import type {ConversationStreamFrame,observeCodexConversation} from '../src/services/agents/codex/stream.js';
 const quota={message:"You've hit your usage limit. Try again later.",codexErrorInfo:'UsageLimitExceeded'};
 const capacity={message:'Selected model is at capacity. Please try a different model.',codexErrorInfo:'ServerOverloaded'};
@@ -10,7 +11,7 @@ let db:Database.Database,manager:ConversationRetryManager,allowed:boolean;
 let native:{state:string;turn:any;queued:boolean};
 let emit:((frame:ConversationStreamFrame)=>void),failed:((turnId:string,error:unknown,willRetry:boolean)=>void)|undefined;
 let start:ReturnType<typeof vi.fn>,frames:ConversationRetryFrame[],stops:ReturnType<typeof vi.fn>,inspect:ReturnType<typeof vi.fn>;
-function create(retryable?:RetryDependencies['retryable'],quotaHandoff?:RetryDependencies['quotaHandoff']){return new ConversationRetryManager(db,{retryable,quotaHandoff,allowed:()=>allowed,inspect,start,observe:((_id,callback,onFailure)=>{emit=callback;failed=onFailure;return Object.assign(stops,{respond:vi.fn()});}) as typeof observeCodexConversation});}
+function create(retryable?:RetryDependencies['retryable'],quotaHandoff?:RetryDependencies['quotaHandoff']){return new ConversationRetryManager(db,{retryable:retryable??((_native,error)=>retryableConversationError(error)),quotaHandoff,allowed:()=>allowed,inspect,start,observe:((_id,callback,onFailure)=>{emit=callback;failed=onFailure;return Object.assign(stops,{respond:vi.fn()});}) as typeof observeCodexConversation});}
 const failure=()=>manager.failure('session','user','native','initial',capacity,false);
 const status=()=>frames.at(-1)?.retry;
 const readJob=()=>JSON.parse((db.prepare('SELECT data FROM conversation_retries ORDER BY rowid DESC LIMIT 1').get() as {data:string}).data);
@@ -66,6 +67,20 @@ describe('bounded durable conversation retries',()=>{
   await failRetry();await vi.advanceTimersByTimeAsync(19999);expect(start).toHaveBeenCalledTimes(1);await vi.advanceTimersByTimeAsync(1);expect(start).toHaveBeenCalledTimes(2);
   await failRetry();await vi.advanceTimersByTimeAsync(40000);expect(start).toHaveBeenCalledTimes(3);await failRetry();expect(status()).toMatchObject({attempt:3,status:'exhausted'});
   manager.failure('session','user','native',native.turn.id,capacity,false);failure();await vi.advanceTimersByTimeAsync(600000);expect(start).toHaveBeenCalledTimes(3);
+ });
+ it.each(['restart','reconnect'])('checks revoked access before restoring a %s observer',async mode=>{
+  failure();
+  const previous=emit;
+  if(mode==='restart')manager.close();
+  else emit({type:'unavailable',reason:'recovering',retrying:false,reconnect:true});
+  allowed=false;
+  if(mode==='restart')manager=create();
+  else await vi.advanceTimersByTimeAsync(2500);
+  expect(emit).toBe(previous);
+  expect(readJob()).toMatchObject({status:'cancelled',stop_reason:'access_changed',next_retry_at:null});
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(inspect).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
  });
  it('shares one budget across page reloads and browser subscriptions',async()=>{
   failure();await vi.advanceTimersByTimeAsync(4000);manager.close();manager=create();const restored:ConversationRetryFrame[]=[];const unsubscribe=manager.subscribe('session','native',frame=>restored.push(frame));failure();unsubscribe();

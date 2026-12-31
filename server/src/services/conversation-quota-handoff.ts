@@ -126,7 +126,7 @@ export async function switchExhaustedConversation(
       if(options.failedTurn)throw new RetrySuperseded('quota_brief_failed');
       // A first input can be explicitly rejected before the empty thread has
       // a rollout file. Verify that it really has no history before leading off.
-      const snapshot=await adapter.retry.inspect(native!);
+      const snapshot=await adapter.retry.inspect(sessionAgentContext(session));
       if(snapshot.state!=='idle'||snapshot.turn||snapshot.queued)throw error;
       prepared=payload;
     }
@@ -172,7 +172,7 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
   if(!session||!current()||!canHandoff(session,job.user_id)||nativeConversationId(session)!==job.native_id)
     throw new RetrySuperseded('access_changed');
   const adapter=agentForSession(session);
-  const inspect=()=>adapter.retry.inspect(job.native_id);
+  const inspect=()=>adapter.retry.inspect(sessionAgentContext(session));
   const assertFailed=(state: Awaited<ReturnType<typeof inspect>>)=>{
     if(!current())throw new RetrySuperseded('new_input');
     if(!state.turn || state.turn.id!==job.root_turn_id)throw new RetrySuperseded('newer_turn');

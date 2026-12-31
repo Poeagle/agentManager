@@ -1,5 +1,5 @@
 import type { HookCallback, PreToolUseHookSpecificOutput } from '@anthropic-ai/claude-agent-sdk';
-import { conversationQuestions, nativeInteractionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
+import { conversationQuestions, questionAnswer, type ConversationInteraction } from '../../conversation-interactions.js';
 
 type PendingQuestion = {
   card: ConversationInteraction;
@@ -61,7 +61,7 @@ export class ClaudeQuestions {
         };
         const cancel = () => finish({hookEventName:'PreToolUse', permissionDecision:'deny', permissionDecisionReason:'问题已取消'});
         const answer = (value: unknown) => {
-          const checked = nativeInteractionAnswer(card, {}, value) as {answers:Record<string,{answers:string[]}>};
+          const checked = questionAnswer(card, value) as {answers:Record<string,{answers:string[]}>};
           const answers = Object.fromEntries(questions.map(q => [q.question, checked.answers[q.id].answers[0]]));
           finish({hookEventName:'PreToolUse', permissionDecision:'allow', updatedInput:{...input, answers}});
         };

@@ -1,3 +1,4 @@
+import type {ConversationInteraction} from '../../conversation-interactions.js';
 import {OversizedFrame,withReceiptConnection,readReceiptTurns} from './receipt-pages.js';
 import {rememberCodexTitle} from './thread-title.js';
 import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
@@ -8,7 +9,7 @@ import {signalCodexNativeChildren} from './native-children.js';
 import {readCodexBaseline,markOversizedBaseline} from './baseline.js';
 import {readCodexQueue,ownCodexQueuedInput,startOwnedCodexQueue} from './queue.js';
 import WebSocket from 'ws';
-import {nativeInteraction,nativeInteractionAnswer,conversationAsyncQuestions,conversationQuestionReply,type ConversationInteraction} from '../../conversation-interactions.js';
+import {nativeInteraction,nativeInteractionAnswer,conversationAsyncQuestions,conversationQuestionReply} from './interactions.js';
 import {homedir} from 'os';
 import {join} from 'path';
 import {randomUUID,createHash} from 'crypto';
@@ -17,7 +18,7 @@ import {conversationImagePaths,nativeConversationInput,type ConversationAttachme
 import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';
 import {codexAccountHandoffReason} from './quota-error.js';
-import {conversationErrorMessage,retryableConversationError} from '../../conversation-error.js';
+import {conversationErrorMessage,retryableConversationError} from './conversation-error.js';
 import {ActivityCommands,activityResultPreview,type ConversationActivity} from '../../conversation-activity.js';
 import {codexConversationActivity} from './activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';

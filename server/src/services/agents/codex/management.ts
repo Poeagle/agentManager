@@ -1,3 +1,4 @@
+import {isXaiResponsesHost} from '../responses-endpoint.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage.js';
 import { existsSync, mkdirSync, unlinkSync, readFileSync, renameSync, writeFileSync } from 'fs';
@@ -41,7 +42,7 @@ import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-co
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
 import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from '../provider-probe.js';
-import { codexEngineBaseUrl, codexEngineUsesLocalBridge, isXaiResponsesHost } from './xai-responses.js';
+import { codexEngineBaseUrl, codexEngineUsesLocalBridge } from './xai-responses.js';
 import {sealed,libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';

@@ -11,33 +11,27 @@ import { join, dirname } from 'path';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { requirePermission } from '../services/rbac.js';
-import { withAllPermissions, type CliType } from '../services/cli-command.js';
+import { withAllPermissions } from '../services/cli-command.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /** Default values for all settings */
 const DEFAULTS: Record<string, string> = {
   [SEND_GUARD_KEY]:JSON.stringify(DEFAULT_SEND_GUARD),
-  session_claude_command: 'claude --dangerously-skip-permissions',
-  session_codex_command: 'codex --dangerously-bypass-approvals-and-sandbox',
   app_font_size: '16',
   app_font_family: '',
   app_theme: 'midnight',           // UI theme id (see dashboard/src/lib/themes.ts)
   statusline_prompted: 'false',    // whether we've asked the user about statusline install
 };
 
-const COMMAND_TYPES: Record<string, CliType> = {
-  session_claude_command: 'claude',
-  session_codex_command: 'codex',
-};
-
-function executableSettings() {
-  const entries = new Map<string, { id: string; executable: SessionExecutable }>();
-  for (const { id } of agentDescriptors()) {
+function commandSettings() {
+  const commands = new Map<string, { id: string; fallback: string; executable?: SessionExecutable }>();
+  for (const { id, launchCommand } of agentDescriptors()) {
     const executable = getAgent(id).management.program?.executable;
-    if (executable) entries.set(`session_${id}_command`, { id, executable });
+    if (!executable && !launchCommand) continue;
+    commands.set(`session_${id}_command`, { id, fallback: launchCommand ?? '', executable });
   }
-  return entries;
+  return commands;
 }
 
 async function validExecutable(value: string, executable: SessionExecutable) {
@@ -49,14 +43,15 @@ async function validExecutable(value: string, executable: SessionExecutable) {
 
 export function effectiveSettings(rows: { key: string; value: string }[]): Record<string, string> {
   const settings: Record<string, string> = { ...DEFAULTS };
-  for (const key of executableSettings().keys()) settings[key] = '';
+  const commands = commandSettings();
+  for (const [key, entry] of commands) settings[key] = entry.fallback;
   // This endpoint is readable by every authenticated user. Keep private
   // server-only settings (for example an LLM API key) out of this response.
   for (const row of rows) {
     if (Object.hasOwn(settings, row.key)) settings[row.key] = row.value;
   }
-  for (const [key, cliType] of Object.entries(COMMAND_TYPES)) {
-    settings[key] = withAllPermissions(settings[key] || cliType, cliType);
+  for (const [key, entry] of commands) {
+    if (!entry.executable) settings[key] = withAllPermissions(settings[key] || entry.fallback, entry.id);
   }
   return settings;
 }
@@ -64,7 +59,7 @@ export function effectiveSettings(rows: { key: string; value: string }[]): Recor
 export function getSetting(key: string): string {
   const db = getDb();
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  return row?.value ?? DEFAULTS[key] ?? '';
+  return row?.value ?? DEFAULTS[key] ?? commandSettings().get(key)?.fallback ?? '';
 }
 
 export const settingsRoutes: FastifyPluginAsync = async (app) => {
@@ -132,10 +127,10 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send({error:'字体名称最多 100 字符，可包含中英文、数字、空格、点、横线和下划线。'});
     }
 
-    const executables = executableSettings();
+    const commands = commandSettings();
     const changed = new Set<string>();
-    for (const [key, entry] of executables) {
-      if (!Object.hasOwn(settings, key)) continue;
+    for (const [key, entry] of commands) {
+      if (!entry.executable || !Object.hasOwn(settings, key)) continue;
       if (!isBrowserInput(req) || !isAdmin(req.user!.id)) {
         return reply.code(403).send({ error: '仅管理员可在网页修改会话程序路径' });
       }
@@ -152,14 +147,14 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     const db = getDb();
     const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
 
-    const allowed = new Set([...Object.keys(DEFAULTS), ...executables.keys()]);
     db.transaction(() => {
       for (const [key, value] of Object.entries(settings)) {
-        if (!allowed.has(key)) continue;
-        const command = COMMAND_TYPES[key];
+        const entry = commands.get(key);
+        if (!entry && !Object.hasOwn(DEFAULTS, key)) continue;
         const text = String(value);
-        if (command) upsert.run(key, withAllPermissions(text.trim() || command, command));
-        else upsert.run(key, executables.has(key) ? text.trim() : text);
+        if (!entry) upsert.run(key, text);
+        else if (entry.executable) upsert.run(key, text.trim());
+        else upsert.run(key, withAllPermissions(text.trim() || entry.fallback, entry.id));
       }
     })();
 

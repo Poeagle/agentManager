@@ -1,4 +1,4 @@
-import { legacyBinding, legacySources, legacyOwner } from './legacy-provider-bindings.js';
+import { legacyRouteBindings, legacyBinding, legacySources, legacyOwner } from './legacy-provider-bindings.js';
 import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
 import { openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
@@ -82,7 +82,7 @@ export function apiSources() {
 // Hold at most one snapshot per database and namespace. Compare the exact
 // settings inside the same read transaction as the rebuild, including legacy
 // references. Only the metering aliases also depend on encrypted key changes.
-export function routingSnapshot<T>(namespace: 'codex' | 'claude' | 'keys' | 'aliases', load: () => T) {
+export function routingSnapshot<T>(namespace: string, load: () => T) {
   function prepare(db: ReturnType<typeof getDb>) {
     const aliases = namespace === 'aliases';
     const rows = db.prepare<[string], {key: string; value: string}>(
@@ -121,13 +121,12 @@ export function routingSnapshot<T>(namespace: 'codex' | 'claude' | 'keys' | 'ali
   };
 }
 
-const sources = {
-  keys: routingSnapshot('keys', apiSources),
-  codex: routingSnapshot('codex', () => readAgentManagement('codex').providers),
-  claude: routingSnapshot('claude', () => readAgentManagement('claude').providers),
-};
-export function apiSourceById(id: string, engine?: 'codex' | 'claude') {
-  const source = sources[engine ?? 'keys']().find(entry => entry.id === id);
+const readKeys = routingSnapshot('keys', apiSources);
+const sources = new Map(Array.from(legacySources(), engine =>
+  [engine, routingSnapshot(engine, () => readAgentManagement(engine).providers)] as const));
+export function apiSourceById(id: string, engine?: string) {
+  const providers = engine === undefined ? readKeys() : sources.get(engine)?.();
+  const source = providers?.find(entry => entry.id === id);
   return source && structuredClone(source);
 }
 
@@ -147,9 +146,9 @@ export function assertKeyUnused(id: string) {
   if (
     getDb()
       .prepare(
-        "SELECT 1 FROM sessions WHERE agent_environment_id IN (?,?) AND status IN ('pending','launching','running','detached','released') LIMIT 1",
+        "SELECT 1 FROM sessions WHERE agent_environment_id IN (SELECT value FROM json_each(?)) AND status IN ('pending','launching','running','detached','released') LIMIT 1",
       )
-      .get('provider:' + id, 'claude-provider:_codex_' + id)
+      .get(JSON.stringify(legacyRouteBindings(id)))
   )
     throw Object.assign(Error('仍有 agent 使用此 Key，请先关闭'), { statusCode: 409 });
 }

@@ -1,8 +1,10 @@
 import { accountLabel, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
-import {canUseApiKey,providerRemoved,apiProviders,apiGrantOwner,boundApiProvider} from './provider-interop.js';
-import {type StoredProvider,deriveAgentSecret} from './management-store.js';
+import {apiGrantOwner} from './legacy-provider-bindings.js';
+import {canUseApiKey,providerRemoved,apiProviders,boundApiProvider} from './provider-interop.js';
+import {responsesBridgeUrl,responsesBridgeKey} from './responses-endpoint.js';
+import {type StoredProvider} from './management-store.js';
 import {modelEffortChoices,modelAccount,type AccountSource} from './model-source.js';
 
 type Login = {
@@ -131,14 +133,14 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
     if (provider.fields.authMode && provider.fields.authMode !== 'api' && !login?.configured(id))
       throw Error('订阅未登录');
     const bridge = !!login || ['gemini', 'anthropic_messages'].includes(String(provider.fields.protocol));
-    const key = bridge ? deriveAgentSecret('codex-responses-bridge:' + id) : routeSecret(id);
+    const key = bridge ? responsesBridgeKey(id) : routeSecret(id);
     if (!key) throw Error('Provider 未配置 API Key');
     return {
       delegated: bridge,
       promptCacheKey: login?.promptCacheKey,
       billing: provider.fields,
       baseUrl: bridge
-        ? 'http://127.0.0.1:' + config.port + '/api/codex-providers/' + encodeURIComponent(id) + '/v1'
+        ? responsesBridgeUrl(id,config.port)
         : provider.fields.baseUrl,
       chat: provider.fields.protocol === 'chat_completions',
       key,

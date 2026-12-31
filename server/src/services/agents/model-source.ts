@@ -118,6 +118,10 @@ export interface AccountSource extends Pick<
   'choices' | 'account' | 'route' | 'removed' | 'metadata'
 > {
   accepts(binding: string): boolean;
+  /** Grant-aware login sources expose catalogs without exporting credentials. */
+  sharedProviders?(): StoredProvider[];
+  usageProviders?(user:string): Array<{id:string;name:string}>;
+  accountName?(binding:string):string|undefined;
 }
 
 // Only advertise the Responses models verified to accept all three efforts.

@@ -29,15 +29,7 @@ export type XaiRewriteState = {
   arguments: Map<string, string>;
 };
 
-export function isXaiResponsesHost(endpoint: string): boolean {
-  try {
-    const host = new URL(endpoint).hostname.toLowerCase();
-    return host === 'api.x.ai' || host.endsWith('.x.ai') || host === 'cli-chat-proxy.grok.com';
-  } catch {
-    return false;
-  }
-}
-
+import {isXaiResponsesHost,responsesBridgeUrl} from '../responses-endpoint.js';
 export function codexEngineUsesLocalBridge(fields: { upstreamId?:unknown; sourceBinding?:unknown; protocol?: unknown; baseUrl?: unknown }): boolean {
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
   return !!fields.upstreamId || !!fields.sourceBinding || fields.protocol === 'anthropic_messages' || fields.protocol === 'chat_completions' || fields.protocol === 'gemini' || isXaiResponsesHost(baseUrl);
@@ -46,14 +38,14 @@ export function codexEngineUsesLocalBridge(fields: { upstreamId?:unknown; source
 export function codexEngineBaseUrl(providerId: string, fields: { protocol?: unknown; baseUrl?: unknown }, port: number): string {
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
   if (!codexEngineUsesLocalBridge(fields)) return baseUrl;
-  return `http://127.0.0.1:${port}/api/codex-providers/${encodeURIComponent(providerId)}/v1`;
+  return responsesBridgeUrl(providerId,port);
 }
 
 /** CLI overrides that send one Codex provider through the local xAI bridge.
  * configProviderId is the TOML provider. routeProviderId is the proxy path, which
  * stays "native" for the shared Codex home even when the TOML id differs. */
 export function codexXaiBridgeLaunchArgs(configProviderId: string, routeProviderId: string, port: number): string[] {
-  const baseUrl = `http://127.0.0.1:${port}/api/codex-providers/${encodeURIComponent(routeProviderId)}/v1`;
+  const baseUrl = responsesBridgeUrl(routeProviderId,port);
   const key = (field: string, value: string) => `model_providers.${configProviderId}.${field}=${value}`;
   return [
     '-c', key('base_url', JSON.stringify(baseUrl)),

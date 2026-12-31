@@ -1,14 +1,15 @@
+import {isXaiResponsesHost} from '../responses-endpoint.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { keyDigest, modelSessionHeader, modelBodyLimit, modelBodyError, modelPayloadError } from '../model-gateway.js';
-import {deriveAgentSecret, readAgentManagement} from '../management-store.js';
+import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
 import { providerApiUrl, providerErrorDetail } from '../provider-probe.js';
-import { adaptXaiResponsesBody, createXaiRewriteState, isXaiResponsesHost, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
+import { adaptXaiResponsesBody, createXaiRewriteState, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from '../gemini-bridge.js';
-import { claudeProviderApiKey } from '../claude/providers.js';
+import { routeSecret } from '../api-keys.js';
 import { rejectsUsageOption, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 
 type JsonObject = Record<string, any>;
@@ -294,10 +295,9 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const sharedKey=providerId.startsWith('_key_')||!!provider?.fields.upstreamId;
     if(sharedKey&&(!provider?.enabled||!Array.isArray(provider.fields.models)||!provider.fields.models.includes(request.body?.model)))
       return reply.code(403).send({error:{message:'Key 或模型不可用',type:'invalid_request_error'}});
-    if (providerId.startsWith('_claude_') || (sharedKey && provider?.fields.protocol==='anthropic_messages')) {
-      const sourceId = providerId.slice(8);
-      const source = sharedKey ? provider : readAgentManagement('claude').providers.find(item => item.id === sourceId && item.enabled);
-      const apiKey = sharedKey ? providerApiKey(providerId) : claudeProviderApiKey(sourceId);
+    if (provider?.fields.protocol==='anthropic_messages') {
+      const source = provider.enabled ? provider : undefined;
+      const apiKey = sharedKey ? providerApiKey(providerId) : routeSecret(providerId);
       if (!source || typeof source.fields.baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { message: 'Claude Provider 不可用', type: 'invalid_request_error' } });
       let body: JsonObject;
       try {

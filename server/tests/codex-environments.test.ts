@@ -1,3 +1,4 @@
+import {engineAccessRoutes} from '../src/routes/engine-access.js';
 import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import * as usageReports from '../src/services/agents/codex/usage-reports.js';
@@ -33,7 +34,7 @@ describe('Codex account environments and platform ACLs',()=>{
   cookies={other:'agentmanager_session='+createSession(other.id),owner:'agentmanager_session='+createSession(owner.id),admin:'agentmanager_session='+createSession(admin.id)};
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','Project','/tmp/fixture-project',?)").run(owner.id);
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin.id});
-  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
+  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(engineAccessRoutes,{prefix:'/api'});await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionEnvironmentRoutes,{prefix:'/api'});
   await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
@@ -63,6 +64,12 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(shared).toEqual(Array(4).fill(expect.objectContaining({name:'one.invalid · gpt',access:'inherit'})));
   expect(new Set(before.map(row=>row.key_group_id).filter(Boolean)).size).toBe(3);
   expect(before.find(row=>row.id==='provider:_claude_second')).toMatchObject({grant_id:'claude-provider:second'});
+  // Forwarded rows have no independent grant. A successful write must change the effective policy.
+  const grant=(id:string)=>app.inject({method:'PUT',url,headers:{cookie:cookies.admin},payload:{entries:[{id,access:'deny'}]}});
+  expect((await grant('provider:_claude_second')).statusCode).toBe(400);
+  expect((await grant('claude-provider:second')).statusCode).toBe(200);
+  expect((await read()).filter(row=>row.access==='deny').map(row=>row.id).sort()).toEqual(['claude-provider:second','provider:_claude_second']);
+  await app.inject({method:'PUT',url,headers:{cookie:cookies.admin},payload:{entries:[{id:'claude-provider:second',access:'inherit'}]}});
   const id=shared.find(row=>row.source_agent_id==='pi')!.id;
   const result=await app.inject({method:'PUT',url,headers:{cookie:cookies.admin},payload:{entries:[{id,access:'deny'}]}});
   expect(result.statusCode).toBe(200);

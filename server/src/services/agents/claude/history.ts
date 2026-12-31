@@ -1,9 +1,9 @@
-import { claudeRequestUsage } from './usage.js';
+import { messagesRequestUsage } from '../messages-usage.js';
 import { isEngineHistory } from '../../../shared/conversation-context.js';
 import { claudeKnowledgeUpdate, decodeClaudeText } from "./text.js";
 import { createHash } from "node:crypto";
 import { claudeErrorCode } from "./errors.js";
-import { conversationQuestionReply } from "../../conversation-interactions.js";
+import { conversationQuestionReply } from "../../conversation-question-reply.js";
 import { conversationMessageId } from "../../conversation-reader.js";
 import type { AgentHistoryRecord, AgentMessage } from "../types.js";
 export function claudeRecordLimit(buffer: Buffer) {
@@ -159,7 +159,7 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
       : typeof entry.uuid === "string"
         ? entry.uuid
         : undefined;
-  const usage = extracted.role === "assistant" ? claudeRequestUsage(message.usage) : null;
+  const usage = extracted.role === "assistant" ? messagesRequestUsage(message.usage) : null;
   const imageDigests = options?.attachmentDigests && images.length && images.length <= 8 && images.every(
     block => block.source?.type === 'base64' && typeof block.source.data === 'string' && block.source.data.length > 0,
   ) ? images.map(block => createHash('sha256').update(block.source.data, 'base64').digest('hex')) : undefined;

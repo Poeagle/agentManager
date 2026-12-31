@@ -1,5 +1,5 @@
 import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
-import { claudeRequestUsage, tokenCount as count } from './usage.js';
+import { messagesRequestUsage, tokenCount as count } from '../messages-usage.js';
 import type { AgentSessionFactsPort, CacheWriteTokens, NativeRequestFact, NativeSessionFact } from '../session-facts.js';
 import { factId, factString, nativeItemId, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
 import { statisticsFiles } from '../statistics-inventory.js';
@@ -226,7 +226,7 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
       current.visible ||= visible;
       current.model = factString(message.model, 120) ?? current.model;
       current.speed = factString(message.usage?.service_tier ?? message.service_tier, 120) ?? current.speed;
-      const usage=claudeRequestUsage(message.usage);
+      const usage=messagesRequestUsage(message.usage);
       if(usage){
         current.tokens=usage;
         const writes=message.usage.cache_creation_input_tokens??0;

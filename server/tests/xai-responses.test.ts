@@ -1,10 +1,10 @@
+import {isXaiResponsesHost} from '../src/services/agents/responses-endpoint.js';
 import { expect, it } from 'vitest';
 import {
   adaptXaiResponsesBody,
   codexEngineBaseUrl,
   codexXaiBridgeLaunchArgs,
   createXaiRewriteState,
-  isXaiResponsesHost,
   restoreXaiResponsesPayload,
   rewriteXaiEvent,
 } from '../src/services/agents/codex/xai-responses.js';

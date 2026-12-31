@@ -1,6 +1,7 @@
 import {grokCredentialConfigured} from './grok-subscription.js';
 import {geminiCredentialConfigured} from './gemini-subscription.js';
-import {credentialOwner,sealed as storedSecret,library,sealedApiSecret,storedWalletIdentity,walletIdentity} from '../api-keys.js';
+import {legacyOwner} from '../legacy-provider-bindings.js';
+import {routeSecret,credentialOwner,sealed as storedSecret,library,sealedApiSecret,storedWalletIdentity,walletIdentity} from '../api-keys.js';
 import {loadEnvironmentModelCatalog} from './controls.js';
 import {createHash} from 'crypto';
 import {statSync} from 'fs';
@@ -27,8 +28,7 @@ function sourceProvider(e:ReturnType<typeof getCodexEnvironment>){
 }
 function sourceIdentity(id:string,e=getCodexEnvironment(id),p=sourceProvider(e)):string {
  const provider=e.kind==='native'?'native':e.provider;
- const sealed = provider?.startsWith('_claude_') ? storedSecret('claude',provider.slice(8))
-   : provider ? storedSecret('codex',provider) : '';
+ const sealed = provider ? storedSecret(...legacyOwner(provider)) : '';
  const envKey=e.kind==='native'?nativeCodexConnectionConfig().envKey:p?.fields.envKey;
  const env=typeof envKey==='string'?process.env[envKey]||'':'';
  // Rate snapshots change independently of the wallet and model catalogue.
@@ -113,7 +113,7 @@ async function apiConfig(id:string,runtime?:{providerId:string;base:string;envke
  if(e.kind==='provider'){
   const p=runtimeProviders('codex').find(p=>p.id===e.provider);
   const env=typeof p?.fields.envKey==='string'?p.fields.envKey:'';
-  return {base:typeof p?.fields.baseUrl==='string'?p.fields.baseUrl:'',providerId:e.provider||'',key:e.provider?.startsWith('_claude_')?(await import('../claude/providers.js')).claudeProviderApiKey(e.provider.slice(8)):providerApiKey(e.provider!)||(env?process.env[env]||'':'')};
+  return {base:typeof p?.fields.baseUrl==='string'?p.fields.baseUrl:'',providerId:e.provider||'',key:e.provider?.startsWith('_claude_')?routeSecret(e.provider):providerApiKey(e.provider!)||(env?process.env[env]||'':'')};
  }
  const home=e.connection?.codexHome||'';
  const input=JSON.stringify({home,runtime_provider:runtime?.providerId||'',envkey:runtime?.envkey||''});
@@ -154,10 +154,9 @@ function sampleKey(base:string,key:string,round?:WalletRound){
 }
 
 function billingOwner(provider:ReturnType<typeof sourceProvider>){
- if(provider?.id.startsWith('_claude_'))return {agent:'claude',id:provider.id.slice(8)};
  const [agent,id]=provider?.id.startsWith('_key_')
    ? credentialOwner(String(provider.fields.sourceAgent||library),String(provider.fields.sourceId||provider.id))
-   : credentialOwner('codex',provider?.id??'native');
+   : credentialOwner(...legacyOwner(provider?.id??'native'));
  return {agent,id};
 }
 

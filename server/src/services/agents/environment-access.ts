@@ -1,5 +1,5 @@
 import {getDb} from '../../db/index.js';
-import {getAgent,sessionAgentId} from './registry.js';
+import {agentDescriptors,getAgent,sessionAgentId} from './registry.js';
 
 export interface EnvironmentRecord {id:string;agent_id:string;name:string;kind:string;enabled:number;config:string;allowed_user_ids:string|null}
 // The execution index checks many bindings per page. Reuse only the SQL
@@ -82,4 +82,14 @@ export function watchSessionEnvironment(sessionId:string,userId:string,onChanged
  const original=read();
  const check=()=>{const next=read();if(!next||isRetiredEnvironment(next.agent_environment_id)||!canUseSessionEnvironment(next,userId)||next.agent_environment_id!==original?.agent_environment_id||next.native_session_id!==original?.native_session_id)onChanged();};
  environmentListeners.add(check);return ()=>{environmentListeners.delete(check);};
+}
+
+export function managedEnvironments() {
+  const seen = new Set<string>();
+  return agentDescriptors().flatMap(({id:agent_id})=>
+    (getAgent(agent_id).environment?.grantTargets?.() ?? []).map(({id,name,kind,enabled})=>{
+      if (!id || seen.has(id)) throw Error('环境授权标识无效或冲突');
+      seen.add(id);
+      return {agent_id,id,name,kind,enabled};
+    }));
 }

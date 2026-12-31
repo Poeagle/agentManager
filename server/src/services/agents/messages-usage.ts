@@ -1,9 +1,9 @@
-import type { SessionTokens } from '../session-facts.js';
+import type { SessionTokens } from './session-facts.js';
 
 export const tokenCount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
-export function claudeRequestUsage(value: unknown): SessionTokens | null {
+export function messagesRequestUsage(value: unknown): SessionTokens | null {
   if (!value || typeof value !== 'object') return null;
   const usage = value as Record<string, unknown>;
   const iteration = Array.isArray(usage.iterations) && usage.iterations.length === 1 ? usage.iterations[0] : null;

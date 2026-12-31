@@ -1,6 +1,6 @@
 import {currentCodexEngine} from './engine-context.js';
 import type {CodexRuntime,CodexState} from './runtime.js';
-import {conversationQuestionReply} from '../../conversation-interactions.js';
+import {conversationQuestionReply} from './interactions.js';
 
 // Reuse existing native subscriptions and submission acknowledgements. Never
 // infer delivery from a browser optimistic message or add a polling connection.

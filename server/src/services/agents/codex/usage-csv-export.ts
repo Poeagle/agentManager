@@ -158,7 +158,9 @@ export function drainPreparedUsage(){
  }
 }
 
-export function reportPreview(account:string){
+// Undefined means there is no pending publication. Null invalidates this
+// target until the next collection establishes the current source.
+export function reportPreview(account:string,source:string){
  const db=getDb();
  if(!accountIndex(db.name))return;
  const entry=db.prepare('SELECT token,body FROM account_ram.report_preview WHERE account=? AND body IS NOT NULL')
@@ -167,6 +169,7 @@ export function reportPreview(account:string){
  const preview=JSON.parse(entry.body) as UsagePreview;
  const base=dailyManifest(account);
  if(!base||base.digest!==preview.base)throw Error('Stale usage preview');
+ if(base.source!==source||preview.snapshot.source!==source)return null;
  const {checkpoint,meter}=preview.snapshot;
  const manifest:Manifest={...base,preview,checkpoint:checkpoint??null,meter,digest:entry.token,
   liveFrom:Math.floor(Date.parse(checkpoint!)/60000)*60000};

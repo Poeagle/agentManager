@@ -43,7 +43,7 @@ import {broadcastEphemeral,subscribe} from '../services/event-store.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
 import {decorateConversationAttachments,rememberConversationAttachments,formatConversationInput,nativeConversationInput,validateConversationAttachments,validateConversationAnswerAttachments} from '../services/conversation-attachments.js';
 import {observeConversationFile} from '../services/conversation-file-stream.js';
-import {ConversationRetryManager,RetrySuperseded} from '../services/conversation-retry.js';
+import {ConversationRetryManager,retryTarget,RetrySuperseded} from '../services/conversation-retry.js';
 import type {AccountHandoffReason} from '../shared/quota-handoff-progress.js';
 import {canTryAnotherHandoffAccount,matchesQuotaHandoff,quotaHandoffEvent,quotaHandoffFailureMessage,readQuotaHandoffProgress,resumeQuotaFailedTurn,switchExhaustedConversation} from '../services/conversation-quota-handoff.js';
 import {readActivityCommand,type ConversationActivity} from '../services/conversation-activity.js';
@@ -96,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.87.0',
+    version:'7.88.0',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -540,8 +540,8 @@ export function getAgentApiContract() {
         errors:{403:'Environment or Agent API read permission denied',404:'Session or environment not found'}},
       {category:'Session control',method:'GET',path:'/api/sessions/:id/environments', resource: 'session', operations: ['environments'],description:'List available environments for the owned session with environment switching support. Controllable Codex system accounts include system_username for matching an account given by its OS name.',
         response:{current:'Current environment ID',history_mode:'copy, fresh or full',preserve_settings:'Whether model and effort may both be omitted',environments:'Available environment IDs, labels, control eligibility and system_username when authorized. Equivalent API Key bindings appear once, preserving the current ID'}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment', resource: 'session', operations: ['switch_environment'],description:'Switch a session to an authorized environment through the dashboard session API. Pass the environment ID unchanged from the session list, including shared Key routes. Read the target model snapshot first. When Codex has no models in the snapshot, use session.preflight once for the chosen target before stopping or switching. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
-        request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required unless preserve_settings is true and expected_native_id is supplied.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding and require an idle source. Required for full history migration. Codex requires this field when preserving model and effort.'}}},
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment', resource: 'session', operations: ['switch_environment'],description:'Switch a session to an authorized environment through the dashboard session API. Pass the environment ID unchanged from the session list, including shared Key routes. Read the target model snapshot first. When the snapshot has no models and is not ready, use session.preflight once for the chosen target before stopping or switching. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
+        request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required unless preserve_settings is true and expected_native_id is supplied.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false,description:'Pass the selected catalog model provider unchanged when present, regardless of selector type.'},expected_native_id:{type:'string',required:false,description:'Compare the current native binding and require an idle source. Required for full history migration. Codex requires this field when preserving model and effort.'}}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation', resource: 'session', operations: ['new_conversation'],keywords:['新开自动切号','原模型当前不可用','新会话备用订阅账号','fresh conversation automatic account fallback'],description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. On a confirmed Codex subscription rejection or unavailable model, an implicit environment can switch to an authorized subscription that can create the same model and effort. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
         request:{brief_check_input:{type:'string',required:false,description:'Browser cookie only. With brief=true and expected_native_id, check the exact prepared text (up to 64 KiB) on the fresh session. No attachments, batches or submission.'},preparation_ms:{type:'integer',required:false,description:'Optional client-measured preparation time in milliseconds (0–120000), only with brief=true. Added to the displayed handoff duration.'},brief:{type:'boolean',required:false,description:'Mark a prepared brief handoff in the browser timeline. This flag does not import or send messages.'},preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
         response:{send_guard:'Optional fresh input-check for brief_check_input. When absent, call input-check separately. Never repeat a successful switch.',session:'Fresh platform session with a new native identity and its environment',account_handoff:'Present after automatic account fallback, with the verified native_id and environment_id',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'},
@@ -1165,7 +1165,7 @@ export function getAgentApiContract() {
       },
     ],
     tips: [
-      'Engine permissions: use user.codex_accounts with path_params.id. Display shared API Keys once per key_group_id. Edit each binding by grant_id when present, otherwise id.',
+      'Engine permissions: use user.codex_accounts with path_params.id for all registered grant targets. Read agent_id from each entry. Display shared API Keys once per key_group_id. Edit each binding by grant_id when present, otherwise id. Forwarded IDs are rejected with 400.',
       'Reviewed sharing: GET /api/sessions/:id/access. For requires_review=true, confirm the excerpt with the creator, then PUT /api/sessions/:id/access/:userId with '+JSON.stringify({level:'read',shared_history:'Approved excerpt'})+'. The recipient opens shared_session_id.',
       'Agent Docs lookup: a launched agent can discover the exact contract with GET /api/agent-docs/apis?resource=scheduled_task&operation=runs. Use the credential stated for the selected operation.',
       'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',
@@ -1205,19 +1205,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     await stopStandbys();
     for(const descriptor of agentDescriptors())await getAgent(descriptor.id).stream.shutdown?.();
   });
-  const retryAgent=(nativeId:string)=>{
-    const rows=getDb().prepare('SELECT * FROM sessions WHERE native_session_id=? OR codex_session_id=? OR claude_session_id=?').all(nativeId,nativeId,nativeId) as import('../services/session-manager.js').Session[];
-    const providers=new Set(rows.map(row=>agentForSession(row).descriptor.id));if(providers.size!==1||!rows.length)throw Error('重试目标不明确');
-    const session=rows[0];return {adapter:agentForSession(session),context:sessionAgentContext(session)};
-  };
   const retries=new ConversationRetryManager(getDb(),{quotaHandoff:{
     matches:(id,error)=>{const session=getSession(id);return !!session&&matchesQuotaHandoff(session,error);},
     run:(job,current)=>resumeQuotaFailedTurn(job,current,recordChannelContinuation),
-  },inspect:native=>retryAgent(native).adapter.retry.inspect(native),start:async(native,failed,client,job,sourceClients)=>{
-    const adapter=retryAgent(native).adapter;
+  },start:async(native,failed,client,job,sourceClients)=>{
+    const {adapter,context}=retryTarget(getDb(),job.session_id,native);
     const rollback=recordChannelContinuation(job,sourceClients,native);
     const rollbackSchedule=prepareScheduledInputContinuation(job.session_id,sourceClients,client)?.();
-    try{return await adapter.retry.start(native,failed,client);}
+    try{return await adapter.retry.start(context,failed,client);}
     catch(error){
       if(error instanceof RetrySuperseded||(error as {submission?:string}|null)?.submission==='rejected'){
         rollback?.();
@@ -1225,9 +1220,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       }
       throw error;
     }
-  },observe:(native,emit,onFailure)=>{const {adapter,context}=retryAgent(native);return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);},allowed:(id,userId,nativeId)=>{
+  },allowed:(id,userId,nativeId)=>{
     const session=getSession(id);
-    return !!session&&agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId&&session.status==='running'&&canAccessAgentSession(userId,id)&&userHasPermission(userId,'agent_api','write');
+    if(!session||session.status!=='running')return false;
+    try {
+      return agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId
+        &&userCanUseSessionTool(userId,id,sessionAgentId(session),normalizeMode(session.mode),'write')
+        &&userHasPermission(userId,'agent_api','write');
+    } catch { return false; }
   }});
   const monitorBinding=(session: ReturnType<typeof getSession>)=>{
     if(!session?.created_by_user_id||!agentForSession(session).descriptor.capabilities.retry)return;

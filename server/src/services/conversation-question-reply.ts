@@ -15,15 +15,9 @@ export function questionReplyReference(answers: ConversationQuestionReply[]): st
   const key=JSON.stringify(answers.map(answer=>[answer.question_id,answer.answer]));
   return 'native:question-'+createHash('sha256').update(key).digest('hex').slice(0,40);
 }
-/** Match Codex's complete reply envelope. It resolves the same question in
- * other attached clients; quoted/partial JSON remains ordinary user text. */
-export function conversationQuestionReply(text:string,repairNativeImages=false):{text:string;answers:ConversationQuestionReply[]}|undefined {
-  // Older platform uploads inserted editor image spans into the JSON wrapper.
-  // Repair only when the native input independently contains an actual image;
-  // ordinary text and quoted envelopes keep the strict default interpretation.
-  if(repairNativeImages)return conversationQuestionReply(text)??conversationQuestionReply(text.replace(/\[Image #\d+\]/g,''));
+// Platform reply envelope emitted by web and channel clients, also present in archived transcripts.
+export function conversationQuestionReply(text:string):{text:string;answers:ConversationQuestionReply[]}|undefined {
   let value=text.trim();
-  if(value.startsWith('# Context from my IDE setup:\n')) {const marker='\n## My request for Codex:\n',offset=value.lastIndexOf(marker);if(offset<0)return;value=value.slice(offset+marker.length).trim();}
   if(!value.startsWith(start))return;
   const boundary=value.lastIndexOf(end);if(boundary<start.length)return;
   // Native image spans and file references are appended to the user input.

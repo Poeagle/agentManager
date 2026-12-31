@@ -1,7 +1,8 @@
+import type {ConversationAsyncQuestion} from '../../conversation-interactions.js';
 import { open } from 'fs/promises';
 import {codexUserText} from './text.js';
 import {codexRecordLimit} from './history.js';
-import { conversationAsyncQuestions, conversationQuestionReply, type ConversationAsyncQuestion } from '../../conversation-interactions.js';
+import { conversationAsyncQuestions, conversationQuestionReply } from './interactions.js';
 
 export interface PendingQuestionGroup { id: string; questions: ConversationAsyncQuestion[]; timestamp: string | null; turn_id?: string }
 interface Cursor { inode: number; offset: number; mtime: number; partial: Buffer; skipping: boolean; latestCall: string | null; groups: Map<string, PendingQuestionGroup>; answered: Set<string> }

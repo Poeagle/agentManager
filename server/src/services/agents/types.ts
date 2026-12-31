@@ -826,9 +826,9 @@ export interface AgentRetrySnapshot {
 }
 export interface AgentRetryPort {
   retryable(error: unknown): boolean;
-  inspect(nativeId: string): Promise<AgentRetrySnapshot>;
+  inspect(context: AgentContext): Promise<AgentRetrySnapshot>;
   start(
-    nativeId: string,
+    context: AgentContext,
     failedTurnId: string,
     clientId: string,
   ): Promise<string>;
@@ -855,6 +855,8 @@ export interface SessionEnvironmentPort {
 }
 
 export interface AgentEnvironmentPort {
+  /** Independently grantable accounts. IDs share the platform grant namespace. */
+  grantTargets?(): Array<{id:string;name:string;kind:string;enabled:boolean}>;
   /** Account changes on the bound engine. Cross-engine migration has a separate lifecycle. */
   session?: SessionEnvironmentPort;
   choices?(userId:string): Array<{id:string;name:string;models:string[];defaultModel:string;api_key_id?:string;reasoning_efforts?:Record<string,string[]>}>;

@@ -47,8 +47,8 @@ function subscriptionSources(user?: string, only?: string) {
 
 // Usage readers have no launch model cache. Resolve historical bindings from
 // the same persisted account identity and grants on every connection.
-export function subscriptionUsageProviders(user: string) {
-  return subscriptionSources(user).map(({ alias, name }) => ({ id: '_codex_' + alias, name }));
+function subscriptionUsageProviders(user: string) {
+  return subscriptionSources(user).map(({ alias, name }) => ({ id: alias, name }));
 }
 
 export function subscriptionAccounts(user?: string, only?: string) {
@@ -69,9 +69,9 @@ export function subscriptionAccounts(user?: string, only?: string) {
 
 type Json = Record<string, any>;
 
-export function subscriptionProviders(): StoredProvider[] {
+function subscriptionProviders(): StoredProvider[] {
   return subscriptionAccounts().map(({ alias, name, catalog }) => ({
-    id: '_codex_' + alias,
+    id: alias,
     name,
     kind: 'shared',
     enabled: true,
@@ -366,6 +366,9 @@ export async function sendSubscription(
 // Only cross-engine inference goes through this adapter. A native Codex
 // session stays on its own account engine, with its original login lifecycle.
 export const codexAccounts: AccountSource = {
+  sharedProviders:subscriptionProviders,
+  usageProviders:subscriptionUsageProviders,
+  accountName:binding=>subscriptionAccounts(undefined,binding.slice(9))[0]?.accountName,
   accepts: binding=>binding.startsWith('provider:_sub_'),
   choices: (user,only) => subscriptionAccounts(user,only?.slice(9)).map(
     ({alias,name,accountName,catalog})=>({

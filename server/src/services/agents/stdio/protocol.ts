@@ -81,7 +81,4 @@ export interface Driver {
   steer?(rpc: Rpc, text: string, images: ConversationImage[], accept: () => void): Promise<void>;
   cancel?(rpc: Rpc, remote: string): void;
 }
-export function decision(value: Json) {
-  if (!['accept', 'decline', 'cancel'].includes(value.decision)) throw Error('请选择允许本次、拒绝或取消');
-  return value.decision;
-}
+export {approvalDecision as decision} from '../../conversation-interactions.js';

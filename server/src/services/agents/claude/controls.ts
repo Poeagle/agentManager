@@ -7,7 +7,7 @@ import type { Stats } from 'node:fs';
 import { join } from 'path';
 import { resolveClaudeDir } from './archive.js';
 import { publicTokenCounters, tokenFields } from '../../conversation-usage.js';
-import { claudeRequestUsage } from './usage.js';
+import { messagesRequestUsage } from '../messages-usage.js';
 import type { SessionTokens as Usage } from '../session-facts.js';
 import type { AgentCompaction } from '../events.js';
 import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from '../types.js';
@@ -171,7 +171,7 @@ async function metadata(context: AgentContext) {
                     state.model = model;
                     state.modelAt = record.timestamp || null;
                 }
-                const usage = claudeRequestUsage(record.message?.usage);
+                const usage = messagesRequestUsage(record.message?.usage);
                 if (usage) {
                     const id = record.message.id || record.uuid;
                     const prior = state.requests.get(id);

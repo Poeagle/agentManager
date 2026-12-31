@@ -66,7 +66,7 @@ export function ConversationEnvironmentSelector({
       const expectedNativeId = await beforeTransfer?.() ?? nativeId;
       const { session } = await api.sessionEnvironments.transfer(sessionId, {
         environment_id: environmentId, model: model.model, effort: agent.capabilities.effort ? effort : '',
-        ...(!providerSelector && model.provider && { provider: model.provider }),
+        ...(model.provider && { provider: model.provider }),
         ...(expectedNativeId && { expected_native_id: expectedNativeId }),
       });
 
@@ -94,7 +94,7 @@ export function ConversationEnvironmentSelector({
       onWorkingChange?.(false);
       setTarget('');
     }
-  }, [agent.capabilities.effort, beforeTransfer, busy, client, currentEffort, currentModel, providerSelector, nativeId, onTransferred, onWorkingChange, sessionId]);
+  }, [agent.capabilities.effort, beforeTransfer, busy, client, currentEffort, currentModel, nativeId, onTransferred, onWorkingChange, sessionId]);
 
   useEffect(() => {
     if (!active || !requested || !query.data || busy || transferring.current) return;

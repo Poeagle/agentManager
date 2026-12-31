@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { OperationStatus } from "../src/components/AgentManagementPanel";
+import { OperationStatus } from "../src/components/ProviderEditorFields";
 
 describe("Agent management operation status", () => {
   it("uses completed wording after a busy operation succeeds", () => {
