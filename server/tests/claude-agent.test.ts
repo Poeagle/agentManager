@@ -60,6 +60,30 @@ describe('Claude feature implementation without starting a CLI',()=>{
   saveClaudeSessionModelPreference(context,{model,effort:''});
   expect((await read(context)).usage?.window).toBe(200000);
  });
+ it('does not warm a previously settled Claude thread with a pending multimodal input or partial record', async () => {
+  database = createTestDatabase();
+  const runtime = ensureClaudeRuntime(native, '/fixture', undefined, undefined, true);
+  vi.spyOn(runtime, 'needsPrewarm').mockReturnValue(true);
+  const warm = vi.spyOn(runtime, 'prewarm').mockResolvedValue(undefined);
+  const path = join(paths.directory, native+'.jsonl');
+  const finished = record({type:'assistant', timestamp:'2026-11-04T00:59:00Z',message:{stop_reason:'end_turn'}});
+  const pending = record({type:'user',timestamp:'2026-11-04T01:00:00Z',message:{content:[{type:'text',text:'next'}]}});
+  const {getAgent} = await import('../src/services/agents/index.js');
+  const hint = () => getAgent('claude').lifecycle.warmInput!(context, () => true);
+  await hint();
+  writeFileSync(path, finished + pending.slice(0, 12));
+  await hint();
+  writeFileSync(path, finished + pending);
+  await hint();
+  writeFileSync(path, finished + '{bad record}\n');
+  await hint();
+  writeFileSync(path, finished + record({type:'user',message:{content:'x'.repeat(525000)}}));
+  await hint();
+  expect(warm).not.toHaveBeenCalled();
+  writeFileSync(path, finished);
+  await hint();
+  expect(warm).toHaveBeenCalledTimes(1);
+ });
  it('checks unchanged usage without reopening history and detects replacement and removal',async()=>{
   const {open}=await import('fs/promises');
   const {renameSync}=await import('fs');

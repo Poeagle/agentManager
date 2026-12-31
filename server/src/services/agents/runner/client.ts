@@ -21,13 +21,6 @@ export function remoteAdapter(adapter: AgentAdapter, transport: RunnerTransport)
       [group]: {
         ...port,
         [name]: (context: AgentContext, ...args: unknown[]) => {
-          const timing = context.inputTiming;
-          // performance.now() is process-relative.
-          if (timing)
-            context = {
-              ...context,
-              inputTiming: { ...timing, receivedAt: timing.receivedAt + performance.timeOrigin },
-            };
           return transport.call({ agent, op: method, context, args });
         },
       },
@@ -84,6 +77,10 @@ export function remoteAdapter(adapter: AgentAdapter, transport: RunnerTransport)
     },
   });
   result.lifecycle = { ...result.lifecycle, drainForShutdown: undefined, hasActiveTurns: undefined };
+  if (adapter.lifecycle.warmInput) {
+    result.lifecycle.warmInput = (context, check) =>
+      transport.call<void>({ agent, op: 'warmInput', context, args: [] }, check);
+  }
   if (adapter.launch.idlePool)
     result.launch = {
       ...result.launch,
@@ -109,7 +106,8 @@ export function remoteAdapter(adapter: AgentAdapter, transport: RunnerTransport)
   return result;
 }
 
-export function installRunner(transport = new RunnerTransport()) {
+export function installRunner(logger: import('fastify').FastifyBaseLogger) {
+  const transport = new RunnerTransport(undefined, ({ fields, message }) => logger.info(fields, message));
   const adapters = agentDescriptors()
     .map(({ id }) => getAgent(id))
     .filter((a) => a.lifecycle.hasActiveTurns);

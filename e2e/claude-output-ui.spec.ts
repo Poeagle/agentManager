@@ -91,6 +91,11 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   runtime('running',1);
   await expect(row.getByRole('img',{name:/运行中 · 原生执行记录/})).toBeVisible();
   const stamp=new Date().toISOString();
+  if (agent === 'claude') {
+    push({type:'snapshot',messages:[{id:'u',role:'user',text:'Inspect the project',timestamp:stamp}],
+      activities:[],busy:true,turn_id:'turn',started_at:stamp,stage:'answering',progress_label:'正在生成工具参数'});
+    await expect(page.getByText('正在生成工具参数')).toBeVisible();
+  }
   push({type:'snapshot',messages:[
     {id:'u',role:'user',text:'Inspect the project',timestamp:stamp},
     {id:'live-thinking',role:'assistant',turn_id:'turn',phase:'commentary',text:'',timestamp:stamp,content_blocks:[
@@ -104,6 +109,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(live.getByLabel(`${agentLabel} 的思考过程`)).toBeVisible();
   await expect(live.locator('.session-chat-thinking-preview')).toHaveText('I am checking the current files.');
   await expect(live.getByText('Read',{exact:true})).toBeVisible();
+  await expect(page.getByText('正在生成工具参数')).toHaveCount(0);
   await expect(live.locator('.session-chat-progress-entry').filter({hasText:'Read'}).locator('.session-chat-progress-marker svg'))
     .toHaveCSS('color', 'rgb(166, 56, 29)');
   push({type:'snapshot',messages:[

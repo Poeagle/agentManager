@@ -95,13 +95,15 @@ Claude Code 通过本机 Messages 桥直连共享 API 时，平台根据已授�
 
 Claude Code 流式接收工具时，Responses 在 `response.output_item.done` 提供完整调用后逐个校验并交付，按调用 ID 去重，终帧补齐仅在快照出现的调用。Chat Completions 在 `finish_reason` 确认调用结束后交付，截断参数不执行。文本和工具块按流中顺序发出。用量复用同一遍事件解析，每次请求最多记一次有效回执。尾帧失败仍报告错误。
 
-Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
+Claude Code 通过共享账号启动空白新会话时可提前打开空输入流。受管共享账号新建原生会话时通过 SDK `title` 指定 `AgentManager` 和原生 ID 前八位，避免自动标题额外发送首轮提示。恢复已有会话沿用其原生标题。管理员所有者在前台操作时，网页通过 `fresh_interest` 提示 `lifecycle.warmInput` 预热当前已绑定会话。Claude 只在共享账号、已有运行时且原生历史确认上一轮结束时恢复空输入流。异步准备后，宿主通过原连接请 Web 端复核浏览器会话、权限和绑定。核验超时或连接关闭时放弃预热。预热不提交输入或修改对话历史。网页可见且持续连接时每 4 分钟续期。只有新进程或收到成功 `result` 的进程才可留待同一原生会话使用。空闲时暂停模型网关授权，最多保留 4 个空闲进程，5 分钟后释放。后续输入重新解析权限和环境，核对账号、平台身份、模型、技能目录和 SDK 配置后才恢复相同连接。显式压缩、错误、中断、停止、服务退出和不兼容切换释放进程。空闲监听复用同一个 SDK 迭代器，进程退出后下一次输入可按历史恢复。
 
-`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。
+`Agent input timing` 按输入 `reqId` 记录服务端接收至预检、队列等待、准备、进入适配器前累计时间、适配器提交和回执前总时间，Claude 另记工具上下文和账号解析。`Claude bridge timing` 的 `inputReqId` 关联触发本轮的输入，`inputToSdkMs` 从服务端收到输入计至投递 SDK 输入流，含排队。`sdkReused` 表示使用了预热或上一轮的进程。并发请求使用独立的原生消息 ID，按 SDK 返回的主会话文本增量匹配，`Claude first text timing` 记录代理写出至 SDK 返回、适配器发布和服务端收到输入至首次发布的毫秒数。轮内插入沿用当前执行轮的关联。独立宿主将输入时间转换到宿主时钟，提交回执带回工具和账号计时。代理和首字计时通过宿主连接送回 Web 日志，首字计时截至宿主发布，未含浏览器接收和渲染。Web 断开或宿主通道积压时可缺少对应日志。
 
 `Claude first text timing` 在写出首字时冻结本次请求的读写计数。`inputToFirstTextMs` 分解为 `inputToSdkMs`、`sdkToBridgeMs`、`upstreamWaitMs`、`backpressureMs`、`bridgeProcessMs`、`bridgeToSdkMs` 和 `sdkPublishMs`。`upstreamWaitMs` 累加响应头等待和到首字为止的流读取等待，含网络、上游网关、模型和本地异步唤醒时间。`bridgeProcessMs` 包括首字之前的鉴权、转换、流事件处理和写出。遇到多次模型调用时，`sdkToBridgeMs` 包含此前的调用和工具执行时间。
 
 本机代理每次向转换目标发起请求后，结束时以 `info` 记录一条 `Claude bridge timing`，通过 `reqId` 关联 HTTP 日志。同一 SDK 轮的各请求用 `sdkRequestIndex` 标记到达次序，`sdkPrepareMs` 从运行时开始本轮计到投递 SDK 输入流，`sdkToBridgeMs` 从投递输入流 计到请求到达代理。两者都在 `totalMs` 之前。`beforeUpstreamMs` 从 Fastify 收到请求计到首次发出，含鉴权和请求转换。`requestConvertMs` 累计请求映射和直连序列化。`upstreamHeadersMs` 到最终响应头，包含兼容重试，`upstreamBodyWaitMs` 累计等待读取正文，`backpressureMs` 是下游写入暂停。`responseProcessMs` 从收到响应头起扣除这两类等待，含解析、转换、计量和写入。`usageWriteMs` 单列计量写入。`localProcessMs` 为发送前和回包处理之和，`totalMs` 为处理全程。流式 `firstTextMs`、`firstToolMs` 从请求开始计到写入首个文本增量、首个工具块结束事件，对应的 `firstTextForwardMs`、`firstToolForwardMs` 从读到触发该事件的数据块起算。未发生的阶段省略。日志只计服务端时间，客户端收到的增量需用相同上游配对实测。
+
+单次直连且传输事件完整时，`upstreamHeadersMs` 可拆为 `transportReadyMs`（发起到准备写请求头，含连接池等待）、`uploadMs`（写请求到本地发送完毕）、`responseHeadersWaitMs`（发完到收到响应头，含网络、网关和推理）和 `headersDispatchMs`（收到头到 fetch 返回）。兼容重试只记合计。`firstChunkMs` 和 `firstToolDeltaMs` 从代理收到请求计至读到首个非空数据块和首个工具参数增量。共享账号在首个工具参数增量到达时通过 `progress_label` 显示生成进度，完整调用交付或流结束时清除。工具执行仍须等完整调用通过校验。
 
 回传多轮历史时，桥接器省略 `reasoning` 条目中值为 `null` 的 `content` 字段，保留数组内容、摘要和加密推理数据。
 
@@ -345,8 +347,8 @@ Codex 用量采集在适配器中维护请求指纹和复制来源，原生 turn
 ## 账号、重试与原生协议的边界
 
 - 有独立授权对象的引擎实现 `environment.grantTargets`，并在 `canUse`、`canControl` 中执行对应授权。授权 ID 在平台内唯一。复用账号的引擎沿用来源授权。管理页和创建页各自注册原生扩展，换号时保留目录返回的 Provider。启动命令由 `descriptor.launchCommand` 声明。客户端提交首条消息标识，服务端按启动能力传递。
-- 重试按平台会话 ID 读取当前绑定，核对原生 ID 和能力，把上下文交给适配器。错误分类由 `retry.retryable` 决定。原生 RPC、IDE 文本和错误码在适配器内解析，网页与渠道共用平台问答封装。
-- 跨引擎的订阅目录、历史用量来源和请求发送经 `AccountSource` 解析。共享 Key 从凭据存储按路由读取。Messages 用量按协议解码，回执修价由声明 `statistics.repairReceipts` 的适配器执行。已发布的本地桥接地址和凭据用途保留到旧客户端及持久绑定迁移完成。
+- 重试按平台会话 ID 读取当前绑定，在重启恢复和重连前复核写权限、环境授权、原生 ID 和能力，把上下文交给适配器。错误分类由 `retry.retryable` 决定。原生 RPC、IDE 文本和错误码在适配器内解析，网页与渠道共用平台问答封装。
+- 跨引擎的订阅目录、历史用量来源和请求发送经 `AccountSource` 解析。共享 Key 从凭据存储按路由读取。Messages 用量按协议解码，回执修价由声明 `statistics.facts.repairPrices` 的适配器执行。已发布的本地桥接地址和凭据用途保留到旧客户端及持久绑定迁移完成。
 - `server/tests/agent-adapters.test.ts` 逐文件检查适配器之间及共享模块指向原生实现的依赖，组合入口负责装配。注册模拟引擎后测试授权读写、控制、历史、账号切换和原生标识冲突。
 
 ## 新增服务型 Agent 的最小结构

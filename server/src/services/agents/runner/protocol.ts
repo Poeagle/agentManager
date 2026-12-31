@@ -49,9 +49,15 @@ export type Operation =
   | 'activate'
   | 'release'
   | 'links'
-  | 'catalog';
+  | 'catalog'
+  | 'warmInput'
+  | 'interestResult';
 export type Call = { id: number; agent: string; op: Operation; context?: AgentContext; args: unknown[] };
+export type RunnerTiming = { message: string; fields: Record<string, unknown> };
 export type Reply = {
+  checkInterest?: boolean;
+  timing?: RunnerTiming;
+  inputTiming?: Pick<NonNullable<AgentContext['inputTiming']>, 'toolsMs' | 'providerMs'>;
   id: number;
   value?: unknown;
   frame?: AgentStreamFrame;

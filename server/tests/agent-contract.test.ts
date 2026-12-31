@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.86.0');
+    expect(contract.version).toBe('7.87.0');
     expect(contract.tips.join(' ')).toContain('registered grant targets');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/environment')?.request?.provider?.description).toContain('catalog model provider');
     const guard = contract.endpoints.find(endpoint => endpoint.path === '/api/sessions/:id/input-check');
@@ -286,6 +286,8 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('cost.breakdown');
     const stream=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream');
     expect(stream?.description).toContain('Browser-only optional fresh_interest');
+    expect(stream?.description).toContain('currently bound idle Claude SDK');
+    expect(stream?.description).toContain('before the first validated tool call');
     expect(stream?.description).toContain('tool_command_result');
     expect(stream?.description).toContain('write_preview');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation' && e.method==='GET')).toMatchObject({

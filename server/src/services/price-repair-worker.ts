@@ -22,8 +22,7 @@ async function repair() {
   let changed = 0;
   for (const {id} of agentDescriptors()) {
     if (controller.signal.aborted) break;
-    const {facts,repairReceipts} = getAgent(id).statistics;
-    if (repairReceipts) changed += await repairReceipts(controller.signal);
+    const facts = getAgent(id).statistics.facts;
     if (!facts?.repairPrices) continue;
     changed += await facts.repairPrices(controller.signal, environment => {
       port.postMessage({agent:id, environment} satisfies PriceRepairReply);

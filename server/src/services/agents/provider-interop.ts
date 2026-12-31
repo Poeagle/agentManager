@@ -12,20 +12,35 @@ export function runtimeProviders(target:string): StoredProvider[] {
   if(!binding)throw Error('引擎未声明历史 Provider 命名空间');
   const prefix=binding.imports??'';
   return [...readAgentManagement(target).providers,
-    ...Array.from(legacySources()).filter(source=>source!==target).flatMap(sharedProviders),
+    ...Array.from(legacySources()).filter(source=>source!==target).flatMap(source=>sharedProviders(source)),
     ...apiSources().map(key=>({...key,id:prefix+key.id}))]
     .map(provider=>forEngine(provider,target));
 }
 
 export function apiProviders(): StoredProvider[] {
   return [...readAgentManagement(apiGrantOwner).providers,
-    ...Array.from(legacySources()).filter(source=>source!==apiGrantOwner).flatMap(sharedProviders),
+    ...Array.from(legacySources()).filter(source=>source!==apiGrantOwner).flatMap(source=>sharedProviders(source)),
     ...apiSources()];
 }
 
-function sharedProviders(source: string): StoredProvider[] {
+// A bound request needs one source. Only list views should walk other engines' catalogs.
+export function boundApiProvider(route: string): StoredProvider | undefined {
+  if (route.startsWith('_key_')) return apiSourceById(route);
+  const [owner,id] = legacyOwner(route);
+  return owner===apiGrantOwner ? apiSourceById(id,owner) : sharedProviders(owner,id)[0];
+}
+
+export function importedProvider(target: string, id: string) {
+  if (!legacyBinding(target)?.imports) return;
+  const provider = sharedProviders(apiGrantOwner, id)[0];
+  return provider && forEngine(provider, target);
+}
+
+function sharedProviders(source: string, only?: string): StoredProvider[] {
   const binding=legacyBinding(source)!;
-  return readAgentManagement(source).providers.flatMap(provider => {
+  const providers = only === undefined ? readAgentManagement(source).providers : [apiSourceById(only,source)];
+  return providers.flatMap(provider => {
+    if (!provider?.fields) return [];
     const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides } = provider.fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
     if (provider.id === binding.native && provider.fields.authMode === 'account') return [];
@@ -58,13 +73,16 @@ export function providerRemoved(agentId: string, providerId: string): boolean {
 export function canUseApiKey(route: string, userId: string, operation: 'use'|'control' = 'use'): boolean {
   const id = route === 'native' ? route : 'provider:' + route;
   if (isRetiredEnvironment(id)) return false;
-  if (route === 'native' && !readAgentManagement(apiGrantOwner).providers.some(p => p.id === route && p.enabled && p.fields.authMode !== 'account')) return false;
+  if (route === 'native') {
+    const native = apiSourceById(route, apiGrantOwner);
+    if (!native?.enabled || native.fields.authMode === 'account') return false;
+  }
   const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
   if (!user) return false;
   const [owner,source]=legacyOwner(route);
   const bindingPrefix=legacyBinding(owner)?.bindingPrefix;
   if (bindingPrefix) {
-    const provider = readAgentManagement(owner).providers.find(p => p.id === source);
+    const provider = apiSourceById(source,owner);
     const binding = bindingPrefix + source;
     return !!provider?.enabled && (user.role === 'admin' || (environmentUserOverride(binding,userId,operation) ?? operation === 'use'));
   }
@@ -84,7 +102,7 @@ export function storedAccountAccess(id:string,userId:string,operation:'use'|'con
   const admin=(getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined)?.role==='admin';
   if(!row && id!=='native' && !id.startsWith('provider:'))return false;
   if(id.startsWith('provider:')&&!id.startsWith('provider:_key_')) {
-    const provider=readAgentManagement(apiGrantOwner).providers.find(p=>p.id===id.slice(9));
+    const provider=apiSourceById(id.slice(9), apiGrantOwner);
     if(!provider||!provider.enabled&&!admin)return false;
   }
   if(admin)return true;

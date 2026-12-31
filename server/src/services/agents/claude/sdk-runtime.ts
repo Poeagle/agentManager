@@ -242,6 +242,7 @@ export class ClaudeRuntime {
   private abort: AbortController | null = null;
   private busy = false;
   private running: Promise<void> | null = null;
+  private generatingTools = 0;
   private stage: AgentStreamSnapshot["stage"] = "idle";
   private turnId: string | null = null;
   private completedTurnId: string | null = null;
@@ -382,6 +383,8 @@ export class ClaudeRuntime {
   }
 
   snapshot(): AgentStreamSnapshot {
+    const generating = this.busy && this.generatingTools > 0 &&
+      ![...this.liveActivities.values()].some(activity => activity.status === 'running');
     return {
       type: "snapshot",
       messages: this.messages
@@ -412,7 +415,8 @@ export class ClaudeRuntime {
       turn_id: this.turnId,
       started_at: this.startedAt,
       completed_at: this.completedAt,
-      stage: this.stage,
+      stage: generating ? 'answering' : this.stage,
+      ...(generating && { progress_label: '正在生成工具参数' }),
     };
   }
   private compactionSummary(message: SDKMessage) {
@@ -959,6 +963,7 @@ export class ClaudeRuntime {
         childEvents.changed(this.id);
       }
     }
+    const previousRetry = this.nativeRetry;
     if (message.type === 'assistant' || message.type === 'tool_progress' ||
         (message.type === 'stream_event' && message.parent_tool_use_id == null &&
           ['content_block_start','content_block_delta'].includes(message.event.type))) this.nativeRetry = null;
@@ -1061,10 +1066,14 @@ export class ClaudeRuntime {
     if (message.type === "stream_event") {
       const event: any = message.event;
       if (event?.type === "message_start") {
-        if (this.currentAssistant) this.finishAssistantEnvelope();
+        const previous = this.currentAssistant;
+        if (previous) this.finishAssistantEnvelope();
         const envelope = this.beginAssistant();
         if (typeof event.message?.id === "string")
           envelope.nativeId = event.message.id;
+        // Opening an empty envelope changes no public state. Avoid a full snapshot
+        // and per-subscriber authorization before the first visible delta.
+        if (!previous) return;
       } else if (event?.type === "message_stop") {
         this.finishAssistantEnvelope();
       } else if (event?.type === "message_delta" && event.delta?.stop_reason === "end_turn" &&
@@ -1146,6 +1155,7 @@ export class ClaudeRuntime {
       ) {
         const envelope = this.assistantEnvelope();
         const value = String(event.content_block.text || "");
+        if (!value && !previousRetry) return;
         if (value) this.appendText(envelope, event.index, value);
       } else if (
         event?.type === "content_block_delta" &&
@@ -1154,6 +1164,7 @@ export class ClaudeRuntime {
       ) {
         const envelope = this.assistantEnvelope();
         const value = String(event.delta.text || "");
+        if (!value && !previousRetry) return;
         if (value) this.appendText(envelope, event.index, value);
       }
       this.publish();
@@ -1332,10 +1343,15 @@ export class ClaudeRuntime {
     });
   }
 
-  private sdkOptions(model?: string, providerEnvironment?: Record<string, string>) {
-    const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
-    const current = this.platformContext;
-    let platformPrefix = this.systemPlatformInstructions ?? '';
+  private sdkOptions(model?: string, providerEnvironment?: Record<string, string>, platform?: Partial<AgentContext>, prefix?: string) {
+    const environment = platform?.platformToolEnvironment ?? this.platformToolEnvironment;
+    const directories = platform ? platform.platformSkillDirectories ?? [] : this.skillDirectories;
+    const platformMcp = agentDocsMcpConnection(environment);
+    const text = platform?.platformToolInstructions;
+    const current = text === undefined ? this.platformContext : {
+      text, guidance: platformRecordGuidance(text), role: platformChannelRole(text),
+    };
+    let platformPrefix = this.systemPlatformInstructions ?? prefix ?? '';
     if (current && current.text !== platformPrefix) {
       // A resumed coordinator can have an older project brief. Other threads
       // retain the original catalog prefix but use the current guidance.
@@ -1352,12 +1368,12 @@ export class ClaudeRuntime {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       settingSources: ["user", "project", "local"],
-      ...(this.skillDirectories?.length ? { additionalDirectories: this.skillDirectories } : {}),
+      ...(directories?.length ? { additionalDirectories: directories } : {}),
       tools: { type: "preset", preset: "claude_code" },
       ...(platformMcp && { mcpServers: { agent_manager: { type: "http", ...platformMcp, alwaysLoad: true } } }),
       persistSession: true,
-      ...(providerEnvironment || this.platformToolEnvironment
-        ? { env: { ...(providerEnvironment || process.env), ...this.platformToolEnvironment } }
+      ...(providerEnvironment || environment
+        ? { env: { ...(providerEnvironment || process.env), ...environment } }
         : {}),
       ...(this.provider?.adaptiveThinking
         ? { thinking: { type: "adaptive" as const } }
@@ -1440,15 +1456,26 @@ export class ClaudeRuntime {
     return true;
   }
 
-  async prewarm() {
+  needsPrewarm() {
+    if (!this.provider?.runtimeScope || this.busy || draining) return false;
+    const idle = idleQueries.get(this);
+    if (!idle) return true;
+    idle.expiry.refresh();
+    idleQueries.delete(this);
+    idleQueries.set(this, idle);
+    return false;
+  }
+
+  async prewarm(stillCurrent?: () => boolean | Promise<boolean>, platform?: Partial<AgentContext>, prefix?: string) {
     const provider = this.provider;
-    if (!provider?.runtimeScope || this.busy || this.resumeOnNextQuery || idleQueries.has(this) || draining) return;
+    if (!provider?.runtimeScope || !this.needsPrewarm()) return;
     const model = this.model;
     const env = await (await import('./providers.js')).claudeProviderEnvironment(provider, model);
-    if (runtimes.get(this.id) !== this || this.busy || this.resumeOnNextQuery || idleQueries.has(this) ||
+    if (stillCurrent && !await stillCurrent()) return;
+    if (runtimes.get(this.id) !== this || this.busy || idleQueries.has(this) ||
         this.provider !== provider || this.model !== model || draining) return;
-    // A fresh, empty prompt initializes the CLI without submitting a model turn.
-    const connection = this.connect(this.sdkOptions(model, env), new AbortController());
+    // Derive the same options as submission without committing speculative catalog changes.
+    const connection = this.connect(this.sdkOptions(model, env, platform, prefix), new AbortController());
     if (!this.keepIdle(connection)) this.disposeConnection(connection);
   }
 
@@ -1537,6 +1564,12 @@ export class ClaudeRuntime {
         grant.timing.queryAt = performance.now();
         grant.timing.reused = connection === idle;
         grant.timing.requestCount = 0;
+        grant.timing.toolGeneration = active => {
+          if (this.abort !== abort || abort.signal.aborted) return;
+          const previous = this.generatingTools;
+          this.generatingTools += active ? 1 : -1;
+          if (!previous || !this.generatingTools) this.publish();
+        };
       }
       input.push(currentInput);
       sent?.();
@@ -1613,7 +1646,11 @@ export class ClaudeRuntime {
       }
     } finally {
       if (connection) {
-        if (connection.grant?.timing) connection.grant.timing.firstText = undefined;
+        this.generatingTools = 0;
+        if (connection.grant?.timing) {
+          connection.grant.timing.firstText = undefined;
+          connection.grant.timing.toolGeneration = undefined;
+        }
         if (!reusable || !this.keepIdle(connection)) this.disposeConnection(connection);
       }
       this.questions.clear();

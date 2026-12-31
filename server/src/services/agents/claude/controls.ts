@@ -142,13 +142,22 @@ async function metadata(context: AgentContext) {
         const combined = resume && start === previous.size ? Buffer.concat([previous.partial, bytes]) : bytes;
         const first = start === 0 || resume && start === previous.size ? 0 : combined.indexOf(10) + 1, last = combined.lastIndexOf(10) + 1;
         for (const line of combined.subarray(first, last).toString('utf8').split('\n')) {
-            if (line.length > 512 * 1024)
+            if (!line) continue;
+            // An unreadable tail cannot confirm that the last turn is still settled.
+            if (line.length > 512 * 1024) {
+                state.endedAt = null;
                 continue;
+            }
             let record: any;
             try {
                 record = JSON.parse(line);
             }
             catch {
+                state.endedAt = null;
+                continue;
+            }
+            if (!record || typeof record.type !== 'string') {
+                state.endedAt = null;
                 continue;
             }
             if (typeof record.timestamp === 'string')
@@ -180,7 +189,7 @@ async function metadata(context: AgentContext) {
                 state.state = record.message?.stop_reason === 'end_turn' ? 'idle' : 'running';
                 state.endedAt=state.state==='idle'&&typeof record.timestamp==='string'?record.timestamp:null;
             }
-            else if (record.type === 'user' && typeof record.message?.content === 'string'){state.state='running';state.endedAt=null;}
+            else if (record.type === 'user' && (typeof record.message?.content === 'string' || Array.isArray(record.message?.content))){state.state='running';state.endedAt=null;}
             else if (record.type === 'system' && record.subtype === 'turn_duration'){state.state='idle';state.endedAt=typeof record.timestamp==='string'?record.timestamp:null;}
             else if (record.type === 'system' && record.subtype === 'compact_boundary') {
                 state.state = 'idle';
@@ -208,6 +217,11 @@ async function metadata(context: AgentContext) {
         await file.close();
     }
 }
+export async function canWarmClaudeHistory(context: AgentContext) {
+    const value = await metadata(context);
+    return value.state === 'idle' && !!value.endedAt && 'partial' in value && !value.partial.length;
+}
+
 export async function readClaudeRuntime(context: AgentContext): Promise<AgentRuntime> {
     const value = await metadata(context);
     // A managed SDK session has no PTY. Only a detached native transcript may be

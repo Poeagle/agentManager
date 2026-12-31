@@ -122,7 +122,6 @@ export const codexAdapter: AgentAdapter = {
         indexedGuard: context => indexedCodexGuard(requireNative(context),sessionEnvironmentId(context.session)),
         read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
     statistics: {
-        repairReceipts:async signal=>(await import('./api-usage-report.js')).repairApiReceipts(signal),
         usageEngines: visibleCodexEnvironments,
         estimateQuotaShare: async (id,bounds,usd,segment) =>
             (await import('./usage-reports.js')).estimateDailyQuotaShare(id,bounds,usd,segment),

@@ -2986,7 +2986,7 @@ export function SessionConversation({
   });
   live.push({key:'pending-'+nativeId, node:<>
     {conversationCards(null)}
-    {((modelProgress && !streamingId && !showLiveProgress) ||
+    {((modelProgress && !streamingId && (!showLiveProgress || liveProgress.stage === 'answering' && !runningTool)) ||
       (waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending))) && (
       <div className="session-chat-thinking" role="status">
         <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>
@@ -2998,7 +2998,7 @@ export function SessionConversation({
                 ? `${agentName} is working`
                 : `Waiting for ${agentName}`)}
           </span>
-          {progressTime}
+          {!showLiveProgress && progressTime}
           </div>
         </div>
       </div>

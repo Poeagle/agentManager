@@ -4,7 +4,6 @@
 export const apiGrantOwner='codex';
 interface LegacyBinding {
   imports?:string;
-
   native?:string;
   reserved?:string;
   routePrefix?:string;

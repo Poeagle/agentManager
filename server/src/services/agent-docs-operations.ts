@@ -143,7 +143,7 @@ const entries = [
     ['POST /api/sessions/:id/conversation/retry/cancel', 'conversation.cancel_retry', '取消当前会话待执行的重试'],
     ['POST /api/sessions/:id/paste-image', 'session.paste_image', '把图片上传为 agent 会话附件', 'Body: dataUrl', 'http'],
     ['POST /api/sessions/:id/paste-file', 'session.paste_file', '把文件上传为 agent 会话附件', 'Query: filename. Body: raw file bytes', 'http'],
-    ['WS /api/sessions/:id/conversation/stream', null, '订阅原生会话实时消息和交互 实时上下文占用 模型服务繁忙 自动重试等待 查看工具调用详情 加载完整命令 工具参数和结果 实时预览文件写入', 'Agent credentials require their own conversation. Query: protocol=2 读取增量消息。usage 帧提供最近请求用量和窗口，openCode、dsh、Pi 和 Freehand 同时提供当前原生会话累计用量。native_retry 标识正在等待的原生重试，null 表示等待结束。网页可凭 command_preview.ref 在同一连接发送 tool_command 读取脱敏命令，过期时仅有预览。write_preview 可提供生成中的脱敏文件内容。activities 可提供原始工具名 tool_name、arguments_preview 和 result_preview，需要会话读取权限。', 'socket'],
+    ['WS /api/sessions/:id/conversation/stream', null, '订阅原生会话实时消息和交互 实时上下文占用 模型服务繁忙 自动重试等待 查看工具调用详情 加载完整命令 工具参数和结果 实时预览文件写入 前台会话预热', 'Agent credentials require their own conversation. Query: protocol=2 读取增量消息。网页专用 fresh_interest 可预热已绑定的空闲 Claude SDK 或准备空白会话。Claude 共享账号可用 progress_label 报告工具参数生成进度。usage 帧提供最近请求用量和窗口，openCode、dsh、Pi 和 Freehand 同时提供当前原生会话累计用量。native_retry 标识正在等待的原生重试，null 表示等待结束。网页可凭 command_preview.ref 在同一连接发送 tool_command 读取脱敏命令，过期时仅有预览。write_preview 可提供生成中的脱敏文件内容。activities 可提供原始工具名 tool_name、arguments_preview 和 result_preview，需要会话读取权限。', 'socket'],
   ]),
   ...operations('项目文件', [
     ['GET /api/files/artifacts','file.artifacts', '列出整个 agent 的交付物、产物目录与文件元数据','Query: session_id of your own agent, directory? relative subdirectory, offset? from next_offset. Returns files with path, name, modified and size, directories relative to the artifact root. No links or hidden files.'],

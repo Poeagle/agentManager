@@ -398,6 +398,41 @@ it('keeps the API window independent of discovery and the consuming engine acros
   expect(read()).toBe(1050000);
 });
 
+it('resolves the native Claude bridge independently of other engine catalogs and rechecks its live settings', async () => {
+  const { canUseClaudeEnvironment, claudeProviderChoiceForEnvironment, claudeRuntimeProvider } = await import('../src/services/agents/claude/providers.js');
+  const fields = {baseUrl:'https://fixture.invalid/v1', models:['m1','m2'], 'default:claude':'m2'};
+  const native = {id:'native', name:'native', kind:'native', enabled:true, fields};
+  writeAgentManagement('codex', {defaults:{}, providers:[native]});
+  // A damaged legacy entry on another engine must not interrupt the bound route.
+  getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('agent_management_opencode',
+    JSON.stringify({providers:[{id:'broken',kind:'api'}]}));
+  const env = 'claude-provider:_codex_native';
+  expect(canUseClaudeEnvironment(env, user)).toBe(true);
+  expect(claudeProviderChoiceForEnvironment(env)?.defaultModel).toBe('m2');
+  expect(modelAccounts.account(user,'provider:native').kind).toBe('API');
+  expect(claudeRuntimeProvider({id:'tab', created_by_user_id:user, agent_environment_id:env})?.defaultModel).toBe('m2');
+  writeAgentManagement('codex', {defaults:{},providers:[{...native,enabled:false}]});
+  expect(canUseClaudeEnvironment(env, user)).toBe(false);
+  expect(() => modelAccounts.account(user,'provider:native')).toThrow();
+  writeAgentManagement('codex', {defaults:{},providers:[{...native,fields:{...fields,authMode:'account'}}]});
+  expect(() => claudeProviderChoiceForEnvironment(env)).toThrow();
+});
+
+it('invalidates historical binding metadata after key and upstream edits without sharing mutable provider values', () => {
+  const source = {id:'origin',name:'gateway',kind:'api',enabled:true,fields:{baseUrl:upstream.baseUrl}};
+  const key = {id:'shared',name:'shared',kind:'api',enabled:true,fields:{upstreamId:source.id, models:['m']}};
+  writeAgentManagement('api-upstreams', {defaults:{},providers:[source]});
+  writeAgentManagement(library, {defaults:{},providers:[key]});
+  writeAgentManagement('codex', {defaults:{},providers:[{...key,id:'native',fields:{sharedKeyId:key.id}}]});
+  const read = () => apiSourceById('native','codex')!;
+  read().fields.models = ['mutated'];
+  expect(read().fields.models).toEqual(['m']);
+  writeAgentManagement('api-upstreams', {defaults:{},providers:[{...source,fields:{baseUrl:'https://changed.invalid'}}]});
+  expect(read().fields.baseUrl).toBe('https://changed.invalid');
+  writeAgentManagement(library, {defaults:{},providers:[{...key,enabled:false}]});
+  expect(read().enabled).toBe(false);
+});
+
 it('resolves a historical native API binding without a Codex runtime or its reserve', () => {
   const model = 'gpt-6.2-sol';
   const fields = { models: [model], baseUrl: upstream.baseUrl, authMode: 'api',
@@ -432,6 +467,15 @@ it('collapses native API aliases for usage and authorized choices while keeping 
   expect(options).toHaveLength(2);
   expect(uniqueKeyChoices(options)).toHaveLength(1);
   expect(uniqueKeyChoices(options,undefined,'provider:native')[0].id).toBe('provider:native');
+  const aliases = modelAccounts.gatewayAliases();
+  expect(aliases.size).toBe(1);
+  aliases.clear();
+  expect(modelAccounts.gatewayAliases().size).toBe(1);
+  const rotate = (secret: string) => getDb().prepare('UPDATE settings SET value=? WHERE key=?')
+    .run(sealAgentSecret(secret, 'opencode-provider:copy'), 'agent_management_opencode_provider_secret:copy');
+  rotate('separate');
+  expect(modelAccounts.gatewayAliases().size).toBe(0);
+  rotate('alias-test');
   expect(modelAccounts.gatewayAliases().size).toBe(1);
   getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run('native',user);
   expect(uniqueKeyChoices(choices('freehand')).map(p=>p.id)).toEqual(options.filter(p=>p.id!=='provider:native').map(p=>p.id));
