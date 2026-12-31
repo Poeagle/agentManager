@@ -495,23 +495,6 @@
   .ranking-account > div { column-gap: 6px; }
   .ranking-summary > div { column-gap: 6px; }
 }
-.ranking-breakdown {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 5px clamp(6px, 3vw, 24px);
-  padding: 4px 6px;
-  font-size: var(--text-ui-12);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
-.ranking-breakdown > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
-.ranking-breakdown dd { text-align: right; overflow-wrap: anywhere; }
-.ranking-breakdown dd:last-child { color: var(--text-secondary); }
-.ranking-breakdown > div:first-child { color: var(--text-secondary); font-size: var(--text-ui-11); }
-.ranking-breakdown > div:last-child { border-top: 1px solid var(--border); padding-top: 5px; font-weight: 600; }
-@media (max-width: 359px) {
-  .ranking-breakdown { font-size: var(--text-ui-11); padding-inline: 2px; }
-}
 .ranking-cost { color: var(--text-secondary); font-size: var(--text-ui-12); }
 @media (min-width: 880px) and (max-width: 979px) {
   .ranking-cost { display: block; }
@@ -1556,13 +1539,26 @@
 .account-ranking.api-today:not(.personal-ranking) { height: auto; }
 .account-ranking.api-today:not(.personal-ranking) > header + div,
 .api-today .ranking-report { flex: 0 1 auto; }
-.api-ranking .api-projects { font-variant-numeric: tabular-nums; }
-.api-ranking .api-projects tr > :not(:first-child) { text-align: right; white-space: nowrap; }
-.api-ranking .api-projects tr > :first-child { text-align: left; }
-.api-ranking .api-projects .api-total > * { font-weight: 600; }
-.api-ranking .api-projects .api-total + tr[data-depth] > * { border-top: 1px solid var(--border); }
-.api-ranking .api-projects th button.ci-group-label { min-height: 34px; font: inherit; gap: 2px; }
-.api-ranking .api-projects .ci-group-title { white-space: normal; overflow-wrap: anywhere; }
+.api-ranking .ranking-report { gap: 10px; }
+.api-ranking .ranking-report .api-comparison { flex: none; min-height: 0; }
+.api-ranking .ranking-report .table-wrap:has(.api-projects) { min-height: 0; }
+.api-ranking .api-totals tr > :first-child { width: auto; white-space: nowrap; }
+.api-ranking .api-totals [rowspan] { vertical-align: middle; }
+.api-ranking .api-totals [rowspan]:first-of-type,
+.api-ranking .api-totals thead th:nth-child(2) { text-align: left; }
+.api-ranking .api-totals [rowspan]:first-of-type { white-space: normal; overflow-wrap: anywhere; }
+.api-ranking .api-totals tbody th, .api-ranking .api-totals td:last-child { font-weight: 600; }
+.api-origin { display: flex; align-items: baseline; gap: 5px; color: var(--text-secondary); }
+.api-origin span { color: var(--text-primary); font-weight: 400; }
+.api-origin span:first-child { white-space: normal; overflow-wrap: anywhere; margin-right: auto; text-align: left; }
+.api-ranking .api-projects tr > :first-child { position: sticky; left: 0; width: auto; min-width: 105px; max-width: 16em; }
+.api-ranking .api-projects tbody th { background: var(--bg-primary); font-weight: 500; box-shadow: 1px 0 var(--border); }
+.api-ranking .api-projects thead th:first-child { z-index: 2; }
+.api-ranking .api-projects td:last-child { font-weight: 600; }
+.api-ranking .api-projects .ranking-cost { font-weight: 400; }
+@media (max-width: 1199px) {
+  .api-ranking .api-projects .ranking-cost { display: block; }
+}
 .api-ranking .api-status { margin-left: auto; font-size: var(--text-ui-11); }
 .api-ranking .ranking-range .ranking-info { min-width: 28px; min-height: 28px; }
 @media (max-width: 580px) {
@@ -1572,10 +1568,10 @@
   .api-ranking .ranking-report { min-height: 100px; }
   .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
-  .api-ranking .api-projects tr :is(th,td) { padding: 7px 2px; font-size: clamp(11px,3.3vw,13px); }
-  .api-ranking .api-projects tr > :not(:first-child) { padding-left: clamp(6px, calc(10vw - 26px), 16px); }
-  .api-ranking .api-projects .ci-group-label > svg { display: none; }
-  .api-projects .ranking-breakdown { padding-block: 6px; font-weight: 400; }
+  .api-ranking .phone-ranking-table tr :is(th,td) { padding: 7px 4px; font-size: clamp(11px,3.3vw,13px); }
+  .api-ranking .api-totals thead th:nth-child(2) { text-align: right; }
+  .api-ranking .api-projects tr > :first-child { min-width: 90px; max-width: 28vw; }
+  .api-ranking .api-projects .ranking-cost { font-size: var(--text-ui-11); }
   .compact-ranking .ci-metrics > * { min-height: 48px; justify-content: center; font-size: var(--text-ui-12); }
   .ranking-hours .ci-metrics strong { font-size: clamp(var(--text-ui-14),4.5vw,1.125rem); }
   .compact-ranking .ci-metrics:has(> :nth-child(4)) strong { font-size: var(--text-ui-14); }

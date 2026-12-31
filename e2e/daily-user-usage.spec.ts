@@ -1062,18 +1062,18 @@ test.describe('personal phone ranking',()=>{
     await ranking.tap();
     await expect(dialog.getByRole('rowheader',{name:'平台预估'})).toBeVisible();
     await expect(dialog.getByRole('cell',{name:'80.00%',exact:true})).toBeVisible();
-    await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
-    await expect(dialog.getByText('已计价 842 / 844')).toBeVisible();
-    await dialog.getByRole('button',{name:'展开 dolphindb_manager'}).tap();
-    await expect(dialog.getByText('0.034821072',{exact:true})).toBeVisible();
+    const projects=dialog.getByRole('table',{name:'当前账号今日项目排名'});
+    await expect(projects.getByRole('button')).toHaveCount(0);
+    await expect(projects.getByText('842 / 844')).toBeVisible();
     for (const width of [393,320]) {
       await page.setViewportSize({width,height:852});
-      await expect(dialog.getByText('0.001821072')).toBeInViewport({ratio:1});
-      expect(await dialog.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      const last=projects.getByRole('row',{name:/dolphindb_manager/}).getByRole('cell').last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last.getByText('(0.0348)',{exact:true})).toBeInViewport({ratio:1});
+      await expect(projects.getByText('dolphindb_manager')).toBeInViewport();
+      await expect(last).toContainText('0.0348');
       await dialog.screenshot({path:info.outputPath('touch-account-'+width+'.png')});
     }
-    await dialog.getByRole('button',{name:'收起 octoally-app'}).tap();
-    await expect(dialog.getByText('已计价 842 / 844')).toHaveCount(0);
   });
 
   test('keeps projects on one line and expands costs inside the dialog',async({page},info)=>{
@@ -1137,7 +1137,7 @@ test('shared API project ranking shows calls and separates retained history in P
   await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
     {id:'native',name:'Demo',kind:'native',enabled:true,auth_mode:'api',api_key_id:'native'},
   ]}}));
-  await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7,currency:'USD',todayActualCost:8.5234,todayRequests:1655,checkedAt:new Date().toISOString()}}));
+  await page.route('**/api/codex/environments/native/balance*',route=>route.fulfill({json:{status:'available',amount:7,currency:'USD',todayActualCost:8.5234,todayRequests:1655,origin:'https://example.test',upstreamRate:0.04,checkedAt:new Date().toISOString()}}));
   await page.route('**/api/codex/environments/native/insights?from=*',route=>{
     const query=new URL(route.request().url()).searchParams;
     const date=query.get('from')!;
@@ -1163,10 +1163,14 @@ test('shared API project ranking shows calls and separates retained history in P
       const platform=dialog.getByRole('row',{name:/平台预估/});
       const actual=dialog.getByRole('row',{name:/上游实扣/});
       const project=dialog.getByRole('row',{name:/Demo Project/});
-      for(const row of [platform,project]){
-        await expect(row.getByRole('cell',{name:'12',exact:true})).toBeInViewport();
-        await expect(row.getByRole('cell',{name:'0.0348*',exact:true})).toBeInViewport({ratio:1});
-      }
+      const totals=dialog.getByRole('table',{name:'今日用量对比'});
+      await expect(dialog.getByRole('table')).toHaveCount(2);
+      await expect(totals.getByText('https://example.test')).toBeInViewport({ratio:1});
+      await expect(totals.getByText('0.04×')).toBeInViewport({ratio:1});
+      await expect(platform.getByRole('cell',{name:'0.0348*',exact:true})).toBeInViewport({ratio:1});
+      await expect(project.getByRole('button')).toHaveCount(0);
+      await expect(project).toContainText('0.0348*');
+      await expect(project).toContainText('249.61K');
       await expect(actual.getByRole('cell',{name:'1,655'})).toBeVisible();
       await expect(dialog.getByText(/4 次未计价/)).toBeVisible();
       const infoButton=dialog.getByRole('button',{name:'统计说明'});
@@ -1197,24 +1201,22 @@ test('shared API project ranking shows calls and separates retained history in P
         await expect(hourly.getByText(/均值|峰值/).filter({visible:true})).toHaveCount(0);
         await expect(hourly.getByRole('button',{name:'清除选区'})).toBeVisible();
       }
-      await hourly.getByRole('button',{name:'展开 Demo Project'}).click();
-      const detail=hourly.getByRole('group',{name:'Demo Project 用量明细'});
-      await expect(detail).toContainText('已计价 2 / 2');
-      await expect(detail).toContainText('0.004777616');
-      await expect(detail).not.toContainText('0.034821072');
+      const detail=hourly.getByRole('row',{name:/Demo Project/});
+      await expect(detail.getByRole('button')).toHaveCount(0);
+      await expect(detail).toContainText('0.0048');
+      await expect(detail).not.toContainText('0.0348');
       if(width===320){
         await page.setViewportSize({width,height:568});
-        const total=detail.getByText('合计',{exact:true});
+        const total=detail.getByRole('cell').last();
         await total.scrollIntoViewIfNeeded();
         await expect(total).toBeInViewport({ratio:1});
         expect(await hourly.locator('.table-wrap').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
         await page.setViewportSize({width,height:844});
       }
-      await hourly.getByRole('button',{name:'收起 Demo Project'}).click();
       await expect(hourly.getByRole('button',{name:/Token 总量/})).toContainText('22.84K');
       await expect(hourly.getByRole('button',{name:/分摊额度/})).toHaveCount(0);
       expect((await hourly.boundingBox())!.width).toEqual(frame!.width);
-      expect(frame!.height).toBeLessThan(350);
+      expect(frame!.height).toBeLessThan(400);
       expect(await plot.boundingBox()).toEqual(bounds);
       await hourly.getByRole('button',{name:'清除选区'}).click();
       await expect(hourly.getByRole('cell',{name:'12',exact:true})).toBeVisible();

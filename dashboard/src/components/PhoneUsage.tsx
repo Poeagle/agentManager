@@ -479,27 +479,40 @@ function accelerationBadge(row?:AccountRankingRow) {
 }
 
 const preciseCost=new Intl.NumberFormat('en-US',{maximumSignificantDigits:14});
-function ProjectBreakdown({name,metrics,pricing}:{name:string;metrics:Metrics;pricing:ApiPricing}) {
-  const {currency,useApiCost}=pricing;
-  const coverage=useApiCost?metrics.api_cost?.coverage:metrics.usd_coverage;
-  const [,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
-  const line=(label:string,part:typeof total)=><div>
-    <dt>{label}</dt>
-    <dd>{exact(part.count)}</dd>
-    <dd>{part.amount==null?'—':preciseCost.format(part.amount)}</dd>
-  </div>;
-  return <dl className="ranking-breakdown" role="group" aria-label={name+' 用量明细'}>
-    <div><dt>{coverage?`已计价 ${exact(coverage.covered)} / ${exact(coverage.total)}`:'计价覆盖未知'}</dt>
-      <dd>Token</dd><dd>预估金额 ({currency})</dd></div>
-    {line('未缓存输入',uncached)}
-    {line('缓存输入',cache)}
-    {line('输出',output)}
-    {(reasoning.count!=null||reasoning.amount!=null)&&line('其中推理',reasoning)}
-    {line('合计',total)}
-  </dl>;
+function apiAmount(amount?:number|null,partial=false){
+  if(amount==null)return '—';
+  const value=amount>0&&amount<0.0001?'<0.0001':amount.toFixed(4);
+  return partial?value+'*':value;
 }
 
-function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPricing;levels:RankingDimension[];cycle?:boolean;depth?:number}){
+function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:ApiPricing}){
+  const {currency,useApiCost}=pricing;
+  const showCoverage=rows.some(row=>row.partial);
+  return <TableFrame label={title} pagination={false} tableClassName="phone-ranking-table api-projects"
+    header={<><th>项目</th><th aria-label="调用次数">{showCoverage?'已计价 / 次数':'次数'}</th><th>输入</th><th>缓存输入</th><th>非缓存输入</th>
+      <th>缓存率</th><th>推理</th><th>输出</th><th>总量 ({currency})</th></>}>
+    {rows.map(({name,metrics,requests,partial},index)=>{
+      if(!metrics)return null;
+      const coverage=useApiCost?metrics.api_cost?.coverage:metrics.usd_coverage;
+      const hit=recordedCachePercent(metrics.tokens);
+      const [input,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
+      const cell=({count,amount}:typeof total)=>{
+        const cost=amount==null?'—':preciseCost.format(amount)+' '+currency;
+        return <td title={`${exact(count)} Token (${cost})`}>{formatUsageTokens(count)}{' '}
+          {(count!=null||amount!=null)&&<span className="ranking-cost">({apiAmount(amount,partial)})</span>}</td>;
+      };
+      return <tr key={name+index}>
+        <th scope="row">{name}</th>
+        <td>{showCoverage&&coverage?<span title="已计价 / 调用次数">{exact(coverage.covered)} / {exact(coverage.total)}</span>:exact(requests)}</td>
+        {cell(input)}{cell(cache)}{cell(uncached)}
+        <td style={{color:hit==null?undefined:usedColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+        {cell(reasoning)}{cell(output)}{cell(total)}
+      </tr>;
+    })}
+  </TableFrame>;
+}
+
+function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimension[];cycle?:boolean;depth?:number}){
   const [open,setOpen]=useState(false);
   const kind=levels[depth];
   const last=row.details?.last_active_ms;
@@ -508,23 +521,16 @@ function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPr
     <tr data-depth={depth}>
       <th scope="row" aria-label={row.name}>
         <UsageTreeLabel badge={kind==='project'?accelerationBadge(row.details):undefined} label={row.name} title={usageUserTitle(row.name,row.details?.directory_requests)}
-          kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0} expandable={!!pricing}
+          kind={kind} childKind={levels[depth+1]} depth={depth} size={levels[depth+1]?row.children?.length??0:0}
           countColor={rankingColor('children',row.children?.length)} open={open} toggle={()=>setOpen(!open)}/>
       </th>
-      {pricing&&row.metrics?<ApiCells requests={row.requests} hit={recordedCachePercent(row.metrics.tokens)} tokens={row.tokens} amount={row.amount} partial={row.partial}/>:<>
       <td className="ranking-activity">
         {stamp?<time title={stamp} dateTime={new Date(last!).toISOString()}>
           {cycle&&<span>{stamp.slice(5,10)} </span>}{stamp.slice(11,16)}
         </time>:'—'}
       </td>
       <RankingNumbers metrics={row.metrics??row.details!} requests={row.details?.requests??row.requests} partial={!!row.partial}/>
-      </>}
     </tr>
-    {open && pricing && row.metrics && <tr data-depth="1">
-      <TableSpanningCell columnCount={5} data-preview-interactive="">
-        <ProjectBreakdown name={row.name} metrics={row.metrics} pricing={pricing}/>
-      </TableSpanningCell>
-    </tr>}
     {open && row.children?.map((child,i)=><RankingEntry key={child.name+i} row={child} depth={depth+1} levels={levels} cycle={cycle}/>)}
   </>;
 }
@@ -532,12 +538,11 @@ function RankingEntry({row,levels,cycle,pricing,depth=0}:{row:Row;pricing?:ApiPr
 function ApiCells({requests,hit,tokens,amount,partial,unit}:{
   requests?:number|null;hit?:number|null;tokens?:number|null;amount?:number|null;partial?:boolean;unit?:string;
 }){
-  const value=amount==null?'—':amount>0&&amount<0.0001?'<0.0001':amount.toFixed(4);
   return <>
     <td>{exact(requests)}</td>
     <td>{hit==null?'—':hit.toFixed(2)+'%'}</td>
     <td title={exact(tokens)}>{tokens==null?'—':formatUsageTokens(tokens)}</td>
-    <td title={amount==null?undefined:String(amount)}>{value}{partial&&amount!=null?'*':''}{unit&&' '+unit}</td>
+    <td title={amount==null?undefined:String(amount)}>{apiAmount(amount,partial)}{unit&&' '+unit}</td>
   </>;
 }
 
@@ -548,27 +553,34 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
   const tokens=rows.every(row=>row.tokens!=null)?rows.reduce((sum,row)=>sum+row.tokens!,0):null;
   const hit=rows.length?recordedCachePercent(aggregateMetrics(rows.map(row=>row.metrics!)).tokens):null;
   const upstream=wallet?.status==='available'&&!wallet.stale&&wallet.todayActualCost!=null&&wallet.currency?wallet:null;
-  return <>
-    {!!rows.length&&<tr className="api-total"><th scope="row">{pricing.useApiCost?'平台预估':'平台参考'}</th>
+  const narrow=useSyncExternalStore(subscribeRankingWidth,isNarrowRanking,()=>false);
+  if(!rows.length&&!upstream)return null;
+  const origin=wallet?.origin||'—';
+  const rate=wallet?.upstreamRate==null?'—':wallet.upstreamRate+'×';
+  const shared=!narrow&&<>
+    <td rowSpan={rows.length&&upstream?2:1}>{origin}</td>
+    <td rowSpan={rows.length&&upstream?2:1}>{rate}</td>
+  </>;
+  return <TableFrame label="今日用量对比" className="api-comparison" tableClassName="phone-ranking-table api-totals" fitWidth pagination={false}
+    header={<><th>来源</th>{!narrow&&<><th>上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th></>}>
+    {!!rows.length&&<tr><th scope="row">{pricing.useApiCost?'平台预估':'平台参考'}</th>{shared}
       <ApiCells requests={requests} tokens={tokens} hit={hit} amount={amount} partial={rows.some(row=>row.partial||row.amount==null)}/>
     </tr>}
-    {upstream&&<tr className="api-total"><th scope="row" title={'读取时间 '+formatDisplayTimestamp(upstream.checkedAt)}>上游实扣</th>
+    {upstream&&<tr><th scope="row" title={'读取时间 '+formatDisplayTimestamp(upstream.checkedAt)}>上游实扣</th>{!rows.length&&shared}
       <ApiCells requests={upstream.todayRequests} tokens={upstream.todayTokens} amount={upstream.todayActualCost}
         unit={upstream.currency===pricing.currency?undefined:upstream.currency??undefined}
         hit={walletRow({inputTokens:upstream.todayInputTokens,cacheReadTokens:upstream.todayCacheReadTokens,
           cacheWriteTokens:upstream.todayCacheWriteTokens,outputTokens:upstream.todayOutputTokens,totalTokens:upstream.todayTokens},'今日').cacheRate}/>
     </tr>}
-  </>;
+    {narrow&&<tr><td colSpan={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></td></tr>}
+  </TableFrame>;
 }
 
-function AccountTable({rows,dimension,cycle,title,hourly=false,pricing,wallet}:{
-  pricing?:ApiPricing;wallet?:AccountReport['wallet'];
+function AccountTable({rows,dimension,cycle,title,hourly=false}:{
   rows:Row[];dimension:RankingDimension;cycle?:boolean;title:string;hourly?:boolean;
 }){
-  const levels=pricing?[dimension]:rankingOrder(dimension);
-  const header=pricing?<>
-    <th>{hourly?'项目':'来源 / 项目'}</th><th aria-label="调用次数">次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th>
-  </>:<>
+  const levels=rankingOrder(dimension);
+  const header=<>
     <th>{labels[dimension]}<span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span></th>
     <th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
     <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
@@ -576,9 +588,8 @@ function AccountTable({rows,dimension,cycle,title,hourly=false,pricing,wallet}:{
     <th>Token<span className="ranking-detail"> (USD)</span></th><th className="ranking-compact">预估金额</th>
     <th aria-sort="descending">{hourly?'分摊额度':'耗用额度'}</th>
   </>;
-  return <TableFrame label={title} fitWidth pagination={false} tableClassName={pricing?"phone-ranking-table api-projects":"phone-ranking-table"} header={header}>
-    {pricing&&!hourly&&<ApiTotals rows={rows} pricing={pricing} wallet={wallet}/>}
-    {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} pricing={pricing} cycle={cycle}/>)}
+  return <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table" header={header}>
+    {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>)}
   </TableFrame>;
 }
 
@@ -623,7 +634,7 @@ function ApiHours({hours,pricing,selection,onSelect,summaryRows}:{
       timezone={hours.timezone} empty={null} rows={hours.rows} summaryRows={summaryRows} selection={selection} onSelect={onSelect}/>
     <div className="hourly-note"><strong>{selection?'选区':'全天'}项目明细</strong>
     </div>
-    <AccountTable hourly title="今日每小时项目明细" rows={projects} dimension="project" pricing={pricing}/>
+    <ApiProjectTable title="今日每小时项目明细" rows={projects} pricing={pricing}/>
   </div>;
 }
 
@@ -676,9 +687,9 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   else body=<>
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
-    {report?.pricing&&rows&&<AccountTable wallet={wallet} pricing={report.pricing} rows={rows} dimension={dimension} title={title}/>}
+    {report?.pricing&&rows&&<ApiTotals wallet={wallet} pricing={report.pricing} rows={rows}/>}
     {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking&&partial?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
-    report?.pricing?null:subscription?<AccountTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
+    report?.pricing?<ApiProjectTable rows={rows} pricing={report.pricing} title={title}/>:subscription?<AccountTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>{label}</th>
         {personal&&<th aria-label="调用次数">次数</th>}{personal&&<th>缓存率</th>}

@@ -954,7 +954,7 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   ]});
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[provider('claude-provider:team',shared)]});
   vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')?{
-    status:'available',amount:7,accountName:'shared wallet',currency:'USD',todayRequests:1655,
+    status:'available',amount:7,accountName:'shared wallet',currency:'USD',todayRequests:1655,origin:'https://example.test',upstreamRate:0.04,
     todayActualCost:url.includes('other')?99:8.5234,
     checkedAt:new Date(Date.now()+(url.includes('other')?1000:0)).toISOString(),
   }:{
@@ -968,23 +968,25 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   fireEvent.click(button);
   const dialog=within(await screen.findByRole('dialog'));
   expect(await dialog.findByText('Project')).toBeVisible();
-  expect(dialog.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
-  const table=within(dialog.getByRole('table'));
-  const values=(name:RegExp)=>within(table.getByRole('row',{name})).getAllByRole('cell').map(cell=>cell.textContent);
-  expect(values(/平台预估/)).toEqual(['12','80.00%','249.61K','0.0348*']);
-  expect(values(/上游实扣/)).toEqual(['1,655','—','—','8.5234 USD']);
-  expect(table.getByRole('columnheader',{name:'CNY'})).toBeVisible();
-  expect(table.getByRole('row',{name:/Project/})).toHaveTextContent('80.00%');
+  const totals=within(dialog.getByRole('table',{name:'今日用量对比'}));
+  expect(totals.getByText('https://example.test')).toBeVisible();
+  expect(totals.getByText('0.04×')).toBeVisible();
+  expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.0348*');
+  expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234 USD');
+  expect(totals.getByRole('columnheader',{name:'CNY'})).toBeVisible();
+  const projects=within(dialog.getByRole('table',{name:'当前账号今日项目排名'}));
+  expect(projects.queryByRole('button')).toBeNull();
+  expect(projects.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual([
+    '项目','已计价 / 次数','输入','缓存输入','非缓存输入','缓存率','推理','输出','总量 (CNY)',
+  ]);
+  const detail=projects.getByRole('row',{name:/Project/});
+  expect(detail).toHaveTextContent('49.8K');
+  expect(detail).toHaveTextContent('199.2K');
+  expect(detail).toHaveTextContent('80.00%');
+  expect(detail).toHaveTextContent('0.0018');
+  expect(detail).toHaveTextContent('0.0348*');
+  expect(detail).toHaveTextContent('8 / 12');
   expect(dialog.queryByText(/历史回执/)).toBeNull();
-  fireEvent.click(dialog.getByRole('button',{name:'展开 Project'}));
-  const detail=dialog.getByRole('group',{name:'Project 用量明细'});
-  expect(detail).toHaveTextContent('49,800');
-  expect(detail).toHaveTextContent('199,200');
-  expect(detail).toHaveTextContent('0.001821072');
-  expect(detail).toHaveTextContent('0.034821072');
-  expect(detail).toHaveTextContent('已计价 8 / 12');
-  fireEvent.click(dialog.getByRole('button',{name:'收起 Project'}));
-  expect(detail).not.toBeInTheDocument();
   expect(dialog.getByText(/4 次未计价/)).toBeVisible();
   fireEvent.click(dialog.getByRole('button',{name:'统计说明'}));
   expect(dialog.queryByText(/0.19/)).toBeNull();
