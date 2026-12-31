@@ -1,3 +1,4 @@
+import { repairApiReceipts } from './api-usage-report.js';
 import {receiptLookup} from './usage-partitions.js';
 import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
@@ -382,7 +383,7 @@ async function repairCodexPrices(signal: AbortSignal) {
     AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}`);
   const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_requests SET fact=?
     WHERE source=? AND request_id=? AND fact=? RETURNING request_id`));
-  let source = '', request = '', changed = 0;
+  let source = '', request = '', changed = await repairApiReceipts(signal);
   while (!signal.aborted) {
     const rows = read.all(minLong, source, request) as Array<{
       source:string; request_id:string; fact:string; environment:string; native_id:string;
