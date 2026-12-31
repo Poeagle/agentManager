@@ -1,6 +1,6 @@
 import {needsDreamCheck} from './shared-knowledge.js';
 import { randomUUID } from 'node:crypto';
-import { findUserById, userOwnsProject } from '../auth.js';
+import { findUserById, userHasProjectLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { nextScheduledAt } from '../shared/schedule.js';
 import type { DreamSettings, DreamRun, DreamProposal, DreamState, DreamCommand, DreamDocument, DreamSummary } from '../shared/knowledge-dreams.js';
@@ -29,7 +29,7 @@ const key = (doc: DreamDocument) => doc.kind + ':' + doc.id;
 function requireAccess(scope: KnowledgeScope, userId: string) {
   const user = findUserById(userId);
   if (!user || user.disabled || ('userId' in scope && scope.userId !== userId) ||
-    ('projectId' in scope && (!userOwnsProject(userId,scope.projectId) ||
+    ('projectId' in scope && (!userHasProjectLevel(userId,scope.projectId,'write') ||
       !getDb().prepare('SELECT 1 FROM projects WHERE id=?').get(scope.projectId))) ||
     !userHasPermission(userId,'agent_api','read') ||
     !userHasPermission(userId,scope.scope === 'platform' ? 'settings' : 'agent_api','write') ||
@@ -143,8 +143,8 @@ async function undoRun(log: DreamLog, cmd: Extract<DreamCommand,{action:'undo'}>
 
 const busy = new Set<string>();
 export async function changeDream(scope: KnowledgeScope, userId: string, version: number, cmd: DreamCommand,
-  trigger: DreamRun['trigger'] = 'manual', now = Date.now()) {
-  const authorize = () => requireAccess(scope,userId);
+  trigger: DreamRun['trigger'] = 'manual', now = Date.now(), checkActor?: () => void) {
+  const authorize = () => { requireAccess(scope,userId); checkActor?.(); };
   authorize();
   const id = JSON.stringify([scope.scope,'projectId' in scope && scope.projectId,'userId' in scope && scope.userId]);
   if (busy.has(id)) throw new KnowledgeError(409,'此范围正在整理，请稍后刷新');
@@ -178,6 +178,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         }
       }
       const snapshot = await dreamSnapshot(scope);
+      authorize();
       const {docs,log} = snapshot;
       if ((log?.version ?? 0) !== version) throw stale();
       token = snapshot.token;

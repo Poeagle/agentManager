@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.60.0');
+    expect(contract.version).toBe('7.62.0');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/environment')?.description).toContain('session.preflight');
     const breakdown=contract.endpoints.find(e=>e.path==='/api/sessions/:id/context-breakdown');
     expect(breakdown?.operations).toContain('context');
@@ -95,6 +95,10 @@ describe('Agent API contract', () => {
     expect(contract.authorization.conversationArchive).toContain('before_window and after_window');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.description)
       .toContain('before_window and after_window');
+    for (const operation of ['dream_settings','dream','revise']) {
+      const endpoint = contract.endpoints.find(e=>e.resource==='knowledge' && e.operations?.includes(operation));
+      expect(endpoint?.request?.project_id).toMatchObject({type:'string',required:false});
+    }
     for (const prefix of ['','/agent-docs']) for (const method of ['GET','POST'])
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {

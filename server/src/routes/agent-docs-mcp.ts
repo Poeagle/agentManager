@@ -48,7 +48,7 @@ const knowledgeSearch = readAction([], ['query', 'scope', 'project_id', 'limit',
 const knowledgeRead = ['scope', 'project_id', 'owner_id', 'revision', 'history'];
 const knowledgeWrite = ['request_id', 'item_id', 'reason'];
 const knowledgeBody = ['title', 'description', 'content'];
-const knowledgeWriteOptions = ['scope', 'message_id', 'keywords'];
+const knowledgeWriteOptions = ['scope', 'project_id', 'message_id', 'keywords'];
 const knowledgeExisting = [...knowledgeWrite, 'base_revision'];
 const memoryAccess = ['scope', 'project_id'];
 const skillAccess = [...memoryAccess, 'source', 'skill_id', 'item_id'];
@@ -104,7 +104,7 @@ const actionContracts = {
     review_batch: writeAction(['batch_id','request_id','message_id','verdict','evidence']),
   },
   memory: {
-    dream: actionFields(args => args.dream_command !== undefined)(['scope'], ['dream_command','base_revision'], {
+    dream: actionFields(args => args.dream_command !== undefined)(['scope'], ['project_id','dream_command','base_revision'], {
       schema:z.union([
         z.looseObject({dream_command:absent,base_revision:absent}),
         z.looseObject({dream_command:z.object({}),base_revision:z.number()}),
@@ -116,13 +116,13 @@ const actionContracts = {
     update: writeAction([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'retention', 'preference_signal']),
     working: readAction([],['tab_id']),
     replace_working: writeAction(['request_id','base_revision','notes']),
-    use: writeAction([...knowledgeExisting,'scope','outcome'],['message_id','result_message_id']),
-    observe: writeAction([...knowledgeExisting, 'scope', 'preference_signal'], ['message_id']),
-    delete: writeAction(knowledgeExisting, ['scope', 'message_id']),
-    purge: writeAction([...knowledgeExisting, 'scope']),
-    restore: writeAction([...knowledgeExisting, 'revision'], ['scope', 'message_id']),
+    use: writeAction([...knowledgeExisting,'scope','outcome'],['project_id','message_id','result_message_id']),
+    observe: writeAction([...knowledgeExisting, 'scope', 'preference_signal'], ['project_id','message_id']),
+    delete: writeAction(knowledgeExisting, ['scope', 'project_id', 'message_id']),
+    purge: writeAction([...knowledgeExisting, 'scope'], ['project_id']),
+    restore: writeAction([...knowledgeExisting, 'revision'], ['scope', 'project_id', 'message_id']),
     merge: writeAction([...knowledgeExisting, ...knowledgeBody, 'scope', 'merge_sources'], knowledgeWriteOptions),
-    defer: writeAction(['scope', 'threshold', 'request_id', 'reason']),
+    defer: writeAction(['scope', 'threshold', 'request_id', 'reason'], ['project_id']),
     access: readAction(['scope', 'item_id'], ['project_id'], memoryPermission),
     grant: writeAction(['scope', 'item_id', 'recipient_id'], ['project_id'], memoryPermission),
     revoke: writeAction(['scope', 'item_id', 'recipient_id'], ['project_id'], memoryPermission),
@@ -133,8 +133,8 @@ const actionContracts = {
     read: readAction([], [...knowledgeRead, 'source', 'skill_id', 'file', 'item_id']),
     create: writeAction([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision']),
     update: writeAction([...knowledgeExisting, ...knowledgeBody], knowledgeWriteOptions),
-    delete: writeAction(knowledgeExisting, ['scope', 'message_id']),
-    restore: writeAction([...knowledgeExisting, 'revision'], ['scope', 'message_id']),
+    delete: writeAction(knowledgeExisting, ['scope', 'project_id', 'message_id']),
+    restore: writeAction([...knowledgeExisting, 'revision'], ['scope', 'project_id', 'message_id']),
     access: readAction([], skillAccess),
     grant: writeAction(['recipient_id'], skillAccess),
     revoke: writeAction(['recipient_id'], skillAccess),
@@ -198,7 +198,7 @@ function actionSchema<K extends keyof typeof actionContracts>(tool: K, descripti
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Search keyword. Omit to list recent items.'),
   scope: knowledgeScope.optional().describe('Search defaults to all accessible scopes. Platform writes require settings write.'),
-  project_id: tabId.optional().describe('Accessible project ID for search or read.'),
+  project_id: tabId.optional().describe('Target for project or private-project, including dreams and revisions. Defaults to the source project. Writes require target write access.'),
   owner_id: tabId.optional().describe('Granted reads: owner_id from search/list.'),
   recipient_id: tabId.optional().describe('Grant/revoke: user ID from access.'),
   limit: knowledgePageSize.optional().describe('Default 3 compact hits. Set limit for summaries or select fields.'),
@@ -391,14 +391,14 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (action==='replace_working' && 'notes' in input) return call('POST',root+'/working',undefined,{request_id,base_revision,notes:input.notes});
   if (action === 'dream' && 'dream_command' in input && input.dream_command) {
     if (base_revision === undefined) return invalid('请提供梦境版本',['base_revision']);
-    return call('POST',root+'/dreams',{scope:input.scope},{version:base_revision,command:input.dream_command});
+    return call('POST',root+'/dreams',{scope:input.scope,project_id},{version:base_revision,command:input.dream_command});
   }
-  if (action === 'dream') return call('GET',root+'/dreams',{scope:input.scope});
+  if (action === 'dream') return call('GET',root+'/dreams',{scope:input.scope,project_id});
   const selectedScope = input.scope ?? 'project';
   if (owner_id && action !== 'read') return invalid('owner_id 仅用于读取获授权的条目', ['owner_id']);
   if (action === 'access' || action === 'grant' || action === 'revoke') return personalKnowledgeAction(call, kind, input);
-  if (project_id && (!isProjectKnowledge(selectedScope) || (action !== 'search' && action !== 'read'))) {
-    return invalid('project_id 只用于读取或搜索项目共享知识', ['project_id', 'scope']);
+  if (project_id && !isProjectKnowledge(selectedScope)) {
+    return invalid('project_id 仅适用于项目范围', ['project_id', 'scope']);
   }
   const path = `${root}/${selectedScope}/revisions`;
   const mergeSources = 'merge_sources' in input ? input.merge_sources : undefined;
@@ -409,7 +409,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
     const missing = Object.entries({ scope: input.scope, threshold, request_id, reason })
       .flatMap(([field, value]) => value === undefined ? [field] : []);
     if (missing.length) return invalid('调整阈值需要原回执 scope、threshold、request_id 和 reason', missing);
-    return call('POST', path, undefined, { operation: 'defer', request_id, reason, threshold });
+    return call('POST', path, { project_id }, { operation: 'defer', request_id, reason, threshold });
   }
   if (action === 'purge' && !input.scope) return invalid('永久删除需要显式 scope', ['scope']);
   if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
@@ -424,9 +424,9 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
     return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
   }
   if (action==='use' && 'outcome' in input)
-    return call('POST',path,undefined,{request_id,item_id,kind,base_revision,reason,message_id,operation:'use',outcome:input.outcome,result_message_id:input.result_message_id});
+    return call('POST',path,{project_id},{request_id,item_id,kind,base_revision,reason,message_id,operation:'use',outcome:input.outcome,result_message_id:input.result_message_id});
   if (action === 'observe' && 'preference_signal' in input) {
-    return call('POST', path, undefined, { request_id, item_id, kind, base_revision, reason, message_id,
+    return call('POST', path, { project_id }, { request_id, item_id, kind, base_revision, reason, message_id,
       operation:'observe', preference_signal:input.preference_signal });
   }
   const required = action === 'restore' ? {request_id, reason, revision} : action === 'delete' || action === 'purge' ? {request_id, reason}
@@ -434,11 +434,11 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   const missing = Object.entries(required).flatMap(([key, value]) => value === undefined ? [key] : []);
   if (missing.length) return invalid('缺少共享知识操作的必填参数', missing);
   const base = { request_id, item_id, kind, base_revision: base_revision ?? 0, reason, message_id };
-  if (action === 'delete') return call('POST', path, undefined, { ...base, operation: 'archive' });
+  if (action === 'delete') return call('POST', path, { project_id }, { ...base, operation: 'archive' });
   if (action === 'purge') return message_id ? invalid('永久删除不接受 message_id', ['message_id'])
-    : call('POST', path, undefined, { ...base, operation: 'purge' });
-  if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
-  return call('POST', path, undefined, {
+    : call('POST', path, { project_id }, { ...base, operation: 'purge' });
+  if (action === 'restore') return call('POST', path, { project_id }, { ...base, operation: 'restore', revision });
+  return call('POST', path, { project_id }, {
     ...base, operation: action === 'merge' ? 'merge' : 'write', title, description, content, keywords,
     ...('retention' in input && {retention:input.retention}),
     ...('preference_signal' in input && { preference_signal: input.preference_signal }),
@@ -752,12 +752,12 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: `Skip routine work. Search before adding. Use read_match or read the selected item_id. Replace only changed decisions. Wrapping the prior body with new paragraphs returns 409. Never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
+    description: `Use project_id to target an authorized project, including dream reads, runs, settings and undo. Skip routine work. Search before adding. Use read_match or read the selected item_id. Replace only changed decisions. Wrapping the prior body with new paragraphs returns 409. Never append ticket history. Add requires ${actionContracts.memory.add.required.join(', ')}. Update also needs base_revision. history=true previews revisions. Use working/replace_working for notes and use for task outcomes. Keywords: ` + knowledgeKeywordHelp,
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'Read list hits by source + skill_id, search hits by scope + item_id. history=true for revisions. Null content: use download receipt or download.copy_command.',
+    description: 'Use project_id to read or revise authorized project skills. Read list hits by source + skill_id, search hits by scope + item_id. history=true for revisions. Null content: use download receipt or download.copy_command.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));

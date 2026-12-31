@@ -29,6 +29,7 @@ import { config } from '../src/config.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { userRoutes } from '../src/routes/users.js';
+import * as knowledge from '../src/services/shared-knowledge.js';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
@@ -1010,8 +1011,6 @@ it('finds projects without agents and reads another accessible project’s publi
       });
       expect(await call(kind, 'read', { project_id: 'q', item_id: 'remote-entry', history: true }))
         .toMatchObject({structuredContent:{history:expect.any(Array)}});
-      expect(await call(kind, 'delete', { project_id: 'q', item_id: 'remote-entry', request_id: kind, base_revision: 1, reason: 'fixture' }))
-        .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
     }
     const skill = { source: 'project', skill_id: 'remote-entry', project_id: 'q', file: 'SKILL.md' };
     expect(await call('skill', 'read', skill)).toMatchObject({ structuredContent: { content: expect.stringContaining('Published in the selected project.') } });
@@ -1033,6 +1032,11 @@ it('finds projects without agents and reads another accessible project’s publi
       .toMatchObject({ content: expect.stringContaining('Published in the selected project.') });
     expect(await python('platform_skills.py', 'read', 'project', 'remote-entry', '--project-id', 'q'))
       .toMatchObject({ content: expect.stringContaining('Published in the selected project.') });
+    expect(await python('agent-docs/scripts/platform_api.py','dream','project','--project-id=q')).toMatchObject({version:0,inventory:{memories:1}});
+    for(const kind of ['memory','skill']) {
+      expect(await call(kind,'delete',{project_id:'q',item_id:'remote-entry',request_id:kind,base_revision:1,reason:'fixture'}))
+        .toMatchObject({structuredContent:{item:{revision:2}}});
+    }
     allow('q', false);
     expect(await call('projects', 'read', { project_id: 'q' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     expect(await call('memory', 'search', { project_id: 'q' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
@@ -4587,6 +4591,86 @@ it('declines to auto-read ambiguous titles even when the result page holds only 
   }});
   expect(result.json()).toMatchObject({items:[{agent_read_count:0}],next_offset:1});
   expect(result.json().items[0]).not.toHaveProperty('content');
+});
+
+it.each(['project-agent','superAgent'])('targets only the authorized project for knowledge and dreams from %s',async origin=>{
+  const userId=createUser({username:'knowledge-editor',password:'isolated-password'}).id;
+  for (const projectId of ['p','q']) setProjectToolAccess({projectId,userId,accessLevel:'write',
+    canSession:projectId==='p',canTerminal:false,sessionClients:projectId==='p'?['claude']:[],grantedBy:owner});
+  tab(origin,userId,origin==='superAgent'?null:'p');
+  if (origin==='superAgent') {
+    const chat=receiveMessage({userId,channelId:null,chatId:'manager:knowledge',messageId:'request',externalUserId:userId,content:'整理项目记忆'});
+    getDb().prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?').run(origin,chat.conversation_id);
+  }
+  const clients=mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client=await clients.connect(origin);
+    const call=(action:string,args:object={},name='memory')=>client.callTool({name,arguments:{action,scope:'project',project_id:'q',...args}});
+    const dream=(base_revision:number,dream_command:object)=>call('dream',{base_revision,dream_command});
+    expect(await call('dream')).toMatchObject({structuredContent:{version:0,inventory:{memories:0}}});
+    expect(await call('dream',{scope:'private-project',owner_id:owner})).toMatchObject({isError:true});
+    expect(await call('dream',{scope:'platform'})).toMatchObject({isError:true});
+    expect(await call('dream',{project_id:'missing'})).toMatchObject({isError:true,structuredContent:{status_code:404}});
+    const entry={item_id:'remote-note',title:'测试',description:'跨项目验证',content:'原文\n\n原文',reason:'fixture'};
+    expect(await call('add',{...entry,request_id:'add'})).toMatchObject({structuredContent:{item:{revision:1}}});
+    expect(await call('create',{...entry,request_id:'create'},'skill')).toMatchObject({structuredContent:{item:{revision:1}}});
+    expect(await call('add',{...entry,request_id:'private',scope:'private-project'})).toMatchObject({structuredContent:{item:{revision:1}}});
+    expect(await call('dream',{scope:'private-project'})).toMatchObject({structuredContent:{version:0,inventory:{memories:1}}});
+    expect(await call('purge',{item_id:entry.item_id,request_id:'no-delete',base_revision:1,reason:'fixture'})).toMatchObject({isError:true,structuredContent:{status_code:403}});
+    const settings={enabled:false,time:'07:12',mode:'auto',ai:false,onChanges:false};
+    expect(await dream(0,{action:'settings',settings})).toMatchObject({structuredContent:{version:1}});
+    const run={action:'run',items:[{id:entry.item_id,revision:1}]};
+    expect(await dream(0,run)).toMatchObject({isError:true,structuredContent:{status_code:409}});
+    const result=await dream(1,run);
+    expect(result).toMatchObject({structuredContent:{version:2,runs:[{proposals:[{status:'applied'}]}]}});
+    const id=(result.structuredContent!.runs as {id:string}[])[0].id;
+    expect(await call('read',{item_id:entry.item_id})).toMatchObject({structuredContent:{content:'原文\n'}});
+    expect(await dream(2,{action:'undo',run:id})).toMatchObject({structuredContent:{version:3}});
+    expect(await call('read',{item_id:entry.item_id})).toMatchObject({structuredContent:{content:'原文\n\n原文\n'}});
+    expect(await call('dream',{project_id:'p'})).toMatchObject({structuredContent:{version:0,inventory:{memories:0}}});
+    expect(await call('search',{project_id:'p'},'skill')).toMatchObject({structuredContent:{items:[]}});
+    expect(await call('dream',{project_id:undefined})).toMatchObject(origin==='superAgent'?{isError:true}:{structuredContent:{version:0}});
+  } finally {await clients.close();}
+});
+
+it('denies knowledge writes to read-only projects and rejects ambiguous targets',async()=>{
+  const userId=createUser({username:'knowledge-reader',password:'isolated-password'}).id;
+  for (const projectId of ['p','q']) setProjectToolAccess({projectId,userId,accessLevel:projectId==='q'?'read':'write',
+    canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+  tab('reader',userId);
+  const headers=header('reader');
+  const cookie=`${sessionCookieName()}=${createSession(userId)}`;
+  const payload={kind:'memory',operation:'write',request_id:'read-only',base_revision:0,item_id:'note',title:'Test',description:'Target',content:'test',reason:'fixture'};
+  const write=(scope:string,query:string)=>app.inject({method:'POST',url:`${base}/knowledge/${scope}/revisions?${query}`,headers,payload});
+  expect((await app.inject({url:'/api/knowledge/dreams?scope=project&project_id=q',headers:{cookie}})).statusCode).toBe(403);
+  expect((await app.inject({url:base+'/knowledge/dreams?scope=project&project_id=q',headers})).statusCode).toBe(403);
+  expect((await write('project','project_id=q')).statusCode).toBe(403);
+  expect((await write('private-project','project_id=q')).statusCode).toBe(403);
+  expect((await write('project','project_id=missing')).statusCode).toBe(404);
+  expect((await write('project','project_id=p&project_id=q')).statusCode).toBe(400);
+  expect((await write('private-platform','project_id=q')).statusCode).toBe(400);
+  expect((await app.inject({url:base+'/knowledge?scope=project',headers})).json().items).toEqual([]);
+});
+
+it.each(['target','source'])('rejects %s revocation during a dream without committing changes',async revoked=>{
+  const userId=createUser({username:'dream-editor',password:'isolated-password'}).id;
+  const allow=(projectId:string,allowed:boolean)=>setProjectToolAccess({projectId,userId,accessLevel:allowed?'write':null,
+    canSession:allowed,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+  allow('p',true);allow('q',true);
+  tab('dream-editor',userId);
+  const headers=header('dream-editor');
+  const url=base+'/knowledge/dreams?scope=project&project_id=q';
+  const revokedProject=revoked==='source'?'p':'q';
+  const snapshot=knowledge.dreamSnapshot;
+  vi.spyOn(knowledge,'dreamSnapshot').mockImplementationOnce(async scope=>{
+    const result=await snapshot(scope);
+    allow(revokedProject,false);
+    return result;
+  });
+  expect((await app.inject({method:'POST',url,headers,payload:{version:0,command:{action:'run'}}})).statusCode).toBeOneOf([403,404]);
+  expect((await app.inject({url,headers})).statusCode).toBeOneOf([401,403,404]);
+  allow(revokedProject,true);
+  expect((await app.inject({url,headers})).json()).toMatchObject({version:0,runs:[]});
 });
 
 it('reads and changes the dream schedule through the scoped memory tool',async()=>{

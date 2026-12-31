@@ -1167,6 +1167,13 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境时间',method:'POST'},headers});
   expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id:'POST '+url,access:'tab'});
   const detail=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id:'POST '+url},headers});
+  for(const [q,endpoint_id] of [['跨项目查询梦境','GET '+url],['跨项目整理记忆','POST '+url],
+      ['跨项目更新记忆和 Skill','POST /api/agent-docs/knowledge/:scope/revisions']]) {
+    const results=await app.inject({url:'/api/agent-docs/apis',query:{q,method:endpoint_id.split(' ')[0]},headers});
+    expect(results.json().endpoints[0]).toMatchObject({endpoint_id,access:'tab'});
+    const described=await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+    expect(described.json().endpoint.request.project_id).toMatchObject({required:false,type:'string'});
+  }
   expect(detail.json().endpoint.request.command.description).toContain('without approval');
   const modelSearch=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境整理模型',method:'POST'},headers});
   expect(modelSearch.json().endpoints[0].endpoint_id).toBe('POST '+url);
@@ -1197,7 +1204,7 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
     expect((await app.inject({method:'POST',url,query,payload,headers})).json()).toMatchObject({version:1,settings:{time:'01:08',model}});
     expect((await app.inject({method:'POST',url,query,payload,headers})).statusCode).toBe(409);
   } finally { choices.mockRestore(); }
-  expect((await app.inject({url,query:{...query,project_id:'other'},headers})).statusCode).toBe(403);
+  expect((await app.inject({url,query:{...query,project_id:'other'},headers})).statusCode).toBe(404);
   const list=await app.inject({url:'/api/agent-docs/apis',query:{q:'项目梦境总表',method:'GET'},headers});
   expect(list.json().endpoints[0]).toMatchObject({endpoint_id:'GET /api/knowledge/dreams',access:'user'});
   const summary='/api/knowledge/dreams?scope=project&project_id=fixture&view=summary';

@@ -6,10 +6,14 @@
 
 | 作用域 | 生效范围 | 可见性 |
 | --- | --- | --- |
-| `project` | 当前项目 | 项目内有权限的用户 |
+| `project` | 指定项目，默认当前项目 | 项目内有权限的用户 |
 | `platform` | 所有项目 | 平台有权限的用户 |
-| `private-project` | 当前项目 | 自己及指定接收者 |
+| `private-project` | 指定项目，默认当前项目 | 自己及指定接收者 |
 | `private-platform` | 所有项目 | 自己及指定接收者 |
+
+普通 agent 和无项目 superAgent 都可用 `projects.list` 选择已授权项目。`project` 和 `private-project` 传 `project_id`，从搜索、读回到写入与梦境整理都用同一 ID。没有来源项目时必须明确选择。平台范围不传。只读成员只能查看已发布内容，不能管理梦境或写入。项目授权不等于其他用户的个人授权。
+
+跨项目命令：`python3 scripts/platform_api.py dream private-project --project-id TARGET`。变更追加 `--write`，从标准输入传 `{"version":4,"command":{"action":"run","items":[{"id":"rule","revision":2}]}}`，替换为实际条目及版本。目录查询用 `knowledge.dream_settings`，变更用 `knowledge.dream`，关键词查变更带 `method=POST`。
 
 ## 按人授权
 

@@ -931,7 +931,12 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
     const readActor = (req: FastifyRequest) => scopes.get(req)!;
     const readScope = readActor;
-    registerAgentKnowledgeRoutes(scoped, readActor);
+    registerAgentKnowledgeRoutes(scoped, readActor, req => {
+      const live = scopeFor(req);
+      if (!live || !agentDocsAllowed(live.source,'write') ||
+        routeDenial(req.method,req.routeOptions.url ?? '',live.userId,true)) return;
+      return live;
+    });
     registerAgentRetrieval(scoped,readActor);
     scoped.get('/knowledge/working',async (req,reply)=>{
       const actor=readScope(req);

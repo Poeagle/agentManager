@@ -141,6 +141,7 @@ def parse_args():
     commands.add_parser("call-socket", help="Run a bounded managed WebSocket operation")
     dream = commands.add_parser("dream", help="Read dream settings, availableModels for settings.model, inventory, related memories and results, or send version and command (settings, run, undo) from JSON stdin with --write")
     dream.add_argument("scope", choices=["project", "platform", "private-project", "private-platform"])
+    dream.add_argument("--project-id")
     dream.add_argument("--write", action="store_true")
     knowledge = commands.add_parser("find-knowledge", help="Search shared or personal memory and Skills")
     knowledge.add_argument("query", nargs="?")
@@ -159,6 +160,7 @@ def parse_args():
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained edit or pre-merge memory revision")
     read_knowledge.add_argument("--revision", type=int, help="Current change number or retained edit or pre-merge memory revision with --history")
     write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, use, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
+    write.add_argument("--project-id")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
         access = commands.add_parser(command, help="Manage read access to a personal item you own")
@@ -253,6 +255,8 @@ def platform_connection():
 def make_request(args):
     command = args.command
     query = {}
+    if command in ("dream", "write-knowledge") and args.project_id is not None:
+        query["project_id"] = args.project_id
     if command == "capabilities":
         route = "/capabilities"
     elif command == "discover-api":
@@ -337,7 +341,7 @@ def make_request(args):
         return route, "", json.dumps({"base_revision": args.base_revision}).encode()
     elif command == "dream" and not args.write:
         route = "/knowledge/dreams"
-        query = {"scope": args.scope}
+        query["scope"] = args.scope
     elif command == "find-knowledge":
         route = "/knowledge"
         query = {key: value for key, value in {"read_match": 1 if args.read_match else None, "q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
@@ -445,7 +449,7 @@ def make_request(args):
         except (ValueError, RecursionError):
             raise ValueError("请求正文必须是 JSON 对象") from None
         if command == "dream":
-            return "/knowledge/dreams", urlencode({"scope": args.scope}), body
+            return "/knowledge/dreams", urlencode({**query, "scope": args.scope}), body
         if command == "call-batch":
             if not isinstance(value, dict) or not isinstance(value.get("calls"), list):
                 raise ValueError("请求正文必须包含 calls 数组")
@@ -467,7 +471,7 @@ def make_request(args):
         if command == "replace-working":
             return "/knowledge/working", "", body
         if command == "write-knowledge":
-            return f"/knowledge/{args.scope}/revisions", "", body
+            return f"/knowledge/{args.scope}/revisions", urlencode(query), body
         return {"create-tab": "/tabs", "send-message": "/messages", "channel-update": "/channel-update", "open-batch": "/batches",
                 "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None

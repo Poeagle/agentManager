@@ -717,6 +717,7 @@ async function mutate<T>(
   scope: KnowledgeScope,
   action: (data: Catalog, stage: (change: KnowledgeFileChange) => void) => Promise<T>,
   incremental = false,
+  authorize?: () => void,
 ) {
   return withCatalog(scope, async (current) => {
     if (!incremental && queued.has(location(scope))) {
@@ -753,10 +754,12 @@ async function mutate<T>(
           await scopeDirectory(scope, true, true);
           await bodyPath(scope, body.kind, body.id, true, true);
         }
+      authorize?.();
       enqueue(scope, current, data, bodies);
       return result;
     }
     await scopeDirectory(scope, true);
+    authorize?.();
     if (change) {
       // Commit the journal before touching the body so the file operation and index can be replayed.
       const pending = { data, ...change };
@@ -836,7 +839,7 @@ function memoryMaintenance(data: Catalog) {
 }
 
 export async function deferMemoryMaintenance(scope: KnowledgeScope, userId: string,
-  input: { request_id: string; threshold: number; reason: string }) {
+  input: { request_id: string; threshold: number; reason: string }, authorize?: () => void) {
   if ('userId' in scope && scope.userId !== userId) throw new KnowledgeError(403, '只能整理自己的个人记忆');
   const key = JSON.stringify([userId, input.request_id]);
   const fingerprint = createHash('sha256').update(JSON.stringify([input.threshold, input.reason])).digest('hex');
@@ -854,7 +857,7 @@ export async function deferMemoryMaintenance(scope: KnowledgeScope, userId: stri
     const result = { active_count: current.active_count, threshold: current.active_count + 10, previous_threshold: current.threshold };
     data.memory_threshold = { ...result, key, fingerprint, reason: input.reason, updated_by: userId };
     return result;
-  });
+  }, false, authorize);
 }
 
 export async function changeManagedPersonalKnowledgeGrant(scope: KnowledgeScope, kind: KnowledgeKind, itemId: string,
@@ -933,7 +936,7 @@ function publishKnowledgeChange(scope: KnowledgeScope, item: Pick<KnowledgeNotic
 
 export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
   item_id: string; base_revision: number; request_id: string; reason: string;
-}, userId: string) {
+}, userId: string, authorize?: () => void) {
   if ('userId' in scope && scope.userId !== userId) throw new KnowledgeError(403, '只能删除自己的个人记忆');
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   const { item_id: id } = input;
@@ -964,7 +967,7 @@ export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
     (data.purged_memories ??= []).push({ itemId: id, key, fingerprint });
     stage({ removeMemory: { itemId: id, references } });
     changed = true;
-  });
+  }, false, authorize);
   if (changed) publishKnowledgeChange(scope, { id, kind: 'memory', revision: input.base_revision, operation: 'purge' });
   return { id, deleted: true as const };
 }
@@ -1000,9 +1003,9 @@ function updatePreference(scope: KnowledgeScope, input: Extract<Change, {operati
 }
 
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource,
-  conversationStartedAt?: string, includeMaintenance = false) {
+  conversationStartedAt?: string, includeMaintenance = false, authorize?: () => void) {
   const notices: KnowledgeNoticeInput[] = [];
-  const result = await mutate(scope, (data, stage) => stageKnowledge(scope, data, stage, notices, input, source, conversationStartedAt, includeMaintenance),true);
+  const result = await mutate(scope, (data, stage) => stageKnowledge(scope, data, stage, notices, input, source, conversationStartedAt, includeMaintenance),true,authorize);
   for (const notice of notices) publishKnowledgeChange(scope, notice);
   if (notices.length && input.kind === 'memory') onMemoryWritten?.(scope);
   return {...result,...persistence(scope)};
@@ -1232,7 +1235,7 @@ function useSummary(item:Item) {
 
 export async function recordMemoryUse(scope: KnowledgeScope, input: {
   item_id:string; base_revision:number; request_id:string; outcome:UseOutcome; reason:string; message_id?:string;
-}, source:KnowledgeSource) {
+}, source:KnowledgeSource, authorize?: () => void) {
   const key=createHash('sha256').update(JSON.stringify([source.user_id,input.request_id])).digest('hex').slice(0,32);
   const fingerprint=createHash('sha256').update(JSON.stringify([source.user_id,source.tab_id,input])).digest('hex');
   const receipt=await mutate(scope,async data=>{
@@ -1250,7 +1253,7 @@ export async function recordMemoryUse(scope: KnowledgeScope, input: {
       if (data.dreams) delete data.dreams.seen['memory:'+item.id];
     }
     return {item_id:item.id,revision:input.base_revision,outcome:input.outcome,independent_passes:useSummary(item).passed};
-  });
+  }, false, authorize);
   onMemoryWritten?.(scope);
   return receipt;
 }
@@ -1342,10 +1345,9 @@ export async function commitDream(scope: KnowledgeScope, userId: string, version
       }
       await stageKnowledge(scope,data,change => bodies.push(change.body),notices,input,{user_id:userId},undefined,false,true);
     },stale);
-    authorize();
     if (bodies.length) stage({bodies});
     return data.dreams;
-  });
+  }, false, authorize);
   for (const notice of notices) publishKnowledgeChange(scope,notice);
   return log;
 }
