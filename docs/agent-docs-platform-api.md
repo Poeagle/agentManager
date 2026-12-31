@@ -2,6 +2,8 @@
 
 ## 记忆取舍与梦境
 
+7.58.0 起，Agent 更新整段沿用旧正文再前后追加会返回 409。请按原意修订变化的判断，证据放在 `reason`。明确偏好不参与梦境，变更标题须有明确纠正或撤销。梦境按删除后的决策损失复查，`runs[].targets` 列出已查目标及可用的保留依据。
+
 7.55.0 的 `memory.add/update` 可传 `retention`，`requested` 保护用户指定记忆，`skip` 无写入。梦境按版本限定小批次或续查存量，在原作用域和原模式内应用。权限与撤销见[知识整理与恢复](../server/src/data/agent-skills/agent-docs/references/knowledge.md)。
 
 ## 上游账号用量

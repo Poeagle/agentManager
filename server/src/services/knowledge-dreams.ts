@@ -16,7 +16,7 @@ export type DreamLog = Pick<DreamState, 'version' | 'settings' | 'runs' | 'check
   actor?: string;
   daily?: string;
   format: 2;
-  policy?: 1;
+  policy?: 1|2;
   cursor?: string;
   nextCheck?: Record<string,number>;
   seen: Record<string, number>;
@@ -197,7 +197,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
       const all = full || changed.some(d=>d.kind==='skill');
       // Rotate through pending IDs, so a timeout or malformed first result cannot starve the tail.
       const queue = selected ?? (all ? memories : changed);
-      const start = Math.max(0,queue.findIndex(d=>d.id===log?.cursor));
+      const start = log?.policy===2 ? Math.max(0,queue.findIndex(d=>d.id===log.cursor)) : 0;
       const ordered = [...queue.slice(start),...queue.slice(0,start)];
       const batch = settings.ai && !full ? ordered.slice(0,24) : ordered;
       cursor=ordered[batch.length]?.id;
@@ -211,6 +211,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         run = {id:randomUUID(),at:new Date(now).toISOString(),mode:settings.mode,trigger,count:memories.length,skipped:0,proposals:[]};
         const incremental = batch.length < memories.length ? new Set(batch.map(d=>d.id)) : undefined;
         const reviewed = batch;
+        run.targets=batch.map(({id,revision})=>({id,revision}));
         nextCheck={...log?.nextCheck};
         for (const d of reviewed) delete nextCheck[key(d)];
         run.incremental = !!incremental && reviewed.length < memories.length;
@@ -256,7 +257,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         log.checked = new Date(now).toISOString();
         if (trigger === 'daily') log.daily = today;
         if (run) {
-          log.policy=1;
+          log.policy=2;
           log.cursor=cursor;
           if (changedKeys.size) {
             const skillsChanged=[...changedKeys].some(k=>k.startsWith('skill:'));
@@ -270,6 +271,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
             run.skipped=run.count-run.proposals.filter(p=>p.status!=='retained').reduce((n,p)=>n+p.before.filter(d=>d.kind==='memory').length,0);
           }
           for (const k of checked.keys()) if (seen[k]===undefined) checked.delete(k);
+          if (run.targets) run.targets=run.targets.filter(t=>checked.has('memory:'+t.id));
           run.reviewed = checked.size;
           run.validated = [...checked.values()].filter(Boolean).length;
           for (const p of run.proposals) if (p.status === 'applied') {

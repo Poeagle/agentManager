@@ -1160,6 +1160,8 @@ it('discovers dream scheduling and enforces project and feature permissions',asy
   const modelSearch=await app.inject({url:'/api/agent-docs/apis',query:{q:'设置梦境整理模型',method:'POST'},headers});
   expect(modelSearch.json().endpoints[0].endpoint_id).toBe('POST '+url);
   expect(detail.json().endpoint.request.command.description).toContain('availableModels');
+  const append=await app.inject({url:'/api/agent-docs/apis',query:{q:'防止整段追加记忆',method:'POST'},headers});
+  expect(append.json().endpoints[0].endpoint_id).toBe('POST /api/agent-docs/knowledge/:scope/revisions');
   const history=await app.inject({url:'/api/agent-docs/apis',query:{q:'按版本分批整理旧记忆',method:'POST'},headers});
   expect(history.json().endpoints[0].endpoint_id).toBe('POST '+url);
   expect(detail.json().endpoint.request.command.description).toContain('items:[{id,revision}]');

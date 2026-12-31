@@ -2455,6 +2455,7 @@ it.each([
   expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*权限约束.*memory\.search.*原地更新.*不追加工单.*个人.*私有/m);
   expect(identityBlock).toMatch(/结论.*条件.*例外.*reason/);
   expect(identityBlock).toMatch(/一条.*问题.*标题.*描述.*首句/);
+  expect(identityBlock).toMatch(/区分事实与偏好.*明确纠正.*不靠时间.*冲突未解/);
   expect(identityBlock).toContain('先在本任务内补齐并复核');
   expect(identityBlock).toContain('一次追问只算一次');
   expect(identityBlock).toContain('仅凭被追问或缺少预防措施不足以提交');

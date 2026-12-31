@@ -952,6 +952,7 @@ export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
     if (current.revision !== input.base_revision) throw new KnowledgeError(409, '记忆已更新，请查看最新版再删除');
     if (data.dreams) {
       for (const run of data.dreams.runs) {
+        if (run.targets) run.targets=run.targets.filter(d=>d.id!==id);
         run.proposals = run.proposals.filter(p =>
           ![...p.before,...p.after].some(d => d.kind === 'memory' && d.id === id));
       }
@@ -1081,6 +1082,17 @@ async function stageKnowledge(scope: KnowledgeScope, data: Catalog, stage: (chan
     if (!content.endsWith('\n')) content += '\n';
     const before = merging?.before ?? (current
       ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
+    // A complete old record wrapped in new paragraphs is a log, even when
+    // the client repeats an explicit preference signal. Never rewrite it silently.
+    if (source.tab_id && input.kind==='memory' && input.operation==='write' && current && !current.archived) {
+      const normalize=(text:string)=>text.trim().replace(/\s+/gu,' ');
+      const old=normalize(before), next=normalize(content);
+      if (old && next!==old && (next.startsWith(old+' ') || next.endsWith(' '+old)))
+        throw new KnowledgeError(409,'请勿整段保留旧记忆再追加。无新判断就跳过，变化时重写对应结论，保留偏好、权限和例外。依据放在 reason。');
+      if (current.preference?.status==='explicit' && input.title!==current.title &&
+          input.preference_signal!=='explicit' && input.preference_signal!=='clear')
+        throw new KnowledgeError(409,'更改明确偏好标题须核实用户纠正，保留原意或显式撤销。');
+    }
     if (item && current && !merging && !current.archived &&
         (before!==content || current.title!==input.title || current.description!==input.description ||
         current.startup!==summary.startup || JSON.stringify(current.keywords)!==JSON.stringify(summary.keywords))) {
@@ -1259,7 +1271,7 @@ function dreamEntries(scope: KnowledgeScope, data: Catalog) {
 
 // Project lists need only metadata. Never open the bodies or send undo snapshots for a summary.
 export function needsDreamCheck(log:DreamLog|undefined,key:string,revision:number,now:number) {
-  return (log?.settings.ai && !log.policy && key.startsWith('memory:')) || log?.seen[key]!==revision || (log.nextCheck?.[key] ?? Infinity)<=now;
+  return (log?.settings.ai && log.policy!==2 && key.startsWith('memory:')) || log?.seen[key]!==revision || (log.nextCheck?.[key] ?? Infinity)<=now;
 }
 
 export function dreamInventory(scope: KnowledgeScope,now=Date.now()) {

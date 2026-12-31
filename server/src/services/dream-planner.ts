@@ -174,15 +174,21 @@ function batches<T>(groups:T[][], limit=64000, maxItems=2000) {
 
 const editInstructions = [
   memoryWritingRule,
-  '先判断没有这条时下次会做错什么。按具体决策跨条目归纳，主动移除工单、实现清单、界面字段、样本、脚本、版本流水和验收回执。规范或测试已覆盖时只留独特经验或必要入口。保留明确要求记住的内容、权限、否定、例外和改变做法的命令、数值与版本。不要假定外部资料存在。反馈只是线索。',
-  '每个待查 ID 只出现一次，返回 action、ids（原 ID 数组）、reason（具体收益或依据，最多300字）。keep 保留无需改变的正文，避免同义改写。archive 可恢复归档整条只有过程、过时、被替代或再无独特价值的资料，说明可核实的依据。有任何独特判断则提炼。conflict 标记冲突。defer 延后并加 days（1至30）。预算不足 stop 和空 ids。',
+  '先核实哪些结论仍成立。按对象、场景、统计口径与展示范围拆解，区分偏好、约束与观察结果。同范围的明确纠正替换旧说法，不保留变更流水；不同范围并存。证据矛盾且无法核实时用 conflict（允许单条内部冲突），不按日期或多数票裁决。',
+  '先假设移出长期记忆。逐条反问去掉它下次哪项具体决策会变差。不能仅因真实、还有效、可参考、曾被读取或有测试就保留。普通产品现状、能从代码和测试直接再得的细节、单次故障和复验记录本身没有独特价值，整条无剩余价值直接 archive，无需原文明说失效。确认同权限可查的权威资料已完整替代也归档。不能凭提到文件名推断覆盖。',
+  '混杂长文从零重写最少必要规则，不按原段落缩句。保留结论不等于保留承载它的工单。逐点删除即使准确但不影响操作的细节；硬约束、长期偏好、用户明确要求记住的内容、反直觉经验及例外不能丢。相同决策的分散规则优先 consolidate；不要按篇幅、关键词或比例取舍。',
+  '按具体决策跨条目归纳，主动移除工单、实现清单、界面字段、样本、脚本、版本流水和验收回执。规范或测试已覆盖时只留独特经验或必要入口。保留明确要求记住的内容、权限、否定、例外和改变做法的命令、数值与版本。不要假定外部资料存在。反馈只是线索。',
+  '每个待查 ID 只出现一次，返回 action、ids（原 ID 数组）、reason（具体收益或依据，最多300字）。只有各点都不可再减才 keep，必须另填 loss 字符串写清去掉它会做错的具体判断，reason 简述证据。不要同义改写。archive 可恢复归档整条只有过程、过时、被替代或再无独特价值的资料，说明可核实的依据。有任何独特判断则提炼。conflict 标记冲突。defer 延后并加 days（1至30）。预算不足 stop 和空 ids。',
   'simplify 提炼一条，首句给出结论。consolidate 合并 2 至 8 条应一起查的同用途记忆。按原有独立且自带适用条件的章节拆分可用 split。改写和合并均加 title、description、content（完整正文最多2400字）、keywords（仅真正新增检索价值的别名，最多12个，清空用[]）。标题接近但用途不同分开。不要把历史标题或同义长句当标签。已有精简结果无新证据就保留。',
   'skill 原文升级仅限 passed>=2，有独立任务复用收益、适用条件、可重复操作、失败处理和可验收结果，且现有技能未覆盖。流程长度和编号不限。',
 ].join('\n');
 const focusInstructions = '参考 feedback 独立复查未完成的原文，只允许 simplify、archive 和 keep。';
 const reviewInstructions = [
-  'skill 必须核实复用证据、适用性、操作、失败处理和验收标准，独立判断升级价值，合格时另填 reusable:true。改写可增可减，核对别名相关性、澄清价值和依据。',
+  'skill 必须核实复用证据、适用性、操作、失败处理和验收标准，独立判断升级价值，合格时另填 reusable:true。仅在补充必要例外或关系更清楚时扩写，核对别名相关性、澄清价值和依据。',
   '复杂分支、控制、依赖、数据流或对比在图表更清楚时应辅以独立 Mermaid 代码块或表格。逐项核对图文、箭头、分支条件和原文，图表有误、重复叙述或缺关键路径则 incomplete；图文核验通过另填 visual:true。简单规则不用图。要删除已有图表需确认没有丢失关系。',
+  '独立核实事实和偏好的证据、适用条件与例外。不要把不同维度当冲突或把历史操作当现行规范。明确纠正后不再要求原有旧说法并存。仅凭先后、读取次数、孤立反馈或无依据推断改变结论的用 conflict。',
+  '逐项比较删减前后能作出的决定。若判 incomplete，理由必须说明具体哪项后续决定因此会做错。提交号、用例范围、文档路径、字段枚举与曾经的样本次数不因可核实就成为硬约束。除非缺少它会改变操作，否则删去恰当，填 incidental 与 preserved。若结论已经清楚，不强求制图或保留格式。',
+  '独立判断保留价值。只保留会改变决策的内容。普通产品细节无需逐字段保真，删掉可再得的实现、案例和回执属于提炼。资料仍然真实也可能毫无保留价值。归档复核须检验有无残余的独特判断，不能只因材料未声称失效否决，也不能臆测替代依据。',
   '从原文独立判定后续决策收益。检查明确要求记住的内容、权限、否定、次数、操作参数、例外，条件和原意不可改变。每条只答一个判断，结论在前，复杂时逐点给出条件、必要依据和例外，每点新增信息。无增益的润色、同义重复、过程堆叠、虚构因果或遗漏用 incomplete，矛盾用 conflict，全部通过才 complete。',
   '删除样本等无关数字、代码或回执清单时，另填 incidental 解释为何全是非操作细节，并用 preserved 摘录结果中保留关键判断的连续原句。不得将执行限制当作样本。归档必须核实整条没有需保留的结论、例外、用户要求或必要入口。另填 noResidual:true、quote（原文连续证据）及具体理由。如声称失效或已替代，需有确证。外部覆盖不明时保留。',
   '另查结果标题能否区分规则，描述能否说明何时查，正文是否把来源、过程或本次交付误当长期规则。每组返回 {"ids":["全部原ID，顺序不变"],"verdict":"complete","reason":"具体复核依据或遗漏点，最多300字"}。合并另填 samePurpose 布尔值，及 coverage 数组，按来源顺序逐条摘录结果正文中落实该来源独有规则的连续原句或短语。不可仅说都已覆盖。',
@@ -220,7 +226,7 @@ function missingDetails(before:Doc[], content:string, incidental=false) {
   const text=before.map(d=>withoutEvidenceDate(d.content)).join('\n').replace(/^\s*\d+[.)、] +/gm,'');
   const literals = [...text.matchAll(/`([^`\n]+)`|\d+(?:[.:]\d+)*%?|首次|每次|仅限|除外|不得|禁止|[一二三四五六七八九十两]+次/gu)];
   const numbers=new Set(content.match(/\d+(?:[.:]\d+)*%?/g));
-  const missing = literals.filter(m=>!incidental || (!m[1] && !/^\d/.test(m[0]))).map(m=>m[1] ?? m[0]).filter(value=>
+  const missing = literals.filter(m=>!incidental || (!m[1] && !/^(?:\d|[一二三四五六七八九十两]+次)/.test(m[0]))).map(m=>m[1] ?? m[0]).filter(value=>
     /^\d/.test(value) ? !numbers.has(value) : !content.includes(value));
   return [...new Set(missing)];
 }
@@ -249,10 +255,10 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     z.strictObject({action:z.literal('skill'),ids:z.tuple([z.string()]),reason}),
     z.strictObject({action:z.literal('defer'),ids:z.tuple([z.string()]),days:z.number().int().min(1).max(30).optional(),reason}),
     z.strictObject({action:z.literal('stop'),ids:z.tuple([]),reason}),
-    z.strictObject({action:z.literal('keep'),ids:z.tuple([z.string()]),reason}),
+    z.strictObject({action:z.literal('keep'),ids:z.tuple([z.string()]),reason,loss:reason}),
     z.strictObject({action:z.literal('simplify'),ids:z.tuple([z.string()]),...rewrite}),
     z.strictObject({action:z.literal('split'),ids:z.tuple([z.string()]),reason:reason.optional()}),
-    z.strictObject({action:z.literal('conflict'),ids,reason}),
+    z.strictObject({action:z.literal('conflict'),ids:z.array(z.string()).min(1).max(8),reason}),
     z.strictObject({action:z.literal('archive'),ids:z.tuple([z.string()]),reason}),
     z.strictObject({action:z.literal('consolidate'),ids,...rewrite}),
   ]);
@@ -266,7 +272,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     const feedback=evidence.get(id);
     const relatedSkills=skills.filter(s=>s.id===id || s.title===title || related(terms(s.title),terms(title)))
       .slice(0,4).map(({title,description})=>({title,description}));
-    const recent=history.flatMap(r=>r.proposals.filter(p=>p.before.some(d=>d.kind==='memory' && d.id===id))
+    // Prior rejected drafts can anchor both editor and reviewer to obsolete retention rules.
+    const recent=history.flatMap(r=>r.proposals.filter(p=>p.status!=='retained' && p.before.some(d=>d.kind==='memory' && d.id===id))
       .map(p=>({action:p.action,status:p.status,reason:p.reason}))).slice(0,2);
     return {id,title,description,content,...(keywords.length && {keywords}),...feedback,
       ...(relatedSkills.length && {relatedSkills}),...(recent.length && {recent})};
@@ -318,7 +325,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
     // one request timeout. Keep the full catalogue for cross-topic matches.
     const client=!config?.enabled || isClientSource(config.source);
     // Leave room for an explicit decision and a complete rewrite for each ID.
-    const bodyLimit=client ? 2100 : 7600;
+    const bodyLimit=client ? 3400 : 7600;
     const itemLimit=client ? 4 : 10;
     const prompt=editInstructions+(client ? '\n直接输出紧凑 JSON，reason 用短语，避免逐句复述。' : '');
     const instruction=prompt+(changed ? '\n增量检查，每项至少含一条 changed 记忆。未标记的是对照资料，不单独改写。' : '\n全量检查。');
@@ -422,6 +429,8 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
               retry.set(s.ids[0],'检查短文中的过程和来源转述，改为读者能直接执行的规则。');
               return [];
             }
+            const target=run.targets?.find(d=>d.id===s.ids[0]);
+            if (target) target.loss=s.loss;
             if (focus && rejected.has(s.ids[0]) && !add(run,'review',retry.get(s.ids[0])!,before,[])) return [];
             pending.delete(s.ids[0]);
             return [];
@@ -444,7 +453,7 @@ export async function refineDream(docs: Doc[], run: DreamRun, userId: string, ch
         });
         for (const d of selected) if (pending.has(d.id) && !checked.has(d.id)) {
           if (focus) invalid=true;
-          else retry.set(d.id,'未得到该条的有效判断。');
+          else retry.set(d.id,'重新从零评估，无独特损失就归档。keep 必须另填 loss 说明移除后会做错的具体决策。');
         }
         const drafts=valid.flatMap(({suggestion:s,before})=>{
           if (s.action!=='simplify' && s.action!=='consolidate' && s.action!=='archive' && s.action!=='skill' && s.action!=='split') return [];

@@ -28,7 +28,7 @@ export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务
 const recordGuidance = (includeFeedback: boolean) => [
   '## 重要记录',
   '- **时机** 先问下次会改变什么判断。无新增价值就不写。实现、字段、工单、单次验收和临时状态留在项目资料。文档或测试已覆盖时只留独特结论或必要入口。',
-  '- **记忆** 保留用户明确要求记住的内容（retention=requested）、长期偏好与纠正、权限约束、关键例外和难再得的经验。先 memory.search 查读，同用途有变化才 memory.update 原地更新，不追加工单。新用途 memory.add。核对回执，失败说明原因。' + memoryWritingRule + '个人信息用私有范围。偏好用 preference_signal，临时例外跳过，仅本人 explicit 或 stable 作默认。',
+  '- **记忆** 保留用户明确要求记住的内容（retention=requested）、长期偏好与纠正、权限约束、关键例外和难再得的经验。先 memory.search 查读，同用途有变化才 memory.update 原地更新，不追加工单。新用途 memory.add。核对回执，失败说明原因。' + memoryWritingRule + '个人信息用私有范围。产品需求不推断为个人偏好。偏好用 preference_signal，证据不追加到正文，临时例外跳过，仅本人 explicit 或 stable 作默认。',
   '- **技能** 重要做法能标准化、可复验且比短记忆更便于复用时，先查同范围技能，再创建或更新 Skill，写清适用条件、步骤和验收标准。',
   '- **记忆整理** Skill 经复验、完整覆盖且原读者可访问时归档冗余记忆。梦境负责常规整理，手动整理可用 memory.defer。仅在用户明确要求永久删除指定记忆时用 memory.purge。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),

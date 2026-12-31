@@ -690,7 +690,7 @@ it('keeps report interactions separate from quota accounting without an explicit
   }
 });
 
-const keep=(id:string)=>({action:'keep',ids:[id],reason:'已有清晰动作和条件。'});
+const keep=(id:string)=>({action:'keep',ids:[id],reason:'已有清晰动作和条件。',loss:'无法判断该场景的适用条件。'});
 async function enableAi() {
   await act({action:'settings',settings:{...(await read()).settings,ai:true}});
 }
@@ -1017,4 +1017,51 @@ it('requires both visual review and valid Mermaid before applying a branch diagr
   expect(render).toHaveBeenCalledTimes(1);
   expect((await run()).proposals[0].status).toBe('applied');
   expect((await get('rule'))?.content.trim()).toBe(diagram.content);
+});
+
+it('rejects accumulating complete records through agent writes including repeated explicit preferences',async()=>{
+  for(const pref of [true,false]) {
+    const id=pref?'pref':'shared';
+    const original='列表按客户汇总。\n\n仅管理员查看明细。';
+    await save(id,original,id,0,pref);
+    const write=(content:string,title=id)=>writeKnowledge(scope,{
+      kind:'memory',operation:'write',request_id:randomUUID(),item_id:id,reason:'fixture',base_revision:1,
+      content,title,description:'用例',...(pref && title===id && {preference_signal:'explicit' as const}),
+    },{user_id:scope.userId,tab_id:'agent'});
+    await expect(write(original+'\n\n本次工单又验证了字段。')).rejects.toMatchObject({statusCode:409});
+    await expect(write('补测。\n\n'+original)).rejects.toMatchObject({statusCode:409});
+    if (pref) await expect(write('新产品需求。','其他')).rejects.toMatchObject({statusCode:409});
+    expect((await get(id))?.item.revision).toBe(1);
+    await write('列表按客户汇总；明细仅管理员可见，导出同样受限。');
+    expect((await get(id))?.item.preference?.status).toBe(pref?'explicit':undefined);
+  }
+});
+
+it('challenges a blanket keep and accepts an independently verified archive with the original quote',async()=>{
+  await save('log','回归结束，临时目录已清理。');
+  await enableAi();
+  const ids=['log'];
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer({ids,action:'keep',reason:'有参考价值'}))
+    .mockResolvedValueOnce(answer({ids,action:'archive',reason:'本次交付回执，无后续判断。'}))
+    .mockResolvedValueOnce(answer({ids,verdict:'complete',reason:'不含持久规则。',quote:'临时目录已清理',noResidual:true}));
+  const r=await run();
+  expect(r.proposals[0]?.action).toBe('archive');
+  expect(call).toHaveBeenCalledTimes(3);
+  expect(r.targets).toEqual([{id:'log',revision:1}]);
+});
+
+it('preserves differing scopes and blocks an unsupported override even within one record',async()=>{
+  await save('summary','总报表含所有班组。旧要求并排展示。主管明确纠正，只显示所选班组的明细。');
+  await save('access','旧记录说可导出，后来有人说不允许，范围不明。');
+  await enableAi();
+  const content='报表统计全部班组，明细只显示所选班组。';
+  const call=vi.spyOn(model,'callModel').mockResolvedValueOnce(answer(
+    {...edit,ids:['summary'],content,title:'报表与明细',reason:'保留统计范围，采用明确纠正的展示规则。'},
+    {action:'conflict',ids:['access'],reason:'不能按先后决定导出权限。'}))
+    .mockResolvedValueOnce(answer({...approved,ids:['summary'],reason:'统计范围不变，展示范围有明确纠正。'}));
+  expect((await run()).reviewed).toBe(2);
+  expect((await get('summary'))?.content.trim()).toBe(content);
+  expect((await get('access'))?.item.revision).toBe(1);
+  expect(call.mock.calls[0][1][0].content).toContain('不同范围并存');
+  expect(call.mock.calls[1][1][0].content).toContain('明确纠正');
 });
