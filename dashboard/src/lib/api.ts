@@ -397,6 +397,8 @@ export const api = {
       default_model: string | null;
       checked_at: string | null;
     }>('/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/models',{signal}),
+    sessionPreflight:(id:string,environment:string,signal:AbortSignal)=>fetchJSON<EnvironmentPreflight>(
+      '/sessions/'+encodeURIComponent(id)+'/environments/'+encodeURIComponent(environment)+'/preflight',{method:'POST',signal}),
     transfer:(id:string,input:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string})=>fetchJSON<{ok:boolean;session:Session;history_id?:string}>('/sessions/'+encodeURIComponent(id)+'/environment',{method:'POST',body:JSON.stringify(input)}),
   },
   claudeEnvironments: {

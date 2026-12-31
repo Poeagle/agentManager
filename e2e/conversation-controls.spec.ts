@@ -93,7 +93,10 @@ test('model controls use native capabilities and a docked file stays readable wh
       {id:'account:review',name:'备用账号名称很长很长很长',kind:'account',enabled:true,can_control:true},
     ]}}));
     await phone.route(`**/api/sessions/${session.id}/environments/*/models`,route=>route.fulfill({json:{
-      state:'ready',models:[{model:'model-a',name:'Model A',efforts:[{value:'high'}],defaultEffort:'high'}],
+      state:'pending',models:[],default_model:null,checked_at:null,
+    }}));
+    await phone.route(`**/api/sessions/${session.id}/environments/*/preflight`,route=>route.fulfill({json:{
+      ok:true,checks:[],models:[{model:'model-a',name:'Model A',efforts:[{value:'high'}],defaultEffort:'high'}],
     }}));
     await phone.route(`**/api/sessions/${session.id}/environment`,route=>{
       current=route.request().postDataJSON().environment_id;
@@ -127,8 +130,14 @@ test('model controls use native capabilities and a docked file stays readable wh
     await draft.fill('保留此草稿');
     const account = phone.getByRole('combobox',{name:'选择 Codex 账号环境'});
     await expect(account).toHaveValue('native');
+    const probes:string[]=[];
+    phone.on('request', req=>{
+      const path=decodeURIComponent(new URL(req.url()).pathname);
+      if(path.endsWith('/preflight'))probes.push(`${req.method()} ${path}`);
+    });
     await account.selectOption('account:review');
     await expect(account).toHaveValue('account:review');
+    expect(probes).toEqual([`POST /api/sessions/${session.id}/environments/account:review/preflight`]);
     await expect(draft).toHaveText('保留此草稿');
     for (const control of [account.locator('..'),choose.locator('..'),level.locator('..'),fast]) {
       await expect(control).toHaveCSS('background-color','rgba(0, 0, 0, 0)');

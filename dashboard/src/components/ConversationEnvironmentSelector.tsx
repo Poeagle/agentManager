@@ -41,13 +41,18 @@ export function ConversationEnvironmentSelector({
     try {
       const catalog = await client.fetchQuery({
         queryKey: ['session-environment-models', sessionId, environmentId],
-        queryFn: ({ signal }) => api.codexEnvironments.sessionModels(sessionId, environmentId, signal),
+        queryFn: async ({ signal }) => {
+          const snapshot = await api.codexEnvironments.sessionModels(sessionId, environmentId, signal);
+          if (snapshot.models.length || providerSelector) return snapshot;
+          // Shared Keys may never have a background snapshot. Only probe the explicitly chosen target.
+          const result = await api.codexEnvironments.sessionPreflight(sessionId, environmentId, signal);
+          if (!result.ok) throw Error(result.checks.find(check => !check.ok)?.message || '目标账号预检失败。');
+          return { ...snapshot, models: result.models ?? [] };
+        },
         staleTime: query => query.state.data?.models.length ? 30_000 : 0,
         retry: false,
       });
-      if (!catalog.models.length) {
-        throw Error(catalog.state === 'pending' ? '后台正在采集目标账号的模型，请稍后重试。' : '目标账号的模型目录暂不可用。');
-      }
+      if (!catalog.models.length) throw Error('目标环境未返回可用模型，请检查模型配置。');
       const model = selection
         ? catalog.models.find(item => item.model === selection.model && item.provider === selection.provider)
         : catalog.models.find(item => item.model === currentModel)

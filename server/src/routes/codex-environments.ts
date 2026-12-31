@@ -528,7 +528,9 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const preference=typeof p.model==='string'&&typeof p.effort==='string'&&p.model.length<=200&&p.effort.length<=30&&
     (p.provider===undefined||typeof p.provider==='string')?{model:p.model,effort:p.effort,provider:p.provider,service_tier:p.service_tier}:undefined;
   if(!preserve&&!preference)return reply.code(400).send({error:'请选择环境、模型和推理强度'});
-  if(!/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||preference&&(preference.model!==preference.model.trim()||/[\x00-\x1f\x7f]/.test(preference.model)))return reply.code(400).send({error:'Provider 或模型格式无效'});
+  const validEnvironment=/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||
+   session.cli_type==='codex'&&/^provider:_(?:key_[a-f0-9]{24}|claude_[a-z0-9][a-z0-9_.-]{0,63})$/.test(p.environment_id);
+  if(!validEnvironment||preference&&(preference.model!==preference.model.trim()||/[\x00-\x1f\x7f]/.test(preference.model)))return reply.code(400).send({error:'Provider 或模型格式无效'});
   if(p.expected_native_id!==undefined&&(typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
    return reply.code(400).send({error:'无效的原生会话标识'});
   try{
