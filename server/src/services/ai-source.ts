@@ -60,7 +60,19 @@ export async function runAiClient(source:AiSource,input:{messages:unknown[];tool
    const kill=()=>{try{if(process.platform!=='win32'&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}};
    const finish=(error?:Error)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);if(error){kill();reject(error);}else resolve(output);};
    const abort=()=>finish(Error('AI 请求已取消'));const timer=setTimeout(()=>finish(new AiClientUnavailableError('本机 AI 请求超时')),timeout);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-   child.on('error',()=>finish(new AiClientUnavailableError('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.on('close',code=>finish(code===0?undefined:account&&client?.quotaExhausted?.(output)?new AiClientQuotaError():new AiClientUnavailableError('AI 客户端运行失败，请检查登录、模型权限及客户端版本')));child.stdin.end(stdin);
+   child.on('error',()=>finish(new AiClientUnavailableError('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});
+   // Keep only a bounded tail for native failure classification. Never surface stderr.
+   let diagnostics='';
+   child.stderr.on('data',bytes=>{
+    if(account?.background && client?.quotaExhausted) diagnostics=(diagnostics+bytes.toString()).slice(-8192);
+   });
+   child.stdin.on('error',()=>{});
+   child.on('close',code=>{
+    if(code===0)return finish();
+    if(account && client?.quotaExhausted?.(output+'\n'+diagnostics))return finish(new AiClientQuotaError());
+    finish(new AiClientUnavailableError('AI 客户端运行失败，请检查登录、模型权限及客户端版本'));
+   });
+   child.stdin.end(stdin);
   });
   const data=client ? client.response(raw) : JSON.parse(raw);
   if(input.response_format){

@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AiClientQuotaError, runAiClient } from '../../ai-source.js';
+import { AiClientBusyError, AiClientQuotaError, AiClientUnavailableError, runAiClient } from '../../ai-source.js';
 import { canUseEnvironment, assertEnvironmentUse } from '../environment-access.js';
 import { preferredBackgroundCodexAccount } from './account-status.js';
 import { localHome } from './account-files.js';
@@ -96,6 +96,9 @@ export const runAccountModel: AgentBackgroundModel = async (userId,messages,sign
   const model = default_model || undefined;
   const reply = await runAiClient({kind:'codex'}, {messages,model,tool_choice:'none'},90000,signal,
     {credentials,background:true}).catch(error=>{
+      if (error instanceof AiClientBusyError) throw new AccountModelError('账号模型正忙');
+      if (error instanceof AiClientUnavailableError && !error.message.includes('超时'))
+        throw new AccountModelError('账号模型客户端运行失败，请检查登录、模型权限及客户端版本');
       if (error instanceof AiClientQuotaError) throw new AccountModelError('账号模型额度已用完');
       throw error;
     });

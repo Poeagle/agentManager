@@ -32,6 +32,16 @@ sandboxIt('returns tool requests as data and rejects unlisted tools',async()=>{
  const file=script(`process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({content:'',tool_calls:[{name:'read_tab',arguments:'{"id":"s"}'}]})));`),source={kind:'command' as const,executable:process.execPath,arguments_json:JSON.stringify([file])};
  const input={messages:[],tools:[{type:'function',function:{name:'read_tab'}}]};expect((await runAiClient(source,input,3000)).tool_calls?.[0]).toMatchObject({type:'function',function:{name:'read_tab',arguments:'{"id":"s"}'}});await expect(runAiClient(source,{messages:[]},3000)).rejects.toThrow('未授权');await expect(runAiClient(source,{...input,tool_choice:'none'},3000)).rejects.toThrow('未授权');
 });
+sandboxIt('reports a background account usage limit from stderr without exposing the client output',async()=>{
+ const executable=join(dir,'fixture');
+ writeFileSync(executable,`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>{
+  process.stderr.write('PRIVATE_FIXTURE usage_limit_');
+  process.stderr.write('reached');process.exitCode=1;
+ });`,{mode:0o755});
+ await expect(runAiClient({kind:'codex',executable},{messages:[]},5000,undefined,{background:true,credentials:{}}))
+   .rejects.toMatchObject({message:'模型账号额度已用尽'});
+});
+
 sandboxIt('cancels/limits a hung process and redacts stderr',async()=>{
  const file=script(`process.stderr.write('Bearer PRIVATE_TOKEN');setInterval(()=>{},1000);`),source={kind:'command' as const,executable:process.execPath,arguments_json:JSON.stringify([file])};await expect(runAiClient(source,{messages:[]},100)).rejects.toThrow('超时');const controller=new AbortController();const call=runAiClient(source,{messages:[]},3000,controller.signal);controller.abort();await expect(call).rejects.toThrow();
 });

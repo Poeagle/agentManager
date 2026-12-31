@@ -225,13 +225,17 @@ it('runs automatic background work with the authorized subscription only and rec
  const [,input,,,account]=invoke.mock.calls[0];
  expect(input).toMatchObject({tool_choice:'none',model:'fixture-default'});
  expect(account).toMatchObject({background:true,credentials:{tokens:{access_token:'fixture-only',refresh_token:''}}});
+ invoke.mockRejectedValueOnce(new client.AiClientQuotaError());
+ await expect(ask()).rejects.toThrow('账号模型额度已用完');
+ invoke.mockRejectedValueOnce(new client.AiClientUnavailableError('PRIVATE_FIXTURE'));
+ await expect(ask()).rejects.toMatchObject({message:'账号模型客户端运行失败，请检查登录、模型权限及客户端版本'});
  invoke.mockImplementationOnce(async()=>{
    db.prepare('UPDATE users SET disabled=1 WHERE id=?').run(owner.id);
    return {role:'assistant',content:'已撤权'};
  });
  await expect(ask()).rejects.toMatchObject({statusCode:403});
  expect(await ask()).toBeUndefined();
- expect(invoke).toHaveBeenCalledTimes(2);
+ expect(invoke).toHaveBeenCalledTimes(4);
 });
 
 it('limits handoff to confirmed official subscriptions regardless of quota capacity',async()=>{
