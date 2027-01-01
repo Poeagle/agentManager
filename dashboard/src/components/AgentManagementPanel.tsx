@@ -536,7 +536,7 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
         refresh={refresh} loading={catalog.isFetching} renderKey={editor=><UpstreamKeyForm editor={editor} readOnly={readOnly}/>}/>
       {catalog.isError&&<div role="alert" className="agent-management-error-box">{catalog.error.message}</div>}
     </>:phone&&!showModels ? <>{tabs}<PhoneProviderTools addLabel="添加官方账号" search={searchBox} clearSearch={()=>setSearch('')} table={table} refreshing={catalog.isFetching || loadingAccounts} refresh={refresh} add={add}/></>
-      : <AgentModelInformation navigation={navigation} active={showModels}/>}
+      : <AgentModelInformation navigation={navigation} active={showModels} readOnly={readOnly}/>}
     {!showModels&&<>
     {settingsPage!=='api'&&<>
     {accounts.map((query,index)=>query.isError&&<div key={catalogs[index].id} className="agent-management-error-box" role="alert">

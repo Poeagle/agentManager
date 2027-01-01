@@ -104,7 +104,11 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   },
   'GET /api/agent-management/model-catalog': {
     input: {},
-    fields: ['models'],
+    fields: ['models','sources'],
+  },
+  'POST /api/agent-management/model-catalog/refresh': {
+    input: {},
+    fields: ['sources'],
   },
   'GET /api/agent-quota/:agent': {
     input: {refresh: query('boolean')},

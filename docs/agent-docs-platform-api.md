@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.106.0 新增 `agent_config.refresh_catalog`，设置写权限可立即同步官方价目。`agent_config.catalog` 供设置读权限查询本地目录，查询返回 `models` 和 `sources`，同步返回 `sources`，按厂商核对成功时间、过期和失败原因。见[模型资料](../server/src/data/agent-skills/agent-docs/references/sessions.md)。
+
 7.101.1 调整 `agents.environment_id` 的正则表达式，兼容不支持前后查找的模型。`tools/list` 和 `describe_tool` 保留相同的 ID 约束，调用参数和权限不变。见[切换账号](../server/src/data/agent-skills/agent-docs/references/allocation.md#切换已有-agent-的账号)。
 
 7.101.0 扩展 `customer_key.call_content`，签发管理员可核对网关改写前的原始请求与最后一次转发尝试。字段、脱敏和旧记录说明见[查看调用正文](../server/src/data/agent-skills/agent-docs/references/providers.md#查看调用正文)。

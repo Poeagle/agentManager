@@ -42,7 +42,7 @@ export const pricingSources={
  openai:'https://developers.openai.com/api/docs/pricing.md',
  claude:'https://platform.claude.com/docs/en/about-claude/pricing.md',
  deepseek:'https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md',
- xai:'https://docs.x.ai/developers/pricing.md',
+ xai:'https://docs.grok.com/developers/pricing.md',
  gemini:'https://aistudio.google.com/docs/pricing.md',
  kimi:'https://platform.kimi.ai/docs/pricing/chat',
  glm:'https://docs.z.ai/guides/overview/pricing.md',
@@ -105,6 +105,29 @@ const current=new Map<Catalog,Snapshot[]>();
 const calendars=new Map<number,Array<[string,string]>>();
 let interval:ReturnType<typeof setTimeout>|undefined;
 let run:Promise<void>|undefined,controller:AbortController|undefined;
+const syncPeriod=3600_000;
+const syncErrors=new Map<Catalog,string>();
+let syncing:Promise<void>|undefined;
+let syncController:AbortController|undefined;
+
+export function pricingSourceStatus(catalog:Catalog,now:number){
+ const checked=pricingSnapshot(catalog)?.checked;
+ return {
+  last_success_at:checked==null?null:new Date(checked).toISOString(),
+  stale:checked==null||now-checked>2*syncPeriod,
+  error:syncErrors.get(catalog)??null,
+ };
+}
+
+export function syncModelCatalog(){
+ if(syncing)return syncing;
+ syncController=new AbortController();
+ syncing=refreshModelPricing(fetch,syncController.signal).finally(()=>{
+  syncing=undefined;
+  syncController=undefined;
+ });
+ return syncing;
+}
 
 export function pricingSnapshot(catalog:Catalog,at=Infinity):Snapshot|undefined{
  return current.get(catalog)?.find(snapshot=>snapshot.from<=at);
@@ -245,14 +268,23 @@ function parseCodex(text:string):PricingData{
 function parseOpenAiTable(text:string,heading:string,threshold:number|undefined):PricingData['models']{
  const models:PricingData['models']={};
  const section=text.split(heading)[1]?.split(/\n### /)[0]??'';
- for(const [id,input,output,cached,,,longInput,longOutput,longCache] of rows(section)){
+ for(const row of rows(section)){
+  const [id,input,output,cached,,,longInput,longOutput,longCache]=row;
+  if(id==='Model'){
+   const headers=row.slice(1,4).join('|');
+   const valid=headers==='Input|Output|Cached input'&&row.length===4
+    ||headers==='Short context input|Short context output|Short context cached input'
+     &&row.slice(6,9).join('|')==='Long context input|Long context output|Long context cached input';
+   if(!valid)throw Error('Unexpected OpenAI pricing columns');
+   continue;
+  }
   const match=/^(gpt-[a-z\d.-]+)(?: \(<(\d+)K context length\))?$/.exec(id);
   const model=match?.[1];
   if(!model||models[model])continue;
   const rate=rates(decimals(input??''),decimals(cached??''),decimals(output??''));
   const long=rates(decimals(longInput??''),decimals(longCache??''),decimals(longOutput??''));
   const limit=match?.[2];
-  if(!rate)continue;
+  if(!rate||!long&&[longInput,longOutput,longCache].some(value=>value&&value!=='-'))throw Error('Incomplete OpenAI tariff');
   if(!long){
    models[model]={bands:[{rates:rate,...limit?{max_input_tokens:Number(limit)*1000}:{}}]};
    continue;
@@ -272,8 +304,11 @@ function parseOpenAI(text:string):PricingData{
  const note=text.replaceAll('**','');
  const short=/Use\s+Short\s+for\s+up\s+to\s+(\d{1,3}(?:,\d{3})+|\d+)\s+input tokens\.\s+Above that, use Long\b/i.exec(note)?.[1];
  const long=/Long context:\s*>\s*(\d+)K input tokens/i.exec(note)?.[1];
- const threshold=short?Number(short.replaceAll(',','')):long?Number(long)*1000:undefined;
- if(threshold!==undefined&&(!Number.isSafeInteger(threshold+1)||threshold<=0||long&&Number(long)*1000!==threshold)){
+ const cutover=/use Short for requests with up to ([\d,]+) input tokens, including cached input\.\s+Above ([\d,]+) input tokens, Long rates apply/i.exec(note);
+ const thresholds=[short,cutover?.[1],cutover?.[2]].flatMap(value=>value?[Number(value.replaceAll(',',''))]:[]);
+ if(long)thresholds.push(Number(long)*1000);
+ const threshold=thresholds[0];
+ if(threshold!==undefined&&(!Number.isSafeInteger(threshold+1)||threshold<=0||thresholds.some(value=>value!==threshold))){
   throw Error('Invalid OpenAI context threshold');
  }
  const models=parseOpenAiTable(text,'### Standard pricing data',threshold);
@@ -330,18 +365,32 @@ const grokReleases:Record<string,string>={'grok-4.5':'2026-07-16','grok-4.6':'20
 function parseXai(text:string):PricingData{
  const models:PricingData['models']={};
  const section=text.split('### Text API Pricing')[1]?.split('\n### ')[0]??'';
+ const price=(value='')=>decimals(value.replace(/ \(list price \$[\d.]+\)$/,''));
+ const boundaries=new Map<string,number>();
  for(const [name,context,input,cached,output] of rows(section)){
-  const model=/^(grok-[\w.-]+) \((<|≥) (\d+)k prompt tokens\)$/.exec(name);
+  if(name==='Model'){
+   if(context!=='Context'||input!=='Input / 1M tokens'||cached!=='Cached input / 1M tokens'||output!=='Output / 1M tokens'){
+    throw Error('Unexpected Grok pricing columns');
+   }
+   continue;
+  }
+  const model=/^(grok-[\w.-]+)(?: \(Beta\))?(?: \((<|≥) (\d+)k prompt tokens\))?$/.exec(name);
   const size=/^(\d+)(k|M)$/.exec(context??'');
-  const rate=rates(decimals(input??''),decimals(cached??''),decimals(output??''));
-  if(!model||!size||!rate||rate.cached===null)continue;
+  const rate=rates(price(input),price(cached),price(output));
+  if(!model)continue;
+  if(!size||!rate||rate.cached===null)throw Error('Incomplete Grok tariff');
   const [,id,operator,threshold]=model;
-  const entry=models[id]??={bands:[],context_window:Number(size[1])*(size[2]==='M'?1000000:1000),release_date:grokReleases[id]};
-  entry.bands.push({label:`${operator} ${threshold}k 输入 Token`,min_input_tokens:operator==='<'?0:Number(threshold)*1000,rates:rate});
+  const context_window=Number(size[1])*(size[2]==='M'?1000000:1000);
+  const entry=models[id]??={bands:[],context_window,release_date:grokReleases[id]};
+  const boundary=operator?Number(threshold)*1000:0;
+  if(entry.context_window!==context_window||boundaries.has(id)&&boundaries.get(id)!==boundary)throw Error('Inconsistent Grok tiers');
+  boundaries.set(id,boundary);
+  entry.bands.push(operator?{label:`${operator} ${threshold}k 输入 Token`,min_input_tokens:operator==='<'?0:boundary,rates:rate}:{rates:rate});
  }
  for(const [id,entry] of Object.entries(models)){
+  if(entry.bands.length===1&&entry.bands[0].min_input_tokens===undefined)continue;
   entry.bands.sort((a,b)=>a.min_input_tokens!-b.min_input_tokens!);
-  if(entry.bands.length!==2||entry.bands[0].min_input_tokens!==0||!entry.bands[1].min_input_tokens)delete models[id];
+  if(entry.bands.length!==2||entry.bands[0].min_input_tokens!==0||!entry.bands[1].min_input_tokens)throw Error('Incomplete Grok tiers');
  }
  return {models};
 }
@@ -359,45 +408,70 @@ function parseGlm(text:string):PricingData{
 
 function parseKimi(text:string):PricingData{
  const models:PricingData['models']={};
- const tableEntry=/`(kimi-k[23][\w.-]*)`(?:\}\))?,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`(?:,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`)?\]/g;
+ const tableEntry=/`(kimi-k\d[\w.-]*)`(?:\}\))?,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`(?:,`(\$[\d.]+ \/ MTok)`,`(\$[\d.]+ \/ MTok)`)?\]/g;
  for(const [,id,input,output,cache,write5,write60] of text.matchAll(tableEntry)){
   const rate=rates(decimals(input),decimals(cache),decimals(output));
   if(!rate)continue;
   const writeRates=write5&&write60?{cache_write_5m:decimals(write5)!,cache_write_1h:decimals(write60)!}:{};
-  models[id]={context_window:id.startsWith('kimi-k3')?1048576:262144,bands:[{rates:{...rate,...writeRates}}]};
+  const context_window=/^kimi-k3\b/.test(id)?1048576:/^kimi-k2\b/.test(id)?262144:undefined;
+  models[id]={context_window,bands:[{rates:{...rate,...writeRates}}]};
  }
  return {models};
+}
+
+function geminiPaidRows(section:string){
+ const table=/^Standard\s*<table\b[^>]*>([\s\S]*?)<\/table>/m.exec(section)?.[1];
+ if(table){
+  const rows=[...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(([,row])=>
+   [...row.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([,cell])=>
+    cell.trim().replaceAll('&lt;','<').replaceAll('&gt;','>').replace(/<br\s*\/?>/g,'\n')));
+  if(rows[0]?.[2]!=='Paid Tier, per 1M tokens in USD')return [];
+  return rows.slice(1);
+ }
+ const standard=section.split('{% tab title="Standard" %}')[1]?.split('{% /tab %}')[0]??'';
+ return standard.split(/^\s*---\s*$/m).map(part=>part.trim().split(/^\s*\* /m).slice(1).map(cell=>cell.trim()));
+}
+
+function geminiTextPrices(cell:string,now:number){
+ const lines=cell.split('\n').map(line=>line.trim()).filter(line=>line.startsWith('$')&&!/storage price|\(audio\)/i.test(line));
+ if(lines.some(line=>/prompts?/i.test(line))){
+  const short=/^(\$[\d.]+), prompts <= (\d+)k(?: tokens)?$/.exec(lines[0]);
+  const long=/^(\$[\d.]+), prompts > (\d+)k(?: tokens)?$/.exec(lines[1]);
+  if(!short||!long||lines.length!==2||short[2]!==long[2])return;
+  return {first:decimals(short[1]),second:decimals(long[1]),threshold:Number(short[2])*1000};
+ }
+ // Date-only cutovers use UTC. Exclude storage even when it has the same effective date.
+ const active=lines.flatMap(line=>{
+  const match=/^(\$[\d.]+)(?: \(text[^)]*\))?(?: (through|starting) ([A-Za-z]+ \d{1,2}, \d{4})\.?)?$/.exec(line);
+  if(!match)return [];
+  const day=Date.parse(`${match[3]} UTC`);
+  if(match[2]&&!(match[2]==='through'?now<day+86_400_000:now>=day))return [];
+  return [decimals(match[1])];
+ });
+ if(active.length===1)return {first:active[0]};
 }
 
 function parseGemini(text:string,now:number):PricingData{
  const models:PricingData['models']={};
  for(const section of text.split(/^## /m)){
-  const id=/\{% id="(gemini-[\w.-]+)" %\}/.exec(section.split('\n')[0])?.[1];
-  if(!id||/(?:live|transcribe|audio|image|tts|omni|robotics)/.test(id))continue;
-  const standard=section.split('{% tab title="Standard" %}')[1]?.split('{% /tab %}')[0]??'';
-  const features=standard.split(/^\s*---\s*$/m);
-  const price=(label:RegExp)=>{
-   const lines=features.find(part=>label.test(part))?.trim().split('\n')??[];
-   const paid=lines.map((line,index)=>/^\s*\* /.test(line)?index:-1).filter(index=>index>=0)[2];
-   if(paid===undefined)return null;
-   const value=lines[paid].trim().slice(2);
-   if(/\bthrough\b|\bstarting\b/i.test(value)){
-    // Date-only cutovers use UTC. Storage fees and modality tiers have other formats.
-    const dated=/^(\$[\d.]+) (through|starting) ([A-Za-z]+ \d{1,2}, \d{4})\.?$/;
-    const matches=[value,...lines.slice(paid+1).map(line=>line.trim())].flatMap(line=>{
-     const match=dated.exec(line);
-     if(!match)return [];
-     const day=Date.parse(`${match[3]} UTC`);
-     const active=match[2]==='through'?now<day+86_400_000:now>=day;
-     return active?[match[1]]:[];
-    });
-    return matches.length===1?decimals(matches[0]):null;
-   }
-   if(/prompt|context length/i.test(value))return null;
-   return decimals(/^\$[\d.]+(?=\s|$)/.exec(value)?.[0]??'');
-  };
-  const rate=rates(price(/\* Input price/),price(/\* Context caching price/),price(/\* Output price/));
-  if(rate)models[id]={bands:[{rates:rate}]};
+  const id=/(?:\{% id="|\{#)(gemini-[\w.-]+)(?:" %)?\}/.exec(section.split('\n')[0])?.[1];
+  if(!id||/(?:live|transcribe|audio|image|tts|omni|robotics|embedding|nano-banana)/.test(id))continue;
+  const rows=geminiPaidRows(section);
+  const price=(label:string)=>geminiTextPrices(rows.find(row=>row[0]?.startsWith(label))?.[2]??'',now);
+  const input=price('Input price'),output=price('Output price'),cache=price('Context caching price');
+  if(!input||!output)continue;
+  const first=rates(input.first,cache?.first??null,output.first);
+  const threshold=input.threshold;
+  if(!first||threshold!==output.threshold||cache&&cache.threshold!==threshold)continue;
+  if(!threshold){
+   models[id]={bands:[{rates:first}]};
+   continue;
+  }
+  const second=rates(input.second??null,cache?.second??null,output.second??null);
+  if(second)models[id]={bands:[
+   {label:`≤ ${threshold/1000}K 输入 Token`,min_input_tokens:0,rates:first},
+   {label:`> ${threshold/1000}K 输入 Token`,min_input_tokens:threshold+1,rates:second},
+  ]};
  }
  return {models};
 }
@@ -451,13 +525,15 @@ export function parseOfficialPricing(catalog:Catalog,text:string,now=Date.now())
  return data;
 }
 
+class PricingDocumentError extends Error {}
+
 async function download(url:string,fetcher:typeof fetch,signal:AbortSignal,until?:string,html=false,limit=512*1024):Promise<string>{
  const deadline=AbortSignal.any([signal,AbortSignal.timeout(20000)]);
  deadline.throwIfAborted();
  const response=await fetcher(url,{signal:deadline,redirect:'error'});
  if(!response.ok||!response.body||!html&&response.headers.get('content-type')?.includes('text/html')){
   void response.body?.cancel().catch(()=>{});
-  throw Error('Pricing document unavailable');
+  throw new PricingDocumentError(response.ok?'价格文档格式异常':`HTTP ${response.status}`);
  }
  const reader=response.body.getReader(),decoder=new TextDecoder();
  // Headers can arrive before a stalled response body. Close the local stream
@@ -472,7 +548,7 @@ async function download(url:string,fetcher:typeof fetch,signal:AbortSignal,until
    deadline.throwIfAborted();
    if(done)return text+decoder.decode();
    bytes+=value.byteLength;
-   if(bytes>(until?16*1024*1024:limit))throw Error('Pricing document exceeds limit');
+   if(bytes>(until?16*1024*1024:limit))throw new PricingDocumentError('价格文档超出大小限制');
    text+=decoder.decode(value,{stream:true});
    if(until){const start=text.indexOf(until);if(start>=0&&text.indexOf('\n\n',start)>=0)return text.slice(start);}
   }
@@ -535,12 +611,20 @@ function load(catalog:Catalog,reuse=false){
 
 export async function refreshModelPricing(fetcher=fetch,signal=new AbortController().signal,now=Date.now()):Promise<void>{
  await Promise.all(catalogs.map(async catalog=>{
+  let failure='网络连接失败';
   try{
    const previous=pricingSnapshot(catalog)?.data.models;
-   const data=await (async()=>{
-    try{return parseOfficialPricing(catalog,await download(pricingSources[catalog],fetcher,signal,undefined,catalog==='kimi',catalog==='openrouter'?4*1024*1024:undefined),now);}
-    catch(error){if(catalog!=='claude'||signal.aborted)throw error;return parseClaude(await download(claudeFull,fetcher,signal,claudeHeader));}
-   })();
+   const read=async(url:string,until?:string)=>{
+    failure='网络连接失败';
+    const text=await download(url,fetcher,signal,until,catalog==='kimi',catalog==='openrouter'?4*1024*1024:undefined);
+    failure='价格文档格式异常';
+    return parseOfficialPricing(catalog,text,now);
+   };
+   const data=await read(pricingSources[catalog]).catch(error=>{
+    if(catalog!=='claude'||signal.aborted)throw error;
+    return read(claudeFull,claudeHeader);
+   });
+   failure='保存模型资料失败';
    if(catalog==='openai'||catalog==='xai'){
     for(const [model,tariff] of Object.entries(data.models)){
      if(!previous||!Object.hasOwn(previous,model))continue;
@@ -551,9 +635,11 @@ export async function refreshModelPricing(fetcher=fetch,signal=new AbortControll
     if(catalog==='openai'){
      try{applyOpenAiReleaseDates(data,await download(openaiChangelog,fetcher,signal));}catch{/* Retain the last known model metadata. */}
     }
-    await Promise.all(Object.keys(data.models).slice(0,24).map(async model=>{
+    const priority=(id:string)=>!previous||!Object.hasOwn(previous,id)?0:data.models[id].input_modalities?.length?2:1;
+    const models=Object.keys(data.models).sort((a,b)=>priority(a)-priority(b));
+    await Promise.all(models.slice(0,24).map(async model=>{
      try{
-      const docs=catalog==='openai'?'https://developers.openai.com/api/docs/models/':'https://docs.x.ai/developers/models/';
+      const docs=catalog==='openai'?'https://developers.openai.com/api/docs/models/':'https://docs.grok.com/developers/models/';
       const doc=await download(`${docs}${model}.md`,fetcher,signal);
       const window=/^- ([\d,]+) context window$/m.exec(doc)?.[1];
       const modalities=(/^- Input modalities: ([a-z, ]+)$/m.exec(doc)?.[1]??/^- \*\*Modalities:\*\* ([a-z, ]+) →/m.exec(doc)?.[1])?.trim().split(/,\s*/);
@@ -569,7 +655,7 @@ export async function refreshModelPricing(fetcher=fetch,signal=new AbortControll
     }));
     if(!signal.aborted&&claudeMetadata.size)getDb().prepare("INSERT INTO settings(key,value) VALUES('agent_claude_model_metadata',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(Object.fromEntries(claudeMetadata)));
    }
-   if(!Object.keys(data.models).length||signal.aborted)return;
+   if(signal.aborted)return;
    const db=getDb(),serialized=JSON.stringify(data);
    db.transaction(()=>{
     const last=db.prepare('SELECT valid_from,data FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC LIMIT 1').get(catalog) as {valid_from:number;data:string}|undefined;
@@ -579,7 +665,13 @@ export async function refreshModelPricing(fetcher=fetch,signal=new AbortControll
     db.prepare('DELETE FROM agent_model_pricing WHERE catalog=? AND valid_from NOT IN (SELECT valid_from FROM agent_model_pricing WHERE catalog=? ORDER BY valid_from DESC LIMIT 128)').run(catalog,catalog);
    })();
    load(catalog);
-  }catch{/* Invalid documents leave the last validated version available. */}
+   syncErrors.delete(catalog);
+  }catch(error){
+   if(signal.aborted)return;
+   if(error instanceof PricingDocumentError)failure=error.message;
+   else if(error instanceof Error&&error.name==='TimeoutError')failure='下载超时';
+   syncErrors.set(catalog,failure);
+  }
  }));
 }
 
@@ -605,6 +697,7 @@ async function refreshCalendars(signal:AbortSignal){
 }
 
 export function initModelPricing(){
+ syncErrors.clear();
  getDb().exec('CREATE TABLE IF NOT EXISTS agent_model_pricing (catalog TEXT NOT NULL, valid_from INTEGER NOT NULL, retrieved INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(catalog,valid_from))');
  getDb().exec('CREATE TABLE IF NOT EXISTS agent_model_pricing_calendars (year INTEGER PRIMARY KEY, source TEXT NOT NULL, retrieved INTEGER NOT NULL, data TEXT NOT NULL)');
  loadModelPricing();
@@ -625,13 +718,19 @@ export function startModelPricing(afterRefresh?:(signal:AbortSignal)=>Promise<un
  initModelPricing();
  const active=new AbortController();controller=active;
  const tick=async()=>{
-  run=Promise.all([refreshModelPricing(fetch,active.signal),refreshCalendars(active.signal)]).then(async()=>{
+  run=Promise.all([syncModelCatalog(),refreshCalendars(active.signal)]).then(async()=>{
     if(!active.signal.aborted)await afterRefresh?.(active.signal).catch(error=>console.error('Price repair failed',error?.code ?? error?.name));
   });
   await run;
-  if(!active.signal.aborted)interval=setTimeout(()=>void tick(),3600000).unref();
+  if(!active.signal.aborted)interval=setTimeout(()=>void tick(),syncPeriod).unref();
  };
  void tick();
 }
 
-export async function stopModelPricing(){controller?.abort();controller=undefined;clearTimeout(interval);await run;}
+export async function stopModelPricing(){
+ controller?.abort();
+ syncController?.abort();
+ clearTimeout(interval);
+ await Promise.all([run,syncing]);
+ controller=undefined;
+}

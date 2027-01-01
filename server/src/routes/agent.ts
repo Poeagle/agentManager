@@ -23,7 +23,8 @@ import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPla
 import { GenerationProbeError } from '../services/agents/provider-probe.js';
 import {listUpstreams,detectUpstream,changeUpstreams} from '../services/agents/api-upstreams.js';
 import {agentForSession,agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
-import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
+import {modelCatalogSources,readAgentModelCatalog} from '../services/agents/model-catalog.js';
+import {syncModelCatalog} from '../services/agents/model-pricing.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {sessionBindingId,nativeConversationId,sessionReadBinding} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts,prepareScheduledInputContinuation} from '../services/conversation-input-links.js';
@@ -99,7 +100,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.105.0',
+    version:'7.106.0',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1337,8 +1338,15 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.get('/agent-management/model-catalog',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;
-    try{return {models:await readAgentModelCatalog()};}
-    catch(error){return reply.code(500).send({error:error instanceof Error?error.message:'读取模型资料失败'});}
+    try{return {models:await readAgentModelCatalog(),sources:modelCatalogSources()};}
+    catch{return reply.code(500).send({error:'读取模型资料失败'});}
+  });
+  app.post('/agent-management/model-catalog/refresh',async(req,reply)=>{
+    if(!requirePermission(req,reply,'settings','write'))return;
+    try{
+      await syncModelCatalog();
+      return {sources:modelCatalogSources()};
+    }catch{return reply.code(500).send({error:'更新模型资料失败'});}
   });
   app.get<{Params:{agentId:string}}>('/agent-management/:agentId',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;

@@ -85,6 +85,11 @@
   line-height:0.9375rem;
 }
 .agent-model-information-summary span { overflow-wrap:anywhere; }
+.agent-model-information-toolbar .agent-management-button[data-issues=true] { color:var(--error); }
+@media (max-width:640px) {
+  .agent-model-information-toolbar { flex-basis:100%; gap:4px; }
+  .agent-model-information-summary { margin-right:auto; justify-content:flex-start; }
+}
 .agent-model-information { container-type:inline-size; }
 .agent-model-information .agent-model-information-table .data-table :is(th,td) {
   padding-inline:6px;

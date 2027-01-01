@@ -71,7 +71,9 @@ export function deepseekCatalogModel(model:string){
  const tariff=modelTariff(model);
  if(!tariff)return null;
  const {release_date,peak,off_peak,peak_hours}=tariff;
- return {canonical_model:canonicalDeepSeekModel(model)??undefined,release_date:release_date??null,context_window:tariff.context_window,api_pricing:{currency:'CNY' as const,peak,off_peak,timezone,peak_hours,source}};
+ const legacyFlash=model==='deepseek-v4-flash'||model==='deepseek-v4-flash-vision-exp';
+ const canonical_model=legacyFlash?'deepseek-flash':canonicalDeepSeekModel(model)??undefined;
+ return {canonical_model,release_date:release_date??null,context_window:tariff.context_window,api_pricing:{currency:'CNY' as const,peak,off_peak,timezone,peak_hours,source}};
 }
 
 // The timestamp in the ledger is an observed response timestamp. Beijing uses UTC+08.

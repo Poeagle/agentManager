@@ -342,6 +342,11 @@ export interface AgentModelPricing {
   timezone?:string;
   bands?:Array<{label?:string;min_input_tokens?:number;rates:ApiTokenRates}>;
 }
+export interface AgentModelCatalog {
+  models: Array<AgentModelMetadata & {vendor:string;model:string;providers:string[];updated_at?:string}>;
+  sources?: Array<{vendor:string;last_success_at:string|null;stale:boolean;error:string|null}>;
+}
+
 export interface AgentModelMetadata {
   release_date?:string|null;
   api_pricing?:AgentModelPricing;
@@ -911,7 +916,8 @@ export const api = {
     saveUpstream:(input:Record<string,unknown>)=>fetchJSON<UpstreamResult>('/agent-management/upstreams',{method:'PUT',body:JSON.stringify(input)}),
     detectKey:(options:{probeModel?:string;upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'responses'|'chat_completions'|'gemini'|'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
     list: (view?:'upstreams') => fetchJSON<{ upstreams?:ApiUpstream[];apiEngines?:string[];agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>(view==='upstreams'?'/agent-management?view=upstreams':'/agent-management'),
-    modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
+    modelCatalog: () => fetchJSON<AgentModelCatalog>('/agent-management/model-catalog'),
+    refreshModelCatalog: () => fetchJSON<{sources:NonNullable<AgentModelCatalog['sources']>}>('/agent-management/model-catalog/refresh',{method:'POST'}),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),
     provider: (agentId: string, providerId: string) =>
       fetchJSON<{ provider: AgentProviderState }>(`/agent-management/${encodeURIComponent(agentId)}/providers/${encodeURIComponent(providerId)}`),

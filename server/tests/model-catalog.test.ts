@@ -9,6 +9,35 @@ let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
 
+it('automatically lists newly priced models without provider setup and reports failed, stale and recovered sources',async()=>{
+ const {readAgentModelCatalog,modelCatalogSources}=await import('../src/services/agents/model-catalog.js');
+ const at=Date.parse('2027-01-01T00:00:00Z');
+ const docs:Record<string,string>={
+  [pricingSources.openai]:'### Standard pricing data\n| gpt-future | $2 | $8 | $0.5 |',
+  [pricingSources.kimi]:'`kimi-k4`,`$1 / MTok`,`$2 / MTok`,`$0.1 / MTok`]',
+  [pricingSources.openrouter]:JSON.stringify({data:[{id:'external/alias',pricing:{prompt:'0.000001',completion:'0.000002'}}]}),
+ };
+ const fetcher:typeof fetch=async url=>new Response(docs[String(url)]??'private upstream message',{status:docs[String(url)]?200:503});
+ await refreshModelPricing(fetcher,undefined,at);
+ const rows=await readAgentModelCatalog();
+ expect(rows.find(row=>row.model==='gpt-future')).toMatchObject({vendor:'OpenAI',providers:[],updated_at:new Date(at).toISOString()});
+ expect(rows.find(row=>row.model==='kimi-k4')).toMatchObject({vendor:'Moonshot',providers:[]});
+ expect(rows.find(row=>row.model==='kimi-k4')?.context_window).toBeUndefined();
+ expect(rows.some(row=>row.model==='external/alias')).toBe(false);
+ const now=at+3*3600_000;
+ const source=()=>modelCatalogSources(now).find(row=>row.vendor==='OpenAI');
+ const valid=docs[pricingSources.openai];
+ docs[pricingSources.openai]='malformed';
+ await refreshModelPricing(fetcher,undefined,now-1);
+ expect(source()).toMatchObject({last_success_at:new Date(at).toISOString(),stale:true,error:expect.stringContaining('格式')});
+ expect((await readAgentModelCatalog()).some(row=>row.model==='gpt-future')).toBe(true);
+ docs[pricingSources.openai]=valid;
+ await refreshModelPricing(fetcher,undefined,now);
+ expect(source()).toMatchObject({last_success_at:new Date(now).toISOString(),stale:false,error:null});
+ expect((await readAgentModelCatalog()).find(row=>row.model==='gpt-future')?.updated_at).toBe(new Date(at).toISOString());
+ expect(modelCatalogSources(now).find(row=>row.vendor==='Google')).toMatchObject({last_success_at:null,error:'HTTP 503'});
+});
+
 it('dates each model by its own change across catalog snapshots',async()=>{
  const tariff=(input:number)=>({bands:[{rates:{input,output:5,cached:0}}]});
  const first=Date.parse('2026-12-01T12:00:00Z');

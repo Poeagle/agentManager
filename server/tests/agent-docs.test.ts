@@ -5146,6 +5146,32 @@ it('lists authorized tab identities without probing either runtime and keeps sta
   } finally { await clients.close(); }
 });
 
+it('discovers and runs the official model catalog refresh with the calling agent permissions',async()=>{
+  const {initModelPricing,pricingSources}=await import('../src/services/agents/model-pricing.js');
+  initModelPricing();
+  const headers=header('dev-one');
+  const discovery=await app.inject({url:base+'/apis',headers,query:{q:'联网更新模型资料',method:'POST'}});
+  expect(discovery.json().endpoints[0].endpoint_id).toBe('POST /api/agent-management/model-catalog/refresh');
+  const fetcher=vi.spyOn(globalThis,'fetch').mockImplementation(async url=>String(url)===pricingSources.glm
+    ?new Response('| GLM-new | $2 | $0.1 | - | $6 |'):new Response(null,{status:503}));
+  try{
+    const invoke=(id:string)=>app.inject({url:base+'/invoke',method:'POST',headers:header(id),
+      payload:{resource:'agent_config',operation:'refresh_catalog',request_id:'sync-'+id}});
+    const member=createUser({username:'catalog-reader',password:'isolated-password'}).id;
+    setProjectToolAccess({projectId:'p',userId:member,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:owner});
+    tab('catalog-reader',member);
+    const denied=await invoke('catalog-reader');
+    expect(denied.json().result).toMatchObject({status:'rejected',status_code:403});
+    expect(fetcher).not.toHaveBeenCalled();
+    const result=await invoke('dev-one');
+    expect(result.statusCode,result.body).toBe(200);
+    expect(result.json().result.data.sources).toContainEqual(expect.objectContaining({vendor:'Z.ai',error:null}));
+    const read=await app.inject({url:base+'/invoke',method:'POST',headers,
+      payload:{resource:'agent_config',operation:'catalog',select:['models.model']}});
+    expect(read.json().data.models).toContainEqual({model:'glm-new'});
+  }finally{fetcher.mockRestore();}
+});
+
 it('projects only authorized identities without reading configuration, account runtime or conversation data', async () => {
   const usage=await import('../src/services/agents/codex/environment-usage.js');
   const inspect=['claude','codex'].map(id=>vi.spyOn(getAgent(id).management,'inspect').mockRejectedValue(Error('offline')));

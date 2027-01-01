@@ -4,13 +4,14 @@ import {Dialog} from './Dialog';
 import {TableActionButton} from './table/TableActions';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
 import {useState,type ReactNode} from 'react';
-import {useQuery} from '@tanstack/react-query';
-import {api,type AgentModelMetadata,type AgentModelPricing} from '../lib/api';
+import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
+import {api,type AgentModelCatalog,type AgentModelPricing} from '../lib/api';
 import {TableFrame,TableHeaders,TableActionsHeader,TableStateRow} from './table/DataTable';
 import {formatUsageTokens} from './usage-report-data';
 import {useTableModel} from './table/use-table-model';
 
-type ModelRow=AgentModelMetadata&{vendor:string;model:string;providers:string[];updated_at?:string};
+type ModelRow=AgentModelCatalog['models'][number];
+const queryKey=['agent-model-catalog'];
 const localTime=new Intl.DateTimeFormat('sv-SE',{timeZone:displayTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 function updatedTime(row:ModelRow){
  const time=eventTimeMs(row.updated_at??'');
@@ -68,16 +69,25 @@ const columns=[
   key,title,description:`${title}费率（${rateUnit}）`,
   value:(row:ModelRow)=>priceLines(row.api_pricing,key,row.reference_credits).map(line=>[line.rule,line.amount].filter(Boolean).join(' ')).join(' · ')||null,
  })),
- {key:'updated',title:'更新时间',kind:'date',value:(row:ModelRow)=>updatedTime(row)?.slice(0,10),
+ {key:'updated',title:'更新时间',description:'该模型资料最近一次变更时间',kind:'date',value:(row:ModelRow)=>updatedTime(row)?.slice(0,10),
   compare:(a:ModelRow,b:ModelRow)=>Date.parse(a.updated_at!)-Date.parse(b.updated_at!)},
 ] as const;
 
 const headerGroups = [['vendor','model'], ...columns.slice(2).map(({key})=>[key] as const)] as const;
 const columnCount = headerGroups.length + 1;
 
-export function AgentModelInformation({active=true,navigation}:{active?:boolean;navigation?:ReactNode}){
- const query=useQuery({queryKey:['agent-model-catalog'],queryFn:api.agentManagement.modelCatalog,enabled:active,refetchInterval:active?30*60*1000:false});
- const [detail,setDetail]=useState<ModelRow>();
+export function AgentModelInformation({active=true,navigation,readOnly=false}:{active?:boolean;navigation?:ReactNode;readOnly?:boolean}){
+ const client=useQueryClient();
+ const refresh=useMutation({
+  mutationFn:api.agentManagement.refreshModelCatalog,
+  onSuccess:()=>client.invalidateQueries({queryKey}),
+ });
+ const query=useQuery({queryKey,queryFn:api.agentManagement.modelCatalog,enabled:active,refetchInterval:active?30*60*1000:false});
+ const [selected,setSelected]=useState<Pick<ModelRow,'vendor'|'model'>>();
+ const detail=selected&&query.data?.models.find(row=>row.vendor===selected.vendor&&row.model===selected.model);
+ const [showSources,setShowSources]=useState(false);
+ const sources=query.data?.sources??[];
+ const issues=sources.filter(source=>source.error||source.stale).length;
  const table=useTableModel(query.data?.models??[],columns);
  return <>
   <div className="agent-management-navigation">
@@ -87,17 +97,35 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
      <span aria-live="polite">{table.rows.length} 个模型</span>
      <span>费率 / 百万 Token</span>
     </div>
-    <button type="button" className="agent-management-button" onClick={()=>void query.refetch()} disabled={query.isFetching}>
-     {query.isFetching?'更新中…':'更新资料'}
-    </button>
+    {sources.length>0&&<button type="button" className="agent-management-button" data-issues={issues>0} onClick={()=>setShowSources(true)}>
+     {issues?`${issues} 家异常`:'同步状态'}
+    </button>}
+    {!readOnly&&<button type="button" className="agent-management-button" onClick={()=>refresh.mutate()} disabled={refresh.isPending||query.isFetching}>
+     {refresh.isPending?'更新中…':'更新资料'}
+    </button>}
    </div>}
   </div>
   {active&&<section className="agent-model-information" aria-label="模型资料">
+   {refresh.isError&&<div role="alert" className="agent-management-error">{refresh.error.message}</div>}
+   {query.isRefetchError&&<div role="alert" className="agent-management-error">{query.error.message}</div>}
+   {showSources&&<Dialog title="同步状态" width={480} appearance="manager" onClose={()=>setShowSources(false)}>
+    <p>每小时同步官方价目。模型的更新时间记录资料最近一次变更。</p>
+    <dl className="model-catalog-detail">
+     {sources.map(source=><div key={source.vendor} className="contents">
+      <dt>{source.vendor}</dt>
+      <dd>{source.last_success_at?<>最近成功 <time dateTime={source.last_success_at}>{localTime.format(eventTimeMs(source.last_success_at))}</time></>:'尚未同步成功'}
+       {(source.error||source.stale)&&<div className="agent-management-error">
+        {[source.stale&&source.last_success_at?'已过期':null,source.error].filter(Boolean).join(' · ')}
+       </div>}
+      </dd>
+     </div>)}
+    </dl>
+   </Dialog>}
    <TableFrame label="模型资料" fitWidth className="agent-model-information-table" loading={query.isPending}
     resetPageKey={JSON.stringify([table.sort,table.filters])}
     header={<><TableHeaders model={table} groups={headerGroups}/><TableActionsHeader width={66}/></>}>
     {query.isPending?<TableStateRow columnCount={columnCount} loading>加载中…</TableStateRow>
-     :query.isError?<TableStateRow columnCount={columnCount} error onRetry={()=>void query.refetch()}>{query.error.message}</TableStateRow>
+     :query.isLoadingError?<TableStateRow columnCount={columnCount} error onRetry={()=>void query.refetch()}>{query.error.message}</TableStateRow>
      :!table.rows.length?<TableStateRow columnCount={columnCount}>暂无模型资料</TableStateRow>
      :groupRows(table.rows,row=>row.vendor).map(([vendor,items])=>
       <GroupedRows key={vendor} items={items} label={'厂商 '+vendor} columns={columnCount}
@@ -118,11 +146,11 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
        </td>;
       })}
       <td>{updated?<time dateTime={row.updated_at}>{updated}</time>:missing}</td>
-      <td><TableActionButton aria-label={'查看模型 '+row.model} onClick={()=>setDetail(row)}>查看</TableActionButton></td>
+      <td><TableActionButton aria-label={'查看模型 '+row.model} onClick={()=>setSelected({vendor:row.vendor,model:row.model})}>查看</TableActionButton></td>
      </tr>;
     }}/>)}
    </TableFrame>
-   {detail && <Dialog title={detail.model+' 模型资料'} width={520} appearance="manager" onClose={()=>setDetail(undefined)}>
+   {detail && <Dialog title={detail.model+' 模型资料'} width={520} appearance="manager" onClose={()=>setSelected(undefined)}>
      <dl className="model-catalog-detail">
        <dt>厂商</dt><dd>{detail.vendor}</dd>
        <dt>模型</dt><dd>{detail.model}</dd>
@@ -133,7 +161,7 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
          <dt>{title} / 百万 Token</dt>
          <dd>{priceLines(detail.api_pricing,key,detail.reference_credits).map(line=>[line.rule,line.amount].filter(Boolean).join(' ')).join(' · ')||missing}</dd>
        </div>)}
-       <dt>更新时间</dt><dd>{updatedTime(detail)||missing}</dd>
+       <dt>资料更新时间</dt><dd>{updatedTime(detail)||missing}</dd>
      </dl>
    </Dialog>}
   </section>}

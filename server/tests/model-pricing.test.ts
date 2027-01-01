@@ -59,6 +59,29 @@ it('reuses unchanged report prices and notices same-version edits and history re
  expect(pricingSnapshot('openai')!.from).toBe(1);
 });
 
+it('shares startup with a manual sync, discovers the next hourly release and stops rescheduling on shutdown',async()=>{
+ const {syncModelCatalog}=await import('../src/services/agents/model-pricing.js');
+ let checks=0;
+ vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
+ vi.stubGlobal('fetch',async(url:string)=>url===pricingSources.glm
+  ?new Response(`| GLM-${++checks} | $1 | $0.2 | - | $3 |`):new Response(null,{status:503}));
+ try{
+  startModelPricing();
+  await syncModelCatalog();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(checks).toBe(1);
+  await vi.advanceTimersByTimeAsync(3600_000);
+  expect(checks).toBe(2);
+  expect(pricingSnapshot('glm')?.data.models['glm-2']).toBeDefined();
+  await stopModelPricing();
+  await vi.advanceTimersByTimeAsync(3600_000);
+  expect(checks).toBe(2);
+ }finally{
+  await stopModelPricing();
+  vi.useRealTimers();
+ }
+});
+
 it('stops pricing while a remote document body stalls, even if stream cancellation stalls too',async()=>{
  let release!:()=>void;
  const stalled=new Promise<void>(resolve=>{release=resolve;});
@@ -93,6 +116,9 @@ it.each([
 });
 
 it('identifies the current official ID for a documented DeepSeek legacy model alias',()=>{
+ for(const alias of ['deepseek-v4-flash','deepseek-v4-flash-vision-exp']){
+  expect(deepseekModelPricing('https://api.deepseek.com',alias)?.canonical_model).toBe('deepseek-flash');
+ }
  expect(deepseekModelPricing('https://api.deepseek.com','deepseek-v4.1-flash')).toMatchObject({
   canonical_model:'deepseek-flash',release_date:'2026-10-17',
  });
@@ -249,6 +275,52 @@ it('persists validated versions, preserves the previous tariff on bad documents 
  expect(pricingSnapshot('deepseek')?.checked).toBe(second);
  expect(estimateDeepseekCost(model,first,tokens)).toBe(1.82);
  expect(estimateDeepseekCost(model,second,tokens)).toBeCloseTo(2.82,10);
+});
+
+it('validates both numbers in the new OpenAI cached-input threshold and keeps the tiers separate',()=>{
+ const doc=`Use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request.
+### Standard pricing data
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input |
+| gpt-6.3-astra | $8 | $40 | $0.40 | $10 | $20 | $16 | $60 | $0.80 |
+### Fast pricing data
+| gpt-6.3-astra | $16 | $80 | $0.80 | - | - | $32 | $120 | $1.60 |`;
+ const model=parseOfficialPricing('openai',doc).models['gpt-6.3-astra'];
+ expect(model.bands[1]).toMatchObject({min_input_tokens:272001,rates:{input:16,output:60,cached:0.8}});
+ expect(model.fast_bands?.[1].rates.output).toBe(120);
+ expect(()=>parseOfficialPricing('openai',doc.replace('Above 272','Above 300'))).toThrow();
+ expect(()=>parseOfficialPricing('openai',doc.replace('Short context output','Storage'))).toThrow();
+});
+
+it('uses Grok beta promotional prices from the new official host and requires matching bands',()=>{
+ expect(new URL(pricingSources.xai).host).toBe('docs.grok.com');
+ const doc=`### Text API Pricing
+| grok-5-beta (Beta) (< 256k prompt tokens) | 576k | $1.00 (list price $2.00) | $0.10 (list price $0.20) | $3.00 (list price $6.00) |
+| grok-5-beta (Beta) (≥ 256k prompt tokens) | 576k | $2.00 (list price $4.00) | $0.20 (list price $0.40) | $6.00 (list price $12.00) |`;
+ expect(parseOfficialPricing('xai',doc).models['grok-5-beta']).toMatchObject({context_window:576000,bands:[
+  {min_input_tokens:0,rates:{input:1,cached:0.1,output:3}},
+  {min_input_tokens:256000,rates:{input:2,cached:0.2,output:6}},
+ ]});
+ expect(()=>parseOfficialPricing('xai',doc.replace('≥ 256','≥ 200'))).toThrow();
+ const swapped='| Model | Context | Output / 1M tokens | Cached input / 1M tokens | Input / 1M tokens |';
+ expect(()=>parseOfficialPricing('xai',doc.replace('Pricing','Pricing\n'+swapped))).toThrow();
+});
+
+it('reads only paid standard Gemini text rates from HTML and honors UTC changes, storage and long prompts',()=>{
+ const table=(id:string,input:string,output:string,cache:string)=>`## Gemini {#${id}}
+Standard
+<table><tr><th>Feature</th><th>Free Tier</th><th>Paid Tier, per 1M tokens in USD</th></tr>
+<tr><th>Input price</th><th>$0</th><th>${input}</th></tr>
+<tr><td>Output price (including thinking tokens)</td><td>$0</td><td>${output}</td></tr>
+<tr><td>Context caching price</td><td>$0</td><td>${cache}\n$1.00 / 1,000,000 tokens per hour (storage price)</td></tr></table>\n`;
+ const doc=table('gemini-helium','$1.50','$7.50','$0.075')
+  +table('gemini-flash','$0.75 through December 31, 2026.\n$1.50 starting January 1, 2027.','$7.50','$0.15')
+  +table('gemini-pro','$2, prompts &lt;= 200k tokens\n$4, prompts > 200k tokens','$12, prompts <= 200k tokens\n$18, prompts > 200k','$0.20, prompts <= 200k tokens\n$0.40, prompts > 200k')
+  +table('gemini-audio','$1','$2','$3')+table('gemini-test','$1','$2','$3').replace('Standard','Batch');
+ const {models}=parseOfficialPricing('gemini',doc,Date.parse('2027-01-01T00:00:00Z'));
+ expect(Object.keys(models)).toEqual(['gemini-helium','gemini-flash','gemini-pro']);
+ expect(models['gemini-helium'].bands[0].rates).toEqual({input:1.5,output:7.5,cached:0.075});
+ expect(models['gemini-flash'].bands[0].rates.input).toBe(1.5);
+ expect(models['gemini-pro'].bands[1]).toMatchObject({min_input_tokens:200001,rates:{input:4,cached:0.4,output:18}});
 });
 
 it('keeps OpenAI Fast API rates distinct from Standard and omits unsupported Fast estimates',async()=>{

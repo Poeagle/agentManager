@@ -6,10 +6,45 @@ import {api} from '../src/lib/api';
 
 vi.mock('../src/lib/api',async original=>{
  const actual=await original<typeof import('../src/lib/api')>();
- return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,modelCatalog:vi.fn()}}};
+ return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,modelCatalog:vi.fn(),refreshModelCatalog:vi.fn()}}};
 });
 
 afterEach(()=>vi.clearAllMocks());
+
+it('refreshes official data on demand, shows per-source failures and limits refresh to writers',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const sources=[{vendor:'Google',last_success_at:'2026-12-15T00:00:00Z',stale:true,error:'HTTP 503'}];
+ vi.mocked(api.agentManagement.modelCatalog).mockResolvedValueOnce({models:[],sources})
+  .mockResolvedValue({models:[{model:'gpt-new',vendor:'OpenAI',providers:[]}],sources});
+ vi.mocked(api.agentManagement.refreshModelCatalog).mockResolvedValue({sources});
+ const view=render(<QueryClientProvider client={client}><AgentModelInformation readOnly/></QueryClientProvider>);
+ fireEvent.click(await screen.findByRole('button',{name:/1 家异常/}));
+ const dialog=screen.getByRole('dialog',{name:'同步状态'});
+ expect(dialog).toHaveTextContent('Google');
+ expect(dialog).toHaveTextContent('HTTP 503');
+ expect(dialog).toHaveTextContent('已过期');
+ expect(dialog).toHaveTextContent('2026-12-15');
+ fireEvent.click(within(dialog).getByRole('button',{name:/关闭/}));
+ expect(screen.queryByRole('button',{name:'更新资料'})).toBeNull();
+ view.rerender(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'更新资料'}));
+ expect(await screen.findByText('gpt-new')).toBeVisible();
+ expect(api.agentManagement.refreshModelCatalog).toHaveBeenCalledOnce();
+ client.clear();
+});
+
+it('keeps the loaded models visible if reading the catalog after a refresh fails',async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ vi.mocked(api.agentManagement.modelCatalog).mockResolvedValueOnce({models:[{model:'gpt-existing',vendor:'OpenAI',providers:[]}]})
+  .mockRejectedValueOnce(Error('读取模型资料失败'));
+ vi.mocked(api.agentManagement.refreshModelCatalog).mockResolvedValue({sources:[]});
+ render(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
+ await screen.findByText('gpt-existing');
+ fireEvent.click(screen.getByRole('button',{name:'更新资料'}));
+ expect(await screen.findByText('读取模型资料失败')).toBeVisible();
+ expect(screen.getByText('gpt-existing')).toBeVisible();
+ client.clear();
+});
 
 it('shows the vendor, release, context, and separated official token rates in one table',async()=>{
  vi.mocked(api.agentManagement.modelCatalog).mockResolvedValue({models:[{

@@ -2,7 +2,7 @@ import {agentDescriptors,getAgent} from './index.js';
 import {modelApiCatalog,officialModelId,providerModelMetadata} from './provider-pricing.js';
 import {
  confirmedClaudeContextWindow,confirmedClaudeInputModalities,confirmedClaudeMetadata,
- bundledModelRecords,modelUpdatedAt,publicApiModel,type BundledModelRecord,
+ bundledModelRecords,modelUpdatedAt,pricingSnapshot,pricingSourceStatus,publicApiModel,type BundledModelRecord,
 } from './model-pricing.js';
 import {deepseekCatalogModel} from './deepseek-pricing.js';
 import type {AgentModelConfig,AgentModelMetadata,CatalogProvider} from './types.js';
@@ -24,16 +24,19 @@ function canonicalModelName(model:string,metadata:AgentModelMetadata):string {
  return metadata.canonical_model??model;
 }
 
+const vendors={
+ openai:'OpenAI',claude:'Anthropic',deepseek:'DeepSeek',xai:'xAI',gemini:'Google',kimi:'Moonshot',glm:'Z.ai',
+} as const;
+const officialCatalogs=Object.keys(vendors) as Array<keyof typeof vendors>;
+
+export function modelCatalogSources(now=Date.now()){
+ return officialCatalogs.map(catalog=>({vendor:vendors[catalog],...pricingSourceStatus(catalog,now)}));
+}
+
 function modelVendor(model:string):string{
  const id=model.toLowerCase().split('/').at(-1)??model.toLowerCase();
- if(id.startsWith('gpt-'))return 'OpenAI';
- if(id.startsWith('claude-'))return 'Anthropic';
- if(id.startsWith('deepseek-'))return 'DeepSeek';
- if(id.startsWith('grok-'))return 'xAI';
- if(id.startsWith('gemini-'))return 'Google';
- if(id.startsWith('kimi-'))return 'Moonshot';
- if(id.startsWith('glm-'))return 'Z.ai';
- return '其他';
+ const catalog=id.startsWith('deepseek-')?'deepseek':modelApiCatalog(id);
+ return catalog?vendors[catalog]:'其他';
 }
 
 function fieldValue(provider:CatalogProvider,key:string):unknown{
@@ -130,7 +133,7 @@ function mergeFreshMetadata(base:AgentModelMetadata,fresh:AgentModelMetadata|und
  };
 }
 
-function officialStaticMetadata(record:BundledModelRecord):AgentModelMetadata|undefined {
+function officialMetadata(record:BundledModelRecord):AgentModelMetadata|undefined {
  if(!record.catalog)return;
  if(record.catalog==='deepseek'){
   const official=deepseekCatalogModel(record.model);
@@ -158,7 +161,7 @@ export async function loadStaticModelCatalog():Promise<AgentModelCatalogEntry[]>
  const entries=new Map<string,AgentModelCatalogEntry>();
  for(const record of bundledModelRecords){
   let official:AgentModelMetadata|undefined;
-  try{official=officialStaticMetadata(record);}catch{/* Keep the bundled baseline when the official snapshot is unavailable. */}
+  try{official=officialMetadata(record);}catch{/* Keep the bundled baseline when the official snapshot is unavailable. */}
   const metadata=mergeFreshMetadata(staticMetadata(record),official);
   const model=metadata.canonical_model??record.model;
   const updated_at=modelUpdatedAt(record.catalog,model,record.updated_at);
@@ -197,20 +200,32 @@ export function mergeCatalogEntries(base:AgentModelCatalogEntry,update:AgentMode
 }
 
 export async function readAgentModelCatalog():Promise<AgentModelCatalogEntry[]>{
- const [staticEntries,dynamicSources]=await Promise.all([
-  loadStaticModelCatalog(),
-  Promise.all(agentDescriptors().map(async agent=>{
-   const management=getAgent(agent.id).management;
-   const [providers,modelConfigs]=await Promise.all([
-    management.catalogProviders?.()??management.inspect(false).then(state=>state.providers),
-    management.readModelConfigs?.().catch(()=>[])??Promise.resolve([]),
-   ]);
-   return {agent:agent.id,providers,modelConfigs};
-  })),
- ]);
+ const dynamicSources=await Promise.all(agentDescriptors().map(async agent=>{
+  const management=getAgent(agent.id).management;
+  const [providers,modelConfigs]=await Promise.all([
+   management.catalogProviders?.()??management.inspect(false).then(state=>state.providers),
+   management.readModelConfigs?.().catch(()=>[])??Promise.resolve([]),
+  ]);
+  return {agent:agent.id,providers,modelConfigs};
+ }));
+ const staticEntries=await loadStaticModelCatalog();
  const dynamicEntries=buildAgentModelCatalog(dynamicSources);
  const merged=new Map<string,AgentModelCatalogEntry>();
  for(const entry of staticEntries)merged.set(`${entry.vendor}\u0000${entry.model}`,entry);
+ // Only official token price lists establish new IDs. Gateway aliases and
+ // subscription credits may describe a configured model but cannot create one.
+ for(const catalog of officialCatalogs){
+  const vendor=vendors[catalog];
+  for(const id of Object.keys(pricingSnapshot(catalog)?.data.models??{})){
+   if(merged.has(`${vendor}\u0000${id}`))continue;
+   const metadata=officialMetadata({catalog,vendor,model:id});
+   if(!metadata)continue;
+   const model=canonicalModelName(id,metadata);
+   const key=`${vendor}\u0000${model}`;
+   if(merged.has(key))continue;
+   merged.set(key,{...mergeFreshMetadata({},metadata),vendor,model,providers:[],updated_at:modelUpdatedAt(catalog,model)});
+  }
+ }
  for(const entry of dynamicEntries){
   const key=`${entry.vendor}\u0000${entry.model}`;
   const current=merged.get(key);

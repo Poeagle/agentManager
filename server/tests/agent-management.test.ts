@@ -154,6 +154,32 @@ describe('agent management routes', () => {
     expect(models.some(model => model.model === 'deepseek-v4.1-flash')).toBe(false);
   });
 
+  it('shares a live catalog refresh between writers, keeps GET local and denies read-only refreshes',async()=>{
+    const {initModelPricing,pricingSources}=await import('../src/services/agents/model-pricing.js');
+    initModelPricing();
+    const path='/api/agent-management/model-catalog';
+    const refresh=(headers:typeof admin)=>app.inject({method:'POST',url:path+'/refresh',headers});
+    const fetcher=vi.fn<typeof fetch>(async url=>{
+      if(String(url)!==pricingSources.openai)return new Response(null,{status:503});
+      await new Promise(resolve=>setTimeout(resolve,30));
+      return new Response('### Standard pricing data\n| gpt-new-model | $1 | $3 | $0.1 |');
+    });
+    vi.stubGlobal('fetch',fetcher);
+    try{
+      expect((await app.inject({url:path,headers:member})).json().sources).toHaveLength(7);
+      expect((await refresh(member)).statusCode).toBe(403);
+      expect(fetcher).not.toHaveBeenCalled();
+      const responses=await Promise.all([refresh(admin),refresh(admin)]);
+      for(const response of responses){
+        expect(response.statusCode).toBe(200);
+        expect(response.json().sources).toContainEqual(expect.objectContaining({vendor:'OpenAI',error:null,stale:false}));
+      }
+      const catalog=await app.inject({url:path,headers:member});
+      expect(catalog.json().models).toContainEqual(expect.objectContaining({model:'gpt-new-model',providers:[]}));
+      expect(fetcher.mock.calls.filter(([url])=>url===pricingSources.openai)).toHaveLength(1);
+    }finally{vi.unstubAllGlobals();}
+  });
+
   it('allows members to inspect but not edit Agent files', async () => {
     expect((await app.inject({ url: '/api/agent-management', headers: member })).statusCode).toBe(200);
     const read = await app.inject({ method: 'POST', url: '/api/agent-management/management_fixture/config-file', headers: member,

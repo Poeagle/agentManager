@@ -12,9 +12,19 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     name: 'agentmanager_session', value: token, domain: '127.0.0.1', path: '/', httpOnly: true, sameSite: 'Lax',
   }]);
   }
+  let refreshed=false;
+  const sources=[{vendor:'Google',last_success_at:'2027-01-01T10:00:00Z',stale:false,error:null}];
   await page.route('**/api/agent-management**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/agent-management/model-catalog') return route.fulfill({ json: { models: [{
+    if (path === '/api/agent-management/model-catalog/refresh' && route.request().method()==='POST') {
+      refreshed=true;
+      return route.fulfill({json:{sources}});
+    }
+    if (path === '/api/agent-management/model-catalog' && refreshed) {
+      return route.fulfill({json:{models:[{vendor:'Google',model:'gemini-new',providers:[]}],sources}});
+    }
+    if (path === '/api/agent-management/model-catalog') return route.fulfill({ json: {
+      sources:[{vendor:'Google',last_success_at:'2026-12-15T10:00:00Z',stale:true,error:'HTTP 503'}],models: [{
       vendor: 'OpenAI', model: 'gpt-6.2-sol', providers: ['xindu'], release_date: '2026-11-17', updated_at:'2026-12-04T12:00:00Z', context_window: 1_050_000,
       api_pricing: { currency: 'USD', source: 'official', bands: [
         { label: '≤ 272K 输入 Token', min_input_tokens: 0, rates: { input: 2, cached: 0.1, output: 10 } },
@@ -85,6 +95,11 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     expect(await longModel.evaluate(el => el.clientWidth >= 100 && el.scrollWidth <= el.clientWidth + 1 && el.closest('td')!.scrollWidth <= el.closest('td')!.clientWidth + 1)).toBe(true);
     await expect(gptRow.getByRole('button',{name:/查看模型/})).toBeVisible();
     if(width===390){
+      await navigation.getByRole('button',{name:/1 家异常/}).click();
+      const sync=page.getByRole('dialog',{name:'同步状态'});
+      await expect(sync).toContainText('HTTP 503');
+      expect(await sync.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      await sync.getByRole('button',{name:/关闭/}).click();
       await gptRow.getByRole('button',{name:/查看模型/}).click();
       const detail=page.getByRole('dialog',{name:/gpt-6.2-sol 模型资料/});
       await expect(detail).toContainText('输入 >272K');
@@ -99,6 +114,9 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     expect(refreshBox!.x + refreshBox!.width).toBeLessThanOrEqual(width);
     if(width>1000)await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
   }
+  await refreshButton.click();
+  await expect(catalog.getByText('gemini-new')).toBeVisible();
+  await expect(navigation.getByRole('button',{name:'同步状态'})).toBeVisible();
   await page.setViewportSize(desktop);
   await page.getByRole('tab', { name: '官方账号' }).click();
   await expect(page.getByRole('cell',{name:'Anthropic',exact:true})).toBeVisible();
