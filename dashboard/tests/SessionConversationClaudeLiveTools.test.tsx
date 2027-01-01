@@ -5,7 +5,10 @@ import {beforeEach,expect,it,vi} from 'vitest';
 import {api,type ConversationPage,type Session} from '../src/lib/api';
 import {SessionConversation} from '../src/components/SessionConversation';
 
-vi.mock('../src/lib/permissions',()=>({usePermissions:()=>({data:{},isPending:false}),hasPermission:()=>true}));
+vi.mock('../src/lib/permissions', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/permissions')>(),
+  usePermissions: () => ({data: {}, isPending: false}), hasPermission: () => true,
+}));
 vi.mock('../src/components/ConversationControls',()=>({ConversationControls:()=>null}));
 vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
   ...await importOriginal<typeof import('../src/components/ConversationReadingTools')>(),

@@ -9,7 +9,8 @@ import {ConversationBoundary} from './ConversationBoundary';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import {quotaHandoffLabel,type QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
-import type {ConversationFocus} from '../lib/notifications';
+import {isSessionNoticeSource, type ConversationFocus} from '../lib/notifications';
+import {ConversationSystemNotice} from './ConversationSystemNotice';
 import {conversationRecordsByNextInput, useSessionFeedback, useSessionKnowledgeChanges} from '../lib/session-card-records';
 import {SessionKnowledgeCards} from './SessionKnowledgeCards';
 import {SessionFeedbackCards} from './SessionFeedbackCards';
@@ -102,7 +103,7 @@ import { ConversationArtifactDirectory, ConversationImageScope, MarkdownImage } 
 import { ActiveSessionAccountStatus } from "./SessionAccountStatus";
 import { DailyUserUsageLabel } from './DailyUserUsageLabel';
 import { ConversationReadingWorkspace } from "./ConversationReadingTools";
-import { hasPermission, usePermissions } from "../lib/permissions";
+import { featureAllowed, hasPermission, usePermissions } from "../lib/permissions";
 import {
   conversationClientId,
   conversationInputReceipts,
@@ -2550,6 +2551,7 @@ export function SessionConversation({
       return;
     }
     if(waitingForCard)return;
+    if (focusTarget.errorBody && !focusTarget.messageId && isSessionNoticeSource(focusTarget.sourceId)) return;
     const source=focusTarget.sourceId?.replace(/^question:/,'');
     const pending=pendingQuestions.find(message=>message.async_questions?.some(question=>question.id===source));
     if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===questionDraftId(pending))){
@@ -3118,6 +3120,9 @@ export function SessionConversation({
         event.preventDefault();event.stopPropagation();if(!event.repeat)submitWithShortcut();
       }}><div ref={chatLayout} className="session-chat-layout">
       <section ref={readingRoot} className="session-chat" aria-label="会话对话" data-session-id={session.id} data-presentation={presentation}>
+        {active && canRead && nativeId && !childAgent && featureAllowed(permissions.data,'notifications') &&
+          <ConversationSystemNotice key={JSON.stringify([userId,session.id,nativeId])} userId={userId}
+            sessionId={session.id} nativeId={nativeId} sourceId={messageFocus?.sourceId}/>}
         {missingTarget && (
           <div className={missingTarget.errorBody ? 'session-pane-warning session-notification-error' : 'session-pane-warning'}
             role={missingTarget.errorBody ? 'alert' : 'status'} data-chat-message-id={missingTarget.errorBody ? missingTarget.messageId : undefined}>

@@ -111,6 +111,22 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(badge).toBeVisible();
       await expect(item.locator('b')).toHaveCount(0);
       await expect(badge).toHaveText('Agent');
+      // The same unread target can be a system notice with no message to focus.
+      const noticesDb=new Database(join(root,'agentmanager.db'));
+      try {
+        noticesDb.prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,created_at,updated_at) VALUES(?,'notification-work',?,'compaction:phone','error','info','压缩后未完成会话切换','请核对会话状态。',datetime('now'),datetime('now'))")
+          .run(userId,native);
+      } finally { noticesDb.close(); }
+      await mobile.reload();
+      await projectRow.tap();
+      await expect(item.locator('.phone-avatar b')).toHaveText('1');
+      await mobile.getByRole('button',{name:'定位未读消息 · 兼容性修复'}).tap();
+      await expect(mobile.getByRole('alert')).toHaveText('压缩后未完成会话切换 · 请核对会话状态。');
+      await expect.poll(notices).toMatchObject({unread:0});
+      await mobile.getByRole('button',{name:'关闭系统通知'}).tap();
+      await expect(mobile.getByText('请核对会话状态。',{exact:false})).toHaveCount(0);
+      await backFromChat(mobile);
+      await expect(item.locator('.phone-avatar b')).toHaveCount(0);
       // A cached notification can outlive the referenced history message.
       unreadResult.notifications[0].message_id='missing-result';
       await mobile.route('**/api/notifications',route=>route.fulfill({json:unreadResult}));
@@ -257,4 +273,55 @@ test('excludes child results from right-side reminders and unread counts', async
   expect(summary.unread).toBe(1);
   expect(summary.notifications.map((row: {session_id:string}) => row.session_id)).toEqual(['notice-root']);
   await expect(page.getByRole('button',{name:/^消息通知/})).toHaveCount(0);
+});
+
+test('clears a compaction warning without a message only after the matching agent is visible',async({page})=>{
+  const status=await (await page.request.get('/api/auth/status')).json();
+  const login=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(login.ok()).toBeTruthy();
+  const {user}=await login.json();
+  const root=join(process.cwd(),'.test-data/e2e');
+  const path=join(root,'compaction-notice');
+  mkdirSync(path,{recursive:true});
+  const {project}=await (await page.request.post('/api/projects',{data:{name:'压缩提醒验证',path}})).json();
+  const agents=[{id:'notice-bug',label:'BUG'},{id:'notice-ui',label:'UI'}];
+  const db=new Database(join(root,'agentmanager.db'));
+  try {
+    const native='019ff001-9181-7181-8181-444444444444';
+    for(const {id,label} of agents){
+      db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES(?,?,?,'completed','session','codex',?,?)")
+        .run(id,project.id,label,id==='notice-ui'?native:null,user.id);
+    }
+    const insert=db.prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,created_at,updated_at) VALUES(?,'notice-ui',?,?,'error','info',?,?,datetime('now'),datetime('now'))");
+    insert.run(user.id,native,'compaction:fixture','压缩后未完成会话切换','请核对当前任务和会话状态。');
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+    await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{
+      activeMode:'terminal',terminalInstances:agents,activeTerminalId:agents[0].id,hiddenSessionIds:[],
+    }}});
+    const unread=async()=> (await (await page.request.get('/api/notifications')).json()).unread_by_session['notice-ui']??0;
+    await page.goto('/');
+    const tab=page.getByRole('navigation',{name:'agent 列表'}).locator('[data-session-id="notice-ui"]');
+    await expect(tab.locator('.notification-tab-count')).toHaveText('1');
+    expect(await unread()).toBe(1);
+    await tab.click();
+    const warning=page.getByRole('alert').filter({hasText:'压缩后未完成会话切换'});
+    await expect(warning).toBeInViewport({timeout:5000});
+    await expect(warning).toContainText('请核对当前任务和会话状态。');
+    await expect.poll(unread).toBe(0);
+    await expect(tab.locator('.notification-tab-count')).toHaveCount(0);
+    await expect(page.locator('.workspace-project-row').filter({hasText:project.name}).locator('.notification-tab-count')).toHaveCount(0);
+    await page.reload();
+    await expect(tab).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    expect(await unread()).toBe(0);
+  } finally {
+    db.pragma('foreign_keys=ON');
+    db.prepare("DELETE FROM notifications WHERE session_id='notice-ui'").run();
+    db.prepare('DELETE FROM sessions WHERE project_id=?').run(project.id);
+    db.prepare('DELETE FROM projects WHERE id=?').run(project.id);
+    db.close();
+  }
 });

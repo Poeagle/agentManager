@@ -115,3 +115,56 @@ it('retries a permanent deletion from its notice without opening the former agen
   expect(jump).not.toHaveBeenCalled();
   expect(api.sessions.get).not.toHaveBeenCalled();
 });
+
+it('acknowledges only the visible system notice in the foreground and retries a failed read', async () => {
+  const {ConversationSystemNotice} = await import('../src/components/ConversationSystemNotice');
+  const note = row(1,{kind:'error',state:'info',source_id:'compaction:one',title:'压缩接续失败',body:'请检查当前会话'});
+  const notes = [
+    {...note,id:2,session_id:'another'},
+    {...note,id:3,native_id:'old'},
+    {...note,id:4,message_id:'transcript-error'},
+    {...note,id:5,source_id:'program:run'},
+    {...note,id:6,source_id:tabDeletionNoticeSource},
+    {...note,id:7,muted:true},
+    {...note,id:8,read_at:'already read'},
+    {...note,id:9,current_binding:false},
+    {...note,id:10,state:'recovering' as const},
+    note,
+  ];
+  client.setQueryData(['notifications','u'],{...page,notifications:notes});
+  const focus = vi.spyOn(document,'hasFocus').mockReturnValue(false);
+  let observe!: IntersectionObserverCallback;
+  const disconnect = vi.fn();
+  vi.stubGlobal('IntersectionObserver',class {
+    constructor(cb: IntersectionObserverCallback){observe=cb;}
+    observe(){}
+    disconnect=disconnect;
+  });
+  vi.mocked(notificationApi.read).mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => {
+    client.setQueryData(['notifications','u'],{...page,notifications:notes.slice(0,-1)});
+    return {ok:true};
+  });
+  const ui=render(<QueryClientProvider client={client}>
+    <ConversationSystemNotice userId="u" sessionId="session-1" nativeId="native-1"/>
+  </QueryClientProvider>);
+  try {
+    const warning=await screen.findByRole('alert');
+    expect(warning).toHaveTextContent('压缩接续失败 · 请检查当前会话');
+    const show=(ratio:number)=>act(()=>observe([{target:warning,isIntersecting:ratio>0,intersectionRatio:ratio} as IntersectionObserverEntry],{} as IntersectionObserver));
+    show(1);
+    expect(notificationApi.read).not.toHaveBeenCalled();
+    show(0);
+    focus.mockReturnValue(true);
+    fireEvent.focus(window);
+    expect(notificationApi.read).not.toHaveBeenCalled();
+    show(1);
+    fireEvent.click(await screen.findByRole('button',{name:'重试标记已读'}));
+    await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
+    expect(vi.mocked(notificationApi.read).mock.calls).toEqual([[{ids:[1]}],[{ids:[1]}]]);
+    expect(notificationApi.list).not.toHaveBeenCalled();
+  } finally {
+    ui.unmount();
+    vi.unstubAllGlobals();
+  }
+  expect(disconnect).toHaveBeenCalled();
+});

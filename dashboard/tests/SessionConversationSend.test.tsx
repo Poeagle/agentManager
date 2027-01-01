@@ -16,7 +16,10 @@ import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversati
 import {parseConversationQuote,quotePrefix} from '../src/lib/conversation-quote';
 import {notificationFocus} from '../src/lib/notifications';
 
-vi.mock('../src/lib/permissions', () => ({ usePermissions: () => ({ data: {}, isPending: false }), hasPermission: () => true }));
+vi.mock('../src/lib/permissions', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/permissions')>(),
+  usePermissions: () => ({data: {}, isPending: false}), hasPermission: () => true,
+}));
 vi.mock('../src/lib/use-conversation-compaction', () => ({ useConversationCompaction: () => ({ state: null, running: false, start: vi.fn(), usage: vi.fn(), observe: vi.fn(), disconnected: vi.fn() }) }));
 vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
   ...await importOriginal<typeof import('../src/components/ConversationReadingTools')>(),

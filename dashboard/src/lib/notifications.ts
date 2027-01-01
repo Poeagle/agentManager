@@ -18,6 +18,12 @@ export function isUnread(note:Notification) {
   return !note.read_at && !note.muted && note.state !== 'recovering';
 }
 
+// These system errors have no transcript target. Program results and
+// interactive prompts have their own visibility and acknowledgement paths.
+export function isSessionNoticeSource(source?: string) {
+  return source?.startsWith('compaction:') || source === 'session:startup' || source === 'terminal:conversation-promotion';
+}
+
 export const notificationApi={
   list:()=>fetchJSON<NotificationPage>('/notifications'),
   readVisible:(input:{session_id:string;native_id:string|null;message_ids:string[];question_ids:string[];program_run_ids?:string[]})=>fetchJSON<{ok:boolean}>('/notifications/read-visible',{method:'POST',body:JSON.stringify(input)}),
