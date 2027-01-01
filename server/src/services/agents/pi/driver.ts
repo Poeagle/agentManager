@@ -65,12 +65,12 @@ const approval = `export default function (pi) {
 const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 
 const { command, executable } = sessionExecutable('pi', () => process.env.AGENTMANAGER_PI_BIN || 'pi');
-const client = nodeClient(command,'pi','@earendil-works/pi-coding-agent','1.12.0','dist/bundle/cli.js');
+const client = nodeClient(command,'pi','@earendil-works/pi-coding-agent',['1.12.0'],'dist/bundle/cli.js');
 export const pi: Driver = {
   nativeMessages: true,
   nativeGemini: true,
   directClient: client.directClient,
-  projectCredential: 'environment',
+  requiresOwnedProject: true,
   proxyReason: 'unverified-installation-or-project',
   command, executable,
   installation: { registry: 'npm', packageName: '@earendil-works/pi-coding-agent', binary: 'pi' },

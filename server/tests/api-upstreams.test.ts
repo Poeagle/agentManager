@@ -799,7 +799,7 @@ it.each(protocolMatrix)(
       () => true,
     )!;
     const env = await claudeProviderEnvironment(provider, 'm');
-    if (claude === M && process.platform === 'linux') expect(env?.ANTHROPIC_BASE_URL + '/v1').toBe(baseUrl);
+    if (claude === M && ['linux', 'darwin'].includes(process.platform)) expect(env?.ANTHROPIC_BASE_URL + '/v1').toBe(baseUrl);
     else {
       expect(env?.ANTHROPIC_BASE_URL).toContain('/api/claude-providers/');
       await app.inject({
@@ -908,7 +908,7 @@ it('keeps same-protocol isolation for mixed Codex catalogs, nonstandard Claude r
       undefined,
       () => admin,
       true,
-      { nativeGemini: true, directClient: () => true, projectCredential: 'environment' },
+      { nativeGemini: true, directClient: () => true },
     );
     try {
       expect(route.gemini, agent).toBe(true);

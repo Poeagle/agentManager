@@ -14,7 +14,7 @@ type Route = ReturnType<ModelSource['route']>;
 // bounded request description, then usage and tool events. Neither the prompt
 // nor the generated response travels through a platform HTTP listener.
 export function directChannel(options: {
-  key?: string;
+  key: string;
   collaboration?: string;
   receipt(): { route: Route; turn: TurnUsage; account?: string; events?: ProviderEvents; actor?: string };
   agent: string;

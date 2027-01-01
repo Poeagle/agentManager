@@ -100,8 +100,8 @@ export async function openGateway(
   turnEffort?: () => string,
   actor?: () => string | undefined,
   nativeMessages = false,
-  { directClient, active, proxyReason, nativeGemini, projectCredential }: {
-    projectCredential?: 'environment' | 'descriptor'; directClient?: () => boolean; active?: () => boolean; proxyReason?: string; nativeGemini?: boolean;
+  { directClient, active, proxyReason, nativeGemini }: {
+    directClient?: () => boolean; active?: () => boolean; proxyReason?: string; nativeGemini?: boolean;
   } = {},
 ) {
   const choice = provider(source, context);
@@ -137,7 +137,7 @@ export async function openGateway(
   const endpoint = target(initial);
   const canConnect = (route: typeof initial) => !!directClient?.() && !!sessionKey && account.kind === 'API' &&
     !route.delegated && !route.send && !route.normalizeResponses && !!route.key &&
-    (gemini ? projectCredential && directEndpoint(new URL(route.baseUrl)) &&
+    (gemini ? nativeGemini && directEndpoint(new URL(route.baseUrl)) &&
       (isGeminiHost(route.baseUrl) || endpoint.hostname === '127.0.0.1') &&
       /^[a-zA-Z0-9._+-]+$/.test(model) : directEndpoint(endpoint)) &&
     (!messages || endpoint.pathname.endsWith('/v1/messages'));
@@ -159,7 +159,7 @@ export async function openGateway(
     const channel = directChannel({
       url:endpoint.href,protocol:input,agent:context.session.agent_id ?? 'managed',binding,
       model,session:context.session.id,affinity:sessionKey,cwd:context.projectPath ?? '',
-      key:projectCredential === 'environment' ? undefined : initial.key,
+      key:initial.key,
       collaboration:context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION,
       effort:()=> {
         const effort = launchEffort;
@@ -173,7 +173,6 @@ export async function openGateway(
       },
     });
     return {chat,gemini,messages,matchesProtocol,model,...channel,token:'',headers:upstreamSessionHeaders(sessionKey!),
-      credential:projectCredential === 'environment' ? ()=>initial.key : undefined,
       url:gemini ? endpoint.href.split('/models/')[0] : endpoint.href.slice(0,-suffix.length)};
   }
   const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
@@ -357,6 +356,6 @@ export async function openGateway(
       res.end();
     }
   });
-  return {chat, gemini, messages, matchesProtocol, model, direct:undefined as PrivateChannel | undefined, credential:undefined, ...grant};
+  return {chat, gemini, messages, matchesProtocol, model, direct:undefined as PrivateChannel | undefined, ...grant};
 }
 export type Gateway = Awaited<ReturnType<typeof openGateway>>;

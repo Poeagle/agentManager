@@ -663,7 +663,7 @@ describe('Claude Agent SDK runtime',()=>{
       expect(updates[1].messages.at(-1).text).toBe('first');
     } finally { stop(); }
   });
-  it.runIf(process.platform === 'linux')('starts a native Messages client once per key and retires it on rotation', async () => {
+  it.runIf(['linux', 'darwin'].includes(process.platform))('starts a native Messages client once per key and retires it on rotation', async () => {
     const { once } = await import('node:events');
     const { environmentAccessChanged } = await import('../src/services/agents/environment-access.js');
     const { createTestDatabase } = await import('./helpers/database.js');

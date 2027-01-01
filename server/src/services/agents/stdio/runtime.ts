@@ -274,7 +274,7 @@ export class Runtime implements Events {
       this.driver.nativeMessages,
       {
         directClient: this.driver.directClient && (() => !this.retired &&
-          (!this.driver.projectCredential || (!!actor && actor === this.context.session.created_by_user_id &&
+          (!this.driver.requiresOwnedProject || (!!actor && actor === this.context.session.created_by_user_id &&
             !!this.context.session.project_id && isAdmin(actor) &&
             !!getDb().prepare('SELECT 1 FROM projects WHERE id=? AND path=? AND owner_id=?')
               .get(this.context.session.project_id,this.context.projectPath,actor))) &&
@@ -282,7 +282,6 @@ export class Runtime implements Events {
         active: () => !!this.turn && !this.interrupted,
         proxyReason: this.executionMode?.startsWith('sandbox') ? 'sandbox-network' : this.driver.proxyReason,
         nativeGemini: this.driver.nativeGemini,
-        projectCredential: this.driver.projectCredential,
       },
     ));
     try {

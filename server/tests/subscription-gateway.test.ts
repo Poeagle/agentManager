@@ -230,7 +230,7 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       const gateway = await openGateway(source, context, model, undefined, undefined, () => 'high',
         () => user, true, { directClient: () => true, nativeGemini: agent !== 'freehand' });
       expect(gateway.direct, agent).toBeUndefined();
-      expect(gateway.credential, agent).toBeUndefined();
+      expect(gateway, agent).not.toHaveProperty('credential');
       expect(gateway.url, agent).not.toContain('chatgpt.com');
       try {
         if (revoked) deny();
@@ -528,7 +528,7 @@ it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
       },id+'-test',()=>turn,undefined,undefined,()=>user,true,
         {directClient:()=>true,nativeGemini:agent!=='freehand'});
       expect(gateway.direct,agent+' '+id).toBeUndefined();
-      expect(gateway.credential,agent+' '+id).toBeUndefined();
+      expect(gateway,agent+' '+id).not.toHaveProperty('credential');
       try {
         for(let repeat=0;repeat<2;repeat++){
           const response=await post(gateway.url+'/responses',{

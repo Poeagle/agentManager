@@ -614,10 +614,10 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 | 引擎 | 原生协议兼容时的网络路径 | 凭据和回执 |
 |---|---|---|
 | Codex | 共享 app-server 的整个模型目录都支持 Responses 时直连。混合目录共用一个地址，保留按模型路由。xAI 保留工具适配 | 启动环境注入 AGENTMANAGER_PROVIDER_API_KEY，配置只存引用并从 Shell 排除。进程恢复后无法确认凭据时等待空闲再重建。用量取自原生历史 |
-| Claude Code | Linux 上共享 Messages、标准路径且辅助模型一致时直连。其他情况保留授权桥 | SDK 启动时通过文件描述符 3 一次性交付，环境只引用描述符。按原生消息 ID 去重 |
-| OpenCode | 已核验的托管 Linux x64 1.19.6 可直连 | 启动插件通过私有描述符读取一次凭据，仅在目标地址和模型匹配时加入请求头。OPENCODE_CONFIG_CONTENT 不含真实 Key。ACP 提供正文，插件上报回执 |
-| dsh | 已核验的托管 Linux 0.4.0-rc.1 可直连 | Harness SDK 通过 OCTO_KEY 引用，传输层上报预览和回执 |
-| Pi | 已核验的托管 Linux 1.12.0 可直连 | models.json 只存 `${OCTO_KEY}` 引用，启动时改为不可枚举，阻止默认子进程继承。原生事件提供正文，传输层上报回执 |
+| Claude Code | macOS 和 Linux 上共享 Messages、标准路径且辅助模型一致时直连。其他情况保留授权桥 | SDK 启动时通过文件描述符 3 一次性交付，环境只引用描述符。按原生消息 ID 去重 |
+| OpenCode | macOS、Linux 上已核验的 1.19.6。检查平台与架构对应的二进制，npm 包入口须指向同一文件 | 插件在进程内处理认证和回执，ACP 提供正文 |
+| dsh | macOS、Linux 上已核验的 0.4.0-rc.1 或 0.4.0-rc.2，使用独立 Node 24 | Harness SDK 引用占位值，传输层上报预览和回执 |
+| Pi | macOS、Linux 上已核验的 1.12.0 | `models.json` 只存 `${OCTO_KEY}` 引用，环境中是占位值。原生事件提供正文，传输层上报回执 |
 | Freehand | 受信宿主客户端直连。沙箱及自定义安装保留私有 Socket | 启动时通过匿名管道一次交付。ACP 提供正文，传输层上报工具进度和用量 |
 
 **路由回归矩阵**
@@ -636,6 +636,8 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 直连在启动、预热认领、恢复、接收新输入和配置变更时核对绑定。平台沿现有连接通知独立宿主。地址、凭据、权限或协议失效后，空闲客户端退出，需要时按新配置启动。运行中的轮次及工具续写保留原绑定，下一轮重新核验。配置变更无法收回已经交给进程的凭据，需立即阻断的场景应在上游撤销密钥。直连的每次模型调用无需向平台申请凭据，代理继续逐请求授权。直连不计内部 Key 调用。
 
 托管直连要求可确认的会话、原生协议和 HTTPS 或本机回环测试地址，Messages 路径应以 `/v1/messages` 结尾。Freehand 限默认 Python 环境和已核实的宿主执行权限。OpenCode、Pi 和 dsh 限管理员本人拥有的会话与项目、已核验的安装和版本。它们依赖受信任的项目、插件和操作系统账号，同一系统账号下不提供进程间隔离。OpenCode 的 Bash 可继承普通环境变量，即使关闭项目配置也可能加载同进程插件，因此配置文件与普通环境变量都不适合交付其上游 Key。Node 和 Bun 客户端在进程内观察原生请求与流，经私有管道上报有界事件，用 TurnUsage 与真实 Key 记账。该管道不转发模型 HTTP 请求或等待平台授权。
+
+OpenCode、Pi 和 dsh 优先检查 `managed-tools/bin`，macOS 也识别 `/opt/homebrew/bin` 或 `/usr/local/bin` 下指向对应全局 npm 包的链接。按实际启动入口核对路径、文件归属、写权限、包名和版本。遇到其他路径的包装脚本、未核验版本或不匹配的入口时保留代理。dsh 优先用托管包配套的 Node，缺少时查 `managed-tools/node24/node_modules` 下本平台的 Node 24 二进制包。三个引擎均在启动时通过文件描述符 3 接收上游 Key，只有目标地址、协议和模型匹配时才把它加入请求头。配置、命令行和启动环境不含真实上游 Key。
 
 OpenCode、Pi 和 dsh 支持直连 Google Gemini，使用其他认证方式的中继保留代理。OpenCode、Pi 和 dsh 的 Gemini 代理使用独立宿主的私有 `POST /api/v1/models/{model}:streamGenerateContent`，按授权绑定核对路径中的模型和运行时凭据，拒绝请求体改写模型。该路径不在 Web 服务或平台 API 目录发布。Gemini 订阅沿用授权桥。Freehand 暂沿用 Gemini 转换路径。
 

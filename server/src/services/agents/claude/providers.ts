@@ -980,7 +980,7 @@ export function claudeRuntimeProvider(
   // CLI 2.1 supports a one-shot key descriptor. Keep mixed auxiliary models,
   // subscriptions and nonstandard Messages URLs on their existing scoped bridge.
   const direct: ClaudeProviderRuntime['direct'] = model => {
-    if (process.platform !== 'linux' || account?.kind !== 'API' || !session.id || !session.created_by_user_id) return;
+    if (!['linux', 'darwin'].includes(process.platform) || account?.kind !== 'API' || !session.id || !session.created_by_user_id) return;
     const id = providerId.slice(7);
     const source = authorizedApiProvider(session.created_by_user_id, 'provider:'+id, model, account.id);
     if (!source || (environmentAccess && !environmentAccess(claudeEnvironmentName(providerId))))

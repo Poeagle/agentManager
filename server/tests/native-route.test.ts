@@ -285,23 +285,26 @@ assert len(sessions)==1
   }
 });
 
-it.skipIf(process.platform !== 'linux').each(['pi', 'deepseek', 'opencode'])(
+it.runIf(['linux', 'darwin'].includes(process.platform)).each(['pi', 'deepseek', 'opencode'])(
   'launches %s with an upstream URL and a startup-only credential',
   async (agent) => {
     const db = createTestDatabase();
     const { openCode } = await import('../src/services/agents/opencode/driver.js');
     const { pi } = await import('../src/services/agents/pi/driver.js');
     const { deepSeek } = await import('../src/services/agents/deepseek/driver.js');
-    const { mkdirSync, writeFileSync, readFileSync, symlinkSync } = await import('node:fs');
+    const { mkdirSync, writeFileSync, readFileSync, symlinkSync, copyFileSync, linkSync, unlinkSync } = await import('node:fs');
     const { join } = await import('node:path');
     const dir = join(db.dir, 'managed-tools');
     const isOpen = agent === 'opencode';
     const isPi = agent === 'pi',
       driver = isOpen ? openCode : isPi ? pi : deepSeek;
     const bin = isOpen ? 'opencode' : isPi ? 'pi' : 'dsh';
-    const pkg = isOpen ? 'opencode-linux-x64' : isPi ? '@earendil-works/pi-coding-agent' : '@deepseek-ai/dsh';
+    const mac = process.platform === 'darwin';
+    const pkg = isOpen ? `opencode-${process.platform}-${process.arch}` : isPi ? '@earendil-works/pi-coding-agent' : '@deepseek-ai/dsh';
     const entry = isOpen ? 'bin/opencode' : isPi ? 'dist/bundle/cli.js' : 'lib/bin.js';
-    const root = join(dir, 'node_modules', pkg);
+    const modules = join(dir, 'node_modules');
+    const wrapper = join(modules, 'opencode-ai');
+    const root = join(isOpen && mac ? join(wrapper, 'node_modules') : modules, pkg);
     const key = randomUUID();
     const turn = new TurnUsage();
     let requests = 0,
@@ -335,7 +338,7 @@ it.skipIf(process.platform !== 'linux').each(['pi', 'deepseek', 'opencode'])(
         join(root, 'package.json'),
         JSON.stringify({
           name: pkg,
-          version: isOpen ? '1.19.6' : isPi ? '1.12.0' : '0.4.0-rc.1',
+          version: isOpen ? '1.19.6' : isPi ? '1.12.0' : mac ? '0.4.0-rc.2' : '0.4.0-rc.1',
           bin: { [bin]: entry },
         }),
       );
@@ -352,7 +355,7 @@ const fs=require('node:fs');
  const provider=open?cfg.provider.octo.options:pi?cfg.providers.octo:cfg.find(v=>v.id==='llm-pi-ai').config.providers.octo;
  const name=pi?provider.apiKey.slice(2,-1):provider.apiKeyEnv;
  if(!open && !process.env[name]) process.exit(2);
- if((pi||open) && spawnSync(process.execPath,['-e','process.exit(process.env.OCTO_KEY?1:0)']).status)process.exit(3);
+ if(spawnSync(process.execPath,['-e',"process.exit(process.env.OCTO_KEY && process.env.OCTO_KEY!=='managed'?1:0)"]).status)process.exit(3);
  const send=model=>fetch((provider.baseUrl??provider.baseURL)+'/responses',{
   method:'POST',body:JSON.stringify({model,stream:true}),headers:{authorization:'Bearer '+process.env[name]}
  });
@@ -366,9 +369,36 @@ const fs=require('node:fs');
 `,
         { mode: 0o700 },
       );
-      symlinkSync(join(root, entry), join(dir, 'bin', bin));
-      mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
-      symlinkSync(process.execPath, join(dir, 'node_modules', '.bin', 'node'));
+      const launch = join(dir, 'bin', bin);
+      if (isOpen && mac) {
+        mkdirSync(join(wrapper, 'bin'));
+        writeFileSync(join(wrapper, 'package.json'), JSON.stringify({ name: 'opencode-ai', version: '1.19.6' }));
+        const exe = join(wrapper, 'bin/opencode.exe');
+        symlinkSync(exe, launch);
+        copyFileSync(join(root, entry), exe);
+        expect(driver.directClient?.()).toBe(false);
+        unlinkSync(exe);
+        linkSync(join(root, entry), exe);
+      } else symlinkSync(join(root, entry), launch);
+      if (agent === 'deepseek') {
+        expect(driver.directClient?.()).toBe(false);
+        if (mac) {
+          const name = process.arch === 'arm64' ? 'node-bin-darwin-arm64' : 'node-darwin-x64';
+          const runtime = join(dir, 'node24/node_modules', name);
+          mkdirSync(join(runtime, 'bin'), { recursive: true });
+          copyFileSync(process.execPath, join(runtime, 'bin/node'));
+          writeFileSync(join(runtime, 'package.json'), JSON.stringify({ name, version: '22.0.0' }));
+          expect(driver.directClient?.()).toBe(false);
+          writeFileSync(join(runtime, 'package.json'), JSON.stringify({ name, version: '24.24.0' }));
+        } else {
+          mkdirSync(join(modules, '.bin'));
+          const runtime = join(modules, 'node');
+          mkdirSync(join(runtime, 'bin'), { recursive: true });
+          writeFileSync(join(runtime, 'package.json'), JSON.stringify({ name: 'node', version: '24.24.0' }));
+          copyFileSync(process.execPath, join(runtime, 'bin/node'));
+          symlinkSync('../node/bin/node', join(modules, '.bin/node'));
+        }
+      }
       expect(driver.directClient?.()).toBe(true);
       const context = {
         ...agentContext({ id: 't', agent_id: agent, created_by_user_id: 'u', agent_environment_id: 'p' }),
@@ -402,7 +432,7 @@ const fs=require('node:fs');
           : readFileSync(join(db.dir, isPi ? '.pi/agent/models.json' : 'cordis.patch.yml'), 'utf8');
         expect(file.includes(key) || program.args.join(' ').includes(key)).toBe(false);
         expect(file.includes(baseUrl) && (isOpen || file.includes('OCTO_KEY'))).toBe(true);
-        expect(isOpen ? !JSON.stringify(program.env).includes(key) : program.env.OCTO_KEY === key).toBe(true);
+        expect(JSON.stringify(program.env).includes(key)).toBe(false);
         const child = spawn(program.command, program.args, {
           cwd: db.dir,
           env: program.env,
@@ -418,6 +448,9 @@ const fs=require('node:fs');
           child.kill();
           await exit;
         }
+        writeFileSync(join(root, 'package.json'), JSON.stringify({ name: pkg, version: '99.0.0' }));
+        expect(driver.directClient?.()).toBe(false);
+        expect(route.matchesProtocol()).toBe(false);
         expect({ requests, proxied }).toEqual({ requests: 2, proxied: 0 });
         expect(turn.progress('t', null)).toMatchObject({ requests: 2, complete: true, tokens: { total_tokens: 30 } });
       } finally {
@@ -489,6 +522,58 @@ it('retires an idle direct client on a key change without launching a replacemen
     expect(starts).toBe(2);
   } finally {
     await runtime.close();
+    db.cleanup();
+  }
+});
+
+it('limits direct project credentials to an admin using their own project and session', async () => {
+  const { Runtime } = await import('../src/services/agents/stdio/runtime.js');
+  const { openCode } = await import('../src/services/agents/opencode/driver.js');
+  const { pi } = await import('../src/services/agents/pi/driver.js');
+  const { deepSeek } = await import('../src/services/agents/deepseek/driver.js');
+  const { createUser } = await import('../src/auth.js');
+  const { getDb } = await import('../src/db/index.js');
+  const db = createTestDatabase();
+  try {
+    const admin = createUser({ username: 'owner', password: randomUUID(), role: 'admin' }).id;
+    const member = createUser({ username: 'member', password: randomUUID(), role: 'member' }).id;
+    for (const id of [admin, member])
+      getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run(id, id, db.dir + '/' + id, id);
+    const key = randomUUID();
+    const source = {
+      choices: () => [{ id: 'p', models: ['m'] }],
+      account: () => ({ id: 'a', kind: 'API' }),
+      gatewayAliases: () => new Map(),
+      route: () => ({ key, baseUrl: 'https://example.invalid/v1', chat: false }),
+    } as unknown as ModelSource;
+    for (const [agent, driver] of Object.entries({ opencode: openCode, pi, deepseek: deepSeek })) {
+      for (const [actor, owner, project, direct] of [
+        [admin, admin, admin, true],
+        [admin, admin, member, false],
+        [member, member, member, false],
+        [member, admin, admin, false],
+      ] as const) {
+        const context = {
+          ...agentContext({ id: 't', agent_id: agent, created_by_user_id: owner, agent_environment_id: 'p', project_id: project }),
+          nativeId: 'thread', projectPath: db.dir + '/' + project,
+        };
+        const runtime = new Runtime({
+          ...driver, directClient: () => true,
+          program({ gateway }) {
+            expect(!!gateway.direct, agent).toBe(direct);
+            expect(!!gateway.token, agent).toBe(!direct);
+            throw Error('checked before launch');
+          },
+        }, source, context, { home: db.dir, page: () => ({ messages: [] }), close() {} } as any,
+        'm', '', () => {}, () => undefined);
+        try {
+          await expect(runtime.start(undefined, actor)).rejects.toThrow('checked before launch');
+        } finally {
+          await runtime.close();
+        }
+      }
+    }
+  } finally {
     db.cleanup();
   }
 });

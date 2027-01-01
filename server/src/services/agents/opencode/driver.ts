@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { acp } from '../stdio/acp.js';
 import type { Driver } from '../stdio/protocol.js';
 const { command, executable } = sessionExecutable('opencode', () => process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode');
-const client = nodeClient(command, 'opencode', 'opencode-linux-x64', '1.19.6', 'bin/opencode', 'bun');
+const client = nodeClient(command, 'opencode', `opencode-${process.platform}-${process.arch}`, ['1.19.6'], 'bin/opencode', {
+  wrapper: 'opencode-ai', bin: 'bin/opencode.exe',
+});
 export const openCode: Driver = {
   nativeMessages: true,
   nativeGemini: true,
   directClient: client.directClient,
-  projectCredential: 'descriptor',
+  requiresOwnedProject: true,
   proxyReason: 'unverified-installation-or-project',
   command, executable,
   installation: { registry: 'npm', packageName: 'opencode-ai', binary: 'opencode' },

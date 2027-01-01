@@ -51,7 +51,8 @@ export interface Driver {
   nativeGemini?: boolean;
   /** Verified launch profile. Native credentials bind to this process only. */
   directClient?(mode?: ExecutionMode): boolean;
-  projectCredential?: 'environment' | 'descriptor';
+  /** Only the administrator who owns both the session and project may launch this client directly. */
+  requiresOwnedProject?: boolean;
   proxyReason?: string;
   /** A change of execution privileges requires a fresh process before the next input. */
   supportsProjectAutomation?: boolean;

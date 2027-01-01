@@ -5,13 +5,6 @@ import { Socket } from 'node:net';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 
-const pi = !!process.env.PI_CODING_AGENT_DIR;
-if (pi) {
-  // Pi looks up ${OCTO_KEY} by name. Do not enumerate it into child environments.
-  const value = process.env.OCTO_KEY;
-  delete process.env.OCTO_KEY;
-  process.env = Object.defineProperty({ ...process.env }, 'OCTO_KEY', { value });
-}
 // Bun's net.Socket cannot adopt this descriptor. Its file streams can.
 const bun = !!process.versions.bun;
 const pipe = bun
@@ -20,6 +13,7 @@ const pipe = bun
 const input = createInterface({ input: bun ? createReadStream('', { fd: 3, autoClose: false }) : pipe });
 const [line] = await once(input, 'line');
 const { key, url, model, protocol, headers, effort } = JSON.parse(line);
+if (!key) throw Error('Missing model credential');
 const endpoint = new URL(url);
 const preview = !!process.env.DSH_HOME;
 const gemini = protocol === 'gemini';
@@ -179,15 +173,13 @@ async function observe(native, target, init) {
     });
   }
   try {
-    if (key) {
-      // OpenCode config and tool environments carry no usable credential.
-      // Attach it only after checking the exact model endpoint and body.
-      const auth = new Headers(init.headers);
-      if (messages) auth.set('x-api-key', key);
-      else if (gemini) auth.set('x-goog-api-key', key);
-      else auth.set('authorization', 'Bearer ' + key);
-      init = { ...init, headers: auth };
-    }
+    // Replace SDK placeholders only after checking the exact endpoint and model.
+    const auth = new Headers(init.headers);
+    auth.delete('authorization');
+    if (messages) auth.set('x-api-key', key);
+    else if (gemini) auth.set('x-goog-api-key', key);
+    else auth.set('authorization', 'Bearer ' + key);
+    init = { ...init, headers: auth };
     const response = await native(target, { ...init, body: raw, redirect: 'error' });
     status = response.status;
     if (!response.ok || !response.body) {

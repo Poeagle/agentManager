@@ -13,12 +13,12 @@ import type { Json } from '../stdio/rpc.js';
 const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 
 const { command, executable } = sessionExecutable('deepseek', () => process.env.AGENTMANAGER_DSH_BIN || 'dsh');
-const client = nodeClient(command,'dsh','@deepseek-ai/dsh','0.4.0-rc.1','lib/bin.js','node24');
+const client = nodeClient(command,'dsh','@deepseek-ai/dsh',['0.4.0-rc.1', '0.4.0-rc.2'],'lib/bin.js','node24');
 export const deepSeek: Driver = {
   nativeMessages: true,
   nativeGemini: true,
   directClient: client.directClient,
-  projectCredential: 'environment',
+  requiresOwnedProject: true,
   proxyReason: 'unverified-installation-or-project',
   command, executable,
   installation: { registry: 'npm', packageName: '@deepseek-ai/dsh', binary: 'dsh', nodeMajor: 24 },
