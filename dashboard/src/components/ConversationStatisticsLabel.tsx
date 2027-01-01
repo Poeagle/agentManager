@@ -78,7 +78,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  ] as const;
  const recordedCosts=estimates.filter((cost):cost is ConversationCostEstimate=>!!cost);
  const values=fields.map(([field,n,note,content])=>collapsible?
-   <UsagePriceDetail key={field} field={field} tokens={n} note={note} costs={recordedCosts} complete={complete}>{content}</UsagePriceDetail>:content);
+   <UsagePriceDetail key={field} field={field} tokens={n} cachePercent={hit} note={note} costs={recordedCosts} complete={complete}>{content}</UsagePriceDetail>:content);
  return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}
   tabIndex={collapsible?0:undefined} onClick={collapsible?event=>{event.preventDefault();event.currentTarget.focus();}:undefined}
   onKeyDown={collapsible?event=>{if(event.key==='Escape')event.currentTarget.blur();}:undefined}>

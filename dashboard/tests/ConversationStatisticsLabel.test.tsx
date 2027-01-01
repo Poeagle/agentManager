@@ -197,6 +197,28 @@ describe('answer price summary',()=>{
   fireEvent.mouseEnter(label().querySelector('[data-usage="total"]')!);
   return within(screen.getByRole('tooltip'));
  }
+ it('updates the total tooltip cache rate and its color with the recorded input',()=>{
+  const summary=(input:number,cache:number,mismatch=false)=>{
+   const tokens={input_tokens:input,cached_input_tokens:cache,output_tokens:663,total_tokens:input+663};
+   const cost={unit:'USD',complete:true,amount:null,tariffs:[group(input-cache,cache,663)]};
+   return <ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,tokens,cost,reasons:mismatch?['counter_mismatch']:[]}}}/>;
+  };
+  const view=render(summary(89367,89330));
+  fireEvent.mouseEnter(label().querySelector('[data-usage="total"]')!);
+  const tip=within(screen.getByRole('tooltip'));
+  const cacheHeader=()=>tip.getByRole('rowheader',{name:/缓存/});
+  expect(cacheHeader()).toHaveTextContent('缓存 (99.96%)');
+  expect(tip.getByText('99.96').style.color).toContain('--usage-low');
+  view.rerender(summary(100,0));
+  expect(cacheHeader()).toHaveTextContent('缓存 (0.00%)');
+  expect(tip.getByText('0.00').style.color).toContain('--usage-high');
+  view.rerender(summary(100,100));
+  expect(cacheHeader()).toHaveTextContent('缓存 (100.00%)');
+  view.rerender(summary(100,90,true));
+  expect(cacheHeader()).toHaveTextContent(/^缓存$/);
+  view.rerender(summary(0,0));
+  expect(cacheHeader()).toHaveTextContent(/^缓存$/);
+ });
  it('shows one summary for repeated model requests with exact amounts',()=>{
   const tip=show([group(4223,105472,4492),group(6119,109568,5108),group(11639,115584,4652)],366857,0.294786);
   expect(tip.getAllByText('grok-4.7')).toHaveLength(1);

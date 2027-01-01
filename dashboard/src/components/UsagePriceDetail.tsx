@@ -50,11 +50,11 @@ function tariffLines(groups:UsageTariffGroup[],field:Field,unit:string){
       amount=amount==null||price==null||n==null?null:amount+n*price*group.multiplier/1e6;
     }
     const price=range(active.length?active:groups,g=>estimatedTokenAmount(g.rates[rate],unit)?.amount);
-    return [{name,tokens,price,amount:estimatedTokenAmount(amount,unit)?.amount}];
+    return [{key,name,tokens,price,amount:estimatedTokenAmount(amount,unit)?.amount}];
   });
 }
 
-function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostEstimate;name:string;tokens:Props['tokens']}){
+function CostDetail({field,cost,name,tokens,cachePercent}:Pick<Props,'field'|'tokens'|'cachePercent'> & {cost:ConversationCostEstimate;name:string}){
   const {unit,tariffs}=cost;
   const amount=field==='total'?cost.amount:cost.breakdown?.[field];
   const lines=tariffs?.length?tariffLines(tariffs,field,unit):[];
@@ -75,8 +75,10 @@ function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostE
         <span>单价 / 百万 Token</span><span>{lines[0].price} {currency}</span>
       </div>:<TableFrame label="预估金额明细" fitWidth pagination={false} tableClassName="usage-price-table"
         header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></>}>
-        {lines.map(line=><tr key={line.name}>
-          <th scope="row">{line.name}</th><td>{metricText(count(line.tokens), metricColor(tokenMetric(field),line.tokens))}</td><td>{line.price}</td>
+        {lines.map(line=><tr key={line.key}>
+          <th scope="row">{line.name}{line.key==='cache'&&cachePercent!=null&&
+            <> <span className="usage-price-cache-rate">({metricText(cachePercent.toFixed(2),metricColor('cacheRate',cachePercent))}%)</span></>}</th>
+          <td>{metricText(count(line.tokens), metricColor(tokenMetric(field),line.tokens))}</td><td>{line.price}</td>
           <td className="session-chat-estimated-cost">{metricText(count(line.amount), metricColor('amount',line.amount))}</td>
         </tr>)}
       </TableFrame>}
@@ -87,12 +89,13 @@ function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostE
 interface Props {
   field:Field;
   tokens:number|null|undefined;
+  cachePercent:number|null;
   costs:ConversationCostEstimate[];
   complete:boolean;
   note?:string;
   children:ReactNode;
 }
-export function UsagePriceDetail({field,tokens,costs,complete,note,children}:Props){
+export function UsagePriceDetail({field,tokens,cachePercent,costs,complete,note,children}:Props){
   const id=useId(),anchor=useRef<HTMLSpanElement>(null),panel=useRef<HTMLDivElement>(null);
   const [open,setOpen]=useState(false);
   const name=field==='input'&&note?'总输入':labels[field];
@@ -130,7 +133,7 @@ export function UsagePriceDetail({field,tokens,costs,complete,note,children}:Pro
     onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();setOpen(true);}}}>
     {children}
     {open&&createPortal(<div className="session-segment-details usage-price-details" ref={panel} role="tooltip" id={id}>
-      {costs.length?costs.map((cost,index)=><CostDetail key={index} cost={cost} field={field} name={name} tokens={tokens}/>):<>
+      {costs.length?costs.map((cost,index)=><CostDetail key={index} cost={cost} field={field} name={name} tokens={tokens} cachePercent={cachePercent}/>):<>
         <div className="session-segment-heading"><strong>{name}</strong><span>{metricText(count(tokens), metricColor(tokenMetric(field),tokens))} Token</span></div>
         <div>模型单价、倍率及金额未记录</div>
       </>}

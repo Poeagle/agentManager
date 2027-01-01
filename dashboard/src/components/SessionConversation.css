@@ -1386,6 +1386,12 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .usage-price-model strong {margin-right:auto;color:var(--text-primary);}
 .usage-price-details table :is(th,td) {padding:2px 0 2px 6px;white-space:normal;}
 .usage-price-details table thead {font-size:var(--text-ui-11);}
+.usage-price-cache-rate {white-space:nowrap;}
+@media (max-width:359px) {
+  .usage-price-details.session-segment-details {padding-inline:8px;}
+  .usage-price-details table {font-size:var(--text-ui-11);}
+  .usage-price-details table :is(th,td) {padding-left:4px;}
+}
 [data-usage]:is(:hover,:focus-visible) {text-decoration:underline;text-underline-offset:3px;}
 .session-segment-details {
   position:fixed;z-index:70;width:344px;max-width:calc(100vw - 16px);overflow:auto;
