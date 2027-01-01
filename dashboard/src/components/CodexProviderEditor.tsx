@@ -4,7 +4,7 @@ import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
 import {ProviderDeleteDialog} from './ProviderDeleteDialog';
 import {ModelCatalogTable, ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload, modelImageOverridesPayload} from './ModelPricing';
-import {ImageInputToggle, StatusToggle} from './StatusToggle';
+import {StatusToggle} from './StatusToggle';
 import {DefaultModelSelect, ProviderAdvancedSettings, ProviderConnectionFields} from './ProviderConnectionFields';
 import {GrokSubscriptionLogin} from './GrokSubscriptionLogin';
 import {GeminiSubscriptionLogin} from './GeminiSubscriptionLogin';
@@ -936,8 +936,9 @@ export function ProviderEditor({
                 aria-label={`${row.model} 上下文长度`} disabled={busy} placeholder="未提供"
                 value={modelEdits[row.model]?.contextWindow??row.context??''}
                 onChange={event=>setModelEdits(current=>({...current,[row.model]:{...current[row.model],contextWindow:event.target.value}}))}/>}
-              renderImages={readOnly?undefined:row=><ImageInputToggle model={row.model} value={row.images} disabled={busy}
-                onChange={supportsImages=>setModelEdits(current=>({...current,[row.model]:{...current[row.model],supportsImages}}))}/>}
+              onImagesChange={readOnly?undefined:(ids,supportsImages)=>setModelEdits(current=>({
+                ...current,...Object.fromEntries([...ids].map(id=>[id,{...current[id],supportsImages}]))
+              }))}
             />
             {invalidContext&&<p role="alert">上下文长度须为 1 至 10,000,000 之间的整数。</p>}
             {!readOnly&&!selectedModels.length&&<p role="alert">请至少启用一个模型。</p>}

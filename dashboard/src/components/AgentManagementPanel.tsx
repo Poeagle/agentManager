@@ -4,12 +4,12 @@ import "./AgentManagementPanel.css";
 import "./ProviderModelTable.css";
 import {WalletUsageDetails} from './WalletUsageDetails';
 import {CustomerKeys} from './CustomerKeys';
-import {EngineChoices, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
+import {EngineDefaults, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
 import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable, ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload, modelImageOverridesPayload} from './ModelPricing';
-import {ImageInputToggle, StatusToggle} from './StatusToggle';
+import {StatusToggle} from './StatusToggle';
 import {DefaultModelSelect, ProviderRateInput, ProviderConnectionFields} from './ProviderConnectionFields';
 import {createElement, Fragment, useEffect, useRef, useState} from "react";
 import {useMutation, useQueries, useQuery, useQueryClient} from "@tanstack/react-query";
@@ -98,10 +98,10 @@ function ApiProviderForm({
   const reported=shared&&current?.enabled&&!readOnly?upstreamBalance(queryClient,current.id):undefined;
   const [account,setAccount]=useState(valueText(field('account')?.value));
   const [group,setGroup]=useState(valueText(field('group')?.value));
-  const [initialize,setInitialize]=useState<string[]>(()=> {
-    const saved=field('initialize')?.value;
-    return Array.isArray(saved)?saved:shared?.upstream.initialize??[];
-  });
+  const savedEngines=field('initialize')?.value;
+  const initialize=current
+    ? (Array.isArray(savedEngines)?savedEngines:shared?.upstream.initialize??[])
+    : shared?.engines.map(engine=>engine.id)??[];
   const [defaults,setDefaults]=useState<Record<string,string>>(()=>JSON.parse(valueText(field('defaults')?.value)||'{}'));
   const legacy=current?.kind==='shared_api';
   const rateField=field('providerRateMultiplier');
@@ -262,8 +262,6 @@ function ApiProviderForm({
             else invalidateProbe();
           }
         }}/>}
-      {shared&&<EngineChoices engines={shared.engines} selected={initialize} disabled={readOnly||busy} models={selectedModels} defaults={defaults}
-        onChange={ids=>{setInitialize(ids);setModelDirty(true);}} onDefault={(engine,model)=>{setDefaults({...defaults,[engine]:model});setModelDirty(true);}}/>}
       <section className="provider-models" aria-label="Provider 模型配置">
         <ProviderModelActions selected={selectedModels.length} total={models.length||retryIds.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||(!apiKey&&!configured)}
           onDetect={()=>{setProbeError(undefined);detect.mutate(probeVersion.current);}}>
@@ -290,15 +288,20 @@ function ApiProviderForm({
                 setModels(current=>current.map(model=>model.model===row.model?{...model,windowOverride}:model));
               }}/></span>;
           }}
-          renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
-            onChange={supportsImages=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model));}}/>}
+          onImagesChange={(ids,supportsImages)=>{
+            setModelDirty(true);
+            setModels(current=>current.map(model=>ids.has(model.model)?{...model,supportsImages}:model));
+          }}
         />}
+        {shared&&<EngineDefaults engines={shared.engines.filter(engine=>initialize.includes(engine.id))}
+          disabled={readOnly||busy} models={selectedModels} defaults={defaults}
+          onDefault={(engine,model)=>{setDefaults({...defaults,[engine]:model});setModelDirty(true);}}/>}
         {direct && protocol==='gemini'&&<p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>}
         {probeError&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={probeError}/>}
       </section>
       <OperationStatus
         busy={create.isPending}
-        message={direct?"正在保存 Provider…":"正在保存 Key 和初始化所选引擎…"}
+        message={direct?"正在保存 Provider…":"正在保存 Key…"}
         successMessage="已保存"
         error={create.isError ? create.error : undefined}
         success={create.isSuccess}

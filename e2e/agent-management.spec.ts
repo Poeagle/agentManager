@@ -356,7 +356,10 @@ test('filters, updates and reloads a long API model list without losing the defa
     await expect(save).toBeInViewport();
     expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await dialog.getByLabel('搜索模型').fill('model-37');
-    await dialog.getByRole('button',{name:'取消选中 (1)'}).click();
+    const batch=dialog.getByLabel('批量操作（1 个模型）');
+    await expect(batch).toBeInViewport({ratio:1});
+    await batch.selectOption('images-on');
+    await batch.selectOption('disable');
     await dialog.getByLabel('默认模型',{exact:true}).selectOption(models[5]);
     await page.screenshot({path:testInfo.outputPath('provider-phone.png')});
     await save.click();
@@ -368,6 +371,10 @@ test('filters, updates and reloads a long API model list without losing the defa
     await expect(dialog.getByLabel('Provider 计费倍率')).toHaveValue('0.25');
     await dialog.getByLabel('搜索模型').fill('model-37');
     await expect(dialog.getByLabel('启用 fixture-model-37')).not.toBeChecked();
+    await expect(dialog.getByLabel('fixture-model-37 图片输入')).toBeChecked();
+    await dialog.getByLabel('搜索模型').fill('model-36');
+    await expect(dialog.getByLabel('启用 fixture-model-36')).toBeChecked();
+    await expect(dialog.getByLabel('fixture-model-36 图片输入')).not.toBeChecked();
     await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('');
   } finally {
     expect((await page.request.delete(providers+'/'+id)).ok()).toBeTruthy();

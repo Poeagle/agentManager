@@ -1,4 +1,4 @@
-import {StatusToggle} from './StatusToggle';
+import {ImageInputToggle,StatusToggle} from './StatusToggle';
 import {useState,type ReactNode} from 'react';
 import {Loader2,Search} from 'lucide-react';
 import type {AgentModelMetadata} from '../lib/api';
@@ -22,9 +22,10 @@ export function ProviderModelActions({selected,total,disabled,detecting,onDetect
  </div></div>;
 }
 
-export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[],locked,loading,error,emptyMessage='暂无模型，请先探测',onRetry,onSelectedChange,renderContext,renderImages,extraColumns=[],renderExtra,renderActions}: {
+export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[],locked,loading,error,emptyMessage='暂无模型，请先探测',onRetry,onSelectedChange,onImagesChange,renderContext,renderImages,extraColumns=[],renderExtra,renderActions}: {
  rows:Row[];selected?:string[];locked?:boolean;loading?:boolean;error?:string;emptyMessage?:string;onRetry?:()=>void;
  onSelectedChange?:(models:string[])=>void;
+ onImagesChange?:(ids:ReadonlySet<string>,enabled:boolean)=>void;
  renderContext?:(row:Row)=>ReactNode;renderImages?:(row:Row)=>ReactNode;renderActions?:(row:Row)=>ReactNode;
  extraColumns?:TableColumn<Row>[];renderExtra?:(row:Row)=>ReactNode;
 }) {
@@ -46,17 +47,29 @@ export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[]
   {key:'released',title:'发布时间',value:row=>row.metadata?.release_date},
   ...extraColumns,
  ]);
+ const showBatch=!!onSelectedChange&&!locked&&rows.length>0;
+ function applyBatch(action:string) {
+   const ids=new Set(table.rows.map(row=>row.model));
+   if(action==='enable')onSelectedChange?.([...new Set([...selected,...ids])]);
+   if(action==='disable')onSelectedChange?.(selected.filter(model=>!ids.has(model)));
+   if(action==='images-on'||action==='images-off')onImagesChange?.(ids,action==='images-on');
+ }
  return <>
-  {showSearch&&<div className="provider-model-filter">
-    <input type="search" aria-label="搜索模型" placeholder="搜索模型 ID 或名称" value={query}
-      onKeyDown={event=>{if(event.key==='Enter')event.preventDefault();}}
-      onChange={event=>{event.stopPropagation();setQuery(event.target.value);}}/>
-    <label><input type="checkbox" checked={enabledOnly} onChange={event=>{event.stopPropagation();setEnabledOnly(event.target.checked);}}/>仅看已启用</label>
-    {!locked&&!!table.rows.length&&<button type="button" className="agent-management-button" onClick={()=>{
-      const visible=new Set(table.rows.map(row=>row.model));
-      onSelectedChange?.(table.rows.every(row=>chosen.has(row.model))
-        ?selected.filter(model=>!visible.has(model)):[...new Set([...selected,...visible])]);
-    }}>{table.rows.every(row=>chosen.has(row.model))?'取消选中':'全部启用'} ({table.rows.length})</button>}
+  {(showSearch||showBatch)&&<div className="provider-model-filter">
+    {showSearch&&<>
+      <input type="search" aria-label="搜索模型" placeholder="搜索模型 ID 或名称" value={query}
+        onKeyDown={event=>{if(event.key==='Enter')event.preventDefault();}}
+        onChange={event=>{event.stopPropagation();setQuery(event.target.value);}}/>
+      <label><input type="checkbox" checked={enabledOnly} onChange={event=>{event.stopPropagation();setEnabledOnly(event.target.checked);}}/>仅看已启用</label>
+    </>}
+    {showBatch&&<select aria-label={`批量操作（${table.rows.length} 个模型）`} value=""
+      disabled={!table.rows.length||loading||!!error} onChange={event=>applyBatch(event.target.value)}>
+      <option value="" disabled>批量 ({table.rows.length})</option>
+      <option value="enable">启用模型</option>
+      <option value="disable">停用模型</option>
+      {onImagesChange&&<option value="images-on">支持图片输入</option>}
+      {onImagesChange&&<option value="images-off">不支持图片输入</option>}
+    </select>}
   </div>}
   <DataTable resetPageKey={term+enabledOnly} label="Provider 模型" model={table} actions={!!renderActions} className={onSelectedChange&&!renderActions&&!extraColumns.length?'provider-model-table provider-model-selection':'provider-model-table'} minWidth={extraColumns.length?980:720} loading={loading} error={error} onRetry={onRetry} empty={!table.rows.length} emptyMessage={rows.length?'没有匹配的模型':emptyMessage}>
   {table.rows.map(row=>{
@@ -70,7 +83,10 @@ export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[]
     {showName&&<td className="model-name" title={row.name}>{row.name || '—'}</td>}
     <td data-label="上下文">{renderContext?.(row)??row.context?.toLocaleString()??'未提供'}</td>
     <td data-label="官方上下文">{officialWindow?.toLocaleString()??'—'}</td>
-    <td data-label="图片输入">{renderImages?.(row)??(row.images===true?'支持':row.images===false?'不支持':'未提供')}</td>
+    <td data-label="图片输入">{onImagesChange
+      ?<ImageInputToggle model={row.model} value={row.images} disabled={!!locked}
+        onChange={enabled=>onImagesChange(new Set([row.model]),enabled)}/>
+      :renderImages?.(row)??(row.images===true?'支持':row.images===false?'不支持':'未提供')}</td>
     <td data-label="发布时间">{row.metadata?.release_date??'未提供'}</td>
     {renderExtra?.(row)}
     {renderActions&&<td>{renderActions(row)}</td>}

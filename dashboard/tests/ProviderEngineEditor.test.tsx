@@ -298,12 +298,15 @@ it('shows official image support even when stored model capability metadata is i
  await within(table).findByText('model-a');
  expect(within(table).getByRole('row',{name:/model-a/})).toHaveTextContent('支持');
 });
-it('groups engine-local keys by URL, keeps the selected defaults and saves one key without an engine id',async()=>{
+it('initializes every supported engine, batches model and image settings and retries only failures',async()=>{
  const other={...state.agent,id:'pi',label:'Pi'};
  const second={...provider,id:'extra',name:'Another',fields:provider.fields.map(f=>f.key==='baseUrl'?{...f,value:'https://fixture.invalid/v1/'}:f)};
  const upstream={id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:['pi'],keys:[]};
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state},{agent:other,state:{...state,agent:other,providers:[second]}}],upstreams:[upstream]});
  const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams:[upstream],initialization:[]});
+ save.mockResolvedValueOnce({upstreams:[upstream],keyId:'day',initialization:[
+   {agent:'codex',status:'prepared'},{agent:'pi',status:'failed'},
+ ]});
  const refresh=vi.spyOn(client,'invalidateQueries');
  vi.spyOn(api.agentManagement,'detectKey').mockImplementation(()=>api.agentManagement.detectProvider('mock'));
  mount();
@@ -313,17 +316,36 @@ it('groups engine-local keys by URL, keeps the selected defaults and saves one k
  const protocol=dialog.getByLabelText('Key 协议');
  expect(within(protocol).getAllByRole('option').map(el=>el.getAttribute('value'))).toEqual(['auto','responses','chat_completions','anthropic_messages','gemini']);
  fireEvent.change(protocol,{target:{value:'responses'}});
- expect(dialog.getByRole('checkbox',{name:'Pi'})).toBeChecked();
- fireEvent.click(dialog.getByRole('checkbox',{name:'Codex'}));
+ expect(dialog.queryByText('提前初始化')).toBeNull();
+ expect(dialog.queryByRole('checkbox',{name:/Pi|Codex/})).toBeNull();
+ expect(dialog.queryByLabelText(/批量操作/)).toBeNull();
  for(const [label,value] of [['Key 名称','day'],['API Key','fixture'],['账号','team'],['分组','A'],['Provider 计费倍率','0.09']])
    fireEvent.change(dialog.getByLabelText(label),{target:{value}});
  fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
  await waitFor(()=>expect(api.agentManagement.detectKey).toHaveBeenCalledWith(expect.objectContaining({protocol:'responses'})));
- fireEvent.change(await dialog.findByLabelText('Pi 默认模型'),{target:{value:'model-b'}});
+ const bulk=await dialog.findByLabelText('批量操作（2 个模型）');
+ fireEvent.click(dialog.getByLabelText('启用 model-a'));
+ fireEvent.change(bulk,{target:{value:'disable'}});
+ expect(dialog.getByRole('button',{name:'保存 Key'})).toBeDisabled();
+ expect(dialog.getByLabelText('启用 model-b')).not.toBeChecked();
+ fireEvent.change(bulk,{target:{value:'images-on'}});
+ expect(dialog.getByLabelText('model-a 图片输入')).toBeChecked();
+ expect(dialog.getByLabelText('model-b 图片输入')).toBeChecked();
+ expect(dialog.getByLabelText('启用 model-a')).not.toBeChecked();
+ fireEvent.change(bulk,{target:{value:'enable'}});
+ expect(dialog.getByLabelText('默认模型')).toHaveValue('model-a');
+ fireEvent.change(bulk,{target:{value:'images-off'}});
+ expect(dialog.getByLabelText('model-a 图片输入')).not.toBeChecked();
+ fireEvent.click(dialog.getByText('各引擎默认模型'));
+ fireEvent.change(dialog.getByLabelText('Pi 默认模型'),{target:{value:'model-b'}});
  fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
- await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'gateway',account:'team',group:'A',initialize:['pi','codex'],defaults:{pi:'model-b'},fields:expect.objectContaining({providerRateMultiplier:'0.09'})})));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'gateway',account:'team',group:'A',initialize:['codex','pi'],defaults:{pi:'model-b'},fields:expect.objectContaining({models:['model-a','model-b'],providerRateMultiplier:'0.09',modelImageOverrides:JSON.stringify({'model-a':false,'model-b':false})})})));
  await waitFor(()=>expect(refresh).toHaveBeenCalledWith({queryKey:['projects']}));
  expect(await screen.findByText('Another')).toBeVisible();
+ expect(screen.getByText('Pi · 初始化失败')).toBeVisible();
+ expect(screen.queryByText(/已准备，按需启动/)).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'重试失败项'}));
+ await waitFor(()=>expect(save).toHaveBeenLastCalledWith({action:'initialize',id:'day',initialize:['pi']}));
  expect(screen.getAllByText('https://fixture.invalid/v1')).toHaveLength(1);
 });
 it('opens Grok authorization once when that access type is selected', async () => {
@@ -548,7 +570,8 @@ it('does not offer Key deletion to read-only viewers',async()=>{
  const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[{...provider,sources:['pi:fixture']}]};
  vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
  mount(true);
- expect(await screen.findByRole('button',{name:'查看 Key Fixture API'})).toBeVisible();
+ fireEvent.click(await screen.findByRole('button',{name:'查看 Key Fixture API'}));
+ expect(screen.queryByLabelText(/批量操作/)).toBeNull();
  expect(screen.queryByRole('button',{name:/删除 Key/})).toBeNull();
 });
 

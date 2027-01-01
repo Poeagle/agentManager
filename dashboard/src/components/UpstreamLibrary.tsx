@@ -88,61 +88,42 @@ function groupByUrl(upstreams: ApiUpstream[], legacy: Entry[]) {
   return [...groups.values()];
 }
 
-export function EngineChoices({
+export function EngineDefaults({
   engines,
-  selected,
-  onChange,
   disabled,
   models,
   defaults,
   onDefault,
 }: {
   engines: EngineOption[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
   disabled: boolean;
-  models?: string[];
-  defaults?: Record<string, string>;
-  onDefault?: (id: string, model: string) => void;
+  models: string[];
+  defaults: Record<string, string>;
+  onDefault: (id: string, model: string) => void;
 }) {
+  if (!models.length || !engines.length) return null;
   return (
-    <section className="upstream-engines">
-      <div>
-        <strong>提前初始化</strong>
-        <span>可多选，未选的引擎仍可在创建 agent 时使用</span>
-      </div>
+    <details className="engine-defaults">
+      <summary>各引擎默认模型</summary>
       <div className="engine-options">
-        {engines.map(({ id, label }) => {
-          const checked = selected.includes(id);
-          return (
-            <div key={id} data-checked={checked}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={disabled}
-                  onChange={() => onChange(checked ? selected.filter((k) => k !== id) : [...selected, id])}
-                />
-                {label}
-              </label>
-              {checked && models?.length && onDefault ? (
-                <select
-                  disabled={disabled}
-                  aria-label={label + ' 默认模型'}
-                  value={models.includes(defaults?.[id] ?? '') ? defaults?.[id] : ''}
-                  onChange={(e) => onDefault(id, e.target.value)}
-                >
-                  <option value="">跟随 Key</option>
-                  {models.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              ) : null}
-            </div>
-          );
-        })}
+        {engines.map(({ id, label }) => (
+          <label key={id}>
+            {label}
+            <select
+              disabled={disabled}
+              aria-label={label + ' 默认模型'}
+              value={models.includes(defaults[id]) ? defaults[id] : ''}
+              onChange={(e) => onDefault(id, e.target.value)}
+            >
+              <option value="">跟随 Key</option>
+              {models.map((model) => (
+                <option key={model}>{model}</option>
+              ))}
+            </select>
+          </label>
+        ))}
       </div>
-    </section>
+    </details>
   );
 }
 
@@ -163,7 +144,7 @@ function UpstreamForm({
 }) {
   const [name, setName] = useState(group.name);
   const [url, setUrl] = useState(group.baseUrl);
-  const [initialize, setInitialize] = useState(group.initialize);
+  const initialize = group.id ? group.initialize : engines.map(({ id }) => id);
   const [confirm, setConfirm] = useState(false);
   const locked = !!group.entries.length;
   const submit = (add: boolean) =>
@@ -202,8 +183,6 @@ function UpstreamForm({
         />
       </label>
       {locked && <small>已有 Key 的地址只读。更换地址请新建上游并重新录入 Key。</small>}
-      <EngineChoices engines={engines} selected={initialize} onChange={setInitialize} disabled={busy} />
-      <small>新 Key 默认沿用此选择。保存 Key 时分别初始化，可为每个引擎指定默认模型。</small>
       {error && (
         <p role="alert" className="agent-management-error-box">
           {error}
@@ -275,6 +254,7 @@ export function UpstreamLibrary({
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<UpstreamResult>();
+  const failures = receipt?.initialization.filter((item) => item.status === 'failed') ?? [];
   const groups = groupByUrl(upstreams, legacy);
   const nativeBindings = legacy.filter((entry) => entry.provider.kind === 'native');
   const labels = [...new Set(groups.flatMap((g) => g.entries.map((e) => field(e.provider, 'group'))).filter(Boolean))];
@@ -422,13 +402,12 @@ export function UpstreamLibrary({
         <div className="library-receipt" role="status">
           <Check size={14} />
           已保存
-          {receipt.initialization.map(({ agent, status }) => (
+          {failures.map(({ agent, status }) => (
             <span key={agent} data-state={status}>
-              {engines.find((e) => e.id === agent)?.label} ·{' '}
-              {status === 'started' ? '已启动' : status === 'prepared' ? '已准备，按需启动' : '初始化失败'}
+              {engines.find((e) => e.id === agent)?.label ?? agent} · 初始化失败
             </span>
           ))}
-          {receipt.initialization.some((item) => item.status === 'failed') && receipt.keyId && (
+          {failures.length > 0 && receipt.keyId && (
             <button
               className="agent-management-button"
               disabled={save.isPending}
@@ -437,7 +416,7 @@ export function UpstreamLibrary({
                   input: {
                     action: 'initialize',
                     id: receipt.keyId,
-                    initialize: receipt.initialization.filter((r) => r.status === 'failed').map((r) => r.agent),
+                    initialize: failures.map((r) => r.agent),
                   },
                   add: false,
                 })

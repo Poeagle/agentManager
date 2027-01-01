@@ -668,7 +668,7 @@
 .grok-subscription-login [role="alert"] { color: var(--error); }
 
 /* Shared controls stay in the same place for each API editor. */
-.provider-search, .provider-model-filter input[type=search], .provider-default-model select {
+.provider-search, .provider-model-filter input[type=search], .provider-model-filter select, .provider-default-model select {
   box-sizing:border-box;
   height:30px;
   padding:4px 9px;
@@ -714,7 +714,9 @@
 .provider-default-model { white-space:nowrap; }
 .provider-default-model select { max-width:min(40cqw,320px); }
 .provider-models-toolbar > div, .provider-model-filter { flex-wrap:wrap; }
-.provider-model-filter input[type=search] { flex:1 1 145px; max-width:325px; }
+.provider-model-filter select { width:8.5em; cursor:pointer; }
+.provider-model-filter select:disabled { cursor:default; opacity:.6; }
+.provider-model-filter input[type=search] { flex:1 1 112px; max-width:325px; }
 .provider-model-filter label { gap:4px; }
 .agent-provider-dialog .provider-model-table { max-height:44dvh; }
 .agent-provider-dialog .provider-save-bar {

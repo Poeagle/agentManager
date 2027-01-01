@@ -46,7 +46,6 @@
 
 .library-toggle,
 .library-receipt,
-.upstream-engines > div:first-child,
 .engine-options,
 .engine-options label {
   display: flex;
@@ -70,7 +69,7 @@
   transform: rotate(-90deg);
 }
 .upstream-form small,
-.upstream-engines span {
+.engine-defaults {
   font-size: var(--text-ui-12);
   color: var(--text-secondary);
 }
@@ -108,36 +107,18 @@
   display: grid;
   gap: 14px;
 }
-.upstream-engines {
-  padding: 12px 0;
-}
-.upstream-engines > div {
-  flex-wrap: wrap;
+.engine-defaults summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: 5px;
 }
 .engine-options {
-  margin-top: 8px;
-}
-.engine-options > div {
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--border);
-  padding: 5px 9px;
-  min-height: 32px;
-  border-radius: 7px;
-  max-width: 100%;
-  gap: 8px;
-}
-.engine-options > div[data-checked='true'] {
-  background: var(--selection);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  flex-wrap: wrap;
+  margin-top: 4px;
 }
 .engine-options label {
-  cursor: pointer;
   gap: 5px;
-  font-size: var(--text-ui-13);
-}
-.engine-options input {
-  accent-color: var(--accent);
+  max-width: 100%;
 }
 .engine-options select {
   height: 25px;
