@@ -5,10 +5,12 @@
 | 来源（dolphindb_manager/frontend/src） | 本项目采用的规格 |
 | --- | --- |
 | themes/index.ts、styles/design-system.css | 管理页独立变量，普通控件圆角 10px，主窗口圆角 20px |
-| components/table/SmartTable.css | 表格 12px 字号、22px 行高、单元格 5px 8px 内边距、表内按钮 24px |
+| components/table/SmartTable.css | 单元格默认内边距 5px 8px，表内按钮 24px，文字跟随平台排版层级 |
 | styles/design-system.css | 普通控件 32px、页面间距 12px、紧凑提示条与滚动弹窗 |
 | components/StatisticsCards.css | 紧凑统计条，最低 58px，统计值 20px |
 | pages/SettingsPage.css | 188px 管理导航、横向设置标签、表单分组及工作区布局 |
+
+管理页使用[平台排版标准](platform-appearance.md#工作区排版标准)，不另设字号倍率。基准字号 16px 时：窗口标题 16px、字重 600、行高 1.4、字距 −0.01em；导航和选项卡 13px、字重 500，当前项 600；表单输入 13px，操作、辅助信息和分页 12px，分组标题 11px。常规界面行高 1.5，正文保持自然字距。共享管理表格表头 15px、字重 600，正文 14px、行高 1.6。权限表的生效权限是主要数据，和功能名同级，分组是辅助信息。手机专用布局保留独立的控件尺寸。
 
 平台管理统一应用于账户、用户、角色、项目授权、用户监控、Agent 配置、平台 AI 配置及平台设置。账号可用模型使用共享表格，账号属性使用紧凑键值布局；配置文件编辑弹窗沿用同一管理样式。共享表格骨架位于 table/DataTable.tsx，列表和分组统计复用该骨架。
 

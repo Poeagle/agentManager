@@ -148,7 +148,7 @@ export function EffectivePermissions({permissions, grants, limits, personal, dis
   ]);
   return <div>
     <div className="permission-tools">
-      <label className="permission-search"><Search size={15}/><input type="search" placeholder="搜索功能" aria-label="搜索功能" value={search} onChange={event=>setSearch(event.target.value)}/></label>
+      <label className="permission-search"><Search size={15}/><input type="search" className="bg-transparent" placeholder="搜索功能" aria-label="搜索功能" value={search} onChange={event=>setSearch(event.target.value)}/></label>
       {model.active && <button onClick={model.reset}>重置筛选</button>}
     </div>
     <DataTable label={role?'角色授权':'功能权限'} model={model} resetPageKey={search} fitWidth className="permission-results" empty={!model.rows.length} emptyMessage="没有匹配的功能">

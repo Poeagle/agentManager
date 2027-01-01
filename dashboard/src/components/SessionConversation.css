@@ -836,7 +836,7 @@
   border-collapse: separate;
   border-spacing: 0;
   font-size: var(--text-ui-13);
-  line-height: 1.6;
+  line-height: var(--type-table-leading);
 }
 :is(.conversation-table-scroll, .markdown-visual-editor .tableWrapper) :is(th,td) {
   text-align: left;
@@ -870,7 +870,7 @@
 .session-chat .conversation-table-scroll tr > :first-child {padding-inline-start:0;}
 .session-chat .conversation-table-scroll th {
   background: var(--bg-primary);
-  font-size: max(15px, var(--text-ui-15));
+  font-size: max(15px, var(--type-table-heading));
   font-weight: var(--type-strong);
   color: var(--text-primary);
 }

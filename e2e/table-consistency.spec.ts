@@ -104,6 +104,33 @@ test('all platform lists and expanded lists retain the same table structure', as
   const platform = page.getByRole('dialog', { name: '平台管理', exact: true });
   const navigation = platform.getByRole('navigation', { name: '平台管理分类' });
   await navigation.getByRole('button', {name:'权限管理',exact:true}).click();
+  const features = platform.getByRole('table', {name:'功能权限',exact:true});
+  const search = platform.getByRole('searchbox',{name:'搜索功能'});
+  await expect(features.locator('tbody > tr').first()).toBeVisible();
+  const cells = features.locator('tbody > tr').first().getByRole('cell');
+  const heading = features.getByText('生效权限',{exact:true});
+  await expect(cells.nth(1)).toHaveCSS('font-size','14px',{timeout:2500});
+  await expect(cells.nth(1)).toHaveCSS('line-height','22.4px');
+  await expect(cells.last().locator('span')).toHaveCSS('font-size','14px');
+  await expect(heading).toHaveCSS('font-size','15px');
+  await expect(heading).toHaveCSS('font-weight','600');
+  await expect(search).toHaveCSS('border-top-width','0px');
+  await expect(search).toHaveCSS('font-size','13px');
+  await expect(platform.locator('.manager-platform-header h2')).toHaveCSS('font-weight','600');
+  await expect(platform.locator('.manager-platform-header h2')).toHaveCSS('font-size','16px');
+  await expect(navigation.getByRole('button',{name:'用户监控',exact:true})).toHaveCSS('font-weight','500');
+  await expect(platform.getByRole('button',{name:'功能权限',exact:true})).toHaveCSS('font-weight','600');
+  await expect(platform.locator('.table-pagination').first()).toHaveCSS('font-size','12px');
+  expect((await cells.nth(1).boundingBox())!.height).toBeLessThan(35);
+  await search.fill('平台设置');
+  await expect(features.locator('tbody > tr')).toHaveCount(1);
+  await search.clear();
+  await page.evaluate(()=>document.documentElement.style.setProperty('--app-font-size','20px'));
+  await expect(cells.nth(1)).toHaveCSS('font-size','17.5px');
+  await expect(heading).toHaveCSS('font-size','18.75px');
+  expect((await structure(features)).headersDoNotOverlap).toBe(true);
+  await page.evaluate(()=>document.documentElement.style.setProperty('--app-font-size','16px'));
+  await expect(cells.nth(1)).toHaveCSS('font-size','14px');
   let managerBaseline: Awaited<ReturnType<typeof structure>> | undefined;
   for (const [section, table] of [['用户权限', '用户角色分配'], ['角色定义', '角色授权']] as const) {
     if (section==='用户权限') {

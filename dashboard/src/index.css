@@ -28,6 +28,9 @@
   --type-secondary: var(--text-ui-12);
   --type-label: var(--text-ui-13);
   --type-content: var(--text-ui-14);
+  --type-panel-title: 1rem;
+  --type-table-heading: var(--text-ui-15);
+  --type-table-leading: 1.6;
   --type-heading-1: max(21px, 1.625rem);
   --type-heading-2: max(18px, 1.375rem);
   --type-heading-3: max(16px, 1.1875rem);
@@ -361,7 +364,7 @@ select:hover {
 
 /* Shared compact tables for platform lists and expandable detail rows. */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
-.table-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 0; min-width: 0; font-size: var(--text-ui-12); color: var(--text-secondary); }
+.table-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 0; min-width: 0; font-size: var(--type-secondary); color: var(--text-secondary); }
 .table-pagination label, .table-page-navigation { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .table-page-navigation { font-variant-numeric: tabular-nums; }
 .table-pagination :is(select, button) { min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); }
