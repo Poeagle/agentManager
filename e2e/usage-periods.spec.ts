@@ -8,15 +8,16 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
  await page.route('**/api/codex/environments/*/insights*',route=>route.fulfill({json:{
   usage:{rows:[{date:'2026-12-10',cwd:'/project',...metrics}],timezone:'UTC',initialized:true},
  }}));
+ let balance='58599.9431330000';
  await page.route('**/api/codex/environments/*/reset-credits',route=>route.fulfill({json:{
   account:{email:'fixture@example.invalid',plan:'pro'},
   windows:[{usedPercent:39.875,windowDurationMins:10080,resetsAt:1796878800}],
-  usageCredits:{balance:'58599.9431330000',unlimited:false},resets:{availableCount:2,credits:null},
+  usageCredits:{balance,unlimited:false},resets:{availableCount:2,credits:null},
  }}));
  await page.setViewportSize({width:1490,height:850});
  await page.goto('/tests/fixtures/usage-insights.html');
  await page.addStyleTag({url:'/src/index.css?direct'});
- const credits=page.getByTitle('Codex 返回的消费 Credits 余额');
+ const credits=page.getByTitle('Codex 消费 Credits 余额');
  const summary=page.getByRole('region',{name:'账号额度与用量'});
  const refresh=page.getByRole('button',{name:'刷新缓存'});
  const close=page.getByRole('button',{name:'关闭Usage'});
@@ -43,6 +44,9 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
  await cacheRate.scrollIntoViewIfNeeded();
  await expect(cacheRate).toBeInViewport();
  await expect(refresh).toBeEnabled();
+ balance='0';
+ await refresh.click();
+ await expect(credits).toHaveText('Credits 余额 0.00');
  await expect(page.getByRole('button',{name:'重置卡 (2)'})).toBeVisible();
 });
 

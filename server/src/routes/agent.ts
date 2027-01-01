@@ -96,7 +96,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.94.0',
+    version:'7.95.0',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1130,11 +1130,11 @@ export function getAgentApiContract() {
       },
       {
         category:'Agents',method:'GET',path:'/api/codex/environments/:id/reset-credits', resource: 'codex_account', operations: ['reset_credits'],
-        keywords:['查询 Codex 消费 Credits 余额','查看 Codex 账号重置卡和有效期'],
+        keywords:['查询 Codex 消费 Credits 余额','Codex 账号还有积分可用吗','查看 Codex 账号重置卡和有效期'],
         description:'Read a Codex account’s cached credit balance, quota windows and earned reset cards.',
         request:{id:{type:'string',required:true,description:'Codex account environment ID'}},
         response:{
-          usageCredits:'{balance: string | null, unlimited: boolean} | null. Null means no balance or unlimited status was reported. The balance string preserves upstream precision.',
+          usageCredits:'{balance: string | null, unlimited: boolean} | null. A subscription snapshot with no balance defaults to "0" unless unlimited or explicitly marked as having credits. Reported amounts retain their precision. Null indicates unavailable or invalid data.',
           resets:'Earned reset card count and available expiry details, or null',
           account:'Account email and plan',windows:'Rate-limit windows',
           checked_at:'Last successful collection time or null',stale:'Whether the cache is stale',pending:'Whether the cache is empty',error:'Latest collection error or null',

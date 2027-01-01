@@ -1061,7 +1061,7 @@ it('discovers and reads cached Codex consumption credits through MCP with the ac
     }});
     expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id,invoke:true}]});
     const describe = await client.callTool({name:'platform_api',arguments:{action:'describe',endpoint_id}});
-    expect(describe.structuredContent).toMatchObject({endpoint:{response:{usageCredits:expect.any(String)}}});
+    expect(describe.structuredContent).toMatchObject({endpoint:{response:{usageCredits:expect.stringContaining('defaults to "0"')}}});
     const query = {endpoint_id,path_params:{id}};
     const result = await client.callTool({name:'platform_api',arguments:{action:'call',...query}});
     expect(result.structuredContent).toMatchObject({data:{usageCredits}});

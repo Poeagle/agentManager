@@ -102,7 +102,7 @@ it.each([
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture"/></QueryClientProvider>);
  const weekly=(await screen.findByText('周额度')).closest('section')!;
  expect(within(weekly).getByText('剩余 61.00%')).toBeVisible();
- expect(within(weekly).getByTitle('Codex 返回的消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
+ expect(within(weekly).getByTitle('Codex 消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
 });
 it('shows the initial background report state until a memory snapshot is available',async()=>{
  let ready=false;

@@ -118,7 +118,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
      <small title="当前额度窗口的下次重置时刻；不是采样统计的起止时间">重置 {time(window.resetsAt)}</small>
     </div>):weeklyQuota?<small>周额度重置 {time(weeklyQuota.resetsAt ?? null)}</small>
     :<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
-    <span className="ci-credit-balance" title="Codex 返回的消费 Credits 余额">
+    <span className="ci-credit-balance" title="Codex 消费 Credits 余额">
      Credits 余额 <strong>{creditBalanceText}</strong>{creditBalance!=null&&(resets.data?.stale||resets.isError)&&'（上次）'}
     </span>
    </section>

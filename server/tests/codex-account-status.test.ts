@@ -78,12 +78,23 @@ it.each([
  [{balance: null, hasCredits: true, unlimited: true}, {balance: null, unlimited: true}],
  [{balance: null, hasCredits: true}, null],
  [{balance: 'unexpected'}, null],
- [undefined, null],
+ [{balance: null, hasCredits: false, unlimited: false}, {balance: '0', unlimited: false}],
+ [null, {balance: '0', unlimited: false}],
+ [undefined, {balance: '0', unlimited: false}],
 ])('normalizes legacy single-bucket credit details (%j)', async (credits, expected) => {
  read.mockImplementation(async (method: string) => method === 'account/read'
   ? {account: {type: 'chatgpt'}} : method === 'config/read' ? {config: {}} : {rateLimits: {credits}});
  await collectAccountStatus('native');
  expect(cachedAccountStatus('native').usageCredits).toEqual(expected);
+});
+
+it('keeps credits unknown without a rate-limit snapshot or on an initial collection failure', async () => {
+ read.mockRejectedValueOnce(Error('unavailable'));
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native')).toMatchObject({usageCredits: null, pending: true, stale: true});
+ read.mockImplementation(async (method: string) => method === 'account/read' ? {account: {type: 'chatgpt'}} : {});
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native')).toMatchObject({usageCredits: null, pending: false});
 });
 
 it.each(['expired','unavailable','missing'] as const)('tries an authorized backup without reading quota (%s)',async state=>{

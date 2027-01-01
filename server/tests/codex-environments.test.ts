@@ -925,6 +925,20 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(denied.json()).not.toHaveProperty('usageCredits');
   expect(stream.withCodexConnection).not.toHaveBeenCalled();
  });
+ it('returns zero credits when a subscription snapshot omits the balance after weekly exhaustion',async()=>{
+  const e=await create();
+  const weekly={usedPercent:100,windowDurationMins:10080,resetsAt:1800000000};
+  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(vi.fn(async(method:string)=>
+   method==='account/read'?{account:{type:'chatgpt',planType:'pro'}}:{
+    rateLimitsByLimitId:{codex:{secondary:weekly,credits:null}},rateLimitResetCredits:{availableCount:0,credits:[]},
+   }) as any));
+  await collectAccountStatus(e.id);
+  const url=`/api/codex/environments/${encodeURIComponent(e.id)}/reset-credits`;
+  const response=await app.inject({url,headers:{cookie:cookies.admin}});
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toMatchObject({usageCredits:{balance:'0',unlimited:false},windows:[weekly],resets:{availableCount:0},stale:false,pending:false});
+  expect((await app.inject({url,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
+ });
  it('uses one reset card in the selected account and returns the newly probed quota',async()=>{
   const e=await create();
   const path=`/api/codex/environments/${encodeURIComponent(e.id)}/reset-credits`;

@@ -38,10 +38,11 @@ export function officialSubscription(type:string,config:SubscriptionConfig|null|
   && officialEndpoint(config.chatgpt_base_url,'https://chatgpt.com');
 }
 
-function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unknown } | null | undefined) {
+function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unknown; hasCredits?: unknown } | null | undefined) {
  const balance = typeof credits?.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance)
   ? credits.balance : null;
  const unlimited = credits?.unlimited === true;
+ if (credits?.balance == null && !unlimited && credits?.hasCredits !== true) return {balance: '0', unlimited};
  return balance !== null || unlimited ? {balance, unlimited} : null;
 }
 
@@ -71,7 +72,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     let quota=null;try{quota=codexWeeklyQuotaFromResponse(limits);}catch{/* Reset cards may be available without a weekly window. */}
     const finite=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
     return {official_subscription,account:{email:typeof auth.account.email==='string'?auth.account.email:null,plan:typeof auth.account.planType==='string'?auth.account.planType:typeof snapshot?.planType==='string'?snapshot.planType:null},quota,
-     usageCredits:usageCreditsFromSnapshot(snapshot?.credits),
+     usageCredits:snapshot ? usageCreditsFromSnapshot(snapshot.credits) : null,
      windows:[snapshot?.primary,snapshot?.secondary].filter(w=>w&&Number.isFinite(w.usedPercent)).map(w=>({usedPercent:w.usedPercent,windowDurationMins:finite(w.windowDurationMins),resetsAt:finite(w.resetsAt)})),resets:raw&&Number.isInteger(raw.availableCount)&&raw.availableCount>=0?{availableCount:raw.availableCount,credits:Array.isArray(raw.credits)?raw.credits.slice(0,100).map((c:any)=>({expiresAt:finite(c.expiresAt),grantedAt:finite(c.grantedAt),status:typeof c.status==='string'?c.status:null})):null}:null};
    }));
    const latest=getCodexEnvironment(id);

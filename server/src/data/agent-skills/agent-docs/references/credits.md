@@ -8,7 +8,9 @@
 {"action":"call","endpoint_id":"GET /api/codex/environments/:id/reset-credits","path_params":{"id":"native"}}
 ```
 
-`usageCredits.balance` 是上游返回的数字字符串，`"0"` 表示余额为零。`usageCredits.unlimited: true` 表示不限量。`usageCredits: null` 表示上游尚未提供可展示的余额。`resets.availableCount` 是独立的重置卡数量。
+`usageCredits.balance` 是保留原精度的数字字符串。订阅额度采集成功后，若未提供余额且未标明有积分或不限量，接口返回 `{"usageCredits":{"balance":"0","unlimited":false}}`，按 0 积分回答。`usageCredits.unlimited: true` 表示不限量。
+
+`usageCredits: null` 表示余额仍无法确认，例如缺少额度快照、余额格式异常或上游明确有积分却未给出金额。采集失败时结合 `stale` 和 `error` 区分上次读数。`resets.availableCount` 是独立的重置卡数量。
 
 ## Codex 重置额度
 
