@@ -32,6 +32,7 @@ vi.mock('../src/services/conversation-input-links.js', async original => ({...(a
 import { authHook, createSession as createAuthSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
+import { channelRequestId } from '../src/services/agent-docs.js';
 import { reconcileChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { scheduleBusy, startScheduledTaskScheduler, stopScheduledTaskScheduler, tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
 import {getAgent} from '../src/services/agents/index.js';
@@ -1322,7 +1323,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     expect((await feed()).statusCode).toBe(403);
   });
 
-  it('delivers two simultaneously due schedules and correlates each reply to the original channel', async () => {
+  it.each([false,true])('authorizes simultaneous channel schedules and respects explicit notification routing (%s)', async explicit => {
     const native = '019ff001-1111-7111-8111-111111111111';
     const session = { id: 'channel-tab', project_id: null, created_by_user_id: ownerId, status: 'running',
       mode: 'session', cli_type: 'codex', agent_session_host: 'managed', native_session_id: native };
@@ -1338,7 +1339,8 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
     const createTask = (name: string, overrides = {}, actorCookie = cookie) => app.inject({
       method: 'POST', url: '/api/scheduled-tasks', headers: { cookie: actorCookie },
       payload: { project_id: null, name, prompt: name, target_type: 'existing', target_session_id: session.id,
-        schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC', ...overrides },
+        schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC',
+        ...(explicit && {notification:{site:'never',channel:'never',content:'status'}}), ...overrides },
     });
     expect((await createTask('wrong project', { project_id: 'project-1' })).statusCode).toBe(400);
     expect((await createTask('other owner', {}, `agentmanager_session=${createAuthSession(otherId)}`)).statusCode).toBe(400);
@@ -1360,6 +1362,7 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       [native, 'First channel run'], [native, 'Second channel run'],
     ]);
     expect(new Set(submit.mock.calls.map(call => call[2])).size).toBe(2);
+    expect(channelRequestId(session)).toBeTruthy();
     expect(readHistory).not.toHaveBeenCalled();
     const timestamp = new Date().toISOString();
     readHistory.mockResolvedValue({ available: true, has_more: false, messages:
@@ -1369,7 +1372,8 @@ print(json.dumps(dict(summary='verified', trigger_agent=True)))`}, agent);
       ]) });
     await reconcileChannelSession(session.id, Date.now());
     await reconcileChannelSession(session.id, Date.now());
-    expect(db.prepare('SELECT conversation_id,content FROM platform_ai_outbox ORDER BY rowid').all()).toEqual([
+    expect(channelRequestId(session)).toBeUndefined();
+    expect(db.prepare('SELECT conversation_id,content FROM platform_ai_outbox ORDER BY rowid').all()).toEqual(explicit?[]:[
       { conversation_id: 'chat', content: 'Reply: First channel run' },
       { conversation_id: 'chat', content: 'Reply: Second channel run' },
     ]);

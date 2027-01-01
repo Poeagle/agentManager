@@ -4,6 +4,8 @@
 
 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 用 `tool:"scheduled_tasks"`，动作和参数放入 `arguments`。用 `describe_tool` 查单个动作。
 
+用户创建任务即授权按配置执行。自动运行和手动重跑发送给同一 agent 的消息，沿用用户直接发消息时的当前权限。比如定时巡检要求派工时，superAgent 可用 `agents.send` 委派复验，或用 `agents.create` 新建项目 agent。仅查询进度时不派工。确认取消排队消息后，该条消息的授权结束。任务结果通知本身不授予派工权限。程序调用平台 API 仍按[程序授权](program-api.md)执行。
+
 ## 查找、检查和保存
 
 查最近状态先用 `{"action":"list","query":"巡检","limit":5}`。按名称包含匹配，支持全角和半角。找项目同样用 `projects.list` 的 `query` 和 `limit`。两者续页时保留筛选条件，把 `next_offset` 传给 `offset`。

@@ -118,16 +118,18 @@ function cleanupDirective(text:string) {
 
 /** Register the transport receipt before the shared input path crosses the
  * native boundary. An uncertain acceptance is reconciled from native identity. */
-export function recordChannelSubmission(session: Session, clientId: string, text: string, browserInput = false, webOnly = false) {
+export function recordChannelSubmission(session: Session, clientId: string, text: string,
+  {userInput,webOnly=false}: {userInput:boolean;webOnly?:boolean}) {
   const conversation = channelConversationForSession(session.id);
   const current = ingress.getStore();
-  if (!conversation || !conversation.channel_id && !current && (!browserInput || !nativeChannelConversation(conversation))) return;
+  if (!conversation || !conversation.channel_id && !current && (!userInput || !nativeChannelConversation(conversation))) return;
   const nativeId = nativeConversationId(session);
   const db = getDb();
   const now = Date.now();
   // Stamp user input at submission, never from message text or a caller-provided ID.
-  // Scheduled invocations and platform API calls cannot grant delegation.
-  const userRequest = current ? current.conversation_id === conversation.id && !JSON.parse(current.reply_context).report_id : browserInput;
+  // The browser and owner-checked scheduler submit user instructions. An
+  // incoming report or internal API call never inherits that authority.
+  const userRequest = current ? current.conversation_id === conversation.id && !JSON.parse(current.reply_context).report_id : userInput;
   // Only the authenticated sender's own first line can issue a directive. Quoted
   // messages, brief context, tool submissions and report bodies are not inputs.
   const directive = userRequest && conversation.user_id === session.created_by_user_id

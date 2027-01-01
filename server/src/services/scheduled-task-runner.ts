@@ -463,7 +463,10 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
       const submit=async()=>{
         assertCurrentTarget(clientId);
         watch?.(context,clientId);
-        const channelReceipt = task.project_id === null && !task.notification && !watch ? recordChannelSubmission(expected, clientId, task.prompt) : undefined;
+        // The owner and current target were just verified. A notification policy
+        // or workflow handles its own output, but the input is still the user's.
+        const channelReceipt = task.project_id === null ? recordChannelSubmission(expected, clientId, task.prompt,
+          {userInput:true,webOnly:!!task.notification || !!watch}) : undefined;
         try {
           const result = await (adapter.input.supportsFollowUp
             ? adapter.input.submit(context,prompt,clientId,undefined,{afterCurrentTurn:true})

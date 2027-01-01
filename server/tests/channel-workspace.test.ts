@@ -26,7 +26,7 @@ import { agentRoutes } from '../src/routes/agent.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
-import { getAgent } from '../src/services/agents/index.js';
+import { agentDescriptors, getAgent } from '../src/services/agents/index.js';
 import { freehand, workspaceMode } from '../src/services/agents/freehand/driver.js';
 import { detachManagedAgent } from '../src/services/agents/host.js';
 import { AgentAccountHandoffError, AgentSubmissionError } from '../src/services/agents/submission.js';
@@ -698,7 +698,7 @@ describe('persistent channel workspace', () => {
     expect(instructions).toMatch(/platform_api\.describe_tool.*tool_action.*usage/);
     expect(instructions).toContain('agents.channel_update');
     expect(instructions).toMatch(/先说结论|结论先行/);
-    expect(instructions).toContain('只有用户通过渠道');
+    expect(instructions).toMatch(/用户.*定时任务.*联系项目 agent/);
     expect(instructions).toContain('普通项目通知');
     expect(instructions).toContain('以平台标明的来源为准');
     expect(instructions).toContain('禁止联系任何 agent、追加验收或转派');
@@ -1460,6 +1460,68 @@ describe('persistent channel workspace', () => {
     expect((await close('replay')).statusCode).toBe(403);
     expect(manager.getSession(target)).toBeTruthy();
     expect(kill).toHaveBeenCalledOnce();
+  });
+
+  it.each(agentDescriptors().map(agent=>agent.id))('uses the same project delegation for scheduled and manual user prompts on %s',async agentId=>{
+    const id=await createWebAgent('巡检');
+    const db=getDb();
+    createProject();
+    mockIdleChannel();
+    await ensureChannelSession(getConversation(id)!,userId,false);
+    db.prepare("UPDATE sessions SET status='running',agent_id=?,cli_type=? WHERE id=?").run(agentId,agentId,id);
+    db.prepare("UPDATE sessions SET native_session_id='native-review' WHERE id=?").run(id);
+    const session=manager.getSession(id)!;
+    const adapter=getAgent(agentId);
+    if(agentId!=='codex'){
+      vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
+      if(adapter.input.hasQueuedFollowUp)vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+      vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    }
+    vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
+    const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+    const headers={authorization:'Bearer '+agentDocsLaunch(session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+    const operations=async()=>(await app.inject({url:'/api/agent-docs/capabilities',headers})).json().operations;
+    const send=(request_id:string)=>app.inject({method:'POST',url:'/api/agent-docs/messages',headers,
+      payload:{request_id,target_tab_ids:['s-channel'],intent:'task',text:'复验'}});
+    const {runScheduledTask}=await import('../src/services/scheduled-task-runner.js');
+    db.prepare(`INSERT INTO scheduled_tasks(id,user_id,target_type,target_session_id,name,prompt,schedule_kind,schedule_value,enabled)
+      VALUES('review',?,'existing',?,'巡检','请派工复验','interval','30',1)`).run(userId,id);
+    const history=vi.spyOn(reader,'readConversation');
+    for(const trigger of ['scheduled','manual'] as const){
+      expect((await send('before-'+trigger)).statusCode).toBe(403);
+      const result=await runScheduledTask('review',trigger);
+      expect(result,result.error).toMatchObject({status:'success'});
+      const client=submit.mock.calls.at(-1)![2];
+      expect(await operations()).toEqual(expect.arrayContaining(['send-message','create-tab','open-batch']));
+      if(trigger==='scheduled'){
+        const sent=await send('review-dispatch');
+        expect(sent.json().result.results[0].status).toBe('submitted');
+        const origin=db.prepare(`SELECT json_extract(m.reply_context,'$.native_submission.client_id') client
+          FROM agent_docs_handoffs t JOIN platform_ai_messages m ON m.id=t.channel_request_id WHERE t.id=?`)
+          .get(sent.json().result.results[0].message_id);
+        expect(origin).toEqual({client});
+      }
+      history.mockResolvedValue({available:true,has_more:false,messages:[
+        {role:'user',id:'i',text:'请派工复验',turn_id:trigger,client_id:client,timestamp:null},
+        {role:'assistant',id:'f',text:'已完成',turn_id:trigger,phase:'final',timestamp:null},
+      ]} as any);
+      await reconcileChannelSession(id,Date.now()+1000);
+      expect(await operations()).not.toContain('send-message');
+    }
+    if(adapter.descriptor.capabilities.cancelQueuedInput){
+      submit.mockResolvedValueOnce('queued');
+      expect((await runScheduledTask('review')).status).toBe('queued');
+      const client=submit.mock.calls.at(-1)![2];
+      vi.spyOn(adapter.input,'cancelQueued').mockRejectedValueOnce(Error('无法确认')).mockResolvedValue(undefined);
+      const cancel=()=>app.inject({method:'DELETE',url:'/api/sessions/'+id+'/queue/'+client,headers:{cookie}});
+      expect((await cancel()).statusCode).toBe(409);
+      expect(channelRequestId(session)).toBeTruthy();
+      expect((await cancel()).statusCode).toBe(200);
+      expect(channelRequestId(session)).toBeUndefined();
+    }
+    submit.mockRejectedValueOnce(new AgentSubmissionError('拒绝','rejected'));
+    expect((await runScheduledTask('review')).status).toBe('failed');
+    expect(channelRequestId(session)).toBeUndefined();
   });
 
   it('requires a current user request to delegate and records the originating browser input',async()=>{

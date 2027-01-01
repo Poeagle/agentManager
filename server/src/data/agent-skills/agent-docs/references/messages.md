@@ -104,7 +104,7 @@ python3 scripts/platform_api.py operation -- "$request_id"
 
 正文 1 至 600 字，无需指定收件人。仅当前有写权限的渠道 agent 可用。无当前输入、已结束、跨聊天或绑定失效时不可用。返回 `result.status=queued` 和 `delivery_id`，按投递 ID 核对。结果未知查原 request_id，不要换标识重发。平台也会尝试展示首条完整公开进展，避免重复发送相同内容。
 
-用户直接交办修复时，按需用 `agents` 回复原聊天或派给项目 agent。以下各行独立调用，替换消息、目标和请求 ID。
+用户直接或通过定时任务交办修复时，按需用 `agents` 回复原聊天或派给项目 agent。以下各行独立调用，替换消息、目标和请求 ID。
 
 ```jsonl
 {"action":"channel_update","message_id":"<message_id>","request_id":"<request_id>","text":"订单库备份失败了。我正在核对最近一次可恢复的备份。"}

@@ -149,6 +149,16 @@ export function trackTask(conversation: Conversation, sessionId: string, require
   return getDb().prepare('SELECT * FROM platform_ai_tasks WHERE id=?').get(id) as TrackedTask;
 }
 
+// A confirmed queue deletion has no final answer for the reconciler to see.
+export function cancelChannelSubmission(sessionId:string,nativeId:string,clientId:string) {
+  getDb().prepare(`UPDATE platform_ai_messages SET status='failed',error='排队消息已取消',lease_until=0
+    WHERE conversation_id=(SELECT id FROM platform_ai_conversations WHERE session_id=?)
+      AND status='native_pending' AND role='user'
+      AND json_extract(reply_context,'$.native_submission.user_request')=1
+      AND json_extract(reply_context,'$.native_submission.native_id')=?
+      AND json_extract(reply_context,'$.native_submission.client_id')=?`).run(sessionId,nativeId,clientId);
+}
+
 /** FIFO within each conversation and lane; native inputs must not block quoted replies. */
 export function claimMessage(now: number, leaseMs: number, direct = false): InboxMessage | undefined {
   let quoteUpdated = false;

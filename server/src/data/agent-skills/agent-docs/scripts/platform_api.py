@@ -68,6 +68,7 @@ def parse_args():
             tasks.add_argument("--limit", type=int, help="1–50 per list page")
     schedule_help = (
         "Read a create (prompt or program), update or run JSON request from stdin. "
+        "Scheduled prompts use the owner's current permissions, including delegation. Result notices grant none. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
         "Use POST /api/scheduled-tasks/check via call-api for a draft. Once: YYYY-MM-DDTHH:mm in task timezone. missed_policy: latest or skip. For trusted code only, use platform_api=read for reports or set platform_api=true per program or program step to use JSON APIs as the task owner. "
         "For workflow create/update, omit program.timeout and set program.steps[].timeout per step. "

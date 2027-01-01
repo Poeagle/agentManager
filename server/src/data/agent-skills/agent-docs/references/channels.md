@@ -58,7 +58,7 @@ QQ、企微中途回复用 `agents.channel_update`。仅用户指定直发时派
 
 ## 派工与汇报
 
-只有用户通过渠道交办的任务可联系项目 agent。用 `agents.send` 派工或 `agents.create` 新建。项目 agent 用 `agents.reply` 回传。平台核对用户原消息与委派关系。普通通知、定时结果或无法关联的回传只判断是否通知用户。遇 403 不换入口重试。例如开发报告合入提交时，不要要求 UI 核对。
+用户直接发来的消息和[用户配置的定时任务](scheduled-tasks.md)都可在交办范围内联系项目 agent。用 `agents.send` 派工或 `agents.create` 新建。项目 agent 用 `agents.reply` 回传。平台核对用户原消息与委派关系。普通通知、定时结果或无法关联的回传只判断是否通知用户。遇 403 不换入口重试。例如开发报告合入提交时，不要要求 UI 核对。
 
 [批次](batches.md)封批或派工后立即答复。保留需跟进的 agent。回收本渠道创建且已验收的空闲 agent 用 `agents.close`，传 `tab_id`、`cleanup_review.result_message_id` 和独立 `request_id`，保留历史。
 
