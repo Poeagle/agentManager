@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readProviderErrorFields } from './provider-probe.js';
 import { messagesRequestUsage, tokenCount } from './messages-usage.js';
 
 type Json = Record<string, any>;
@@ -107,9 +108,24 @@ function messagesUsage(input: unknown, output: unknown, inputDetails?: Json, out
   return usage;
 }
 
-export async function rejectsUsageOption(response: Response): Promise<boolean> {
-  const text = await response.text().catch(() => '');
-  return /stream_options|include_usage/i.test(text.slice(0, 2000));
+export async function dropRejectedChatOptions(response: Response, body: Json): Promise<boolean> {
+  const error = await readProviderErrorFields(response);
+  if (!error) return false;
+  const message = typeof error.message === 'string' ? error.message : '';
+  const code = typeof error.code === 'string' ? error.code : '';
+  if (!/unsupported|not supported|unknown (?:field|parameter)|unrecognized|not permitted|extra_forbidden/i.test(message + ' ' + code))
+    return false;
+  const field = typeof error.param === 'string' && error.param ? error.param : message;
+  let changed = false;
+  if (body.stream_options && /\b(?:stream_options|include_usage)\b/i.test(field)) {
+    delete body.stream_options;
+    changed = true;
+  }
+  if (body.prompt_cache_key && /\bprompt_cache_key\b/i.test(field)) {
+    delete body.prompt_cache_key;
+    changed = true;
+  }
+  return changed;
 }
 
 export function chatToMessages(chat: Json, model: string): Json {

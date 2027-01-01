@@ -43,7 +43,7 @@ async function setupBridge() {
   const post = (input: string | object[], stream = false) => app.inject({
     method: 'POST', url, headers, payload: { model: 'fixture-model', input, stream },
   });
-  return { app, url, apiKey, fetchMock, post };
+  return { app, url, headers, apiKey, fetchMock, post };
 }
 
 it('requires the local capability and bridges a Chat Completions response', async () => {
@@ -64,6 +64,64 @@ it('requires the local capability and bridges a Chat Completions response', asyn
   const rejected = await post('hello');
   expect(rejected.statusCode).toBe(403);
   expect(rejected.json().error.message).toBe('上游 Chat Completions 请求失败 (403: qq_bind_required)');
+});
+
+it('keeps Chat routing stable through tool turns and reconnects without exposing native identities', async () => {
+  const { app, url, headers, fetchMock } = await setupBridge();
+  const ask = async (identity: Record<string, string>, key?: unknown, model = 'fixture-model') => {
+    const response = await app.inject({
+      method: 'POST', url, headers: { ...headers, ...identity, 'x-request-id': 'private-request' },
+      payload: { model, prompt_cache_key: key, input: [
+        { type: 'message', role: 'user', content: 'hello' },
+        { type: 'function_call', call_id: 'call', name: 'read', arguments: '{}' },
+        { type: 'function_call_output', call_id: 'call', output: String(fetchMock.mock.calls.length) },
+      ] },
+    });
+    expect(response.statusCode).toBe(200);
+    const sent = fetchMock.mock.lastCall![1]!;
+    const upstream = new Headers(sent.headers);
+    const cache = JSON.parse(String(sent.body)).prompt_cache_key;
+    expect(JSON.stringify([sent.headers, sent.body])).not.toContain('private-');
+    for (const name of ['session-id', 'session_id', 'conversation_id'])
+      expect(upstream.get(name)).toBe(cache ?? null);
+    return cache;
+  };
+  const key = await ask({ 'session-id': 'private-thread' });
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  expect(await ask({ session_id: 'private-thread' }, 'private-other')).toBe(key);
+  expect(await ask({ conversation_id: 'private-thread' })).toBe(key);
+  expect(await ask({}, ' private-thread ')).toBe(key);
+  expect(await ask({}, 'private-other')).not.toBe(key);
+  expect(await ask({}, 'private-thread', 'other-model')).not.toBe(key);
+  expect(await ask({}, '  ')).toBeUndefined();
+  expect(await ask({}, { id: 'private-thread' })).toBeUndefined();
+});
+
+it('retains routing headers and usage when Chat explicitly refuses a cache key', async () => {
+  const { app, url, headers, fetchMock } = await setupBridge();
+  const ask = () => app.inject({
+    method: 'POST', url, headers: { ...headers, session_id: 'private-thread' },
+    payload: { model: 'fixture-model', input: 'hello', stream: true },
+  });
+  fetchMock.mockResolvedValueOnce(Response.json({
+    error: { code: 'unsupported_parameter', param: 'prompt_cache_key' },
+  }, { status: 422 })).mockResolvedValueOnce(new Response('data: [DONE]\n\n'));
+  expect((await ask()).statusCode).toBe(200);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  const [initial, retry] = fetchMock.mock.calls.map(([, init]) => init!);
+  const key = JSON.parse(String(initial.body)).prompt_cache_key;
+  expect(key).toBeTruthy();
+  expect(new Headers(retry.headers).get('session-id')).toBe(key);
+  const payload = JSON.parse(String(retry.body));
+  expect(payload).not.toHaveProperty('prompt_cache_key');
+  expect(payload.stream_options).toEqual({ include_usage: true });
+  for (const status of [400, 429, 500]) {
+    fetchMock.mockResolvedValueOnce(Response.json({
+      error: { message: 'unsupported model' }, request: { prompt_cache_key: 'echo', stream_options: {} },
+    }, {status}));
+    expect((await ask()).statusCode).toBe(status);
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(5);
 });
 
 it('accepts a Codex transcript larger than Fastify\'s default 1 MiB limit', async () => {
@@ -135,13 +193,18 @@ it('forwards a trailing Chat Completions usage frame as a Responses receipt', as
 });
 
 it('retries a stream once when the upstream explicitly rejects usage options', async () => {
-  const { fetchMock, post } = await setupBridge();
+  const { app, url, headers, fetchMock } = await setupBridge();
   fetchMock
     .mockResolvedValueOnce(Response.json({ error: { message: 'unknown field stream_options.include_usage' } }, { status: 400 }))
     .mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n', { headers: { 'content-type': 'text/event-stream' } }));
-  const stream = await post('hello', true);
+  const stream = await app.inject({
+    method: 'POST', url, headers, payload: { model: 'fixture-model', input: 'hello', stream: true, prompt_cache_key: 'private-thread' },
+  });
   expect(stream.statusCode).toBe(200);
   expect(fetchMock).toHaveBeenCalledTimes(2);
+  const keys = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).prompt_cache_key);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
   expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).stream_options).toBeUndefined();
   expect(stream.body).toContain('event: response.completed');
   expect(stream.body).not.toContain('"usage"');

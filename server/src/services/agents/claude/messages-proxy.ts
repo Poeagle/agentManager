@@ -17,7 +17,7 @@ import {apiProviders} from '../provider-interop.js';
 import { authorizedApiProvider } from '../shared-api.js';
 import {responsesBridgeKey,responsesBridgeUrl,isXaiResponsesHost} from '../responses-endpoint.js';
 import { routeSecret } from '../api-keys.js';
-import { rejectsUsageOption, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream, type StreamTiming } from '../protocol-bridge.js';
+import { dropRejectedChatOptions, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream, type StreamTiming } from '../protocol-bridge.js';
 
 type Json = Record<string, any>;
 const loopback = (address = '') => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address) || address.startsWith('::ffff:127.');
@@ -208,8 +208,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
       const dispatch=ticket && modelAccounts.route(modelAccounts.bindingFor(id)).send;
       if(ticket&&!dispatch)return failure(reply,403,'账号不支持代理请求');
       let response = ticket ? await dispatch!(ticket.user,ticket.conversation,body,controller.signal,ticket,{sdk}) : await send();
-      if (!ticket && body.stream_options && [400, 422].includes(response.status) && await rejectsUsageOption(response)) {
-        delete body.stream_options;
+      if (!ticket && body.stream_options && [400, 422].includes(response.status) && await dropRejectedChatOptions(response, body)) {
         response = await send();
       }
       headersAt = performance.now();

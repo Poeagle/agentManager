@@ -1,6 +1,6 @@
 import {isXaiResponsesHost} from '../responses-endpoint.js';
 import type { FastifyPluginAsync } from 'fastify';
-import { keyDigest, modelSessionHeader, modelBodyLimit, modelBodyError, modelPayloadError } from '../model-gateway.js';
+import { keyDigest, modelSessionHeader, upstreamSessionHeaders, modelBodyLimit, modelBodyError, modelPayloadError } from '../model-gateway.js';
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
@@ -10,7 +10,7 @@ import { providerApiUrl, providerErrorDetail } from '../provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from '../gemini-bridge.js';
 import { routeSecret } from '../api-keys.js';
-import { rejectsUsageOption, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
+import { dropRejectedChatOptions, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
 
 type JsonObject = Record<string, any>;
 
@@ -382,16 +382,16 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     // Keep the same scoped identity if a reconnect moves the session ID
     // between a header and the body. Never pass native thread IDs through.
     const cacheKey = request.body?.prompt_cache_key;
-    const session = responses && !xaiResponses
+    const session = !gemini && !xaiResponses
       ? modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '')
       : '';
     const affinity = session ? keyDigest(JSON.stringify([providerId, request.body.model, session])) : undefined;
-    if (affinity && typeof cacheKey === 'string') request.body.prompt_cache_key = affinity;
+    if (responses && affinity && typeof cacheKey === 'string') request.body.prompt_cache_key = affinity;
     const upstreamHeaders = (accept: string, token = apiKey) => ({
       authorization: `Bearer ${token}`,
       'content-type': 'application/json',
       accept,
-      ...(affinity ? { session_id: affinity, conversation_id: affinity } : {}),
+      ...(affinity && upstreamSessionHeaders(affinity)),
       ...(grokAuth?.headers ?? {}),
     });
     let refreshing = false,waitingForHeaders = false;
@@ -425,8 +425,6 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, xaiResponses || gemini ? 600_000 : 120_000);
     timeout.unref();
-    let includeUsage = true;
-    const chatBody = () => responsesRequestToChat(request.body, includeUsage);
     try {
       if (gemini) {
         let geminiBody: JsonObject;
@@ -513,18 +511,19 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         }
         return restoreXaiResponsesPayload(await upstream.json() as JsonObject, state);
       }
-      let upstream = await fetchUpstream(
+      const chat = responsesRequestToChat(request.body);
+      if (affinity) chat.prompt_cache_key = affinity;
+      const sendChat = () => fetchUpstream(
         providerApiUrl(endpoint, 'chat/completions'),
-        JSON.stringify(chatBody()),
-        request.body.stream ? 'text/event-stream' : 'application/json',
+        JSON.stringify(chat),
+        chat.stream ? 'text/event-stream' : 'application/json',
       );
-      if (!upstream.ok && includeUsage && request.body.stream === true && [400, 422].includes(upstream.status) && await rejectsUsageOption(upstream.clone())) {
-        includeUsage = false;
-        upstream = await fetchUpstream(
-          providerApiUrl(endpoint, 'chat/completions'),
-          JSON.stringify(chatBody()),
-          'text/event-stream',
-        );
+      let upstream = await sendChat();
+      // Retry only an explicit option rejection, before forwarding any output.
+      if ((chat.stream_options || chat.prompt_cache_key) && [400, 422].includes(upstream.status)
+          && await dropRejectedChatOptions(upstream.clone(), chat)) {
+        await upstream.body?.cancel().catch(() => {});
+        upstream = await sendChat();
       }
       if (!upstream.ok) {
         failure('upstream', upstream.status);

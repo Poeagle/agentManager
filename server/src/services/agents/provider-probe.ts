@@ -44,8 +44,8 @@ function safeErrorCode(code: unknown): string | null {
   return typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : null;
 }
 
-async function readProviderErrorFields(response: Response): Promise<ProviderErrorFields | null> {
-  if (!response.body) return null;
+async function readProviderErrorText(response: Response): Promise<string> {
+  if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -61,12 +61,18 @@ async function readProviderErrorFields(response: Response): Promise<ProviderErro
       if (done || !value?.byteLength) break;
     }
   } catch {
-    return null;
+    return '';
   } finally {
-    await reader.cancel().catch(() => {});
+    // Cancelling a cloned response may wait for its other reader.
+    void reader.cancel().catch(() => {});
   }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+export async function readProviderErrorFields(response: Response): Promise<ProviderErrorFields | null> {
+  const text = await readProviderErrorText(response);
   try {
-    const body = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as {
+    const body = JSON.parse(text) as {
       error?: { code?: unknown; message?: unknown; param?: unknown } | string;
       code?: unknown;
       message?: unknown;
@@ -79,7 +85,9 @@ async function readProviderErrorFields(response: Response): Promise<ProviderErro
       param: error.param,
     };
   } catch {
-    return null;
+    // Don't match fields in echoed request JSON, including a truncated response.
+    if (!text || /^\s*[\[{]/.test(text)) return null;
+    return { message: text, code: undefined, param: undefined };
   }
 }
 
