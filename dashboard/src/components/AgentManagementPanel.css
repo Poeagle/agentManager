@@ -92,26 +92,31 @@
   overflow:hidden;
   text-overflow:ellipsis;
 }
-.agent-model-information-table th:first-child {width:10%;}
-.agent-model-information-table th:nth-child(2) {width:18%;}
-.agent-model-information-table th:nth-child(8) {width:15%;}
-.agent-model-information-table .smart-table-heading {gap:2px;}
-.agent-model-information-table code {font-size:inherit;}
+.agent-model-information-table .branch-heading {display:flex;align-items:center;gap:8px;}
+.agent-model-information-table .branch-heading .row-expand {margin:0;flex:none;}
+.agent-model-information-table .branch-heading strong {color:var(--text-primary);font-weight:600;overflow:hidden;text-overflow:ellipsis;}
+.agent-model-information-table .branch-heading span {font-size:var(--type-secondary);flex:none;}
+.agent-model-information-table th:first-child {width:28%;}
+.agent-model-information-table th:first-child .smart-table-heading {display:inline-flex;vertical-align:middle;}
+.agent-model-information-table th:nth-child(7) {width:16%;}
+.agent-model-information-table .data-table tr.tree-child > td {padding-block:7px;}
+.agent-model-information-table .data-table tr.tree-child > td.tree-label code {display:block;max-width:100%;word-break:break-word;font-size:inherit;white-space:normal;overflow-wrap:anywhere;}
+.agent-model-information-table .data-table tr.tree-child > td:nth-child(n+3):nth-child(-n+6) {font-variant-numeric:tabular-nums;white-space:normal;}
+.agent-model-information-table .agent-model-price-line span {white-space:nowrap;}
 .agent-model-information-table .agent-model-price-line {display:inline;font-variant-numeric:tabular-nums;}
 .agent-model-price-line + .agent-model-price-line::before {content:' / ';color:var(--text-secondary);}
 .agent-model-price-line small {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
 .model-catalog-detail {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;font-size:var(--text-ui-14);overflow-wrap:anywhere;}
 .model-catalog-detail dt {color:var(--text-secondary);}
 .manager-ui .agent-model-information-table .table-actions-column {min-width:0;}
-@container (width < 930px) {
- .agent-model-information-table .data-table tr:not(.branch-parent)>:is(:nth-child(3),:nth-child(8)) {display:none;}
- .agent-model-information-table th:nth-child(2) {width:24%;}
+@container (width < 1030px) {
+ .agent-model-information-table .data-table :is(thead tr,.tree-child)>:is(:nth-child(2),:nth-child(7)) {display:none;}
+ .agent-model-information-table th:first-child {width:32%;}
 }
 @container (width < 700px) {
- .agent-model-information-table .data-table tr:not(.branch-parent)>:nth-child(n+5):nth-child(-n+7) {display:none;}
- .agent-model-information-table th:first-child {width:20%;}
- .agent-model-information-table th:nth-child(2) {width:auto;}
- .agent-model-information-table th:nth-child(4) {width:28%;}
+ .agent-model-information-table .data-table :is(thead tr,.tree-child)>:nth-child(n+4):nth-child(-n+6) {display:none;}
+ .agent-model-information-table th:first-child {width:52%;}
+ .agent-model-information-table th:nth-child(3) {width:24%;}
  .agent-model-information-table .table-button {min-height:40px;min-width:44px;}
 }
 .agent-provider-agent, .agent-provider-status {

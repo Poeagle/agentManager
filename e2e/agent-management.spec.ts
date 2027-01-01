@@ -96,7 +96,8 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
         { label: '≤ 272K 输入 Token', min_input_tokens: 0, rates: { input: 2, cached: 0.1, output: 10 } },
         { label: '> 272K 输入 Token', min_input_tokens: 272_001, rates: { input: 4, cached: 0.2, output: 15 } },
       ] },
-    }] } });
+    }, {vendor:'OpenAI',model:'long-model-vision-preview-2026-10',providers:[],context_window:1_000_000},
+    {vendor:'Other',model:'short',providers:[],context_window:128_000}] } });
     if (path.endsWith('/model-configs')) return route.fulfill({ json: { models: [] } });
     if (path.endsWith('/detect-models')) return route.fulfill({ json: { models: [] } });
     if (path === '/api/agent-management/codex') return route.fulfill({ json: { state: stateFor('codex') } });
@@ -140,10 +141,17 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   await page.getByRole('tab', { name: '模型资料' }).click();
   const catalog = page.getByRole('table', { name: '模型资料' });
   const gptRow = catalog.getByRole('row', { name: /gpt-6\.2-sol/ });
-  const inputRates = gptRow.getByRole('cell').nth(4).locator('.agent-model-price-line');
+  const inputRates = gptRow.locator('td').nth(3).locator('.agent-model-price-line');
   await expect(inputRates).toHaveText(['$2输入 ≤272K', '$4输入 >272K']);
   for (const rate of ['$15', '$0.2']) await expect(gptRow.getByText(rate, {exact: true})).toBeVisible();
-  await expect(navigation.getByText('1 个模型')).toBeVisible();
+  await expect(navigation.getByText('3 个模型')).toBeVisible();
+  const vendor = catalog.getByRole('button',{name:'收起厂商 OpenAI'});
+  const longModel = catalog.getByText('long-model-vision-preview-2026-10',{exact:true});
+  await expect(gptRow.getByText('1.05M')).toBeVisible();
+  await vendor.click();
+  await expect(longModel).toHaveCount(0);
+  await expect(catalog.getByText('short',{exact:true})).toBeVisible();
+  await catalog.getByRole('button',{name:'展开厂商 OpenAI'}).click();
   const refreshButton = navigation.getByRole('button', {name: '更新资料'});
   await expect(refreshButton).toBeVisible();
   const fitsWidth = () => catalog.evaluate(table => {
@@ -153,6 +161,10 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   for (const width of [desktop.width, 768, 390]) {
     await page.setViewportSize({width, height: desktop.height});
     await expect.poll(fitsWidth).toBe(true);
+    await expect(vendor).toBeVisible();
+    expect(await vendor.evaluate(el => el.getBoundingClientRect().left - el.closest('table')!.getBoundingClientRect().left)).toBeLessThan(18);
+    await expect(longModel).toBeVisible();
+    expect(await longModel.evaluate(el => el.clientWidth >= 100 && el.scrollWidth <= el.clientWidth + 1 && el.closest('td')!.scrollWidth <= el.closest('td')!.clientWidth + 1)).toBe(true);
     await expect(gptRow.getByRole('button',{name:/查看模型/})).toBeVisible();
     if(width===390){
       await gptRow.getByRole('button',{name:/查看模型/}).click();

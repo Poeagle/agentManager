@@ -18,8 +18,9 @@ it('shows the vendor, release, context, and separated official token rates in on
  }]});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  render(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
- const table=await screen.findByRole('table',{name:'模型资料'});await within(table).findByText('deepseek-flash');const row=within(table).getByRole('row',{name:/DeepSeek/});
- expect(row).toHaveTextContent('deepseek-flash');expect(row).not.toHaveTextContent('deepseek-v4.1-flash');expect(row).toHaveTextContent('2026-10-17');expect(row).toHaveTextContent('1,000,000');
+ const table=await screen.findByRole('table',{name:'模型资料'});await within(table).findByText('deepseek-flash');expect(within(table).getByText('DeepSeek')).toBeVisible();
+ const row=within(table).getByRole('row',{name:/deepseek-flash/});
+ expect(row).toHaveTextContent('deepseek-flash');expect(row).not.toHaveTextContent('deepseek-v4.1-flash');expect(row).toHaveTextContent('2026-10-17');expect(row).toHaveTextContent('1M');
  expect(within(row).getByText('¥2')).toBeInTheDocument();
  expect(within(table).getByText('更新时间')).toBeVisible();
  expect(row.querySelector('time')).toHaveAttribute('datetime','2026-12-01T12:30:00.000Z');
@@ -86,9 +87,11 @@ it('shows bundled catalog models that have no configured provider',async()=>{
  const table=await screen.findByRole('table',{name:'模型资料'});
  const row=await within(table).findByRole('row',{name:/gemini-4-neon/});
  expect(row).toHaveTextContent('2026-11-18');
- expect(row).toHaveTextContent('1,048,576');
+ expect(row).toHaveTextContent('1.05M');
+ fireEvent.click(within(row).getByRole('button',{name:'查看模型 gemini-4-neon'}));
+ expect(screen.getByRole('dialog')).toHaveTextContent('1,048,576');
  expect(row).toHaveTextContent('$3');
- expect(screen.getByTitle('官方模型资料')).toBeInTheDocument();
+ expect(within(table).getByTitle('官方模型资料')).toBeInTheDocument();
  client.clear();
 });
 
@@ -103,7 +106,7 @@ it('shows verified Claude context and release metadata from the official catalog
  const table=await screen.findByRole('table',{name:'模型资料'});
  const row=await within(table).findByRole('row',{name:/claude-sonnet-5-5/});
  expect(row).toHaveTextContent('2026-09-28');
- expect(row).toHaveTextContent('1,000,000');
+ expect(row).toHaveTextContent('1M');
  expect(row).toHaveTextContent('$2');
  client.clear();
 });
@@ -114,7 +117,14 @@ it('collapses a repeated vendor without hiding models from other vendors',async(
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  render(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
  const table=within(await screen.findByRole('table',{name:'模型资料'}));
- fireEvent.click(await table.findByRole('button',{name:'收起厂商 Alpha'}));
+ const collapse=await table.findByRole('button',{name:'收起厂商 Alpha'});
+ const parent=within(collapse.closest('tr')!);
+ expect(parent.getAllByRole('cell')).toHaveLength(1);
+ expect(parent.getByText('2 个模型')).toBeVisible();
+ expect(table.getByRole('columnheader',{name:'厂商 / 模型'})).toBeVisible();
+ expect(table.getByText('one').closest('td')?.cellIndex).toBe(0);
+ expect(table.queryByText('↳')).toBeNull();
+ fireEvent.click(collapse);
  expect(table.queryByText('two')).toBeNull();
  expect(table.getByText('three')).toBeVisible();
  fireEvent.click(table.getByRole('button',{name:'展开厂商 Alpha'}));
