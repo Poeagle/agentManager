@@ -1,6 +1,8 @@
+import { onEnvironmentChange } from '../environment-access.js';
 import type { ModelSource } from '../model-source.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
+import { getDb } from '../../../db/index.js';
 import { isAdmin } from '../../../auth.js';
 import { conversationMessageId } from '../../conversation-reader.js';
 import { platformChannelRole, platformRecordGuidance } from '../../../shared/conversation-context.js';
@@ -29,6 +31,8 @@ export class Runtime implements Events {
   private executionMode?: ExecutionMode;
   private contextWindow?: number | null;
   private gateway?: Gateway;
+  private unwatch?: () => void;
+  private stale = false;
   private disposeProgram?: () => Promise<void>;
   private remote = '';
   private starting?: Promise<void>;
@@ -265,18 +269,29 @@ export class Runtime implements Events {
           },
         };
       },
-      () => this.turnEffort,
+      () => this.turn ? this.turnEffort : this.effort,
       () => this.actor,
       this.driver.nativeMessages,
       {
         directClient: this.driver.directClient && (() => !this.retired &&
+          (!this.driver.projectCredential || (!!actor && actor === this.context.session.created_by_user_id &&
+            !!this.context.session.project_id && isAdmin(actor) &&
+            !!getDb().prepare('SELECT 1 FROM projects WHERE id=? AND path=? AND owner_id=?')
+              .get(this.context.session.project_id,this.context.projectPath,actor))) &&
           this.driver.directClient!(this.executionMode) && this.executionMode === this.driver.executionMode?.(this.context,actor,input)),
         active: () => !!this.turn && !this.interrupted,
         proxyReason: this.executionMode?.startsWith('sandbox') ? 'sandbox-network' : this.driver.proxyReason,
         nativeGemini: this.driver.nativeGemini,
+        projectCredential: this.driver.projectCredential,
       },
     ));
     try {
+      this.stale = false;
+      if (gateway.direct) this.unwatch = onEnvironmentChange(() => {
+        try { if (gateway.matchesProtocol()) return; } catch { /* revoked */ }
+        this.stale = true;
+        if (!this.turn && !this.starting) void this.disconnect();
+      });
       this.contextWindow = this.resolveWindow?.(gateway.model);
       const setup = {
         contextWindow: this.contextWindow,
@@ -340,6 +355,8 @@ export class Runtime implements Events {
     const rpc = this.rpc,
       gateway = this.gateway;
     this.rpc = undefined;
+    this.unwatch?.();
+    this.unwatch = undefined;
     this.gateway = undefined;
     clearTimeout(this.idleTimer);
     const dispose = this.disposeProgram;
@@ -557,7 +574,7 @@ export class Runtime implements Events {
     // A second writer must not inherit the first writer's automatic tool approvals.
     if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
         this.actor !== actor || this.executionMode !== this.driver.executionMode?.(this.context, actor, executionInput) ||
-        this.steering || this.retired) return false;
+        this.steering || this.stale || this.retired) return false;
     if (!this.gateway?.matchesProtocol()) return false;
     message.turn_id = turn;
     this.journal.reserveInput(message);
@@ -612,7 +629,9 @@ export class Runtime implements Events {
       // Steering stays on the live turn. Before a new turn, a prepared or resumed
       // process must still match the sender's privileges and the model settings.
       const mode = this.driver.executionMode?.(this.context, actor, executionInput);
-      if (this.gateway && !this.starting && (!this.gateway.matchesProtocol() || this.gateway.model !== this.model || this.executionMode !== mode ||
+      if (this.gateway && !this.starting && (this.stale ||
+          (this.gateway.direct && actor !== this.context.session.created_by_user_id) ||
+          this.launchExecutable !== this.driver.command?.() || !this.gateway.matchesProtocol() || this.gateway.model !== this.model || this.executionMode !== mode ||
           this.contextWindow !== this.resolveWindow?.(this.model)))
         await this.disconnect();
       await this.start(undefined, actor, executionInput);
@@ -620,7 +639,8 @@ export class Runtime implements Events {
         await this.disconnect();
         throw Error('执行权限已变化，请重新发送');
       }
-      if (this.gateway?.model !== this.model || !this.gateway.matchesProtocol()) throw Error('模型设置已变化，请重新发送');
+      if (this.stale || (this.gateway?.direct && actor !== this.context.session.created_by_user_id) ||
+          this.gateway?.model !== this.model || !this.gateway.matchesProtocol()) throw Error('模型设置已变化，请重新发送');
     } catch (e) {
       throw submissionFailure(e, false);
     }
@@ -673,7 +693,7 @@ export class Runtime implements Events {
     // A late queue acknowledgement belongs to this process only. Retire it
     // before a subsequent prompt can accidentally consume the pending input.
     // A process with extra filesystem access must never idle between turns.
-    if (this.steering || this.executionMode?.startsWith('sandbox-read:') ||
+    if (this.stale || this.steering || this.executionMode?.startsWith('sandbox-read:') ||
         (this.executionMode === 'host' && !this.context.session.project_id)) void this.disconnect();
     clearTimeout(this.interruptTimer);
     this.progress = undefined;

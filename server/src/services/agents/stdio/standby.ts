@@ -141,7 +141,7 @@ export function stdioStandby(
       const {agentDocsAllowed, agentDocsEnvironment} = await import('../../agent-docs.js');
       if (!agentDocsAllowed(session, 'write')) return;
       await reserve(nativeId, session.id, false, signal => start({
-        session, nativeId:null, projectPath, platformToolEnvironment:agentDocsEnvironment(session),
+        session, actorUserId, nativeId:null, projectPath, platformToolEnvironment:agentDocsEnvironment(session),
       }, signal, preference));
     },
     async fresh(c: AgentContext, preference?: ModelPreference) {

@@ -14,7 +14,9 @@ type Route = ReturnType<ModelSource['route']>;
 // bounded request description, then usage and tool events. Neither the prompt
 // nor the generated response travels through a platform HTTP listener.
 export function directChannel(options: {
-  authorize(): { route: Route; turn: TurnUsage; account?: string; events?: ProviderEvents; actor?: string };
+  key?: string;
+  collaboration?: string;
+  receipt(): { route: Route; turn: TurnUsage; account?: string; events?: ProviderEvents; actor?: string };
   agent: string;
   binding: string;
   model: string;
@@ -38,7 +40,7 @@ export function directChannel(options: {
       info.bytes > modelBodyLimit
     )
       throw Error('Invalid model request');
-    const { route, turn, events, account, actor } = options.authorize();
+    const { route, turn, events, account, actor } = options.receipt();
     const at = new Date();
     const trace = traceRoute(undefined, {
       agent,
@@ -50,7 +52,7 @@ export function directChannel(options: {
       output: protocol,
       payload: {},
     });
-    refreshGatewayPricing();
+
     const meter = turn.request(
       route.baseUrl,
       model,
@@ -65,14 +67,12 @@ export function directChannel(options: {
     meter.resume();
     const progress = info.stream && events ? providerStream(events, new Set<string>(info.tools ?? [])) : undefined;
     progress?.on('error', () => {}).resume();
-    if (typeof info.instructions === 'string')
-      events?.startup?.(info.instructions.replaceAll(route.key, '[隐藏]'));
+    if (typeof info.instructions === 'string') {
+      let text = info.instructions.replaceAll(route.key, '[隐藏]');
+      if (options.collaboration) text = text.replaceAll(options.collaboration, '[隐藏]');
+      events?.startup?.(text);
+    }
     return {
-      grant: {
-        key: route.key,
-        headers: affinity ? upstreamSessionHeaders(affinity) : {},
-        effort: options.effort(),
-      },
       observe(event: unknown) {
         const bytes = Buffer.from(info.stream ? 'data: ' + JSON.stringify(event) + '\n\n' : JSON.stringify(event));
         meter.write(bytes);
@@ -91,18 +91,30 @@ export function directChannel(options: {
       },
     };
   }
-  const pending = new Map<number, Omit<ReturnType<typeof begin>, 'grant'>>();
+  const pending = new Map<number, ReturnType<typeof begin>>();
   const control: PrivateChannel = (socket) => {
     if (pipe || closed) {
       socket.destroy();
       return;
     }
     pipe = socket;
+    refreshGatewayPricing();
     socket.on('error', () => socket.destroy());
     socket.on('close', () => {
       for (const request of pending.values()) request.finish();
       pending.clear();
     });
+    // The credential belongs to this launch. No request waits on the host for authorization.
+    socket.write(
+      JSON.stringify({
+        key: options.key,
+        url,
+        model,
+        protocol,
+        headers: affinity ? upstreamSessionHeaders(affinity) : {},
+        effort: options.effort(),
+      }) + '\n',
+    );
     let buffer = '';
     socket.setEncoding('utf8').on('data', (chunk: string) => {
       buffer += chunk;
@@ -114,14 +126,12 @@ export function directChannel(options: {
         let reply = false;
         try {
           const frame = JSON.parse(line);
-          reply = !!(frame.start || frame.end);
+          reply = !!frame.end;
           const { id } = frame;
           if (!Number.isSafeInteger(id) || socket.writableLength > 65536) return socket.destroy();
           const request = pending.get(id);
           if (frame.start && !request && pending.size < 8) {
-            const { grant, ...observer } = begin(frame.start);
-            pending.set(id, observer);
-            socket.write(JSON.stringify(grant) + '\n');
+            pending.set(id, begin(frame.start));
           } else if (request && frame.event) request.observe(frame.event);
           else if (request && frame.end) {
             pending.delete(id);
@@ -130,7 +140,7 @@ export function directChannel(options: {
             socket.write('{}\n');
           } else return socket.destroy();
         } catch {
-          // Only authorization and completion frames have a synchronous reply.
+          // Only completion frames have a synchronous reply.
           // A malformed event must never leave a reply for the next request.
           if (reply) {
             socket.write('{}\n');

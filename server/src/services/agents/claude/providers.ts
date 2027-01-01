@@ -1,4 +1,7 @@
-import {issueModelSecret,bindModelGateway} from '../model-gateway.js';
+import { directEndpoint, messagesUrl, protocolSelector } from '../model-routing.js';
+import { authorizedApiProvider } from '../shared-api.js';
+import { routeSecret } from '../api-keys.js';
+import {issueModelSecret,bindModelGateway,keyDigest,upstreamSessionHeaders} from '../model-gateway.js';
 import {modelAccounts,sharedLoginProviders,loginUsageProviders,loginAccountName} from '../model-accounts.js';
 import {apiSourceById,assertKeyUnused,forEngine} from '../api-keys.js';
 import { config } from '../../../config.js';
@@ -48,6 +51,7 @@ export interface ClaudeProviderRuntime {
   baseUrl: string;
   authToken: string;
   runtimeScope?: string;
+  direct?: (model:string) => {baseUrl:string; key:string; headers:Record<string,string>} | undefined;
   bindMessages?: (model:string)=>ReturnType<typeof bindModelGateway>;
   models: string[];
   defaultModel: string | null;
@@ -92,14 +96,19 @@ export async function claudeProviderEnvironment(
   const capabilities = provider.adaptiveThinking
     ? 'adaptive_thinking'
     : undefined;
+  const direct = provider.direct?.(selected);
   const environment: Record<string, string> = {
     // Compatible gateways may lose tool_reference results after ToolSearch.
     // Send the tool definitions in the initial request instead.
     ...(provider.id !== 'anthropic' ? { ENABLE_TOOL_SEARCH: 'false' } : {}),
-    ANTHROPIC_BASE_URL: provider.baseUrl,
+    ANTHROPIC_BASE_URL: direct?.baseUrl ?? provider.baseUrl,
     // The local Messages bridge authenticates the SDK's x-api-key header.
     ANTHROPIC_AUTH_TOKEN: localBridge ? '' : provider.authToken,
-    ANTHROPIC_API_KEY: localBridge ? provider.authToken : '',
+    ANTHROPIC_API_KEY: localBridge && !direct ? provider.authToken : '',
+    ...(direct && {
+      CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR:'3',
+      ANTHROPIC_CUSTOM_HEADERS:Object.entries(direct.headers).map(([name,value])=>name+': '+value).join('\n'),
+    }),
     ANTHROPIC_MODEL: selected,
     ANTHROPIC_DEFAULT_OPUS_MODEL: selected,
     ANTHROPIC_DEFAULT_SONNET_MODEL: selected,
@@ -951,8 +960,8 @@ export function claudeRuntimeProvider(
       statusCode: 409,
     });
   const shared = providerId.startsWith('_codex_');
-  // Diagnostics have no session. SDK turns always get a short-lived runtime
-  // handle in addition to the same internal Key as Responses/Chat clients.
+  // Diagnostics have no session. Only launches that use the Messages bridge
+  // bind a short-lived handle for the internal Key.
   const account = shared && session.created_by_user_id && session.id
     ? modelAccounts.account(session.created_by_user_id,'provider:'+providerId.slice(7))
     : undefined;
@@ -968,12 +977,32 @@ export function claudeRuntimeProvider(
   const models = modelField(provider);
   const requested = stringField(provider, 'defaultModel');
   const providerOptions = claudeProviderOptions(provider);
+  // CLI 2.1 supports a one-shot key descriptor. Keep mixed auxiliary models,
+  // subscriptions and nonstandard Messages URLs on their existing scoped bridge.
+  const direct: ClaudeProviderRuntime['direct'] = model => {
+    if (process.platform !== 'linux' || account?.kind !== 'API' || !session.id || !session.created_by_user_id) return;
+    const id = providerId.slice(7);
+    const source = authorizedApiProvider(session.created_by_user_id, 'provider:'+id, model, account.id);
+    if (!source || (environmentAccess && !environmentAccess(claudeEnvironmentName(providerId))))
+      throw Error('Claude Provider 或模型授权已失效');
+    if (typeof source.fields.baseUrl !== 'string' ||
+        protocolSelector(source.fields,'messages')(model) !== 'anthropic_messages' ||
+        [providerOptions.haikuModel,providerOptions.subagentModel].some(item=>item && item!==model)) return;
+    const url = messagesUrl(source.fields.baseUrl);
+    if (!directEndpoint(url) || !url.pathname.endsWith('/v1/messages')) return;
+    const key = routeSecret(id);
+    if (!key) throw Error('Claude Provider 缺少凭据');
+    const native = session.native_session_id ?? session.claude_session_id;
+    const affinity = keyDigest(JSON.stringify(['claude',account.id,session.created_by_user_id,session.id,native,model]));
+    return {baseUrl:url.href.slice(0,-'/v1/messages'.length),key,headers:upstreamSessionHeaders(affinity)};
+  };
   return {
     id: provider.id,
     name: provider.name,
     baseUrl,
     authToken,
     ...(accountId && account ? {
+      direct,
       runtimeScope: JSON.stringify([session.id, session.created_by_user_id, session.project_id, account.id]),
       bindMessages:(model:string)=>bindModelGateway(accountId,'messages',{...session,agent_id:'claude'},model,undefined,account.id)} : {}),
     ...(shared ? {billingBaseUrl: stringField(provider, 'baseUrl')} : {}),

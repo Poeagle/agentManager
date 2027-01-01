@@ -1,3 +1,4 @@
+import { onEnvironmentChange } from '../environment-access.js';
 import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { lstatSync, unlinkSync } from 'node:fs';
@@ -91,10 +92,14 @@ export class RunnerTransport {
       if (message.id === 0 && message.timing) this.logTiming?.(message.timing);
       else this.pending.get(message.id)?.reply(message);
     });
+    const unwatch = onEnvironmentChange(remote => {
+      if (!remote) send(socket, { agent: '', op: 'environmentChanged', args: [], id: 0 });
+    });
     const unsubscribe = observeModelCatalogs((id, entry) => {
       send(socket, { agent: '', op: 'catalog', args: [id, entry], id: 0 });
     });
     socket.once('close', () => {
+      unwatch();
       unsubscribe();
       this.link = undefined;
       const handlers = [...this.pending.values()];

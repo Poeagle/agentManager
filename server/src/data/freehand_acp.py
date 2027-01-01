@@ -62,6 +62,7 @@ class DirectChannel:
         self.reader = self.sock.makefile("rb")
         self.lock = threading.Lock()
         self.serial = 0
+        self.launch = json.loads(self.reader.readline(65536))
 
     def send(self, frame, reply=False):
         with self.lock:
@@ -107,10 +108,11 @@ class DirectChannel:
                     if not deps:
                         del tool["parameters"]["dependencies"]
                     changed = True
-        grant = self.send(dict(id=rid, start=info), True)
-        if not grant.get("key"):
-            raise OSError("Model authorization denied")
-        headers = grant["headers"]
+        grant = self.launch
+        if url != grant["url"] or info["model"] != grant["model"] or not 0 < len(raw) <= 64 * 1024 * 1024:
+            raise OSError("Model binding changed")
+        self.send(dict(id=rid, start=info))
+        headers = grant["headers"].copy()
         if url.endswith("/messages"):
             headers["x-api-key"] = grant["key"]
         else:

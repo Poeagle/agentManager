@@ -123,3 +123,14 @@ it('omits null reasoning content when replaying Codex history to xAI', () => {
   expect(request.input).toStrictEqual([history[0], reasoning, ...history.slice(2)]);
   expect(history[1].content).toBeNull();
 });
+
+it('uses one native app-server for a shared catalog only if every model accepts Responses', () => {
+  const baseUrl = 'https://gateway.example/v1';
+  const fields = {
+    baseUrl, upstreamId: 'shared', models: ['first','second'], protocol: 'responses',
+    modelProtocols: JSON.stringify({first:['anthropic_messages','responses']}),
+  };
+  expect(codexEngineBaseUrl('_key_test', fields, 3210)).toBe(baseUrl);
+  fields.modelProtocols = JSON.stringify({first:['anthropic_messages']});
+  expect(codexEngineBaseUrl('_key_test', fields, 3210)).toContain('/api/codex-providers/');
+});

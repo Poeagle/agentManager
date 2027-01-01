@@ -81,10 +81,14 @@ export async function deleteCodexEnvironment(id:string):Promise<void>{
  }else {getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=?').run(id);getDb().prepare('DELETE FROM agent_environments WHERE id=?').run(id);}
  environmentAccessChanged();
 }
+export function usesSharedEngine(provider: string) {
+ return provider.startsWith('_key_') || provider.startsWith('_claude_') ||
+   readAgentManagement('codex').providers.some(p=>p.id===provider && p.fields.upstreamId);
+}
 export async function engineForEnvironment(id:string,options:{history?:boolean}={}):Promise<CodexEngine> {
  const e=getCodexEnvironment(id);if(e.retired&&!options.history)throw Object.assign(Error('Provider 已删除，仅保留历史记录'),{statusCode:410});if(!e.enabled&&!e.retired)throw Object.assign(Error('Codex 环境已停用'),{statusCode:403});
  if(e.kind==='account'){const transport=await ensureAccountTransport(e.id,environmentConnection(e));return {socket:transport.socket,environmentId:id,accountHome:transport.home};}
- if(e.kind==='provider' && e.provider && (e.provider.startsWith('_claude_')||e.provider?.startsWith('_key_')||readAgentManagement('codex').providers.some(p=>p.id===e.provider&&p.fields.upstreamId)) && !options.history) {
+ if(e.kind==='provider' && e.provider && !options.history && usesSharedEngine(e.provider)) {
    await (await import('./management.js')).ensureSharedEngine(e.provider);
  }
  if(e.kind==='provider') {const engine=configuredCodexEngines().find(item=>item.provider===e.provider);if(!engine)throw Object.assign(Error('Provider 尚未配置引擎'),{statusCode:409});return {...engine,environmentId:id};}

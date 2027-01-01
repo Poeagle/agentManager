@@ -36,3 +36,9 @@ export function ensureMessagesCache(url: URL, body: Record<string, any>) {
   body.cache_control = { type:'ephemeral' };
   return true;
 }
+
+/** Native clients may only carry credentials to a fixed, secure API root. */
+export function directEndpoint(url: URL) {
+  return !url.username && !url.password && !url.search && !url.hash &&
+    (url.protocol === 'https:' || url.origin.startsWith('http://127.0.0.1:'));
+}

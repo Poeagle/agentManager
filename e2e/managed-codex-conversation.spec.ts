@@ -447,8 +447,12 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
       const boundary = chat.getByRole('separator',{name:scenario==='new'?'新开会话':'简要压缩'});
       const amount = boundary.locator('.session-chat-estimated-cost--total');
-      await expect(amount).toHaveCSS('font-weight','700');
-      await expect(amount).toHaveCSS('color','rgb(220, 38, 38)');
+      await expect(amount).toHaveCSS('font-weight','400');
+      // This fixture costs less than one dollar. Only the numeric reading
+      // uses the low band, including after the archive replaces the live view.
+      const reading = amount.locator('[data-metric-value]');
+      await expect(reading).toHaveAttribute('style', /--usage-low/);
+      const costColor = await reading.evaluate(el=>getComputedStyle(el).color);
       // Simulate a late resize after the archive has taken over.
       const placeholder=await page.addStyleTag({content:'[data-archive-item] .mermaid-diagram{max-height:48px!important;overflow:hidden}'});
       const before=await scroll.evaluate(el=>el.scrollHeight);
@@ -465,7 +469,9 @@ for(const scenario of ['managed','legacy','transfer','new','brief','live','move'
       expect(await scroll.evaluate(el=>el.scrollTop)).toBeCloseTo(top,0);
       await page.reload();
       await expect(footer.locator('.session-chat-final-info')).toHaveText(usage,{useInnerText:true});
-      await expect(footer.locator('.session-chat-estimated-cost--total')).toHaveCSS('color','rgb(220, 38, 38)');
+      const archived = footer.locator('.session-chat-estimated-cost--total [data-metric-value]');
+      await expect(archived).toHaveText(await reading.innerText());
+      await expect(archived).toHaveCSS('color',costColor);
       await expect(footer.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(29, 78, 216)');
       await footer.screenshot({path:testInfo.outputPath('archived-answer.png')});
       await boundary.screenshot({path:testInfo.outputPath('archive-boundary.png')});

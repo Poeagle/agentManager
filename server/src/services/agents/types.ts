@@ -338,7 +338,7 @@ export interface AgentContext {
   /** Activating the just-verified native compaction target, with its catalog already injected. */
   verifiedCompaction?: boolean;
   /** Monotonic timing for a local input request, never sent to the model. */
-  inputTiming?: { requestId: string; receivedAt: number; toolsMs?: number; providerMs?: number };
+  inputTiming?: { requestId: string; receivedAt: number; toolsMs?: number; providerMs?: number; directProtocol?: string };
   /** State subscribers skip token-only updates; legacy snapshot consumers remain supported. */
   streamFormat?: "incremental" | "snapshot" | "state";
   /** The shared stream has a conversation subscriber beyond its background state watchers. */

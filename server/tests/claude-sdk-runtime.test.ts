@@ -663,6 +663,53 @@ describe('Claude Agent SDK runtime',()=>{
       expect(updates[1].messages.at(-1).text).toBe('first');
     } finally { stop(); }
   });
+  it.runIf(process.platform === 'linux')('starts a native Messages client once per key and retires it on rotation', async () => {
+    const { once } = await import('node:events');
+    const { environmentAccessChanged } = await import('../src/services/agents/environment-access.js');
+    const { createTestDatabase } = await import('./helpers/database.js');
+    const db = createTestDatabase();
+    let key = crypto.randomUUID();
+    sdk.persistent = true;
+    const provider = {
+      id:'_codex_native', name:'Shared', baseUrl:'http://127.0.0.1', authToken:'', runtimeScope:'scope',
+      models:['demo'], defaultModel:'demo', haikuModel:null, subagentModel:null, effort:null,
+      autoCompactWindow:null, adaptiveThinking:false, contextWindow:null, maxOutputTokens:null,
+      direct: () => ({baseUrl:'https://example.invalid',key,headers:{}}), bindMessages:vi.fn(),
+    };
+    const runtime = ensureClaudeRuntime(session, db.dir, undefined, {model:'demo',effort:''}, true, provider);
+    try {
+      await runtime.prewarm();
+      const { options } = sdk.queries[0];
+      expect(options.env.ANTHROPIC_BASE_URL).toBe('https://example.invalid');
+      expect(JSON.stringify(options).includes(key)).toBe(false);
+      const child = options.spawnClaudeCodeProcess({
+        command:process.execPath, env:options.env, cwd:db.dir, args:['-e',`
+          const fs=require('node:fs');
+          const value=fs.readFileSync(3,'utf8');
+          const clean=value.length===36 && !Object.values(process.env).includes(value);
+          const result=require('node:child_process').spawnSync(process.execPath,['-e',
+            'process.exit(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? 1 : 0)']);
+          process.exit(clean && result.status===0 ? 0 : 1);
+        `],
+      });
+      const exited = once(child,'close');
+      try { expect((await exited)[0]).toBe(0); } finally { child.kill(); await exited; }
+      await runtime.submit('first');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(1);
+      key = crypto.randomUUID();
+      environmentAccessChanged();
+      expect(sdk.queries[0].closed).toBe(true);
+      await runtime.submit('continue');
+      await runtime.waitForIdle();
+      expect(sdk.queries).toHaveLength(2);
+      expect(sdk.queries[1].options.resume).toBe(session);
+      expect(provider.bindMessages).not.toHaveBeenCalled();
+    } finally {
+      releaseClaudeRuntime(session);
+      db.cleanup();
+    }
+  });
   it('warms a restored conversation once without sending input or retaining idle gateway access', async () => {
     const { bindModelGateway, runtimeBinding } = await import('../src/services/agents/model-gateway.js');
     const { createTestDatabase } = await import('./helpers/database.js');

@@ -49,8 +49,9 @@ export type Setup = {
 export interface Driver {
   nativeMessages?: boolean;
   nativeGemini?: boolean;
-  /** Only isolated model clients with a non-inherited request authorization channel. */
+  /** Verified launch profile. Native credentials bind to this process only. */
   directClient?(mode?: ExecutionMode): boolean;
+  projectCredential?: 'environment' | 'descriptor';
   proxyReason?: string;
   /** A change of execution privileges requires a fresh process before the next input. */
   supportsProjectAutomation?: boolean;

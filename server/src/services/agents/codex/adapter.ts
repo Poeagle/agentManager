@@ -12,7 +12,7 @@ import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
 import {providerRemoved} from '../provider-interop.js';
-import {allCodexEnvironments,assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
+import {allCodexEnvironments,assertSessionEnvironment,engineForEnvironment,usesSharedEngine,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
 import {retryableConversationError} from './conversation-error.js';
@@ -176,6 +176,15 @@ export const codexAdapter: AgentAdapter = {
         cancelQueued: async(context,clientId)=>inCodexThread(requireNative(context),async()=>(await import('./queue.js')).cancelCodexQueuedInput(requireNative(context),clientId)),
         submit: async (context, text, clientId, attachments, options) => {
             assertSessionEnvironment(context.session,context.actorUserId);
+            // Thread lookup also serves read-only history and may reuse an old
+            // socket. Check the current shared launch before accepting input.
+            const binding = sessionEnvironmentId(context.session);
+            const provider = binding.startsWith('provider:') ? binding.slice('provider:'.length) : '';
+            if (provider && usesSharedEngine(provider)) {
+                await engineForEnvironment(binding);
+                if (context.inputTiming && (await import('./management.js')).hasDirectLaunch(provider))
+                    context.inputTiming.directProtocol = 'responses';
+            }
             const stream = await import('./stream.js');
             const { sessionPlatformSkills, channelRoleContext } = await import('../session.js');
             const { agentDocsLaunch, agentDocsRecordGuidance } = await import('../../agent-docs.js');

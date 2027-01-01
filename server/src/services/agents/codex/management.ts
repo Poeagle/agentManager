@@ -1,3 +1,4 @@
+import { onEnvironmentChange } from '../environment-access.js';
 import {isXaiResponsesHost} from '../responses-endpoint.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage.js';
@@ -47,7 +48,14 @@ import {sealed,libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnuse
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 
-const processes = new Map<string, { pid: number; startedAt: string }>();
+const processes = new Map<string, { pid: number; startedAt: string; credential?: string }>();
+// A recovered process cannot prove which key it inherited. Only reuse a
+// verified launch, and never interrupt an active thread to rotate a key.
+function launchIdentity(provider: StoredProvider, key?: string) {
+  return codexEngineUsesLocalBridge(provider.fields) ? undefined :
+    deriveAgentSecret(JSON.stringify(['launch',provider.id,provider.fields.baseUrl,provider.fields.models,
+      provider.fields.defaultModel,key ?? providerApiKey(provider.id)]));
+}
 const startupErrors = new Map<string, string>();
 const providerStarts = new Map<string, Promise<void>>();
 let bundledModelTemplate: Promise<Record<string, unknown> | null> | undefined;
@@ -310,7 +318,7 @@ async function recoverRuntimeProviderState(providerId: string): Promise<{ pid: n
   const socket = await discoverProviderSocket(pid) || (line.includes(`--listen unix://${configuredSocket}`) ? configuredSocket : runtimeSocket || configuredSocket);
   // A concurrent start or stop owns the new state while ps/lsof were pending.
   if(processes.get(providerId)!==previous||!processAlive(pid))return null;
-  processes.set(providerId, { pid, startedAt: new Date().toISOString() });
+  if (pid !== previous?.pid) processes.set(providerId, { pid, startedAt: new Date().toISOString() });
   setManagedCodexRuntimeSocket(providerId, socket);
   return { pid, socket };
 }
@@ -865,11 +873,37 @@ function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredP
   fields.apiWindowsImported = true;
 }
 
+// Configuration writes invalidate idle direct processes immediately. Busy or
+// unverified threads keep their running turn and must pass the reuse check.
+onEnvironmentChange(() => {
+  for (const [id,current] of processes) {
+    if (!current.credential || providerStarts.has(id)) continue;
+    const retire = async () => {
+      const provider = runtimeProviders('codex').find(p=>p.id===id && p.enabled);
+      if (provider && launchIdentity(provider) === current.credential) return;
+      await assertEnvironmentIdle('provider:'+id);
+      if (processes.get(id)===current) await stopProvider(id);
+    };
+    const pending=retire().catch(()=>{}).finally(()=>providerStarts.delete(id));
+    providerStarts.set(id,pending);
+  }
+});
+
+export function hasDirectLaunch(id: string) {
+  return !!processes.get(id)?.credential;
+}
+
 export async function ensureSharedEngine(id: string) {
   if(!id.startsWith('_claude_')&&!config.manageCodexEngines)throw Object.assign(Error('当前实例未启用托管引擎'),{statusCode:409});
+  await providerStarts.get(id);
   const provider = runtimeProviders('codex').find(p => p.id === id && (p.kind === 'shared'||p.fields.upstreamId) && p.enabled);
   if (!provider) throw Object.assign(Error('共享 Provider 已停用'), {statusCode: 409});
   await startProvider({...provider,kind:'shared'}, undefined, true);
+  const launched=processes.get(id);
+  const current = runtimeProviders('codex').find(p => p.id === id && p.enabled);
+  if (!current || launched?.credential !== launchIdentity(current) ||
+      codexEngineBaseUrl(id,provider.fields,config.port) !== codexEngineBaseUrl(id,current.fields,config.port))
+    throw Object.assign(Error('Provider 启动配置已变化，请重新连接'),{statusCode:409});
 }
 
 function startProvider(provider: StoredProvider, report?: AgentOperationReporter, preserveRunning = false): Promise<void> {
@@ -891,7 +925,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   let orphan = processes.get(provider.id);
   if (provider.kind === 'shared') {
     // Older shared engines started without a catalog and cannot reload it in place.
-    if (orphan && !await sharedCatalogConfigured(provider)) {
+    if (orphan && (orphan.credential !== launchIdentity(provider) || !await sharedCatalogConfigured(provider))) {
       await assertEnvironmentIdle('provider:' + provider.id);
       await stopProvider(provider.id);
       orphan = undefined;
@@ -933,6 +967,7 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const engineCredential = codexEngineUsesLocalBridge(provider.fields)
     ? deriveAgentSecret(`codex-responses-bridge:${provider.id}`)
     : providerApiKey(provider.id) || (credentialName && process.env[credentialName]) || '';
+  if (provider.kind === 'shared' && !engineCredential) throw Error('共享 Provider 缺少凭据');
   const configFile = join(codexHome, 'config.toml');
   if (!existsSync(configFile)) {
     await writeFile(configFile, [
@@ -964,7 +999,9 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   });
   child.unref();
   if (!child.pid) throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
-  const processInfo = { pid: child.pid, startedAt: new Date().toISOString() };
+  const processInfo = { pid: child.pid, startedAt: new Date().toISOString(),
+    credential: provider.kind === 'shared' && !codexEngineUsesLocalBridge(provider.fields)
+      ? launchIdentity(provider,engineCredential) : undefined };
   processes.set(provider.id, processInfo);
   child.once('exit', () => {
     if (processes.get(provider.id) !== processInfo || processInfo.pid !== child.pid) return;

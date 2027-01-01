@@ -1,3 +1,7 @@
+import { traceRoute } from '../model-trace.js';
+import { onEnvironmentChange } from '../environment-access.js';
+import { spawn } from 'node:child_process';
+import { keyDigest } from '../model-gateway.js';
 import { isDeepStrictEqual } from 'node:util';
 import { engineHistoryBlock } from '../../../shared/conversation-context.js';
 import {
@@ -205,6 +209,8 @@ class ClaudeInputStream {
 type ClaudeConnection = {
   options: Options;
   scope?: string;
+  launchKey?: string;
+  unwatch?: () => void;
   grant?: ReturnType<NonNullable<ClaudeProviderRuntime['bindMessages']>>;
   input: ClaudeInputStream;
   abort: AbortController;
@@ -233,6 +239,7 @@ export class ClaudeRuntime {
    * accumulating another visible item. */
   private liveActivities = new Map<string, AgentActivity>();
   private input: ClaudeInputStream | null = null;
+  private activeDirect?: ClaudeConnection;
   /** Follow-ups accepted into the same SDK query for native ordering and echo correlation. */
   private submitted: Pending[] = [];
   private currentClientId: string | undefined;
@@ -513,6 +520,7 @@ export class ClaudeRuntime {
         const message = await userMessage(pending, this.id);
         requireAcceptingWork();
         if (this.input !== input || this.active !== active) throw Error('Claude query changed');
+        if (this.activeDirect && !this.currentDirect(this.activeDirect)) throw Error('Claude Provider 已变化');
         const sent = this.appendKnowledgeUpdate(message,pending);
         input.push(message);
         sent?.();
@@ -1392,22 +1400,47 @@ export class ClaudeRuntime {
     return options;
   }
 
+  private nativeCredential(options: Options) {
+    if (!options.env?.CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR || !this.provider?.direct) return;
+    const resolved = this.provider.direct(options.model || this.provider.defaultModel || '');
+    if (!resolved || resolved.baseUrl !== options.env.ANTHROPIC_BASE_URL)
+      throw Error('Claude Provider 已变更，请重新启动会话');
+    return resolved.key;
+  }
+
+  private currentDirect(connection: ClaudeConnection) {
+    try {
+      if (connection.scope !== this.provider?.runtimeScope) return false;
+      const key = this.nativeCredential(connection.options);
+      return !!key && connection.launchKey === keyDigest(key);
+    } catch { return false; }
+  }
+
   private connect(options: Options, abort: AbortController): ClaudeConnection {
     const input = new ClaudeInputStream();
-    const grant = this.provider?.bindMessages?.(options.model || this.provider.defaultModel || '');
+    const key = this.nativeCredential(options);
+    const grant = key ? undefined : this.provider?.bindMessages?.(options.model || this.provider.defaultModel || '');
     try {
       const conversation = query({ prompt: input, options: {
         ...options,
+        ...(key && {
+          spawnClaudeCodeProcess: ({command,args,env,cwd,signal}: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => {
+            const child = spawn(command,args,{cwd,env,signal,stdio:['pipe','pipe','pipe','pipe']});
+            (child.stdio[3] as import('node:stream').Writable).on('error',()=>{}).end(key);
+            child.stderr.resume();
+            return child;
+          },
+        }),
         ...(grant && { env: { ...options.env, ANTHROPIC_CUSTOM_HEADERS: 'x-octo-runtime: ' + grant.headers['x-octo-runtime'] } }),
         abortController: abort,
         hooks: { PreToolUse: [{matcher:'AskUserQuestion', timeout:3600,
           hooks:[this.questions.handler(() => this.abort === abort ? this.turnId : null, abort.signal)]}] },
         // Use a local native title instead of sending the first prompt to the
         // shared provider a second time for the CLI's automatic title.
-        ...(grant && !this.resumeOnNextQuery && { title: 'AgentManager ' + this.id.slice(0, 8) }),
+        ...((grant || key) && !this.resumeOnNextQuery && { title: 'AgentManager ' + this.id.slice(0, 8) }),
         ...(this.resumeOnNextQuery ? { resume: this.id } : { sessionId: this.id }),
       } });
-      return { options, scope: this.provider?.runtimeScope, grant, input, abort,
+      return { options, scope: this.provider?.runtimeScope, launchKey: key && keyDigest(key), grant, input, abort,
         query: conversation, iterator: conversation[Symbol.asyncIterator]() };
     } catch (error) {
       void grant?.close();
@@ -1426,6 +1459,7 @@ export class ClaudeRuntime {
     const idle = idleQueries.get(this);
     if (!idle) return;
     clearTimeout(idle.expiry);
+    idle.connection.unwatch?.();
     idleQueries.delete(this);
     return idle.connection;
   }
@@ -1436,10 +1470,18 @@ export class ClaudeRuntime {
   }
 
   private keepIdle(connection: ClaudeConnection) {
-    if (!connection.scope || draining || connection.abort.signal.aborted || !connection.grant?.suspend()) return false;
+    if (!connection.scope || draining || connection.abort.signal.aborted || (!connection.launchKey && !connection.grant?.suspend())) return false;
     if (idleQueries.size >= maxIdleQueries) idleQueries.keys().next().value?.discardIdle();
     const expiry = setTimeout(() => this.discardIdle(), idleMs).unref();
     idleQueries.set(this, { connection, expiry });
+    if (connection.launchKey) {
+      const check = () => {
+        if (!this.currentDirect(connection)) this.discardIdle();
+      };
+      connection.unwatch = onEnvironmentChange(check);
+      check();
+      if (!idleQueries.has(this)) return true;
+    }
     // Watch for a CLI exit between turns. Once claimed, pass this exact read to
     // the foreground loop so there is only one consumer of SDK events.
     const watch = () => {
@@ -1544,9 +1586,10 @@ export class ClaudeRuntime {
         : undefined;
       const options = this.sdkOptions(model, providerEnvironment);
       if (abort.signal.aborted) return;
+      const key = this.nativeCredential(options);
       const idle = this.takeIdle();
       if (idle && idle.scope === this.provider?.runtimeScope && isDeepStrictEqual(idle.options, options) &&
-          this.compaction?.status !== 'running' && idle.grant?.resume()) {
+          this.compaction?.status !== 'running' && (key ? idle.launchKey === keyDigest(key) : idle.grant?.resume())) {
         connection = idle;
         this.abort = abort = idle.abort;
       } else {
@@ -1554,6 +1597,7 @@ export class ClaudeRuntime {
         connection = this.connect(options, abort);
       }
       const { input, iterator, grant } = connection;
+      this.activeDirect = connection.launchKey ? connection : undefined;
       this.input = input;
       this.active = connection.query;
       this.currentInputUuid = currentInput.uuid;
@@ -1574,12 +1618,18 @@ export class ClaudeRuntime {
       input.push(currentInput);
       sent?.();
       this.resumeOnNextQuery = true;
+      let reportedDirect = false;
       let receiptDeadline: number | undefined;
       while (!abort.signal.aborted) {
         const next = await nextMessage(iterator, abort.signal, receiptDeadline, connection.first);
         connection.first = undefined;
         if (!next || next.done || abort.signal.aborted) break;
         const message = next.value;
+        if (connection.launchKey && message.type === 'assistant' && !message.parent_tool_use_id && !reportedDirect) {
+          reportedDirect = true;
+          traceRoute(undefined, {agent:'claude',provider:this.provider!.id,session:this.id,model,
+            input:'anthropic_messages',output:'anthropic_messages',payload:{}})?.finish(undefined,true);
+        }
         // An SDK result for interrupted work can arrive before the input
         // already queued in this same query starts. Leave it on that stream.
         if (this.submitted.length && message.type === 'result' && message.subtype === 'error_during_execution' &&
@@ -1674,6 +1724,7 @@ export class ClaudeRuntime {
       }
       this.queryModel = undefined;
       this.active = null;
+      this.activeDirect = undefined;
       this.input = null;
       this.abort = null;
       this.busy = false;

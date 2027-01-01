@@ -139,7 +139,7 @@ export function stdioAdapter(
     if (resume && c.nativeId && closing.has(c.nativeId)) await closing.get(c.nativeId);
     const existing = resume && get(c);
     if (existing) {
-      await existing.start();
+      await existing.start(undefined, c.actorUserId, executionInput);
       return existing;
     }
     const handle = resume ? c.nativeId : randomUUID();

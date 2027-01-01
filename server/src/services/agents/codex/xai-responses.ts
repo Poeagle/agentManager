@@ -30,14 +30,27 @@ export type XaiRewriteState = {
 };
 
 import {isXaiResponsesHost,responsesBridgeUrl} from '../responses-endpoint.js';
-export function codexEngineUsesLocalBridge(fields: { upstreamId?:unknown; sourceBinding?:unknown; protocol?: unknown; baseUrl?: unknown }): boolean {
-  const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
-  return !!fields.upstreamId || !!fields.sourceBinding || fields.protocol === 'anthropic_messages' || fields.protocol === 'chat_completions' || fields.protocol === 'gemini' || isXaiResponsesHost(baseUrl);
+import { directEndpoint, protocolSelector } from '../model-routing.js';
+import type { StoredProvider } from '../management-store.js';
+
+// A shared app-server has one URL for its entire model catalog. Mixed catalogs
+// need the per-model router, even when the current default accepts Responses.
+export function codexEngineUsesLocalBridge(fields: StoredProvider['fields']): boolean {
+  const base = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
+  if (isXaiResponsesHost(base)) return true;
+  const shared = fields.upstreamId || fields.sourceBinding;
+  if (shared && (!URL.canParse(base) || !directEndpoint(new URL(base)) ||
+      !Array.isArray(fields.models) || !fields.models.length || fields.command || (Array.isArray(fields.launchArgs) && fields.launchArgs.length))) return true;
+  const select = protocolSelector(fields, 'responses');
+  return Array.isArray(fields.models) && fields.models.length
+    ? fields.models.some(model => select(model, fields.protocol ?? 'responses') !== 'responses')
+    : !!fields.protocol && fields.protocol !== 'responses';
 }
 
-export function codexEngineBaseUrl(providerId: string, fields: { protocol?: unknown; baseUrl?: unknown }, port: number): string {
+export function codexEngineBaseUrl(providerId: string, fields: StoredProvider['fields'], port: number): string {
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
-  if (!codexEngineUsesLocalBridge(fields)) return baseUrl;
+  if (!codexEngineUsesLocalBridge(fields)) return fields.upstreamId || fields.sourceBinding
+    ? baseUrl.replace(/\/(responses|messages|chat\/completions|models)\/?$/, '') : baseUrl;
   return responsesBridgeUrl(providerId,port);
 }
 

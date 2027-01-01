@@ -1,3 +1,4 @@
+import { nodeClient } from '../stdio/node-client.js';
 import { sessionExecutable } from '../management-store.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -64,22 +65,26 @@ const approval = `export default function (pi) {
 const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 
 const { command, executable } = sessionExecutable('pi', () => process.env.AGENTMANAGER_PI_BIN || 'pi');
+const client = nodeClient(command,'pi','@earendil-works/pi-coding-agent','1.12.0','dist/bundle/cli.js');
 export const pi: Driver = {
   nativeMessages: true,
   nativeGemini: true,
-  proxyReason: 'persistent-model-config',
+  directClient: client.directClient,
+  projectCredential: 'environment',
+  proxyReason: 'unverified-installation-or-project',
   command, executable,
   installation: { registry: 'npm', packageName: '@earendil-works/pi-coding-agent', binary: 'pi' },
   supportsAttachments: true,
   modelLimits,
-  program({ context, env, home, remote, gateway: { gemini, messages, model, url, chat, token, headers } }) {
+  program({ context, env, home, remote, gateway }) {
+    const { gemini, messages, model, url, chat, token, headers } = gateway;
     const dir = join(home, '.pi', 'agent');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const save = (file: string, data: unknown) =>
       writeFileSync(join(dir, file), JSON.stringify(data), { mode: 0o600 });
     save('models.json', {
       providers: { octo: {
-        baseUrl: messages ? url.replace(/\/v1$/, '') : url, apiKey: token, headers, api: gemini ? 'google-generative-ai' : messages ? 'anthropic-messages' : chat ? 'openai-completions' : 'openai-responses',
+        baseUrl: messages ? url.replace(/\/v1$/, '') : url, apiKey: gateway.direct ? '${OCTO_KEY}' : token, headers, api: gemini ? 'google-generative-ai' : messages ? 'anthropic-messages' : chat ? 'openai-completions' : 'openai-responses',
         models: [{ id: model, name: model, input: ['text', 'image'], ...modelLimits }],
       } },
     });
@@ -89,13 +94,11 @@ export const pi: Driver = {
     const hook = join(dir, 'approval.mjs');
     writeFileSync(hook, approval, { mode: 0o600 });
     return {
-      command: command(),
-      args: [
+      ...client.launch(gateway, [
         '--mode', 'rpc', '--offline', '--no-approve', '--no-extensions', '-e', hook,
         ...(mcp ? ['-e', 'builtin:mcp'] : ['--no-mcp']),
         '--provider', 'octo', '--model', model, '--session-id', remote ?? context.nativeId!,
-      ],
-      env: { ...env, PI_CODING_AGENT_DIR: dir },
+      ], { ...env, PI_CODING_AGENT_DIR: dir }),
       codec: piCodec(),
     };
   },

@@ -49,6 +49,7 @@ export type Operation =
   | 'activate'
   | 'release'
   | 'links'
+  | 'environmentChanged'
   | 'catalog'
   | 'warmInput'
   | 'interestResult';

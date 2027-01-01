@@ -206,7 +206,7 @@ export const claudeAdapter: AgentDefinition = {
       const providerAt = performance.now();
       let provider = (
         await import("./providers.js")
-      ).claudeRuntimeProvider(context.session, context.environmentAccess);
+      ).claudeRuntimeProvider({...context.session,native_session_id:nativeId}, context.environmentAccess);
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
       if (context.inputTiming) context.inputTiming.providerMs = performance.now() - providerAt;
@@ -305,7 +305,7 @@ export const claudeAdapter: AgentDefinition = {
         preference={model:current.model,effort:''};
       }
       const nativeId=randomUUID();
-      let provider=(await import("./providers.js")).claudeRuntimeProvider(context.session,context.environmentAccess);
+      let provider=(await import("./providers.js")).claudeRuntimeProvider({...context.session,native_session_id:nativeId},context.environmentAccess);
       if(!provider&&!context.session.agent_environment_id)provider=(await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
       const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,undefined,
         provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories,context.platformToolInstructions,undefined,context.projectMoveBrief);
@@ -376,7 +376,7 @@ export const claudeAdapter: AgentDefinition = {
         throw Error("Claude managed session is missing project context");
       let provider = (
         await import("./providers.js")
-      ).claudeRuntimeProvider(context.session, context.environmentAccess);
+      ).claudeRuntimeProvider({...context.session,native_session_id:nativeId}, context.environmentAccess);
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
       const requested = context.engineTransfer?.preference ?? (!resume && context.session.created_by_user_id && context.session.id
@@ -436,7 +436,7 @@ function asyncObserve(
     if (closed) return;
     let provider = (
       await import("./providers.js")
-    ).claudeRuntimeProvider(context.session, context.environmentAccess);
+    ).claudeRuntimeProvider({...context.session,native_session_id:context.nativeId}, context.environmentAccess);
     if (!provider && !context.session.agent_environment_id)
       provider = (await import("./providers.js")).claudeNativeRuntimeProvider(
         context.environmentAccess,

@@ -1669,6 +1669,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const {id} = req.params;
     const receivedAt = performance.now() - reply.elapsedTime;
     const timing: Record<string, number> = {};
+    let directProtocol: string | undefined;
     const initial=getSession(id);
     if (!initial||!canAccessAgentSession(req.user!.id,initial)) return reply.code(404).send({error:'Session not found'});
     const clientId=req.body?.client_id;
@@ -1818,6 +1819,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
               projectAutomation ? {projectAutomation,immediate:true} :
               handoff ? {immediate:true} : afterCurrentTurn ? {afterCurrentTurn} : directBrowser ? {directBrowser} : undefined);
             timing.adapterMs = performance.now() - submitAt;
+            directProtocol = context.inputTiming?.directProtocol;
             if (context.inputTiming?.toolsMs != null) timing.toolsMs = context.inputTiming.toolsMs;
             if (context.inputTiming?.providerMs != null) timing.providerMs = context.inputTiming.providerMs;
             if (!native) channelReceipt?.(true);
@@ -1857,7 +1859,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       try{if(target&&notificationBoundary.length)settleNotificationsForInput(target,req.user!.id,notificationBoundary);}catch{req.log.warn({session_id:id},'Could not settle notifications after accepted input');}
       timing.totalMs = performance.now() - receivedAt;
       for (const key in timing) timing[key] = Math.round(timing[key] * 1000) / 1000;
-      req.log.info({ ...timing, status }, 'Agent input timing');
+      req.log.info({ ...timing, status, directProtocol }, 'Agent input timing');
       return reply.code(202).send({id,status:status==='queued'?'queued':'submitted',...(switchedNativeId?{guard_action:'brief',native_id:switchedNativeId}:{})});
     } catch(error) {
       recordInput?.((error as {submission?:string})?.submission==='rejected'?'failed':'unknown');

@@ -1,3 +1,4 @@
+import { nodeClient } from '../stdio/node-client.js';
 import { sessionExecutable } from '../management-store.js';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -12,16 +13,20 @@ import type { Json } from '../stdio/rpc.js';
 const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 
 const { command, executable } = sessionExecutable('deepseek', () => process.env.AGENTMANAGER_DSH_BIN || 'dsh');
+const client = nodeClient(command,'dsh','@deepseek-ai/dsh','0.4.0-rc.1','lib/bin.js','node24');
 export const deepSeek: Driver = {
   nativeMessages: true,
   nativeGemini: true,
-  proxyReason: 'inherited-credential-env',
+  directClient: client.directClient,
+  projectCredential: 'environment',
+  proxyReason: 'unverified-installation-or-project',
   command, executable,
   installation: { registry: 'npm', packageName: '@deepseek-ai/dsh', binary: 'dsh', nodeMajor: 24 },
   supportsAttachments: true,
   modelLimits,
   completedMessagesOnly: true,
-  program({ env, home, context, gateway: { gemini, messages, model, chat, url, token, headers } }) {
+  program({ env, home, context, gateway }) {
+    const { gemini, messages, model, url, chat, token, headers } = gateway;
     const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
     const servers = mcp
       ? {
@@ -67,16 +72,12 @@ export const deepSeek: Driver = {
       { id: 'mcp-manager', config: { servers } },
     ];
     writeFileSync(join(home, 'cordis.patch.yml'), JSON.stringify(profile), { mode: 0o600 });
-    return {
-      command: command(),
-      args: ['--profile', 'sdk'],
-      env: {
+    return client.launch(gateway,['--profile', 'sdk'], {
         ...env,
         DSH_HOME: home,
         OCTO_KEY: token,
         ...(mcp ? { OCTO_MCP: mcp.headers.Authorization.slice(7) } : {}),
-      },
-    };
+    });
   },
   async start(rpc, { context, gateway, remote }) {
     const hello = await rpc.call('initialize', {

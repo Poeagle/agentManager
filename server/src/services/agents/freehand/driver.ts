@@ -375,7 +375,8 @@ export const freehand: Driver = {
       const launch = [
         remote ?? '',
         JSON.stringify({
-          api_base: gateway.direct ? gateway.url : gateway.messages ? origin : origin + '/v1',
+          api_base: gateway.direct ? (gateway.messages ? gateway.url.replace(/\/v1$/, '') : gateway.url)
+            : gateway.messages ? origin : origin + '/v1',
           model: gateway.model,
           context_window: setup.contextWindow ?? null,
           auth: gateway.messages ? 'api_key' : 'none',

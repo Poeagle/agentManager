@@ -677,3 +677,245 @@ it('retains the directory for a targeted retry without disclosing upstream error
   expect((await probe('four')).json().models[0].model).toBe('four');
   expect(requests.slice(6)).toEqual(['four']);
 });
+
+it('selects the native Messages upstream for an authenticated Claude turn and replaces stale launches', async () => {
+  const { claudeRuntimeProvider, claudeProviderEnvironment } =
+    await import('../src/services/agents/claude/providers.js');
+  const { id: upstreamId } = (await write(upstream)).json().upstreams[0];
+  const payload = {
+    action: 'save_key',
+    upstreamId,
+    name: 'native',
+    fields: {
+      protocol: 'responses',
+      models: ['m', 'r'],
+      modelProtocols: JSON.stringify({ m: ['responses', 'anthropic_messages'] }),
+    },
+  };
+  const saved = (await write({ ...payload, apiKey: crypto.randomUUID() })).json();
+  const id = saved.upstreams[0].keys[0].id;
+  const session = { id: 'test', created_by_user_id: admin, agent_environment_id: 'claude-provider:_codex_' + id };
+  const runtime = claudeRuntimeProvider(session, () => true)!;
+  const env = await claudeProviderEnvironment(runtime, 'm');
+  const previousKey = runtime.direct?.('m')?.key;
+  expect(env?.ANTHROPIC_BASE_URL).toBe('https://example.invalid');
+  expect(!env?.ANTHROPIC_API_KEY && !env?.ANTHROPIC_AUTH_TOKEN).toBe(true);
+  expect((await claudeProviderEnvironment(runtime, 'r'))?.ANTHROPIC_BASE_URL).toContain('/api/claude-providers/');
+  expect((await write({ ...payload, id, apiKey: crypto.randomUUID() })).statusCode).toBe(200);
+  expect(!!previousKey && previousKey !== claudeRuntimeProvider(session, () => true)?.direct?.('m')?.key).toBe(true);
+});
+
+// Expected targets are explicit, independent of the protocol selector. The
+// same model ID is used everywhere so model-name guesses cannot pass.
+const R = 'responses',
+  C = 'chat_completions',
+  M = 'anthropic_messages',
+  G = 'gemini';
+const protocolMatrix = [
+  // Key default, per-model order, Codex, Claude, OpenCode/Pi/dsh, Freehand
+  [R, [], R, R, R, R],
+  [C, [], C, C, C, C],
+  [M, [], M, M, M, M],
+  [G, [], G, G, G, G],
+  [C, [M, R], R, M, M, M],
+  [M, [R, M], R, M, R, R],
+  [R, [C, M], C, M, C, C],
+  [M, [G, R], R, G, G, R],
+  [C, [G, M, R], R, M, G, M],
+] as const;
+
+it.each(protocolMatrix)(
+  'routing matrix for default %s and explicit %j',
+  async (protocol, order, codex, claude, multi, freehand) => {
+    const { agentContext, agentDescriptors } = await import('../src/services/agents/index.js');
+    const { codexEngineBaseUrl } = await import('../src/services/agents/codex/xai-responses.js');
+    const { claudeProviderEnvironment, claudeRuntimeProvider } =
+      await import('../src/services/agents/claude/providers.js');
+    const { openGateway } = await import('../src/services/agents/stdio/provider.js');
+    const { openCode } = await import('../src/services/agents/opencode/driver.js');
+    const { pi } = await import('../src/services/agents/pi/driver.js');
+    const { deepSeek } = await import('../src/services/agents/deepseek/driver.js');
+    const { freehand: host } = await import('../src/services/agents/freehand/driver.js');
+    const drivers = { opencode: openCode, pi, deepseek: deepSeek, freehand: host };
+    expect(
+      agentDescriptors()
+        .map((d) => d.id)
+        .sort(),
+    ).toEqual(['codex', 'claude', ...Object.keys(drivers)].sort());
+    const baseUrl = 'https://generativelanguage.googleapis.com/v1';
+    const upstreamId = (await write({ ...upstream, baseUrl })).json().upstreams[0].id;
+    const key = crypto.randomUUID();
+    const saved = await write({
+      action: 'save_key',
+      upstreamId,
+      initialize: [],
+      name: 'matrix',
+      apiKey: key,
+      fields: { protocol, models: ['m'], ...(order.length && { modelProtocols: JSON.stringify({ m: order }) }) },
+    });
+    expect(saved.statusCode).toBe(200);
+    const id = saved.json().keyId;
+    const binding = modelAccounts.bindingFor(id);
+    const session = { id: 't', created_by_user_id: admin, native_session_id: 'thread', agent_environment_id: binding };
+    const local = '/codex-providers/' + id + '/v1/responses';
+    const endpoints = {
+      [R]: '/responses',
+      [C]: '/chat/completions',
+      [M]: '/messages',
+      [G]: '/models/m:generateContent',
+    };
+    const destinations: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      const target = new URL(String(url));
+      if (target.hostname === '127.0.0.1' && target.pathname === '/api' + local) {
+        const result = await app.inject({
+          method: 'POST',
+          url: local,
+          headers: options!.headers as Record<string, string>,
+          payload: String(options!.body),
+        });
+        return new Response(result.body, { status: result.statusCode });
+      }
+      destinations.push(target.origin + target.pathname);
+      return Response.json({ error: { message: 'end' } }, { status: 400 });
+    });
+    const codexBase = codexEngineBaseUrl(id, apiSourceById(id)!.fields, 3210);
+    if (codex === R) expect(codexBase).toBe(baseUrl);
+    else {
+      expect(codexBase + '/responses').toBe('http://127.0.0.1:3210/api' + local);
+      await app.inject({
+        method: 'POST',
+        url: local,
+        headers: { authorization: 'Bearer ' + deriveAgentSecret('codex-responses-bridge:' + id) },
+        payload: { model: 'm', input: 'hello' },
+      });
+      expect(destinations.splice(0), 'Codex conversion, exactly one upstream attempt').toEqual([
+        baseUrl + endpoints[codex],
+      ]);
+    }
+    const alias = '_codex_' + id;
+    const provider = claudeRuntimeProvider(
+      { ...session, agent_environment_id: 'claude-provider:' + alias },
+      () => true,
+    )!;
+    const env = await claudeProviderEnvironment(provider, 'm');
+    if (claude === M && process.platform === 'linux') expect(env?.ANTHROPIC_BASE_URL + '/v1').toBe(baseUrl);
+    else {
+      expect(env?.ANTHROPIC_BASE_URL).toContain('/api/claude-providers/');
+      await app.inject({
+        method: 'POST',
+        url: '/claude-providers/' + alias + '/v1/messages',
+        headers: { 'x-api-key': deriveAgentSecret('claude-messages-bridge:' + alias) },
+        payload: { model: 'm', max_tokens: 32, messages: [{ role: 'user', content: 'hello' }] },
+      });
+      expect(destinations.splice(0), 'Claude bridge, exactly one upstream attempt').toEqual([
+        baseUrl + endpoints[claude],
+      ]);
+    }
+    for (const [agent, driver] of Object.entries(drivers)) {
+      const source = managedProviders(agent, modelAccounts).source;
+      const ctx = agentContext({ ...session, agent_id: agent });
+      expect(typeof driver.directClient, agent).toBe('function');
+      const target = agent === 'freehand' ? freehand : multi;
+      const conversion = agent === 'freehand' && target === G;
+      const upstream = source.route(binding, {
+        model: 'm',
+        nativeMessages: driver.nativeMessages,
+        nativeGemini: driver.nativeGemini,
+      });
+      expect(upstream.billing?.protocol, agent).toBe(target);
+      expect(!!upstream.delegated, agent).toBe(conversion);
+      for (const trusted of [true, false]) {
+        const gateway = await openGateway(
+          source,
+          ctx,
+          'm',
+          undefined,
+          undefined,
+          undefined,
+          () => admin,
+          driver.nativeMessages,
+          { ...driver, directClient: () => trusted },
+        );
+        try {
+          const input = gateway.messages ? M : gateway.gemini ? G : gateway.chat ? C : R;
+          expect(input, agent).toBe(conversion ? R : target);
+          const direct = trusted && !conversion;
+          expect(!!gateway.direct, agent).toBe(direct);
+          expect(gateway.url === baseUrl, agent).toBe(direct);
+          expect(!!gateway.token, agent).toBe(!direct);
+          expect(JSON.stringify(gateway).includes(key), agent).toBe(false);
+        } finally {
+          await gateway.close();
+        }
+      }
+      await expect(openGateway(source, ctx, 'disabled')).rejects.toThrow();
+      await expect(openGateway(source, { ...ctx, environmentAccess: () => false }, 'm')).rejects.toThrow();
+    }
+    expect(destinations).toEqual([]);
+  },
+);
+
+it('keeps same-protocol isolation for mixed Codex catalogs, nonstandard Claude roots and custom Gemini relays', async () => {
+  const { agentContext } = await import('../src/services/agents/index.js');
+  const { codexEngineBaseUrl } = await import('../src/services/agents/codex/xai-responses.js');
+  const { claudeProviderEnvironment, claudeRuntimeProvider } =
+    await import('../src/services/agents/claude/providers.js');
+  const { openGateway } = await import('../src/services/agents/stdio/provider.js');
+  const upstreamId = (await write({ ...upstream, baseUrl: 'https://example.invalid/custom' })).json().upstreams[0].id;
+  const saved = await write({
+    action: 'save_key',
+    upstreamId,
+    initialize: [],
+    name: 'mixed',
+    apiKey: crypto.randomUUID(),
+    fields: { models: ['r', 'm', 'g'], protocol: R, modelProtocols: JSON.stringify({ m: [M], g: [G] }) },
+  });
+  const id = saved.json().keyId;
+  const binding = modelAccounts.bindingFor(id);
+  expect(codexEngineBaseUrl(id, apiSourceById(id)!.fields, 3210)).toContain('/api/codex-providers/');
+  const session = { id: 't', created_by_user_id: admin, native_session_id: 'n', agent_environment_id: binding };
+  const provider = claudeRuntimeProvider(
+    { ...session, agent_environment_id: 'claude-provider:_codex_' + id },
+    () => true,
+  )!;
+  expect((await claudeProviderEnvironment(provider, 'm'))?.ANTHROPIC_BASE_URL).toContain('/api/claude-providers/');
+  const targets: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    targets.push(String(url));
+    return Response.json({ error: { message: 'end' } }, { status: 400 });
+  });
+  await app.inject({
+    method: 'POST',
+    url: '/codex-providers/' + id + '/v1/responses',
+    headers: { authorization: 'Bearer ' + deriveAgentSecret('codex-responses-bridge:' + id) },
+    payload: { model: 'r', input: 'hi' },
+  });
+  await app.inject({
+    method: 'POST',
+    url: '/claude-providers/_codex_' + id + '/v1/messages',
+    headers: { 'x-api-key': deriveAgentSecret('claude-messages-bridge:_codex_' + id) },
+    payload: { model: 'm', messages: [{ role: 'user', content: 'hi' }], max_tokens: 32 },
+  });
+  expect(targets).toEqual(['https://example.invalid/custom/responses', 'https://example.invalid/custom/messages']);
+  for (const agent of ['pi', 'deepseek', 'opencode']) {
+    const route = await openGateway(
+      managedProviders(agent, modelAccounts).source,
+      agentContext({ ...session, agent_id: agent }),
+      'g',
+      undefined,
+      undefined,
+      undefined,
+      () => admin,
+      true,
+      { nativeGemini: true, directClient: () => true, projectCredential: 'environment' },
+    );
+    try {
+      expect(route.gemini, agent).toBe(true);
+      expect(route.direct, agent).toBeUndefined();
+      expect(route.url, agent).toContain('/api/v1');
+    } finally {
+      await route.close();
+    }
+  }
+});

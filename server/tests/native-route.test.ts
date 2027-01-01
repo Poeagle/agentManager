@@ -18,6 +18,7 @@ it('sends host SDK requests to the bound upstream across reuse and recovery, nev
   const previous = config.port;
   const traces: unknown[] = [];
   const stop = routeDiagnostics((r) => traces.push(r.fields));
+  let reads = 0;
   let forwarded = 0,
     calls = 0,
     allowed = true,
@@ -62,7 +63,10 @@ it('sends host SDK requests to the bound upstream across reuse and recovery, nev
       choices: () => (allowed ? [{ id: 'provider:p', models: ['m'] }] : []),
       account: () => ({ id: 'a', kind: 'API' }),
       gatewayAliases: () => new Map(),
-      route: () => ({ key, baseUrl, chat: false }),
+      route: () => {
+        reads++;
+        return { key, baseUrl, chat: false };
+      },
     } as unknown as ModelSource;
     const context = {
       ...agentContext({
@@ -123,13 +127,16 @@ subprocess.check_call([sys.executable,'-I','-c','import os; assert not os.path.e
             const line = await Promise.race([once(child.stdout, 'data'), exit]);
             return String(line[0]).trim();
           };
+          const before = reads;
           expect(await send('m')).toBe('ok');
           if (cold) {
-            key = randomUUID();
             expect(await send('m')).toBe('ok');
             expect(await send('other')).toBe('denied');
+            expect(reads).toBe(before);
+            key = randomUUID();
+            expect(route.matchesProtocol()).toBe(false);
             allowed = false;
-            expect(await send('m')).toBe('denied');
+            expect(() => route.matchesProtocol()).toThrow();
             allowed = true;
           }
           child.stdin.end();
@@ -184,45 +191,43 @@ it('keeps the default Responses protocol even on previously special-cased models
   }
 });
 
-it.each(['messages', 'chat'])(
-  'preserves %s cache controls and only meters completed responses',
-  async (protocol) => {
-    const db = createTestDatabase();
-    const stop = routeDiagnostics(() => {});
-    const key = randomUUID();
-    const messages = protocol === 'messages';
-    const source = {
-      choices: () => [{ id: 'p', models: ['m'] }],
-      account: () => ({ id: 'a', kind: 'API' }),
-      gatewayAliases: () => new Map(),
-      route: () => ({ key, baseUrl: 'https://xindu.xyz/v1', chat: !messages, messages }),
-    } as unknown as ModelSource;
+it.each(['messages', 'chat'])('preserves %s cache controls and only meters completed responses', async (protocol) => {
+  const db = createTestDatabase();
+  const stop = routeDiagnostics(() => {});
+  const key = randomUUID();
+  const messages = protocol === 'messages';
+  const source = {
+    choices: () => [{ id: 'p', models: ['m'] }],
+    account: () => ({ id: 'a', kind: 'API' }),
+    gatewayAliases: () => new Map(),
+    route: () => ({ key, baseUrl: 'https://xindu.xyz/v1', chat: !messages, messages }),
+  } as unknown as ModelSource;
+  try {
+    (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+    const context = {
+      ...agentContext({ id: 'tab', agent_id: 'freehand', created_by_user_id: 'u', agent_environment_id: 'p' }),
+      nativeId: 'thread',
+    };
+    const turn = new TurnUsage();
+    const route = await openGateway(
+      source,
+      context,
+      'm',
+      () => turn,
+      undefined,
+      undefined,
+      () => 'u',
+      true,
+      { directClient: () => true },
+    );
     try {
-      (await import('../src/services/agents/model-pricing.js')).initModelPricing();
-      const context = {
-        ...agentContext({ id: 'tab', agent_id: 'freehand', created_by_user_id: 'u', agent_environment_id: 'p' }),
-        nativeId: 'thread',
-      };
-      const turn = new TurnUsage();
-      const route = await openGateway(
-        source,
-        context,
-        'm',
-        () => turn,
-        undefined,
-        undefined,
-        () => 'u',
-        true,
-        { directClient: () => true },
-      );
-      try {
-        const child = spawn(
-          'python3',
-          [
-            '-I',
-            '-B',
-            '-c',
-            `
+      const child = spawn(
+        'python3',
+        [
+          '-I',
+          '-B',
+          '-c',
+          `
 import runpy, sys, json, os
 channel = runpy.run_path('src/data/freehand_acp.py')['DirectChannel']()
 url = sys.argv[1]
@@ -253,30 +258,237 @@ for n in range(4):
     r.close(200,n < 3)
 assert len(sessions)==1
 `,
-            route.url + (messages ? '/v1/messages' : '/chat/completions'),
-          ],
-          { env: { PATH: process.env.PATH }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] },
-        );
-        const exit = once(child, 'close');
-        child.stderr.resume();
-        route.direct!(child.stdio[3] as Duplex);
-        expect((await exit)[0]).toBe(0);
-        expect(turn.progress('turn', null)).toMatchObject({
-          requests: 4,
-          complete: false,
-          tokens: {
-            input_tokens: 12090,
-            output_tokens: 12,
-            cached_input_tokens: 12000,
-          },
+          route.url + (messages ? '/messages' : '/chat/completions'),
+        ],
+        { env: { PATH: process.env.PATH }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] },
+      );
+      const exit = once(child, 'close');
+      child.stderr.resume();
+      route.direct!(child.stdio[3] as Duplex);
+      expect((await exit)[0]).toBe(0);
+      expect(turn.progress('turn', null)).toMatchObject({
+        requests: 4,
+        complete: false,
+        tokens: {
+          input_tokens: 12090,
+          output_tokens: 12,
+          cached_input_tokens: 12000,
+        },
+      });
+      expect(turn.last).toBeUndefined();
+    } finally {
+      await route.close();
+    }
+  } finally {
+    stop();
+    db.cleanup();
+  }
+});
+
+it.skipIf(process.platform !== 'linux').each(['pi', 'deepseek', 'opencode'])(
+  'launches %s with an upstream URL and a startup-only credential',
+  async (agent) => {
+    const db = createTestDatabase();
+    const { openCode } = await import('../src/services/agents/opencode/driver.js');
+    const { pi } = await import('../src/services/agents/pi/driver.js');
+    const { deepSeek } = await import('../src/services/agents/deepseek/driver.js');
+    const { mkdirSync, writeFileSync, readFileSync, symlinkSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const dir = join(db.dir, 'managed-tools');
+    const isOpen = agent === 'opencode';
+    const isPi = agent === 'pi',
+      driver = isOpen ? openCode : isPi ? pi : deepSeek;
+    const bin = isOpen ? 'opencode' : isPi ? 'pi' : 'dsh';
+    const pkg = isOpen ? 'opencode-linux-x64' : isPi ? '@earendil-works/pi-coding-agent' : '@deepseek-ai/dsh';
+    const entry = isOpen ? 'bin/opencode' : isPi ? 'dist/bundle/cli.js' : 'lib/bin.js';
+    const root = join(dir, 'node_modules', pkg);
+    const key = randomUUID();
+    const turn = new TurnUsage();
+    let requests = 0,
+      proxied = 0;
+    const proxy = createServer((_, res) => {
+      proxied++;
+      res.writeHead(500).end();
+    });
+    const upstream = createServer(async (req, res) => {
+      requests++;
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      if (req.headers.authorization !== 'Bearer ' + key || req.url !== '/v1/responses' || JSON.parse(raw).model !== 'm')
+        return res.writeHead(403).end();
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"type":"response.');
+      res.end('completed","response":{"id":"resp' + requests + '","usage":{"input_tokens":11,"output_tokens":4}}}\n\n');
+    });
+    const oldPort = config.port;
+    try {
+      (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+      for (const server of [proxy, upstream]) {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+      }
+      config.port = (proxy.address() as any).port;
+      const baseUrl = 'http://127.0.0.1:' + (upstream.address() as any).port + '/v1';
+      mkdirSync(join(dir, 'bin'), { recursive: true });
+      mkdirSync(join(root, entry, '..'), { recursive: true });
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify({
+          name: pkg,
+          version: isOpen ? '1.19.6' : isPi ? '1.12.0' : '0.4.0-rc.1',
+          bin: { [bin]: entry },
+        }),
+      );
+      writeFileSync(
+        join(root, entry),
+        `#!${process.execPath}
+const {spawnSync}=require('node:child_process');
+const fs=require('node:fs');
+(async()=>{
+ const pi=!!process.env.PI_CODING_AGENT_DIR;
+ const open=!!process.env.OPENCODE_CONFIG_CONTENT;
+ const cfg=JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || fs.readFileSync(pi?process.env.PI_CODING_AGENT_DIR+'/models.json':process.env.DSH_HOME+'/cordis.patch.yml','utf8'));
+ if(open)await import(cfg.plugin[0]);
+ const provider=open?cfg.provider.octo.options:pi?cfg.providers.octo:cfg.find(v=>v.id==='llm-pi-ai').config.providers.octo;
+ const name=pi?provider.apiKey.slice(2,-1):provider.apiKeyEnv;
+ if(!open && !process.env[name]) process.exit(2);
+ if((pi||open) && spawnSync(process.execPath,['-e','process.exit(process.env.OCTO_KEY?1:0)']).status)process.exit(3);
+ const send=model=>fetch((provider.baseUrl??provider.baseURL)+'/responses',{
+  method:'POST',body:JSON.stringify({model,stream:true}),headers:{authorization:'Bearer '+process.env[name]}
+ });
+ try{await send('other');process.exit(4)}catch{}
+ for(let i=0;i<2;i++) {
+  const result=await send('m');
+  if(!result.ok||!(await result.text()).includes('completed'))process.exit(5);
+ }
+ process.exit(0)
+})().catch(()=>process.exit(6));
+`,
+        { mode: 0o700 },
+      );
+      symlinkSync(join(root, entry), join(dir, 'bin', bin));
+      mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true });
+      symlinkSync(process.execPath, join(dir, 'node_modules', '.bin', 'node'));
+      expect(driver.directClient?.()).toBe(true);
+      const context = {
+        ...agentContext({ id: 't', agent_id: agent, created_by_user_id: 'u', agent_environment_id: 'p' }),
+        nativeId: 'thread',
+      };
+      const source = {
+        choices: () => [{ id: 'p', models: ['m'] }],
+        account: () => ({ id: 'a', kind: 'API' }),
+        route: () => ({ key, baseUrl, chat: false }),
+      } as unknown as ModelSource;
+      const route = await openGateway(
+        source,
+        context,
+        'm',
+        () => turn,
+        undefined,
+        undefined,
+        () => 'u',
+        true,
+        driver,
+      );
+      try {
+        const program = await driver.program({
+          context,
+          env: { PATH: process.env.PATH!, XDG_CONFIG_HOME: db.dir },
+          home: db.dir,
+          gateway: route,
+        } as any);
+        const file = isOpen
+          ? program.env.OPENCODE_CONFIG_CONTENT
+          : readFileSync(join(db.dir, isPi ? '.pi/agent/models.json' : 'cordis.patch.yml'), 'utf8');
+        expect(file.includes(key) || program.args.join(' ').includes(key)).toBe(false);
+        expect(file.includes(baseUrl) && (isOpen || file.includes('OCTO_KEY'))).toBe(true);
+        expect(isOpen ? !JSON.stringify(program.env).includes(key) : program.env.OCTO_KEY === key).toBe(true);
+        const child = spawn(program.command, program.args, {
+          cwd: db.dir,
+          env: program.env,
+          stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
         });
-        expect(turn.last).toBeUndefined();
+        const exit = once(child, 'close');
+        try {
+          child.stdout.resume();
+          child.stderr.resume();
+          program.control!(child.stdio[3] as Duplex);
+          expect((await exit)[0]).toBe(0);
+        } finally {
+          child.kill();
+          await exit;
+        }
+        expect({ requests, proxied }).toEqual({ requests: 2, proxied: 0 });
+        expect(turn.progress('t', null)).toMatchObject({ requests: 2, complete: true, tokens: { total_tokens: 30 } });
       } finally {
         await route.close();
       }
     } finally {
-      stop();
+      config.port = oldPort;
+      for (const server of [proxy, upstream])
+        if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
       db.cleanup();
     }
   },
 );
+
+it('retires an idle direct client on a key change without launching a replacement on observation', async () => {
+  const db = createTestDatabase();
+  const { Runtime } = await import('../src/services/agents/stdio/runtime.js');
+  const { environmentAccessChanged } = await import('../src/services/agents/environment-access.js');
+  const { initModelPricing } = await import('../src/services/agents/model-pricing.js');
+  initModelPricing();
+  let key = randomUUID(),
+    starts = 0,
+    allowed = true;
+  const context = {
+    ...agentContext({ id: 't', agent_id: 'freehand', created_by_user_id: 'u', agent_environment_id: 'p' }),
+    nativeId: 'thread',
+    projectPath: db.dir,
+  };
+  const source = {
+    choices: () => (allowed ? [{ id: 'p', models: ['m'] }] : []),
+    account: () => ({ id: 'a', kind: 'API' }),
+    route: () => ({ key, baseUrl: 'https://example.invalid/v1', chat: false }),
+  } as unknown as ModelSource;
+  const driver = {
+    directClient: () => true,
+    nativeMessages: true,
+    program: ({ gateway }: any) => {
+      starts++;
+      return { command: process.execPath, args: ['-e', 'process.stdin.resume();'], control: gateway.direct, env: {} };
+    },
+    start: async () => 'thread',
+  };
+  const journal = { home: db.dir, page: () => ({ messages: [] }), bind() {}, close() {} };
+  const runtime = new Runtime(
+    driver as any,
+    source,
+    context,
+    journal as any,
+    'm',
+    '',
+    () => {},
+    () => undefined,
+  );
+  try {
+    await runtime.start(undefined, 'u');
+    expect(runtime.isBlank()).toBe(true);
+    environmentAccessChanged();
+    expect(runtime.isBlank()).toBe(true);
+    key = randomUUID();
+    environmentAccessChanged();
+    expect(runtime.isBlank()).toBe(false);
+    expect(starts).toBe(1);
+    await runtime.start(undefined, 'u');
+    expect(starts).toBe(2);
+    allowed = false;
+    environmentAccessChanged();
+    expect(runtime.isBlank()).toBe(false);
+    await expect(runtime.start(undefined, 'u')).rejects.toThrow();
+    expect(starts).toBe(2);
+  } finally {
+    await runtime.close();
+    db.cleanup();
+  }
+});

@@ -223,6 +223,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
           method: 'POST', headers: {
             authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
             accept: body.stream ? 'text/event-stream' : 'application/json',
+            ...(useResponsesBridge ? {'x-octo-messages-target': protocol} : {}),
             ...(trace && useResponsesBridge ? {'x-octo-model-request':trace.modelRequestId} : {}),
             ...(affinity && upstreamSessionHeaders(affinity)),
           },

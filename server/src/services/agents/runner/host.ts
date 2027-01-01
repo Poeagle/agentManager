@@ -3,13 +3,13 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { config } from '../../../config.js';
 import { agentDescriptors, getAgent, receiveModelCatalog } from '../index.js';
 import type { AgentConnection, AgentContext, IdleLaunch, IdleLaunchScope } from '../types.js';
-import { canUseSessionEnvironment } from '../environment-access.js';
+import { canUseSessionEnvironment, environmentAccessChanged } from '../environment-access.js';
 import { AgentQueueOccupiedError, AgentSubmissionError } from '../submission.js';
 import { modelLinks } from '../model-gateway.js';
 import { endpoint, limit, methods, send, type Call, type Method, type RunnerTiming } from './protocol.js';
 
 function restore(c: AgentContext) {
-  // Authority is evaluated against the current database on every model call.
+  // Rebuild the live authorization callback for launches, reuse and proxy requests.
   // Functions never travel through IPC.
   if (c.inputTiming) c.inputTiming.receivedAt -= performance.timeOrigin;
   const actor = c.actorUserId || c.session.created_by_user_id;
@@ -54,6 +54,7 @@ function bind(socket: WebSocket, busy: (delta: number) => void) {
     for (const id of leases.keys()) release(id);
   });
   async function execute({ id, agent, op, args, context }: Call) {
+    if (op === 'environmentChanged') return environmentAccessChanged(true);
     if (op === 'catalog') return receiveModelCatalog(...(args as Parameters<typeof receiveModelCatalog>));
     if (op === 'links') return modelLinks();
     const adapter = getAgent(agent);

@@ -301,12 +301,20 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const sharedKey=providerId.startsWith('_key_')||!!provider?.fields.upstreamId;
     if(sharedKey&&(!provider?.enabled||!Array.isArray(provider.fields.models)||!provider.fields.models.includes(request.body?.model)))
       return reply.code(403).send({error:{message:'Key 或模型不可用',type:'invalid_request_error'}});
-    const selectedProtocol = provider && protocolSelector(provider.fields,'responses')(request.body?.model);
+    // An intermediate Responses envelope must not change a Messages client's
+    // choice. Verify its target against the current declaration after auth.
+    const messagesTarget = request.headers['x-octo-messages-target'];
+    const selectedProtocol = provider && protocolSelector(provider.fields,messagesTarget ? 'messages' : 'responses')(request.body?.model);
+    if (messagesTarget && (messagesTarget !== selectedProtocol ||
+        (messagesTarget !== 'gemini' && messagesTarget !== 'responses')))
+      return reply.code(409).send({error:{message:'模型协议已变化',type:'invalid_request_error'}});
     const cacheKey = request.body?.prompt_cache_key;
     const identity = modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '');
     const scoped = identity ? keyDigest(JSON.stringify([providerId, request.body?.model, identity])) : undefined;
     const trace = traceRoute(reply.raw,{agent:'responses',provider:'provider:'+providerId,model:request.body?.model,
-      reason:isXaiResponsesHost(String(provider?.fields.baseUrl)) ? 'tool-schema' : 'shared-engine-credential',
+      reason:isXaiResponsesHost(String(provider?.fields.baseUrl)) ? 'tool-schema'
+        : provider && Array.isArray(provider.fields.models) && provider.fields.models.some(model =>
+          protocolSelector(provider.fields,'responses')(model) !== 'responses') ? 'mixed-engine-catalog' : 'shared-engine-credential',
       session:identity,affinity:scoped,parent:request.headers['x-octo-model-request'],input:'responses',output:selectedProtocol ?? 'responses',payload:request.body ?? {}},
       (fields,message)=>request.log.info(fields,message));
     if (provider && selectedProtocol==='anthropic_messages') {

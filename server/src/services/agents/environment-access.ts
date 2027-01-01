@@ -75,13 +75,17 @@ export function canControlEnvironment(id:string,userId:string,agentId:string):bo
  return canUseAdapterEnvironment(agentId,id,userId,'control');
 }
 
-const environmentListeners=new Set<()=>void>();
-export function environmentAccessChanged():void {for(const listener of [...environmentListeners])listener();}
+const environmentListeners=new Set<(remote:boolean)=>void>();
+export function onEnvironmentChange(check:(remote:boolean)=>void) {
+  environmentListeners.add(check);
+  return () => { environmentListeners.delete(check); };
+}
+export function environmentAccessChanged(remote=false):void {for(const listener of [...environmentListeners])listener(remote);}
 export function watchSessionEnvironment(sessionId:string,userId:string,onChanged:()=>void):()=>void {
  const read=()=>getDb().prepare('SELECT agent_id,cli_type,agent_environment_id,native_session_id FROM sessions WHERE id=?').get(sessionId) as {agent_id:string|null;cli_type:string|null;agent_environment_id:string|null;native_session_id:string|null}|undefined;
  const original=read();
  const check=()=>{const next=read();if(!next||isRetiredEnvironment(next.agent_environment_id)||!canUseSessionEnvironment(next,userId)||next.agent_environment_id!==original?.agent_environment_id||next.native_session_id!==original?.native_session_id)onChanged();};
- environmentListeners.add(check);return ()=>{environmentListeners.delete(check);};
+ return onEnvironmentChange(check);
 }
 
 export function managedEnvironments() {

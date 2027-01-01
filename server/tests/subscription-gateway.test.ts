@@ -227,7 +227,11 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
         ...agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user, agent_environment_id: binding }),
         nativeId,
       };
-      const gateway = await openGateway(source, context, model, undefined, undefined, () => 'high');
+      const gateway = await openGateway(source, context, model, undefined, undefined, () => 'high',
+        () => user, true, { directClient: () => true, nativeGemini: agent !== 'freehand' });
+      expect(gateway.direct, agent).toBeUndefined();
+      expect(gateway.credential, agent).toBeUndefined();
+      expect(gateway.url, agent).not.toContain('chatgpt.com');
       try {
         if (revoked) deny();
         const r = await post(gateway.url + '/responses', {
@@ -327,6 +331,7 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
     )
     .run(user, env);
   const provider = claudeRuntimeProvider(session, undefined, { materializeNative: false })!;
+  expect(provider.direct?.(model)).toBeUndefined();
   const grant=provider.bindMessages!(model);
   const pi=await openGateway(managedProviders('pi',modelAccounts).source,{
     ...agentContext({id:'pi',agent_id:'pi',created_by_user_id:user,agent_environment_id:binding}),nativeId:'pi-native'
@@ -520,7 +525,10 @@ it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
       const gateway=await openGateway(source,{
         ...agentContext({id:'tab',agent_id:agent,created_by_user_id:user,agent_environment_id:selected!.id}),
         nativeId:'fixture',projectPath:db.dir,
-      },id+'-test',()=>turn,undefined,undefined,()=>user);
+      },id+'-test',()=>turn,undefined,undefined,()=>user,true,
+        {directClient:()=>true,nativeGemini:agent!=='freehand'});
+      expect(gateway.direct,agent+' '+id).toBeUndefined();
+      expect(gateway.credential,agent+' '+id).toBeUndefined();
       try {
         for(let repeat=0;repeat<2;repeat++){
           const response=await post(gateway.url+'/responses',{
@@ -572,3 +580,13 @@ it.each(['pi','opencode','deepseek','freehand'])('applies internal forwarding ed
     expect(upstream).toHaveBeenCalledOnce();
   } finally { await gateway.close(); }
 },30000);
+
+it('keeps the native Codex and Claude account bindings outside shared Key transport', async () => {
+  const {engineForEnvironment} = await import('../src/services/agents/codex/environments.js');
+  const {claudeProviderForEnvironment, claudeProviderEnvironment} = await import('../src/services/agents/claude/providers.js');
+  const engine=await engineForEnvironment('native');
+  expect(engine.environmentId).toBe('native');
+  expect(engine.provider).toBeUndefined();
+  expect(await claudeProviderEnvironment(claudeProviderForEnvironment('anthropic'),'demo')).toBeUndefined();
+  expect(upstream).not.toHaveBeenCalled();
+});
