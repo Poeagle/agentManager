@@ -18,7 +18,7 @@
 .wallet-usage dt { color: var(--text-secondary); }
 .wallet-usage dd { margin: 0; }
 .wallet-usage summary { cursor: pointer; padding-block: 4px; }
-.wallet-usage .wallet-usage-table { overflow: auto; max-height: 62dvh; }
+.wallet-usage .wallet-usage-table { overflow: auto; max-height: 62dvh; padding-bottom: 1px; }
 .wallet-usage .wallet-usage-table .data-table { width: 100%; table-layout: auto; min-width: max-content; white-space: nowrap; }
 .wallet-usage .wallet-usage-table :is(th,td):not(:first-child) { text-align: right; }
 .wallet-usage details { min-width: 0; }

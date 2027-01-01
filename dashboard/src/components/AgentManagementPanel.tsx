@@ -460,7 +460,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   const balance = enabled && account && row.balanceId ? <account.AccountBalance
     mode={row.authMode} id={row.balanceId} phone={phone} readOnly={readOnly}/> : null;
   const action = readOnly ? '查看' : '编辑';
-  const name = provider?.name ?? row.name;
+  const name = library?.displayName || provider?.name || row.name;
   const label = action+' '+name+' · '+agent.label;
   const state = <span className="agent-provider-status" title={enabled ? provider?.statusText : undefined}>
     <span className={`agent-management-dot ${enabled ? statusTone(provider?.status ?? (row.environment?.auth_mode ? 'ready' : 'unknown')) : 'unknown'}`}/>{status}
@@ -473,6 +473,14 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     </div>
     : provider ? <ProviderModelsExpansion agentId={agentId} imagesInNativeConfig={editors?.imagesInNativeConfig} provider={provider} detected={[]} readOnly={readOnly||!canOpen} onChanged={onChanged}/> : null);
   const modelLabel = `Provider ${name} 的模型`;
+  if(library?.needsSetup){
+    return <tr className="library-setup"><td colSpan={library.columnCount}>
+      <div className="library-summary">
+        <span>{name}</span>{state}
+        <TableActions><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{action}</TableActionButton></TableActions>
+      </div>
+    </td></tr>;
+  }
   if(library && phone)return <PhoneKeyRow row={library} expanded={expanded} toggle={onToggle}
     balance={balance} rate={rateButton} actions={<button type="button" aria-label={label} disabled={!canOpen} onClick={onOpen}>{action}</button>}>
     {models}
@@ -481,14 +489,14 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     <tr className="library-row">
       <td title={name}><span>{name}</span></td>
       <td>{library.protocol}</td>
-      <td>{library.account||'—'}</td><UpstreamGroupCell group={library.group}/>
+      <UpstreamGroupCell group={library.group}/>
       <td title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</td>
       <td className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</td>
       <td>{state}</td><td className="agent-provider-balance">{balance??'—'}</td>
       <KeyUsageCells row={library}/>
       <td><TableActions><TableActionButton aria-label={(expanded?'收起':'展开')+modelLabel} aria-expanded={expanded} onClick={onToggle}>{expanded?'收起':'查看'}</TableActionButton><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{!readOnly&&<Pencil size={12}/>}{action}</TableActionButton></TableActions></td>
     </tr>
-    {expanded&&<TableDetailRow columnCount={library.columnCount}><WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
+    {expanded&&<TableDetailRow columnCount={library.columnCount}>{library.account&&<div>上游账号：{library.account}</div>}<WalletUsageDetails name={name} data={library.info}/>{models}</TableDetailRow>}
   </>;
   if (phone) return <>
     <tr className="phone-account-row">
@@ -646,7 +654,10 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
         onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
         onOpen={()=>setDialog({type:'edit',row,accountDetails:readOnly||row.authMode==='account'||row.environment?.kind==='account'})}/>;
   const entries=table.rows.map(row=>entry(row));
-  const legacy=rows.filter(isApi).map(row=>({id:row.key,provider:row.provider!,origin:row.state.agent.label,status:rowStatus(row),balanceId:row.balanceId,content:(key:KeyData)=>entry(row,key)}));
+  const legacy=rows.filter(isApi).map(row=>({
+    id:row.key, provider:row.provider!, origin:row.state.agent.label, status:rowStatus(row),
+    balanceId:row.balanceId, content:(key:KeyData)=>entry(row,key),
+  }));
   const emptyMessage = pageRows.length ? '没有符合筛选条件的 Provider' : '暂无配置';
   const add = catalog.isPending || !catalogs.length ? undefined : ()=>setDialog({type:'add',agentId:catalogs[0].id,kind:'account'});
   const pages=<div className="agent-management-tabs" role="tablist" aria-label="Agent 配置页面">

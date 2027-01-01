@@ -566,6 +566,8 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await expect(rows).toHaveCount(6);
   await expect(rows.nth(0).getByRole('button',{name:/收起上游/})).toHaveText('xindu');
   await expect(rows.nth(4).getByRole('button',{name:/收起上游/})).toHaveText('deepseek');
+  await expect(rows.first().getByRole('cell')).toHaveCount(1);
+  await expect(rows.nth(1)).toContainText('2.18K');
   await expect(rows.nth(1)).toContainText('$13.0768');
   for(const [index,wire] of [[1,'Responses'],[2,'Claude'],[3,'Gemini'],[5,'Chat']] as const){
     await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(wire);
@@ -579,7 +581,7 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await expect(table.getByRole('columnheader',{name:'今日费用'})).toHaveCSS('font-weight','500');
   for(const width of [1603,1550,1280,960]){
     await page.setViewportSize({width,height:840});
-    await expect(rows.last().getByRole('cell')).toHaveCount(12);
+    await expect(rows.last().getByRole('cell')).toHaveCount(11);
     const bodySize=await rows.last().getByRole('cell').nth(1).evaluate(el=>getComputedStyle(el).fontSize);
     for(const name of [rows.nth(4).getByText('deepseek',{exact:true}),rows.last().getByRole('cell').first().getByText('deepseek-flash')]){
       await expect(name).toHaveCSS('font-size',bodySize);
@@ -596,7 +598,7 @@ test('shares a single header and one line per upstream and Key across mixed prot
     // A sticky action cell can cover a price without overflowing the price cell itself.
     const cells=rows.nth(1).getByRole('cell');
     const actions=await cells.last().boundingBox();
-    for(const index of [9,10]){
+    for(const index of [8,9]){
       const amount=cells.nth(index).locator(':scope > span');
       await expect(amount).toBeInViewport({ratio:1});
       const rect=await amount.boundingBox();

@@ -595,6 +595,37 @@ it('edits an old shared Key once without showing or restarting the backing engin
  expect(api.agentManagement.providerActionStream).not.toHaveBeenCalled();
 });
 
+it('separates upstream summaries from Key columns and keeps optional account names in details',async()=>{
+ const key={...provider,fields:[...provider.fields,{key:'account',label:'账号',type:'text' as const,value:'billing-team'}],sources:['codex:fixture']};
+ const upstream={id:'shared',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[key]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ client.setQueryData(['codex-engine-balance','provider:fixture'],{status:'available',amount:1,accountName:'reported-owner'});
+ mount();
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ expect(table.queryByRole('columnheader',{name:'账号'})).toBeNull();
+ expect(table.getByRole('columnheader',{name:'Key 名称'})).toBeVisible();
+ const parent=within(table.getByRole('button',{name:'收起上游 Gateway'}).closest('tr')!);
+ expect(parent.getAllByRole('cell')).toHaveLength(1);
+ expect(parent.getByText(upstream.baseUrl)).toBeVisible();
+ expect(parent.getByText('1 / 1 启用')).toBeVisible();
+ expect(table.queryByText('billing-team')).toBeNull();
+ fireEvent.click(table.getByRole('button',{name:'展开Fixture API 用量与详情'}));
+ expect(table.getByText('billing-team')).toBeVisible();
+ expect(table.getByText('reported-owner')).toBeVisible();
+});
+
+it('shows a named setup row instead of empty Key fields for an unnamed engine without an address',async()=>{
+ const blank={...provider,name:'',status:'warning' as const,defaultModel:'',models:[],fields:provider.fields.filter(f=>f.key==='envKey')};
+ provider=blank;state={...state,providers:[provider]};
+ mount();
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ const row=table.getAllByRole('row').at(-1)!;
+ expect(row).toHaveTextContent('Codex');
+ expect(row).not.toHaveTextContent('—');
+ expect(within(row).getByRole('button',{name:/编辑.*Codex/})).toBeEnabled();
+ expect(table.queryByText(/1 \/ 1 启用/)).toBeNull();
+});
+
 it('sorts and filters upstream keys by the displayed costs and keeps the usage rows with their Key',async()=>{
  const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
   {...provider,sources:['codex:fixture']},{...provider,id:'small',name:'Small API',sources:['pi:small']}]};

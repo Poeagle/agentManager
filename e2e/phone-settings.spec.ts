@@ -189,7 +189,7 @@ for (const shell of [false, true]) {
           page.once('dialog',dialog=>dialog.accept());
           await editor.getByRole('button',{name:'关闭新增上游'}).tap();
           const group=content.getByRole('table',{name:'上游与 Key'});
-          await expect(group.getByRole('columnheader')).toHaveText(['上游 / Key','协议','余额','请求','今日费用','操作']);
+          await expect(group.getByRole('columnheader')).toHaveText(['Key 名称','协议','余额','请求','今日费用','操作']);
           const gateway=group.getByRole('button',{name:/gateway.invalid/}).first();
           const atlas=group.getByRole('row').filter({hasText:'Atlas'}).first();
           await expect(atlas).toContainText('$91.10');

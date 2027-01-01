@@ -1,3 +1,4 @@
+import { formatUsageTokens } from './usage-report-data';
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import { upstreamName } from '../lib/upstream-name';
@@ -522,7 +523,8 @@ export function UpstreamLibrary({
   );
 }
 
-function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance, duplicate?: number) {
+function keyData(entry: Entry & { parent: Group }, columnCount: number, info?: CodexEngineBalance) {
+  const { provider: p, duplicate } = entry;
   const account = field(p, 'account') || info?.accountName;
   const group = field(p, 'group') || info?.groupName;
   const rate = info?.upstreamRate ?? (field(p, 'providerRateMultiplier') || undefined);
@@ -542,7 +544,7 @@ function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance,
       ? '—'
       : <span>{info?.currency === 'USD' ? '$' : info?.currency}
           {metricText(n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }), metric==='limit'?undefined:metricColor(metric,n))}</span>;
-  const count = (n?: number | null) => (n == null ? '—' : <span>{metricText(n.toLocaleString('en-US'), metricColor('requests',n))}</span>);
+  const count = (n?: number | null) => (n == null ? '—' : <span>{metricText(formatUsageTokens(n), metricColor('requests',n))}</span>);
   const wire = field(p, 'protocol') || p.kind;
   const protocol =
     wire === 'anthropic_messages' || wire === 'messages'
@@ -556,7 +558,10 @@ function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance,
             : '—';
   return {
     provider: p,
-    displayName: duplicate ? p.name + ' · ' + duplicate : p.name,
+    displayName: duplicate ? p.name + ' · ' + duplicate : p.name.trim() || entry.origin || '未命名 Key',
+    needsSetup: !!entry.content && !entry.parent.baseUrl && !p.defaultModel && !p.models.length &&
+      !account && !group && !rate && info?.amount == null && info?.todayRequests == null &&
+      info?.todayActualCost == null && info?.totalActualCost == null,
     columnCount,
     info,
     account,
@@ -571,9 +576,8 @@ function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance,
 
 export type KeyData = ReturnType<typeof keyData>;
 const columns: TableColumn<KeyData & { entry: Entry & { parent: Group } }>[] = [
-  { key: 'name', title: '上游 / Key', value: (r) => r.provider.name },
+  { key: 'name', title: 'Key 名称', value: (r) => r.displayName },
   { key: 'protocol', title: '协议', value: (r) => r.protocol },
-  { key: 'account', title: '账号', value: (r) => r.account },
   { key: 'group', title: '分组', value: (r) => r.group },
   { key: 'model', title: '默认模型', value: (r) => r.provider.defaultModel },
   { key: 'rate', title: '倍率', value: (r) => r.rate, kind: 'number', filterMode: 'range' },
@@ -635,7 +639,7 @@ function KeyTable({
   const byId = new Map(ids.map((id, i) => [id, balances[i].data]));
   const rows = entries.map((entry, index) => {
     const binding = bindings[index];
-    const key = keyData(entry.provider, columnCount, binding ? byId.get(binding) : undefined, entry.duplicate);
+    const key = keyData(entry, columnCount, binding ? byId.get(binding) : undefined);
     return { entry, ...key, status: entry.status ?? key.status };
   });
   const table = useTableModel(rows, columns);
@@ -664,7 +668,7 @@ function KeyTable({
         header={
           phone ? (
             <>
-              <th>上游 / Key</th>
+              <th>Key 名称</th>
               <th>协议</th>
               <th>余额</th>
               <th className="phone-request">请求</th>
@@ -691,48 +695,42 @@ function KeyTable({
           return (
             <Fragment key={g.baseUrl}>
               <tr className="library-parent">
-                <td colSpan={phone ? 2 : 1}>
-                  <button
-                    type="button"
-                    className="library-toggle"
-                    title={g.name + ' · ' + g.baseUrl}
-                    aria-label={(expanded ? '收起' : '展开') + '上游 ' + g.name}
-                    aria-expanded={expanded}
-                    onClick={() => toggle(g.baseUrl)}
-                  >
-                    <ChevronDown size={15} />
-                    <span>{name}</span>
-                  </button>
-                </td>
-                {!phone && (
-                  <td colSpan={5} title={g.baseUrl}>
-                    {g.baseUrl}
-                  </td>
-                )}
-                <td>{phone ? count : count + ' 启用'}</td>
-                {phone && <td className="phone-request" />}
-                {!phone && <td colSpan={4} />}
-                <td colSpan={phone ? 2 : 1}>
-                  {!readOnly && g.baseUrl && (
-                    <TableActions>
-                      <TableActionButton
-                        aria-label={'编辑上游 ' + g.name}
-                        onClick={() => open({ type: 'upstream', group: g })}
-                      >
-                        {phone ? <Pencil size={15} /> : '编辑'}
-                      </TableActionButton>
-                      <TableActionButton aria-label="添加 Key" onClick={() => open({ type: 'key', group: g })}>
-                        {phone ? (
-                          <>
-                            <Plus size={14} />
-                            Key
-                          </>
-                        ) : (
-                          '添加 Key'
-                        )}
-                      </TableActionButton>
-                    </TableActions>
-                  )}
+                <td colSpan={columnCount}>
+                  <div className="library-summary">
+                    <button
+                      type="button"
+                      className="library-toggle"
+                      title={g.name + ' · ' + g.baseUrl}
+                      aria-label={(expanded ? '收起' : '展开') + '上游 ' + g.name}
+                      aria-expanded={expanded}
+                      onClick={() => toggle(g.baseUrl)}
+                    >
+                      <ChevronDown size={15} />
+                      <span>{name}</span>
+                    </button>
+                    {g.baseUrl && !phone && <span className="library-address" title={g.baseUrl}>{g.baseUrl}</span>}
+                    {g.baseUrl && <span className="library-enabled">{phone ? count : count + ' 启用'}</span>}
+                    {!readOnly && g.baseUrl && (
+                      <TableActions>
+                        <TableActionButton
+                          aria-label={'编辑上游 ' + g.name}
+                          onClick={() => open({ type: 'upstream', group: g })}
+                        >
+                          {phone ? <Pencil size={15} /> : '编辑'}
+                        </TableActionButton>
+                        <TableActionButton aria-label="添加 Key" onClick={() => open({ type: 'key', group: g })}>
+                          {phone ? (
+                            <>
+                              <Plus size={14} />
+                              Key
+                            </>
+                          ) : (
+                            '添加 Key'
+                          )}
+                        </TableActionButton>
+                      </TableActions>
+                    )}
+                  </div>
                 </td>
               </tr>
               {expanded &&
@@ -798,7 +796,8 @@ function KeyRow({
   const aliases = p.aliases?.filter((v) => v !== p.name);
   const detail: [string, ReactNode][] = [
     ['上游 Key 名称', info?.keyName !== p.name ? info?.keyName : null],
-    ['上游账号', info?.accountName !== account ? info?.accountName : null],
+    ['上游账号', phone ? null : account],
+    ['上游返回账号', info?.accountName !== account ? info?.accountName : null],
     ['上游分组', info?.groupName !== group ? info?.groupName : null],
     ['计费方案', info?.planName],
     ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
@@ -890,7 +889,6 @@ function KeyRow({
             <span>{displayName}</span>
           </td>
           <td>{row.protocol}</td>
-          <td title={account}>{account || '—'}</td>
           <UpstreamGroupCell group={group} />
           <td title={p.models.join(' · ')}>{p.defaultModel || '—'}</td>
           <td title={info?.upstreamRate != null ? '上游返回的倍率' : '已配置倍率'}>
@@ -1004,10 +1002,10 @@ export function PhoneKeyRow({
               <dt>倍率</dt>
               <dd>{rate ?? (row.rate == null ? '—' : row.rate + '×')}</dd>
             </div>
-            <div>
-              <dt>账号</dt>
-              <dd>{row.account || '—'}</dd>
-            </div>
+            {row.account && <div>
+              <dt>上游账号</dt>
+              <dd>{row.account}</dd>
+            </div>}
             <div>
               <dt>分组</dt>
               <dd>{row.group || '—'}</dd>
