@@ -282,17 +282,19 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       expect(identity.get('x-codex-beta-features')).toBe('remote_compaction_v2');
       expect(body.prompt_cache_key).not.toBe('random-client-value');
       expect(identity.get('conversation_id')).toBe(body.prompt_cache_key);
-      expect(identity.get('session_id')).toBe(identity.get('session-id'));
-      expect(identity.get('thread-id')).toBe(identity.get('x-client-request-id'));
-      expect(identity.get('x-codex-window-id')).toBe(identity.get('thread-id') + ':0');
+      // Only the underscore session headers reach this upstream endpoint.
+      expect(identity.get('session_id')).toBe(body.prompt_cache_key);
+      expect(identity.get('session-id')).toBeNull();
+      expect(identity.get('thread-id')).toBeNull();
+      expect(identity.get('x-client-request-id')).toBeNull();
+      expect(identity.get('openai-beta')).toBeNull();
       expect(identity.get('x-codex-installation-id')).toBe(body.client_metadata['x-codex-installation-id']);
       expect(body.client_metadata).toEqual({
         'x-codex-installation-id': expect.any(String),
-        session_id: identity.get('session_id'),
-        thread_id: identity.get('thread-id'),
+        session_id: JSON.parse(identity.get('x-codex-turn-metadata')!).session_id,
+        thread_id: JSON.parse(identity.get('x-codex-turn-metadata')!).thread_id,
         turn_id: JSON.parse(identity.get('x-codex-turn-metadata')!).turn_id,
         'x-codex-window-id': identity.get('x-codex-window-id'),
-        'x-codex-turn-metadata': identity.get('x-codex-turn-metadata'),
       });
       return body.prompt_cache_key;
     });
@@ -310,8 +312,11 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     expect(turns[0].thread_id).toBe(turns[1].thread_id);
     expect(turns[0].thread_id).not.toBe(turns[2].thread_id);
     expect(new Set(turns.map((turn) => turn.turn_id)).size).toBe(3);
-    expect(turns[0].session_id).toBe(turns[2].session_id);
+    // A session belongs to one isolated conversation, a device to the account.
+    expect(turns[0].session_id).toBe(turns[1].session_id);
+    expect(turns[0].session_id).not.toBe(turns[2].session_id);
     expect(turns[0].installation_id).toBe(turns[2].installation_id);
+    expect(turns[0].window_id).toBe(turns[0].thread_id + ':0');
     expect(calls[0]).toBeTruthy();
     expect(calls[0]).toBe(calls[1]);
     expect(calls[0]).not.toBe(calls[2]);

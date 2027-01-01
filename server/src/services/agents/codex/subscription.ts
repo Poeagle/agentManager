@@ -16,6 +16,7 @@ import {
   routingHint,
   upstreamFingerprint,
   upstreamClientMetadata,
+  isolatedSessionId,
   subscriptionInput,
   turnStateHeader,
   turnStateScope,
@@ -257,6 +258,10 @@ export async function sendSubscription(
   const include = payload.include ?? ['reasoning.encrypted_content'];
   const needsReplay = payload.reasoning && Array.isArray(include) && !include.includes('reasoning.encrypted_content');
   const fingerprint = upstreamFingerprint(account, email, key, options?.clientPreferences?.turn);
+  // The upstream treats the cache key as the session identity. Both carriers
+  // therefore use one isolated value, and the account namespace keeps two
+  // credentials from sharing it.
+  const sessionId = isolatedSessionId(account, email, key);
   const request = {
     model: payload.model,
     instructions: instructions ?? payload.instructions ?? '',
@@ -269,7 +274,7 @@ export async function sendSubscription(
     reasoning: payload.reasoning,
     text: payload.text,
     include: needsReplay ? [...include, 'reasoning.encrypted_content'] : include,
-    prompt_cache_key: key,
+    prompt_cache_key: sessionId,
     client_metadata: upstreamClientMetadata(fingerprint),
   };
   const { timing } = options ?? {};
@@ -310,6 +315,9 @@ export async function sendSubscription(
     });
     const hint = routingHint(request);
     const prefs = options?.clientPreferences;
+    // The upstream only reads the underscore session headers on this endpoint.
+    // No hyphenated alias or request id is forwarded, and the legacy
+    // experiment negotiation is dropped.
     const common = {
       ...headers,
       ...(hint ? { 'x-codex-routing-hint': hint } : {}),
@@ -319,11 +327,8 @@ export async function sendSubscription(
       ...(state ? { [turnStateHeader]: state } : {}),
       'x-codex-installation-id': fingerprint.installation,
       'x-codex-window-id': fingerprint.window,
-      'x-client-request-id': fingerprint.thread,
-      'thread-id': fingerprint.thread,
-      'session-id': fingerprint.session,
-      session_id: fingerprint.session,
-      conversation_id: key,
+      session_id: sessionId,
+      conversation_id: sessionId,
     };
     if (websocket) {
       checkAccess();
@@ -345,7 +350,6 @@ export async function sendSubscription(
         ...(typeof encoded === 'string' ? {} : { 'content-encoding': 'zstd' }),
         accept: 'text/event-stream',
         'content-type': 'application/json',
-        'OpenAI-Beta': 'responses=experimental',
       },
     };
     return sendModelPost(subscriptionEndpoint, init, payloadText, timing);

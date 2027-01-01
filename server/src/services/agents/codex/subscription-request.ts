@@ -85,7 +85,7 @@ export type UpstreamFingerprint = ReturnType<typeof upstreamFingerprint>;
 // thread per isolated conversation. Every request is a new turn of that thread.
 export function upstreamFingerprint(account: string, login: string, key: string, turn?: TurnMetadata) {
   const installation = stableUuid(JSON.stringify(['codex-installation', account, login]));
-  const session = stableUuid(JSON.stringify(['codex-session', account, login]));
+  const session = stableUuid(JSON.stringify(['codex-session', key, login]));
   const thread = stableUuid(JSON.stringify(['codex-thread', key, login]));
   const turnId = randomUUID();
   const window = thread + ':0';
@@ -102,15 +102,23 @@ export function upstreamFingerprint(account: string, login: string, key: string,
   return { installation, session, thread, turn: turnId, window, startedAt, metadata };
 }
 
-// The upstream body carries the same identity as its request headers.
+// The upstream only accepts underscore session headers on a Codex OAuth call.
+// Its value is a short isolated digest, never the prompt cache key.
+export function isolatedSessionId(account: string, login: string, key: string) {
+  return createHash('sha256')
+    .update(JSON.stringify(['codex-upstream-session', account, login, key]))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+// The request body repeats the identity that its headers already carry.
 export function upstreamClientMetadata(fingerprint: UpstreamFingerprint) {
   return {
     'x-codex-installation-id': fingerprint.installation,
+    'x-codex-window-id': fingerprint.window,
     session_id: fingerprint.session,
     thread_id: fingerprint.thread,
     turn_id: fingerprint.turn,
-    'x-codex-window-id': fingerprint.window,
-    'x-codex-turn-metadata': fingerprint.metadata,
   };
 }
 

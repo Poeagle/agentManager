@@ -719,8 +719,8 @@ it('uses client language and beta features but derives routing from the submitte
   expect(JSON.parse(headers.get('x-codex-turn-metadata')!)).toMatchObject({
     private: 'fixture',
     installation_id: headers.get('x-codex-installation-id'),
-    session_id: headers.get('session-id'),
-    thread_id: headers.get('thread-id'),
+    session_id: JSON.parse(init.body).client_metadata.session_id,
+    thread_id: JSON.parse(init.body).client_metadata.thread_id,
     window_id: headers.get('x-codex-window-id'),
     turn_id: expect.any(String),
     turn_started_at_unix_ms: expect.any(Number),
@@ -743,11 +743,19 @@ it('replaces client identity in complete subscription turn metadata and keeps on
     expect((await send(client, question, { session_id: session, [header]: value })).statusCode).toBe(200);
     const headers = new Headers(upstream.mock.calls.at(-1)![1].headers);
     const metadata = JSON.parse(headers.get(header)!);
+    const sent = JSON.parse(upstream.mock.calls.at(-1)![1].body);
     expect(metadata).toMatchObject({ sandbox: 'workspace-write', thread_source: 'user' });
     expect(metadata.installation_id).toBe(headers.get('x-codex-installation-id'));
-    expect(metadata.session_id).toBe(headers.get('session-id'));
-    expect(metadata.thread_id).toBe(headers.get('thread-id'));
+    expect(metadata.session_id).toBe(sent.client_metadata.session_id);
+    expect(metadata.thread_id).toBe(sent.client_metadata.thread_id);
     expect(metadata.window_id).toBe(headers.get('x-codex-window-id'));
+    // The upstream only reads the underscore session headers on this endpoint,
+    // and its value is the isolated cache key rather than the raw conversation.
+    expect(headers.has('session-id')).toBe(false);
+    expect(headers.has('thread-id')).toBe(false);
+    expect(headers.has('x-client-request-id')).toBe(false);
+    expect(headers.has('openai-beta')).toBe(false);
+    expect(headers.get('session_id')).toBe(sent.prompt_cache_key);
     expect(metadata.turn_id).toBe(JSON.parse(JSON.stringify(metadata)).turn_id);
     expect(metadata.installation_id).not.toBe('secret');
     expect(metadata.thread_id).not.toBe('thread');
@@ -765,7 +773,8 @@ it('replaces client identity in complete subscription turn metadata and keeps on
   expect(next.turn_id).not.toBe(first.turn_id);
   const separate = await submit(other);
   expect(separate.installation_id).toBe(first.installation_id);
-  expect(separate.session_id).toBe(first.session_id);
+  // One device per account, but each isolated conversation is its own session.
+  expect(separate.session_id).not.toBe(first.session_id);
   expect(separate.thread_id).not.toBe(first.thread_id);
   expect((await submit(key, 'two')).thread_id).not.toBe(first.thread_id);
   const identity = ['installation_id', 'session_id', 'thread_id', 'turn_id', 'turn_started_at_unix_ms', 'window_id'];
@@ -880,7 +889,9 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(sent[0]).not.toHaveProperty('stream');
     expect(sent[0].max_output_tokens).toBe(120);
     expect(sent[0].client_metadata['x-codex-installation-id']).toBe(handshakes[0]['x-codex-installation-id']);
-    expect(sent[0].client_metadata.thread_id).toBe(handshakes[0]['thread-id']);
+    expect(sent[0].client_metadata.thread_id).toBe(
+      JSON.parse(String(handshakes[0]['x-codex-turn-metadata'])).thread_id,
+    );
     expect(handshakes[0]['openai-beta']).toContain('responses_websockets');
     const state = 'x-codex-turn-state';
     const next = await send(
@@ -926,17 +937,21 @@ it('negotiates subscription WebSockets, only falling back before submission on u
       expect(handshake['x-codex-beta-features']).toBe('remote_compaction_v2');
       for (const name of [
         'user-agent', 'originator', 'version', 'x-codex-routing-hint', 'x-codex-beta-features',
-        'x-codex-installation-id', 'session-id',
+        'x-codex-installation-id',
       ]) {
         expect(handshake[name]).toBe(fallback!.get(name));
       }
-      expect(handshake['x-client-request-id']).toBe(handshake['thread-id']);
-      expect(handshake['x-codex-window-id']).toBe(handshake['thread-id'] + ':0');
-      expect(JSON.parse(handshake['x-codex-turn-metadata']).thread_id).toBe(handshake['thread-id']);
+      // The hyphenated session lifetime headers are not part of the upstream
+      // contract, and the window belongs to the isolated thread.
+      expect(handshake['session-id']).toBeUndefined();
+      expect(handshake['thread-id']).toBeUndefined();
+      expect(handshake['x-client-request-id']).toBeUndefined();
+      expect(handshake.session_id).toBe(handshake.conversation_id);
+      expect(JSON.parse(handshake['x-codex-turn-metadata']).window_id).toBe(handshake['x-codex-window-id']);
     }
     expect(handshakes[0].conversation_id).toBe(handshakes[1].conversation_id);
     expect(handshakes[0].conversation_id).not.toBe(handshakes[2].conversation_id);
-    expect(handshakes[0].session_id).toBe(handshakes[2].session_id);
+    expect(handshakes[0].session_id).toBe(handshakes[0].conversation_id);
   } finally {
     for (const client of ws.clients) client.terminate();
     await Promise.all([
