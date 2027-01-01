@@ -340,8 +340,59 @@ it('shows only request tabs, preserves literal JSON tokens and switches to the a
   }
 });
 
+it('folds each request section independently, remembers both tabs and copies hidden content', async () => {
+  const client = new QueryClient();
+  const long = '中文 { } "\\\n'.repeat(60) + 'END-MARK';
+  const request = JSON.stringify({ input: [{ text: long }, { text: 'other' }], tools: [{ name: 'lookup' }] });
+  const info = { method: 'POST', url: '/api/v1/responses', headers: [['X-Test', 'visible-header']] };
+  vi.mocked(fetchJSON)
+    .mockResolvedValueOnce({
+      can_view_content: true,
+      calls: [{ id: 1, model: 'example', started_at: 123, status: 'success', protocol: 'responses', has_content: true }],
+    })
+    .mockResolvedValueOnce({ request, incoming: info, forwarded: { ...info, payload: request } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <CustomerCalls name="fixture" url="/fold" onClose={() => {}}>{null}</CustomerCalls>
+    </QueryClientProvider>,
+  );
+  try {
+    fireEvent.click(await screen.findByRole('button', { name: '详情' }));
+    const frame = screen.getByRole('dialog', { name: '调用详情' });
+    const dialog = within(frame);
+    await dialog.findByText(/visible-header/);
+    const click = (name: string) => fireEvent.click(dialog.getByRole('button', { name }));
+    click('收起请求头');
+    expect(frame).not.toHaveTextContent('visible-header');
+    expect(frame).not.toHaveTextContent('END-MARK');
+    click('展开 text');
+    expect(frame).toHaveTextContent('END-MARK');
+    click('收起 input');
+    expect(frame).not.toHaveTextContent('other');
+    expect(frame).toHaveTextContent('lookup');
+    fireEvent.click(dialog.getByRole('tab', { name: '转发内容' }));
+    expect(frame).toHaveTextContent('visible-header');
+    expect(frame).toHaveTextContent('other');
+    click('全部展开');
+    expect(JSON.parse(frame.querySelector('pre')!.textContent!)).toEqual(JSON.parse(request));
+    click('全部收起');
+    expect(frame).not.toHaveTextContent('lookup');
+    fireEvent.click(dialog.getByRole('tab', { name: '原始请求' }));
+    click('展开 input');
+    expect(frame).toHaveTextContent('END-MARK');
+    click('收起 Payload');
+    expect(frame).not.toHaveTextContent('other');
+    click('复制');
+    await dialog.findByText('已复制');
+    expect(copyConversationText).toHaveBeenLastCalledWith(request);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
 it('preserves nesting, escaped punctuation and incomplete legacy data', () => {
   const raw = '{"input":[{},[],"a\\\" , } \\n [",{"b":-2.34e-12}]}';
-  expect(JSON.parse(formatCallPayload(raw))).toEqual(JSON.parse(raw));
-  expect(formatCallPayload(raw.slice(0, -5))).toBe(raw.slice(0, -5));
+  expect(JSON.parse(formatCallPayload(raw).text)).toEqual(JSON.parse(raw));
+  expect(formatCallPayload(raw.slice(0, -5))).toEqual({ text: raw.slice(0, -5), folds: [] });
 });

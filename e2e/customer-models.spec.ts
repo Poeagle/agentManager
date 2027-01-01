@@ -132,7 +132,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
           model: 'fixture-model',
           stream: true,
           service_tier: 'auto',
-          instructions: '回答时请保留 Markdown 标记。',
+          instructions: '回答时请保留 Markdown 标记。' + '这是用于核对长文本折叠的示例指令。'.repeat(22) + '文本末尾',
           input: [
             { role: 'user', content: 'hello **world**' },
             { role: 'assistant', content: '你好，有什么可以帮你的？' },
@@ -210,6 +210,22 @@ test('customer model key works outside an agent and is revoked from the narrow v
       const pane = dialog.getByRole('tabpanel');
       expect(await pane.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await dialog.screenshot({ path: info.outputPath('dialog-' + width + '.png') });
+      const toggle = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+      await expect(dialog).not.toContainText('文本末尾');
+      await toggle('展开 instructions');
+      await expect(dialog).toContainText('文本末尾');
+      await toggle('收起 instructions');
+      await toggle('收起请求头');
+      await dialog.getByRole('button', { name: '收起 input 第 1 项' }).locator('svg').click();
+      await expect(dialog).not.toContainText('hello **world**');
+      await expect(dialog).toContainText('你好，有什么');
+      await toggle('收起 input');
+      await expect(dialog).not.toContainText('你好，有什么');
+      await toggle('展开 input');
+      await expect(dialog).not.toContainText('hello **world**');
+      await page.mouse.move(1, 1);
+      await dialog.screenshot({ path: info.outputPath('folded-' + width + '.png') });
+      await toggle('展开请求头');
       await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await dialog.getByRole('tab', { name: '转发内容' }).click();
       await expect(dialog.locator('pre')).toContainText('"store": false');
@@ -221,7 +237,15 @@ test('customer model key works outside an agent and is revoked from the narrow v
       ]));
       expect(await pane.evaluate(el => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await dialog.screenshot({ path: info.outputPath('forward-' + width + '.png') });
+      await toggle('全部收起');
+      await expect(dialog).not.toContainText('hello **world**');
+      await toggle('全部展开');
+      await expect(dialog).toContainText('hello **world**');
+      await expect(dialog).toContainText('文本末尾');
+      await dialog.getByRole('tab', { name: '转发内容' }).focus();
       await page.keyboard.press('ArrowLeft');
+      await expect(dialog).not.toContainText('hello **world**');
+      await expect(dialog).not.toContainText('文本末尾');
       await expect(dialog).toContainText('codex_cli_rs/1.0');
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
@@ -602,6 +626,9 @@ test.describe('phone call preview', () => {
     const detail = page.getByRole('dialog', { name: '调用详情' });
     await expect(detail.getByRole('status')).toContainText('截断');
     await page.screenshot({ path: info.outputPath('phone-call.png') });
+    await detail.getByRole('button', { name: '收起 Payload' }).tap();
+    await expect(detail.locator('pre')).toHaveCount(0);
+    await detail.getByRole('button', { name: '展开 Payload' }).tap();
     expect(await detail.locator('pre').textContent()).toBe(request);
     await expect(detail.locator('h3,strong,img')).toHaveCount(0);
     await detail.getByRole('tab', { name: '转发内容' }).tap();

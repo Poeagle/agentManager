@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
-import { formatCallPayload } from '../lib/call-snapshot';
+import { formatCallPayload, type PayloadFold } from '../lib/call-snapshot';
 import { Dialog } from './Dialog';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import { TableFrame, TableHeaders } from './table/DataTable';
@@ -36,7 +36,61 @@ const number = (n: number | null, metric: 'tokens' | 'output' | 'speed' = 'token
   n == null ? '—' : metricText(n.toLocaleString(), metricColor(metric, n));
 const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : metricText(ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s', metricColor('durationMs', ms));
-function RequestView({ data, outbound }: { data: Content; outbound: boolean }) {
+
+type Sections = {
+  headers: boolean;
+  payload: boolean;
+  expandAll?: boolean;
+  toggled: ReadonlySet<number>;
+};
+const initialSections: Sections = { headers: true, payload: true, toggled: new Set() };
+
+function PayloadText({ text, folds, state, change }: {
+  text: string;
+  folds: PayloadFold[];
+  state: Sections;
+  change: (next: Sections) => void;
+}) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { start, value, end, name, items, kind } of folds) {
+    if (start < cursor) continue; // Hidden inside an already collapsed parent.
+    const expanded = (state.expandAll ?? kind !== '"') !== state.toggled.has(start);
+    const label = (expanded ? '收起 ' : '展开 ') + name;
+    const preview = kind === '"'
+      ? <><span className="ck-json-preview">{text.slice(value + 1, value + 65)}…</span>"</>
+      : <span>… {items} 项{kind === '[' ? ']' : '}'}</span>;
+    parts.push(text.slice(cursor, start));
+    parts.push(
+      <button
+        key={start}
+        className="ck-json-fold"
+        type="button"
+        aria-expanded={expanded}
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          const toggled = new Set(state.toggled);
+          if (!toggled.delete(start)) toggled.add(start);
+          change({ ...state, toggled });
+        }}
+      >
+        <ChevronDown size={14} />
+        {text.slice(start, value + 1)}
+        {!expanded && preview}
+      </button>,
+    );
+    cursor = expanded ? value + 1 : end;
+  }
+  return <pre>{parts}{text.slice(cursor)}</pre>;
+}
+
+function RequestView({ data, outbound, state, change }: {
+  data: Content;
+  outbound: boolean;
+  state: Sections;
+  change: (next: Sections) => void;
+}) {
   const info = outbound ? data.forwarded : data.incoming;
   const payload = outbound ? data.forwarded?.payload : data.request;
   const formatted = useMemo(() => formatCallPayload(payload ?? ''), [payload]);
@@ -52,15 +106,30 @@ function RequestView({ data, outbound }: { data: Content; outbound: boolean }) {
       ) : (
         <>
           <div className="ck-request-line"><b>{info.method}</b> {info.url}</div>
-          <div className="ck-headers" aria-label="请求头" role="group">
+          <button className="ck-section-toggle" type="button" aria-expanded={state.headers}
+            aria-label={state.headers ? '收起请求头' : '展开请求头'}
+            onClick={() => change({ ...state, headers: !state.headers })}>
+            <ChevronDown size={14} />请求头
+          </button>
+          {state.headers && <div className="ck-headers" aria-label="请求头" role="group">
             {info.headers.map(([name, value], i) => (
               <div key={i}><span>{name}:</span> {value}</div>
             ))}
-          </div>
+          </div>}
         </>
       )}
       <div className="ck-payload-label">
-        Payload
+        <button className="ck-section-toggle" type="button" aria-expanded={state.payload}
+          aria-label={state.payload ? '收起 Payload' : '展开 Payload'}
+          onClick={() => change({ ...state, payload: !state.payload })}>
+          <ChevronDown size={14} />Payload
+        </button>
+        {!!formatted.folds.length && [true, false].map(expandAll => (
+          <button type="button" className="ck-link" key={String(expandAll)}
+            onClick={() => change({ ...state, payload: true, expandAll, toggled: new Set() })}>
+            {expandAll ? '全部展开' : '全部收起'}
+          </button>
+        ))}
         <button type="button" className="ck-link" aria-live="polite" onClick={async () => {
           try {
             await copyConversationText(payload ?? '');
@@ -70,7 +139,7 @@ function RequestView({ data, outbound }: { data: Content; outbound: boolean }) {
           }
         }}>{copy}</button>
       </div>
-      <pre>{formatted}</pre>
+      {state.payload && <PayloadText {...formatted} state={state} change={change} />}
     </>
   );
 }
@@ -147,6 +216,8 @@ function CallTiming({ row }: { row: Call }) {
 
 function CallDetail({ row, url, close }: { row: Call; url?: string; close: () => void }) {
   const [tab, setTab] = useState(0);
+  const [incoming, setIncoming] = useState(initialSections);
+  const [forwarded, setForwarded] = useState(initialSections);
   const id = useId();
   const result = useQuery({
     queryKey: ['customer-call-content', url, row.id],
@@ -197,7 +268,12 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
               <button className="ck-link" onClick={() => void result.refetch()}>重试</button>
             </p>
           ) : (
-            <RequestView data={result.data} outbound={tab === 1} />
+            <RequestView
+              data={result.data}
+              outbound={tab === 1}
+              state={tab ? forwarded : incoming}
+              change={tab ? setForwarded : setIncoming}
+            />
           )}
         </div>
       )}

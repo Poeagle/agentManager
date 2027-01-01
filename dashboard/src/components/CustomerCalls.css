@@ -221,8 +221,66 @@
 .ck-request-line b {
   color: var(--accent);
 }
-.ck-headers {
-  margin-top: 5px;
+.ck-request-line {
+  margin-bottom: 5px;
+}
+.ck-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.ck-headers, .ck-request pre {
+  padding-left: 18px;
+}
+.ck-json-fold {
+  position: relative;
+  padding-left: 18px;
+  margin-left: -18px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  cursor: pointer;
+  vertical-align: top;
+}
+@media (pointer: coarse) {
+  .ck-json-fold, .ck-section-toggle, .ck-payload-label .ck-link {
+    min-height: 28px;
+  }
+  .ck-request pre {
+    line-height: 28px;
+  }
+}
+.ck-json-preview {
+  display: inline-block;
+  max-width: min(48ch, 31vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.ck-json-fold svg {
+  position: absolute;
+  top: calc(0.5lh - 7px);
+  left: 2px;
+}
+.ck-json-fold span, .ck-json-fold svg, .ck-section-toggle svg {
+  color: var(--text-secondary);
+}
+.ck-request :is(.ck-section-toggle, .ck-json-fold)[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.ck-request :is(.ck-section-toggle, .ck-json-fold):is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--bg-secondary);
+}
+.ck-request :is(.ck-section-toggle, .ck-json-fold):hover svg {
+  color: var(--accent);
 }
 .ck-headers span, .ck-request p {
   color: var(--text-secondary);
@@ -233,10 +291,13 @@
   padding-top: 7px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
+  gap: 12px;
+  flex-wrap: wrap;
 }
-.ck-payload-label button {
+.ck-payload-label .ck-section-toggle {
+  margin-right: auto;
+}
+.ck-payload-label .ck-link {
   font-size: var(--text-ui-12);
   font-weight: 500;
 }
