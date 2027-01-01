@@ -1049,3 +1049,37 @@ it.each(['account','provider'] as const)('never infers native views or credentia
   expect(api.codexEnvironments.list).not.toHaveBeenCalled();
   expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
 });
+
+it.each([true,false])('separates retained history, empty today and wallet errors (phone=%s)',async phone=>{
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  const id='provider:main';
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    provider(id,{kind:'provider',can_control:true,auth_mode:'api',api_key_id:'main'}),
+  ]});
+  for(const state of ['history','empty','failed','normal']){
+    const history=state==='history';
+    vi.mocked(fetchJSON).mockImplementation(async url=>{
+      if(url.endsWith('/balance')){
+        if(state==='failed')throw Error('offline');
+        return {status:'available',amount:7,currency:'USD',todayActualCost:1,todayRequests:12,checkedAt:new Date().toISOString()};
+      }
+      const date=new URL(url,'https://fixture.invalid').searchParams.get('from');
+      return {usage:{initialized:true,partial:history,progress:{history_state:history?'retained':'ready',collection_error:null},
+        api_pricing:{currency:'USD'},rows:history||state==='empty'?[]:[{project_name:'日常项目',cwd:'/work',date,
+          api_cost:{amount:1,coverage:{total:12,covered:12}},tokens:{total_tokens:200},usd_coverage:{covered:12,total:12}}]}};
+    });
+    const view=render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={phone}
+      session={{agent_id:'codex',cli_type:'codex',agent_environment_id:id,agent_account_label:'Team'} as Session}/></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('button',{name:state==='failed'?/暂不可用.*查看今日项目排名/:/余额 .*7.*查看今日项目排名/}));
+    const dialog=within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(history||state==='empty'?'今天暂无可归属的项目记录':'日常项目')).toBeVisible();
+    expect(!!dialog.queryByText('账号历史核验不完整，已保留旧账')).toBe(history);
+    expect(!!dialog.queryByText('上游余额读取失败')).toBe(state==='failed');
+    expect(!!dialog.queryByText('上游实扣')).toBe(state!=='failed');
+    expect(dialog.queryByText('待确认')).toBeNull();
+    view.unmount();
+    client.removeQueries({queryKey:['codex-engine-balance']});
+    client.removeQueries({queryKey:['codex-insights']});
+  }
+});

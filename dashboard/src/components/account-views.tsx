@@ -52,6 +52,7 @@ function CodexAccount({session, phone, user, id:binding}: {id:string; session:Se
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
   return <SessionAccountStatus session={session} phone={phone} report={{
+    walletFailed:keyBalances.get(id)?.isError,
     wallet:keyBalances.get(id)?.isError ? undefined : keyBalances.get(id)?.data,
     id,quota:quota?.data?.quota,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
@@ -72,9 +73,9 @@ function ClaudeAccount({session, phone, id, user}: {session:Session; phone?:bool
       : <SessionAccountStatus session={session} phone={phone}/>;
   }
   return <SessionAccountStatus session={session} phone={phone} status={status} report={status?.apiKeyId&&query.isPending?undefined:shared?{
-    wallet:status?.keyWallet,id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
+    walletFailed:status?.walletFailed,wallet:status?.keyWallet,id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
   }:{
-    wallet:status?.keyWallet,id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
+    walletFailed:status?.walletFailed,wallet:status?.keyWallet,id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
   }} />;
 }
 

@@ -167,6 +167,7 @@ export type AccountReport = {
   id:string;
   path:string;
   quota?:AgentWeeklyQuota|null;
+  walletFailed?:boolean;
   wallet?:Partial<CodexEngineBalance> & {stale?:boolean};
   mode:'quota'|'balance'|'provider';
 };
@@ -291,6 +292,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
   </div>;
   return <Ranking resetOptions={resetOptions} dimension={dimension} hourlyDay={hourly?day:undefined} hourlyKey={['codex-insights',account.id,'ranking',userId]} dimensions={dimensions} title={hourly?'账号今日每小时用量':subscription?'账号'+labels[dimension]+'排名':'当前账号今日项目排名'} byQuota={subscription} query={query}
     name={name} actions={actions} cycle={cycle} report={report}
+    walletFailed={account.walletFailed || account.wallet?.status==='unavailable'}
     wallet={account.wallet && formatDisplayTimestamp(account.wallet.checkedAt).startsWith(day) ? account.wallet : undefined}
     quota={account.quota} onPeriod={subscription?changePeriod:undefined} onClose={onClose}/>;
 }
@@ -634,8 +636,8 @@ function ApiHours({hours,pricing,selection,preview,onSelect,summaryRows}:{
   </div>;
 }
 
-function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimensions,resetOptions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
-  title:string;wallet?:AccountReport['wallet'];hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;resetOptions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
+function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='project',dimensions,resetOptions,byQuota,report,query,onClose,name,cycle,actions,onPeriod,quota}:Toggle & {
+  title:string;walletFailed?:boolean;wallet?:AccountReport['wallet'];hourlyDay?:string;hourlyKey?:string[];dimension?:RankingDimension;dimensions?:ReactNode;resetOptions?:ReactNode;byQuota:boolean;report?:Report|null;name?:string;cycle?:boolean;actions?:ReactNode;
   onPeriod?:(cycle:boolean)=>void;quota?:AgentWeeklyQuota|null;
   query:{isError:boolean;isPending:boolean;refetch:()=>unknown};
 }) {
@@ -693,8 +695,10 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   else body=<>
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
+    {apiRanking&&walletFailed&&<p role="status">上游余额读取失败</p>}
+    {apiRanking&&report?.retained&&<p role="status">账号历史核验不完整，已保留旧账</p>}
     {report?.pricing&&rows&&<ApiTotals wallet={wallet} pricing={report.pricing} rows={rows}/>}
-    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking&&partial?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
+    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     report?.pricing?<ApiProjectTable rows={rows} pricing={report.pricing} title={title}/>:subscription?<AccountTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>{label}</th>
@@ -716,7 +720,7 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
   const dialogClass=['phone-ranking', (personal||accountRanking)&&'account-ranking', personal&&'personal-ranking',
     apiRanking&&'api-ranking', apiRanking&&!hourlyDay&&'api-today', narrow&&accountRanking&&'compact-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
   const rangeActions=apiRanking&&!hourlyDay&&report&&!query.isError?<>
-    {partial&&<span className="api-status">{missing?`${exact(missing)} 次未计价`:'待确认'}</span>}
+    {partial&&(!report.retained||!!missing)&&<span className="api-status">{missing?`${exact(missing)} 次未计价`:'待确认'}</span>}
     <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={showNotes}
       onClick={()=>setShowNotes(value=>!value)}><Info size={15}/></button>
   </>:narrow && (dimensions||selection) && <>
@@ -737,7 +741,7 @@ function Ranking({title,wallet,hourlyDay,hourlyKey,dimension='project',dimension
     </div>}
     {apiRanking&&!hourlyDay&&showNotes&&!query.isError&&report&&<div className="ranking-source" data-preview-interactive="">
       {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}上游独立采样，统计范围和时间可能不同。
-      {missing?'* 仅含已计价请求。':''}{report.retained?'部分历史回执缺失，已保留原统计。':report.partial?'部分数据待确认。':''}
+      {missing?'* 仅含已计价请求。':''}{report.retained?'部分历史回执无法核验，今天的项目记录和上游实扣分别统计。':report.partial?'部分数据待确认。':''}
     </div>}
     {accountRanking ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}
   </Dialog>;
