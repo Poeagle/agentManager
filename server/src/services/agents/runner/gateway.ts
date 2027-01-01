@@ -1,3 +1,4 @@
+import { routeDiagnostics } from '../model-trace.js';
 import { refreshGatewayPricing } from '../model-pricing.js';
 import Fastify from 'fastify';
 import { request, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -66,6 +67,8 @@ export async function runnerGateway(reportTiming?: (record: import('./protocol.j
   const hostname = config.host.includes(':') && config.host !== '::' ? '::1' : '127.0.0.1';
   const app = Fastify({ maxRequestsPerSocket: 1000 });
   app.server.maxConnections = 2048;
+  const stopReporting = routeDiagnostics(reportTiming);
+  app.addHook('onClose',async()=>stopReporting());
   app.addHook('onRequest', async (req, reply) => {
     const path = req.url.split('?')[0];
     if (
@@ -78,9 +81,10 @@ export async function runnerGateway(reportTiming?: (record: import('./protocol.j
       return reply.code(403).send();
     if (req.method === 'POST' && (path.startsWith('/api/v1/') || path.startsWith('/api/claude-providers/')))
       refreshGatewayPricing();
-    if (req.method === 'POST' && (path === '/api/v1/responses' || path === '/api/v1/chat/completions')) {
+    if (req.method === 'POST' && (path === '/api/v1/responses' || path === '/api/v1/chat/completions' || path === '/api/v1/messages')) {
       reply.hijack();
-      const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      const key = path === '/api/v1/messages' ? req.headers['x-api-key'] : undefined;
+      const token = typeof key === 'string' ? key : /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
       await dispatchAgentRequest(token, path.slice('/api/v1/'.length), req.raw, reply.raw);
       return reply;
     }

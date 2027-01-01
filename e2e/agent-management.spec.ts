@@ -634,6 +634,12 @@ test('retries a selected upstream model on mobile after desktop generation is de
     await detect.click();
     await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue('usable');
     await expect(dialog.getByRole('button',{name:'保存 Key'})).toBeEnabled();
+    await dialog.getByText(/按模型设置协议/).click();
+    await dialog.getByLabel('Anthropic Messages',{exact:true}).check();
+    await dialog.getByLabel('OpenAI Responses',{exact:true}).check();
+    await expect(dialog.getByLabel('Key 协议')).toHaveValue('auto');
+    await dialog.getByRole('button',{name:'恢复默认',exact:true}).click();
+    await expect(dialog.getByLabel('Anthropic Messages',{exact:true})).not.toBeChecked();
     expect(requests).toEqual(['restricted','usable']);
   } finally {
     await new Promise<void>(resolve=>upstream.close(()=>resolve()));

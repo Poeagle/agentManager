@@ -111,8 +111,8 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') return res.writeHead(403).end();
   if (!setup.active()) return res.writeHead(req.url === '/approve' ? 410 : 403).end();
   const { gateway, context } = setup;
-  const protocol = gateway.chat ? 'chat/completions' : 'responses';
-  if (req.url === '/v1/' + protocol) {
+  const protocol = gateway.messages ? 'messages' : gateway.chat ? 'chat/completions' : 'responses';
+  if (req.url?.split('?')[0] === '/v1/' + protocol) {
     req.headers = { ...gateway.headers };
     return dispatchAgentRequest(gateway.token, protocol, req, res);
   }
@@ -266,6 +266,7 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 }
 
 export const freehand: Driver = {
+  nativeMessages: true,
   command,
   executable: {
     ...executable,
@@ -372,11 +373,12 @@ export const freehand: Driver = {
       const launch = [
         remote ?? '',
         JSON.stringify({
-          api_base: origin + '/v1',
+          api_base: gateway.messages ? origin : origin + '/v1',
           model: gateway.model,
           context_window: setup.contextWindow ?? null,
-          auth: 'none',
-          provider: gateway.chat ? 'openai-chat' : 'openai-responses',
+          auth: gateway.messages ? 'api_key' : 'none',
+          api_key_env: gateway.messages ? 'FREEHAND_LOCAL_KEY' : null,
+          provider: gateway.messages ? 'anthropic' : gateway.chat ? 'openai-chat' : 'openai-responses',
           request_max_retries: 0,
           stream_max_retries: 0,
           retry_budget_s: 0,

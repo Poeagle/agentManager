@@ -47,6 +47,7 @@ export type Setup = {
   active(): boolean;
 };
 export interface Driver {
+  nativeMessages?: boolean;
   /** A change of execution privileges requires a fresh process before the next input. */
   supportsProjectAutomation?: boolean;
   executionMode?(context: AgentContext, actor?: string, executionInput?: VerifiedExecutionInput): ExecutionMode;

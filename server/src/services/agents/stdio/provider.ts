@@ -1,4 +1,7 @@
 import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
+import { ensureMessagesCache, messagesUrl } from '../model-routing.js';
+import { traceRoute } from '../model-trace.js';
+import type { CacheWrites } from '../response-usage.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, keyDigest, upstreamSessionHeaders, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
@@ -10,7 +13,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
 
-function failureMessage(result: Response, delegated: boolean, chat: boolean, kind: string, direct: boolean) {
+function failureMessage(result: Response, delegated: boolean, chat: boolean, kind: string, direct: boolean, messages: boolean) {
   const status = result.status;
   const stage = delegated ? result.headers.get('x-octo-provider-stage') : null;
   const prefix = 'Provider 请求失败（HTTP ' + status + '）';
@@ -20,7 +23,7 @@ function failureMessage(result: Response, delegated: boolean, chat: boolean, kin
   if (stage === 'bridge') return prefix + ' · 本机协议转换失败，请检查服务日志';
   if (stage === 'empty') return prefix + ' · 上游没有返回响应正文';
   if (stage === 'timeout') return prefix + ' · 等待上游超时，请先核对执行记录';
-  if (status === 404) return prefix + ' · 请检查 ' + (chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用';
+  if (status === 404) return prefix + ' · 请检查 ' + (messages ? 'Messages' : chat ? 'Chat Completions' : 'Responses') + ' 接口地址和当前模型是否可用';
   if (status === 413) return prefix + ' · 请求过大，请压缩历史或减少附件';
   if (status === 429) return prefix + ' · 请求受限，请核对额度和并发限制';
   if (status >= 500 && (stage === 'upstream' || direct))
@@ -62,6 +65,10 @@ export function provider(source: ModelSource, context: AgentContext) {
 // retain request bodies, tool definitions, previous messages or binary parts.
 export function startupInstructions(payload: any, chat: boolean) {
   const sections: string[] = [];
+  if (typeof payload.system === 'string') sections.push(payload.system);
+  else if (Array.isArray(payload.system)) {
+    for (const part of payload.system) if (part?.type === 'text' && typeof part.text === 'string') sections.push(part.text);
+  }
   if (!chat && typeof payload.instructions === 'string') sections.push(payload.instructions);
   const inputs = chat ? payload.messages : payload.input;
   if (Array.isArray(inputs)) {
@@ -89,16 +96,23 @@ export async function openGateway(
   observe?: () => ProviderEvents | undefined,
   turnEffort?: () => string,
   actor?: () => string | undefined,
+  nativeMessages = false,
 ) {
   const binding = provider(source, context).id;
-  const chat = useChatCompletions(source.route(binding), model);
+  const resolve = () => source.route(binding, {model, nativeMessages});
+  const initial = resolve();
+  const messages = !!initial.messages;
+  const chat = !messages && useChatCompletions(initial, model);
+  const compatible = (route: typeof initial) =>
+    messages === !!route.messages && (messages || chat === useChatCompletions(route, model));
   const sessionKey = context.nativeId ? keyDigest(JSON.stringify([
     context.session.created_by_user_id,binding,context.session.agent_id,context.session.id,context.nativeId,model,
   ])) : undefined;
   const owner = context.session.created_by_user_id!;
   const account = source.account(owner, binding);
+  const matchesProtocol = () => source.account(owner,binding).id === account.id && compatible(resolve());
   const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
-  const protocol = chat ? 'chat/completions' : 'responses';
+  const protocol = messages ? 'messages' : chat ? 'chat/completions' : 'responses';
   const suffix = '/' + protocol;
   const grant = bindModelGateway(accountId, protocol, context.session,model, async (req, res, cancelled) => {
     const accounting = usage?.();
@@ -126,31 +140,33 @@ export async function openGateway(
         res.writeHead(403).end();
         return;
       }
-      const route = source.route(binding);
-      if (chat !== useChatCompletions(route, model)) throw Error();
-      if (!chat) route.normalizeResponses?.(payload);
+      const route = resolve();
+      if (!compatible(route)) {
+        res.writeHead(409).end();
+        return;
+      }
+      if (!messages && !chat) route.normalizeResponses?.(payload);
       // Title and other auxiliary requests must never enter the public reply.
       if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
         events = observe?.();
-      const url = new URL(route.baseUrl);
-      url.pathname =
-        url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
-      let changed = false;
+      const url = messages ? messagesUrl(route.baseUrl) : new URL(route.baseUrl);
+      if (!messages) url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
+      let changed = messages && ensureMessagesCache(url, payload);
       const efforts = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
       // A reconnect can rotate or omit the SDK key. Bind both routing signals
       // to the same native session only for direct APIs known to accept it.
-      const scoped = !chat && !route.send && !route.delegated && account.kind === 'API' &&
+      const scoped = messages ? sessionKey : !chat && !route.send && !route.delegated && account.kind === 'API' &&
         url.href === 'https://xindu.xyz/v1/responses' ? sessionKey : undefined;
       const cacheKey = payload.prompt_cache_key;
-      const sdkKey = !chat && typeof cacheKey === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey)
+      const sdkKey = !messages && !chat && typeof cacheKey === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey)
         ? cacheKey : undefined;
       const affinity = scoped ?? sdkKey ?? sessionKey;
-      if (scoped || (route.promptCacheKey && !cacheKey && affinity)) {
+      if (!messages && (scoped || (route.promptCacheKey && !cacheKey && affinity))) {
         payload.prompt_cache_key = affinity;
         changed = true;
       }
       const effort = turnEffort?.();
-      if ((events || route.send) && effort && effort !== 'default' && efforts.includes(effort)) {
+      if (!messages && (events || route.send) && effort && effort !== 'default' && efforts.includes(effort)) {
         payload.reasoning = { ...payload.reasoning, effort };
         changed = true;
       }
@@ -162,6 +178,7 @@ export async function openGateway(
           const spec = chat ? tool?.function : tool;
           if (typeof spec?.name === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(spec.name))
             toolNames.add(spec.name);
+          if (messages) continue;
           const schema = spec?.parameters;
           if (
             tool?.type === 'function' &&
@@ -200,6 +217,12 @@ export async function openGateway(
         return;
       }
       internalRequest(accountId);
+      const input = messages ? 'anthropic_messages' : chat ? 'chat_completions' : 'responses';
+      const trace = traceRoute(res, {
+        input, output:route.delegated ? route.billing?.protocol : input,
+        provider:binding,agent:context.session.agent_id ?? 'managed',session:context.session.id,
+        affinity,model,payload,
+      });
       const stateHeader = route.turnStateHeader;
       phase = 'request';
       const result = route.send ? await route.send(context.session.created_by_user_id!,
@@ -207,7 +230,8 @@ export async function openGateway(
         { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined, clientPreferences: route.clientPreferences?.(req.headers) }) : await fetch(url, {
         method: 'POST',
         headers: {
-          authorization: 'Bearer ' + key,
+          ...(trace && route.delegated ? {'x-octo-model-request':trace.modelRequestId} : {}),
+          ...(messages ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { authorization: 'Bearer ' + key }),
           'content-type': 'application/json',
           accept: payload.stream ? 'text/event-stream' : 'application/json',
           'accept-encoding': 'identity',
@@ -217,8 +241,9 @@ export async function openGateway(
         body,
         signal,
       });
+      trace?.response(result);
       if (!result.ok || !result.body) {
-        events?.failed(failureMessage(result, !!route.delegated, chat, account.kind, !route.delegated && !route.send));
+        events?.failed(failureMessage(result, !!route.delegated, chat, account.kind, !route.delegated && !route.send, messages));
         const delay = retryAfter(result);
         if (delay) res.setHeader('retry-after', delay);
         await result.body?.cancel();
@@ -238,20 +263,22 @@ export async function openGateway(
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
       // A successful SSE connection can precede the first model event by seconds.
       if (stream) res.flushHeaders();
-      const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost)=>{
+      const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost,writes?:CacheWrites|null)=>{
+        trace?.usage(tokens,writes,estimate);
         recordModelUsage('internal',accountId,tokens);
         if(account.kind==='API'&&selected.api_key_id){
           recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
             context.projectPath??'',sender,model,tokens,id,estimate);
         }
       };
-      const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record,
-        events ? countRequest(payload, chat, bytes) : undefined)
+      const billingUrl = route.delegated && typeof route.billing?.baseUrl === 'string' ? route.billing.baseUrl : route.baseUrl;
+      const meter=accounting?.request(billingUrl,model,stream,route.billing,requestedAt,record,
+        events ? countRequest(payload, messages || chat, bytes) : undefined)
         ?? monitorModelUsage(stream, (tokens, id, writes) => {
           const estimate = account.kind === 'API' && selected.api_key_id && writes !== null
-            ? estimateProviderApiCost(route.baseUrl, route.billing, model, requestedAt, tokens, writes) : null;
-          record(tokens, id, estimate ?? undefined);
-        }, undefined, route.baseUrl);
+            ? estimateProviderApiCost(billingUrl, route.billing, model, requestedAt, tokens, writes) : null;
+          record(tokens, id, estimate ?? undefined, writes);
+        }, undefined, billingUrl);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
       else await pipeline(upstream,meter,res);
     } catch (error) {
@@ -260,6 +287,6 @@ export async function openGateway(
       res.end();
     }
   });
-  return {chat, model, ...grant};
+  return {chat, messages, matchesProtocol, model, ...grant};
 }
 export type Gateway = Awaited<ReturnType<typeof openGateway>>;

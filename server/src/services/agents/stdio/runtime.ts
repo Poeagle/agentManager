@@ -1,4 +1,4 @@
-import { useChatCompletions, type ModelSource } from '../model-source.js';
+import type { ModelSource } from '../model-source.js';
 import type { ConversationUsageFrame } from '../../conversation-usage.js';
 import { TurnUsage } from './usage.js';
 import { isAdmin } from '../../../auth.js';
@@ -110,7 +110,7 @@ export class Runtime implements Events {
       return false;
     const item = provider(this.source, c);
     if (!item.models.includes(this.model) || this.model !== (preference?.model ?? item.defaultModel) ||
-        this.gateway?.chat !== useChatCompletions(this.source.route(item.id), this.model)) return false;
+        !this.gateway?.matchesProtocol()) return false;
     if (preference && preference.effort !== this.effort) this.selectModel(this.model, preference.effort);
     // The gateway and subscription closures retain this exact context object.
     current.session = c.session;
@@ -267,6 +267,7 @@ export class Runtime implements Events {
       },
       () => this.turnEffort,
       () => this.actor,
+      this.driver.nativeMessages,
     ));
     try {
       this.contextWindow = this.resolveWindow?.(gateway.model);
@@ -603,7 +604,7 @@ export class Runtime implements Events {
       // Steering stays on the live turn. Before a new turn, a prepared or resumed
       // process must still match the sender's privileges and the model settings.
       const mode = this.driver.executionMode?.(this.context, actor, executionInput);
-      if (this.gateway && !this.starting && (this.gateway.model !== this.model || this.executionMode !== mode ||
+      if (this.gateway && !this.starting && (!this.gateway.matchesProtocol() || this.gateway.model !== this.model || this.executionMode !== mode ||
           this.contextWindow !== this.resolveWindow?.(this.model)))
         await this.disconnect();
       await this.start(undefined, actor, executionInput);

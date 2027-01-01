@@ -1,3 +1,4 @@
+import { protocolSelector } from './model-routing.js';
 import { accountLabel, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
@@ -125,24 +126,31 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
   },
   removed: (binding) => providerRemoved(apiGrantOwner, binding.slice(9)),
   metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
-  route(binding) {
+  route(binding, options) {
     const id = binding.slice(9);
     const provider = apiProviders().find((p) => p.id === id && p.enabled);
     if (!provider || typeof provider.fields.baseUrl !== 'string') throw Error('Provider 不可用');
     const login = loginFor(id, provider.fields);
     if (provider.fields.authMode && provider.fields.authMode !== 'api' && !login?.configured(id))
       throw Error('订阅未登录');
-    const bridge = !!login || ['gemini', 'anthropic_messages'].includes(String(provider.fields.protocol));
+    const selected = protocolSelector(provider.fields, options?.nativeMessages ? 'managed' :
+      options?.customer ? 'customer' : 'responses')(options?.model, '');
+    const protocol = selected || provider.fields.protocol;
+    const messages = !!options?.nativeMessages && !login && protocol === 'anthropic_messages';
+    const bridge = !!login || protocol === 'gemini' ||
+      (!messages && protocol === 'anthropic_messages');
     const key = bridge ? responsesBridgeKey(id) : routeSecret(id);
     if (!key) throw Error('Provider 未配置 API Key');
     return {
       delegated: bridge,
+      ...(messages && { messages }),
+      ...(selected && {explicitProtocol:true}),
       promptCacheKey: login?.promptCacheKey,
-      billing: provider.fields,
+      billing: {...provider.fields, protocol},
       baseUrl: bridge
         ? responsesBridgeUrl(id,config.port)
         : provider.fields.baseUrl,
-      chat: provider.fields.protocol === 'chat_completions',
+      chat: protocol === 'chat_completions',
       key,
     };
   },

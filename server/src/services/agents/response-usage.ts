@@ -1,3 +1,4 @@
+import { messagesRequestUsage } from './messages-usage.js';
 import { StringDecoder } from 'node:string_decoder';
 
 type Tokens = Record<string, number | null>;
@@ -27,9 +28,9 @@ export type UsageRecorder = (tokens: Tokens, id?: string, writes?: CacheWrites |
 
 // xindu includes writes in input_tokens and bills an unsplit write at the 5m rate.
 // An inconsistent split must not silently fall back to ordinary input pricing.
-function cacheWrites(usage: any): CacheWrites | null | undefined {
+export function cacheWrites(usage: any): CacheWrites | null | undefined {
   const split = usage.cache_creation;
-  const total = usage.cache_creation_input_tokens;
+  const total = usage.cache_creation_input_tokens ?? usage.input_tokens_details?.cache_write_tokens;
   if (split == null && total == null) return;
   if (split == null) return count(total) === null ? null : [total, 0];
   const short = count(split.ephemeral_5m_input_tokens);
@@ -46,12 +47,39 @@ export function responseUsage(stream: boolean, record: UsageRecorder, observe?: 
   let pending = '',
     skip = false,
     done = false;
+  let message: {id?: string; usage: Record<string, unknown>} | undefined;
+  function mergeUsage(usage: any) {
+    if (!message || !usage) return;
+    for (const key of ['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens',
+      'cache_creation','output_tokens_details']) {
+      if (Object.hasOwn(usage,key)) message.usage[key] = usage[key];
+    }
+  }
+  function finishMessage(value: {id?: string; usage: any}) {
+    const tokens = messagesRequestUsage(value.usage);
+    if (!tokens || tokens.total_tokens == null) return;
+    done = true;
+    record({...tokens}, typeof value.id === 'string' ? value.id : undefined, cacheWrites(value.usage));
+  }
   function parse(line: string) {
     if (done || !line.trim()) return;
     if (stream && !line.startsWith('data:')) return;
     try {
       const event = JSON.parse(stream ? line.slice(5) : line);
       observe?.(event);
+      // Messages splits cumulative usage across frames. A broken stream has no final receipt.
+      if (!stream && event.type === 'message') return finishMessage(event);
+      if (stream && event.type === 'message_start') {
+        message = {id: event.message?.id, usage: {}};
+        mergeUsage(event.message?.usage);
+        return;
+      }
+      if (message) {
+        if (event.type === 'message_delta') mergeUsage(event.usage);
+        if (event.type === 'message_stop') finishMessage(message);
+        if (event.type === 'error') done = true;
+        return;
+      }
       if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
       const usage = event.response?.usage ?? event.usage;
       const responses = xindu && usage?.input_tokens != null && usage?.output_tokens != null;

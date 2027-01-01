@@ -1,11 +1,13 @@
 import {isXaiResponsesHost} from '../responses-endpoint.js';
 import type { FastifyPluginAsync } from 'fastify';
+import { traceRoute } from '../model-trace.js';
 import { keyDigest, modelSessionHeader, upstreamSessionHeaders, modelBodyLimit, modelBodyError, modelPayloadError } from '../model-gateway.js';
 import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 import { nativeCodexConnectionConfig, providerApiKey } from './management.js';
 import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscription.js';
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
+import { protocolSelector, messagesUrl, ensureMessagesCache } from '../model-routing.js';
 import { providerApiUrl, providerErrorDetail } from '../provider-probe.js';
 import { adaptXaiResponsesBody, createXaiRewriteState, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from '../gemini-bridge.js';
@@ -299,7 +301,14 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const sharedKey=providerId.startsWith('_key_')||!!provider?.fields.upstreamId;
     if(sharedKey&&(!provider?.enabled||!Array.isArray(provider.fields.models)||!provider.fields.models.includes(request.body?.model)))
       return reply.code(403).send({error:{message:'Key 或模型不可用',type:'invalid_request_error'}});
-    if (provider?.fields.protocol==='anthropic_messages') {
+    const selectedProtocol = provider && protocolSelector(provider.fields,'responses')(request.body?.model);
+    const cacheKey = request.body?.prompt_cache_key;
+    const identity = modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '');
+    const scoped = identity ? keyDigest(JSON.stringify([providerId, request.body?.model, identity])) : undefined;
+    const trace = traceRoute(reply.raw,{agent:'responses',provider:'provider:'+providerId,model:request.body?.model,
+      session:identity,affinity:scoped,parent:request.headers['x-octo-model-request'],input:'responses',output:selectedProtocol ?? 'responses',payload:request.body ?? {}},
+      (fields,message)=>request.log.info(fields,message));
+    if (provider && selectedProtocol==='anthropic_messages') {
       const source = provider.enabled ? provider : undefined;
       const apiKey = sharedKey ? providerApiKey(providerId) : routeSecret(providerId);
       if (!source || typeof source.fields.baseUrl !== 'string' || !apiKey) return reply.code(404).send({ error: { message: 'Claude Provider 不可用', type: 'invalid_request_error' } });
@@ -317,10 +326,13 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 120_000);
       timeout.unref();
       try {
-        const response = await fetch(providerApiUrl(String(source.fields.baseUrl), 'models').replace(/\/models$/, '/messages'), {
-          method: 'POST', headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
+        const url = messagesUrl(source.fields.baseUrl);
+        ensureMessagesCache(url, body);
+        const response = await fetch(url.href, {
+          method: 'POST', headers: { ...(scoped && upstreamSessionHeaders(scoped)), 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
           body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
         });
+        trace?.response(response);
         if (!response.ok) return reply.code(response.status).send({ error: { message: `Claude 上游请求失败 (${response.status})`, type: 'upstream_error' } });
         if (body.stream) {
           if (!response.body) return reply.code(502).send({ error: { message: 'Claude 上游未返回流', type: 'upstream_error' } });
@@ -348,10 +360,10 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       : null;
     const nativeEndpoint = native?.baseUrl || '';
     const endpoint = isXaiResponsesHost(nativeEndpoint) ? nativeEndpoint : storedEndpoint;
-    const gemini = provider?.fields.protocol === 'gemini';
-    const xaiResponses = !gemini && provider?.fields.protocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
-    const responses = xaiResponses || (sharedKey && provider?.fields.protocol === 'responses');
-    if (!sharedKey && !xaiResponses && !gemini && (!provider || provider.fields.protocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
+    const gemini = selectedProtocol === 'gemini';
+    const xaiResponses = !gemini && selectedProtocol !== 'chat_completions' && isXaiResponsesHost(endpoint);
+    const responses = xaiResponses || (sharedKey && selectedProtocol === 'responses');
+    if (!sharedKey && !xaiResponses && !gemini && (!provider || selectedProtocol !== 'chat_completions')) return reply.code(404).send({ error: { message: 'Provider 不存在或不需要协议转换', type: 'invalid_request_error' } });
     const envField = provider?.fields.envKey;
     const envKey = typeof envField === 'string' && envField
       ? envField
@@ -381,11 +393,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     reply.raw.once('close', () => { if (!reply.raw.writableEnded) controller.abort(); });
     // Keep the same scoped identity if a reconnect moves the session ID
     // between a header and the body. Never pass native thread IDs through.
-    const cacheKey = request.body?.prompt_cache_key;
-    const session = !gemini && !xaiResponses
-      ? modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '')
-      : '';
-    const affinity = session ? keyDigest(JSON.stringify([providerId, request.body.model, session])) : undefined;
+    const affinity = !gemini && !xaiResponses ? scoped : undefined;
     if (responses && affinity && typeof cacheKey === 'string') request.body.prompt_cache_key = affinity;
     const upstreamHeaders = (accept: string, token = apiKey) => ({
       authorization: `Bearer ${token}`,
@@ -420,6 +428,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         });
       }
       waitingForHeaders = false;
+      trace?.response(response);
       return response;
     };
     let timedOut = false;
@@ -445,6 +454,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         });
         waitingForHeaders = true;
         let upstream = await sendGemini(apiKey);
+        trace?.response(upstream);
         waitingForHeaders = false;
         if (geminiAuth && upstream.status === 401) {
           await upstream.body?.cancel().catch(() => {});

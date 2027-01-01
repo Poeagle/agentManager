@@ -11,6 +11,7 @@ import { canControlEnvironment } from './environment-access.js';
 import { providerApiUrl } from './provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
 import { referenceRate } from './model-usage.js';
+import { protocolSelector } from './model-routing.js';
 import { useChatCompletions, type ModelRequestTiming } from './model-source.js';
 
 export function privateIPv4(address: string) {
@@ -49,10 +50,12 @@ export function customerSources(
       const { agent, id, kind, environment, customerEligible } = modelAccounts.account(user, choice.id);
       if (!customerEligible || !canControlEnvironment(environment, user, agent)) return [];
       const route = modelAccounts.route(choice.id);
-      const models = choice.models.map((model) => ({
-        model,
-        protocol: useChatCompletions(route, model) ? 'chat/completions' : 'responses',
-      }));
+      const select = route.billing?.modelProtocols ? protocolSelector(route.billing,'customer') : undefined;
+      const models = choice.models.map((model) => {
+        const fallback = useChatCompletions(route,model) ? 'chat_completions' : 'responses';
+        const protocol = select?.(model, fallback) ?? fallback;
+        return {model, protocol:protocol === 'chat_completions' ? 'chat/completions' : 'responses'};
+      });
       const info = {
         id,
         name: kind === 'API' ? (labels?.get(choice.id) ?? choice.name) : choice.name,
@@ -552,7 +555,8 @@ export async function forwardCustomerModel(
   sdk?: import('./model-source.js').SdkRoute,
   clientPreferences?: import('./model-source.js').ModelRequestOptions['clientPreferences'],
 ) {
-  const { route } = source;
+  const route = source.route.billing?.modelProtocols
+    ? modelAccounts.route(source.binding, {model:String(payload.model),customer:true}) : source.route;
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
   if (path === 'responses') payload.store = false;
   else if (payload.stream) payload.stream_options = { include_usage: true };

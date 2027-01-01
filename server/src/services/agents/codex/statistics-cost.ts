@@ -1,3 +1,4 @@
+import {protocolSelector} from '../model-routing.js';
 import {pricedGroup,addTariff,intervalTariffs} from '../usage-tariffs.js';
 import type {AgentCostEstimate,TokenCostBreakdown} from '../types.js';
 import {readAgentManagement, type StoredProvider} from '../management-store.js';
@@ -22,7 +23,7 @@ export function codexApiEstimate(pricing:CodexPricing,provider:string|null,model
  let breakdown:TokenCostBreakdown|null=null;
  let tariffs:AgentCostEstimate['tariffs'];
  // Codex retains the aggregate write count but loses the Claude 5m/1h split.
- const unknownWriteRate=pricing.fields.protocol==='anthropic_messages' && !!tokens?.cache_write_input_tokens;
+ const unknownWriteRate=!!tokens?.cache_write_input_tokens && protocolSelector(pricing.fields,'responses')(model??undefined)==='anthropic_messages';
  if(!unknownWriteRate&&tokens&&at&&(provider===pricing.provider||pricing.provider==='native')){
   if(!tier||tier==='default'||tier==='standard'){
    const estimate=estimateProviderApiCost(pricing.fields.baseUrl,pricing.fields,model,at,tokens);

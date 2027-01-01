@@ -1,3 +1,4 @@
+import { wireProtocols } from './model-routing.js';
 import { legacyBinding } from './legacy-provider-bindings.js';
 import { apiKeyProbe } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
@@ -44,7 +45,9 @@ const engines = z
       new Set(values).size === values.length &&
       values.every((v) => agentDescriptors().some((d) => d.id === v) && !!getAgent(v).management.initializeApiKey),
   );
-const keyProtocol = z.enum(['responses', 'chat_completions', 'gemini', 'anthropic_messages']);
+const keyProtocol = z.enum(wireProtocols);
+const protocolRules = z.record(z.string(), z.array(keyProtocol).min(1).max(wireProtocols.length)
+  .refine(list => new Set(list).size === list.length));
 const input = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('save_upstream'),
@@ -75,6 +78,7 @@ const input = z.discriminatedUnion('action', [
       defaultModel: z.string().optional(),
       providerRateMultiplier: z.string().optional(),
       modelCapabilities: z.string().optional(),
+      modelProtocols: z.string().max(64000).optional(),
       modelContextOverrides: z.string().max(64000).optional(),
       modelImageOverrides: z.string().optional(),
     }),
@@ -104,7 +108,7 @@ function describe(p: StoredProvider, baseUrl: string, fixed: boolean): AgentProv
       { key: 'initialize', label: '提前初始化', type: 'string-list', value: fields.initialize },
       { key: 'defaults', label: '引擎默认模型', type: 'text', value: JSON.stringify(defaults) },
       ...providerRateFields(baseUrl, fields),
-      ...['group', 'account', 'protocol', 'availableModels', 'modelCapabilities', 'modelContextOverrides', 'modelImageOverrides'].map((key) => ({
+      ...['group', 'account', 'protocol', 'modelProtocols', 'availableModels', 'modelCapabilities', 'modelContextOverrides', 'modelImageOverrides'].map((key) => ({
         key,
         label: key,
         type: 'text' as const,
@@ -435,6 +439,19 @@ export async function changeUpstreams(body: unknown, user: string) {
               ? { providerRateMultiplier: prior.fields.providerRateMultiplier }
               : {}),
         };
+        const rules = f.modelProtocols ?? (!data.apiKey ? prior?.fields.modelProtocols : undefined);
+        delete fields.modelProtocols;
+        if (typeof rules === 'string') {
+          let value: unknown;
+          try { value = JSON.parse(rules); } catch { fail('模型协议配置格式无效'); }
+          const parsed = protocolRules.safeParse(value);
+          if (!parsed.success) fail('模型协议必须是非空且无重复的协议列表');
+          const entries = Object.entries(parsed.data);
+          const kept = entries.filter(([model]) => available.includes(model));
+          if (f.modelProtocols !== undefined && entries.length !== kept.length) fail('协议配置包含目录外的模型');
+          if (fixed && kept.length) fail('原生绑定不支持按模型切换协议',409);
+          if (kept.length) fields.modelProtocols = JSON.stringify(Object.fromEntries(kept));
+        }
         for (const k of Object.keys(fields)) if (k.startsWith('default:')) delete fields[k];
         fields.initialize = Array.isArray(targets) ? targets : [];
 

@@ -118,6 +118,19 @@ function ApiProviderForm({
   const configured=!!field('envKey')?.configured && originalUrl===baseUrl;
   const [models,setModels]=useState(()=>storedApiModels(current));
   type Protocol=NonNullable<Parameters<typeof api.agentManagement.detectKey>[0]['protocol']>;
+  const originalRules=valueText(field('modelProtocols')?.value);
+  const [rules,setRules]=useState(()=>new Map(Object.entries(JSON.parse(originalRules||'{}') as Record<string,Protocol[]>)));
+  const [routeModel,setRouteModel]=useState('');
+  const ruleModel=models.some(row=>row.model===routeModel)?routeModel:models[0]?.model??'';
+  const activeRules=rules.get(ruleModel)??[];
+  const ruleCount=models.filter(({model})=>rules.has(model)).length;
+  const changeRules=(list:Protocol[])=>{
+    const next=new Map(rules);
+    if(list.length)next.set(ruleModel,list);
+    else next.delete(ruleModel);
+    setRules(next);
+    setModelDirty(true);
+  };
   const savedProtocol=field('protocol')?.value;
   const initial:Protocol|null=current?(savedProtocol==='anthropic_messages'||savedProtocol==='gemini'||savedProtocol==='chat_completions'?savedProtocol:'responses'):null;
   const [protocol,setProtocol]=useState(initial);
@@ -182,6 +195,8 @@ function ApiProviderForm({
           action:'save_key',...parent,id:id||undefined,name,account,group,enabled,apiKey:apiKey||undefined,
           initialize,defaults:Object.fromEntries(Object.entries(defaults).filter(([engine,model])=>initialize.includes(engine)&&selectedModels.includes(model))),
           fields:{models:selectedModels,defaultModel,protocol,availableModels:models.map(m=>m.model),
+            ...((originalRules||ruleCount)?{modelProtocols:JSON.stringify(Object.fromEntries(
+              models.filter(({model})=>rules.has(model)).map(({model})=>[model,rules.get(model)])))}:{}),
             ...(rateChanged?{providerRateMultiplier:rate.trim()}:{}),...modelCapabilitiesPayload(models),...windowFields,...modelImageOverridesPayload(models)}};
         return api.agentManagement.saveUpstream(input);
       }
@@ -259,6 +274,7 @@ function ApiProviderForm({
           if(field==='endpoint'){setBaseUrl(value);clearProbe();}
           if(field==='apiKey'){
             setApiKey(value);
+            if(shared)setRules(new Map());
             if(!current||baseUrl!==originalUrl)clearProbe();
             else invalidateProbe();
           }
@@ -273,6 +289,24 @@ function ApiProviderForm({
             </select>
           </label>:<DefaultModelSelect models={selectedModels} value={defaultModel} disabled={readOnly||busy} onChange={setDefaultModel}/>}
         </ProviderModelActions>
+        {shared && protocol && !field('protocol')?.readOnly && models.length>0 &&
+          <details className="model-protocols">
+            <summary>按模型设置协议{ruleCount ? '（'+ruleCount+'）' : ''}</summary>
+            <div>
+              <select aria-label="协议适用模型" value={ruleModel} onChange={e=>setRouteModel(e.target.value)}>
+                {models.map(({model})=><option key={model} value={model}>{model}{rules.has(model)?' · 已设置':''}</option>)}
+              </select>
+              {(['responses','chat_completions','anthropic_messages','gemini'] as Protocol[]).map(item=>
+                <label key={item}>
+                  <input type="checkbox" aria-label={recognizedProtocol(item)} disabled={busy||readOnly}
+                    checked={activeRules.includes(item)} onChange={e=>changeRules(e.target.checked
+                      ? [...activeRules,item] : activeRules.filter(p=>p!==item))}/>
+                  {activeRules.includes(item) && (activeRules.indexOf(item)+1)+' · '}{recognizedProtocol(item)}
+                </label>)}
+              <button type="button" disabled={busy||readOnly||!activeRules.length} onClick={()=>changeRules([])}>恢复默认</button>
+            </div>
+            <small>仅勾选上游支持的协议。按勾选顺序优先匹配原生协议，无匹配时转换到首项。未勾选时使用 {recognizedProtocol(protocol)}。</small>
+          </details>}
         {!models.length&&retryIds.length>0?
           <ModelCatalogTable rows={retryIds.map(model=>({model}))} locked/>:
         <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.windowOverride??model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}

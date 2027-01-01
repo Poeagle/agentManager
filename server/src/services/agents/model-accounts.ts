@@ -27,7 +27,7 @@ export const modelAccounts: ModelSource = {
       ? resolve(binding).choices(user, binding, engine)
       : sources().flatMap((source) => source.choices(user, undefined, engine)),
   account: (user, binding) => resolve(binding).account(user, binding),
-  route: (binding) => resolve(binding).route(binding),
+  route: (binding, options) => resolve(binding).route(binding, options),
   metadata: (binding) => resolve(binding).metadata?.(binding),
   removed: (binding) => resolve(binding).removed(binding),
 };

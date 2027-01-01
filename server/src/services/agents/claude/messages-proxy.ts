@@ -8,8 +8,8 @@ import {getDb} from '../../../db/index.js';
 import {runtimeBinding,sdkSettings,internalRequest,recordModelUsage,modelBodyLimit,modelBodyError,keyDigest,upstreamSessionHeaders} from '../model-gateway.js';
 import {modelAccounts,sharedLoginProviders} from '../model-accounts.js';
 import {retryAfter} from '../model-source.js';
-import {modelReceipt} from '../response-usage.js';
-import {providerApiUrl} from '../provider-probe.js';
+import {cacheWrites, modelReceipt, responseUsage, type UsageRecorder} from '../response-usage.js';
+import {traceRoute} from '../model-trace.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { config } from '../../../config.js';
 import {deriveAgentSecret} from '../management-store.js';
@@ -17,6 +17,7 @@ import {apiProviders} from '../provider-interop.js';
 import { authorizedApiProvider } from '../shared-api.js';
 import {responsesBridgeKey,responsesBridgeUrl,isXaiResponsesHost} from '../responses-endpoint.js';
 import { routeSecret } from '../api-keys.js';
+import { protocolSelector, messagesUrl, ensureMessagesCache } from '../model-routing.js';
 import { dropRejectedChatOptions, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream, type StreamTiming } from '../protocol-bridge.js';
 
 type Json = Record<string, any>;
@@ -123,8 +124,8 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     if (!source || typeof source.fields.baseUrl !== 'string') return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     if ((ticket || id.startsWith('_key_')) && (!Array.isArray(source.fields.models) || !source.fields.models.includes(request.body?.model)))
       return failure(reply,403,'Key 或模型不可用');
-    const messages = source.fields.protocol==='anthropic_messages';
-    const protocol = source.fields.protocol === 'chat_completions' ? 'chat_completions' : source.fields.protocol === 'gemini' ? 'gemini' : 'responses';
+    const protocol = protocolSelector(source.fields,'messages')(request.body?.model);
+    const messages = protocol === 'anthropic_messages';
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
     const useResponsesBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
     const baseUrl = useResponsesBridge ? responsesBridgeUrl(id,config.port) : source.fields.baseUrl;
@@ -138,6 +139,25 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     } catch (error) {
       return reply.code(400).send({ type: 'error', error: { type: 'invalid_request_error', message: error instanceof Error ? error.message : 'Anthropic Messages 请求无效' } });
     }
+    const model = String(request.body.model);
+    const trace = traceRoute(reply.raw, {agent:'claude',provider:'provider:'+id,session:runtime?.agent.session_id,
+      model,affinity:sessionKey,input:'anthropic_messages',output:protocol,payload:body},logTiming);
+    const record: UsageRecorder = (tokens,messageId,writes) => {
+      const writeAt = performance.now();
+      try {
+        const estimate = writes === null ? undefined : estimateProviderApiCost(source.fields.baseUrl,source.fields,
+          model,new Date(requestedAt).toISOString(),tokens,writes) ?? undefined;
+        trace?.usage(tokens,writes,estimate);
+        if (!runtime) return;
+        if (journal && messageId) recordApiReceipt('provider:'+id,requestedAt,journal.cwd,journal.actor,model,
+          tokens,messageId,estimate,journal.source);
+        recordModelUsage('internal',runtime.account,tokens);
+      } catch {
+        request.log.warn('Claude bridge usage recording failed');
+      } finally {
+        timing.usageWriteMs = performance.now()-writeAt;
+      }
+    };
     let requestConvertMs = performance.now() - convertStart;
     const timing: Record<string, number> = {};
     const reads: StreamTiming = { waitMs: 0, lastChunkAt: 0 };
@@ -164,13 +184,23 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     try {
       if(runtime)internalRequest(runtime.account);
       if (messages) {
-        const url=providerApiUrl(source.fields.baseUrl,'models').replace(/\/models$/, '/messages');
-        const response=await fetch(url,{
+        const url = messagesUrl(source.fields.baseUrl);
+        ensureMessagesCache(url, body);
+        const response=await fetch(url.href,{
           method:'POST',redirect:'error',signal:controller.signal,body:JSON.stringify(body),
-          headers:{'x-api-key':apiKey!,'anthropic-version':'2023-06-01','content-type':'application/json'},
+          headers:{...(sessionKey && upstreamSessionHeaders(sessionKey)),'x-api-key':apiKey!,'anthropic-version':'2023-06-01','content-type':'application/json'},
         });
-        if(!response.ok||!response.body)return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
-        return reply.type(body.stream?'text/event-stream':'application/json').send(response.body);
+        trace?.response(response);
+        if(!response.ok||!response.body){
+          await response.body?.cancel();
+          return failure(reply,response.ok?502:response.status,'Messages 上游请求失败');
+        }
+        const stream = response.headers.get('content-type')?.includes('text/event-stream') ?? !!body.stream;
+        const meter = responseUsage(stream,record);
+        return reply.type(stream?'text/event-stream':'application/json').send(response.body.pipeThrough(new TransformStream({
+          transform(chunk,controller){meter.write(chunk);controller.enqueue(chunk);},
+          flush(){meter.end();},
+        })));
       }
       const run = runtime?.timing;
       if (run?.runAt != null && run.queryAt != null) {
@@ -193,6 +223,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
           method: 'POST', headers: {
             authorization: `Bearer ${apiKey}`, 'content-type': 'application/json',
             accept: body.stream ? 'text/event-stream' : 'application/json',
+            ...(trace && useResponsesBridge ? {'x-octo-model-request':trace.modelRequestId} : {}),
             ...(affinity && upstreamSessionHeaders(affinity)),
           },
           body: payload, redirect: 'error', signal: controller.signal,
@@ -211,6 +242,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
       if (!ticket && body.stream_options && [400, 422].includes(response.status) && await dropRejectedChatOptions(response, body)) {
         response = await send();
       }
+      trace?.response(response);
       headersAt = performance.now();
       timing.upstreamHeadersMs = headersAt - sentAt;
       timing.upstreamStatus = response.status;
@@ -224,29 +256,17 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
       const delay = retryAfter(response);
       if (delay) reply.header('retry-after',delay);
       if (!response.ok) return reply.code(response.status).send({ error: { type: 'upstream_error', message: `Codex 上游请求失败 (${response.status})` } });
-      const billing = source.fields;
       let messageId: string | undefined;
       let recorded = false;
       function recordUsage(usage: Json) {
-        if (!runtime || recorded) return;
-        const tokens = modelReceipt(usage);
+        if (recorded) return;
+        const xindu = protocol === 'responses' && baseUrl.replace(/\/+$/,'') === 'https://xindu.xyz/v1';
+        const tokens = modelReceipt(usage,xindu);
         if (!tokens) return;
         recorded = true;
-        const writeAt = performance.now();
-        try {
-          if (journal && messageId) {
-            const estimate = estimateProviderApiCost(billing.baseUrl,billing,model,new Date(requestedAt).toISOString(),tokens);
-            recordApiReceipt('provider:'+id,requestedAt,journal.cwd,journal.actor,model,tokens,messageId,estimate ?? undefined,journal.source);
-          }
-          recordModelUsage('internal', runtime.account, tokens);
-        } catch {
-          request.log.warn('Claude bridge usage recording failed');
-        } finally {
-          timing.usageWriteMs = performance.now() - writeAt;
-        }
+        record(tokens,messageId,xindu ? cacheWrites(usage) : undefined);
       }
       const chat = protocol === 'chat_completions';
-      const model = String(request.body.model);
       if (body.stream) {
         if (!response.body) return reply.code(502).send({ error: { type: 'upstream_error', message: 'Codex 上游未返回流' } });
         reply.hijack();

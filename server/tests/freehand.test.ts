@@ -103,8 +103,9 @@ it('runs an administrator’s own project on the host with a private bridge and 
     expect(freehand.executionMode?.(context,actor,browser)).toBe('sandbox');
     getDb().prepare("UPDATE projects SET owner_id=? WHERE id='host'").run(actor);
     program = await freehand.program({context,home,contextWindow:256000,executionMode:mode,env:{PATH:process.env.PATH},
-      gateway:{model:'test',token:'model-fixture'},active:()=>false} as unknown as Setup);
-    expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:256000});
+      gateway:{model:'test',messages:true,token:'model-fixture'},active:()=>false} as unknown as Setup);
+    expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:256000,provider:'anthropic',
+      api_base:'http://127.0.0.1:8123',api_key_env:'FREEHAND_LOCAL_KEY'});
     expect(program.command).toBe(join(realpathSync(venv),'bin/python3'));
     expect(JSON.stringify(program)).not.toMatch(/model-fixture|PRIVATE_SERVER_VALUE/);
     local.listen(0,'127.0.0.1');
@@ -426,6 +427,9 @@ except PermissionError:
       expect(await post('/mcp')).toBe(403);
       expect(await post('/v1/chat/completions')).toBe(403);
       expect(await post('/v1/responses')).toBe(401);
+      setup.gateway.messages = true;
+      expect(await post('/v1/messages?beta=true')).toBe(401);
+      expect(await post('/v1/responses')).toBe(403);
       expect(await post('/api/settings')).toBe(403);
       await program.dispose!();
       program = undefined;

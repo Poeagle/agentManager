@@ -246,6 +246,7 @@ export function messagesResult(message: Json): Json {
     input_tokens: tokens.input_tokens,
     output_tokens: tokens.output_tokens,
     total_tokens: tokens.total_tokens,
+    ...(message.usage?.cache_creation ? {cache_creation:message.usage.cache_creation} : {}),
     input_tokens_details: {
       cached_tokens: tokens.cached_input_tokens,
       ...(written !== null ? { cache_write_tokens: written } : {}),

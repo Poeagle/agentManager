@@ -1,3 +1,9 @@
+.model-protocols {font-size:12px;margin:4px 0 8px;min-width:0}
+.model-protocols summary {cursor:pointer;width:fit-content}
+.model-protocols > div {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:6px 0}
+.model-protocols select {max-width:min(100%,280px)}
+.model-protocols label {display:inline-flex;align-items:center;gap:4px}
+.model-protocols small {font-size:inherit;line-height:1.5}
 /* DolphinDB Manager ModelProviderEditor: compact fields, toolbar and table. */
 .provider-editor .agent-management-detail-heading{margin-bottom:10px;padding-bottom:10px;}
 .provider-editor .agent-management-engine-settings{margin:0;padding:0;border:0;border-radius:0;background:transparent;}

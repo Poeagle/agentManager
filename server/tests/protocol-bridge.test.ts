@@ -1,8 +1,42 @@
-import { describe, expect, it } from 'vitest';
+import { ensureMessagesCache, messagesUrl } from '../src/services/agents/model-routing.js';
+import { responseUsage } from '../src/services/agents/response-usage.js';
+import { describe, expect, it, vi } from 'vitest';
 import { messagesRequestUsage } from '../src/services/agents/messages-usage.js';
 import { messagesResult, toClaudeStream, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toCodexStream } from '../src/services/agents/protocol-bridge.js';
 
 describe('provider protocol conversion', () => {
+  it('preserves native cache breakpoints and only supplies missing ones to a verified Messages relay',()=>{
+    const url=messagesUrl('https://xindu.xyz/v1');
+    const body={messages:[{role:'user',content:'hello'}]};
+    expect(ensureMessagesCache(messagesUrl('https://relay.invalid'),body)).toBe(false);
+    expect(ensureMessagesCache(url,body)).toBe(true);
+    expect(ensureMessagesCache(url,body)).toBe(false);
+    const original={messages:[{role:'user',content:[{type:'text',text:'hello',cache_control:{type:'ephemeral',ttl:'1h'}}]}]};
+    expect(ensureMessagesCache(url,original)).toBe(false);
+    expect(original).not.toHaveProperty('cache_control');
+    expect(messagesUrl('https://relay.invalid').href).toBe('https://relay.invalid/v1/messages');
+    expect(messagesUrl('https://relay.invalid/v1/messages/').href).toBe('https://relay.invalid/v1/messages');
+  });
+
+  it('prices Messages cache creation separately on native JSON and converted Responses and ignores interrupted SSE',()=>{
+    const receipt=vi.fn();
+    const usage={input_tokens:2,output_tokens:3,cache_creation_input_tokens:101,cache_read_input_tokens:200,
+      cache_creation:{ephemeral_5m_input_tokens:1,ephemeral_1h_input_tokens:100}};
+    const message={type:'message',id:'msg_test',content:[],usage};
+    const incomplete=responseUsage(true,receipt);
+    incomplete.write(Buffer.from('data: '+JSON.stringify({type:'message_start',message})+'\n\n'));
+    incomplete.end();
+    expect(receipt).not.toHaveBeenCalled();
+    for(const data of [message,messagesResult(message)]){
+      const meter=responseUsage(false,receipt,undefined,'https://xindu.xyz/v1');
+      meter.write(Buffer.from(JSON.stringify(data)));
+      meter.end();
+      expect(receipt).toHaveBeenLastCalledWith(expect.objectContaining({input_tokens:303,cached_input_tokens:200,
+        output_tokens:3}),data.id,[1,100]);
+    }
+    expect(receipt).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps Claude Code system text separate from user and assistant turns in both protocols', () => {
     const body = { model: 'model', system: 'Base', messages: [
       { role: 'user', content: 'hello' },

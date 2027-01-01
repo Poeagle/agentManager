@@ -659,6 +659,21 @@ it('combines normalized legacy and managed urls without dropping either Key',asy
  expect(table.getAllByRole('button',{name:'添加 Key'})).toHaveLength(1);
 });
 
+it('saves ordered native protocols for a single model while keeping the Key default',async()=>{
+ const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[{...provider,sources:['codex:fixture']}]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams:[upstream],initialization:[]});
+ mount();
+ fireEvent.click(await screen.findByRole('button',{name:'编辑 Key Fixture API'}));
+ const dialog=within(screen.getByRole('dialog',{name:/编辑 Key/}));
+ fireEvent.click(dialog.getByText(/按模型设置协议/));
+ fireEvent.click(dialog.getByLabelText('Anthropic Messages'));
+ fireEvent.click(dialog.getByLabelText('OpenAI Responses'));
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({fields:expect.objectContaining({
+   protocol:'responses',modelProtocols:JSON.stringify({'model-a':['anthropic_messages','responses']})})})));
+});
+
 it('changes only the selected old Key protocol using its saved credential',async()=>{
  const upstream={id:'shared',name:'fixture.invalid',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[
   {...provider,sources:['codex:fixture']},{...provider,id:'two',name:'Second',sources:['pi:two']}]};

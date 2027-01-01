@@ -1,3 +1,5 @@
+import { config } from '../src/config.js';
+import { runnerGateway } from '../src/services/agents/runner/gateway.js';
 import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 vi.mock('../src/services/agents/environment-store.js', async original => ({
@@ -21,6 +23,8 @@ import { loadRecentPromptContext } from '../src/services/prompt-context.js';
 import { agentDocsLaunch, withAgentDocsHandoff } from '../src/services/agent-docs.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { freehand, freehandCodec } from '../src/services/agents/freehand/driver.js';
+import { pi } from '../src/services/agents/pi/driver.js';
+import { deepSeek } from '../src/services/agents/deepseek/driver.js';
 import { openCode } from '../src/services/agents/opencode/driver.js';
 import { providerStream } from '../src/services/agents/stdio/stream.js';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -763,6 +767,75 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       agent: { title: { disable: true } },
       provider: { octo: { models: { model1: { attachment: true, modalities: { input: ['text','image'] } } } } },
     });
+  });
+  it('routes native Messages through the private runner and meters cache reads and writes once', async () => {
+    const model = 'claude-haiku-5-5';
+    const apiKey = randomUUID();
+    const saved = await app.inject({
+      url: '/api/agent-management/upstreams', method: 'PUT', headers: write,
+      payload: { action: 'save_key', name: 'Shared', baseUrl: 'https://xindu.xyz/v1', apiKey,
+        initialize: [agent], fields: { protocol: 'anthropic_messages', models: [model] } },
+    });
+    expect(saved.statusCode).toBe(200);
+    const source = managedProviders(agent, modelAccounts).source;
+    const session = agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user,
+      agent_environment_id: 'provider:' + saved.json().keyId });
+    const previous = {port: config.port, host: config.host};
+    (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+    (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
+    const reports = vi.fn();
+    const runner = await runnerGateway(reports);
+    const turn = new TurnUsage();
+    const driver = {opencode:openCode,deepseek:deepSeek,pi,freehand}[agent]!;
+    const gateway = await openGateway(source, {...session,nativeId:'thread'}, model, () => turn,
+      undefined, undefined, undefined, driver.nativeMessages);
+    const body = {model, stream:true, max_tokens:64, system:'system', tools:[],
+      messages:[{role:'user', content:[{type:'text', text:'test', cache_control:{type:'ephemeral'}}]}]};
+    const wire = [
+      {type:'message_start',message:{id:'msg_fixture',usage:{input_tokens:4,cache_read_input_tokens:4500,cache_creation_input_tokens:32,output_tokens:1}}},
+      {type:'message_delta',usage:{output_tokens:12}},
+      {type:'message_stop'}, {type:'message_stop'},
+    ].map(event=>'data: '+JSON.stringify(event)+'\n\n').join('');
+    const send = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(wire,{headers:{'content-type':'text/event-stream'}}));
+    try {
+      expect(gateway.messages).toBe(true);
+      if (agent !== 'freehand') {
+        const client = await driver.program({gateway,home:db.dir,context:agentContext({agent_id:agent}),
+          env:{XDG_CONFIG_HOME:db.dir}} as Parameters<typeof driver.program>[0]);
+        const config = agent === 'opencode' ? JSON.parse(client.env.OPENCODE_CONFIG_CONTENT).provider.octo
+          : agent === 'pi' ? JSON.parse(readFileSync(join(db.dir,'.pi','agent','models.json'),'utf8')).providers.octo
+          : JSON.parse(readFileSync(join(db.dir,'cordis.patch.yml'),'utf8'))
+              .find((plugin:{id:string})=>plugin.id==='llm-pi-ai').config.providers.octo;
+        if (agent === 'opencode') expect(config).toMatchObject({npm:'@ai-sdk/anthropic',options:{baseURL:gateway.url}});
+        else expect(config).toMatchObject({api:'anthropic-messages',
+          [agent === 'pi' ? 'baseUrl':'baseURL']:gateway.url.replace(/\/v1$/,'')});
+      }
+      const url = gateway.url + '/messages?beta=true';
+      const headers = {...gateway.headers, 'x-api-key':gateway.token, 'content-type':'application/json'};
+      expect((await send(url,{method:'POST',headers:{...headers,'x-api-key':'invalid'},body:'{}'})).status).toBe(401);
+      expect((await send(url,{method:'POST',headers,body:JSON.stringify({...body,model:'other'})})).status).toBe(403);
+      const result = await send(url,{method:'POST',headers,body:JSON.stringify(body)});
+      expect(await result.text()).toBe(wire);
+      expect(upstream).toHaveBeenCalledTimes(1);
+      const [target,init] = upstream.mock.lastCall!;
+      expect(String(target)).toBe('https://xindu.xyz/v1/messages');
+      expect(new Headers(init?.headers).get('x-api-key')).toBe(apiKey);
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      expect(JSON.parse(String(init?.body))).toEqual(body);
+      const traces = reports.mock.calls.map(([report])=>report.fields);
+      expect(traces).toEqual([expect.objectContaining({agent,inputProtocol:'anthropic_messages',
+        outputProtocol:'anthropic_messages',converted:false,cacheRead:4500,cacheWrite:32,inputTokens:4536,outputTokens:12})]);
+      expect(JSON.stringify(traces)).not.toContain(apiKey);
+      expect(JSON.stringify(traces)).not.toContain('system');
+      expect(turn.last).toMatchObject({input_tokens:4536, cached_input_tokens:4500, output_tokens:12,total_tokens:4548});
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+      await runner.close();
+      Object.assign(config,previous);
+    }
   });
   it('stabilizes xindu Responses routing across missing and rotating SDK keys and reconnects', async () => {
     const model = 'claude-haiku-5-5';
@@ -2375,6 +2448,7 @@ describe('managed model receipts', () => {
   it('uses detailed DeepSeek receipts only for the verified endpoint and models', () => {
     const route = {baseUrl:'https://xindu.xyz/v1/',chat:false};
     expect(useChatCompletions(route,'DeepSeek-V4.1-Flash')).toBe(true);
+    expect(useChatCompletions({...route,explicitProtocol:true},'DeepSeek-V4.1-Flash')).toBe(false);
     expect(useChatCompletions(route,'gpt-6.2-sol')).toBe(false);
     expect(useChatCompletions({...route,baseUrl:'https://xindu.xyz.example.org/v1'},'deepseek-v4.1-flash')).toBe(false);
     expect(useChatCompletions({...route,chat:true},'gpt-6.2-sol')).toBe(true);

@@ -132,13 +132,13 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (p) return p.kind === 'shared_api' && owner.removed(owner.bindingFor(p.id));
       return !id.startsWith(owner.bindingFor('')) || owner.removed(id);
     },
-    route(id) {
-      if (id.startsWith(owner.bindingFor(''))) return owner.route(id);
+    route(id, options) {
+      if (id.startsWith(owner.bindingFor(''))) return owner.route(id, options);
       const p = all().find((item) => binding(item) === id);
       if (!p) fail('Provider 不存在', 404);
       if (!p.enabled) fail('Provider 已停用');
-      if (p.kind === 'shared_api') return owner.route(owner.bindingFor(p.id));
-      return owner.route(owner.bindingFor(apiAlias(agent,p.id)));
+      if (p.kind === 'shared_api') return owner.route(owner.bindingFor(p.id), options);
+      return owner.route(owner.bindingFor(apiAlias(agent,p.id)), options);
     },
   };
   function convert(p: StoredProvider, user?: string) {

@@ -41,11 +41,11 @@ function sharedProviders(source: string, only?: string): StoredProvider[] {
   const providers = only === undefined ? readAgentManagement(source).providers : [apiSourceById(only,source)];
   return providers.flatMap(provider => {
     if (!provider?.fields) return [];
-    const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides } = provider.fields;
+    const { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelProtocols, modelRateVersions, modelImageOverrides } = provider.fields;
     if (!baseUrl || !Array.isArray(models) || !models.length) return [];
     if (provider.id === binding.native && provider.fields.authMode === 'account') return [];
     return [{ id: `_${source}_${provider.id}`, name: provider.name, enabled: provider.enabled, kind: 'shared',
-      fields: { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelRateVersions, modelImageOverrides,
+      fields: { baseUrl, models, defaultModel, modelCapabilities, modelContextOverrides, modelProtocols, modelRateVersions, modelImageOverrides,
         ...Object.fromEntries(Object.entries(provider.fields).filter(([key]) => key.startsWith('default:'))),
         ...(provider.fields.account ? {account:provider.fields.account} : {}),
         providerRateMultiplier: provider.fields.providerRateMultiplier,

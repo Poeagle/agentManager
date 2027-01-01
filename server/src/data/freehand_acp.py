@@ -39,6 +39,18 @@ def bridge_opener(*, track=None, check_cancel=None):
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), auth._NoRedirect, Handler())
 
 
+def socket_messages_client(api_key, base_url, max_retries=0, timeout=300, google=False):
+    # Freehand's Messages provider uses the Anthropic SDK, not urllib.
+    import anthropic
+    import httpx2
+    if base_url != "http://127.0.0.1:8123" or google:
+        raise OSError("Unknown Freehand endpoint")
+    transport = httpx2.HTTPTransport(uds=os.path.join(os.environ["AGENT_BRIDGE"], "api.sock"))
+    client = httpx2.Client(transport=transport, trust_env=False, follow_redirects=False, timeout=timeout)
+    return anthropic.Anthropic(api_key=api_key, base_url=base_url, max_retries=0,
+                               timeout=timeout, http_client=client)
+
+
 def socket_run(acp, options):
     import tempfile
     from types import SimpleNamespace
@@ -54,6 +66,8 @@ def socket_run(acp, options):
         child_env=pylaunch.child_env,
         module_command=lambda module: [sys.executable, "-I", "-B", __file__, "mcp"],
     )
+    from freehand.runtime import providers
+    providers.anthropic_client = socket_messages_client
     auth.api_opener = bridge_opener
     return acp.run(options)
 
@@ -211,6 +225,20 @@ def install_steering(acp, control):
     acp.Server = Server
 
 
+def resume_provider(session, control, directory, options):
+    # Providers store different transcript formats. Use the engine's own
+    # conversion under its idle-session lock before ACP loads the new config.
+    with session.locked(directory):
+        config = directory / "config.json"
+        saved = json.loads(config.read_text())
+        if saved.get("provider", "openai-responses") != options["provider"]:
+            agent = control.Agent(directory)
+            agent.start()
+            agent.switch_api(**options)
+        session.apply_run_overrides(saved, options)
+        session._atomic_write_json(config, saved)
+
+
 def run():
     from freehand import acp, control, session
 
@@ -218,17 +246,17 @@ def run():
     install_steering(acp, control)
 
     remote, options = sys.argv[1], json.loads(sys.argv[2])
-    # ACP load ignores launch overrides. Refresh only the native model settings
-    # before loading. Keep the transcript and public log separate.
+    if options.get("provider") == "anthropic":
+        # The SDK requires a token. The private bridge discards all client credentials.
+        os.environ["FREEHAND_LOCAL_KEY"] = "local-transport"
+    # ACP load ignores launch overrides.
     if remote:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", remote):
             sys.exit(1)
-        config = session.sessions_dir() / remote / "config.json"
-        saved = json.loads(config.read_text())
-        session.apply_run_overrides(saved, options)
-        temp = config.with_suffix(".tmp")
-        temp.write_text(json.dumps(saved))
-        os.replace(temp, config)
+        directory = session.sessions_dir() / remote
+        if directory.is_symlink() or (directory / "config.json").is_symlink():
+            sys.exit(1)
+        resume_provider(session, control, directory, options)
 
     if "AGENT_BRIDGE" in os.environ:
         return socket_run(acp, options)

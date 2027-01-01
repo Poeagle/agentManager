@@ -108,15 +108,18 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
       completed = true;
       return;
     }
-    if (type === 'response.completed' || type === 'response.incomplete') {
+    if (type === 'content_block_start' && event.content_block?.type === 'tool_use') beginArguments(event.content_block.name);
+    if (type === 'content_block_delta' && event.delta?.type === 'input_json_delta') count(event.delta.partial_json);
+    if (type === 'message_stop' || type === 'response.completed' || type === 'response.incomplete') {
       reportArguments();
       completed = true;
       return;
     }
     if (type === 'ping' || type === 'keepalive') return heartbeat();
-    if (type === 'response.created' || type === 'response.in_progress' || delta?.role)
+    if (type === 'message_start' || type === 'response.created' || type === 'response.in_progress' || delta?.role)
       change('模型已响应，等待正文');
     if (
+      (type === 'content_block_delta' && event.delta?.type === 'thinking_delta') ||
       (type === 'response.output_item.added' && event.item?.type === 'reasoning') ||
       (delta?.reasoning_content && !delta.content)
     )
@@ -125,7 +128,8 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
     // out of assistant text and summaries.
     const summary = type === 'response.reasoning_summary_text.delta' ? event.delta : delta?.reasoning_content;
     if (typeof summary === 'string' && summary) events?.thinking?.(summary);
-    const text = type === 'response.output_text.delta' ? event.delta : delta?.content;
+    const text = type === 'content_block_delta' && event.delta?.type === 'text_delta' ? event.delta.text
+      : type === 'response.output_text.delta' ? event.delta : delta?.content;
     if (typeof text === 'string' && text) {
       reportArguments();
       draft = writeArgs = undefined;

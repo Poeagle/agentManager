@@ -35,6 +35,10 @@ export function countRequest(payload: Record<string, any>, chat: boolean, bytes:
       visit(item);
     }
   };
+  const serialized = (kind: Kind, value: unknown) => {
+    if (bytes > 4 * 1024 * 1024) { visible.partial = true; return; }
+    add(kind,JSON.stringify(value));
+  };
   const content = (kind: Kind, value: unknown) => {
     if (typeof value === 'string') return add(kind,value);
     each(value, part => {
@@ -42,17 +46,15 @@ export function countRequest(payload: Record<string, any>, chat: boolean, bytes:
         add('images','');
         visible.partial = true;
       } else if (['text','input_text','output_text'].includes(part?.type)) add(kind,part.text);
+      else if (part?.type === 'tool_use') serialized('calls',part);
+      else if (part?.type === 'tool_result') serialized('results',part);
       else visible.partial = true;
     });
   };
   try {
     if (payload.previous_response_id || payload.conversation) visible.partial = true;
+    if (payload.system) content('system',payload.system);
     if (payload.instructions) add('system',payload.instructions);
-    // Bound additional serialization even when a provider accepts a much larger body.
-    const serialized = (kind: Kind, value: unknown) => {
-      if (bytes > 4 * 1024 * 1024) { visible.partial = true; return; }
-      add(kind,JSON.stringify(value));
-    };
     if (payload.tools) each(payload.tools, tool => serialized('tools',tool));
     const input = chat ? payload.messages : payload.input;
     if (typeof input === 'string') add('user',input);

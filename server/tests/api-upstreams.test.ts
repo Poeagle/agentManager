@@ -591,6 +591,35 @@ it('moves only the confirmed native and local bindings to one editable library k
   expect((await write({action:'delete_key',id})).statusCode).toBe(409);
 });
 
+it('selects declared protocols per model without changing the Key default or retrying', async () => {
+  const upstreamId=(await write(upstream)).json().upstreams[0].id;
+  const base={action:'save_key',upstreamId,name:'mixed',apiKey:'fixture-only'};
+  const fields={protocol:'responses',models:['a','b']};
+  for (const invalid of [{x:['responses']},{a:['invalid']},{a:[]},{a:['responses','responses']}])
+    expect((await write({...base,fields:{...fields,modelProtocols:JSON.stringify(invalid)}})).statusCode).toBe(400);
+  const modelProtocols=JSON.stringify({a:['anthropic_messages','responses']});
+  const saved=await write({...base,fields:{...fields,modelProtocols}});
+  expect(saved.statusCode).toBe(200);
+  const id=saved.json().keyId;
+  const binding=modelAccounts.bindingFor(id);
+  const managed=(model:string)=>modelAccounts.route(binding,{model,nativeMessages:true});
+  expect(!!managed('a').messages).toBe(true);
+  expect(!!managed('b').messages).toBe(false);
+  expect(modelAccounts.route(binding,{model:'a'}).delegated).toBe(false);
+  const patch={...base,id,apiKey:undefined};
+  expect((await write({...patch,fields})).statusCode).toBe(200);
+  expect(!!managed('a').messages).toBe(true);
+  const upstreamFetch=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({}, {status:429}));
+  const send=(model:string)=>app.inject({method:'POST',url:'/claude-providers/_codex_'+id+'/v1/messages',
+    headers:{'x-api-key':deriveAgentSecret('claude-messages-bridge:_codex_'+id)},
+    payload:{model,messages:[{role:'user',content:'hello'}]}});
+  expect((await send('a')).statusCode).toBe(429);
+  expect(upstreamFetch).toHaveBeenCalledOnce();
+  expect(String(upstreamFetch.mock.calls[0][0])).toBe(upstream.baseUrl+'messages');
+  expect((await write({...patch,fields:{...fields,modelProtocols:'{}'}})).statusCode).toBe(200);
+  expect(!!managed('a').messages).toBe(false);
+});
+
 it('keeps four independent wire protocols under one upstream across reload and edit',async()=>{
   const upstreamId=(await write(upstream)).json().upstreams[0].id;
   const protocols=['responses','chat_completions','gemini','anthropic_messages'];

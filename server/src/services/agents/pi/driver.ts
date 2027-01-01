@@ -65,18 +65,19 @@ const modelLimits = { contextWindow: 128000, maxTokens: 16384 };
 
 const { command, executable } = sessionExecutable('pi', () => process.env.AGENTMANAGER_PI_BIN || 'pi');
 export const pi: Driver = {
+  nativeMessages: true,
   command, executable,
   installation: { registry: 'npm', packageName: '@earendil-works/pi-coding-agent', binary: 'pi' },
   supportsAttachments: true,
   modelLimits,
-  program({ context, env, home, remote, gateway: { model, url, chat, token, headers } }) {
+  program({ context, env, home, remote, gateway: { messages, model, url, chat, token, headers } }) {
     const dir = join(home, '.pi', 'agent');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const save = (file: string, data: unknown) =>
       writeFileSync(join(dir, file), JSON.stringify(data), { mode: 0o600 });
     save('models.json', {
       providers: { octo: {
-        baseUrl: url, apiKey: token, headers, api: chat ? 'openai-completions' : 'openai-responses',
+        baseUrl: messages ? url.replace(/\/v1$/, '') : url, apiKey: token, headers, api: messages ? 'anthropic-messages' : chat ? 'openai-completions' : 'openai-responses',
         models: [{ id: model, name: model, input: ['text', 'image'], ...modelLimits }],
       } },
     });
