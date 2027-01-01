@@ -3,6 +3,7 @@ import { sdkWorkspace } from '../../tab-storage.js';
 import { sdkInput, sdkSubscription } from './subscription-sdk.js';
 import { accessCredentials } from './background-model.js';
 import { accountLabel } from '../api-keys.js';
+import { sendModelPost } from '../model-post.js';
 import { subscriptionWebSocket } from './subscription-websocket.js';
 import { subscriptionDispatcher, subscriptionEndpoint } from './subscription-transport.js';
 import { modelAccount, ModelSetupError, retryAfter, type AccountSource, type ModelRequestOptions } from '../model-source.js';
@@ -330,12 +331,13 @@ export async function sendSubscription(
       if (result) return result;
       websocket = false;
     }
-    encoded ??= await subscriptionBody(JSON.stringify({ ...request, stream: true }));
+    const payloadText = JSON.stringify({ ...request, stream: true });
+    encoded ??= await subscriptionBody(payloadText);
     checkAccess();
-    const init: RequestInit & { dispatcher: typeof subscriptionDispatcher } = {
+    const init = {
       dispatcher: subscriptionDispatcher,
       method: 'POST',
-      redirect: 'error',
+      redirect: 'error' as const,
       signal,
       body: encoded,
       headers: {
@@ -346,10 +348,7 @@ export async function sendSubscription(
         'OpenAI-Beta': 'responses=experimental',
       },
     };
-    timing?.sending();
-    const response = await fetch(subscriptionEndpoint, init);
-    timing?.headers();
-    return response;
+    return sendModelPost(subscriptionEndpoint, init, payloadText, timing);
   };
   const requestedAt = Date.now();
   let response = await send(false);

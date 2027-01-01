@@ -131,7 +131,7 @@ def parse_args():
                 "For session.launch_models supply query.project_id, agent_id and environment_id. Scheduled creation uses the same account and model choices. "
                 "For customer_key.update use forwarding=direct or sdk on eligible subscriptions. Internal IDs require concurrency, instances and idle_seconds too. Optional prewarm=true keeps one instance ready for active SDK keys. "
                 "For customer_key.calls select calls.id and calls.client_agent to identify clients. "
-                "For customer_key.call_content use path_params.id (manual key ID) and path_params.call (call ID as a string).")
+                "For customer_key.call_content use path_params.id (manual key ID) and path_params.call (call ID as a string). Select incoming and request for the original, forwarded for the last outbound attempt.")
     commands.add_parser("call-api", help=api_help, description=api_help)
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation (including a diagram png or svg descriptor) to a new private output file")
     upload = transfer.add_mutually_exclusive_group()

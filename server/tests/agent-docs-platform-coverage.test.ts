@@ -1950,6 +1950,7 @@ it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call c
   const capture = captureCustomerCall('fixture-key',128,{
     instructions:'You are Codex, an agent. Fixture instructions',tools:[{type:'function',name:'fixture_tool'}],authorization:'omit-this-value',
   },performance.now());
+  capture.timing.sending({method:'POST',url:'https://example.invalid/v1/responses',headers:{authorization:'omit-this-value'},payload:'{"store":false}'});
   capture.observe({output_text:'Fixture reply'});
   capture.finish('success',200);
   const input = {resource:'customer_key',operation:'call_content',path_params:{id:'fixture-key',call:'128'}};
@@ -1967,6 +1968,9 @@ it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call c
     expect(detail.structuredContent).toMatchObject({data:{request:expect.stringContaining('fixture_tool'),
       response:expect.stringContaining('Fixture reply'),truncated:false}});
     expect(JSON.stringify(detail)).not.toContain('omit-this-value');
+    const forwarded = await call({...input,select:['forwarded']});
+    expect(forwarded.structuredContent).toMatchObject({data:{forwarded:{
+      method:'POST',headers:[['authorization','[REDACTED]']],payload:'{"store":false}'},truncated:false}});
     const selected = await call({...input,select:['request']});
     expect(selected.structuredContent).toEqual({data:{request:expect.stringContaining('Fixture instructions'),truncated:false}});
     expect(JSON.parse(await python(['call-api'],{...input,select:['response']},token)))
@@ -1983,9 +1987,9 @@ it.each(agentDescriptors().map(agent=>agent.id))('reads retained customer call c
     db.prepare(`INSERT INTO customer_model_calls(id,key_id,started_at,ip,model,protocol,stream)
       VALUES(129,'fixture-key',0,'127.0.0.1','fixture','responses',0)`).run();
     captureCustomerCall('fixture-key',129,{input:'x'.repeat(70000)},performance.now()).finish('success',200);
-    const clipped = await call({...input,path_params:{id:'fixture-key',call:'129'},select:['request']});
-    expect(clipped.structuredContent).toEqual({data:{request:expect.any(String),truncated:true}});
-    expect((clipped.structuredContent!.data as {request:string}).request).toHaveLength(65536);
+    const complete = await call({...input,path_params:{id:'fixture-key',call:'129'},select:['request']});
+    expect(complete.structuredContent).toEqual({data:{request:expect.any(String),truncated:false}});
+    expect(JSON.parse((complete.structuredContent!.data as {request:string}).request).input).toHaveLength(70000);
     db.prepare("UPDATE customer_call_content SET sealed='invalid' WHERE call_id=128").run();
     expect((await read(token)).statusCode).toBe(409);
     db.prepare('DELETE FROM customer_call_content WHERE call_id=128').run();

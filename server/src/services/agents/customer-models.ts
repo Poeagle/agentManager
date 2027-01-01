@@ -12,6 +12,7 @@ import { providerApiUrl } from './provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
 import { referenceRate } from './model-usage.js';
 import { protocolSelector } from './model-routing.js';
+import { sendModelPost } from './model-post.js';
 import { type ModelRequestTiming } from './model-source.js';
 
 export function privateIPv4(address: string) {
@@ -576,8 +577,5 @@ export async function forwardCustomerModel(
       ...upstreamSessionHeaders(affinity),
     },
   };
-  timing.sending();
-  const response = await fetch(url, init);
-  timing.headers();
-  return response;
+  return sendModelPost(url, init, init.body, timing);
 }

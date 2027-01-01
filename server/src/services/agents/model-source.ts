@@ -44,7 +44,14 @@ export class ModelSetupError extends Error {
 
 // Observe each HTTP attempt at the transport boundary, after any account setup.
 export interface ModelRequestTiming {
-  sending(): void;
+  sending(request?: {
+    method: 'POST' | 'WebSocket' | 'SDK';
+    url: string | null;
+    headers: Record<string, string>;
+    payload: string;
+  }): void;
+  /** Transport-added headers, when exposed by the client. */
+  sentHeaders?(pairs: string[]): void;
   headers(upgrade?: 101): void;
 }
 

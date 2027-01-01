@@ -474,8 +474,15 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
     },
   );
   let total = 0;
-  // Keep the original 64 x 4 MiB aggregate envelope while accommodating
-  // individual image-heavy histories. Charge unknown lengths at the maximum.
+  // Keep the original JSON spelling before normalization and protocol conversion.
+  const original = new WeakMap<FastifyRequest, string>();
+  const parse = app.getDefaultJsonParser('error', 'error');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, source, done) => {
+    const raw = source.toString();
+    if (req.routeOptions.url?.startsWith(app.prefix + base + '/')) original.set(req, raw);
+    parse(req, raw, done);
+  });
+  // Charge unknown lengths at the per-request maximum.
   const byteBudget = 256 * 1024 * 1024;
   let reserved = 0;
   for (const path of ['models', 'responses', 'chat/completions'] as const) {
@@ -530,6 +537,8 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           };
         }
         const body = req.body as Record<string, unknown>;
+        const raw = original.get(req) ?? JSON.stringify(body);
+        original.delete(req);
         if (path === 'responses' && body && typeof body === 'object' && !Array.isArray(body))
           source.route.normalizeResponses?.(body);
         const invalid = validateInline(body, path === 'chat/completions');
@@ -576,7 +585,11 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
           };
           return fail(reply, 429, reasons[admission], admission);
         }
-        const log = captureCustomerCall(key.id, admission.id, body, received);
+        const log = captureCustomerCall(key.id, admission.id, raw, received, {
+          method: req.method,
+          url: (req.headers['x-forwarded-proto'] === 'https' ? 'https' : req.protocol) + '://' + req.headers.host + req.raw.url,
+          headers: req.raw.rawHeaders,
+        });
         let usage: Record<string, number | null> | undefined;
         let setupFailure: ModelSetupError | undefined;
         let status = 'failed',

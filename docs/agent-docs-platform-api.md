@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.101.0 扩展 `customer_key.call_content`，签发管理员可核对网关改写前的原始请求与最后一次转发尝试。字段、脱敏和旧记录说明见[查看调用正文](../server/src/data/agent-skills/agent-docs/references/providers.md#查看调用正文)。
+
 7.98.0 起，`codex_account.balance` 和 `claude_account.balance` 可返回滚动额度 `rateLimits`，单一余额 `amount` 可缺省。用量查询成功只说明上游返回了读数，模型调用能力仍需独立验证。
 
 7.97.4 起，网页个人日报按发送人、本地日界计入共享 API Key 的网关回执。按 Engine 分组时合并同一 Key 的授权绑定，`binding_aliases` 记录其余可见绑定。

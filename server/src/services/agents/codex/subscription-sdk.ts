@@ -221,6 +221,12 @@ export async function sdkSubscription(
     if (!lease) return new Response(null, { status: 429 });
     const { client } = lease;
     bounded.throwIfAborted();
+    // SDK owns its network transport. Capture only the actual RPCs we submit.
+    const calls: { method: string; params: Json }[] = [];
+    function submit(method: string, params: Json) {
+      calls.push({ method, params });
+      return client.request(method, params);
+    }
     if (previous && lease.warm) threadId = previous;
     else {
       const common = {
@@ -232,8 +238,8 @@ export async function sdkSubscription(
         baseInstructions: input.instructions || undefined,
       };
       const result = previous
-        ? await client.request('thread/resume', { ...common, threadId: previous, excludeTurns: true })
-        : await client.request('thread/start', {
+        ? await submit('thread/resume', { ...common, threadId: previous, excludeTurns: true })
+        : await submit('thread/start', {
             ...common,
             allowProviderModelFallback: false,
             ephemeral: false,
@@ -251,7 +257,7 @@ export async function sdkSubscription(
       )
         throw Error('Unexpected SDK binding');
       if (!previous && input.messages.length)
-        await client.request('thread/inject_items', {
+        await submit('thread/inject_items', {
           threadId,
           items: input.messages.map(({ role, text }) => ({
             type: 'message',
@@ -265,14 +271,17 @@ export async function sdkSubscription(
     bounded.throwIfAborted();
     checkAccess();
     if (resume) db.prepare('DELETE FROM model_sdk_threads WHERE scope=?').run(scope);
-    timing?.sending();
-    submitted = true;
-    const { turn } = await client.request('turn/start', {
+    const params = {
       threadId,
       environments: [],
       effort: input.effort,
       input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+    };
+    timing?.sending({
+      method: 'SDK', url: null, headers: {}, payload: JSON.stringify([...calls, { method: 'turn/start', params }]),
     });
+    submitted = true;
+    const { turn } = await client.request('turn/start', params);
     turnId = turn?.id;
     if (!turnId) throw Error();
     timing?.headers();

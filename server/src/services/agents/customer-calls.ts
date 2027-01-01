@@ -1,3 +1,6 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { requestMetadata, requestPayload } from './customer-request.js';
+import type { ModelRequestTiming } from './model-source.js';
 import { setImmediate } from 'node:timers/promises';
 import { retainedCustomerClient } from './customer-client.js';
 import { getDb, mainWrite } from '../../db/index.js';
@@ -66,13 +69,18 @@ export function callContent(key: string, id: number, user: string) {
   if (!row) return { status: 404, error: '调用正文不存在或已清理' };
   if (row.issuer !== user) return { status: 403, error: '仅签发管理员可查看正文' };
   try {
-    return { data: JSON.parse(openAgentSecret(row.sealed, 'customer-call:' + key + ':' + id)) };
+    const content = openAgentSecret(row.sealed, 'customer-call:' + key + ':' + id);
+    const json = content.startsWith('deflate:')
+      ? inflateRawSync(Buffer.from(content.slice(8), 'base64'), { maxOutputLength: 512 * 1024 * 1024 }).toString()
+      : content;
+    return { data: JSON.parse(json) };
   } catch {
     return { status: 409, error: '无法读取调用正文' };
   }
 }
 
 const maxChars = 65536;
+const maxStoredBytes = 512 * 1024 * 1024;
 function snapshot(data: unknown) {
   try {
     const value = JSON.stringify(data, (name, item) => {
@@ -96,15 +104,18 @@ function snapshot(data: unknown) {
   }
 }
 
-// Observe only what was requested and returned, before gateway rewriting. Never persist headers or upstream errors.
+// Responses retain their existing preview limit. Requests use the gateway body limit.
 export function captureCustomerCall(
   key: string,
   id: number,
-  body: Record<string, unknown>,
+  body: string | Record<string, unknown>,
   received: number,
+  origin?: { method: string; url: string; headers: string[] },
 ) {
   const start = performance.now();
-  const request = snapshot(body);
+  const request = requestPayload(typeof body === 'string' ? body : JSON.stringify(body));
+  const incoming = origin && requestMetadata(origin.method, origin.url, origin.headers);
+  let forwarded: (ReturnType<typeof requestMetadata> & { payload: string }) | null = null;
   let gateway: number | null = null;
   let headers: number | null = null;
   let firstEvent: number | null = null;
@@ -113,12 +124,22 @@ export function captureCustomerCall(
   let waited = 0;
   let sent = 0;
   let upgrade: 101 | undefined;
-  const timing = {
-    sending() {
+  const timing: ModelRequestTiming = {
+    sending(attempt) {
+      // On explicit rejection or WebSocket fallback, retain the final attempt.
+      if (attempt) {
+        forwarded = {
+          ...requestMetadata(attempt.method, attempt.url, Object.entries(attempt.headers).flat()),
+          payload: requestPayload(attempt.payload),
+        };
+      }
       sent = performance.now();
       gateway = Math.round(sent - start - waited);
       headers = null;
       upgrade = undefined;
+    },
+    sentHeaders(pairs) {
+      if (forwarded) forwarded.headers = requestMetadata(forwarded.method, null, pairs).headers;
     },
     headers(status?: 101) {
       upgrade = status;
@@ -214,12 +235,14 @@ export function captureCustomerCall(
         id,
       );
     if (!updated.changes) return;
+    const content = JSON.stringify({
+      request, incoming, forwarded, response: result.text,
+      truncated: result.truncated || (!output && clipped),
+    });
     const sealed = sealAgentSecret(
-      JSON.stringify({
-        request: request.text,
-        response: result.text,
-        truncated: request.truncated || result.truncated || (!output && clipped),
-      }),
+      content.length > maxChars
+        ? 'deflate:' + deflateRawSync(content, { level: 1 }).toString('base64')
+        : content,
       'customer-call:' + key + ':' + id,
     );
     mainWrite(db, () => {
@@ -234,8 +257,11 @@ export function captureCustomerCall(
       ).run(key, key);
       db.prepare(
         `DELETE FROM customer_call_content WHERE call_id<=(
-       SELECT call_id FROM customer_call_content ORDER BY call_id DESC LIMIT 1 OFFSET 1000)`,
-      ).run();
+       SELECT max(call_id) FROM (
+         SELECT call_id, row_number() OVER newest AS position, sum(octet_length(sealed)) OVER newest AS bytes
+         FROM customer_call_content WINDOW newest AS (ORDER BY call_id DESC)
+       ) WHERE position > 1000 OR (position > 1 AND bytes > ?))`,
+      ).run(maxStoredBytes);
     });
   }
   return {

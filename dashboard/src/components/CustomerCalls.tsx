@@ -1,13 +1,13 @@
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
-import { useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
-import { parseCallSnapshot } from '../lib/call-snapshot';
+import { formatCallPayload } from '../lib/call-snapshot';
 import { Dialog } from './Dialog';
-import { MarkdownContent } from './MarkdownContent';
+import { copyConversationText } from '../lib/conversation-clipboard';
 import { TableFrame, TableHeaders } from './table/DataTable';
 import {
   type Call,
@@ -25,184 +25,58 @@ import {
 import './CustomerCalls.css';
 
 type Page = { calls: Call[]; can_view_content: boolean };
-type Content = { request: string; response: string; truncated: boolean };
+type RequestInfo = { method: string; url: string | null; headers: [string, string][] };
+type Content = {
+  request: string;
+  incoming?: RequestInfo;
+  forwarded?: (RequestInfo & { payload: string }) | null;
+  truncated: boolean;
+};
 const number = (n: number | null, metric: 'tokens' | 'output' | 'speed' = 'tokens') =>
   n == null ? '—' : metricText(n.toLocaleString(), metricColor(metric, n));
 const duration = (ms: number | null | undefined) =>
   ms == null ? '—' : metricText(ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s', metricColor('durationMs', ms));
-const role: Record<string, string> = {
-  user: '用户消息',
-  assistant: '模型回复',
-  system: '系统指令',
-  developer: '开发者指令',
-  tool: '工具结果',
-  function_call: '工具调用',
-  function_call_output: '工具结果',
-  custom_tool_call: '工具调用',
-  custom_tool_call_output: '工具结果',
-  reasoning: '推理摘要',
-};
-
-const sections: Record<string, string> = {
-  skills_instructions: '技能说明',
-  'permissions instructions': '权限说明',
-  tools: '可用工具',
-  multi_agent_role: '协作角色',
-  multi_agent_mode: '协作模式',
-  environment_context: '运行环境',
-  agents_platform_skills: '平台技能',
-  agents_tab_identity: '当前 agent',
-  agents_knowledge: '共享知识',
-  agentmanager_brief_context: '历史摘要',
-};
-
-function TextBlock({ text }: { text: string }) {
-  return (
-    <div className="markdown-preview conversation-markdown">
-      <MarkdownContent
-        components={{
-          img: ({ alt }) => <span>{alt || '图片'}</span>,
-          a: ({ children }) => <span>{children}</span>,
-          pre: ({ children }) => <pre>{children}</pre>,
-          code: ({ children }) => <code>{children}</code>,
-        }}
-      >
-        {text}
-      </MarkdownContent>
-    </div>
-  );
-}
-function CallSection({
-  title,
-  fold = false,
-  message = false,
-  children,
-}: {
-  title: string;
-  fold?: boolean;
-  message?: boolean;
-  children: ReactNode;
-}) {
-  const Heading = message ? 'h4' : 'h3';
-  const [open, setOpen] = useState(!fold);
-  return (
-    <section className={message ? 'ck-message' : 'ck-call-section'}>
-      <Heading>
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <ChevronDown size={14} />
-          {title}
-        </button>
-      </Heading>
-      {message ? open && children : <div hidden={!open}>{children}</div>}
-    </section>
-  );
-}
-
-function Rendered({
-  source,
-  request,
-  raw,
-  truncated,
-}: {
-  source: string;
-  request: boolean;
-  raw: boolean;
-  truncated: boolean;
-}) {
-  if (raw && truncated) return <pre>{source}</pre>;
-  const data = parseCallSnapshot(source, truncated);
-  if (raw || data === undefined) {
-    return (
-      <pre>{data === undefined || typeof data === 'string' ? source : JSON.stringify(data, null, 2)}</pre>
-    );
-  }
-  const input = request ? (data?.messages ?? data?.input ?? data) : data;
-  const messages = Array.isArray(input) ? input : [input];
-  const instructions = request && typeof data?.instructions === 'string' ? data.instructions : '';
+function RequestView({ data, outbound }: { data: Content; outbound: boolean }) {
+  const info = outbound ? data.forwarded : data.incoming;
+  const payload = outbound ? data.forwarded?.payload : data.request;
+  const formatted = useMemo(() => formatCallPayload(payload ?? ''), [payload]);
+  const [copy, setCopy] = useState('复制');
+  if (outbound && !info)
+    return <p role="status">{data.incoming ? '未记录上游请求。' : '旧记录未保存转发内容。'}</p>;
   return (
     <>
-      {instructions && (
-        <CallSection message title="系统指令" fold={instructions.length > 500 && messages.length > 0}>
-          <TextBlock text={instructions} />
-        </CallSection>
-      )}
-      {!messages.length && <span className="ck-muted">未收到输出内容</span>}
-      {messages.map((m, i) => {
-        const msg = m?.message ?? m;
-        const who = msg?.role ?? msg?.type;
-        const label =
-          typeof who === 'string' && Object.hasOwn(role, who) ? role[who] : request ? '用户消息' : '模型回复';
-        const isTool = [
-          'tool',
-          'function_call',
-          'function_call_output',
-          'custom_tool_call',
-          'custom_tool_call_output',
-        ].includes(who);
-        const content =
-          msg?.content ?? msg?.output ?? msg?.arguments ?? msg?.summary ?? (msg?.tool_calls ? null : msg);
-        const parts = content == null ? [] : Array.isArray(content) ? content : [content];
-        const name = typeof msg?.name === 'string' ? msg.name : '';
-        return (
-          <div key={i}>
-            {parts.map((p: unknown, j: number) => {
-              const item = p as { text?: string; refusal?: string } | null;
-              const text = typeof p === 'string' ? p : (item?.text ?? item?.refusal);
-              const body = typeof text === 'string' ? text : '';
-              const tag = !isTool && request ? /^<([a-z_ ]+)>\s*/.exec(body) : null;
-              const section = tag && Object.hasOwn(sections, tag[1]) ? sections[tag[1]] : null;
-              const project = request && body.startsWith('# AGENTS.md instructions');
-              const subtitle = section ?? (project ? '项目规范' : name);
-              const title = subtitle ? label + ' · ' + subtitle : label;
-              const fold =
-                isTool ||
-                !!section ||
-                project ||
-                ((who === 'developer' || who === 'system') && body.length > 500);
-              const value =
-                section && tag && body.trimEnd().endsWith('</' + tag[1] + '>')
-                  ? body.trimEnd().slice(tag[0].length, -tag[1].length - 3)
-                  : body;
-              if (!request && messages.length === 1 && parts.length === 1 && !isTool && value) {
-                return <TextBlock key={j} text={value} />;
-              }
-              return (
-                <CallSection message key={j} title={title} fold={fold}>
-                  {typeof text !== 'string' ? (
-                    <pre>{JSON.stringify(p, null, 2)}</pre>
-                  ) : isTool ? (
-                    <pre>{body}</pre>
-                  ) : value ? (
-                    <TextBlock text={value} />
-                  ) : (
-                    !msg?.tool_calls && <span className="ck-muted">未收到输出内容</span>
-                  )}
-                </CallSection>
-              );
-            })}
-            {!!msg?.tool_calls && (
-              <CallSection message title="工具调用" fold>
-                <pre>
-                  {typeof msg.tool_calls === 'string'
-                    ? msg.tool_calls
-                    : JSON.stringify(msg.tool_calls, null, 2)}
-                </pre>
-              </CallSection>
-            )}
+      {!info ? (
+        <p role="status">{data.truncated ? '旧记录有截断，仅显示已保存的请求正文。' : '旧记录未保存请求地址和请求头。'}</p>
+      ) : info.method === 'SDK' ? (
+        <p role="status">SDK 调用参数 · SDK 内部的请求地址和请求头不可见</p>
+      ) : (
+        <>
+          <div className="ck-request-line"><b>{info.method}</b> {info.url}</div>
+          <div className="ck-headers" aria-label="请求头" role="group">
+            {info.headers.map(([name, value], i) => (
+              <div key={i}><span>{name}:</span> {value}</div>
+            ))}
           </div>
-        );
-      })}
-      {request && Array.isArray(data?.tools) && (
-        <CallSection message title={'工具定义 · ' + data.tools.length} fold>
-          <pre>{JSON.stringify(data.tools, null, 2)}</pre>
-        </CallSection>
+        </>
       )}
+      <div className="ck-payload-label">
+        Payload
+        <button type="button" className="ck-link" aria-live="polite" onClick={async () => {
+          try {
+            await copyConversationText(payload ?? '');
+            setCopy('已复制');
+          } catch {
+            setCopy('复制失败，请手动选择');
+          }
+        }}>{copy}</button>
+      </div>
+      <pre>{formatted}</pre>
     </>
   );
 }
 
-function CallTiming({ row, expanded }: { row: Call; expanded: boolean }) {
-  const [open, setOpen] = useState(expanded);
+function CallTiming({ row }: { row: Call }) {
+  const [open, setOpen] = useState(true);
   const {
     gateway_ms: gateway,
     upstream_headers_ms: wait,
@@ -272,7 +146,8 @@ function CallTiming({ row, expanded }: { row: Call; expanded: boolean }) {
 }
 
 function CallDetail({ row, url, close }: { row: Call; url?: string; close: () => void }) {
-  const [raw, setRaw] = useState(false);
+  const [tab, setTab] = useState(0);
+  const id = useId();
   const result = useQuery({
     queryKey: ['customer-call-content', url, row.id],
     enabled: !!url,
@@ -287,70 +162,45 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
       size="image"
       width={1320}
       maxHeight="80dvh"
-      title="调用详情"
-      className="ck-dialog"
+      title={url ? '调用详情' : '耗时明细'}
+      hideTitle={!!url}
+      className={url ? 'ck-request' : 'ck-dialog'}
       onClose={close}
-      actions={
-        url && (
-          <button className="ck-link" aria-pressed={raw} onClick={() => setRaw(!raw)}>
-            {raw ? '渲染预览' : '查看原文'}
-          </button>
-        )
-      }
+      actions={url && (
+        <div role="tablist" className="ck-request-tabs" aria-label="请求方向">
+          {['原始请求', '转发内容'].map((name, i) => (
+            <button
+              type="button" key={name} id={id + i} role="tab"
+              aria-selected={tab === i} aria-controls={id} tabIndex={tab === i ? 0 : -1}
+              onClick={() => setTab(i)}
+              onKeyDown={event => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - i;
+                setTab(next);
+                document.getElementById(id + next)?.focus();
+              }}
+            >{name}</button>
+          ))}
+        </div>
+      )}
     >
-      <div className="ck-transcript">
-        <CallSection title="调用概览">
-          <header>
-            <strong>{row.model}</strong>
-            <span>Agent {clientAgent(row)}</span>
-            <span
-              className="ck-state"
-              data-state={row.status === 'success' ? '有效' : row.status === 'failed' ? '已撤销' : ''}
-            >
-              {labels[row.status]} {upstreamResult(row) && '· ' + upstreamResult(row)}
-            </span>
-          </header>
-          <div className="ck-call-extra">
-            <span>{formatDisplayTimestamp(row.started_at)}</span>
-            <span>{row.ip}</span>
-            <span>{protocolLabel(row)}</span>
-            <span>
-              缓存会话 {row.cache_session ?? '未记录'} {row.cache_session && '· ' + sessionSource(row)}
-            </span>
-            <span>推理 Token {number(row.reasoning_tokens, 'output')}</span>
-          </div>
-        </CallSection>
-        <CallTiming row={row} expanded={!url} />
-        {!url ? null : result.isPending ? (
-          <p role="status">正在读取…</p>
-        ) : result.isError ? (
-          <p role="alert">
-            正文读取失败或已清理。
-            <button className="ck-link" onClick={() => void result.refetch()}>
-              重试
-            </button>
-          </p>
-        ) : (
-          <>
-            {result.data.truncated && (
-              <p className="ck-clipped" role="status">
-                记录已截断，仅显示已保存的内容。
-              </p>
-            )}
-            <CallSection title="原始请求">
-              <Rendered request source={result.data.request} raw={raw} truncated={result.data.truncated} />
-            </CallSection>
-            <CallSection title="模型输出">
-              <Rendered
-                request={false}
-                source={result.data.response}
-                raw={raw}
-                truncated={result.data.truncated}
-              />
-            </CallSection>
-          </>
-        )}
-      </div>
+      {!url ? (
+        <div className="ck-transcript"><CallTiming row={row} /></div>
+      ) : (
+        <div key={tab} id={id} role="tabpanel" aria-labelledby={id + tab} tabIndex={0}>
+          {result.isPending ? (
+            <p role="status">正在读取…</p>
+          ) : result.isError ? (
+            <p role="alert">
+              正文读取失败或已清理。
+              <button className="ck-link" onClick={() => void result.refetch()}>重试</button>
+            </p>
+          ) : (
+            <RequestView data={result.data} outbound={tab === 1} />
+          )}
+        </div>
+      )}
     </Dialog>
   );
 }

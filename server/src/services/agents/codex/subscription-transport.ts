@@ -55,8 +55,14 @@ export const subscriptionDispatcher = new Agent({
 
 export const subscriptionEndpoint = 'https://chatgpt.com/backend-api/codex/responses';
 
-export function openSubscriptionSocket(headers: Record<string, string>) {
-  return new WebSocket(subscriptionEndpoint.replace(/^https:/, 'wss:'), {
+export const subscriptionSocketEndpoint = subscriptionEndpoint.replace(/^https:/, 'wss:');
+
+export function openSubscriptionSocket(headers: Record<string, string>, sentHeaders?: (pairs: string[]) => void) {
+  return new WebSocket(subscriptionSocketEndpoint, {
+    finishRequest(req) {
+      sentHeaders?.(req.getRawHeaderNames().flatMap(name => [name, String(req.getHeader(name))]));
+      req.end();
+    },
     headers,
     followRedirects: false,
     handshakeTimeout: 7000,

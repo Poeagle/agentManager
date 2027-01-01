@@ -92,6 +92,18 @@ afterEach(async () => {
   db.cleanup();
 });
 
+it('captures SDK RPCs without inventing a network endpoint', async () => {
+  const timing = { sending: vi.fn(), headers: vi.fn() };
+  const response = await sdkSubscription(input(history), route, 'sample', 'fixture@example.invalid',
+    async () => ({}), () => {}, new AbortController().signal, timing);
+  await response.text();
+  const [snapshot] = timing.sending.mock.calls[0];
+  expect(snapshot).toMatchObject({ method: 'SDK', url: null, headers: {} });
+  expect(JSON.parse(snapshot.payload).map((call: any) => call.method)).toEqual([
+    'thread/start', 'thread/inject_items', 'turn/start',
+  ]);
+});
+
 it('reuses only a matching complete transcript, resumes cold and forks on change', async () => {
   const frames = (await (await call('same')).text())
     .split('\n')

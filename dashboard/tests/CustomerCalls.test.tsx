@@ -2,15 +2,13 @@ import {reading} from './metric-reading';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
-import { parseCallSnapshot } from '../src/lib/call-snapshot';
+import { formatCallPayload } from '../src/lib/call-snapshot';
+import { copyConversationText } from '../src/lib/conversation-clipboard';
 import { CustomerCalls } from '../src/components/CustomerCalls';
 import { fetchJSON } from '../src/lib/api';
 
+vi.mock('../src/lib/conversation-clipboard', () => ({ copyConversationText: vi.fn() }));
 vi.mock('../src/lib/api', () => ({ fetchJSON: vi.fn() }));
-vi.mock('../src/components/MarkdownContent', () => ({
-  MarkdownContent: ({ children }: { children: string }) => <p>{children}</p>,
-}));
-
 it('labels upstream HTTP 200 separately from failed delivery and avoids guessing old stream modes', async () => {
   const client = new QueryClient();
   vi.mocked(fetchJSON).mockResolvedValueOnce({
@@ -302,83 +300,48 @@ it('shows individual wait intervals without fetching restricted or expired bodie
   }
 });
 
-it('renders a saved message prefix and preserves the exact clipped JSON in raw mode', async () => {
+it('shows only request tabs, preserves literal JSON tokens and switches to the actual forwarded payload', async () => {
   const client = new QueryClient();
-  const request =
-    JSON.stringify({
-      model: 'example',
-      input: [
-        { role: 'system', content: 'Long instruction '.repeat(40) },
-        { role: 'developer', content: '<permissions instructions>只读</permissions instructions>' },
-        { type: 'function_call', name: 'list_files', arguments: '{}' },
-        {
-          role: 'developer',
-          content: [{ type: 'input_text', text: 'First line\n\n## Next "step" \\ done' }],
-        },
-      ],
-    }).slice(0, -6) + '\\u00';
+  const request = '{"a":1.00,"n":9007199254740993,"a":"**raw**","s":"\\u0041"}';
   vi.mocked(fetchJSON)
     .mockResolvedValueOnce({
       can_view_content: true,
-      calls: [
-        {
-          id: 1,
-          model: 'example',
-          started_at: 123,
-          status: 'success',
-          protocol: 'responses',
-          has_content: true,
-        },
-      ],
+      calls: [{ id: 1, model: 'example', started_at: 123, status: 'success', protocol: 'responses', has_content: true }],
     })
-    .mockResolvedValueOnce({ request, response: '{"role":"assistant","content":"模型回复', truncated: true });
+    .mockResolvedValueOnce({
+      request, response: 'hidden reply', truncated: true,
+      incoming: { method: 'POST', url: '/api/v1/responses', headers: [['X-Test', 'client']] },
+      forwarded: { method: 'POST', url: 'https://example.invalid/v1/responses', headers: [['X-Test', 'server']], payload: '{"store":false}' },
+    });
   const view = render(
     <QueryClientProvider client={client}>
-      <CustomerCalls name="fixture" url="/preview" onClose={() => {}}>
-        {null}
-      </CustomerCalls>
+      <CustomerCalls name="fixture" url="/preview" onClose={() => {}}>{null}</CustomerCalls>
     </QueryClientProvider>,
   );
   try {
     fireEvent.click(await screen.findByRole('button', { name: '详情' }));
-    const dialog = within(screen.getByRole('dialog', { name: '调用详情' }));
-    expect(await dialog.findByText('开发者指令')).toBeVisible();
-    for (const name of ['系统指令', '工具调用 · list_files', '开发者指令 · 权限说明']) {
-      expect(dialog.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false');
-    }
-    fireEvent.click(dialog.getByRole('button', { name: '开发者指令 · 权限说明' }));
-    expect(dialog.getByText('只读')).toBeVisible();
-    const overview = dialog.getByRole('button', { name: '调用概览' });
-    fireEvent.click(overview);
-    expect(overview).toHaveAttribute('aria-expanded', 'false');
-    expect(dialog.getByText('只读')).toBeVisible();
-    expect(dialog.getByText(/First line/).textContent).toBe('First line\n\n## Next "step" \\ done');
-    fireEvent.click(dialog.getByRole('button', { name: '查看原文' }));
-    expect(dialog.getByText(/input_text/).textContent).toBe(request);
-    fireEvent.click(dialog.getByRole('button', { name: '渲染预览' }));
-    const output = dialog.getByRole('button', { name: '模型输出' });
-    fireEvent.click(output);
-    expect(dialog.getByText('模型回复')).not.toBeVisible();
-    fireEvent.click(output);
-    expect(dialog.getByText('模型回复')).toBeVisible();
+    const frame = screen.getByRole('dialog', { name: '调用详情' });
+    const dialog = within(frame);
+    expect(await dialog.findByRole('tab', { name: '原始请求' })).toHaveAttribute('aria-selected', 'true');
+    await dialog.findByText(/raw/);
+    expect(frame).not.toHaveTextContent(/调用概览|查看原文|分段耗时|hidden reply|截断|调用详情/);
+    expect(frame).toHaveTextContent('client');
+    expect(frame.querySelector('pre')!.textContent).toBe('{\n  "a": 1.00,\n  "n": 9007199254740993,\n  "a": "**raw**",\n  "s": "\\u0041"\n}');
+    fireEvent.click(dialog.getByRole('button', { name: '复制' }));
+    expect(copyConversationText).toHaveBeenCalledWith(request);
+    await dialog.findByText('已复制');
+    fireEvent.click(dialog.getByRole('tab', { name: '转发内容' }));
+    expect(frame).toHaveTextContent('server');
+    expect(frame).toHaveTextContent('"store": false');
+    expect(frame).not.toHaveTextContent('client');
   } finally {
     view.unmount();
     client.clear();
   }
 });
 
-it('recovers only the saved prefix and does not guess missing keys, scalar values or invalid JSON', () => {
-  const body = JSON.stringify({
-    messages: [{ role: 'user', content: 'a "quote" \\ [ { \n正文' }],
-    stream: true,
-  });
-  for (let i = 1; i < body.length; i++) {
-    expect(parseCallSnapshot(body.slice(0, i), true)).toBeDefined();
-  }
-  expect(parseCallSnapshot('{"messages":["one"],"unfinished', true)).toEqual({ messages: ['one'] });
-  expect(parseCallSnapshot('{"messages":["one"],"count":12', true)).toEqual({ messages: ['one'] });
-  expect(parseCallSnapshot('{"input":"partial\\', true)).toEqual({ input: 'partial' });
-  expect(parseCallSnapshot('{"input":"partial', false)).toBeUndefined();
-  expect(parseCallSnapshot('{"input":[}', true)).toBeUndefined();
-  expect(parseCallSnapshot(body, true)).toEqual(JSON.parse(body));
+it('preserves nesting, escaped punctuation and incomplete legacy data', () => {
+  const raw = '{"input":[{},[],"a\\\" , } \\n [",{"b":-2.34e-12}]}';
+  expect(JSON.parse(formatCallPayload(raw))).toEqual(JSON.parse(raw));
+  expect(formatCallPayload(raw.slice(0, -5))).toBe(raw.slice(0, -5));
 });

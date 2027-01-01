@@ -158,7 +158,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       resource:'customer_key',operations:['call_content'],transport:'json',invoke:true,
       call:{path_params:['id','call']},
     });
-    for (const query of ['查看调用正文','查看模型请求原文','查看单次调用的请求和模型回复'])
+    for (const query of ['查看调用正文','查看模型请求原文','查看单次调用的请求和模型回复','查看原始请求和转发内容','查看上游请求头和 Payload'])
       expect(catalog.search(query,{settings:'write'},1,'GET'),query).toMatchObject([{endpoint_id:content,invoke:true}]);
     expect(catalog.search('客户 Key 调用 IP 次数',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/clients',invoke:true}]);

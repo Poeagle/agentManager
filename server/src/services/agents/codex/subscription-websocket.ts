@@ -1,5 +1,5 @@
 import type { ModelRequestTiming } from '../model-source.js';
-import { openSubscriptionSocket } from './subscription-transport.js';
+import { openSubscriptionSocket, subscriptionSocketEndpoint } from './subscription-transport.js';
 import { turnStateHeader } from './subscription-request.js';
 
 let active = 0;
@@ -16,11 +16,11 @@ export async function subscriptionWebSocket(
   signal.throwIfAborted();
   if (active >= 32) return;
   const message = JSON.stringify({ type: 'response.create', ...request });
-  timing?.sending();
-  const socket = openSubscriptionSocket({
-    ...headers,
-    'OpenAI-Beta': 'responses_websockets=2026-02-06',
+  const handshake = { ...headers, 'OpenAI-Beta': 'responses_websockets=2026-02-06' };
+  timing?.sending({
+    method: 'WebSocket', url: subscriptionSocketEndpoint, headers: handshake, payload: message,
   });
+  const socket = openSubscriptionSocket(handshake, timing?.sentHeaders);
   active++;
   socket.once('close', () => active--);
   return new Promise((resolve, reject) => {

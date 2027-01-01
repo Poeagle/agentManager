@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import * as zlib from 'node:zlib';
 import WebSocket, { WebSocketServer } from 'ws';
 import * as transport from '../src/services/agents/codex/subscription-transport.js';
+import { requestMetadata, requestPayload } from '../src/services/agents/customer-request.js';
 import { retainedCustomerClient } from '../src/services/agents/customer-client.js';
 import { routingHint, turnStateScope } from '../src/services/agents/codex/subscription-request.js';
 import Fastify from 'fastify';
@@ -233,6 +234,16 @@ it('backfills only retained legacy calls, including clipped requests, without re
   db.prepare(
     'UPDATE customer_call_content SET sealed=? WHERE call_id=(SELECT min(call_id) FROM customer_call_content)',
   ).run('unreadable');
+  const last = db.prepare('SELECT max(call_id) FROM customer_call_content').pluck().get() as number;
+  const legacy = {
+    request: JSON.stringify({ messages: [{ role: 'developer', content: 'You are OpenCode, a coding assistant.' + 'x'.repeat(68000) }] }).slice(0, 65536),
+    response: '',
+    truncated: true,
+  };
+  db.prepare('UPDATE customer_call_content SET sealed=? WHERE call_id=?')
+    .run(sealAgentSecret(JSON.stringify(legacy), 'customer-call:' + key.id + ':' + last), last);
+  const content = await app.inject({ url: url + '/' + key.id + '/calls/' + last, headers: { cookie: admin } });
+  expect(content.json()).toEqual(legacy);
   const read = async (cookie: string) =>
     (await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie } }))
       .json()
@@ -859,6 +870,13 @@ it('negotiates subscription WebSockets, only falling back before submission on u
       store: false,
       input: question.input,
     });
+    const calls = url + '/' + key.id + '/calls';
+    const read = async (path: string) => (await app.inject({ url: path, headers: { cookie: admin } })).json();
+    const latest = async () => (await read(calls + '/' + (await read(calls)).calls[0].id)).forwarded;
+    const wsRequest = await latest();
+    expect(wsRequest.method).toBe('WebSocket');
+    expect(JSON.parse(wsRequest.payload)).toEqual(sent[0]);
+    expect(wsRequest.headers).toContainEqual(['authorization', '[REDACTED]']);
     expect(sent[0]).not.toHaveProperty('stream');
     expect(sent[0].max_output_tokens).toBe(120);
     expect(sent[0].client_metadata['x-codex-installation-id']).toBe(handshakes[0]['x-codex-installation-id']);
@@ -895,6 +913,7 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     );
     expect((await send(key, question, { 'x-codex-turn-metadata': '{"turn_id":"one"}' })).body).toContain('response.completed');
     const metadata = 'x-codex-turn-metadata';
+    expect((await latest()).method).toBe('POST');
     expect(fallback?.get(metadata)).toBeTruthy();
     expect(handshakes.at(-1)?.[metadata]).toBe(fallback?.get(metadata));
     expect(upstream).toHaveBeenCalledTimes(1);
@@ -1432,6 +1451,45 @@ it('opts in to one private dashboard address only for LAN manual keys and preser
   expect((await list()).local_only).toBe(true);
 });
 
+it('keeps ordinary JSON fields and repeated headers while masking escaped and nested credentials', () => {
+  const text = '{"task":"task-12345678901","api\\u005fkey":"private","secret":[{"nested":"hidden"}],"token":23,"max_tokens":400,"key":"lookup"}';
+  expect(JSON.parse(requestPayload(text))).toEqual({
+    task: 'task-12345678901', api_key: '[REDACTED]', secret: '[REDACTED]', token: '[REDACTED]', max_tokens: 400, key: 'lookup',
+  });
+  const info = requestMetadata('POST', 'https://example.invalid/?api%5Fkey=private&tag=1', [
+    'X-Foo', 'one', 'X-Foo', 'two', 'X-Codex-Turn-State', 'private',
+  ]);
+  expect(info.headers).toEqual([['X-Foo', 'one'], ['X-Foo', 'two'], ['X-Codex-Turn-State', '[REDACTED]']]);
+  expect(info.url).toBe('https://example.invalid/?api%5Fkey=[REDACTED]&tag=1');
+});
+
+it('captures the original JSON before normalization and the actual outgoing request, masking credentials', async () => {
+  const { key } = await setup();
+  const raw = String.raw`{ "model":"m1", "service_tier":"auto", "temperature":1.00, "input":"a\u0062" }`;
+  vi.stubEnv('AGENTMANAGER_CUSTOMER_LAN_ORIGIN', 'http://192.168.12.10:8080');
+  const result = await app.inject({
+    method: 'POST', url: '/api/v1/responses?trace=ok&token=hidden-query',
+    headers: { authorization: 'Bearer ' + key.secret, 'content-type': 'application/json',
+      cookie: 'hidden-cookie', 'x-api-key': 'hidden-key', 'x-trace': 'visible' },
+    payload: raw,
+  });
+  expect(result.statusCode).toBe(200);
+  const calls = url + '/' + key.id + '/calls';
+  const read = async (path: string) => (await app.inject({ url: path, headers: { cookie: admin } })).json();
+  const data = await read(calls + '/' + (await read(calls)).calls[0].id);
+  expect(data.request).toBe(raw);
+  expect(data.incoming).toMatchObject({ method: 'POST', url: expect.stringContaining('/api/v1/responses?trace=ok') });
+  expect(data.incoming.url).toMatch(/^http:\/\/localhost/);
+  expect(data.incoming.headers).toContainEqual(['x-trace', 'visible']);
+  expect(data.incoming.headers).toContainEqual(['authorization', '[REDACTED]']);
+  expect(data.forwarded.url).toBe('https://example.invalid/v1/responses');
+  expect(data.forwarded.headers).toContainEqual(['content-type', 'application/json']);
+  const outgoing = JSON.parse(upstream.mock.calls[0][1].body);
+  expect(JSON.parse(data.forwarded.payload)).toEqual(outgoing);
+  expect(data.forwarded.payload).not.toContain('service_tier');
+  expect(JSON.stringify(data)).not.toMatch(/hidden-|fixture-first|fixture-second|sk-octo-/);
+});
+
 it('lists accepted calls newest first and keeps encrypted request and reply issuer-only', async () => {
   const { one, key } = await setup();
   const other = (await issue(one.id)).json();
@@ -1582,7 +1640,7 @@ it('masks the key and only lets its issuer restore the matching original once', 
   expect((await save(key.secret)).statusCode).toBe(409);
 });
 
-it('retains only the latest 100 encrypted bodies per key and marks clipped requests without duplicating Responses deltas', async () => {
+it('retains only the latest 100 encrypted bodies per key and keeps long requests without duplicating Responses deltas', async () => {
   const { one } = await setup();
   const key = (await issue(one.id, { daily_limit: 110 })).json();
   const calls = url + '/' + key.id + '/calls';
@@ -1623,7 +1681,9 @@ it('retains only the latest 100 encrypted bodies per key and marks clipped reque
   const log = (await read(calls)).json().calls[0];
   expect(log).toMatchObject({ status: 'success', reasoning_tokens: 1, tokens_per_second: null });
   const detail = (await read(calls + '/' + log.id)).json();
-  expect(detail.truncated).toBe(true);
+  expect(detail.truncated).toBe(false);
+  expect(JSON.parse(detail.request).input).toHaveLength(70000);
+  expect(JSON.parse(detail.forwarded.payload).input).toHaveLength(70000);
   expect(detail.response.match(/result/g)).toHaveLength(1);
   expect((await read(calls + '/1')).statusCode).toBe(404);
   expect(db.prepare('SELECT count(*) AS n FROM customer_call_content').get()).toEqual({ n: 100 });
@@ -2009,7 +2069,7 @@ it('backfills only uniquely matched subscription receipts and preserves totals o
   });
 });
 
-it('keeps view_image tool outputs and inline user images through subscription follow-ups without logging image data', async () => {
+it('keeps view_image tool outputs and inline user images in issuer-only subscription follow-up snapshots', async () => {
   const key = await subscriptionKey();
   const png =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY9sAAAAASUVORK5CYII=';
@@ -2040,7 +2100,9 @@ it('keeps view_image tool outputs and inline user images through subscription fo
   });
   expect(record.statusCode).toBe(200);
   expect(record.body).toContain('input_image');
-  expect(record.body).not.toContain('iVBORw0');
+  expect(JSON.parse(record.json().request).input[2]).toEqual(result);
+  expect(JSON.parse(record.json().forwarded.payload).input[2]).toEqual(result);
+  expect(JSON.stringify(logs)).not.toContain('iVBORw0');
   for (const bad of [
     { ...image, image_url: 'https://example.invalid/x' },
     { ...image, image_url: 'file:///x' },
@@ -2363,8 +2425,8 @@ it('bridges Chat function history, image input and structured output while keepi
   const calls = url + '/' + key.id + '/calls';
   const read = async (url: string) => (await app.inject({ url, headers: { cookie: admin } })).json();
   const saved = await read(calls + '/' + (await read(calls)).calls[0].id);
-  expect(saved.request).toContain('[inline image omitted]');
-  expect(saved.request).not.toContain(image);
+  expect(saved.request).toContain(image);
+  expect(saved.forwarded.payload).toContain(image);
 });
 
 it('rejects unauthorized and unsupported Chat requests before admission and respects limits', async () => {
