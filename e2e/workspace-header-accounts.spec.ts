@@ -352,7 +352,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const close = firstRow.getByRole('button', {name: '关闭Usage'});
   const tabs = firstRow.getByRole('tablist', {name: 'Provider'});
   const first = tabs.getByRole('tab', {name: names[0] + ' (63.17)', exact: true});
-  const subscription = tabs.getByRole('tab', {name: 'Codex', exact: true});
+  const subscription = tabs.getByRole('tab', {name: 'codex', exact: true});
   const longProvider = tabs.getByRole('tab', {name: names.at(-1) + ' (24.68)', exact: true});
   const summary = dialog.getByRole('region', {name: '账号额度与用量'});
   await expect(title).toHaveCount(0);

@@ -143,7 +143,7 @@ function accountOverview(group: string, provider: CodexEnvironment, status: UseQ
     cells[label + '剩余'] = <span>{metricText(left.toFixed(2), quotaColor(left))}%</span>;
     cells[label + '重置'] = window.resetsAt == null || window.resetsAt <= 0 ? '—' : formatDisplayTimestamp(window.resetsAt * 1000);
   }
-  return {group, cells};
+  return {group, tabLabel: group.toLowerCase(), cells};
 }
 
 export function useAccountPages(enabled: CodexEnvironment[], label = 'Codex'): ProviderPage[] {

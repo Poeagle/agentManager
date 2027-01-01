@@ -121,7 +121,7 @@ it('compares account quotas in one table and refreshes only the selected Provide
   fireEvent.click(second);
   expect(second).toHaveAttribute('aria-pressed','true');
   await waitFor(()=>expect(reports().at(-1)).toContain('/b/insights'));
-  const panel = within(dialog).getByRole('tabpanel', {name: 'Codex'});
+  const panel = within(dialog).getByRole('tabpanel', {name: 'codex'});
   expect(await within(panel).findByRole('region', {name: '账号额度与用量'})).toBeVisible();
   await waitFor(() => expect(within(panel).getByRole('button', {name: '刷新缓存'})).toBeEnabled());
 
@@ -163,7 +163,7 @@ it('keeps enabled native, configured and pending Providers and omits disabled on
   await openUsage();
 
   expect(await screen.findAllByText('当前认证方式不提供订阅额度')).toHaveLength(2);
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Codex', '待认证']);
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['codex', '待认证']);
   expect(within(screen.getByRole('table',{name:'Codex 账号总览'})).getAllByRole('button').map(item=>item.textContent)).toEqual(['本机账号','其他账号']);
   fireEvent.click(screen.getByRole('tab', {name: '待认证'}));
   expect(screen.getByRole('tabpanel', {name: '待认证'})).toHaveTextContent('等待确认认证方式');
@@ -1061,7 +1061,7 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.0348*');
   expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234 USD');
   const gap=totals.getByRole('row',{name:/上游差额/});
-  expect(gap).toHaveTextContent('+1,643');
+  expect(gap).toHaveTextContent('+1.64K');
   expect(within(gap).getAllByText('—')).toHaveLength(3);
   expect(totals.getByRole('columnheader',{name:'CNY'})).toBeVisible();
   const projects=within(dialog.getByRole('table',{name:'当前账号今日项目排名'}));

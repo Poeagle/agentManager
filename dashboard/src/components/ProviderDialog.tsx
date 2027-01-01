@@ -30,7 +30,7 @@ export type ProviderPage = {
   name: string;
   origin?:string;
   account?:string;
-  overview?: {group: string; cells: Record<string, ReactNode>};
+  overview?: {group: string; tabLabel?: string; cells: Record<string, ReactNode>};
   status?: {value?: string; color?: string; title: string};
   summary?: ReactNode;
   content: ReactNode;
@@ -82,7 +82,7 @@ export function ProviderDialog({providers, errors, onClose}: {
   const tabsData=Array.from(groups,([key,members])=>{
     const first=members[0];
     const host=key.startsWith('host:')?key.slice(5):undefined;
-    const name=host?upstreamName(first.origin!,host):first.overview?.group ?? first.name;
+    const name=host?upstreamName(first.origin!,host):first.overview?.tabLabel ?? first.overview?.group ?? first.name;
     const status=members.length===1 && !first.overview?first.status:undefined;
     return {id:first.id,members,name,status:{...status,title:host?[host,status?.title].filter(Boolean).join(' · '):status?.title??name}};
   });
