@@ -1652,7 +1652,7 @@ interface RequestTokenEdges { first_input_tokens?:number|null; last_total_tokens
 export interface ConversationStatistics extends RequestTokenEdges {coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;sequence:number;item_at?:string|null;progress_id?:string;revision?:number;message_id?:string;turn_id:string;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;interval?:ConversationInterval;segment?:ConversationProgressSegment;conclusion?:ConversationConclusion}
 export interface ConversationProgressStatistics extends RequestTokenEdges {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:ConversationCostEstimate|null;segment?:ConversationProgressSegment;step?:ConversationInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
 export type ConversationContextBreakdown = import('../../../server/src/shared/context-breakdown').ContextBreakdown<ConversationControlsData['usage']>;
-export interface ConversationUsageUpdate {native_id:string;usage:NonNullable<ConversationControlsData['usage']>;observed_at:string}
+export interface ConversationUsageUpdate {native_id:string;usage:NonNullable<ConversationControlsData['usage']>;observed_at:string;/** Browser receive time of this frame; observed_at only identifies the native usage receipt. */received_at?:number}
 export interface SessionEnvironment {
   auth_mode?:'account'|'api'|'grok'|'gemini'|null;
   id:string;

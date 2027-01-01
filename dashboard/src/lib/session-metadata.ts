@@ -176,10 +176,18 @@ export function currentUsageUpdate(
   nativeId: string | null | undefined,
   baseline: ConversationControlsData | undefined,
   update: ConversationUsageUpdate | null | undefined,
+  baselineUpdatedAt?: number,
 ) {
   if (!nativeId || !update || update.native_id !== nativeId) return null;
   const observed = baseline?.native_id === nativeId && baseline.usage_observed_at;
-  return !observed || Date.parse(update.observed_at) >= Date.parse(observed) ? update : null;
+  if (!observed) return update;
+  const current = Date.parse(observed), incoming = Date.parse(update.observed_at);
+  if (incoming !== current) return incoming > current ? update : null;
+  // Equal observed_at means one native usage receipt. Counters agree, but the
+  // context window follows configuration, so keep whichever side observed the
+  // current configuration later. Cached frames without a receive time lose ties.
+  if (baselineUpdatedAt === undefined) return update;
+  return (update.received_at ?? 0) > baselineUpdatedAt ? update : null;
 }
 
 export function contextUsedPercent(usage: ConversationControlsData['usage'] | undefined) {

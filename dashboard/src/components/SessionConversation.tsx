@@ -304,7 +304,8 @@ export function SessionConversation({
   const permissions = usePermissions();
   const queryClient = useQueryClient();
   const liveUsageQuery=useQuery<ConversationUsageUpdate|null>({queryKey:["conversation-usage",session.id],queryFn:async()=>null,enabled:false});
-  const controls=useQuery({queryKey:['conversation-controls',session.id],queryFn:()=>api.agent.controls(session.id),enabled:false}).data;
+  const controlsQuery=useQuery({queryKey:['conversation-controls',session.id],queryFn:()=>api.agent.controls(session.id),enabled:false});
+  const controls=controlsQuery.data;
   const imported=controls?.native_id===agentNativeId(session) ? controls?.engine_transfer : undefined;
   const canRead = hasPermission(permissions.data, "agent_api");
   const childAgent = !!session.parent_session_id;
@@ -1254,7 +1255,18 @@ export function SessionConversation({
                 Date.parse(previous.observed_at) >
                   Date.parse(update.observed_at)
                   ? previous
-                  : update,
+                  : {
+                      ...update,
+                      // A repeated frame carrying the same receipt and payload
+                      // keeps its original receive time so it cannot outrank a
+                      // later session controls response.
+                      received_at:
+                        previous?.native_id === update.native_id &&
+                        previous.observed_at === update.observed_at &&
+                        JSON.stringify(previous.usage) === JSON.stringify(update.usage)
+                          ? previous.received_at
+                          : Date.now(),
+                    },
             );
           }
           return;
@@ -2773,7 +2785,7 @@ export function SessionConversation({
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
   const savedUsage=controls?.native_id===nativeId?controls.usage:null;
-  const contextUpdate=currentUsageUpdate(nativeId,controls,latestUsage);
+  const contextUpdate=currentUsageUpdate(nativeId,controls,latestUsage,controlsQuery.dataUpdatedAt);
   const contextUsage=contextUpdate?.usage??savedUsage;
   const contextWindow=contextUsage?.window??savedUsage?.window;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
