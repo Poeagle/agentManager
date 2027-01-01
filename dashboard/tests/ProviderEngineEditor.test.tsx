@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {render,screen,fireEvent,waitFor,within,act} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
@@ -616,7 +617,7 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  const usage=within(screen.getByRole('dialog',{name:'Small API 上游用量'}));
  expect(usage.getByRole('tab',{name:'每日用量',selected:true})).toHaveFocus();
  expect(usage.getByRole('table')).toHaveTextContent('2026-12-31');
- expect(usage.queryByText('9.98 秒')).toBeNull();
+ expect(usage.queryByText(reading('9.98 秒'))).toBeNull();
  fireEvent.click(usage.getByRole('tab',{name:'模型用量'}));
  expect(usage.getByRole('table')).toHaveTextContent('demo');
  fireEvent.click(usage.getByRole('button',{name:/关闭/}));
@@ -624,7 +625,7 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  expect(table.getAllByRole('row')[2]).toHaveTextContent('Small API');
  const overview=within(table.getAllByRole('row')[3]).getByRole('button',{name:'用量概览'});
  fireEvent.click(overview);
- expect(screen.getByText('9.98 秒')).toBeVisible();
+ expect(screen.getByText(reading('9.98 秒'))).toBeVisible();
  const today=within(screen.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
  expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','$2.00']);
  fireEvent.click(screen.getByRole('button',{name:'关闭Small API 上游用量'}));
@@ -634,7 +635,7 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  fireEvent.submit(screen.getByRole('dialog',{name:'今日费用筛选'}));
  expect(table.queryByText('Small API')).toBeNull();
  expect(overview).not.toBeInTheDocument();
- expect(table.getByText('$12.00')).toBeVisible();
+ expect(table.getByText(reading('$12.00'))).toBeVisible();
 });
 
 it('disables editing when an engine has no registered native editor or shared API editor',async()=>{

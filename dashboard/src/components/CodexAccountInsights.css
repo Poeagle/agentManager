@@ -144,7 +144,7 @@
 .ci-credit-balance,.ci-token-summary{font-variant-numeric:tabular-nums;}
 
 .ci-cache-rate{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--text-secondary);}
-.ci-cache-rate strong{color:#16a34a;font-weight:400;}
+.ci-cache-rate strong{font-weight:400;}
 .ci-cache-rate>span{width:11px;height:11px;border:2px solid #16a34a;border-radius:50%;}
 .ci-usage-table .smart-table-heading{justify-content:flex-start;gap:0;}
 .ci-usage-table th:nth-child(n+3) .smart-table-heading{justify-content:flex-end;}

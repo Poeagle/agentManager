@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
@@ -67,14 +68,14 @@ function ProjectSessionRow({
   const tokens = usage?.tokens;
   const partial = usage && !usage.complete;
   const formatNumber = (value: number | null | undefined, metric:'tokens'|'requests'|'output'='tokens') => value == null ? '—'
-    : <span style={{color:metricColor(metric,value)}}>{partial ? '≥' : ''}{new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}</span>;
+    : <span>{partial ? '≥' : ''}{metricText(new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value), metricColor(metric,value))}</span>;
   const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
   const amount = (field: 'amount' | 'input' | 'cache' | 'reasoning' | 'output') => {
     const values = costs.flatMap(cost => {
       const value = field === 'amount' ? cost.amount : cost.breakdown?.[field];
       return value == null ? [] : [{text:formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial),color:estimatedCostColor(value,cost.unit)}];
     });
-    return values.length ? <span className="session-chat-estimated-cost"> ({values.map(({text,color},i)=><span key={i} style={{color}}>{i>0&&' / '}{text}</span>)})</span> : null;
+    return values.length ? <span className="session-chat-estimated-cost"> ({values.map(({text,color},i)=><span key={i}>{i>0&&' / '}{metricText(text, color)}</span>)})</span> : null;
   };
   const values = [
     <>{formatNumber(tokens?.total_tokens)}{amount('amount')}</>,

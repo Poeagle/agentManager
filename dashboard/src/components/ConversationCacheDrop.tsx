@@ -1,3 +1,5 @@
+import {metricColor} from '../lib/usage-color';
+import {metricText} from './metric-text';
 import {eventTimeMs, formatDisplayTimestamp, displayTimeZone} from '../lib/display-clock';
 import {useState} from 'react';
 import {ChevronRight} from 'lucide-react';
@@ -25,9 +27,10 @@ export function MetadataTime({at, label='记录时间'}: {at: string | null | un
 function SampleTokens({sample, inline = false}: {sample: SessionCacheSample; inline?: boolean}) {
   const label = '总输入 ' + sample.input_tokens.toLocaleString() + ' Token，缓存命中 ' +
     sample.cached_input_tokens.toLocaleString() + ' Token，命中率 ' + rate(sample.hit_rate);
+  const hit = metricText(rate(sample.hit_rate), cacheHitColor(sample.hit_rate * 100));
   return <span title={label} aria-label={label} className="conversation-cache-sample">
-    {compact.format(sample.input_tokens)}{inline ? ' ｜ ' : ' / '}{compact.format(sample.cached_input_tokens)} (
-    {inline ? <span className="session-chat-cache-hit" style={{color:cacheHitColor(sample.hit_rate * 100)}}>{rate(sample.hit_rate)}</span> : rate(sample.hit_rate)})
+    {metricText(compact.format(sample.input_tokens), metricColor('tokens', sample.input_tokens))}{inline ? ' ｜ ' : ' / '}{metricText(compact.format(sample.cached_input_tokens), metricColor('tokens', sample.cached_input_tokens))} (
+    {inline ? <span className="session-chat-cache-hit">{hit}</span> : hit})
   </span>;
 }
 

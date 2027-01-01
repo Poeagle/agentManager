@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
@@ -66,8 +67,8 @@ export function AgentQuotaIndicator({agent}: {agent: AgentDescriptor}) {
     >
       <AgentIcon session={{agent}} className="h-3.5 w-3.5 shrink-0"/>
       <span className="truncate text-ui-11 font-medium" style={{ color: 'var(--text-muted)' }}>{label}</span>
-      <span className="text-ui-11 font-normal tabular-nums" style={{ color }}>
-        {quota ? `${quota.remainingPercent}%` : notApplicable ? 'N/A' : quotaQuery.isError ? 'Unavailable' : 'Loading'}
+      <span className="text-ui-11 font-normal tabular-nums">
+        {metricText(quota ? `${quota.remainingPercent}%` : notApplicable ? 'N/A' : quotaQuery.isError ? 'Unavailable' : 'Loading', color)}
       </span>
       <button type="button" aria-label={`刷新 ${label} 额度`} title="重新读取后台额度缓存，不触发采集"
         disabled={refresh.isPending || quotaQuery.isFetching}

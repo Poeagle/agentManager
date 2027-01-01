@@ -1,3 +1,5 @@
+import {metricText} from './metric-text';
+import {metricColor} from '../lib/usage-color';
 import {Fragment,useRef,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
@@ -23,11 +25,12 @@ export function ConversationContextUsage({sessionId,nativeId,usage,observedAt,mo
  const method=data?.method==='characters_div_3'?'分类按可见文本字符数 ÷ 3 向上取整粗估':data?.exact?'分类为来源提供的 Token 计数':'分类按来源提供的方法估算';
  const used=recent.usage?.last.total_tokens,window=recent.usage?.window;
  const percent=used!=null&&window!=null&&window>0?used/window*100:null;
+ const occupancyColor=metricColor('quota',percent);
  const total=data?.categories.reduce((sum,c)=>sum+(c.tokens??0),0)??0;
  const share=(tokens:number|null)=>tokens!=null&&total>0?`${(tokens/total*100).toFixed(1)}%`:'—';
  return <Dialog title="上下文 Token 详情" size="image" width={900} appearance="manager" onClose={onClose} actions={<button type="button" className="context-usage-refresh" disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/>{query.isFetching?'读取中…':'重新读取'}</button>}>
   <section className="context-usage" aria-label="上下文分类详情">
-   <div className="context-usage-summary"><strong>原生上下文 {number(used)} / {number(window)} Token</strong><span>{percent==null?'占用比例未提供':`${percent.toFixed(1)}%`}</span><span>模型 {recent.model||'未提供'}</span></div>
+   <div className="context-usage-summary"><strong>原生上下文 {metricText(number(used),occupancyColor)} / {number(window)} Token</strong><span>{percent==null?'占用比例未提供':metricText(percent.toFixed(1)+'%',occupancyColor)}</span><span>模型 {recent.model||'未提供'}</span></div>
    <p className="context-usage-note">取最近一次原生请求用量；记录时间 {formatConversationTimestamp(recent.time)}。会话累计用量不作为上下文占用。</p>
    {query.isPending&&<p role="status">正在读取上下文分类…</p>}
    {query.isError&&<p role="alert">{query.error instanceof Error?query.error.message:'上下文分类读取失败'}{data?'；以下保留上次读取结果。':''}</p>}

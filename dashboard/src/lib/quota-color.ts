@@ -1,6 +1,6 @@
 import {metricColor} from './usage-color';
 
-/** The color encodes the displayed value, including remaining percentages. */
+/** Remaining capacity. Consumed quota uses the opposite direction. */
 export function quotaColor(percent:number|null|undefined) {
-  return metricColor('quota',percent);
+  return metricColor('remaining',percent);
 }

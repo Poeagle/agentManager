@@ -1,3 +1,5 @@
+import {resourceColor} from '../lib/usage-color';
+import {metricText} from './metric-text';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import { Server } from 'lucide-react';
 import { useRef,useState } from 'react';
@@ -16,14 +18,6 @@ function formatBytes(bytes: number): string {
   if(bytes>=1024**2)return `${(bytes/1024**2).toFixed(1)} MiB`;
   if(bytes>=1024)return `${(bytes/1024).toFixed(1)} KiB`;
   return `${bytes} B`;
-}
-
-function usageColor(percent: number | null): string {
-  if (percent === null) return 'var(--text-muted)';
-  if (percent >= 90) return 'var(--error)';
-  if (percent >= 80) return '#e57b18';
-  if (percent >= 60) return '#b7790b';
-  return 'var(--success)';
 }
 
 export function ServerResourceIndicator() {
@@ -66,7 +60,7 @@ export function ServerResourceIndicator() {
       {resources ? metrics.map(({ label, value, percent, detail }) => (
         <button type="button" key={label} aria-label={`${label} usage ${value}`} onClick={()=>setSelected(label)} title={`${detail}\n检测时间：${sampledTime}`} className="flex items-center gap-1 border-l pl-1.5" style={{ borderColor: 'var(--border)' }}>
           <span>{label}</span>
-          <strong className="text-ui-11 font-medium tabular-nums" style={{ color: usageColor(percent) }}>{value}</strong>
+          <strong className="text-ui-11 font-medium tabular-nums">{metricText(value, resourceColor(percent))}</strong>
         </button>
       )) : <><Server className="h-3.5 w-3.5" aria-hidden="true" /><span role="status">{status}</span></>}
       {stale && <span role="status" title={status} aria-label={status} className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--error)' }} />}
@@ -92,7 +86,7 @@ function ResourceBreakdown({kind,current,stale,onClose}:{kind:'CPU'|'Memory'|'Di
  const directoryTable=useTableModel(directories,[{key:'directory',title:'Directory',value:row=>row.path},{key:'usage',title:'Used',value:row=>row.bytes}]);
  const location=result?.kind==='disk'?result.path:undefined;
  const up=location&&result?.kind==='disk'&&location!==result.mount?(location.slice(0,location.lastIndexOf('/'))||'/'):null;
- const header=<div className="resource-dialog-header-actions flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-normal"><span>Current usage <strong style={{color:usageColor(current.percent)}}>{current.value}</strong></span><span className="resource-dialog-sampled min-w-0 flex-1">{result?`Sampled ${formatDisplayTimestamp(result.sampled_at)}${result.kind==='disk'&&result.cached?' · Cached':''}`:kind==='Disk'?'Scanning directories…':'Sampling processes…'}{query.isFetching&&result?' · Updating…':''}</span><button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}>Refresh</button></div>;
+ const header=<div className="resource-dialog-header-actions flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-xs font-normal"><span>Current usage <strong>{metricText(current.value, resourceColor(current.percent))}</strong></span><span className="resource-dialog-sampled min-w-0 flex-1">{result?`Sampled ${formatDisplayTimestamp(result.sampled_at)}${result.kind==='disk'&&result.cached?' · Cached':''}`:kind==='Disk'?'Scanning directories…':'Sampling processes…'}{query.isFetching&&result?' · Updating…':''}</span><button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}>Refresh</button></div>;
  return <Dialog title={`${kind} usage`} size="lg" appearance="manager" onClose={onClose} wrapHeader actions={header}><div className="space-y-2 text-xs">
   {result?.kind==='disk'&&<div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all">{result.path}</span>{up&&<button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={query.isFetching} onClick={()=>setPath(up)}>Up</button>}</div>}
   {stale&&<p role="status">Showing the last successful usage sample.</p>}

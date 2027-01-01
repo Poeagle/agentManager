@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import type {UsageTariffGroup} from '../src/lib/api';
 import {ConversationBoundary} from '../src/components/ConversationBoundary';
 import {fireEvent,render,screen,within} from '@testing-library/react';
@@ -75,7 +76,7 @@ describe('English message metadata',()=>{
  it('shows cache hit percentage beside cached input and provides exact counters and pricing in the tooltip',()=>{
   const tokens={total_tokens:10200,input_tokens:10000,cached_input_tokens:9999,reasoning_output_tokens:50,output_tokens:200};
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,tokens,cost:{amount:3.21,unit:'credits',complete:true,rate_date:'2026-11-14'}}}}/>);
-  expect(label()).toHaveTextContent('10.2K (0.13)｜1 (—)｜10K (— | 99.99%)｜50 (—)｜200 (—)');expect(screen.getByText('99.99%')).toHaveAttribute('class','session-chat-cache-hit');expect(label()).toHaveAttribute('title',expect.stringContaining('Input 1 (uncached); Cache 9,999; total input 10,000'));expect(label()).toHaveAttribute('title',expect.stringContaining('included in Output'));
+  expect(label()).toHaveTextContent('10.2K (0.13)｜1 (—)｜10K (— | 99.99%)｜50 (—)｜200 (—)');expect(screen.getByText(reading('99.99%'))).toHaveAttribute('class','session-chat-cache-hit');expect(label()).toHaveAttribute('title',expect.stringContaining('Input 1 (uncached); Cache 9,999; total input 10,000'));expect(label()).toHaveAttribute('title',expect.stringContaining('included in Output'));
  });
  it('shows the recorded cache rate for incomplete usage when total and output determine input',()=>{
   const tokens={total_tokens:1000,input_tokens:null,cached_input_tokens:800,reasoning_output_tokens:20,output_tokens:100};
@@ -203,8 +204,8 @@ describe('answer price summary',()=>{
   for(const row of ['输入 21,981 2 0.043962','缓存 330,624 0.5 0.165312','输出 14,252 6 0.085512']){
    expect(tip.getByRole('row',{name:row})).toBeVisible();
   }
-  expect(tip.getByText('366,857 Token')).toBeVisible();
-  expect(tip.getByText('0.294786 USD')).toBeVisible();
+  expect(tip.getByText(reading('366,857 Token'))).toBeVisible();
+  expect(tip.getByText(reading('0.294786 USD'))).toBeVisible();
  });
  it('keeps 100 rounds in one table and counts requests in pre-aggregated groups',()=>{
   const tariffs=Array.from({length:99},()=>group(1,2,3));

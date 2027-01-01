@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import {calibrateServerClock,resetServerClock,formatDisplayTimestamp} from '../src/lib/display-clock';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -90,7 +91,7 @@ describe('AgentQuotaIndicator with Codex', () => {
     render(<QueryClientProvider client={client}><AgentQuotaIndicator agent={sessionAgent({cli_type: 'codex'})} /></QueryClientProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-    expect(screen.getByText('65%')).toBeVisible();
+    expect(screen.getByText(reading('65%'))).toBeVisible();
     expect(screen.getByLabelText('Codex 周额度剩余 65%')).toHaveAttribute('title', expect.stringContaining('周额度重置时间未知'));
     client.clear();
   });

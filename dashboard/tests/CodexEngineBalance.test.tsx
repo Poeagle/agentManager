@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import {ClaudeReport} from '../src/components/ClaudeReport';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent,render,screen,within} from '@testing-library/react';
@@ -57,10 +58,10 @@ it('shows the Beijing daily estimate and coverage alongside the official wallet'
  expect(daily).toHaveTextContent(/2\.73.*部分统计/);
  const table=within(dialog).getByRole('table',{name:'用量统计'});
  expect(within(table).queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();
- expect(within(table).getAllByText(/2\.73\*/)).toHaveLength(2);
+ expect(within(table).getAllByText(reading(/2\.73\*/))).toHaveLength(2);
  fireEvent.click(within(table).getByRole('button',{name:'展开 project'}));
  expect(within(table).getByText('deepseek-flash')).toBeVisible();
- expect(within(table).getAllByText(/2\.73\*/)).toHaveLength(3);
+ expect(within(table).getAllByText(reading(/2\.73\*/))).toHaveLength(3);
  view.unmount();client.clear();vi.restoreAllMocks();
 });
 
@@ -262,8 +263,8 @@ it.each([
    if(scenario==='rolling'){
     const limit=wallet.getByText('12.00');
     expect(limit.parentElement).toHaveTextContent('5 小时 0.00 / 12.00');
-    expect(limit.style.color).toContain('color-mix');
-    expect(within(limit.parentElement!).getByText('0.00').style.color).not.toBe(limit.style.color);
+    expect(limit.style.color).toBe('');
+    expect(within(limit.parentElement!).getByText('0.00').style.color).toContain('--usage-high');
    }
   }finally{view.unmount();client.clear();}
  }

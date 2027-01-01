@@ -1484,6 +1484,9 @@
 @media (min-width: 581px) {
   .account-ranking:not(.personal-ranking, .api-today) {
     height: auto;
+  }
+  /* Only the interactive hourly chart needs a fixed origin during range selection. */
+  .account-ranking:has(.ranking-hours) {
     align-self: flex-start;
     margin-top: max(0px, 5dvh - 1rem);
   }

@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
@@ -65,6 +66,8 @@ it('distinguishes uncached responses from missing usage and shows the percentage
       status: 'success',
       input_tokens,
       cached_tokens,
+      duration_ms: id === 0 ? 90000 : 40,
+      tokens_per_second: id === 0 ? 160 : 2,
     })),
   });
   const view = render(
@@ -75,8 +78,18 @@ it('distinguishes uncached responses from missing usage and shows the percentage
     </QueryClientProvider>,
   );
   try {
-    expect(await screen.findByText('98.81%')).toBeVisible();
-    expect(screen.getByText('0.00%')).toBeVisible();
+    expect(await screen.findByText(reading('98.81%'))).toBeVisible();
+    expect(screen.getByText(reading('0.00%'))).toBeVisible();
+    const colors = (column: string) => Array.from(
+      view.baseElement.querySelectorAll<HTMLElement>('td[data-label="' + column + '"] [data-metric-value]'),
+      el => el.style.color,
+    ).slice(0,2);
+    const green = expect.stringContaining('--usage-low');
+    const red = expect.stringContaining('--usage-high');
+    expect(colors('Token/s')).toEqual([green, red]);
+    expect(colors('耗时')).toEqual([red, green]);
+    expect(screen.getByText('98.81').style.color).toContain('--usage-low');
+    expect(screen.getByText('0.00').style.color).toContain('--usage-high');
     expect(
       [...view.baseElement.querySelectorAll('td[data-label="缓存 / 缓存率"] small')].map(
         (el) => el.textContent,

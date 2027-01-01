@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import * as phoneWorkspace from '../src/lib/phone-workspace';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -364,7 +365,7 @@ describe('ScheduledTasksPanel', () => {
     await user.type(screen.getByLabelText('连续失败次数'), '3');
     await user.click(addCondition);
     await user.selectOptions(screen.getByLabelText('停止条件 3'), 'quota_floor');
-    expect(await screen.findByText('65%')).toBeInTheDocument();
+    expect(await screen.findByText(reading('65%'))).toBeInTheDocument();
     await user.clear(screen.getByLabelText('周额度下限'));
     await user.type(screen.getByLabelText('周额度下限'), '20');
     fireEvent.change(screen.getByLabelText('每天停止条件 1时间'), { target: { value: '18:30' } });

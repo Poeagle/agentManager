@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor,tokenMetric} from '../lib/usage-color';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -61,8 +62,8 @@ function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostE
   const currency=unit==='credits'?'USD':unit;
   return <>
     <div className="session-segment-heading usage-price-summary">
-      <strong>{name}</strong><span style={{color:metricColor(tokenMetric(field),tokens)}}>{count(tokens)} Token</span>
-      <strong style={{color:estimatedCostColor(amount,unit)}} title="本项预估金额" className={'session-chat-estimated-cost'+(field==='total'?' session-chat-estimated-cost--total':'')}>{money(amount,unit)}</strong>
+      <strong>{name}</strong><span>{metricText(count(tokens), metricColor(tokenMetric(field),tokens))} Token</span>
+      <strong title="本项预估金额" className={'session-chat-estimated-cost'+(field==='total'?' session-chat-estimated-cost--total':'')}>{metricText(money(amount,unit), estimatedCostColor(amount,unit))}</strong>
     </div>
     {tariffs?.length ? <>
       <div className="usage-price-model">
@@ -75,8 +76,8 @@ function CostDetail({field,cost,name,tokens}:{field:Field;cost:ConversationCostE
       </div>:<TableFrame label="预估金额明细" fitWidth pagination={false} tableClassName="usage-price-table"
         header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></>}>
         {lines.map(line=><tr key={line.name}>
-          <th scope="row">{line.name}</th><td style={{color:metricColor(tokenMetric(field),line.tokens)}}>{count(line.tokens)}</td><td>{line.price}</td>
-          <td style={{color:metricColor('amount',line.amount)}} className="session-chat-estimated-cost">{count(line.amount)}</td>
+          <th scope="row">{line.name}</th><td>{metricText(count(line.tokens), metricColor(tokenMetric(field),line.tokens))}</td><td>{line.price}</td>
+          <td className="session-chat-estimated-cost">{metricText(count(line.amount), metricColor('amount',line.amount))}</td>
         </tr>)}
       </TableFrame>}
     </> : <div className="session-segment-note">模型单价、倍率未记录</div>}
@@ -130,7 +131,7 @@ export function UsagePriceDetail({field,tokens,costs,complete,note,children}:Pro
     {children}
     {open&&createPortal(<div className="session-segment-details usage-price-details" ref={panel} role="tooltip" id={id}>
       {costs.length?costs.map((cost,index)=><CostDetail key={index} cost={cost} field={field} name={name} tokens={tokens}/>):<>
-        <div className="session-segment-heading"><strong>{name}</strong><span style={{color:metricColor(tokenMetric(field),tokens)}}>{count(tokens)} Token</span></div>
+        <div className="session-segment-heading"><strong>{name}</strong><span>{metricText(count(tokens), metricColor(tokenMetric(field),tokens))} Token</span></div>
         <div>模型单价、倍率及金额未记录</div>
       </>}
       {note&&<div className="session-segment-note">{note}</div>}

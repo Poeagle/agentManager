@@ -1,3 +1,5 @@
+import {metricText} from './metric-text';
+import {metricColor} from '../lib/usage-color';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
@@ -24,9 +26,10 @@ import './CustomerCalls.css';
 
 type Page = { calls: Call[]; can_view_content: boolean };
 type Content = { request: string; response: string; truncated: boolean };
-const number = (n: number | null) => (n == null ? '—' : n.toLocaleString());
+const number = (n: number | null, metric: 'tokens' | 'output' | 'speed' = 'tokens') =>
+  n == null ? '—' : metricText(n.toLocaleString(), metricColor(metric, n));
 const duration = (ms: number | null | undefined) =>
-  ms == null ? '—' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s';
+  ms == null ? '—' : metricText(ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s', metricColor('durationMs', ms));
 const role: Record<string, string> = {
   user: '用户消息',
   assistant: '模型回复',
@@ -314,7 +317,7 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
             <span>
               缓存会话 {row.cache_session ?? '未记录'} {row.cache_session && '· ' + sessionSource(row)}
             </span>
-            <span>推理 Token {number(row.reasoning_tokens)}</span>
+            <span>推理 Token {number(row.reasoning_tokens, 'output')}</span>
           </div>
         </CallSection>
         <CallTiming row={row} expanded={!url} />
@@ -454,10 +457,10 @@ function Records({ url }: { url: string }) {
                 {number(r.cached_tokens)}
                 <small>{cacheRate(r)}</small>
               </td>
-              <td data-label="输出">{number(r.output_tokens)}</td>
+              <td data-label="输出">{number(r.output_tokens, 'output')}</td>
               <td data-label="首字">{duration(r.first_token_ms)}</td>
               <td data-label="耗时">{duration(r.duration_ms)}</td>
-              <td data-label="Token/s">{number(r.tokens_per_second)}</td>
+              <td data-label="Token/s">{number(r.tokens_per_second, 'speed')}</td>
               <td>
                 {r.admission_ms == null && (!r.has_content || !query.data?.can_view_content) ? (
                   <span className="ck-muted">{actionLabel(r, !!query.data?.can_view_content)}</span>

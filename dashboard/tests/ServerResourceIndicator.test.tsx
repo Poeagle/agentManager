@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -34,9 +35,9 @@ async function mount() {
 
 it('shows compact usage percentages, keeps capacities in tooltips, and refreshes every five seconds', async () => {
   await mount();
-  expect(screen.getByText('12%')).toBeVisible();
-  expect(screen.getByText('25%')).toBeVisible();
-  expect(screen.getByText('40%')).toBeVisible();
+  expect(screen.getByText(reading('12%'))).toBeVisible();
+  expect(screen.getByText(reading('25%'))).toBeVisible();
+  expect(screen.getByText(reading('40%'))).toBeVisible();
   expect(screen.getByText('Memory').parentElement).toHaveAttribute('title', expect.stringContaining('8.0 GiB / 总量 32.0 GiB'));
   expect(screen.getByText('Disk').parentElement).toHaveAttribute('title', expect.stringContaining('100.0 GiB / 总量 250.0 GiB'));
   expect(screen.getByLabelText('部署服务器资源')).toHaveClass('workspace-header-chip');
@@ -50,7 +51,7 @@ it('keeps successful data visibly marked stale on a failed refresh', async () =>
   vi.mocked(api.admin.serverResources).mockRejectedValue(new Error('offline'));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-  expect(screen.getByText('12%')).toBeVisible();
+  expect(screen.getByText(reading('12%'))).toBeVisible();
   expect(screen.getByLabelText('刷新失败，显示上次成功采样')).toBeInTheDocument();
 });
 
@@ -58,7 +59,7 @@ it('keeps CPU and memory available when the platform cannot sample disk', async 
   vi.mocked(api.admin.serverResources).mockResolvedValue({ server_resources: { ...resources, disk: null } });
   await mount();
   expect(screen.getByText('Unavailable')).toBeVisible();
-  expect(screen.getByText('12%')).toBeVisible();
+  expect(screen.getByText(reading('12%'))).toBeVisible();
 });
 
 it('shares one resource query between the header and monitor and updates both from one pushed sample', async () => {
@@ -71,7 +72,7 @@ it('shares one resource query between the header and monitor and updates both fr
     <ServerResourceIndicator /><AdminMonitorPage onBack={vi.fn()} onOpenSession={vi.fn()} />
   </QueryClientProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getAllByText('12%')).toHaveLength(2);
+  expect(screen.getAllByText(reading('12%'))).toHaveLength(2);
   expect(api.admin.serverResources).toHaveBeenCalledTimes(1);
   await act(async () => {
     cacheServerResources(client, { server_resources: {
@@ -79,16 +80,16 @@ it('shares one resource query between the header and monitor and updates both fr
     } });
     await vi.advanceTimersByTimeAsync(5000);
   });
-  expect(screen.getAllByText('44%')).toHaveLength(2);
+  expect(screen.getAllByText(reading('44%'))).toHaveLength(2);
   expect(api.admin.serverResources).toHaveBeenCalledTimes(1);
 });
 
 it('colors usage from healthy to critical', async () => {
   vi.mocked(api.admin.serverResources).mockResolvedValue({server_resources:{...resources,cpu:{...resources.cpu,usage_percent:12},memory:{...resources.memory,usage_percent:75},disk:{...resources.disk,usage_percent:95}}});
   await mount();
-  expect(screen.getByText('12%')).toHaveAttribute('style',expect.stringContaining('var(--success)'));
-  expect(screen.getByText('75%')).toHaveAttribute('style',expect.stringContaining('rgb(183, 121, 11)'));
-  expect(screen.getByText('95%')).toHaveAttribute('style',expect.stringContaining('var(--error)'));
+  expect(screen.getByText('12')).toHaveAttribute('style',expect.stringContaining('var(--success)'));
+  expect(screen.getByText('75')).toHaveAttribute('style',expect.stringContaining('rgb(183, 121, 11)'));
+  expect(screen.getByText('95')).toHaveAttribute('style',expect.stringContaining('var(--error)'));
 });
 
 it('shows processes and drillable directories in resource tables', async () => {

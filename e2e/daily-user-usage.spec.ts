@@ -143,7 +143,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.mouse.move(0,0);
   for (const usage of [statistics, finalUsage]) {
     const total = usage.locator('.session-chat-estimated-cost--total');
-    await expect(total).toHaveAttribute('style',/--usage-low/);
+    await expect(total.locator('[data-metric-value]').first()).toHaveAttribute('style',/--usage-low/);
     await expect(total).toHaveCSS('font-weight', '400');
   }
   await expect(finalUsage.locator('.session-chat-cache-hit')).toBeVisible();
@@ -780,13 +780,22 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
       await expect(ranking.getByRole('rowheader')).toHaveText('dolphindb_manager1 用户');
+      const checkCentered=async(dialog:Locator)=>{
+        const box=(await dialog.boundingBox())!;
+        const viewport=page.viewportSize()!;
+        expect(Math.abs(box.y + box.height/2 - viewport.height/2)).toBeLessThan(1);
+        expect(box.y).toBeGreaterThanOrEqual(15);
+      };
+      if(width>580)await checkCentered(ranking);
       const dialogBox=await ranking.boundingBox();
       const checkFrame=async()=>{
         const frame=page.locator('.account-ranking');
         const box=(await frame.boundingBox())!;
         if(width<=580) expect.soft(box).toEqual(dialogBox);
         else {
-          expect.soft(box).toMatchObject({x:dialogBox!.x,y:dialogBox!.y,width:dialogBox!.width});
+          expect.soft(box).toMatchObject({x:dialogBox!.x,width:dialogBox!.width});
+          if(!await frame.locator('.ranking-hours').count())await checkCentered(frame);
+          else expect(box.y).toBeGreaterThanOrEqual(15);
           const gaps=await frame.evaluate(el=>{
             const table=el.querySelector('table')!;
             const bottom=table.getBoundingClientRect().bottom;
@@ -844,7 +853,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b, .ranking-summary strong').evaluateAll(nodes=>{
         const ctx=document.createElement('canvas').getContext('2d')!;
         return nodes.map(node=>{
-          const color=getComputedStyle(node).color;
+          const color=getComputedStyle(node.querySelector('[data-metric-value]')??node).color;
           if(color===getComputedStyle(node.parentElement!).color)return 'neutral';
           ctx.fillStyle=color;
           ctx.fillRect(0,0,1,1);
@@ -853,7 +862,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         });
       });
       await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===1004||width===320?'midnight':'light');
-      expect(await colors()).toEqual(width<=580?['green','red','red','green','red','red']:['green','red','red','red','red']);
+      expect(await colors()).toEqual(width<=580?['green','green','red','green','red','red']:['green','green','red','red','red']);
       await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
@@ -879,7 +888,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const surface=await ranking.evaluate(el=>getComputedStyle(el).backgroundColor);
       const neutral=await parent.locator('time').evaluate(el=>getComputedStyle(el).color);
       const values=parent.locator('td:not(.ranking-activity):not(:has(span)):visible, td.ranking-detail:visible > span, .ci-count:visible > span:first-child');
-      const shades=await values.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color));
+      const shades=await values.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el.matches('[data-metric-value]') ? el : el.querySelector('[data-metric-value]')!).color));
       expect(shades).toHaveLength(width>=880?12:width===320?4:5);
       expect(shades).not.toContain(neutral);
       await expect(parent).toHaveCSS('background-color',surface,{timeout:1500});
@@ -927,7 +936,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(ranking.locator('.ranking-range')).toContainText(time);
         await checkHeading();
         const priceColor=name==='重置后'?'green':'red';
-        expect(await colors()).toEqual(width<=580?['green','red',priceColor,'green','green','green']:['green','red','green','green','green',priceColor]);
+        expect(await colors()).toEqual(width<=580?['green','green',priceColor,'green','green','green']:['green','green','green','green','green',priceColor]);
         expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
         expect(await ranking.locator('.ranking-toolbar').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
       }
@@ -946,6 +955,8 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(users.locator('td.ranking-activity')).toHaveText(['00:41','00:41']);
       await expect(users.locator('.ranking-activity time').last()).toBeInViewport({ratio:1});
       expect(await users.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
+      if(width>580)await checkCentered(users);
+      if(width===1600 && view==='projects')await page.screenshot({path:info.outputPath('users-centered.png')});
       await users.screenshot({path:info.outputPath(`users-${view}-${width}.png`)});
       if(view==='projects'&&[1600,390,320].includes(width)){
         await users.getByRole('button',{name:'每小时'}).click();

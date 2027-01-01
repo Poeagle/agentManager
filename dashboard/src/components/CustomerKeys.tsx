@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -87,12 +88,12 @@ const primary = button + ' agent-management-button--primary';
 const count = (n: number | null) => n?.toLocaleString() ?? '—';
 
 const usageCount = (value: number | null, metric: 'requests' | 'tokens' | 'output' = 'requests') =>
-  <span style={{color:metricColor(metric,value)}}>{count(value)}</span>;
+  <span>{metricText(count(value), metricColor(metric,value))}</span>;
 
-const usd = (amount?: number | null) =>
+const usd = (amount?: number | null, limit = false) =>
   amount == null
     ? '—'
-    : <span style={{color:metricColor('amount',amount)}}>{amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</span>;
+    : <span>{metricText(amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 }), limit ? undefined : metricColor('amount', amount))}</span>;
 function budgetStatus(k: Key) {
   if (k.daily_limit && k.today >= k.daily_limit) return '已达日限';
   if ((k.daily_token_limit && k.today_tokens == null) || (k.daily_usd_limit && k.today_usd == null))
@@ -416,7 +417,7 @@ function KeyDetails({
           <div>
             <dt>今日调用 / 日限</dt>
             <dd>
-              {usageCount(item.today)} / {item.daily_limit ? usageCount(item.daily_limit) : '不限'}
+              {usageCount(item.today)} / {item.daily_limit ? count(item.daily_limit) : '不限'}
             </dd>
           </div>
           <div>
@@ -443,13 +444,13 @@ function KeyDetails({
                 <dt>今日 Token / 上限</dt>
                 <dd>
                   {usageCount(item.today_tokens ?? null, 'tokens')} /{' '}
-                  {item.daily_token_limit ? usageCount(item.daily_token_limit, 'tokens') : '不限'}
+                  {item.daily_token_limit ? count(item.daily_token_limit) : '不限'}
                 </dd>
               </div>
               <div>
                 <dt>今日预估 USD / 上限</dt>
                 <dd>
-                  {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit) : '不限'}
+                  {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit, true) : '不限'}
                 </dd>
               </div>
               <div>
@@ -1102,7 +1103,7 @@ export function CustomerKeys() {
                     {usageCount(k.today)}{' '}
                     {k.daily_limit ? (
                       <>
-                        <span className="ck-muted">/ {usageCount(k.daily_limit)}</span>
+                        <span className="ck-muted">/ {count(k.daily_limit)}</span>
                         <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
                       </>
                     ) : k.agents ? (
@@ -1112,12 +1113,12 @@ export function CustomerKeys() {
                     )}
                     {k.daily_token_limit != null && (
                       <small>
-                        Token {usageCount(k.today_tokens ?? null, 'tokens')} / {usageCount(k.daily_token_limit, 'tokens')}
+                        Token {usageCount(k.today_tokens ?? null, 'tokens')} / {count(k.daily_token_limit)}
                       </small>
                     )}
                     {k.daily_usd_limit != null && (
                       <small>
-                        USD {usd(k.today_usd)} / {usd(k.daily_usd_limit)}
+                        USD {usd(k.today_usd)} / {usd(k.daily_usd_limit, true)}
                       </small>
                     )}
                   </td>

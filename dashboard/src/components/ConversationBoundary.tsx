@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor,tokenColor,tokenMetric} from '../lib/usage-color';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
@@ -22,9 +23,9 @@ function BoundaryTokens({value,windowSize,segment=false}:{
   const limit=windowSize&&Number.isFinite(windowSize)&&windowSize>0?windowSize:null;
   const occupancy=limit?value/limit:null;
   const color=tokenColor(value,limit??(segment?undefined:contextScale));
-  return <span className="session-boundary-tokens" style={{color}}
+  return <span className="session-boundary-tokens"
     title={limit?`上下文窗口 ${count(limit)} Token`:undefined}>
-    {count(value)}{occupancy!=null&&' ('+percent(occupancy)+')'}
+    {metricText(count(value),color)}{occupancy!=null&&<> ({metricText(percent(occupancy),color)})</>}
   </span>;
 }
 
@@ -71,18 +72,18 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:RefObject<
         {costs.map((cost,i)=><th key={i}>预计 {cost.unit==='credits'?'USD 等值':cost.unit}</th>)}
     </>}>
       {rows.map(([name,value,field])=><tr key={field}>
-        <th scope="row">{name}</th><td style={{color:metricColor(tokenMetric(field),value)}}>{value==null?'—':count(value)}</td>
+        <th scope="row">{name}</th><td>{metricText(value==null?'—':count(value), metricColor(tokenMetric(field),value))}</td>
         {costs.map((cost,i)=>{
           const amount=field==='amount'?cost.amount:cost.breakdown?.[field];
-          return <td key={i} style={{color:estimatedCostColor(amount,cost.unit)}} className={'session-chat-estimated-cost'+(field==='amount'?' session-chat-estimated-cost--total':'')}>
-            {formatEstimatedTokenCost(amount,cost.unit,!cost.complete||!usage.complete)}
+          return <td key={i} className={'session-chat-estimated-cost'+(field==='amount'?' session-chat-estimated-cost--total':'')}>
+            {metricText(formatEstimatedTokenCost(amount,cost.unit,!cost.complete||!usage.complete), estimatedCostColor(amount,cost.unit))}
           </td>;
         })}
       </tr>)}
     </TableFrame>
     <div className="session-segment-cache">
       <span>总输入 {input==null?'—':count(input)} Token</span>
-      <span>缓存率 <strong className="session-chat-cache-hit" style={{color:cacheHitColor(hit)}}>{hit==null?'—':decimal(hit)+'%'}</strong></span>
+      <span>缓存率 <strong className="session-chat-cache-hit">{metricText(hit==null?'—':decimal(hit)+'%', cacheHitColor(hit))}</strong></span>
     </div>
     <div className="session-segment-note">输出已含推理，合计只计一次。{partial&&' * 仅覆盖部分用量或费用。'}
       {costs.some(cost=>cost.unit==='credits')&&' 25 Credits 折算 1 USD。'}
@@ -150,12 +151,12 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
       {open&&details&&<SegmentDetails usage={details} anchor={anchor} id={id}/>}
       {usage?.costs.map(cost=>cost.amount!=null&&<span key={cost.unit+cost.basis}
         title={details?undefined:cost.unit==='credits'?'按 25 Credits 折算 1 USD，星号表示估算不完整':'星号表示估算不完整'}>
-        预计 <strong style={{color:estimatedCostColor(cost.amount,cost.unit)}} className="session-chat-estimated-cost session-chat-estimated-cost--total">
-          {formatConversationCost({...cost,complete:cost.complete&&usage.complete})}
+        预计 <strong className="session-chat-estimated-cost session-chat-estimated-cost--total">
+          {metricText(formatConversationCost({...cost,complete:cost.complete&&usage.complete}), estimatedCostColor(cost.amount,cost.unit))}
         </strong> {cost.unit==='credits'?'USD 等值':cost.unit}
       </span>)}
-      {quota!=null&&<span style={{color:metricColor('quota',quota)}} title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
-        预计周额度 {quota>0&&quota<0.01?'<0.01':decimal(quota)}%
+      {quota!=null&&<span title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
+        预计周额度 {metricText(quota>0&&quota<0.01?'<0.01':decimal(quota), metricColor('quota',quota))}%
       </span>}
       {timestamp&&<time dateTime={timestamp}>{formatConversationTimestamp(timestamp)}</time>}
     </div>

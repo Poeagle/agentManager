@@ -172,7 +172,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   const estimatedAmount=session.chat.locator('.conversation-total-credits');
   await expect(estimatedAmount).toHaveText(/^Est\. [\d,]+\.\d\d(?:\*)?$/);
   await expect(estimatedAmount).toHaveCSS('font-weight','400');
-  expect(await estimatedAmount.evaluate(el=>getComputedStyle(el).color!==getComputedStyle(el.parentElement!).color)).toBe(true);
+  expect(await estimatedAmount.locator('[data-metric-value]').evaluate(el=>getComputedStyle(el).color!==getComputedStyle(el.parentElement!).color)).toBe(true);
   const final=session.chat.locator('[data-phase=final]').filter({hasText:'第二问答复'});
   await expect(final.locator('.session-chat-message-statistics')).toContainText('1 round | 0 calls');
   await expect(incident.locator('button')).toHaveCount(0);
@@ -766,7 +766,7 @@ test('colors compaction readings by window and cumulative segment size across re
     const colors=await boundary.locator('.session-boundary-tokens').evaluateAll(items=>{
       const ctx=document.createElement('canvas').getContext('2d')!;
       return items.map(node=>{
-        ctx.fillStyle=getComputedStyle(node).color;
+        ctx.fillStyle=getComputedStyle(node.querySelector('[data-metric-value]')!).color;
         ctx.fillRect(0,0,1,1);
         const [red,green]=ctx.getImageData(0,0,1,1).data;
         return red-green;
@@ -1072,9 +1072,9 @@ test('shows dated cache drops with active progress and completed answer usage',a
     await expect(firstNotice.locator('time').last()).toHaveAttribute('datetime',at(4));
     await expect(firstNotice.locator('time').last()).toHaveCSS('color', 'rgb(220, 38, 38)');
     await expect(firstNotice).toContainText(/预估多耗 \d+(?:\.\d+)?/);
-    const cacheRates=firstNotice.locator('.session-chat-cache-hit');
-    await expect(cacheRates.first()).toHaveAttribute('style',/--usage-low/);
-    await expect(cacheRates.last()).toHaveAttribute('style',/--usage-high/);
+    const cacheRates=firstNotice.locator('.session-chat-cache-hit [data-metric-value]');
+    await expect(cacheRates.first()).toHaveAttribute('style',/--usage-high/);
+    await expect(cacheRates.last()).toHaveAttribute('style',/--usage-low/);
     const colors=await cacheRates.evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).color));
     expect(colors[0]).not.toBe(colors.at(-1));
     await expect(firstNotice).toHaveCSS('font-size', '11px');

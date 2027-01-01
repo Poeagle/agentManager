@@ -1,8 +1,8 @@
+import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {useId,useRef,useState,type CSSProperties} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type CodexEngineBalance} from '../lib/api';
-import {quotaColor} from '../lib/quota-color';
 import {formatUsageTokens} from './usage-report-data';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 import {walletRates,walletRow,type WalletRow} from './wallet-usage';
@@ -40,7 +40,7 @@ export function WalletUsageButton({name,data,compact=false}: UsageProps & {compa
 function usageContent(data:Usage) {
   const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
   const money = (value:number) => currency + fullMoney.format(value);
-  const balance = (value:number) => <span style={{color:metricColor('amount',value)}}>{money(value)}</span>;
+  const balance = (value:number) => <span>{metricText(money(value), metricColor('balance',value))}</span>;
   const fields = ([
     ['钱包余额',data.amount!=null ? balance(data.amount) : null],
     ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
@@ -48,7 +48,7 @@ function usageContent(data:Usage) {
     ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
     ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
     ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
-    ['平均耗时',data.averageDurationMs != null ? (data.averageDurationMs/1000).toFixed(2)+' 秒' : null],
+    ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
     ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
     ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
     ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
@@ -116,16 +116,16 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
   function cell(row:WalletRow,key:Column) {
     const value = row[key];
     if (value == null) return '—';
-    if (key === 'cacheRate') return <span style={{color:quotaColor(value)}}>{value.toFixed(1)}%</span>;
-    if (key === 'requests') return <span style={{color:metricColor('requests',value)}}>{fullCount.format(value)}</span>;
+    if (key === 'cacheRate') return <span>{metricText(value.toFixed(1), metricColor('cacheRate',value))}%</span>;
+    if (key === 'requests') return <span>{metricText(fullCount.format(value), metricColor('requests',value))}</span>;
     if (key === 'cost' || key === 'actualCost' || key === 'accountCost') {
       const compact = value > 0 && value < 0.01 ? `<${currency}0.01` : currency + formatEstimatedTokenCost(value,'',false);
-      return <span style={{color:metricColor('amount',value)}} title={money(value)}>{exact ? money(value) : compact}</span>;
+      return <span title={money(value)}>{metricText(exact ? money(value) : compact, metricColor('amount',value))}</span>;
     }
     const cost = key === 'totalTokens' ? undefined : row.estimates?.[key];
     const full = fullCount.format(value);
-    return <span style={{color:metricColor(key==='outputTokens'?'output':'tokens',value)}} title={full+' Token'}>{exact ? full : formatUsageTokens(value)}{cost != null &&
-      <span style={{color:metricColor('amount',cost)}} className="wallet-cost" title={'预估分项费用 '+money(cost)}> ({exact ? fullMoney.format(cost) : formatEstimatedTokenCost(cost,'',false)})</span>}</span>;
+    return <span title={full+' Token'}>{metricText(exact ? full : formatUsageTokens(value), metricColor(key==='outputTokens'?'output':'tokens',value))}{cost != null &&
+      <span className="wallet-cost" title={'预估分项费用 '+money(cost)}> ({metricText(exact ? fullMoney.format(cost) : formatEstimatedTokenCost(cost,'',false), metricColor('amount',cost))})</span>}</span>;
   }
   function table(title:string,dimension:string,rows:WalletRow[]) {
     const visible = columns.filter(([key]) => rows.some(row => row[key] != null));

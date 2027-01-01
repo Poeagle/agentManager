@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import {builtinAgentDescriptors} from '../src/lib/agents';
 import {launchCatalog} from '../src/components/launch-queries';
 import {providerEditors} from '../src/components/provider-editors';
@@ -111,9 +112,9 @@ it('compares account quotas in one table and refreshes only the selected Provide
   expect(within(dialog).queryByRole('heading',{name:'Usage'})).toBeNull();
   expect(within(dialog).queryByRole('combobox',{name:'账号或 Key'})).toBeNull();
   const table = within(await within(dialog).findByRole('table',{name:'Codex 账号总览'}));
-  expect(await table.findByText('80%')).toBeVisible();
+  expect(await table.findByText(reading('80%'))).toBeVisible();
   const second=table.getByRole('button',{name:'b'});
-  expect(await table.findByText('40%')).toBeVisible();
+  expect(await table.findByText(reading('40%'))).toBeVisible();
   expect(vi.mocked(api.codexEnvironments.quota).mock.calls.flat().sort()).toEqual(['a', 'b']);
   const reports=()=>vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights'));
   expect(reports()).toEqual([expect.stringContaining('/a/insights')]);
@@ -190,7 +191,7 @@ it('keeps the native account visible after a quota error and allows retry', asyn
   const refresh = await screen.findByRole('button', {name: '刷新缓存'});
   await waitFor(() => expect(refresh).toBeEnabled());
   fireEvent.click(refresh);
-  expect(await screen.findByText('70%')).toBeVisible();
+  expect(await screen.findByText(reading('70%'))).toBeVisible();
 });
 
 it('keeps the selected Provider after a rename and falls back when it is disabled', async () => {
@@ -293,13 +294,13 @@ it('shows only the bound Claude wallet and drops the previous amount on switchin
     .mockResolvedValueOnce({status:'available', amount:0, stale:true, checkedAt})
     .mockRejectedValueOnce(new Error('Forbidden'));
   const view = render(claudeHeader('team'));
-  expect(await screen.findByText('(余额 8.11)')).toBeVisible();
+  expect(await screen.findByText(reading('(余额 8.11)'))).toBeVisible();
   expect(view.container.querySelector('time')).toHaveAttribute('datetime', checkedAt);
   expect(view.container.querySelector('time')).toHaveTextContent(/^11-09 08:00:00$/);
   expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/claude/environments/claude-provider%3Ateam/balance']);
   view.rerender(claudeHeader('other'));
   expect(screen.queryByText(/8.11/)).toBeNull();
-  expect(await screen.findByText('(余额 0.00 · 过期)')).toBeVisible();
+  expect(await screen.findByText(reading('(余额 0.00 · 过期)'))).toBeVisible();
   await act(() => client.invalidateQueries({queryKey:['claude-balance']}));
   expect(await screen.findByText('(余额 暂不可用)')).toBeVisible();
   expect(screen.queryByText(/0.00/)).toBeNull();
@@ -323,14 +324,14 @@ it('refreshes the session wallet from the Claude dialog and hides it on permissi
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[team]});
   vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available', amount:15});
   const header = render(claudeHeader('team'));
-  expect(await screen.findByText('(余额 15.00)')).toBeVisible();
+  expect(await screen.findByText(reading('(余额 15.00)'))).toBeVisible();
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
   const refresh = await screen.findByRole('button',{name:'刷新 Claude 状态'});
   await waitFor(() => expect(refresh).toBeEnabled());
   vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:12});
   fireEvent.click(refresh);
-  expect(await within(header.container).findByText('(余额 12.00)')).toBeVisible();
+  expect(await within(header.container).findByText(reading('(余额 12.00)'))).toBeVisible();
   expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url).filter(url => url.includes('/balance'))).toEqual([
     '/claude/environments/claude-provider%3Ateam/balance', '/claude/environments/claude-provider%3Ateam/balance?refresh=1',
   ]);
@@ -346,7 +347,7 @@ it('labels a stale native API balance on desktop and phone until a fresh reading
   const session={cli_type:'codex',agent_environment_id:'native',agent_account_label:'API'} as Session;
   const header=(phone=false)=><QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} phone={phone}/></QueryClientProvider>;
   const view=render(header());
-  expect(await screen.findByText('(余额 91.10 · 过期)')).toBeVisible();
+  expect(await screen.findByText(reading('(余额 91.10 · 过期)'))).toBeVisible();
   view.rerender(header(true));
   expect(await screen.findByRole('button')).toHaveAccessibleName(/91.10 · 过期/);
   vi.mocked(fetchJSON).mockResolvedValue({auth_mode:'api',status:'available',amount:81.25});
@@ -368,12 +369,12 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   await openUsage();
   expect(await screen.findByRole('tab', {name:'Grok 2 (63%)'})).toBeVisible();
   expect(await screen.findByRole('columnheader', {name:'每周剩余'})).toBeVisible();
-  expect(screen.getAllByText('63%').length).toBeGreaterThan(0);
+  expect(screen.getAllByText(reading('63%')).length).toBeGreaterThan(0);
   expect(screen.queryByText('暂不可用')).toBeNull();
 
   const session = {cli_type:'codex', agent_account_label:'Grok 2', agent_environment_id:'provider:grok-2'} as Session;
   const header = render(<QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>);
-  expect(await within(header.container).findByText('(63%)')).toBeVisible();
+  expect(await within(header.container).findByText(reading('(63%)'))).toBeVisible();
   expect(header.container.querySelector('time')).toHaveTextContent(/^12-24 08:00:00$/);
   expect(header.container.textContent).not.toContain('余额');
 });
@@ -394,14 +395,14 @@ it.each(['pi','deepseek','opencode','freehand'])('follows the actual subscriptio
     <ActiveSessionAccountStatus phone={phone} session={{agent_id,agent_environment_id:binding,agent_account_label:'same'} as Session}/>
   </QueryClientProvider>;
   const view=render(header(id));
-  expect(await screen.findByText('(92%)')).toBeVisible();
-  expect(await screen.findByText('19724.88 Credits')).toBeVisible();
+  expect(await screen.findByText(reading('(92%)'))).toBeVisible();
+  expect(await screen.findByText(reading('19724.88 Credits'))).toBeVisible();
   expect(screen.getByText('Pro')).toBeVisible();
   expect(view.container.querySelector('time')).toHaveAttribute('datetime',quota(92).quota.checkedAt);
   expect(api.codexEnvironments.quota).toHaveBeenCalledWith('account:actual');
   expect(api.codexEnvironments.quota).toHaveBeenCalledTimes(1);
   await act(async()=>{client.setQueryData(['agent-weekly-quota','codex','account:actual'],quota(90));});
-  expect(await screen.findByText('(90%)')).toBeVisible();
+  expect(await screen.findByText(reading('(90%)'))).toBeVisible();
   view.rerender(header(id,true));
   expect(await screen.findByRole('button')).toHaveAccessibleName(/90%/);
   view.rerender(header('other'));
@@ -436,7 +437,7 @@ it('shows the cycle USD per point beside the phone quota only while authorized a
   expect(await screen.findByText('22.56')).toBeVisible();
   expect(button).toHaveTextContent('96% (22.56)');
   await act(async()=>{client.setQueryData(['auth-status'],{user:{id:'member',role:'member'}});});
-  expect(await screen.findByText('96%')).toBeVisible();
+  expect(await screen.findByText(reading('96%'))).toBeVisible();
   expect(screen.getByRole('button')).not.toHaveAccessibleName(/本轮每点额度/);
   expect(fetchJSON).toHaveBeenCalledTimes(1);
   vi.mocked(fetchJSON).mockReset();
@@ -455,7 +456,7 @@ it('shows USD per point from the matching Codex cycle only and clears it on rese
   const path = '/codex/environments/account%3Aa/insights?view=cycle&limit=1';
   vi.mocked(fetchJSON).mockImplementation(async url => url===path ? {usage:report} : {});
   const view = render(codexHeader('account:a'));
-  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
+  expect((await screen.findByText('22.56')).parentElement?.parentElement).toHaveTextContent('(96% | 22.56)');
   expect(screen.getByTitle(/本轮每点额度.*22.56 USD/)).toHaveTextContent('22.56');
   expect(vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes('insights'))).toHaveLength(1);
   const refresh = () => act(async () => {await client.invalidateQueries({queryKey:['codex-insights']});});
@@ -467,21 +468,21 @@ it('shows USD per point from the matching Codex cycle only and clears it on rese
   ]) {
     vi.mocked(fetchJSON).mockResolvedValueOnce({usage:invalid});
     await refresh();
-    expect(await screen.findByText('(96%)')).toBeVisible();
+    expect(await screen.findByText(reading('(96%)'))).toBeVisible();
   }
   await refresh();
-  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
+  expect((await screen.findByText('22.56')).parentElement?.parentElement).toHaveTextContent('(96% | 22.56)');
   await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],
     {quota:{...weekly,resetsAt:resetsAt+604800}});});
-  expect(await screen.findByText('(96%)')).toBeVisible();
+  expect(await screen.findByText(reading('(96%)'))).toBeVisible();
   await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],{quota:weekly});});
-  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
+  expect((await screen.findByText('22.56')).parentElement?.parentElement).toHaveTextContent('(96% | 22.56)');
   view.rerender(codexHeader('b'));
   expect(screen.queryByText(/22.56/)).toBeNull();
   view.rerender(codexHeader('account:a'));
-  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
+  expect((await screen.findByText('22.56')).parentElement?.parentElement).toHaveTextContent('(96% | 22.56)');
   await act(async () => {client.setQueryData(['rbac-me'],{permissions:{}});});
-  expect(await screen.findByText('(96%)')).toBeVisible();
+  expect(await screen.findByText(reading('(96%)'))).toBeVisible();
   await act(async () => {
     client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
     client.setQueryData(['codex-environments'],{environments:[provider('account:a',{kind:'provider',auth_mode:'gemini'})]});
@@ -500,11 +501,13 @@ it('shows only positive Credits for the bound subscription and clears them on sw
   vi.mocked(fetchJSON).mockResolvedValueOnce({usageCredits:{balance:'58599.943133'}})
     .mockResolvedValueOnce({usageCredits:{balance:'0'}});
   const view = render(codexHeader('account:a'));
-  expect(await screen.findByText('58599.94 Credits')).toBeVisible();
+  const credits=await screen.findByText(reading('58599.94 Credits'));
+  expect(credits.style.color).toBe('');
+  expect(within(credits).getByText('58599.94').style.color).toContain('--usage-low');
   const time = screen.getByText('12-26 18:31:07');
   expect(time).toHaveAttribute('datetime', checkedAt);
   expect(time).toHaveAttribute('title', '额度采集完成时间 · 2026-12-26 18:31:07');
-  expect(screen.getByText('(0%)')).toBeVisible();
+  expect(screen.getByText(reading('(0%)'))).toBeVisible();
   expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/codex/environments/account%3Aa/reset-credits']);
   view.rerender(codexHeader('b'));
   expect(screen.queryByText(/Credits/)).toBeNull();
@@ -515,19 +518,19 @@ it('shows only positive Credits for the bound subscription and clears them on sw
     expect(screen.queryByText(/Credits/)).toBeNull();
   }
   act(() => { client.setQueryData(key, {usageCredits:{balance:'0.001'}}); });
-  expect(await screen.findByText('<0.01 Credits')).toBeVisible();
+  expect(await screen.findByText(reading('<0.01 Credits'))).toBeVisible();
   act(() => { client.setQueryData(key, {usageCredits:{balance:'23'}, stale:true}); });
   await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
   act(() => { client.setQueryData(key, {usageCredits:{balance:'23'}}); });
-  expect(await screen.findByText('23.00 Credits')).toBeVisible();
+  expect(await screen.findByText(reading('23.00 Credits'))).toBeVisible();
   vi.mocked(fetchJSON).mockRejectedValueOnce(new Error('Forbidden'));
   await act(() => client.invalidateQueries({queryKey:key}));
   await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
   act(() => { client.setQueryData(key, {usageCredits:{balance:'15'}}); });
-  expect(await screen.findByText('15.00 Credits')).toBeVisible();
+  expect(await screen.findByText(reading('15.00 Credits'))).toBeVisible();
   act(() => { client.setQueryData(['rbac-me'], {permissions:{}}); });
   await waitFor(() => expect(screen.queryByText(/Credits/)).toBeNull());
-  expect(screen.getByText('(0%)')).toBeVisible();
+  expect(screen.getByText(reading('(0%)'))).toBeVisible();
 });
 
 it('keeps subscription Credits private even with cached account details for members', async () => {
@@ -537,8 +540,8 @@ it('keeps subscription Credits private even with cached account details for memb
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(92));
   render(codexHeader('a'));
-  expect(await screen.findByText('(92%)')).toBeVisible();
-  expect(screen.queryByText(/123|Credits/)).toBeNull();
+  expect(await screen.findByText(reading('(92%)'))).toBeVisible();
+  expect(screen.queryByText(reading(/123|Credits/))).toBeNull();
   expect(fetchJSON).not.toHaveBeenCalled();
 });
 
@@ -614,9 +617,9 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   expect(row).toHaveTextContent('22 (0.49)');
   expect(row).toHaveTextContent('12.37K (0.99)');
   expect(screen.getByText('已用')).toHaveTextContent('已用 46%');
-  expect(screen.getByText('46%').style.color).toContain('color-mix');
-  expect(screen.getByText('54%').style.color).toContain('--usage-high');
-  expect(screen.getByText('Token',{selector:'span[title]'}).querySelector('b')?.style.color).toContain('--usage-low');
+  expect(screen.getByText('46').style.color).toContain('color-mix');
+  expect(within(screen.getByText('剩余')).getByText('54').style.color).toContain('--usage-low');
+  expect(screen.getByText('Token',{selector:'span[title]'}).querySelector<HTMLElement>('b [data-metric-value]')?.style.color).toContain('--usage-low');
   expect(screen.getByText('分摊差额')).toHaveTextContent('分摊差额 44.77%');
   fireEvent.click(screen.getByRole('button',{name:'今日'}));
   expect(await screen.findByText('今天暂无项目用量')).toBeVisible();
@@ -668,10 +671,10 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   const total=within(dialog).getByText('Token',{selector:'span[title]'});
   expect(total).toHaveAttribute('title','34,000,000,000');
   expect(total).toHaveTextContent('34B Token');
-  expect(total.querySelector('b')?.style.color).toContain('--usage-high');
+  expect(total.querySelector<HTMLElement>('b [data-metric-value]')?.style.color).toContain('--usage-high');
   expect(within(dialog).getByText('次请求').querySelector('b')).toHaveTextContent('23');
-  expect(within(header).getByText('48%').style.color).toContain('color-mix');
-  expect(within(header).getByText('52%').style.color).toContain('--usage-high');
+  expect(within(header).getByText('48').style.color).toContain('color-mix');
+  expect(within(header).getByText('52').style.color).toContain('--usage-low');
   const first=within(dialog).getByRole('rowheader',{name:'项目'}).closest('tr')!;
   expect(within(first).getByTitle('34,000,000,000 Token')).toHaveTextContent('34B (0.99)');
   expect(within(first).getByTitle('23,450,000 Token')).toHaveTextContent('23.45M');
@@ -708,7 +711,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(header).toHaveTextContent('重置前 00:00–00:02 0.20%');
   expect(header).toHaveTextContent('重置后 00:02–00:03 0.23%');
   for(const share of ['0.20%','0.23%','0.43%']){
-    expect(within(header).getByText(share).style.color).toContain('color-mix');
+    expect(within(header).getByText(share.slice(0,-1)).style.color).toContain('color-mix');
   }
   expect(dialog).toHaveTextContent('23 次请求');
   expect(dialog).toHaveTextContent('今日耗用 0.43%');
@@ -763,7 +766,7 @@ it('colors account ranking numbers by magnitude, including costs, zero and expan
   const dialog=await screen.findByRole('dialog',{name:'账号项目排名（4）'});
   const entry=(name:string)=>within(dialog).getByRole('rowheader',{name}).closest('tr')!;
   const colors=(name:string)=>Array.from(entry(name).querySelectorAll<HTMLElement>(
-    'td:not(.ranking-activity):not(:has(span)), td.ranking-detail > span'),el=>el.style.color);
+    'td [data-metric-value]'),el=>el.style.color);
   const low=colors('小'),middle=colors('中'),high=colors('大');
   expect(low).toHaveLength(13);
   for(const [i,color] of low.entries()){
@@ -771,7 +774,7 @@ it('colors account ranking numbers by magnitude, including costs, zero and expan
     expect(high[i]).toContain('color-mix');
     expect(new Set([color,middle[i],high[i]]).size).toBe(3);
   }
-  expect(entry('零').querySelector<HTMLElement>('td:nth-child(3)')?.style.color).toContain('--usage-low');
+  expect(entry('零').querySelector<HTMLElement>('td:nth-child(3) [data-metric-value]')?.style.color).toContain('--usage-low');
   expect(entry('零').querySelector<HTMLElement>('td:last-child')?.style.color).toBe('');
   expect(within(entry('零')).getByText('(—)').style.color).toBe('');
   fireEvent.click(within(dialog).getByRole('button',{name:'展开 大'}));
@@ -815,7 +818,7 @@ it('switches between reset periods and the daily total without stacking rows or 
     expect(dialog).toHaveTextContent('预估 '+count+'.00 USD');
   };
   check('总计',11,'19.00%');
-  expect(within(dialog).getByText('加速 18.2%')).toHaveAttribute('title','加速请求 2 / 11');
+  expect(within(dialog).getByText(reading('加速 18.2%'))).toHaveAttribute('title','加速请求 2 / 11');
   expect(dialog.querySelector('td.ranking-activity')).toHaveTextContent('—');
   const calls=vi.mocked(fetchJSON).mock.calls.length;
   pick('重置前');
@@ -914,7 +917,7 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(dialog.getByText(/04:00 至 04:17/)).toBeVisible();
   expect(plot).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 未计价'));
   expect(plot.querySelectorAll('[data-zero=true]')).toHaveLength(1);
-  expect(dialog.getByText(/均值 \$2.00 · 2 小时/)).toBeVisible();
+  expect(dialog.getByText(reading(/均值 \$2.00 · 2 小时/))).toBeVisible();
   expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('3');
   expect(dialog.getByTitle('3,000 Token')).toBeVisible();
   expect(await dialog.findByRole('rowheader',{name:'示例项目'})).toBeVisible();

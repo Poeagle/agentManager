@@ -1,3 +1,4 @@
+import {costReadings,metricText} from './metric-text';
 import {walletRow} from './wallet-usage';
 import {ConversationContextUsage} from './ConversationContextUsage';
 import {useAccountRanking} from './use-account-ranking';
@@ -15,7 +16,7 @@ import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../
 import { dailyBreakdown, useBeijingDay, useDailyAgentUsage, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
-import { compactUsageCosts, dailyQuotaText, estimatedCostColor, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
+import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { aggregateMetrics,groupUsage,usageUserTitle,type Metrics,type UsageRow } from './codex-usage-groups';
 import { UsageAnalysis, UsageMetric, type HourPreview } from './UsageAnalysis';
 import { usageTimestamp, type UsageSelection } from './usage-date-range';
@@ -29,13 +30,8 @@ const total = (usage?: Usage | null) => usage?.tokens?.total_tokens ?? (usage?.r
 function costsOf(usage?: Usage | null) {
   return compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
 }
-function amountText(usage?: Usage | null) {
-  return costsOf(usage).map(cost=>formatEstimatedTokenCost(cost.amount,cost.unit,!cost.complete || !usage?.complete)).join(' / ');
-}
-
-function amountColor(usage?:Usage|null) {
-  const costs=costsOf(usage);
-  return costs.length===1?estimatedCostColor(costs[0].amount,costs[0].unit):undefined;
+function amounts(usage?: Usage | null) {
+  return costReadings(costsOf(usage), !!usage?.complete, true);
 }
 
 function cachePercent(usage?:Usage) {
@@ -44,7 +40,7 @@ function cachePercent(usage?:Usage) {
 
 function QuotaShare({value}:{value:number|null}) {
   const text=dailyQuotaText(value);
-  return <b style={{color:value!=null && text ? metricColor('quota',value) : undefined}}>{text??'—'}</b>;
+  return <b>{metricText(text??'—', value!=null && text ? metricColor('quota',value) : undefined)}</b>;
 }
 
 export function PhoneDailyUsage({userId}:{userId:string}) {
@@ -56,7 +52,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   });
   const {data,isError}=daily;
   const [open,setOpen]=useState(false);
-  const amount = amountText(data?.usage);
+  const amount = amounts(data?.usage);
   const cache=cachePercent(data?.usage);
   const sum=tokens(total(data?.usage));
   const hit = cache == null ? null : Math.round(cache) + '%';
@@ -66,11 +62,11 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
   return <div className="phone-daily" role="group" aria-label="当前用户今日用量">
     <button type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
       title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'} onClick={()=>setOpen(true)}>
-      <strong className="phone-token-counts" style={{color:metricColor('tokens',total(data?.usage))}} aria-label={`总量 ${sum}，缓存率 ${hit ?? '—'}`}>
-        {sum}{cache!=null&&<em style={{color:quotaColor(cache)}}> ({hit})</em>}
+      <strong className="phone-token-counts" aria-label={`总量 ${sum}，缓存率 ${hit ?? '—'}`}>
+        {metricText(sum, metricColor('tokens',total(data?.usage)))}{cache!=null&&<em> ({metricText(hit, metricColor('cacheRate',cache))})</em>}
       </strong>
-      <span>{amount && amount !== '—' ? <b style={{color:amountColor(data?.usage)}}>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
-        <Fragment key={i}>{i>0 && ' · '}<em style={{color:metricColor('quota',n)}}>{dailyQuotaText(n)}</em></Fragment>) : '—'}</span>
+      <span>{amount ? <b>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
+        <Fragment key={i}>{i>0 && ' · '}<em>{metricText(dailyQuotaText(n), metricColor('quota',n))}</em></Fragment>) : '—'}</span>
     </button>
     {open && <Ranking title="我的今日项目排名" byQuota={false} query={daily} onClose={()=>setOpen(false)}
       report={data?.breakdown && {personal:data.usage,rows:data.breakdown.rows.map(personalRow)}}/>}
@@ -94,13 +90,11 @@ function personalRow(row:DailyUsageGroup):Row {
 
 function PersonalSummary({usage}:{usage:Usage}) {
   const sum=total(usage);
-  const [cost]=costsOf(usage);
-  const price=cost && estimatedTokenAmount(cost.amount,cost.unit);
   return <div className="ranking-summary" aria-label="本人今日合计" role="group">
     <div>
-      <span title={exact(sum)}><b style={{color:metricColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
-      <span><b style={{color:metricColor('requests',usage.requests)}}>{exact(usage.requests)}</b> 次请求</span>
-      <span>预估 <b style={{color:metricColor('amount',price?.amount)}}>{amountText(usage)||'—'}</b></span>
+      <span title={exact(sum)}><b>{metricText(formatUsageTokens(sum), metricColor('tokens',sum))}</b> Token</span>
+      <span><b>{metricText(exact(usage.requests), metricColor('requests',usage.requests))}</b> 次请求</span>
+      <span>预估 <b>{amounts(usage)??'—'}</b></span>
     </div>
   </div>;
 }
@@ -115,8 +109,8 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
     const price=cost && estimatedTokenAmount(amount,cost.unit);
     return <div title={exact(count)}>
       <dt>{label}</dt>
-      <dd style={{color:metricColor(kind,count)}}>{kind==='requests'?exact(count):formatUsageTokens(count)}
-        {price && <span style={{color:metricColor('amount',price.amount)}}> ({formatEstimatedTokenCost(price.amount,price.unit,!!row.partial)})</span>}
+      <dd>{metricText(kind==='requests'?exact(count):formatUsageTokens(count), metricColor(kind,count))}
+        {price && <span> ({metricText(formatEstimatedTokenCost(price.amount,price.unit,!!row.partial), metricColor('amount',price.amount))})</span>}
       </dd>
     </div>;
   };
@@ -130,10 +124,10 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
           <span className="ci-group-title" title={row.name}>{row.name}</span>
         </button>
       </th>
-      <td style={{color:metricColor('requests',requests)}}>{exact(requests)}</td>
-      <td style={{color:hit==null?undefined:quotaColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
-      <td title={exact(row.tokens)} style={{color:metricColor('tokens',row.tokens)}}>{formatUsageTokens(row.tokens)}</td>
-      <td style={{color:metricColor('amount',row.amount)}}>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
+      <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
+      <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
+      <td title={exact(row.tokens)}>{metricText(formatUsageTokens(row.tokens), metricColor('tokens',row.tokens))}</td>
+      <td>{metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
     </tr>
     {open && <tr data-depth="1"><TableSpanningCell columnCount={6} data-preview-interactive="">
       <dl role="group" aria-label={row.name+'用量明细'} className="personal-breakdown">
@@ -291,8 +285,8 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     quota={account.quota} onPeriod={subscription?changePeriod:undefined} onClose={onClose}/>;
 }
 
-export function AccountRankingButton({account,userId,isAdmin,amount,amountLabel,color,name,children}:{
-  account:AccountReport;userId:string;isAdmin:boolean;amount:ReactNode;amountLabel:string;color?:string;name:string;children?:ReactNode;
+export function AccountRankingButton({account,userId,isAdmin,amount,amountLabel,name,children}:{
+  account:AccountReport;userId:string;isAdmin:boolean;amount:ReactNode;amountLabel:string;name:string;children?:ReactNode;
 }) {
   const [open,setOpen]=useState(false);
   const onClose=()=>setOpen(false);
@@ -300,9 +294,9 @@ export function AccountRankingButton({account,userId,isAdmin,amount,amountLabel,
   return <>
     {!children && <span className="phone-account-name" title={name}>{name}</span>}
     <button type="button" className={children?'desktop-account':'phone-account'}
-      aria-label={`${name} 当前会话剩余额度或余额 ${amountLabel}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'和用户排名':''}`} style={children?undefined:{color}}
+      aria-label={`${name} 当前会话剩余额度或余额 ${amountLabel}，查看${period}项目排名${isAdmin&&account.mode==='quota'?'和用户排名':''}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
-      {children || <span>{amount==='暂不可用'?'—':amount}</span>}
+      {children || <span>{amount}</span>}
     </button>
     {open && (isAdmin ? <AccountRanking name={name} account={account} userId={userId} onClose={onClose}/>
       : <PersonalRanking userId={userId} engine={account.id} onClose={onClose}/>)}
@@ -338,8 +332,8 @@ function AccountHeading({name,report,quota,rangeActions}:{rangeActions?:ReactNod
   const identity=<>
     <h3>{name}</h3>
     {weekly && <div className="ranking-week">
-      <span>已用 <b style={{color:metricColor('quota',weekly.used_percent)}}>{weekly.used_percent}%</b></span>
-      <span>剩余 <b style={{color:quotaColor(weekly.remaining_percent)}}>{weekly.remaining_percent}%</b></span>
+      <span>已用 <b>{metricText(weekly.used_percent, metricColor('quota',weekly.used_percent))}%</b></span>
+      <span>剩余 <b>{metricText(weekly.remaining_percent, quotaColor(weekly.remaining_percent))}%</b></span>
       {!inlineQuota && reset}
     </div>}
   </>;
@@ -387,7 +381,7 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
   const info=<button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
           onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>;
   const notes=expanded && <div className="ranking-notes" data-preview-interactive="">
-      <p>各项数字按大小分档，低值为绿，中间为黄，高值为红。剩余额度和缓存率也按显示值着色。</p>
+      <p>剩余额度、余额和缓存命中率越高越绿。消耗量、费用和占用率越高越红。</p>
       <p className="ranking-detail">括号内为预估金额（{currency}）。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
       <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
       <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
@@ -413,11 +407,11 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
   return <div className="ranking-summary">
     {discrepancy}
     <div>{rows.length>0 && <>
-      <span title={exact(sum)}><b style={{color:metricColor('tokens',sum)}}>{formatUsageTokens(sum)}</b> Token</span>
-      {requests!=null && <span className="ranking-detail"><b style={{color:metricColor('requests',requests)}}>{exact(requests)}</b> 次请求</span>}
+      <span title={exact(sum)}><b>{metricText(formatUsageTokens(sum), metricColor('tokens',sum))}</b> Token</span>
+      {requests!=null && <span className="ranking-detail"><b>{metricText(exact(requests), metricColor('requests',requests))}</b> 次请求</span>}
     </>}
       <span className="ranking-estimate">
-        {rows.length>0 && <span>预估 <b style={{color:metricColor('amount',amount)}}>{estimate} {currency}</b></span>}
+        {rows.length>0 && <span>预估 <b>{metricText(estimate, metricColor('amount',amount))} {currency}</b></span>}
         {info}
       </span>
     </div>
@@ -455,17 +449,17 @@ function RankingNumbers({metrics,requests,partial}:{metrics:Metrics;requests?:nu
   const hit=recordedCachePercent(metrics.tokens);
   const [input,cache,,,output,total]=tokenMetrics(metrics,false);
   const cell=({key,count,cost,amount}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
-    <span style={{color:metricColor(tokenMetric(key),count)}}>{formatUsageTokens(count)}</span>{' '}
-    <span className="ranking-cost" style={{color:metricColor('amount',amount)}}>({cost})</span>
+    <span>{metricText(formatUsageTokens(count), metricColor(tokenMetric(key),count))}</span>{' '}
+    <span className="ranking-cost">({metricText(cost, metricColor('amount',amount))})</span>
   </td>;
   return <>
-    <td style={{color:metricColor('requests',requests)}}>{exact(requests)}</td>
+    <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
     {cell(input)}{cell(cache)}
-    <td className="ranking-detail" style={{color:hit==null?undefined:quotaColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+    <td className="ranking-detail">{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
     {cell(output)}{cell(total)}
-    <td className="ranking-compact" style={{color:metricColor('tokens',total.count)}} title={exact(total.count)}>{formatUsageTokens(total.count)}</td>
-    <td className="ranking-compact ranking-price" style={{color:metricColor('amount',total.amount)}}>{formatEstimatedTokenCost(total.amount,'USD',partial)}</td>
-    <td style={{color:metricColor('quota',metrics.actual_quota)}}>{dailyQuotaText(metrics.actual_quota)??'—'}</td>
+    <td className="ranking-compact" title={exact(total.count)}>{metricText(formatUsageTokens(total.count), metricColor('tokens',total.count))}</td>
+    <td className="ranking-compact ranking-price">{metricText(formatEstimatedTokenCost(total.amount,'USD',partial), metricColor('amount',total.amount))}</td>
+    <td>{metricText(dailyQuotaText(metrics.actual_quota)??'—', metricColor('quota',metrics.actual_quota))}</td>
   </>;
 }
 
@@ -497,14 +491,14 @@ function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:A
       const [input,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
       const cell=({key,count,amount}:typeof total)=>{
         const cost=amount==null?'—':preciseCost.format(amount)+' '+currency;
-        return <td style={{color:metricColor(tokenMetric(key),count)}} title={`${exact(count)} Token (${cost})`}>{formatUsageTokens(count)}{' '}
-          {(count!=null||amount!=null)&&<span className="ranking-cost" style={{color:metricColor('amount',amount)}}>({apiAmount(amount,partial)})</span>}</td>;
+        return <td title={`${exact(count)} Token (${cost})`}>{metricText(formatUsageTokens(count), metricColor(tokenMetric(key),count))}{' '}
+          {(count!=null||amount!=null)&&<span className="ranking-cost">({metricText(apiAmount(amount,partial), metricColor('amount',amount))})</span>}</td>;
       };
       return <tr key={name+index}>
         <th scope="row">{name}</th>
-        <td style={{color:metricColor('requests',requests)}}>{showCoverage&&coverage?<span title="已计价 / 调用次数">{exact(coverage.covered)} / {exact(coverage.total)}</span>:exact(requests)}</td>
+        <td>{showCoverage&&coverage?<span title="已计价 / 调用次数">{metricText(exact(coverage.covered),metricColor('requests',coverage.covered))} / {metricText(exact(coverage.total),metricColor('requests',coverage.total))}</span>:metricText(exact(requests),metricColor('requests',requests))}</td>
         {cell(input)}{cell(cache)}{cell(uncached)}
-        <td style={{color:hit==null?undefined:quotaColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
+        <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
         {cell(reasoning)}{cell(output)}{cell(total)}
       </tr>;
     })}
@@ -534,10 +528,10 @@ function ApiCells({requests,hit,tokens,amount,partial,unit}:{
   requests?:number|null;hit?:number|null;tokens?:number|null;amount?:number|null;partial?:boolean;unit?:string;
 }){
   return <>
-    <td style={{color:metricColor('requests',requests)}}>{exact(requests)}</td>
-    <td style={{color:hit==null?undefined:quotaColor(hit)}}>{hit==null?'—':hit.toFixed(2)+'%'}</td>
-    <td style={{color:metricColor('tokens',tokens)}} title={exact(tokens)}>{tokens==null?'—':formatUsageTokens(tokens)}</td>
-    <td style={{color:metricColor('amount',amount)}} title={amount==null?undefined:String(amount)}>{apiAmount(amount,partial)}{unit&&' '+unit}</td>
+    <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
+    <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
+    <td title={exact(tokens)}>{metricText(tokens==null?'—':formatUsageTokens(tokens), metricColor('tokens',tokens))}</td>
+    <td title={amount==null?undefined:String(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}{unit&&' '+unit}</td>
   </>;
 }
 
@@ -706,9 +700,9 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
       {rows.map((row,index)=>
         personal && row.project ? <PersonalEntry key={JSON.stringify(row.project.key)} row={row} usage={row.project.usage} rank={index+1}/>:<tr key={index}>
         <td>{row[key]==null?'—':index+1}</td><th scope="row">{row.name}</th>
-        <td title={exact(row.tokens)} style={{color:metricColor('tokens',row.tokens)}}>{formatUsageTokens(row.tokens)}</td>
-        <td style={{color:metricColor('amount',row.amount)}}>{formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial)}</td>
-        {byQuota && <td style={{color:metricColor('quota',row.quota)}}>{dailyQuotaText(row.quota)??'—'}</td>}
+        <td title={exact(row.tokens)}>{metricText(formatUsageTokens(row.tokens), metricColor('tokens',row.tokens))}</td>
+        <td>{metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
+        {byQuota && <td>{metricText(dailyQuotaText(row.quota)??'—', metricColor('quota',row.quota))}</td>}
       </tr>)}
     </TableFrame>}
     {!accountRanking && partial && <p>部分用量或金额尚未确认</p>}
@@ -757,7 +751,7 @@ function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneCo
   if (!usage?.window || usage.window < 0) return null;
   const percent = contextUsedPercent(usage);
   const ratio = percent == null ? '—' : percent + '%';
-  const label=<>{tokens(usage.window)} <span style={{color:percent == null ? undefined : metricColor('quota',percent)}}>({ratio})</span></>;
+  const label=<>{tokens(usage.window)} <span>({metricText(ratio, percent == null ? undefined : metricColor('quota',percent))})</span></>;
   const props={className:'phone-context-usage','aria-label':'当前会话上下文窗口',title:`上下文窗口 ${usage.window.toLocaleString()}，已用 ${ratio}`};
   if (!canInspect || !controls?.native_id) return <span {...props} role="group">{label}</span>;
   return <>
@@ -770,6 +764,6 @@ function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneCo
 export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {
   const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
   return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
-    <strong title="Token 用量" style={{color:metricColor('tokens',empty?0:total(usage))}}>{empty?'0':tokens(total(usage))}</strong> · <b title="预估金额" style={{color:empty?metricColor('amount',0):amountColor(usage)}}>{empty?'0.00':amountText(usage)||'—'}</b> · <em style={{color:metricColor('requests',empty?0:usage?.requests)}}>{empty?0:usage?.requests??'—'}</em> 次
+    <strong title="Token 用量">{metricText(empty?'0':tokens(total(usage)), metricColor('tokens',empty?0:total(usage)))}</strong> · <b title="预估金额">{empty?metricText('0.00',metricColor('amount',0)):amounts(usage)??'—'}</b> · <em>{metricText(empty?0:usage?.requests??'—', metricColor('requests',empty?0:usage?.requests))}</em> 次
   </div>;
 }

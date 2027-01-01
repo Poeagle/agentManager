@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {TableFrame} from './table/DataTable';
 import {upstreamName} from '../lib/upstream-name';
 import {Fragment,useId, useState, type KeyboardEvent, type ReactNode} from 'react';
@@ -56,7 +57,7 @@ function AccountOverview({members, selected, onSelect}: {
         <td><button type="button" title={name} aria-pressed={active}>{name}</button></td>
         {columns.map(column => <td key={column}>{page.overview
           ? page.overview.cells[column] ?? '—'
-          : <span title={page.status?.title} style={{color:page.status?.color}}>{page.status?.value ?? '—'}</span>}</td>)}
+          : <span title={page.status?.title}>{metricText(page.status?.value ?? '—', page.status?.color)}</span>}</td>)}
       </tr>;
     })}
   </TableFrame>;
@@ -96,7 +97,7 @@ export function ProviderDialog({providers, errors, onClose}: {
         aria-label={status.value ? provider.name + ' (' + status.value + ')' : undefined}
         title={status.title} onClick={() => { if (!active) setSelectedId(provider.id); }}>
         <span className="ci-provider-tab-name">{provider.name}</span>
-        {status.value && <span className="ci-provider-tab-value" style={{color: status.color}}>({status.value})</span>}
+        {status.value && <span className="ci-provider-tab-value">({metricText(status.value, status.color)})</span>}
       </button>;
     })}
   </ProviderTabs>;

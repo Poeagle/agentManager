@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import { upstreamName } from '../lib/upstream-name';
 import { WalletUsageDetails } from './WalletUsageDetails';
@@ -536,12 +537,12 @@ function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance,
           : info?.valid === false
             ? '已失效'
             : '已启用';
-  const money = (n?: number | null) =>
+  const money = (n: number | null | undefined, metric: 'amount' | 'balance' | 'limit' = 'amount') =>
     n == null
       ? '—'
-      : <span style={{color:metricColor('amount',n)}}>{info?.currency === 'USD' ? '$' : info?.currency}
-          {n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</span>;
-  const count = (n?: number | null) => (n == null ? '—' : <span style={{color:metricColor('requests',n)}}>{n.toLocaleString('en-US')}</span>);
+      : <span>{info?.currency === 'USD' ? '$' : info?.currency}
+          {metricText(n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }), metric==='limit'?undefined:metricColor(metric,n))}</span>;
+  const count = (n?: number | null) => (n == null ? '—' : <span>{metricText(n.toLocaleString('en-US'), metricColor('requests',n))}</span>);
   const wire = field(p, 'protocol') || p.kind;
   const protocol =
     wire === 'anthropic_messages' || wire === 'messages'
@@ -798,7 +799,7 @@ function KeyRow({
     ['计费方案', info?.planName],
     ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
     ['已用额度', info?.quotaUsed != null ? money(info.quotaUsed) : null],
-    ['额度上限', info?.quotaLimit != null ? money(info.quotaLimit) : null],
+    ['额度上限', info?.quotaLimit != null ? money(info.quotaLimit,'limit') : null],
     ['当前并发', info?.concurrency],
     ['更新时间', info?.checkedAt ? formatDisplayTimestamp(info.checkedAt) : null],
     ['其他名称', aliases?.join('、')],
@@ -942,7 +943,7 @@ export function PhoneKeyRow({
         </th>
         <td>{row.protocol === 'Responses' ? 'Resp.' : row.protocol}</td>
         <td>
-          {info?.error === 'unsupported' && info.amount == null ? '不支持' : money(info?.amount)}
+          {info?.error === 'unsupported' && info.amount == null ? '不支持' : money(info?.amount,'balance')}
           {info?.status === 'stale' && (
             <span title="已过期" className="key-stale">
               <span className="sr-only">已过期</span>!

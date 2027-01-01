@@ -13,10 +13,15 @@ it('uses fixed bands across reports and treats missing readings as unknown',()=>
   expect(estimatedCostColor(500,'credits')).toBe(estimatedCostColor(20,'USD'));
 });
 
-it('colors remaining quota by the displayed magnitude',()=>{
-  for (const remaining of [0,2,25,45,75,92,100]) {
-    expect(quotaColor(remaining)).toBe(metricColor('quota',remaining));
+it('distinguishes remaining resources and cache efficiency from spending',()=>{
+  for(const metric of ['balance','remaining','cacheRate'] as const){
+    expect(metricColor(metric,0)).toContain('--usage-high');
+    expect(metricColor(metric,metric==='balance'?1500:99)).toContain('--usage-low');
+    expect(metricColor(metric,null)).toBeUndefined();
   }
-  expect(quotaColor(92)).toContain('--usage-high');
-  expect(quotaColor(2)).toContain('--usage-low');
+  expect(quotaColor(92)).toContain('--usage-low');
+  expect(quotaColor(2)).toContain('--usage-high');
+  expect(metricColor('amount',1500)).toContain('--usage-high');
+  expect(metricColor('quota',92)).toContain('--usage-high');
+  expect(metricColor('tokens',2e9)).toContain('--usage-high');
 });

@@ -1,3 +1,4 @@
+import {costReadings,metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {useDailyAgentUsage} from '../lib/use-daily-user-usage';
 import {formatDisplayTimestamp} from '../lib/display-clock';
@@ -9,14 +10,14 @@ import {environmentSelector,type AgentFeature} from '../lib/agents';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ChevronDown,Info,RefreshCw,Minimize2,Plus,Loader2,Zap,Layers3} from 'lucide-react';
-import {api,type ConversationControlsData,type ConversationCostEstimate,type ConversationUsageUpdate} from '../lib/api';
+import {api,type ConversationControlsData,type ConversationUsageUpdate} from '../lib/api';
 import {Dialog} from './Dialog';
 import {ConversationDetailsPanel} from './ConversationDetailsPanel';
 import {ConversationContextUsage} from './ConversationContextUsage';
 import {quotaColor} from '../lib/quota-color';
 import {contextUsedPercent,currentUsageUpdate,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens,type SessionMetadata} from '../lib/session-metadata';
 import {ConversationCacheHistory,ConversationUsageHistory} from './ConversationUsageHistory';
-import {estimatedCostColor,formatConversationCost,sessionReceiptCost} from './estimated-token-cost';
+import {estimatedCostColor,formatConversationCost} from './estimated-token-cost';
 
 const effortNames:Record<string,string>={default:'默认',none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'更高',max:'最高',ultra:'极高'};
 const compact=(value:number)=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value);
@@ -26,26 +27,18 @@ const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undef
 const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',总输入:'累计输入 Token，含缓存。上游未返回缓存明细',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
 type DailyScope={userId:string;nativeId:string};
 
-function agentEstimate(costs:ConversationCostEstimate[],complete:boolean) {
-  return costs.filter(cost=>cost.amount!=null).map(estimate=>{
-    const unit=estimate.unit==='credits'?'USD 等值':estimate.unit;
-    const value=formatConversationCost({...estimate,complete:estimate.complete&&complete});
-    return estimate.unit==='credits'||estimate.unit==='USD'||estimate.unit==='CNY'?`${value} ${unit}`:value;
-  }).join(' · ');
-}
-
 function AgentToday({sessionId,userId,nativeId}:DailyScope & {sessionId:string}) {
   const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
   const costs=usage?.costs?.length?usage.costs:usage?.cost?[usage.cost]:[];
   const tokens=empty?0:usage?.tokens?.total_tokens;
   const requests=empty?0:usage?.requests;
-  const estimate=empty?'0.00':agentEstimate(costs,!!usage?.complete);
+  const estimate=empty?metricText('0.00',metricColor('amount',0)):costReadings(costs,!!usage?.complete);
   const partial=usage&&(!usage.complete||costs.some(cost=>!cost.complete||cost.amount==null));
-  return <span style={{color:empty?metricColor('amount',0):costs.length===1?estimatedCostColor(costs[0].amount,costs[0].unit):undefined}} className="session-chat-estimated-cost conversation-tab-usage" aria-label="当前 agent 今日用量"
+  return <span className="session-chat-estimated-cost conversation-tab-usage" aria-label="当前 agent 今日用量"
     title={['北京时间今日 00:00 起，该 agent 各次会话的已记录用量，不含独立子 agent',
       tokens!=null?`${tokens.toLocaleString()} tokens`:undefined,requests!=null?`${requests.toLocaleString()} 次请求`:undefined,
       partial?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-    agent 今日 {estimate||(tokens!=null?`${compact(tokens)} tokens${partial?'*':''}`:'—')}
+    agent 今日 {estimate??(tokens!=null?metricText(compact(tokens)+' tokens'+(partial?'*':''),metricColor('tokens',tokens)):'—')}
   </span>;
 }
 
@@ -103,16 +96,16 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
   const summary=metadata&&metadata.native_id===data?.native_id?metadata:null;
   const cumulative=summary?summary.totals?.tokens:usage?.total;
   const cost=summary?.totals?.cost;
-  const receiptCost=!summary && sessionReceiptCost(usage?.costs);
+  const receiptCost=!summary && costReadings(usage?.costs);
   const tabUsage=tabUsageQuery.data?.usage;
-  const tabEstimate=tabUsage&&agentEstimate(tabUsage.costs,tabUsage.complete);
+  const tabEstimate=tabUsage&&costReadings(tabUsage.costs,tabUsage.complete);
   const tabTokens=tabUsage?.total_tokens;
   const tabUsageLabel=<>
     {active&&dailyScope&&<AgentToday sessionId={sessionId} {...dailyScope}/>}
-    {tabUsage&&<span style={{color:tabUsage.costs.length===1?estimatedCostColor(tabUsage.costs[0].amount,tabUsage.costs[0].unit):undefined}} className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
+    {tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
       title={['包含 agent 历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
         !tabUsage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-      agent 累计 {tabEstimate||(tabTokens!=null?`${compact(tabTokens)} tokens${tabUsage.complete?'':'*'}`:'—')}
+      agent 累计 {tabEstimate??(tabTokens!=null?metricText(compact(tabTokens)+' tokens'+(tabUsage.complete?'':'*'),metricColor('tokens',tabTokens)):'—')}
     </span>}
   </>;
   const countersConsistent=!summary?.reasons.includes('counter_mismatch');
@@ -121,10 +114,10 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
   const recordedRate=countersConsistent?recordedCachePercent(cumulative):null;
   const usageRate=cacheRateFromCounters(cumulative?.input_tokens,cumulative?.cached_input_tokens);
   const cacheRate=summary?(recordedRate===null?null:Number(recordedRate.toFixed(1))):usageRate===null?null:Number(usageRate.toFixed(1));
-  const cacheColor=cacheRate===null?'var(--text-muted)':quotaColor(cacheRate);
+  const cacheColor=cacheRate===null?'var(--text-muted)':metricColor('cacheRate',cacheRate);
   const context=contextUsedPercent(usage);
   const canInspect=data?.agent?.capabilities.contextBreakdown===true;
-  const occupancy=context!==null&&<><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/>Context {compact(usage!.window!)} | {context}%</>;
+  const occupancy=context!==null&&<><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/><span>Context {compact(usage!.window!)} | {metricText(context, metricColor('quota',context))}%</span></>;
   const currentEnvironment=environments.data?.environments.find(e=>e.id===environments.data?.current);
   const modelEnvironment=(!model?.provider||model.provider===data?.provider)?currentEnvironment:environments.data?.environments.find(e=>e.provider===model?.provider);
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;
@@ -248,15 +241,15 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
       {data?<>
         {toolbarTarget?createPortal(toolbar,toolbarTarget):toolbar}
         <div className="conversation-status-metrics">
-          {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title="Cumulative cached input tokens divided by cumulative input tokens"><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{color:cacheColor,font:'inherit'}}>{cacheRate}%</strong></span>}
+          {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title="Cumulative cached input tokens divided by cumulative input tokens"><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}
           {data.native_id&&context!==null&&(canInspect
             ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
             : <span className="conversation-control-context">{occupancy}</span>)}
-          {shortLimit&&<span style={{color:quotaColor(Math.round(100-shortLimit.used_percent))}} title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {Math.round(100-shortLimit.used_percent)}%</span>}
+          {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {metricText(Math.round(100-shortLimit.used_percent), quotaColor(Math.round(100-shortLimit.used_percent)))}%</span>}
           <span className="conversation-control-environment" aria-label="Session information">
-            {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{compact(value)}</span></Fragment>)}</span>}
-            {cost?.amount!=null&&<span style={{color:estimatedCostColor(cost.amount,cost.unit)}} className="session-chat-estimated-cost conversation-total-credits" title={`${cost.unit==='credits'?'USD 等值参考金额，不代表实际账单。 ':''}按原生请求的模型和速度估算${cost.rate_date?` · 费率 ${cost.rate_date}`:''}${cost.complete?'':' · * 费率或用量覆盖不完整'}`}>Est. {formatConversationCost(cost)}</span>}
-            {receiptCost&&<span style={{color:usage?.costs?.length===1?estimatedCostColor(usage.costs[0].amount,usage.costs[0].unit):undefined}} className="session-chat-estimated-cost conversation-total-credits" title="当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价">本会话预估 {receiptCost}</span>}
+            {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{metricText(compact(value),metricColor(name==='Reasoning'||name==='Output'?'output':'tokens',value))}</span></Fragment>)}</span>}
+            {cost?.amount!=null&&<span className="session-chat-estimated-cost conversation-total-credits" title={`${cost.unit==='credits'?'USD 等值参考金额，不代表实际账单。 ':''}按原生请求的模型和速度估算${cost.rate_date?` · 费率 ${cost.rate_date}`:''}${cost.complete?'':' · * 费率或用量覆盖不完整'}`}>Est. {metricText(formatConversationCost(cost), estimatedCostColor(cost.amount,cost.unit))}</span>}
+            {receiptCost&&<span className="session-chat-estimated-cost conversation-total-credits" title="当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价">本会话预估 {receiptCost}</span>}
             {tabUsageLabel}
             {summary&&summary.status!=='complete'&&<span title={summary.reasons.map(reason=>coverageReason[reason]).join('、')||undefined}>{intervalCoverageText(summary.status,summary.reasons)}</span>}
           </span>

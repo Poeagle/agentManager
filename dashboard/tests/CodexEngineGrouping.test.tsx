@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {expect, it, vi} from 'vitest';
@@ -30,11 +31,11 @@ it('shows the shared wallet in the session header even if the active key cannot 
   </QueryClientProvider>;
   const view = render(header('native'));
   try {
-    expect(await screen.findByText('(余额 50.30)')).toBeVisible();
+    expect(await screen.findByText(reading('(余额 50.30)'))).toBeVisible();
     expect(readBalance).not.toHaveBeenCalledWith('provider:y');
     view.rerender(header('provider:y'));
-    expect(await screen.findByText('(余额 0.00)')).toBeVisible();
-    expect(screen.queryByText('(余额 50.30)')).toBeNull();
+    expect(await screen.findByText(reading('(余额 0.00)'))).toBeVisible();
+    expect(screen.queryByText(reading('(余额 50.30)'))).toBeNull();
   } finally {
     view.unmount();client.clear();readBalance.mockReset();
   }

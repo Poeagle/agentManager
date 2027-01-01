@@ -729,7 +729,7 @@ test('aligns short and fractional quotas and grades usage without bold totals',a
   const input=[150_000,155_000_000,2_110_000_000][i];
   return {date:'2026-12-1'+i,cwd:'/workspace/team',project_name:'team',actual_quota:quota,
    estimated_usd:[3.13,376.20,1258.71][i],usd_breakdown:{input:10,cache:2,reasoning:0.1,output:1},
-   tokens:{input_tokens:input,cached_input_tokens:input*0.95,reasoning_output_tokens:12000,output_tokens:33000,total_tokens:input+33000}};
+   tokens:{input_tokens:input,cached_input_tokens:input*[0.02,0.65,0.98][i],reasoning_output_tokens:12000,output_tokens:33000,total_tokens:input+33000}};
  });
  await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')
   ?{usage:{rows,initialized:true,partial:false,quota_basis:'interval',timezone:'UTC'}}
@@ -750,8 +750,14 @@ test('aligns short and fractional quotas and grades usage without bold totals',a
   await expect(amounts.first()).toHaveCSS('font-weight','400');
   const quotas=days.locator('.ci-usage-cost > div > :nth-child(3)');
   await expect(quotas).toHaveText(['56.2959','22','3']);
-  for(const column of [totals,amounts,quotas]){
-   expect(new Set(await column.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color))).size).toBe(3);
+  const rates=days.locator('td').filter({hasText:/^(98|65|2)\.0%$/});
+  await expect(rates).toHaveCount(3);
+  await expect(rates.first().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-low/);
+  await expect(rates.last().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-high/);
+  await expect(amounts.first().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-high/);
+  for(const column of [totals,amounts,quotas,rates]){
+   expect(new Set(await column.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color))).size).toBe(1);
+   expect(new Set(await column.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el.querySelector('[data-metric-value]')!).color))).size).toBe(3);
   }
   const edges=await quotas.evaluateAll(nodes=>nodes.map(el=>{
    const range=document.createRange();range.selectNodeContents(el);

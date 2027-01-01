@@ -1,3 +1,4 @@
+import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {UsageActivityTime} from './UsageActivityTime';
 import {recordActivity,referenceSummary,type UsageActivity,type UsageRank} from '../../../server/src/shared/account-metrics';
@@ -35,7 +36,7 @@ export function UsageMetric({metric,value,currency,partial,showTokens,label}:{
 }) {
  return <>
   <span>{label??labels[metric]}{partial&&value!=null?' *':''}</span>
-  <strong style={{color:metricColor(metric,value)}} title={showTokens&&metric==='tokens'&&value!=null?value.toLocaleString('en-US')+' Token':undefined}>{format(metric,value,currency)}</strong>
+  <strong title={showTokens&&metric==='tokens'&&value!=null?value.toLocaleString('en-US')+' Token':undefined}>{metricText(format(metric,value,currency), metricColor(metric,value))}</strong>
  </>;
 }
 
@@ -131,7 +132,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
    return <div key={key} className="ci-share">
     <span title={item.path||item.label}>{item.label}</span>
     <div aria-hidden="true"><i style={{width:percent+'%'}}/></div>
-    <span style={{color:metricColor(metric,value)}}>{format(metric,value,currency)}</span><span style={{color:metricColor('quota',percent)}}>{percent>0&&percent<0.1?'<0.1':percent.toFixed(1)}%</span>
+    <span>{metricText(format(metric,value,currency), metricColor(metric,value))}</span><span>{metricText(percent>0&&percent<0.1?'<0.1':percent.toFixed(1), metricColor('quota',percent))}%</span>
     <span className="ci-activity"><UsageActivityTime at={item.last_active_ms}/></span>
    </div>;
   });
@@ -147,7 +148,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
   {offset!==null&&<Dialog title={title} appearance="manager" size="image" width={640} maxHeight="80dvh"
    className="ci-ranking-dialog" onClose={()=>setOffset(null)}
    actions={<div className="ci-ranking-summary">
-    <span>{labels[metric]} <span style={{color:metricColor(metric,total)}}>{format(metric,total,currency)}</span> · {ranked.length} 项</span>
+    <span>{labels[metric]} <span>{metricText(format(metric,total,currency), metricColor(metric,total))}</span> · {ranked.length} 项</span>
     {ranked.length>pageSize&&<div className="ci-period">
      <button aria-label="上一页" disabled={!start} onClick={()=>changePage(start-pageSize)}><ChevronLeft size={15}/></button>
      <span aria-live="polite">{start+1} – {Math.min(start+pageSize,ranked.length)}</span>
@@ -230,7 +231,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,previe
  const reading=value==null?(!overview.series?.has(at)?'无记录':metric==='amount'?'未计价':'无读数'):format(metric,value,currency);
  const reference=metric==='amount'&&overview.referenced?.has(at);
  const partial=metric==='amount'&&value!==null&&overview.partialAmounts?.has(at);
- const label=date.format(at)+' · '+reading+(reference?' · 含参考估价':'')+(partial?' · 仅已计价部分':'');
+ const notes=(reference?' · 含参考估价':'')+(partial?' · 仅已计价部分':'');
+ const label=date.format(at)+' · '+reading+notes;
  const ticks=Math.min(size,5);
  const clamp=(slot:number)=>Math.max(0,Math.min(size-1,slot));
  function slotAt(event:PointerEvent<HTMLDivElement>) {
@@ -269,8 +271,8 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,previe
   :date.format(selection.from)+' 至 '+date.format(selection.to));
  return <section className="ci-trend" aria-label="消耗趋势">
   <header><h4>{title ?? <>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</>}</h4>
-   <span className="ci-average" style={{color:metricColor(metric,mean)}}>均值 {format(metric,mean,currency)} · {rate.points.length} {hourly?'小时':'天'}</span>
-   <span style={{color:metricColor(metric,peak.value)}}>峰值 {format(metric,peak.value,currency)} · {date.format(peak.at)}</span>
+   <span className="ci-average">均值 {metricText(format(metric,mean,currency), metricColor(metric,mean))} · {rate.points.length} {hourly?'小时':'天'}</span>
+   <span>峰值 {metricText(format(metric,peak.value,currency), metricColor(metric,peak.value))} · {date.format(peak.at)}</span>
    {count>capacity&&<div className="ci-period">
     <button aria-label="上一段时间" disabled={start===0} onClick={()=>move(1)}><ChevronLeft size={15}/></button>
     {date.format(visible[0].at)} 至 {date.format(visible[size-1].at)}
@@ -281,7 +283,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,previe
     <span role="status">已选 {rangeLabel}</span>
     <button type="button" aria-label="清除选区" title="清除选区" onClick={()=>{plot.current?.focus({preventScroll:true});setCursor(null);onSelect(null);}}><X size={14}/></button>
    </span>:<span className="ci-select-hint">{preview?'点击固定，拖动选择时段':'拖动选择时段'}</span>}
-   <strong style={{color:metricColor(metric,value)}}>{label}</strong>
+   <strong>{date.format(at)} · {metricText(reading,metricColor(metric,value))}{notes}</strong>
   </header>
   <span className="sr-only" id={instructions}>拖动选择时段，点击或按回车选择单个时段。按住 Shift 并按方向键扩展选区，点击图表外或按 Esc 清除选区。</span>
   <div className="ci-chart">
@@ -361,8 +363,8 @@ export function DailyUsageTrend({metrics,currency,selection,onSelect}:RangeProps
   <div className="ci-metrics">
    {rates.map(({rate:item,label,total})=><button type="button" key={item.key}
     aria-pressed={item.key===rate.key} onClick={()=>setMetric(item.key)}>
-    <span>{label}</span><strong style={{color:metricColor(item.key,total)}}>{format(item.key,total,currency)}</strong>
-    <span style={{color:metricColor(item.key,item.mean)}}>日均 {format(item.key,item.mean,currency)}</span>
+    <span>{label}</span><strong>{metricText(format(item.key,total,currency), metricColor(item.key,total))}</strong>
+    <span>日均 {metricText(format(item.key,item.mean,currency), metricColor(item.key,item.mean))}</span>
    </button>)}
   </div>
   <Trend key={rate.key} rate={rate} overview={overview} selection={selection} onSelect={onSelect}
@@ -404,7 +406,7 @@ export function UsageAnalysis({accountHours,preview,ranks,rankingControl,rows,su
   <div className="ci-metrics">
    {rates.map(({key,mean})=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>
     <UsageMetric metric={key} value={totals[key]} partial={incomplete.has(key)} currency={currency} showTokens={accountHours}/>
-    {!accountHours&&<span style={{color:metricColor(key,mean)}}>{hourly?'小时均值':'日均'} {format(key,mean,currency)}</span>}
+    {!accountHours&&<span>{hourly?'小时均值':'日均'} {metricText(format(key,mean,currency), metricColor(key,mean))}</span>}
    </button>)}
   </div>
   {(hasPartial||summary.undated||metric==='amount'&&summary.references)&&<div className="ci-muted" role="status">

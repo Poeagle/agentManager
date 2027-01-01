@@ -237,7 +237,10 @@ describe('administrator monitor page', () => {
     expect(await screen.findByRole('heading', { name: '用户与会话监控' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '服务器资源' })).toBeInTheDocument();
     expect(await screen.findByText('agent-host-01')).toBeInTheDocument();
-    expect(screen.getByText('37%')).toBeInTheDocument();
+    const cpu = screen.getByText('37', {selector:'[data-metric-value]'});
+    expect(cpu.parentElement).toHaveTextContent('37%');
+    expect(cpu.style.color).toBe('var(--success)');
+    expect(cpu.parentElement?.style.color).toBe('');
     expect(screen.queryByText('DolphinDB Manager')).not.toBeInTheDocument();
     expect(screen.getByText('192.0.2.11')).toBeInTheDocument();expect(screen.getByText('Chrome · Windows')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '展开用户 operator' }));

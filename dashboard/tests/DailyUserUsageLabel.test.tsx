@@ -1,3 +1,4 @@
+import {reading} from './metric-reading';
 import { PhoneDailyUsage, AccountRankingButton, PhoneAgentUsage } from '../src/components/PhoneUsage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within, waitFor } from '@testing-library/react';
@@ -58,14 +59,14 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     expect(vi.mocked(api.auth.dailyUsage).mock.calls[0][0]).toBe('Asia/Shanghai');
     expect(within(dialog).getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
     const table = await within(dialog).findByRole('table',{name:'今日用量明细'});
-    await within(table).findByText('95%');
+    await within(table).findByText(reading('95%'));
     await within(table).findByText('Free');
     expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();
     expect(dialog).not.toHaveTextContent(/全平台请求|项目金额核对|待确认 0.75/);
     if (role==='admin') {
-      expect(await within(table).findByText('余额 12.34')).toBeVisible();
+      expect(await within(table).findByText(reading('余额 12.34'))).toBeVisible();
       expect(api.auth.dailyUsage).toHaveBeenCalledWith('Asia/Shanghai',expect.any(AbortSignal),'engine','personal');
       await user.click(within(table).getByRole('button',{name:'展开 account one'}));
       const project=within(table).getByRole('row',{name:/Alpha/});
@@ -106,7 +107,7 @@ it.each([[0,'0.00%'],[0.003,'<0.01%'],[1.25,'1.25%']] as const)('shows the match
    usage:{...report.usage,costs:[{unit:'credits',amount:50,complete:true}]}});
  const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/></QueryClientProvider>);
  try{
-  expect(await screen.findByText(label)).toHaveAttribute('title',expect.stringContaining('已匹配请求'));
+  expect(await screen.findByText(reading(label))).toHaveAttribute('title',expect.stringContaining('已匹配请求'));
  }finally{view.unmount();client.clear();}
 });
 
@@ -124,7 +125,7 @@ it('keeps personal totals separate on a phone and leaves missing estimates unkno
     expect(screen.getByRole('group',{name:'当前用户今日用量'})).not.toHaveTextContent('今日');
     expect(screen.getByRole('button',{name:'查看我的今日项目排名'})).toHaveTextContent('229.95 | 10.61%');
     view.rerender(show('second'));
-    expect(screen.queryByText(/447\.3M/)).toBeNull();
+    expect(screen.queryByText(reading(/447\.3M/))).toBeNull();
     await screen.findByText('0');
     expect(screen.getByRole('button',{name:'查看我的今日项目排名'})).toHaveTextContent('— | —');
     expect(vi.mocked(api.auth.dailyUsage).mock.calls.map(args => args[0])).toEqual(['Asia/Shanghai','Asia/Shanghai']);
@@ -144,7 +145,7 @@ it('keeps quota shares separate when two subscriptions contribute to the same pe
  vi.mocked(api.auth.dailyUsage).mockResolvedValue(mixed);
  const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
  try{
-  await screen.findAllByText(/First 31.25%/);
+  await screen.findAllByText(reading(/First 31.25%/));
   const desktop = view.container.querySelector('.conversation-daily-usage');
   expect(desktop).toHaveTextContent('First 31.25%');
   expect(desktop).toHaveTextContent('Second 0.00%');
@@ -172,7 +173,7 @@ it('opens my projects from the same snapshot and ranks them by unrounded daily c
  }));
  const view=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
  try{
-   await screen.findByText('8.00%');
+   await screen.findByText(reading('8.00%'));
    expect(api.auth.dailyUsage).toHaveBeenCalledTimes(1);
    await user.click(screen.getByRole('button',{name:'查看我的今日项目排名'}));
    const dialog=await screen.findByRole('dialog',{name:'我的今日项目排名'});
@@ -214,7 +215,7 @@ it.each([false,true])('limits non-admin account rankings to personal usage for t
  try {
    await userEvent.click(screen.getByRole('button'));
    await screen.findByText('本人项目');
-   expect(screen.getByText('11.75%')).toBeVisible();
+   expect(screen.getByText(reading('11.75%'))).toBeVisible();
    expect(screen.queryByText('其他账号项目')).toBeNull();
    expect(fetchJSON).not.toHaveBeenCalled();
  }finally{view.unmount();client.clear();}
@@ -241,7 +242,7 @@ it('does not carry daily amounts into a different agent or turn an unavailable r
    await check(1,'224K','10.00','1');
    view.rerender(show('two'));
    await check(2,'—','—','—');
-   expect(screen.queryByText(/224K/)).toBeNull();
+   expect(screen.queryByText(reading(/224K/))).toBeNull();
    view.rerender(show('three'));
    await check(3,'0','0.00','0');
  }finally{view.unmount();client.clear();read.mockRestore();}

@@ -1,5 +1,5 @@
+import {metricText} from './metric-text';
 import {metricColor,tokenMetric} from '../lib/usage-color';
-import {quotaColor} from '../lib/quota-color';
 import { dailyBreakdown, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -170,8 +170,8 @@ function usageFee(row: DailyUsageGroup) {
   return {
     text:fees.map(fee=>fee.text).join(' · ')+share,
     display:<>{fees.map(({text,amount,unit},i)=><Fragment key={i}>
-      {i>0&&' · '}<span style={{color:estimatedCostColor(amount,unit)}}>{text}</span>
-    </Fragment>)}{share&&<span style={{color:metricColor('quota',estimated_quota_percent)}}>{share}</span>}</>,
+      {i>0&&' · '}<span>{metricText(text, estimatedCostColor(amount,unit))}</span>
+    </Fragment>)}{share&&<span>{metricText(share, metricColor('quota',estimated_quota_percent))}</span>}</>,
     unit,
     amount:priced.get(unit) ?? 0,
     title:[
@@ -262,8 +262,8 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
               <div className="daily-usage-account">
                 <span className="daily-usage-row-label">{row.name}</span>
                 {engine?.type && <span className="daily-usage-account-type">{engine.type}</span>}
-                {engine?.value && <span className="daily-usage-balance" style={{color:engine.color}}>
-                  {engine.value}
+                {engine?.value && <span className="daily-usage-balance">
+                  {metricText(engine.value, engine.color)}
                 </span>}
               </div>
             </div>
@@ -271,17 +271,17 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           {metrics.map(({key}) => {
             const value = row.metrics[key];
             const counter = key !== 'requests' && key !== 'tool_calls';
-            const color=key==='hit' ? value==null?undefined:quotaColor(value)
+            const color=key==='hit' ? value==null?undefined:metricColor('cacheRate',value)
               : metricColor(counter?tokenMetric(key):'requests',value);
-            return <td key={key} style={{color}}>{value == null ? '—' : key==='hit' ? formatPercent(value)
-              : (counter && !row.complete ? '≥' : '') + count.format(value)}</td>;
+            return <td key={key}>{metricText(value == null ? '—' : key==='hit' ? formatPercent(value)
+              : (counter && !row.complete ? '≥' : '') + count.format(value), color)}</td>;
           })}
           <td title={row.fee.title || undefined}>{row.fee.text ? row.fee.display : '—'}</td>
         </tr>
         {row.external && <tr className="daily-usage-external">
           <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
-              平台外用量（按目录） · <b style={{color:metricColor('requests',row.external.requests)}}>{count.format(row.external.requests)} 次</b> · <strong style={{color:metricColor('amount',row.external.estimated_usd)}}>{row.external.estimated_usd.toFixed(2)} USD</strong>
+              平台外用量（按目录） · <b>{metricText(count.format(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))} USD</strong>
             </span>
           </TableSpanningCell>
         </tr>}

@@ -49,13 +49,6 @@ export function conversationCostHeading(cost: ConversationCostEstimate | null | 
   return '预估费用';
 }
 
-export function sessionReceiptCost(costs?:ConversationCostEstimate[]) {
-  return costs?.filter(cost=>cost.amount!=null).map(cost=>{
-    const unit=cost.unit==='credits'?'USD 等值':cost.unit;
-    return `${formatConversationCost(cost)} ${unit}`;
-  }).join(' · ');
-}
-
 export function formatConversationCost(cost: ConversationCostEstimate) {
   return formatEstimatedTokenCost(cost.amount, cost.unit, !cost.complete);
 }
