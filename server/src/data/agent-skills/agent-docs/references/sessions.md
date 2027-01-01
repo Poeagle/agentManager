@@ -38,6 +38,8 @@
 
 查看 `agent.capabilities`。运行中只在 `immediateInput=true` 时调用 `session.input` 插话，否则等空闲后再发送。仅当明确要下一轮发送且 `followUpInput=true` 时传 `source=conversation, after_current_turn=true`。取消原生排队另看 `cancelQueuedInput`。能力不能代替写权限或回执；结果未知先核对原消息，不自动重发。
 
+Codex 共享引擎重连时，已核验的进程可在其他 agent 工作期间继续使用。`session.input` 若因引擎准备失败返回 409 和 `submission=rejected`，消息尚未发送。需要重启时等同一 Provider 的任务结束后重试，保留原 agent。503 和 `submission=unknown` 时按原 `client_id` 核对 `conversation.read`，避免重复投递。
+
 ### 发送图片和文件附件
 
 先查目标会话的 `agent.capabilities.attachments`。OpenCode、dsh、Pi 和 Freehand 支持在 `session.input` 中传附件，Pi 和 Freehand 在运行中也接受同一发送者的带图追问。只用当前会话已上传的文件路径。每条最多 8 个附件、合计 500 MiB，其中图片合计最多 10 MiB。仅发附件时 `input` 可为空。

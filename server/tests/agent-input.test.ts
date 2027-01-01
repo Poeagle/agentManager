@@ -338,6 +338,26 @@ describe('immediate session input',()=>{
     expect(native).toHaveBeenCalledOnce();
 
   });
+  it('rejects shared Engine preparation failures before dispatch instead of leaving a pending input', async () => {
+    const db = getDb();
+    const native = '019ff001-2525-7888-8888-888888888888';
+    db.prepare("UPDATE users SET role='admin' WHERE username='owner'").run();
+    const {updateAgentManagement} = await import('../src/services/agents/management-store.js');
+    updateAgentManagement('claude', state => ({...state, providers:[{
+      id:'fixture',name:'Fixture',kind:'anthropic',enabled:true,fields:{baseUrl:'https://fixture.invalid',models:['demo']},
+    }]}));
+    db.prepare(`UPDATE sessions SET mode='session',agent_session_host='managed',native_session_id=?,codex_session_id=?,
+      agent_environment_id='provider:_claude_fixture' WHERE id='own'`).run(native,native);
+    const {EnvironmentInUseError} = await import('../src/services/agents/codex/environment-usage.js');
+    const prepare = vi.spyOn(environments,'engineForEnvironment').mockRejectedValue(new EnvironmentInUseError());
+    const send = vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(true);
+    const result = await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},
+      payload:{source:'conversation',input:'继续',client_id:'preflight-failure'}});
+    expect(prepare).toHaveBeenCalledWith('provider:_claude_fixture');
+    expect(send).not.toHaveBeenCalled();
+    expect(result.statusCode).toBe(409);
+    expect(result.json()).toMatchObject({submission:'rejected',error:expect.stringContaining('消息未发送：共享引擎需重启')});
+  });
   it.each(['unchanged', 'before reconnect', 'during reconnect'] as const)('handles a first brief send disconnect on the selected account (binding: %s)', async (binding) => {
     const db = getDb();
     const nativeId = '019ff001-2525-7888-8888-888888888888';

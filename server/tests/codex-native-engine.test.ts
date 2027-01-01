@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'http';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, statSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { delimiter, join } from 'path';
 import { createRequire } from 'module';
@@ -18,9 +18,9 @@ import {
 } from '../src/services/agents/codex/native-engine.js';
 import { matchesEngineProcess, resolveUnixSocketPath, terminateDetachedProcess } from '../src/services/agents/codex/process-lifecycle.js';
 import { configuredCodexEngines } from '../src/services/agents/codex/engine-context.js';
-import { codexManagement, restoreManagedCodexProviders } from '../src/services/agents/codex/management.js';
+import { codexManagement, ensureSharedEngine, hasDirectLaunch, restoreManagedCodexProviders, stopProvider } from '../src/services/agents/codex/management.js';
 import { managedCodexSocket } from '../src/services/agents/codex/provider-config.js';
-import { updateAgentManagement } from '../src/services/agents/management-store.js';
+import { sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
 import { capabilities } from '../src/services/agents/types.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -267,6 +267,95 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
     enginePids.push(managed.pid!);
     await stopNativeCodexEngine();
   }, 15_000);
+
+  it.each([true, false])('reconnects during an active sibling turn but defers key rotation (socket owner visible: %s)', async ownerVisible => {
+    const database = createTestDatabase();
+    cleanupDatabase = database.cleanup;
+    const id = '_key_reconnect';
+    const socket = managedCodexSocket(id);
+    const pidFile = join(root, 'engine.pid');
+    const completed = join(root, 'completed');
+    const lifecycle = await import('../src/services/agents/codex/process-lifecycle.js');
+    const prior = config.manageCodexEngines;
+    config.manageCodexEngines = true;
+    vi.stubEnv('HOME', database.dir);
+    vi.stubEnv('PATH', `${root}${delimiter}${process.env.PATH}`);
+    writeFileSync(join(root, 'codex'), `#!${process.execPath}
+const fs = require('fs');
+if (process.argv[2] === 'debug') {
+  console.log(JSON.stringify({models:[{base_instructions:'fixture',model_messages:{instructions_template:'fixture'}}]}));
+  process.exit(0);
+}
+const server = require('http').createServer();
+const wss = new (require(${JSON.stringify(require.resolve('ws'))}).WebSocketServer)({server});
+wss.on('connection', client => client.on('message', data => {
+  const {id, method, params} = JSON.parse(data.toString());
+  if (!id) return;
+  const working = params?.threadId === 'working' && !fs.existsSync(${JSON.stringify(completed)});
+  const result = method === 'thread/read' ? {thread:{status:{type:working ? 'active' : 'idle'}}} : {userAgent:'fixture'};
+  client.send(JSON.stringify({id,result}));
+}));
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+const socket = ${JSON.stringify(socket)};
+fs.rmSync(socket + '.real', {force:true});
+server.listen(socket + '.real', () => fs.symlinkSync(socket + '.real', socket));
+`, {mode:0o700});
+    // Simulate a redirected socket whose owner is omitted by macOS lsof.
+    const owner = ownerVisible ? `printf p; cat '${pidFile}'` : 'exit 1';
+    writeFileSync(join(root,'lsof'), `#!/bin/sh\n${owner}\n`, {mode:0o700});
+    updateAgentManagement('api-upstreams', state => ({...state,providers:[{
+      id:'test',name:'test',kind:'api',enabled:true,fields:{baseUrl:'https://fixture.invalid/v1'},
+    }]}));
+    updateAgentManagement('api-library', state => ({...state,providers:[{
+      id,name:'direct',kind:'api',enabled:true,fields:{upstreamId:'test',models:['fixture'],defaultModel:'fixture',protocol:'responses'},
+    }]}));
+    const changeKey = (value:string) => getDb().prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)')
+      .run('agent_management_api-library_provider_secret:'+id, sealAgentSecret(value,'api-library-provider:'+id));
+    changeKey('fixture-one');
+    try {
+      await ensureSharedEngine(id);
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      enginePids.push(pid);
+      for (const thread of ['working','waiting']) getDb().prepare(`INSERT INTO sessions
+        (id,task,mode,status,cli_type,agent_environment_id,native_session_id) VALUES (?, 'test','session','running','codex',?,?)`)
+        .run(thread, 'provider:'+id, thread);
+      const {environmentUsage} = await import('../src/services/agents/codex/environment-usage.js');
+      expect(await environmentUsage('provider:'+id)).toMatchObject({busy:true,verified:true});
+      // Drop the Web process cache. The detached Engine and socket stay alive.
+      const alive = vi.spyOn(lifecycle,'processAlive');
+      alive.mockReturnValueOnce(false);
+      const {engineForEnvironment} = await import('../src/services/agents/codex/environments.js');
+      await Promise.all([engineForEnvironment('provider:'+id), ensureSharedEngine(id)]);
+      expect(hasDirectLaunch(id)).toBe(true);
+      expect(lifecycle.processAlive(pid)).toBe(true);
+      expect(Number(readFileSync(pidFile, 'utf8'))).toBe(pid);
+      const proof = socket + '.launch';
+      const original = readFileSync(proof,'utf8');
+      expect(original).not.toContain('fixture-one');
+      expect(statSync(proof).mode & 0o777).toBe(0o600);
+      writeFileSync(proof,'damaged');
+      alive.mockReturnValueOnce(false);
+      await expect(ensureSharedEngine(id)).rejects.toThrow('任务正在执行');
+      writeFileSync(proof,original);
+      await ensureSharedEngine(id);
+      changeKey('fixture-two');
+      alive.mockReturnValueOnce(false);
+      await expect(ensureSharedEngine(id)).rejects.toThrow('任务正在执行');
+      expect(lifecycle.processAlive(pid)).toBe(true);
+      writeFileSync(completed, '');
+      expect(await environmentUsage('provider:'+id)).toMatchObject({busy:false,verified:true});
+      await ensureSharedEngine(id);
+      expect(lifecycle.processAlive(pid)).toBe(false);
+      expect(readFileSync(proof,'utf8')).not.toBe(original);
+      expect(hasDirectLaunch(id)).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      config.manageCodexEngines = prior;
+      if (existsSync(pidFile)) enginePids.push(Number(readFileSync(pidFile,'utf8')));
+      await stopProvider(id);
+      expect(existsSync(socket + '.launch')).toBe(false);
+    }
+  });
 
   it.each(['startup', 'manual'] as const)('recovers an independent Provider through %s', async method => {
     const database = createTestDatabase();

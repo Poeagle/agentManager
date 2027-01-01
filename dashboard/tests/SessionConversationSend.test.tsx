@@ -1704,6 +1704,7 @@ describe('conversation send transaction', () => {
     const clientId = submit.mock.calls[0][2]; expect(editor.textContent).toBe('');
     await act(async () => send.reject(new ApiError('消息未受理', 409, 'rejected')));
     expect(editor).toHaveTextContent('保留失败内容'); expect(screen.getByRole('alert')).toHaveTextContent('消息未受理');
+    expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument();
     submit.mockResolvedValue({ status: 'submitted' } as SendResult);
     await act(async () => fireEvent.keyDown(editor, { key: 'Enter' }));
     expect(submit.mock.calls[1][2]).toBe(clientId); expect(editor.textContent).toBe('');

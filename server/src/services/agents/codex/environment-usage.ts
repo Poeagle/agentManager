@@ -39,7 +39,16 @@ export async function environmentUsage(id:string):Promise<{tabs:EnvironmentTab[]
  }catch{/* Unknown execution state blocks mutation but never hides occupying tabs. */}
  return {tabs,busy:tabs.some(tab=>tab.busy===true),verified:tabs.every(tab=>tab.busy!==null)};
 }
-export async function assertEnvironmentIdle(id:string):Promise<void>{const usage=await environmentUsage(id);if(usage.busy||!usage.verified)throw Object.assign(Error(usage.busy?'该 Provider 有任务正在执行，请等待完成后再调整或重启':'无法确认占用 agent 的执行状态，请先检查连接或关闭相关 agent'),{statusCode:409});}
+export class EnvironmentInUseError extends Error {
+  readonly statusCode = 409;
+  constructor() { super('该 Provider 有任务正在执行，请等待完成后再调整或重启'); }
+}
+
+export async function assertEnvironmentIdle(id:string):Promise<void> {
+  const usage = await environmentUsage(id);
+  if (usage.busy) throw new EnvironmentInUseError();
+  if (!usage.verified) throw Object.assign(Error('无法确认占用 agent 的执行状态，请先检查连接或关闭相关 agent'), {statusCode:409});
+}
 export function assertEnvironmentUnused(id:string):void {
  const tabs=environmentTabs(id);
  if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个 agent 被用户使用，请先关闭所有相关 agent`),{statusCode:409});

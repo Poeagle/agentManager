@@ -10,7 +10,8 @@ import {createHash} from 'crypto';
 import {join,dirname} from 'path';
 import {tmpdir} from 'os';
 import {config} from '../../../config.js';
-import {AgentSubmissionError} from '../submission.js';
+import {AgentSubmissionError, submissionFailure} from '../submission.js';
+import {EnvironmentInUseError} from './environment-usage.js';
 import {providerRemoved} from '../provider-interop.js';
 import {allCodexEnvironments,assertSessionEnvironment,engineForEnvironment,usesSharedEngine,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
@@ -181,7 +182,14 @@ export const codexAdapter: AgentAdapter = {
             const binding = sessionEnvironmentId(context.session);
             const provider = binding.startsWith('provider:') ? binding.slice('provider:'.length) : '';
             if (provider && usesSharedEngine(provider)) {
-                await engineForEnvironment(binding);
+                try {
+                    await engineForEnvironment(binding);
+                } catch (error) {
+                    if (error instanceof EnvironmentInUseError) {
+                        throw new AgentSubmissionError('消息未发送：共享引擎需重启，仍有任务正在执行。请等任务结束后重试。', 'rejected');
+                    }
+                    throw submissionFailure(error, false);
+                }
                 if (context.inputTiming && (await import('./management.js')).hasDirectLaunch(provider))
                     context.inputTiming.directProtocol = 'responses';
             }

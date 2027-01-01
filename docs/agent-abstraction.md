@@ -329,6 +329,8 @@ API 模型表由上游 Key 管理。单独修改运行目录文件后需显式�
 
 平台管理的原生 Codex Engine 启动时通过本机 Socket 完成 Codex 初始化握手。平台在后台探测并恢复失效的 Engine，恢复失败时逐步延长重试间隔。显式停止会暂停当前后端进程的自动恢复，手动启动或重启会恢复监测。自动恢复沿用原有 Socket、配置和会话历史。Linux 系统服务使用本机用户级 systemd 时，从独立用户 scope 启动 Codex Engine ，让仍在运行的原生轮次在平台服务重启期间继续执行。服务缺少登录环境时，通过对应用户的运行目录连接用户级 systemd。
 
+直连的共享 Codex Engine 就绪后，平台在受管 Socket 旁原子保存仅所有者可读写的 `.launch` 文件。文件只含使用本机管理密钥派生的校验值，绑定启动配置、实际凭据、进程号和 Socket 文件身份。Web 重启后核对当前配置、Socket 所属进程、校验值、模型目录及握手，匹配时可在其他 agent 执行期间接回。旧版无记录、校验失败或配置变化时，等相关任务空闲再重建。接回前失败的输入明确返回未发送，提交后丢失回执的输入仍由原生历史核对。
+
 平台启动时逐个恢复已启用的独立 Provider Engine，通过 Codex 初始化握手确认连接，并记录失败的 Provider ID 和原因。模型目录迁移期间，能握手的现有 Engine 继续运行。Provider 已启用但 Engine 离线时，可以使用「启动 Engine」保留原配置和会话绑定。进程仍在但连接无法确认时，启动操作返回错误。需要停止或重启 Engine 时，平台仍要求确认绑定 agent 均无任务执行。
 测试和隔离预览通过 `AGENTMANAGER_MANAGE_CODEX_ENGINES=false` 或
 `AGENTMANAGER_TAKEOVER_CODEX_LAUNCH_AGENTS=false` 避免接管真实进程。
@@ -621,7 +623,7 @@ Codex 对话从原生历史恢复 `agent-docs` 技能索引，并在“自动信
 
 | 引擎 | 原生协议兼容时的网络路径 | 凭据和回执 |
 |---|---|---|
-| Codex | 共享 app-server 的整个模型目录都支持 Responses 时直连。混合目录共用一个地址，保留按模型路由。xAI 保留工具适配 | 启动环境注入 AGENTMANAGER_PROVIDER_API_KEY，配置只存引用并从 Shell 排除。进程恢复后无法确认凭据时等待空闲再重建。用量取自原生历史 |
+| Codex | 共享 app-server 的整个模型目录都支持 Responses 时直连。混合目录共用一个地址，保留按模型路由。xAI 保留工具适配 | 启动环境注入 AGENTMANAGER_PROVIDER_API_KEY，配置只存引用并从 Shell 排除。Web 重启后核验启动凭据、进程与 Socket，无法确认时等待空闲再重建。用量取自原生历史 |
 | Claude Code | macOS 和 Linux 上共享 Messages、标准路径且辅助模型一致时直连。其他情况保留授权桥 | SDK 启动时通过文件描述符 3 一次性交付，环境只引用描述符。按原生消息 ID 去重 |
 | OpenCode | macOS、Linux 上已核验的 1.19.6。检查平台与架构对应的二进制，npm 包入口须指向同一文件 | 插件在进程内处理认证和回执，ACP 提供正文 |
 | dsh | macOS、Linux 上已核验的 0.4.0-rc.1 或 0.4.0-rc.2，使用独立 Node 24 | Harness SDK 引用占位值，传输层上报预览和回执 |

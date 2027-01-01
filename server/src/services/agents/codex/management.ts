@@ -3,7 +3,7 @@ import { onEnvironmentChange } from '../environment-access.js';
 import {isXaiResponsesHost} from '../responses-endpoint.js';
 import {accountIndexState} from '../../../db/account-index.js';
 import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage.js';
-import { existsSync, mkdirSync, unlinkSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, unlinkSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
 import { readFile, rm, writeFile } from 'fs/promises';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
@@ -49,13 +49,32 @@ import {deriveAgentSecret} from '../management-store.js';
 import {runtimeProviders} from '../provider-interop.js';
 
 const processes = new Map<string, { pid: number; startedAt: string; credential?: string }>();
-// A recovered process cannot prove which key it inherited. Only reuse a
-// verified launch, and never interrupt an active thread to rotate a key.
+// This value stays in memory. Only the proof bound to one live socket is persisted.
 function launchIdentity(provider: StoredProvider, key?: string) {
   return codexEngineUsesLocalBridge(provider.fields) ? undefined :
     deriveAgentSecret(JSON.stringify(['launch',provider.id,provider.fields.baseUrl,provider.fields.models,
-      provider.fields.defaultModel,key ?? providerApiKey(provider.id)]));
+      provider.fields.defaultModel,provider.fields.command,provider.fields.launchArgs,launchProviderHome(provider),
+      key ?? providerApiKey(provider.id)]));
 }
+
+// A Web restart loses processes, but the detached app-server retains its key.
+// Bind proof of the launch to both its owner and the actual socket behind any symlink.
+function launchProof(socket: string, pid: number, credential: string): string {
+  const file = statSync(socket, {bigint:true});
+  if (!file.isSocket()) throw Error('Provider socket 不可用');
+  return deriveAgentSecret(JSON.stringify(['codex-socket', credential, pid,
+    String(file.dev), String(file.ino), String(file.birthtimeNs), String(file.ctimeNs)]));
+}
+
+function matchesDirectLaunch(socket: string, pid: number, credential: string): boolean {
+  try {
+    const proof = socket + '.launch';
+    const file = lstatSync(proof);
+    if (!file.isFile() || file.size !== credential.length) return false;
+    return readFileSync(proof, 'utf8') === launchProof(socket, pid, credential);
+  } catch { return false; }
+}
+
 const startupErrors = new Map<string, string>();
 const providerStarts = new Map<string, Promise<void>>();
 let bundledModelTemplate: Promise<Record<string, unknown> | null> | undefined;
@@ -434,12 +453,11 @@ function replaceTomlProviderField(config:string,providerId:string,field:string,v
   return config.slice(0,bodyStart)+nextBody+config.slice(bodyEnd);
 }
 
-function writeNativeConfigAtomically(content:string):void {
-  const path=configPath();
+function writePrivateFileAtomically(path:string, content:string):void {
   mkdirSync(dirname(path),{recursive:true,mode:0o700});
   const temporary=`${path}.agentmanager-${process.pid}-${Date.now()}.tmp`;
   try{
-    writeFileSync(temporary,content,{encoding:'utf8',mode:0o600});
+    writeFileSync(temporary,content,{encoding:'utf8',mode:0o600,flag:'wx'});
     renameSync(temporary,path);
   }catch(error){
     try{unlinkSync(temporary);}catch{/* no temporary file was created */}
@@ -597,7 +615,7 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
   if(connectionChanged)config=replaceTomlProviderField(config,providerId,'env_key','AGENTMANAGER_CODEX_API_KEY');
   if(!catalog)config=replaceTomlRootString(config,'model_catalog_json',join(dirname(configPath()),'model-catalog.json'));
   await updateNativeProviderCatalog(catalog||join(dirname(configPath()),'model-catalog.json'),next,fields,resetWindows(input.fields));
-  writeNativeConfigAtomically(config);
+  writePrivateFileAtomically(configPath(),config);
   changeApiBindings(() => {
     saveProviderApiKey('native',input.apiKey);
 
@@ -923,11 +941,22 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const socket = managedCodexSocket(provider.id);
   const cached = processes.get(provider.id);
   if (cached && !processAlive(cached.pid)) processes.delete(provider.id);
+  const expected = provider.kind === 'shared' ? launchIdentity(provider) : undefined;
   if (!processes.has(provider.id)) await recoverRuntimeProviderState(provider.id);
   let orphan = processes.get(provider.id);
+  if (expected && !orphan?.credential) {
+    // lsof can omit the owner of redirected sockets on macOS. The live
+    // app-server command matched by recovery also identifies the launch PID.
+    const pid = await socketPid(socket) ?? orphan?.pid;
+    if (pid && processes.get(provider.id) === orphan && processAlive(pid) && matchesDirectLaunch(socket, pid, expected)) {
+      orphan = {pid, startedAt: new Date().toISOString(), credential: expected};
+      processes.set(provider.id, orphan);
+      setManagedCodexRuntimeSocket(provider.id, socket);
+    }
+  }
   if (provider.kind === 'shared') {
     // Older shared engines started without a catalog and cannot reload it in place.
-    if (orphan && (orphan.credential !== launchIdentity(provider) || !await sharedCatalogConfigured(provider))) {
+    if (orphan && (orphan.credential !== expected || !await sharedCatalogConfigured(provider))) {
       await assertEnvironmentIdle('provider:' + provider.id);
       await stopProvider(provider.id);
       orphan = undefined;
@@ -1027,6 +1056,15 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   if (child.exitCode !== null && (!actualPid || actualPid === child.pid))
     throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
   if (actualPid) processInfo.pid = actualPid;
+  if (processInfo.credential) {
+    try {
+      const proof = launchProof(connectedSocket, processInfo.pid, processInfo.credential);
+      writePrivateFileAtomically(socket + '.launch', proof);
+    } catch {
+      // Keep the verified live launch. Future Web processes must wait for idle.
+      try { unlinkSync(socket + '.launch'); } catch { /* no previous proof */ }
+    }
+  }
   processes.set(provider.id, processInfo);
   setManagedCodexRuntimeSocket(provider.id, connectedSocket);
   report?.({ stage: 'confirm', message: '确认 Engine 进程与 socket 状态', progress: 95 });
@@ -1314,6 +1352,7 @@ export async function stopProvider(providerId: string): Promise<void> {
   processes.delete(providerId);
   clearManagedCodexRuntimeSocket(providerId);
   try { unlinkSync(managedCodexSocket(providerId)); } catch { /* socket already gone */ }
+  try { unlinkSync(managedCodexSocket(providerId) + '.launch'); } catch { /* no direct launch */ }
 }
 
 export async function restoreManagedCodexProviders(onFailure?: (providerId: string, message: string) => void): Promise<void> {

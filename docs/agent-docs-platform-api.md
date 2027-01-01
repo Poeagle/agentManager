@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.107.0 明确 `session.input` 在 Codex 共享引擎准备阶段失败时返回 409 和 `submission=rejected`。提交后回执不确定时返回 503 和 `submission=unknown`，通过原生记录核对。
+
 7.106.0 新增 `agent_config.refresh_catalog`，设置写权限可立即同步官方价目。`agent_config.catalog` 供设置读权限查询本地目录，查询返回 `models` 和 `sources`，同步返回 `sources`，按厂商核对成功时间、过期和失败原因。见[模型资料](../server/src/data/agent-skills/agent-docs/references/sessions.md)。
 
 7.101.1 调整 `agents.environment_id` 的正则表达式，兼容不支持前后查找的模型。`tools/list` 和 `describe_tool` 保留相同的 ID 约束，调用参数和权限不变。见[切换账号](../server/src/data/agent-skills/agent-docs/references/allocation.md#切换已有-agent-的账号)。
