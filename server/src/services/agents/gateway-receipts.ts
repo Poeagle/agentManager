@@ -19,3 +19,9 @@ export function recordApiReceipt(account:string, at:number, cwd:string, actor:st
     console.warn('Unable to persist shared API receipt');
   }
 }
+
+// Once a bridge message is indexed the native receipt owns attribution.
+export const unindexedGatewayReceipt = `CASE WHEN event GLOB 'claude:*' THEN NOT EXISTS(
+        SELECT 1 FROM statistics_receipts r WHERE r.source=json_extract(substr(j.event,8),'$[0]')
+          AND r.request_id=json_extract(substr(j.event,8),'$[1]') AND r.inherited IS NOT 1
+      ) ELSE 1 END`;

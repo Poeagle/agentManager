@@ -1599,6 +1599,7 @@ interface DailyUsageTotals {
 }
 export type DailyUsageDimension = 'model' | 'project' | 'engine';
 export interface DailyUsageGroup extends DailyUsageTotals {
+  binding_aliases?: string[];
   external_usage?: ExternalProjectUsage;
   key: string | null;
   name: string;

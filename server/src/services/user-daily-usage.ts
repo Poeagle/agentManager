@@ -60,7 +60,7 @@ const usageTotals = `
     coalesce(SUM(CASE WHEN ${creditReceipt} THEN r.requests END),0) AS credit_receipts,
     coalesce(SUM(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND r.complete=1 THEN r.requests END),0) AS priced_credits
 `;
-const creditEngine = () => `CASE WHEN owned.agent='${dailyLedger.agent}' AND (${creditReceipt}) THEN owned.environment END`;
+const creditEngine = () => `CASE WHEN r.agent='${dailyLedger.agent}' AND (${creditReceipt}) THEN r.environment END`;
 const attributedToday = (db:Database.Database)=>`${ownedToday(db)}, engine_sources AS MATERIALIZED (
   SELECT owned.*, mapping.value ->> 2 AS engine FROM owned
   LEFT JOIN json_each(@engineSources) mapping
@@ -69,15 +69,20 @@ const attributedToday = (db:Database.Database)=>`${ownedToday(db)}, engine_sourc
 // Compute both levels from the same facts. An unassigned receipt still
 // contributes to the total, never to another account's share.
 const countToday = (db:Database.Database)=>`${ownedToday(db)}${dailyFacts(db)},
- levels(detail) AS (VALUES(0),(1))
- SELECT mapping.value ->> 2 AS environment, ${usageTotals},
+ receipts AS (
+   SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,
+     mapping.value->>2 engine,owned.agent,owned.environment
+   FROM facts r JOIN owned USING(source)
+   LEFT JOIN json_each(@engineSources) mapping
+     ON mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
+   ${dailyLedger.gatewayReceipts(db)}
+ ), levels(detail) AS (VALUES(0),(1))
+ SELECT CASE WHEN detail THEN r.engine END AS environment, ${usageTotals},
   COUNT(DISTINCT ${creditEngine()}) AS credit_engines, MIN(${creditEngine()}) AS credit_engine,
   ${receiptUsage} FILTER (WHERE detail AND r.basis='api' AND ${unit}<>'credits') AS api_usage
-  FROM facts r JOIN owned USING(source) CROSS JOIN levels
-  LEFT JOIN json_each(@engineSources) mapping
-   ON detail AND mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
-  WHERE NOT detail OR mapping.value IS NOT NULL
-  GROUP BY detail, mapping.value ->> 2
+  FROM receipts r CROSS JOIN levels
+  WHERE NOT detail OR r.engine IS NOT NULL
+  GROUP BY detail, CASE WHEN detail THEN r.engine END
 `;
 
 const quotaBindings=(db:Database.Database,byProject:boolean)=>`${ownedToday(db,true)}, ${byProject ? projectBindings('@owner') + ',' : ''} eligible AS MATERIALIZED (
@@ -119,6 +124,7 @@ export function isDailyUsageDimension(value: unknown): value is DailyUsageDimens
 
 type BreakdownRow = UsageRow & {group_path:string;depth:number;channel_key:string|null;agent_key:number|null;api_usage:string|null};
 type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
+  binding_aliases?:string[];
   external_usage?:ExternalProjectUsage;
   key:string|null; name:string; estimated_api_costs:ReturnType<typeof estimatedApiCosts>;
   estimated_quota_percent?:number|null; children:DailyUsageGroup[]; channels?:DailyUsageGroup[]; agents?:DailyUsageGroup[];
@@ -171,6 +177,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:number
     SELECT r.requests,r.tool_rounds,r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(r.actor_project,p.project, ${dailyLedger.project(db)}) AS project,
       CASE WHEN r.actor_project IS NULL THEN p.channel END channel,p.engine,p.idx
     FROM facts r JOIN source_projects p USING(source)
+    ${dailyLedger.gatewayReceipts(db,true)}
   ), receipt_groups AS (
     SELECT requests,tool_rounds,fact,tool_calls,unit,amount,basis,complete,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
       CASE WHEN channel IS NOT NULL OR project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine,channel,idx
@@ -283,7 +290,9 @@ function visibleEngines(owner:string) {
 export function dailyAccess(owner:string,options:DailyOptions) {
   const user=findUserById(owner);
   if (!user || user.disabled || (options.admin && user.role!=='admin')) return null;
-  return JSON.stringify([user.role,visibleEngines(owner).map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases]),
+  const engines=visibleEngines(owner);
+  const groups=dailyLedger.engineGroups(engines);
+  return JSON.stringify([user.role,engines.map(({agent,id,enabled,aliases})=>[agent,id,enabled,aliases,groups.get(id)]),
     options.groupBy && [...userProjectIds(owner)].sort(),
     options.personal&&options.admin&&options.groupBy&&getDb().prepare('SELECT id,path FROM projects WHERE owner_id=? ORDER BY id').all(owner),
     !options.ranking && options.groupBy && sidebarAgents(owner),
@@ -324,9 +333,11 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const bounds = localDayBounds(timezone, now);
     const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
     // The recorded native source keeps its Engine even when the tab switches accounts.
-    const visible = visibleEngines(owner);
-    const engineSources = visible.flatMap(({agent,id,aliases}) =>
-      [id,...(aliases ?? [])].map(environment => [agent,environment,id]));
+    const authorized = visibleEngines(owner);
+    const groups = dailyLedger.engineGroups(authorized);
+    const visible = authorized.filter(e=>!groups.has(e.id)||groups.get(e.id)===e.id);
+    const engineSources = authorized.flatMap(({agent,id,aliases}) =>
+      [id,...(aliases ?? [])].map(environment => [agent,environment,groups.get(id)??id]));
     const detailParams = {...params,engineSources:JSON.stringify(engineSources)};
     if (!totals.rows || totals.sources !== detailParams.engineSources) {
       totals.sources = detailParams.engineSources;
@@ -372,6 +383,10 @@ function computeDailyUsage(db:Database.Database,reports:Reports,owner:string,tim
     const breakdown = groupBy ? readBreakdown(db, detailParams, groupBy, engines,quotaByProject,ranking) : undefined;
     if (groupBy === 'engine' && breakdown) {
       const used = new Set(breakdown.rows.map(row => row.key));
+      for(const row of breakdown.rows){
+        const aliases=authorized.filter(e=>e.id!==row.key && groups.get(e.id)===row.key);
+        if(aliases.length)row.binding_aliases=aliases.map(e=>e.id);
+      }
       for (const {environment_id,name,...engine} of engines) {
         if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
       }

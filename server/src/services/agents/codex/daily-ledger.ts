@@ -1,3 +1,5 @@
+import {keyInventory} from '../api-keys.js';
+import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import type Database from 'better-sqlite3';
 import {realpathSync} from 'node:fs';
 import {receiptLookup} from './usage-partitions.js';
@@ -159,7 +161,40 @@ function projectReceipts(db:Database.Database,params:{owner:string;start:number;
     }));
 }
 
+
+// Only merge bindings already visible to this user. Never grant access by
+// matching a display name or by sharing an upstream wallet.
+function engineGroups(engines:Array<{id:string;enabled:boolean}>) {
+  const allowed=new Map(engines.map(e=>[e.id,e]));
+  const groups=new Map<string,string>();
+  for(const keys of keyInventory().all){
+    const ids=keys.flatMap(({route})=>[
+      route==='native'?'native':'provider:'+route,
+      'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route),
+    ]).filter(id=>allowed.has(id));
+    const preferred=ids.find(id=>allowed.get(id)?.enabled)??ids[0];
+    for(const id of ids)groups.set(id,preferred);
+  }
+  return groups;
+}
+
+function gatewayReceipts(db:Database.Database,projects=false) {
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return '';
+  const project=projects?`(SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>''),NULL,`:'';
+  return `UNION ALL
+    SELECT j.requests,0,json_object('tokens',json(j.tokens),'dimensions',json_object('model',j.model),
+        'cost',CASE WHEN j.estimate IS NOT NULL THEN json_set(j.estimate,'$.complete',
+          json(coalesce(j.estimate->'$.complete','true'))) END),0,
+      j.estimate->>'$.unit',j.estimate->>'$.amount','api',coalesce(j.estimate->>'$.complete',1),
+      ${project} mapping.value->>2,NULL${projects?'':',NULL'}
+    FROM subscription_receipts j LEFT JOIN json_each(@engineSources) mapping
+      ON mapping.value->>0='codex' AND mapping.value->>1=CASE j.account WHEN 'provider:native' THEN 'native' ELSE j.account END
+    WHERE j.identity='api' AND j.actor=@owner AND j.at>=@start AND j.at<@end AND ${unindexedGatewayReceipt}`;
+}
+
 export const dailyLedger = {
+  engineGroups,
+  gatewayReceipts,
   agent: 'codex',
   evidence: dailyEvidence,
   project: ledgerProject,

@@ -18,6 +18,7 @@ export function initSubscriptionUsage(db: Database.Database) {
     seq INTEGER PRIMARY KEY, account TEXT NOT NULL, identity TEXT NOT NULL, event TEXT NOT NULL,
     at INTEGER NOT NULL, cwd TEXT NOT NULL, actor TEXT, model TEXT, requests INTEGER NOT NULL,
     tokens TEXT NOT NULL, estimate TEXT, customer_key_id TEXT, UNIQUE(account,identity,event));
+    CREATE INDEX IF NOT EXISTS subscription_api_actor_time ON subscription_receipts(actor,at) WHERE identity='api';
     CREATE INDEX IF NOT EXISTS subscription_time ON subscription_receipts(account,identity,at);
     CREATE INDEX IF NOT EXISTS subscription_sequence ON subscription_receipts(account,identity,seq);
     CREATE TABLE IF NOT EXISTS subscription_usage_import AS

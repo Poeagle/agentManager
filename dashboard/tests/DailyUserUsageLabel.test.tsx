@@ -202,14 +202,14 @@ it('opens my projects from the same snapshot and ranks them by unrounded daily c
  }finally{view.unmount();client.clear();}
 });
 
-it('limits non-admin account rankings to personal usage for the selected account',async()=>{
+it.each([false,true])('limits non-admin account rankings to personal usage for the selected account (alias=%s)',async alias=>{
  const client=new QueryClient();
  const other={...apiEngine,children:[group('other','其他账号项目',54)]};
- const current={...free,children:[{...group('a','本人项目',4),estimated_quota_percent:11.75}]};
+ const current={...free,binding_aliases:['provider:legacy'],children:[{...group('a','本人项目',4),estimated_quota_percent:11.75}]};
  vi.mocked(api.auth.dailyUsage).mockResolvedValue({...report,breakdown:{dimensions:['engine','project','model'],rows:[other,current]}});
  const view=render(<QueryClientProvider client={client}>
    <AccountRankingButton name="测试账号" userId="member" amount="53%" isAdmin={false}
-     account={{mode:'quota',id:free.key!,path:'/unavailable'}}/>
+     account={{mode:'quota',id:alias?'provider:legacy':free.key!,path:'/unavailable'}}/>
  </QueryClientProvider>);
  try {
    await userEvent.click(screen.getByRole('button'));

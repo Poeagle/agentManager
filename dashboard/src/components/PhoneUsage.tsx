@@ -158,7 +158,7 @@ function PersonalRanking({userId,engine,onClose}:{userId:string;engine:string}&T
   const query=useQuery({...dailyBreakdown(queryKey,timezone,'engine'),
     refetchInterval:connected?false:30_000});
   const groups=query.data?.breakdown?.rows;
-  const rows=groups?.find(row=>row.key===engine)?.children ?? [];
+  const rows=groups?.find(row=>row.key===engine||row.binding_aliases?.includes(engine))?.children ?? [];
   return <Ranking title="本人今日项目排名 · 当前账号" onClose={onClose}
     byQuota query={query} report={groups && {rows:rows.map(personalRow)}}/>;
 }

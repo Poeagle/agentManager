@@ -1,3 +1,4 @@
+import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import {getDb} from '../../../db/index.js';
 import {aggregateMetrics,recordActivity,type UsageActivity,type Metrics} from '../../../shared/account-metrics.js';
 import {readProviderUsage} from '../../provider-usage.js';
@@ -100,10 +101,7 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     const price=receiptPricer();
     const rows=db.prepare(`SELECT account,at,cwd,model,tokens,requests,estimate FROM subscription_receipts j
       WHERE account IN (SELECT value FROM json_each(?)) AND identity='api'
-      AND CASE WHEN event GLOB 'claude:*' THEN NOT EXISTS(
-        SELECT 1 FROM statistics_receipts r WHERE r.source=json_extract(substr(j.event,8),'$[0]')
-          AND r.request_id=json_extract(substr(j.event,8),'$[1]') AND r.inherited IS NOT 1
-      ) ELSE 1 END ORDER BY at DESC`);
+      AND ${unindexedGatewayReceipt} ORDER BY at DESC`);
     for(const row of rows.iterate(JSON.stringify([...accounts])) as Iterable<Receipt>){
       const tokens=JSON.parse(row.tokens);
       add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,price(row,tokens),undefined,row.at);

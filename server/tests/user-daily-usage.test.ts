@@ -1749,3 +1749,76 @@ it('rebuilds historical rankings without reopening daily partitions for interlea
   }finally{reads.mockRestore();}
  }finally{vi.useRealTimers();}
 });
+
+it('counts confirmed API gateway receipts once in all five personal views and collapses authorized bindings', async()=>{
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {insertReceipt}=await import('../src/services/agents/gateway-receipts.js');
+  const {sealAgentSecret}=await import('../src/services/agents/management-store.js');
+  const db=getDb();
+  initSubscriptionUsage(db);
+  const ids=Array.from({length:9},(_,i)=>'daily'+i);
+  updateAgentManagement('codex',state=>({...state,providers:ids.map(id=>({
+    id,name:'gpt',kind:'responses',enabled:true,fields:{baseUrl:'https://example.invalid/v1',models:['m']},
+  }))}));
+  for(const id of ids)db.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:'+id,sealAgentSecret(id===ids[8]?'distinct':'fixture','codex-provider:'+id));
+  tab('gateway','session',owner);
+  const start=Date.parse('2026-12-30T16:00:00Z'),end=start+86400000;
+  const add=(i:number,at:number,actor:string|null,event=String(i))=>{
+    const total_tokens=i===0?62413:62400;
+    db.prepare(insertReceipt).run('provider:daily'+i,'api',event,at,join(fixture.dir,'one'),actor,'m',3,
+      JSON.stringify({input_tokens:total_tokens-10,cached_input_tokens:0,output_tokens:10,reasoning_output_tokens:0,total_tokens}),
+      JSON.stringify({unit:'USD',amount:0.034821072/4}),null);
+  };
+  add(0,start,owner);add(2,start+1,owner);add(4,end-2,owner);add(7,end-1,owner);
+  add(1,start-1,owner);add(3,end,owner);add(5,start,null);add(8,start,other);
+  const read=(actor=owner,groupBy?:'project'|'engine'|'model',ranking=false)=>
+    readDailyUserUsage(actor,'Asia/Shanghai',{now:start+100,groupBy,ranking,personal:!ranking,includeEngines:groupBy==='engine'});
+  for(const [group,ranking] of [[undefined,false],['engine',false],['project',false],['model',false],['project',true]] as const){
+    const data=await read(owner,group,ranking);
+    expect(data.usage).toMatchObject({requests:12,tokens:{total_tokens:249613},cost:{amount:0.034821072,unit:'USD',complete:true}});
+    if(!group)continue;
+    const used=data.breakdown!.rows.filter(row=>row.usage.requests);
+    expect(used).toMatchObject([{key:group==='project'?'one':group==='model'?'m':'provider:daily0',
+      usage:{requests:12,tokens:{total_tokens:249613}},estimated_api_costs:[{unit:'USD',amount:0.034821072}]}]);
+    if(group==='engine'){
+      expect(data.engines!.filter(e=>e.name.includes('gpt')).map(e=>e.environment_id)).toEqual(['provider:daily0','provider:daily8']);
+      expect(used[0].children).toMatchObject([{key:'one',usage:{requests:12}}]);
+    }
+  }
+  expect((await read(other,'engine')).breakdown!.rows.filter(row=>row.usage.requests)).toMatchObject([
+    {key:'provider:daily8',usage:{requests:3}}]);
+  add(0,start,owner);
+  expect((await read()).usage.requests).toBe(12);
+  const native=source('claude','session2','claude-provider:_codex_daily2');
+  tab('bridge','session2',owner,'claude','one','claude-provider:_codex_daily2');
+  add(2,start,owner,'claude:'+JSON.stringify([native,'bridge']));
+  expect((await read()).usage.requests).toBe(15);
+  receipt(native,new Date(start).toISOString(),'bridge',{cost:{basis:'api',amount:1,complete:true,unit:'USD'}});
+  expect((await read(owner,'engine')).breakdown!.rows.filter(row=>row.usage.requests)).toMatchObject([
+    {key:'provider:daily0',usage:{requests:13}}]);
+
+  // Exercise the web-only route with the real read-only statistics worker.
+  db.prepare("DELETE FROM subscription_receipts").run();
+  add(2,Date.now(),owner);
+  const {startUsageQueries}=await import('../src/services/usage-queries.js');
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(authRoutes,{prefix:'/api'});
+  const stop=startUsageQueries();
+  try {
+    const headers={cookie:'agentmanager_session='+createSession(owner)};
+    const root='/api/auth/me/daily-usage?timezone=Asia%2FShanghai';
+    for(const suffix of ['','&group_by=model','&group_by=project','&group_by=project&view=ranking','&group_by=engine&view=personal']){
+      const res=await app.inject({url:root+suffix,headers});
+      expect(res.statusCode).toBe(200);
+      expect(res.json().usage.requests).toBe(3);
+      if(suffix.includes('engine'))expect(res.json().breakdown.rows).toContainEqual(
+        expect.objectContaining({key:'provider:daily0',binding_aliases:expect.arrayContaining(['provider:daily2'])}));
+    }
+    expect((await app.inject({url:root})).statusCode).toBe(401);
+  } finally {
+    await stop();
+    await app.close();
+  }
+},15000);
