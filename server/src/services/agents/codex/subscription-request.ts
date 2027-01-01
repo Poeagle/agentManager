@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import * as zlib from 'node:zlib';
-import { openAgentSecret, sealAgentSecret } from '../management-store.js';
+import type { ModelRequestOptions } from '../model-source.js';
+import { deriveAgentSecret, openAgentSecret, sealAgentSecret } from '../management-store.js';
 
 const { version: gatewayVersion } = createRequire(import.meta.url)('../../../../package.json');
 const gateway = 'OctoAlly/' + gatewayVersion;
@@ -17,13 +18,43 @@ export function subscriptionClient(userAgent: string | null): Record<string, str
   return { 'user-agent': `${productId} ${gateway}`, originator, version };
 }
 
+type Turn = NonNullable<ModelRequestOptions['clientPreferences']>['turn'];
+
+function parseTurn(raw?: string): Turn {
+  if (!raw) return;
+  try {
+    const obj = JSON.parse(raw);
+    const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,256}$/.test(value) ? value : undefined;
+    const turn = id(obj?.turn_id);
+    const thread = id(obj?.thread_id);
+    const includeSession = !!id(obj?.session_id);
+    if (turn || thread || includeSession) return { id: turn, thread, includeSession };
+  } catch {
+    // Optional malformed metadata must not fail the inference request.
+  }
+}
+
+export function scopedTurnMetadata(turn: Turn, key: string, login: string) {
+  if (!turn) return;
+  const scoped = (kind: string, value?: string) => value && deriveAgentSecret(JSON.stringify(['codex-turn', key, login, kind, value]));
+  return JSON.stringify({
+    session_id: turn.includeSession ? key : undefined,
+    thread_id: scoped('thread', turn.thread),
+    turn_id: scoped('turn', turn.id),
+  });
+}
+
 export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>) {
   const read = (name: string) => {
     const raw = headers[name];
     const value = (Array.isArray(raw) ? raw.join(', ') : raw)?.trim();
     return value && value.length <= 1024 && /^[\x20-\x7e]+$/.test(value) ? value : undefined;
   };
-  return { language: read('accept-language'), betaFeatures: read('x-codex-beta-features') };
+  return {
+    language: read('accept-language'),
+    betaFeatures: read('x-codex-beta-features'),
+    turn: parseTurn(read('x-codex-turn-metadata')),
+  };
 }
 
 // Only the final upstream body determines routing. Never trust a caller's hint.

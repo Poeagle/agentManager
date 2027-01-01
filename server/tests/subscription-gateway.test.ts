@@ -232,7 +232,7 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
         if (revoked) deny();
         const r = await post(gateway.url + '/responses', {
           method: 'POST',
-          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json', [state]: ticket },
+          headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'content-type': 'application/json', [state]: ticket, 'x-codex-turn-metadata': '{"turn_id":"client-turn"}' },
           body: JSON.stringify({
             model,
             input: [{ role: 'user', content: 'hello' }],
@@ -282,6 +282,10 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     });
     expect(upstream.mock.calls.map(([, init]) => new Headers(init.headers).get(state)))
       .toEqual([null, 'fixture-state', null]);
+    const turns = upstream.mock.calls.map(([, init]) => JSON.parse(new Headers(init.headers).get('x-codex-turn-metadata') ?? 'null'));
+    expect(turns[0]).toEqual({ turn_id: expect.any(String) });
+    expect(turns[0]).toEqual(turns[1]);
+    expect(turns[0]).not.toEqual(turns[2]);
     expect(calls[0]).toBeTruthy();
     expect(calls[0]).toBe(calls[1]);
     expect(calls[0]).not.toBe(calls[2]);

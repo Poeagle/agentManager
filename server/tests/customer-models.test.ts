@@ -708,6 +708,38 @@ it('uses client language and beta features but derives routing from the submitte
   expect(JSON.parse(init.body)).not.toHaveProperty('service_tier');
 });
 
+it('isolates subscription turn metadata across keys, sessions and turns and drops private fields', async () => {
+  const key = await subscriptionKey();
+  const other = (await issue((await list()).accounts[0].id)).json();
+  const header = 'x-codex-turn-metadata';
+  upstream.mockImplementation(async () => new Response('data: {"type":"response.completed","response":{}}\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  }));
+  const submit = async (client = key, session = 'one', turn = 'first') => {
+    const value = JSON.stringify({ session_id: 'private', thread_id: 'thread', turn_id: turn, installation_id: 'secret' });
+    expect((await send(client, question, { session_id: session, [header]: value })).statusCode).toBe(200);
+    const headers = new Headers(upstream.mock.calls.at(-1)![1].headers);
+    const metadata = JSON.parse(headers.get(header) ?? 'null');
+    expect(metadata).toEqual({ session_id: headers.get('session_id'), thread_id: expect.any(String), turn_id: expect.any(String) });
+    expect(metadata.thread_id).not.toBe('thread');
+    expect(metadata.turn_id).not.toBe(turn);
+    return metadata;
+  };
+  const first = await submit();
+  expect(await submit()).toEqual(first);
+  const next = await submit(key, 'one', 'second');
+  expect(next.thread_id).toBe(first.thread_id);
+  expect(next.turn_id).not.toBe(first.turn_id);
+  for (const separate of [await submit(other), await submit(key, 'two')]) {
+    expect(separate.thread_id).not.toBe(first.thread_id);
+    expect(separate.turn_id).not.toBe(first.turn_id);
+  }
+  for (const value of ['invalid', 'null', '{"turn_id":123}', JSON.stringify({ turn_id: 'a'.repeat(4096) })]) {
+    expect((await send(key, question, { [header]: value })).statusCode).toBe(200);
+    expect(new Headers(upstream.mock.calls.at(-1)![1].headers).has(header)).toBe(false);
+  }
+});
+
 it('does not accept expired or malformed turn hints', () => {
   const scope = turnStateScope('example', 'fake@example.invalid');
   const ticket = scope.issue('opaque');
@@ -833,7 +865,10 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     upstream.mockImplementationOnce((_url, init) =>
       network('http://127.0.0.1:' + (http.address() as any).port, init),
     );
-    expect((await send(key, question)).body).toContain('response.completed');
+    expect((await send(key, question, { 'x-codex-turn-metadata': '{"turn_id":"one"}' })).body).toContain('response.completed');
+    const metadata = 'x-codex-turn-metadata';
+    expect(fallback?.get(metadata)).toBeTruthy();
+    expect(handshakes.at(-1)?.[metadata]).toBe(fallback?.get(metadata));
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(4);
     expect(fallback).toBeDefined();

@@ -13,6 +13,7 @@ import {
   subscriptionClient,
   subscriptionPreferences,
   routingHint,
+  scopedTurnMetadata,
   subscriptionInput,
   turnStateHeader,
   turnStateScope,
@@ -297,6 +298,7 @@ export async function sendSubscription(
     if (usage) response = observeSubscription(response, account, payload.model, at, usage);
     return payload.stream ? response : completed(response);
   }
+  const metadata = scopedTurnMetadata(options?.clientPreferences?.turn, key, email);
   const send = async (refresh: boolean) => {
     signal.throwIfAborted();
     const headers = await authorization(account, email, refresh).catch((err) => {
@@ -308,6 +310,7 @@ export async function sendSubscription(
     const common = {
       ...headers,
       ...(hint ? { 'x-codex-routing-hint': hint } : {}),
+      ...(metadata ? { 'x-codex-turn-metadata': metadata } : {}),
       ...(prefs?.language ? { 'accept-language': prefs.language } : {}),
       'x-codex-beta-features': prefs?.betaFeatures ?? 'remote_compaction_v2',
       ...(state ? { [turnStateHeader]: state } : {}),

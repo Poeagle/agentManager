@@ -60,7 +60,11 @@ export type ModelRequestOptions = {
   sdk?: SdkRoute;
   timing?: ModelRequestTiming;
   turnState?: string | string[];
-  clientPreferences?: { language?: string; betaFeatures?: string };
+  clientPreferences?: {
+    language?: string;
+    betaFeatures?: string;
+    turn?: { id?: string; thread?: string; includeSession: boolean };
+  };
 };
 
 // Forward only a well-formed delay, never arbitrary upstream header text.

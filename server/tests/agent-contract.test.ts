@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.97.1');
+    expect(contract.version).toBe('7.97.2');
     for (const path of ['/api/scheduled-tasks','/api/scheduled-tasks/:id/run','/api/agent-docs/scheduled-tasks','/api/agent-docs/messages','/api/agent-docs/tabs']) {
       expect(contract.endpoints.find(e=>e.method==='POST'&&e.path===path)?.description).toMatch(/Scheduled prompts.*current permissions.*Result notifications grant no delegation/);
     }
@@ -66,6 +66,7 @@ describe('Agent API contract', () => {
     expect(contract.authentication.customerModels).toContain('/chat/completions');
     expect(contract.authentication.customerModels).toContain('max_tokens=16');
     expect(contract.authentication.customerModels).toContain('x-codex-beta-features');
+    expect(contract.authentication.customerModels).toContain('x-codex-turn-metadata');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('first_input_tokens');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('freshInterestIntervalMs');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.keywords).toContain('dsh');

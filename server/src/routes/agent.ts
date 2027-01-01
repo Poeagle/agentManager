@@ -98,7 +98,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.97.1',
+    version:'7.97.2',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -111,7 +111,7 @@ export function getAgentApiContract() {
       usage: 'For supported HTTP routes send Authorization: Bearer <API Key> or the session cookie. WebSocket handshakes require a browser session cookie; API Keys do not support WebSocket access.',
       tabCollaboration: 'Agent Docs routes require the agent credential delivered privately to a platform-launched Agent. The skill client applies it automatically. The platform resolves the agent creator and project on each request.',
       errors: { 401: 'Missing, expired, or invalid login session.' },
-      customerModels: 'Use a separate customer Bearer key at /api/v1. GET /models lists authorized models and their native protocol. POST /chat/completions accepts Chat requests for both Chat and Responses models. For a direct Codex subscription Chat ping or image probe, use max_tokens=16. Legacy non-streaming one-token pings use 16 upstream. POST /responses requires a Responses model. Direct Codex subscriptions accept Accept-Language and x-codex-beta-features; the gateway owns x-codex-routing-hint.',
+      customerModels: 'Use a separate customer Bearer key at /api/v1. GET /models lists authorized models and their native protocol. POST /chat/completions accepts Chat requests for both Chat and Responses models. For a direct Codex subscription Chat ping or image probe, use max_tokens=16. Legacy non-streaming one-token pings use 16 upstream. POST /responses requires a Responses model. Direct Codex subscriptions accept Accept-Language, x-codex-beta-features and scoped x-codex-turn-metadata (session_id, thread_id, turn_id); the gateway owns x-codex-routing-hint.',
       security: 'Keep API Keys, passwords and cookies in a private credential store. API Key grants and the account’s current permissions are both checked for each request.',
     },
     authorization: {
