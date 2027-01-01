@@ -171,6 +171,16 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
   return [x,y,height,getComputedStyle(item).fontSize];
  }));
  await expect(page.getByText('/work/数据平台',{exact:true})).toBeVisible();
+ const grid=dialog.getByRole('table',{name:'用量统计'});
+ const header=grid.getByRole('columnheader',{name:'总量',exact:true});
+ const dataRow=grid.locator('tbody .ci-day').first();
+ await expect(header).toHaveCSS('font-size','12px');
+ await expect(dataRow.locator('td').first()).toHaveCSS('font-size','12px');
+ await expect(dataRow.locator('td:has(.ci-token-cost)').first()).toHaveCSS('font-size','11.5px');
+ await expect(dataRow.locator('td').last()).toHaveCSS('font-size','12px');
+ await expect(dataRow.locator('td').last()).toHaveCSS('line-height','22px');
+ expect(await grid.evaluate(el=>el.scrollWidth<=el.parentElement!.clientWidth+1)).toBe(true);
+ expect(await dataRow.locator('td').last().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
  const positions=await tabs();
  await page.mouse.move(0,0);
  await dialog.screenshot({path:info.outputPath('usage-table.png')});

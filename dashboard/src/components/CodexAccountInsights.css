@@ -186,6 +186,14 @@
 .codex-insights>.ci-header-details{margin-bottom:6px;}
 .ci-api-overview tr[aria-current=true]>td{background:var(--bg-secondary);}
 
+/* Account overview and usage share the original compact report scale, not the management grid. */
+.manager-ui.ci-provider-dialog {
+  --type-table-heading:var(--text-ui-12);
+  --type-content:var(--text-ui-12);
+  --type-table-leading:1.375rem;
+  --type-ui-leading:1.375rem;
+  line-height:1.375rem;
+}
 .ci-provider-dialog{height:min(800px,calc(100dvh - 32px));}
 .ci-provider-details{font-size:var(--text-ui-11);line-height:1.25rem;color:var(--text-secondary);overflow-wrap:anywhere;margin:3px 0;}
 .ci-provider-details summary{cursor:pointer;}

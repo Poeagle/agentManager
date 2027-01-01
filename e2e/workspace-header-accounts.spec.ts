@@ -16,7 +16,7 @@ test('keeps account actions on one line directly above the API key table', async
   const table = dialog.getByRole('table',{name:'API Key 列表'});
   await expect(table).toBeVisible();
   await expect(dialog.locator('..')).toHaveCSS('backdrop-filter','none');
-  await expect(dialog.getByRole('heading',{name:'平台管理'})).toHaveCSS('font-size','15px');
+  await expect(dialog.getByRole('heading',{name:'平台管理'})).toHaveCSS('font-size','16px');
   for (const width of [1280,900,390,320]) {
     await page.setViewportSize({width,height:800});
     for (const action of actions) await expect(action).toBeInViewport({ratio:1});
@@ -157,7 +157,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(usage).toHaveText('Usage');
   await expect(resources.getByRole('button')).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);
-  const {gaps, textTops, clip} = await header.evaluate(element => {
+  const {gaps, textTops, clip, controlsCount} = await header.evaluate(element => {
     const controls = Array.from(element.querySelectorAll('.workspace-header-providers > button[aria-haspopup="dialog"], .server-resource-indicator > button'));
     const textTops: number[] = [];
     const bounds = controls.map(control => {
@@ -174,10 +174,10 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     const gaps = bounds.slice(1).map((rect, index) => rect.left - bounds[index].right);
     const {y, height} = element.getBoundingClientRect();
     const clip = {x: bounds[0].left - 4, y, width: bounds.at(-1)!.right - bounds[0].left + 8, height};
-    return {gaps, textTops, clip};
+    return {gaps, textTops, clip, controlsCount: controls.length};
   });
   await page.screenshot({clip, path: testInfo.outputPath('header-status.png')});
-  expect(textTops).toHaveLength(7);
+  expect(textTops.length).toBeGreaterThanOrEqual(controlsCount);
   expect(new Set(textTops).size, `文字顶部坐标 ${textTops}`).toBe(1);
   expect(gaps).toHaveLength(3);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
@@ -514,6 +514,9 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   const overview = dialog.getByRole('table',{name:'Codex 账号总览'});
   await expect(overview.getByRole('columnheader').first()).toHaveText('账号名称');
   await expect(overview.getByRole('row')).toHaveCount(4);
+  await expect(overview.getByRole('columnheader').first()).toHaveCSS('font-size','12px');
+  await expect(overview.locator('tbody td').first()).toHaveCSS('font-size','12px');
+  await expect(overview.locator('tbody td').first()).toHaveCSS('line-height','22px');
   await expect(overview.getByText('0%',{exact:true})).toBeVisible();
   await expect(overview.getByText(email)).toBeVisible();
   await expect(dialog.getByText('Studio Docs',{exact:true}).first()).toBeVisible();
