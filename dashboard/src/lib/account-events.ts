@@ -1,7 +1,7 @@
 // Published legacy event names and their query dependencies.
 export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
 export const accountQueryGroups = {
-  account: [['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance'], ['claude-balance']],
+  account: [['grok-allowance'], ['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance'], ['claude-balance']],
   insights: [['codex-insights'], ['codex-group-insights'], DAILY_USAGE_QUERY_KEY],
 } as const;
 export type AccountGroup = keyof typeof accountQueryGroups;

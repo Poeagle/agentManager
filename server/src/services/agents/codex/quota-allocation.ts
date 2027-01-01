@@ -1,5 +1,5 @@
 export type QuotaSample={checked_at:string;reset_at:number;used:number;email:string};
-export type QuotaEvent={at:string;day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string};
+export type QuotaEvent={estimatedUsd?:number;at:string;day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string};
 export function validQuotaPair(before:QuotaSample,after:QuotaSample,start:number,end:number){
  return end>start&&end-start<=900_000&&!!before.email&&before.email===after.email&&
   // A whole-second countdown can round the same deadline either way.

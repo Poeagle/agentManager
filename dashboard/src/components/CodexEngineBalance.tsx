@@ -151,12 +151,12 @@ export function CodexEngineBalancePage({id, name}: Provider) {
   return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
 }
 
-export function CodexEngineBalanceGroupPage({group, provider, members, allowance}: {
-  group: string; provider: Provider; members: Provider[]; allowance?: React.ReactNode;
+export function CodexEngineBalanceGroupPage({group, provider, members}: {
+  group: string; provider: Provider; members: Provider[];
 }) {
   const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
   const [selected, setSelected] = useState('');
-  const multiple = members.length > 1 && allowance === undefined;
+  const multiple = members.length > 1;
   const index = multiple ? members.findIndex(member => member.id === selected) : -1;
   const key = members[index];
   const wallet = key ? snapshots[index] : snapshots.reduce(preferredWallet);
@@ -184,12 +184,12 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
     {members.map((item, i) => <option key={item.id} value={item.id}>{item.name} · {readings[i]}</option>)}
   </select>
     {key && <WalletUsageButton name={key.name} data={data} compact/>}
-  </div> : allowance !== undefined ? members[0].name : <WalletUsageButton name={members[0].name} data={data}/>;
+  </div> : <WalletUsageButton name={members[0].name} data={data}/>;
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <WalletOverview minWidth={960} fields={[
       [multiple ? '统计范围' : 'Provider',selector,title],
       ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
-      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : <WalletValue metric="balance" amount={data.amount} currency={data.currency} stale={wallet.isError || data.status === 'stale'}/>)],
+      ['钱包余额',(perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : <WalletValue metric="balance" amount={data.amount} currency={data.currency} stale={wallet.isError || data.status === 'stale'}/>)],
       ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
       ['今日预估费用',estimate],
       ...fields,

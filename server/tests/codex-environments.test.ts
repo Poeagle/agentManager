@@ -420,6 +420,65 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
  });
+ it('publishes Grok weekly samples, daily and hourly shares and cycle rankings from gateway receipts',async()=>{
+  const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
+  const {initAccountStatus,cachedAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {saveGrokCredential,grokCliBaseUrl}=await import('../src/services/agents/codex/grok-subscription.js');
+  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
+  const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
+  initAccountUsage();initAccountStatus();
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  const id='provider:fixture',now=Date.now(),timezone=usageTimezone();
+  const start=new Date(now-86400000),end=new Date(now+6*86400000);
+  updateAgentManagement('codex',state=>({...state,providers:[{id:'fixture',name:'Fixture',kind:'responses',enabled:true,
+    fields:{baseUrl:grokCliBaseUrl,codexHome:join(db.dir,'grok'),models:['grok-4.7']}}]}));
+  saveGrokCredential('fixture',{accessToken:'fixture',refreshToken:'fixture',email:'grok@example.invalid',expiresAt:end.getTime()});
+  const source=usageIdentity(getCodexEnvironment(id));
+  const day=usageDay(now,timezone),checkpoint=new Date(now+1000).toISOString();
+  const store=getDb();
+  store.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(id,checkpoint);
+  store.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(id,source);
+  store.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(id);
+  store.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(id);
+  store.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(id,day,timezone);
+  store.prepare('INSERT INTO codex_usage_scan_boundary VALUES(?,?)').run(id,checkpoint);
+  const tokens={input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120};
+  for(const amount of [3,1])store.prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate)
+    VALUES(?,'api',?,?,?,?,'grok-4.7',1,?,?)`).run(id,String(amount),now,'/tmp/project-'+amount,owner.id,JSON.stringify(tokens),JSON.stringify({unit:'USD',amount}));
+  publishUsageCsv(id,{day,timezone,source,checkpoint,quota:[],history:[],current:[]});
+  const upstream=vi.fn(async()=>Response.json({config:{creditUsagePercent:14,currentPeriod:{type:'USAGE_PERIOD_TYPE_WEEKLY',start,end}}}));
+  vi.stubGlobal('fetch',upstream);
+  await collectAccountStatus(id);
+  expect(cachedAccountStatus(id)).toMatchObject({quota:{usedPercent:14,remainingPercent:86,windowDurationMins:10080}});
+  store.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(id,source,'grok@example.invalid',new Date(now-60000).toISOString(),Math.floor(end.getTime()/1000),12);
+  const base='/api/codex/environments/'+id;
+  const read=(suffix:string,cookie=cookies.admin)=>app.inject({url:base+suffix,headers:{cookie}});
+  expect((await read('/grok-allowance')).json().allowance.remainingPercent).toBe(86);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  const range='/insights?from='+day+'&to='+day;
+  try{
+   await usageReports.refreshUsageReports();
+   for(const granularity of ['day','hour']){
+    const report=(await read(range+'&view=periods&granularity='+granularity)).json().usage;
+    expect(report.rows).toMatchObject([{estimated_usd:4,actual_quota:2,tokens:{total_tokens:240}}]);
+   }
+   expect((await read(range)).json().usage.quota_range.unallocated_reasons.no_receipt).toBe(0);
+   const daily=(await read(range+'&dimension=project')).json().usage;
+   expect(daily).toMatchObject({observed:2,rows:[{actual_quota:1.5,children:[{name:'ymchen'}]},{actual_quota:0.5}]});
+   const cycle=(await read('/insights?view=cycle&dimension=user')).json().usage;
+   expect(cycle).toMatchObject({cycle:{used_percent:14},rows:[{name:'ymchen',requests:2,actual_quota:14,estimated_usd:4}]});
+   expect((await read(range+'&dimension=user',cookies.other)).statusCode).toBeGreaterThanOrEqual(403);
+   upstream.mockRejectedValueOnce(Error('offline'));
+   await collectAccountStatus(id);
+   expect(cachedAccountStatus(id)).toMatchObject({stale:true,quota:{usedPercent:14}});
+   expect((await read('/grok-allowance')).json().allowance).toMatchObject({usedPercent:14,stale:true});
+   saveGrokCredential('fixture',{accessToken:'new',refreshToken:'new',email:'another@example.invalid',expiresAt:end.getTime()});
+   expect(cachedAccountStatus(id)).toMatchObject({pending:true,quota:null});
+   upstream.mockRejectedValueOnce(Error('offline'));
+   expect((await read('/grok-allowance')).statusCode).toBe(502);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
  it.each([7,30])('publishes %i-day reset trees and the day total together only to authorized account readers',async days=>{
   const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
   const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
@@ -445,11 +504,16 @@ describe('Codex account environments and platform ACLs',()=>{
     db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
       .run(source,at(s),s<=60?reset:deadline,used);
   }
-  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[49,50].map(s=>
-    [day,at(0),'/data/test/work','gpt-6-astra',s===49?'priority':'default',tokens,1,null,null,at(-660),at(s),String(s)])});
+  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[48,49,50].map(s=>
+    [day,at(0),'/data/test/work','gpt-6-astra',s===49?'priority':'default',tokens,1,null,s===48?'native':'openai',at(-660),at(s),String(s)])});
   const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
   try{
    await usageReports.refreshUsageReports();
+   // An old API request in the same native home must not enter the subscription.
+   for(const granularity of ['day','hour']){
+    const result=await app.inject({url:url+'&granularity='+granularity,headers:{cookie:cookies.admin}});
+    expect(result.json().usage.rows).toMatchObject([{tokens:{total_tokens:240},usd_coverage:{total:2}}]);
+   }
    for(const dimension of ['project','user']){
     const query=url+'&dimension='+dimension;
     const response=await app.inject({url:query,headers:{cookie:cookies.admin}});

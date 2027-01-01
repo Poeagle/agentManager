@@ -16,8 +16,9 @@ import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import {usageDay} from './usage-time.js';
 import {usageMerger} from './subscription-report.js';
 import type {UsageReport} from './usage-reports.js';
+import type {RankingReceipt} from './account-cycle.js';
 
-type Receipt={account:string;at:number;cwd:string;model:string|null;tokens:string;requests:number;estimate:string|null};
+type Receipt={sender:string|null;account:string;at:number;cwd:string;model:string|null;tokens:string;requests:number;estimate:string|null};
 
 // Resolve each original binding independently, even in a merged wallet.
 function receiptPricer(){
@@ -101,7 +102,8 @@ function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:num
 
 // Codex is already in the base report. A Claude bridge receipt supplements
 // the native projection only until its matching message has been indexed.
-export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number,recovered:Record<string,number>={}){
+export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number,recovered:Record<string,number>={},
+  ranking?:Map<string,RankingReceipt[]>){
   const accounts=new Set(ids.filter(id=>id.startsWith('provider:')));
   if(ids.includes('native')&&cachedEngineBalance('native').auth_mode==='api')accounts.add('provider:native');
   if(!accounts.size)return;
@@ -112,22 +114,28 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
   }
   const routes=[...accounts].map(id=>id.slice('provider:'.length));
   const {starts,closed}=apiUsageHistory(routes);
-  const environments=routes.filter(route=>!starts.has(route)).map(claudeEnvironment);
+  const environments=ranking?[]:routes.filter(route=>!starts.has(route)).map(claudeEnvironment);
   const hourAt=localHour(day.timezone);
   const groups=new Map<string,UsageActivity & {date:string;hour:string;cwd:string;models:Map<string|null,Metrics>}>();
   const currency=('api_pricing' in hourly&&hourly.api_pricing?.currency)||codexApiPricing([...accounts][0])?.unit||'USD';
   // Only source failures and truncation affect the entire snapshot. Keep
   // receipt gaps on the same local hour as the corresponding project row.
   const partialHours=new Set<string>();
-  let partial=false;
+  let partial=false,rankingCount=0;
   function add(hour:string,cwd:string,model:string|null,tokens:Metrics['tokens'],requests:number,
-    cost:AgentCostEstimate|null,covered=cost?.amount!=null?requests:0,at?:number,valid=requests){
+    cost:AgentCostEstimate|null,covered=cost?.amount!=null?requests:0,at?:number,valid=requests,sender:string|null=null){
     const date=hour.slice(0,10);
     const usd=cost?.unit==='USD'?cost:null;
     const billed=cost?.unit===currency?cost:null;
-    const metrics:Metrics={tokens,estimated_usd:usd?.amount??null,usd_breakdown:usd?.breakdown,
+    const metrics={tokens,estimated_usd:usd?.amount??null,usd_breakdown:usd?.breakdown,
       usd_coverage:{total:requests,covered:usd?covered:0},credit_coverage:{total:requests,covered:0},
       api_cost:{amount:billed?.amount??null,coverage:{total:requests,covered:billed?covered:0},breakdown:billed?.breakdown}};
+    if(ranking&&at!=null){
+      if(++rankingCount>limit)throw Error('Subscription ranking receipt limit exceeded');
+      const entries=ranking.get(date)??[];
+      entries.push({at,hour,cwd,sender,requests,metrics});
+      ranking.set(date,entries);
+    }
     const incomplete=!cwd||billed?.amount==null||covered<requests||valid<requests||tokens.total_tokens==null;
     for(const bucket of ['',hour]){
       const key=JSON.stringify([date,cwd,bucket]);
@@ -147,26 +155,28 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     const date=hourAt(at).slice(0,10);
     recovered[date]=(recovered[date]??0)+requests;
   }
-  const current=routes.map(route=>({route,from:starts.get(route)??0,until:Number.MAX_SAFE_INTEGER}));
+  const cutoff=ranking&&day.checked_at?Date.parse(day.checked_at)+1:Number.MAX_SAFE_INTEGER;
+  const current=routes.map(route=>({route,from:starts.get(route)??0,until:cutoff}));
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()){
     const price=receiptPricer();
-    const rows=db.prepare(`SELECT account,at,cwd,model,tokens,requests,estimate FROM subscription_receipts j
+    const rows=db.prepare(`SELECT account,at,cwd,model,tokens,requests,estimate,
+      ${ranking?'(SELECT username FROM users WHERE id=j.actor)':'NULL'} sender FROM subscription_receipts j
       WHERE account=? AND identity='api' AND at>=? AND at<? AND ${unindexedGatewayReceipt} ORDER BY at DESC`);
     for(const {route,from,until} of [...current,...closed]){
       for(const row of rows.iterate('provider:'+route,from,until) as Iterable<Receipt>){
         const tokens=JSON.parse(row.tokens);
-        const historical=until!==Number.MAX_SAFE_INTEGER;
+        const historical=until!==cutoff;
         if(historical)countRecovered(row.at,row.requests);
         const cost=historical&&!row.estimate?null:price(row,tokens);
-        add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,cost,undefined,row.at);
+        add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,cost,undefined,row.at,row.requests,row.sender);
       }
     }
   }
-  for(const window of [...closed,...current.filter(item=>item.from>0)]){
-    const agents=window.until===Number.MAX_SAFE_INTEGER?['claude'] as const:['codex','claude'] as const;
+  for(const window of [...closed,...current.filter(item=>ranking||item.from>0)]){
+    const agents=window.until===cutoff?['claude'] as const:['codex','claude'] as const;
     for(const agent of agents){
       for(const row of windowReceipts(window,agent,at=>partialHours.add(hourAt(at)))){
-        if(window.until!==Number.MAX_SAFE_INTEGER)countRecovered(row.at,1);
+        if(window.until!==cutoff)countRecovered(row.at,1);
         add(hourAt(row.at),row.cwd,row.model,row.tokens,1,row.cost,undefined,row.at);
       }
     }

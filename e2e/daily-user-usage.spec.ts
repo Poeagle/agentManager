@@ -1315,33 +1315,42 @@ test('Freehand Grok project usage recovers from an incomplete snapshot after ref
   await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
     {...account,kind:'provider',can_control:true,auth_mode:'grok'},
   ]}}));
+  const reset=Date.now()+3600000;
+  const cycle={start_at:new Date(reset-7*86400000).toISOString(),checked_at:new Date().toISOString(),
+    reset_at:new Date(reset).toISOString(),quota_checked_at:new Date().toISOString(),used_percent:37,remaining_percent:63};
   await page.route('**/api/codex/environments/provider%3Agrok-2/grok-allowance',route=>route.fulfill({json:{allowance:{
-    usedPercent:37,remainingPercent:63,resetsAt:Date.now()/1000+3600,checkedAt:new Date().toISOString(),
+    usedPercent:37,remainingPercent:63,resetsAt:reset/1000,checkedAt:cycle.checked_at,
   }}}));
   let published=false;
-  await page.route('**/api/codex/environments/provider%3Agrok-2/insights?from=*',route=>{
+  await page.route('**/api/codex/environments/provider%3Agrok-2/insights?*',route=>{
     const query=new URL(route.request().url()).searchParams;
     const date=query.get('from');
-    const hour=query.get('granularity')==='hour'?date+'T15:00:00+08:00':undefined;
-    return route.fulfill({json:{usage:{initialized:true,partial:true,timezone:'Asia/Shanghai',checked_at:date+'T15:15:00+08:00',
-      api_pricing:{currency:'USD'},rows:published?[{date,hour,project_name:'Demo Project',cwd:'/fixture',
+    const weekly=query.get('view')==='cycle';
+    const hour=query.get('view')==='periods'?date+'T15:00:00+08:00':undefined;
+    return route.fulfill({json:{usage:{initialized:true,partial:!published,timezone:'Asia/Shanghai',
+      view:query.get('view'),dimension:query.get('dimension'),cycle:weekly&&published?cycle:null,
+      checked_at:date?date+'T15:15:00+08:00':cycle.checked_at,
+      rows:published?[{date,hour,name:'Demo Project',requests:25,actual_quota:weekly?37:1,
         tokens:{input_tokens:722178,cached_input_tokens:670100,output_tokens:20100,total_tokens:742278,reasoning_output_tokens:13800},
-        api_cost:{amount:0.559864,coverage:{total:25,covered:25}},estimated_usd:0.559864,usd_coverage:{total:25,covered:25}}]:[],
+        estimated_usd:weekly?74:0.559864,usd_coverage:{total:25,covered:25}}]:[],
     }}});
   });
   await page.goto('/');
-  const open=page.getByRole('region',{name:'会话对话'}).filter({visible:true}).getByRole('button',{name:/63%.*查看今日项目排名/});
+  const open=page.getByRole('region',{name:'会话对话'}).filter({visible:true}).getByRole('button',{name:/63%.*查看本轮和今日项目排名/});
   await open.click();
-  const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
-  await expect(dialog.getByText('今日项目用量暂时无法确认')).toBeVisible();
-  await expect(dialog.getByText('今天暂无可归属的项目记录')).toHaveCount(0);
+  const dialog=page.getByRole('dialog',{name:/账号项目排名/});
+  await expect(dialog.getByText(/本轮重置时间或用量尚未确认/)).toBeVisible();
+  await dialog.getByRole('button',{name:'今日',exact:true}).click();
+  await expect(dialog.getByText('项目用量暂不可用')).toBeVisible();
   published=true;
   await page.reload();
+  await expect(open).toHaveAccessibleName(/本轮每点额度预估 2.00 USD/);
   await open.click();
   await expect(dialog.getByRole('row',{name:/Demo Project/})).toContainText('742.28K');
-  await expect(dialog.getByRole('row',{name:/平台预估/})).toContainText('0.5599');
+  await dialog.getByRole('button',{name:'今日',exact:true}).click();
+  await expect(dialog.getByRole('row',{name:/Demo Project/})).toContainText('0.56');
   await expect(dialog.getByText(/上游实扣|上游地址|倍率/)).toHaveCount(0);
   await dialog.screenshot({path:info.outputPath('freehand-grok-day.png')});
   await dialog.getByRole('button',{name:'每小时'}).click();
-  await expect(page.getByRole('table',{name:'今日每小时项目明细'}).getByRole('row',{name:/Demo Project/})).toContainText('0.5599');
+  await expect(page.getByRole('table',{name:'今日每小时项目明细'}).getByRole('row',{name:/Demo Project/})).toContainText('742.28K');
 });

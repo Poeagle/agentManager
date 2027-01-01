@@ -230,6 +230,8 @@ export function usageTargetForEnvironments(environments: CodexEnvironment[], gro
     e.kind==='native'?['native']:[]);
   const {starts,closed}=apiUsageHistory(routes);
   const signature=starts.size||closed.length?[createHash('sha256').update(JSON.stringify([[...starts],closed])).digest('hex')]:[];
+  const native=ordered.find(e=>e.kind==='native');
+  if(native)signature.push(cachedEngineBalance(native.id,'upstream',native).auth_mode==='api'?'api':'subscription');
   return {
     key: JSON.stringify([group, ordered.map(environment => [environment.id, usageIdentity(environment)]),...signature]),
     ids: ordered.map(environment => environment.id),

@@ -1050,7 +1050,7 @@ function GrokAllowanceSummary({id}:{id:string}) {
   });
   const allowance=query.data?.allowance;
   if(!allowance) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
-  const stale=query.isError||allowance.resetsAt*1000<=estimatedServerNow();
+  const stale=allowance.stale||query.isError||allowance.resetsAt*1000<=estimatedServerNow();
   const reset=formatDisplayTimestamp(allowance.resetsAt*1000);
   return <span title={`Grok 每周额度剩余 · 已用 ${allowance.usedPercent}% · 重置于 ${reset}`}>
     {metricText(allowance.remainingPercent, quotaColor(allowance.remainingPercent))}%{stale?'（上次）':''}

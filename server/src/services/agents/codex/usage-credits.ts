@@ -64,7 +64,7 @@ export function estimateUsageBreakdown(model:string|null,tier:string|null,tokens
 }
 
 export function usageRateVersion(){
- return ['subscription-reference-v1',pricingSnapshot('codex')?.from??CREDIT_RATE_DATE,pricingSnapshot('openai')?.from??'flat'].join('/');
+ return ['subscription-reference-v1',pricingSnapshot('codex')?.from??CREDIT_RATE_DATE,pricingSnapshot('openai')?.from??'flat',pricingSnapshot('xai')?.from??'flat'].join('/');
 }
 export function usdReferenceRateDate(){
  const snapshot=pricingSnapshot('openai');
@@ -75,7 +75,7 @@ export function usdReferenceRateDate(){
 // The ranking batch and individual quota intervals share this plan.
 export function receiptPlan(model:string|null,tier:string|null,now:number){
  if(!model)return null;
- const api=(!tier||['default','standard','fast','priority'].includes(tier))&&apiTariffAt('openai',model,now,tier);
+ const api=(!tier||['default','standard','fast','priority'].includes(tier))&&apiTariffAt(model.startsWith('grok-')?'xai':'openai',model,now,tier);
  if(api)return {bands:api.bands};
  const rate=creditRate(model),multiplier=speedMultiplier(model,tier,'credits',now);
  return rate&&multiplier!==null?{bands:[{rates:rate.rates}],multiplier,divisor:CREDITS_PER_USD}:null;

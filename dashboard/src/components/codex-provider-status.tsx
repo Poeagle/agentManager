@@ -105,8 +105,9 @@ function useAccountReadings(enabled: CodexEnvironment[], isAdmin: boolean, bindi
 export function grokStatus(name: string, query?: UseQueryResult<GrokAllowanceResponse>) {
   const allowance = query?.data?.allowance;
   if (!allowance) return {title: name + (query?.isPending ? ' · 正在读取每周额度' : ' · 每周额度暂不可用')};
-  const stale = query?.isError || allowance.resetsAt * 1000 <= estimatedServerNow();
+  const stale = allowance.stale || query?.isError || allowance.resetsAt * 1000 <= estimatedServerNow();
   return {
+    stale,
     value: allowance.remainingPercent + '%',
     color: quotaColor(allowance.remainingPercent),
     checkedAt: allowance.checkedAt,
@@ -151,6 +152,14 @@ export function useAccountPages(enabled: CodexEnvironment[], label = 'Codex'): P
   const statuses = useQueries({queries: accounts.map(({id}) => codexAccountStatusOptions(id))});
   const overviews = new Map(accounts.map((provider, index) =>
     [provider.id, accountOverview(label, provider, statuses[index], quotas.get(provider.id))] as const));
+  for (const [id, query] of grokAllowances) {
+    const allowance = query.data?.allowance;
+    const status = grokStatus('Grok', query);
+    overviews.set(id, {group:'Grok', cells:{
+      '周额度剩余': <span title={status.title}>{metricText(status.value ?? (query.isPending ? '读取中…' : '暂不可用'),status.color)}{status.stale && '（上次）'}</span>,
+      '重置时间': allowance ? formatDisplayTimestamp(allowance.resetsAt * 1000) : '—',
+    }});
+  }
   const groups = new Map<string, CodexEnvironment[]>();
   for (const provider of providers) {
     const group = provider.auth_mode === 'api' && provider.balance_group;
@@ -176,7 +185,7 @@ export function useAccountPages(enabled: CodexEnvironment[], label = 'Codex'): P
         ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
         : codexProviderStatus(name, quotas.get(provider.id), balances.get(provider.id)),
     content: <CodexProviderPage provider={provider} providers={provider.auth_mode === 'api' ? members : providers}
-      quotaQuery={quotas.get(provider.id)} allowances={grokAllowances} />,
+      quotaQuery={quotas.get(provider.id)} allowance={grokAllowances.get(provider.id)} />,
     };
   });
 }

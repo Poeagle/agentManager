@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.103.0');
+    expect(contract.version).toBe('7.104.0');
     for (const path of ['/api/scheduled-tasks','/api/scheduled-tasks/:id/run','/api/agent-docs/scheduled-tasks','/api/agent-docs/messages','/api/agent-docs/tabs']) {
       expect(contract.endpoints.find(e=>e.method==='POST'&&e.path===path)?.description).toMatch(/Scheduled prompts.*current permissions.*Result notifications grant no delegation/);
     }
@@ -49,7 +49,7 @@ describe('Agent API contract', () => {
     expect(breakdown?.response?.context).toContain('model_request');
     expect(breakdown?.response?.context).toContain('journal');
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments/:id/insights')?.keywords)
-      .toEqual(expect.arrayContaining(['共享 API Key 全引擎项目用量','Grok 订阅今日项目用量','Gemini 订阅每小时项目用量']));
+      .toEqual(expect.arrayContaining(['共享 API Key 全引擎项目用量','Grok 订阅今日项目用量','Grok 每日额度和每点美元估值','Gemini 订阅每小时项目用量']));
     expect(contract.endpoints.find(e=>e.path==='/api/codex/environments'&&e.method==='GET')?.description).toContain('wallet_key_id');
     for (const agent of ['codex','claude']) {
       const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);

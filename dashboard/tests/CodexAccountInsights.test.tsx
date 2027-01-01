@@ -317,6 +317,7 @@ it.each(['csv','database'] as const)('hides %s storage paths even when expanding
 });
 
 it.each([
+ [0.01993981,4,'0.02 | 4 (0.00498)'],[0.0000194,1,'0.0000194 | 1 (0.0000194)'],
  [1000,20,'1,000.00 | 20 (50)'],[0,20,'0.00 | 20 (0)'],[1000,0,'1,000.00 | 0 (—)'],[0,0,'0.00 | 0 (—)'],
  [null,20,'— | 20 (—)'],[1000,null,'1,000.00 | — (—)'],[null,null,''],[1,.0001,'1.00 | 0.0001 (10,000)'],
 ] as const)('combines dollar estimate %s and quota %s without fabricating a ratio',async(amount,quota,expected)=>{

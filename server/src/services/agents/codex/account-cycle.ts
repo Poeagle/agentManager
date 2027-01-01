@@ -8,7 +8,7 @@ import {accountSenders,accountSenderVersions} from './daily-ledger.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
 import {getDb} from '../../../db/index.js';
 import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/account-metrics.js';
-import {cachedAccountStatus} from './account-status.js';
+import {cachedAccountStatus,isGrokSubscription} from './account-status.js';
 import {addBreakdown,usageDirectoryPresenter,usageIdentity} from './account-usage.js';
 import {getCodexEnvironment} from './environments.js';
 import {engine} from '../usage-native.js';
@@ -19,7 +19,7 @@ import {usageReportPageSize} from './usage-blocks.js';
 export type RankingDay={start_ms?:number;end_ms?:number;date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
 export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:RankingDimension;secondary?:RankingDimension;day?:RankingDay};
 // Invalidate both the startup snapshot and saved closed-day totals when ranking fields change.
-export const rankingRulesVersion='shared-subscription-5';
+export const rankingRulesVersion='shared-subscription-6';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
 // Account reports also cover CLI users who have no platform identity.
@@ -46,7 +46,7 @@ function currentCycle(account:string) {
   const quota=status.quota;
   const reset=quota?.resetsAt*1000,start=reset-quota?.windowDurationMins*60000;
   const now=Date.now();
-  if(environment.kind==='provider'||!status.checked_at||!status.account?.email||
+  if((environment.kind==='provider'&&!isGrokSubscription(environment))||!status.checked_at||!status.account?.email||
      !(start<=now&&now<reset&&start<=Date.parse(status.checked_at))||!Number.isSafeInteger(quota.windowDurationMins)||quota.windowDurationMins<6*1440)
     return null;
   const identity=usageIdentity(environment);
@@ -86,7 +86,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
       ) THEN 1 ELSE 0 END allow_directory,l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
     FROM ${day&&accountIndex(db.name)?'usage_dated':'codex_usage_records'} l
     LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
-    WHERE l.account=@account AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
+    WHERE l.account=@account AND (@account<>'native' OR l.provider IS NOT 'native') AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
       AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
     .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<Receipt>;
 }
@@ -445,9 +445,12 @@ function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,e
 
 // The worker owns all scans and pricing. Only compact, immutable trees and
 // partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
+export type RankingReceipt={cwd:string;at:number;hour:string;sender:string|null;requests:number;
+  metrics:Pick<AccountRankingRow,'tokens'|'estimated_usd'|'usd_breakdown'|'usd_coverage'>;
+  customerName?:string;customer_key_id?:string|null};
 export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,preview?:ReturnType<typeof dailyManifest>,
   timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number;historyMs?:number;closedDays?:number;closedRows?:number},
-  shared?:import('./subscription-report.js').SubscriptionReport):RankingIndex{
+  shared?:{receipts:(date:string)=>Iterable<RankingReceipt>;revisions?:Map<string,string>}):RankingIndex{
   const weekly=currentCycle(account),directory=usageDirectoryPresenter();
   const db=getDb(),dates:RankingIndex['dates']={};
   const cycleStart=weekly?.cycle.start_at;
@@ -527,7 +530,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
         :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
       // Before gateway accounting the signature had no receipt revision.
       // Preserve those immutable days until a shared request actually lands.
-      const revision=shared?.revisions.get(date);
+      const revision=shared?.revisions?.get(date);
       const fields=[date>=openDate,day.observed,day.accountUsd,day.partial,change];
       if(revision==null&&prior?.signature===JSON.stringify([context,file,...fields]))return prior.signature;
       return JSON.stringify([context,file,revision,...fields]);
@@ -543,7 +546,8 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     }
     signature=signatureFor();
     const extra=sharedFacts(date);
-    const rows=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
+    const raw=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
+    const rows=account==='native'&&raw?.some(row=>row[8]==='native')?raw.filter(row=>row[8]!=='native'):raw;
     let orders!:Orders,part:Fact[]=[],hours:Fact[]|null=null;
     if(rows?.length&&rows.every(row=>row.length===12)){
       const senderStart=performance.now();

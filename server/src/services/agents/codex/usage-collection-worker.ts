@@ -37,6 +37,7 @@ async function run(job: UsageJob) {
   if(job.kind!=='collect'||job.options){
     refreshStoredPricing('codex');
     refreshStoredPricing('openai');
+    refreshStoredPricing('xai');
   }
   switch (job.kind) {
     case 'collect':

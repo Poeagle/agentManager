@@ -269,7 +269,7 @@ it('reads the weekly Grok allowance and refreshes a rejected token once', async 
   expect(parseGrokAllowance({
     config: { creditUsagePercent: 37.2, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', end: '2026-12-31T00:00:00Z' } },
   }, '2026-12-24T00:00:00.000Z')).toEqual({
-    usedPercent: 37, remainingPercent: 63, resetsAt: Date.parse('2026-12-31T00:00:00Z') / 1000, checkedAt: '2026-12-24T00:00:00.000Z',
+    usedPercent: 37.2, remainingPercent: 62.8, resetsAt: Date.parse('2026-12-31T00:00:00Z') / 1000, checkedAt: '2026-12-24T00:00:00.000Z',
   });
   expect(() => parseGrokAllowance({ config: { creditUsagePercent: 120, currentPeriod: { end: '2026-12-31T00:00:00Z' } } }, 'now')).toThrow('无法识别');
   const db = createTestDatabase();

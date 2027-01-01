@@ -72,6 +72,10 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，按项目展开用户。
 
+查 Grok 订阅周额度，用 `codex_account.list` 找到 `auth_mode=grok` 的账号，传 `{"action":"call","resource":"codex_account","operation":"grok_allowance","path_params":{"id":"provider:<providerId>"}}`。需要 Agent API 读取和该账号使用权限。`allowance.usedPercent` 和 `remainingPercent` 是官方本轮百分比，`resetsAt` 为重置时间（Unix 秒）。后台每分钟采样，首次无缓存时同步读取。`stale=true` 表示上次读数，核对 `checkedAt`。无权限或账号不存在时返回 403 或 404，无可用样本时返回 502。
+
+管理员查 Grok 每日额度和每点美元估值，用同一账号调用 `codex_account.insights`，传 `query={"view":"periods","granularity":"day","from":"2027-01-01","to":"2027-01-01"}`，日期换成目标日期。每小时改用 `hour`。`actual_quota` 来自同一身份、同一周期的有效样本差值，单位为百分点。缺失时保留未知。只在点数为正时用同期 `estimated_usd` 除以点数，核对 `usd_coverage` 和 `partial`。订阅估价按平台可计价请求计算。Codex 本机订阅排除已识别的旧本机 API Key 回执。查项目和用户按下方本轮或单日排名示例操作。
+
 查 Grok 或 Gemini 订阅今日项目用量，在 `codex_account.list` 中按 `auth_mode` 和绑定找到账号，沿用下方 `codex_account.insights` 示例。查全天时省略 `granularity`，按小时传 `hour`，两者都省略 `dimension`。`api_cost.amount` 是平台预估。Freehand、Pi、OpenCode 和 dsh 的新请求按请求开始时间记账，旧会话可核验的结算统计按整轮开始时间补记，缺失时用结算时间。`insights` 和 `group_insights` 按所选时段判断网关和 Claude 回执的计价、Token 和项目归属缺口。采集未完成、日期缺失或快照截断会影响整个报表。`usage.partial=true` 且项目行为空时，用量待确认。
 
 查共享 API Key 全引擎项目用量，先在 `codex_account.list` 定位授权的 API 环境。下例将 `ENV_ID` 换成该环境的 id，日期换成目标本地日。省略 `dimension`，翻页沿用 `usage.version`。同一项目按顶层行汇总 `usd_coverage.total` 和 Token，模型子行不重复相加。同一上游、同一凭据的已授权 Codex 新旧绑定按请求去重，`sources` 可含多个来源。例如旧 `native` 合入共享 Key 后，只查共享 Key 一次，勿再加旧绑定总数。上游账号合并用 `codex_account.group_insights`。上游钱包总量可能包含没有本地项目证据的请求。
@@ -82,7 +86,7 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 核对共享订阅跨引擎用量时，先用 `codex_account.list` 找到订阅账号 ID。用下方同一日的项目或用户排名示例，将 `native` 换成该 ID。只加顶层行的 `requests` 和 `tokens.total_tokens`，其中已含 Codex 原生及 Claude Code、OpenCode、dsh、Pi 和 Freehand 通过共享订阅网关的回执。历史补记仅涵盖仍有绑定和已保存统计的 OpenCode、dsh、Pi 轮次，按整轮计数，不能据此还原逐笔时间。缺少采样时，`observed` 为 null。
 
-查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 订阅账号。传 `view=cycle`，可附加分组和分页参数。按 `cycle.start_at`（下次重置减去账号返回的额度窗口时长，例如 7 天或 30 天）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
+查账号本轮重置后项目排名，管理员用 `codex_account.insights`，仅限可访问的单个 Codex 或 Grok 订阅账号。传 `view=cycle`，可附加分组和分页参数。按 `cycle.start_at`（下次重置减去账号返回的额度窗口时长，例如 7 天或 30 天）到 `checked_at` 的请求时间汇总。账号已用 `used_percent` 和剩余 `remaining_percent` 取自 `quota_checked_at` 的采样，`reset_at` 为下次重置。项目 `actual_quota` = 本轮 used_percent × 项目本轮预估金额 ÷ 账号本轮全部已计价金额，先分配再分页。缺失值保留 null。cycle 为 null 时无法确认本轮，勿以今日用量代替。检查 partial、cycle.stale 和 usd_coverage。续页带 version 与 offset，409 时从首页重读。
 
 ```json
 {"action":"call","resource":"codex_account","operation":"insights","path_params":{"id":"native"},"query":{"view":"cycle","limit":10},"select":["usage.cycle","usage.rows.name","usage.rows.requests","usage.rows.tokens","usage.rows.estimated_usd","usage.rows.usd_coverage","usage.rows.actual_quota","usage.partial","usage.version","usage.next_offset"]}

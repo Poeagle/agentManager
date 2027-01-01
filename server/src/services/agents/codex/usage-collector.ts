@@ -1,6 +1,6 @@
 import {setTimeout as wait} from 'node:timers/promises';
 import {restoreUsageArchive} from './usage-archive.js';
-import { collectAccountStatus, notifyAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
+import { collectAccountStatus, isGrokSubscription, notifyAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
 import { initAccountUsage } from './account-usage.js';
 import { refreshCodexLaunchCatalogs } from './controls.js';
 import { allCodexEnvironments } from './environments.js';
@@ -73,7 +73,7 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
   const stopQuota = scheduleCollection(signal, async () => {
     // The update invalidates every visible quota card. Notify once after
     // the batch instead of refetching all cards for every account.
-    const accounts = allCodexEnvironments().filter(e => e.enabled && e.kind !== 'provider');
+    const accounts = allCodexEnvironments().filter(e => e.enabled && (e.kind !== 'provider' || isGrokSubscription(e)));
     let changed = false;
     const markChanged = () => { changed = true; };
     const queue = accounts.values();

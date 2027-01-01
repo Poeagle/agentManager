@@ -8,9 +8,8 @@ import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js'
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {sharedKeyAccounts,readAccountRanking,readUsageRankings,readUsageReport,refreshUsageReports,usageReportPageSize,usageTargetForEnvironments} from '../services/agents/codex/usage-reports.js';
-import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
+import {collectAccountStatus,isGrokSubscription,cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
-import {readGrokAllowance} from '../services/agents/codex/grok-subscription.js';
 import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentTabs,environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -113,8 +112,11 @@ async function accountReport(req:import('fastify').FastifyRequest,reply:import('
  let encoded:string|undefined;
  if(options.since&&target.group)return reply.code(400).send({error:'仅单个账号支持按日期增量读取'});
  if(view==='cycle'&&target.group)return reply.code(400).send({error:'本轮排名仅适用于单个订阅账号'});
- if(dimension&&(target.group||getCodexEnvironment(target.ids[0]).kind==='provider'||cachedEngineBalance(target.ids[0]).auth_mode==='api'))
-   return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});
+ if(dimension){
+   const environment=getCodexEnvironment(target.ids[0]);
+   const allowed=environment.kind==='provider'?isGrokSubscription(environment):cachedEngineBalance(environment.id,'upstream',environment).auth_mode!=='api';
+   if(target.group||target.ids.length!==1||!allowed)return reply.code(400).send({error:'分层排名仅适用于单个订阅账号'});
+ }
  const usage=view==='cycle'||dimension?readAccountRanking(target,{dimension,secondary,date:options.from,start_ms:options.start_ms,end_ms:options.end_ms,limit:options.limit,offset:options.offset}):
    view==='rankings'?await readUsageRankings(target,granularity,options):
    await readUsageReport(target,granularity,{...options,view,metadataOnly,encodedRows:json=>{encoded=json;}});
@@ -282,13 +284,17 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string}}>('/codex/environments/:id/grok-allowance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const environment=visibleCodexEnvironments(req.user!.id).find(item=>item.id===req.params.id&&item.kind==='provider'&&item.enabled);
-  if(!environment?.provider)return reply.code(404).send({error:'Grok 订阅不存在或无权访问'});
+  if(!environment||!isGrokSubscription(environment))return reply.code(404).send({error:'Grok 订阅不存在或无权访问'});
   reply.header('Cache-Control','private, no-store');
-  try{return {allowance:await readGrokAllowance(environment.provider)};}
-  catch(error){
-   const status=Number((error as {statusCode?:number}).statusCode);
-   return reply.code(status===404?404:502).send({error:error instanceof Error?error.message:'读取 Grok 订阅额度失败'});
+  if(cachedAccountStatus(environment.id).pending){
+   await collectAccountStatus(environment.id);
+   if(!stillAuthorizedRead(req)||!userHasPermission(req.user!.id,'agent_api')||!canUseEnvironment('codex',environment.id,req.user!.id))
+    return reply.code(403).send({error:'账号访问权限已变更'});
   }
+  const {quota}=cachedAccountStatus(environment.id);
+  if(!quota)return reply.code(502).send({error:'读取 Grok 订阅额度失败'});
+  const {usedPercent,remainingPercent,resetsAt,checkedAt,stale}=quota;
+  return {allowance:{usedPercent,remainingPercent,resetsAt,checkedAt,stale}};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/quota',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

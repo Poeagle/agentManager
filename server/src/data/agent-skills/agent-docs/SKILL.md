@@ -36,7 +36,7 @@ MCP 清单保留动作和字段，已知参数可直接调用。参数不确定�
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 查 `user.features` 或 `agent.grant`，Engine 权限和共享 Key 绑定查 `user.codex_accounts`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |
 | 手机切换用户 | [本机登录](references/usage.md#本机登录) | 仅用户在网页操作 |
-| 余额、额度和用量 | `agents.meter` 查上下文和近期协作验收。[当前原生会话预估金额](references/sessions.md)查 `session.controls` 的 `usage.costs`。 [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Grok 和 Gemini 订阅项目用量、共享 API Key 全引擎项目用量与新旧绑定去重、按小时查询项目和用户用量、项目占比活跃时间、Claude 钱包与项目、平台用户、模型 API 转发、工作目录归属、项目占比和加速请求占比（分钟快照）](references/usage.md) | 单个 agent 查 `conversation.usage_report`，核对账号、时间范围和采集状态 |
+| 余额、额度和用量 | `agents.meter` 查上下文和近期协作验收。[当前原生会话预估金额](references/sessions.md)查 `session.controls` 的 `usage.costs`。 [Codex 消费 Credits 和重置卡](references/credits.md) · [今日用量、Grok 每日额度和每点美元估值、Grok 和 Gemini 订阅项目用量、共享 API Key 全引擎项目用量与新旧绑定去重、按小时查询项目和用户用量、项目占比活跃时间、Claude 钱包与项目、平台用户、模型 API 转发、工作目录归属、项目占比和加速请求占比（分钟快照）](references/usage.md) | 单个 agent 查 `conversation.usage_report`，核对账号、时间范围和采集状态 |
 | 导出对话样式的 Mermaid、SVG 或 Markdown 表格 | [渲染与下载](references/files.md#图表渲染) | 核对实际像素并及时下载 |
 | 项目待办、平台配置或其他操作 | 查待办用 `platform_api.call` 传 `resource=project_task` 和 `operation=list`。用 `discover` 查契约。[调用](references/api.md) · [会话与启动提示词](references/sessions.md) · [文件](references/files.md) · [WebSocket、命令详情与网页预热提示](references/socket.md) | 读回目标和实际生效状态，独立调用可用 [批量操作](references/mcp.md#批量并行调用) |
 

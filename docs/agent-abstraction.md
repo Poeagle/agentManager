@@ -115,6 +115,10 @@ Claude Code 通过共享账号启动空白新会话时可提前打开空输入�
 
 在本机通过 localhost 或 127.0.0.1 打开管理页，新增 Codex Provider 并选择 Grok 订阅。平台临时监听本机授权回调，收到匹配的授权结果后关闭监听。远程浏览器或端口被占用时可手动粘贴授权后的完整地址。取消登录、关闭对话框或会话超时会释放临时资源。只有发起授权的设置写入者可以预览与保存。预览使用上游返回的模型列表，保存时校验启用范围和默认模型，再创建 Provider、启动 Engine 并密封保存凭证。
 
+Grok 订阅与 Codex 登录账号共用分钟采样和分摊报表。Grok 适配器读取 `/v1/billing?format=credits` 返回的周窗口、重置时间和 `config.creditUsagePercent`，按历史目录和登录身份核验。读取失败时保留上次成功读数并标记过期。日、小时消耗使用同一窗口内有效样本的增量，缺少采样时保持未知。本轮排名使用整个窗口的官方已用百分比。网关和原生回执按项目、用户聚合，按同期已估价美元金额占比分摊，每点估值为同期金额除以正的额度百分点。平台外消费、采样缺口或缺价会影响估值。
+
+本机 Codex 登录和 API Key 可复用同一个历史目录。订阅报表根据逐笔路由排除 `provider=native` 的本机 API 回执，按认证方式隔离缓存。保留原始回执供旧 Key 按换绑时间核对。
+
 ### Codex 的 Gemini 订阅接入
 
 Google One 和 Gemini Code Assist 共用一次 Google 登录。登录客户端从本机已安装的 Gemini CLI 读取，也可以用 GEMINI_OAUTH_CLIENT_ID 和 GEMINI_OAUTH_CLIENT_SECRET 覆盖。这两项不写入仓库。授权回调是本机 `127.0.0.1:56122/oauth2callback`。平台密封保存刷新令牌、Code Assist 项目和等级。模型优先来自 `fetchAvailableModels`。该接口拒绝时，改用账号配额里的模型标识。

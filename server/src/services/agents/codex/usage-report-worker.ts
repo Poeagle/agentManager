@@ -7,8 +7,9 @@ import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
 import { subscriptionReport } from './subscription-report.js';
 import { usageStoredTimezone } from './usage-time-migration.js';
-import { buildAccountUsageReports, cachedGroupUsage, unavailableUsage, usageIdentity } from './account-usage.js';
-import { applyProjectActivity, buildRankingIndex } from './account-cycle.js';
+import { isGrokSubscription } from './account-status.js';
+import { applyReportQuota, buildAccountUsageReports, cachedGroupUsage, unavailableUsage, usageIdentity } from './account-usage.js';
+import { type RankingReceipt, applyProjectActivity, buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { reportTransfer, reportRules, rankingDays, type ReportResult, expandReport, packReport, reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
@@ -78,7 +79,14 @@ async function build(targets:ReportTarget[]) {
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
         const recovered:Record<string,number>={};
-        next.partialHours=appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit,recovered);
+        const gateway=!combined&&isGrokSubscription(getCodexEnvironment(id))?new Map<string,RankingReceipt[]>():undefined;
+        next.partialHours=appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit,recovered,gateway);
+        if(gateway){
+          // Subscription usage can arrive entirely through the gateway. Allocate
+          // each period only after all routes have contributed their receipts.
+          for(const report of [next.day,next.hour])if('quota_hours' in report)
+            applyReportQuota(report,report===next.hour,report.rows.length>=reportSnapshotRowLimit);
+        }
         if(Object.keys(recovered).length)next.recovered=recovered;
         if(apiOnly&&!next.day.initialized)return undefined;
         if(preview&&(next.day.checked_at!==preview.checkpoint||next.hour.checked_at!==preview.checkpoint))
@@ -87,9 +95,10 @@ async function build(targets:ReportTarget[]) {
            next.day.checked_at===next.hour.checked_at&&next.day.checked_at===context.checkpoint)
           next.restoreContext=context.digest;
         usage=performance.now();
-        if(!combined&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
+        if(gateway||!combined&&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api'){
           const days=rankingDays(next);
-          next.hierarchy=buildRankingIndex(id,days,previous?.hierarchy,preview,timings,shared);
+          const receipts=gateway?{receipts:(date:string)=>gateway.get(date)??[]}:shared;
+          next.hierarchy=buildRankingIndex(id,days,gateway?undefined:previous?.hierarchy,preview,timings,receipts);
           applyProjectActivity(next.hierarchy,next.day.rows,next.hour.rows);
         }
         ranked=performance.now();

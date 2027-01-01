@@ -27,7 +27,7 @@ export const ledgerMatch=(account='@account')=>`l.account=${account} AND l.event
 
 // Count the intersection once. The session receipt is evidence for the
 // ledger entry, never a second contribution to the account total.
-export function accountSources(account:string,total:number){
+export function accountSources(account:string,total:number,subscription=true){
   const db=registerUsageLedger(getDb());
   const platform=db.prepare(`WITH today AS MATERIALIZED (
       SELECT s.source,s.native_id FROM session_statistics_sources s
@@ -38,6 +38,7 @@ export function accountSources(account:string,total:number){
       FROM proven p JOIN today s USING(source)
       CROSS JOIN ${schema}.statistics_receipts r ON r.source=p.source AND r.input_id=p.message AND r.inherited IS NOT 1
       JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
+        ${subscription&&account==='native'?"AND l.provider IS NOT 'native'":''}
         AND (l.metadata->>'$._turn' IS NULL OR l.metadata->>'$._turn'=p.turn)
       `).join(' UNION ALL ')}
     ), matched AS (
@@ -80,6 +81,7 @@ export function prepareQuotaMatch(db:Database.Database,scope:{bindings:string;vi
     FROM eligible s CROSS JOIN ${receipts} r USING(source)
     ${daily?dailyAttribution:''}
     CROSS JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
+      AND (@account<>'native' OR l.provider IS NOT 'native')
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end
       AND ${daily?`(${dailyActor('s')})=@owner
         AND (l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn)`

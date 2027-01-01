@@ -37,12 +37,15 @@ function CodexAccount({session, phone, user, id:binding}: {id:string; session:Se
   const provider = providers[0];
   const id = provider?.id ?? binding;
   const quota = quotas.get(id);
+  const allowance = grokAllowances.get(id);
+  const weekly = allowance?.data?.allowance;
+  const reading = weekly ? {...weekly, windowDurationMins:10080, planType:null} : quota?.data?.quota;
+  const subscription = provider?.auth_mode === 'grok' || provider?.auth_mode === 'account' && provider.kind !== 'provider';
   const details = isAdmin && !permissions.isError && hasPermission(permissions.data, 'agent_api') &&
-    !query.isError && provider?.auth_mode === 'account' && provider.kind !== 'provider';
-  const pointAmount = useCyclePointAmount(id, details && !quota?.isError ? user.id : undefined, quota?.data?.quota);
+    !query.isError && subscription;
+  const pointAmount = useCyclePointAmount(id, details && !quota?.isError && !allowance?.isError ? user.id : undefined, reading);
   if (!provider) return <SessionAccountStatus session={session} phone={phone} />;
   const balance = balances.get(id);
-  const allowance = grokAllowances.get(id);
   const status = provider.auth_mode === 'grok'
     ? grokStatus(provider.name, allowance)
     : provider.auth_mode === 'gemini'
@@ -56,11 +59,11 @@ function CodexAccount({session, phone, user, id:binding}: {id:string; session:Se
   return <SessionAccountStatus session={session} phone={phone} report={{
     walletFailed:keyBalances.get(id)?.isError,
     wallet:keyBalances.get(id)?.isError ? undefined : keyBalances.get(id)?.data,
-    id,quota:quota?.data?.quota,mode:provider.auth_mode==='account'?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
+    id,quota:reading,mode:subscription?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
   }} status={{
     ...status, value, pointAmount, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
-    {!phone && details && <SubscriptionCredits id={id} />}
+    {!phone && details && provider.auth_mode === 'account' && <SubscriptionCredits id={id} />}
   </SessionAccountStatus>;
 }
 

@@ -38,7 +38,7 @@ function resetRequestId() {
 const summaryTokenCount=new Intl.NumberFormat('en-US',{notation:'compact',minimumFractionDigits:2,maximumFractionDigits:2});
 const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
 const time=(value:number|null)=>value===null?'未提供':formatDisplayTimestamp(value*1000);
-export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false,inOverview=false}:{inOverview?:boolean;id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
+export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,allowanceQuery,supportsResetCards=true,canRebuild=false,inOverview=false}:{inOverview?:boolean;id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;allowanceQuery?:Pick<UseQueryResult,'isFetching'|'refetch'>;supportsResetCards?:boolean;canRebuild?:boolean}){
  const apiMode=!!groupId||!!apiOverview;
  const [tab,setTab]=useState<'usage'|'analysis'|'cards'>('usage');
  const base='/codex/environments/'+encodeURIComponent(id);
@@ -58,7 +58,8 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  const rebuildState=usage.data?.rebuild;
  const options=codexAccountStatusOptions(id);
  const resetKey=options.queryKey;
- const resets=useQuery({...options,enabled:!apiMode});
+ const showCards=!apiMode&&supportsResetCards;
+ const resets=useQuery({...options,enabled:showCards});
  const redemption=useMutation({
   mutationFn:({email,requestId}:{email:string;requestId:string;storageKey:string})=>fetchJSON<ResetResult>(base+'/reset-credits/redeem',{
    method:'POST',
@@ -95,13 +96,14 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  const refresh=()=>{
   void usage.refetch();
   if(!apiMode){
-   void resets.refetch();
+   if(showCards)void resets.refetch();
+   void allowanceQuery?.refetch();
    void quotaQuery?.refetch();
   }
  };
  const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button>
   <button aria-selected={tab==='analysis'} onClick={()=>setTab('analysis')}>用量分析</button>
-  {!apiMode&&<button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button>}</nav>;
+  {showCards&&<button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button>}</nav>;
  const weeklyQuota=quotaQuery?.data?.quota;
  const header=!apiMode&&<div className="ci-header-details">
   <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>
@@ -135,7 +137,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
     </span>
    </section>
   </div>
-  <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching||quotaQuery?.isFetching}><RefreshCw size={14}/>刷新缓存</button>
+  <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching||quotaQuery?.isFetching||allowanceQuery?.isFetching}><RefreshCw size={14}/>刷新缓存</button>
  </div>;
  const actions=canRebuild&&<>
       <button type="button" className="ci-button" disabled={usage.isPending||usage.data?.usage.report_pending||rebuild.isPending||rebuildState?.state==='running'}
@@ -148,7 +150,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  return <div className="codex-insights">
    {header}
    {apiMode?apiOverview?.(estimate):resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}
-   {tab==='cards'?<section aria-label="重置卡" className="ci-section">
+   {showCards&&tab==='cards'?<section aria-label="重置卡" className="ci-section">
     <div className="ci-toolbar ci-reset-actions">{tabs}
      <h4>重置卡：{resets.isPending?'读取中…':cards?`${cards.availableCount} 张`:'未提供'}</h4>
      <button type="button" className="ci-button" onClick={redeem} disabled={redemption.isPending||!accountEmail||(!pendingAttempt&&!cards?.availableCount)}>

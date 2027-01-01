@@ -51,7 +51,7 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
     if(!covered||!(Date.parse(covered)>=end))item.reason='pending';
     else if(!batch.length)item.reason='no_receipt';
     if(engine&&!item.reason){
-      const prices=batch.map(e=>[e.hour,estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens))]);
+      const prices=batch.map(e=>[e.hour,e.estimatedUsd??estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens))]);
       const result=JSON.parse(engine.intervalWeights(JSON.stringify(prices),change)) as Pick<Interval,'hours'|'weight'>|null;
       if(result){yield {...item,...result};continue;}
       item.reason='unknown_weight';
@@ -59,7 +59,7 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
     const weights=new Map<string,number>();
     let total=0;
     if(!item.reason)for(const e of batch){
-      const value=estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens));
+      const value=e.estimatedUsd??estimateUsageUsd(e.model,e.tier,JSON.parse(e.tokens));
       if(value==null||!Number.isFinite(value)||value<0||!e.hour){item.reason='unknown_weight';break;}
       const key=e.hour;
       total+=value;
@@ -76,11 +76,35 @@ export function* computeIntervals(samples:QuotaSample[],events:Iterable<QuotaEve
   }
 }
 
-function timed(account:string,first:string,last:string,timezone:string){
-  return getDb().prepare(`SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
-    WHERE account=? AND day BETWEEN ? AND ?
+function* timed(account:string,first:string,last:string,timezone:string):Generator<QuotaEvent>{
+  const db=getDb();
+  const native=db.prepare(`SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
+    WHERE account=? AND (account<>'native' OR provider IS NOT 'native') AND day BETWEEN ? AND ?
       AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?)
-    ORDER BY julianday(at)`).iterate(account,usageDay(Date.parse(first),timezone),usageDay(Date.parse(last),timezone),first,last) as Iterable<QuotaEvent>;
+    ORDER BY julianday(at)`).iterate(account,usageDay(Date.parse(first),timezone),usageDay(Date.parse(last),timezone),first,last) as IterableIterator<QuotaEvent>;
+  if(!account.startsWith('provider:')||!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()){
+    yield* native;
+    return;
+  }
+  // A bridge request is recorded once in this journal even after Claude indexes
+  // the reply. Merge chronologically so a minute crossing midnight splits correctly.
+  const gateway=db.prepare(`SELECT at,cwd,model,tokens,
+    CASE WHEN estimate->>'$.unit'='USD' THEN estimate->>'$.amount' END estimatedUsd
+    FROM subscription_receipts WHERE account=? AND identity='api' AND at>? AND at<=? ORDER BY at`)
+    .iterate(account,Date.parse(first),Date.parse(last)) as Iterable<{at:number;cwd:string;model:string|null;tokens:string;estimatedUsd:number|null}>;
+  const hourAt=localHour(timezone);
+  let next=native.next();
+  try{
+    for(const row of gateway){
+      while(!next.done&&Date.parse(next.value.at)<=row.at){
+        yield next.value;
+        next=native.next();
+      }
+      const hour=hourAt(row.at);
+      yield {...row,at:new Date(row.at).toISOString(),day:hour.slice(0,10),hour,tier:null,estimatedUsd:row.estimatedUsd??undefined};
+    }
+    while(!next.done){yield next.value;next=native.next();}
+  }finally{native.return?.();}
 }
 
 // Reopen the first affected pair, including the sample immediately before a

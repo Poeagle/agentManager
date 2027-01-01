@@ -378,17 +378,18 @@ export function parseGrokAllowance(value: unknown, checkedAt: string): GrokAllow
     ? (value as { config?: unknown }).config : undefined;
   const body = config && typeof config === 'object' && !Array.isArray(config) ? config as {
     creditUsagePercent?: unknown;
-    currentPeriod?: { end?: unknown };
+    currentPeriod?: { type?: unknown; end?: unknown };
   } : {};
   const used = body.creditUsagePercent;
   const end = body.currentPeriod?.end;
   const resetsAt = typeof end === 'string' ? Math.floor(Date.parse(end) / 1000) : NaN;
-  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100 || !Number.isFinite(resetsAt)) {
+  if ((body.currentPeriod?.type != null && body.currentPeriod.type !== 'USAGE_PERIOD_TYPE_WEEKLY') ||
+      typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100 || !Number.isFinite(resetsAt)) {
     throw oauthError(502, 'Grok 订阅额度响应无法识别');
   }
   return {
-    usedPercent: Math.round(used),
-    remainingPercent: Math.max(0, 100 - Math.round(used)),
+    usedPercent: used,
+    remainingPercent: Number((100 - used).toFixed(8)),
     resetsAt,
     checkedAt,
   };

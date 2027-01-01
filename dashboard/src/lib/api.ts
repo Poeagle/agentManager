@@ -1268,7 +1268,7 @@ export interface ScheduledTaskRun {
   completed_at: string | null;
 }
 
-export interface GrokAllowanceResponse {allowance:{usedPercent:number;remainingPercent:number;resetsAt:number;checkedAt:string}}
+export interface GrokAllowanceResponse {allowance:{stale?:boolean;usedPercent:number;remainingPercent:number;resetsAt:number;checkedAt:string}}
 export interface AgentQuotaResponse {quota:AgentWeeklyQuota|null;reason?:'not_applicable';message?:string}
 export interface AgentWeeklyQuota {
   stale?: boolean;

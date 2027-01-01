@@ -4,7 +4,7 @@ import {queryOptions,useQuery} from '@tanstack/react-query';
 import {useEffect,useReducer} from 'react';
 import type {AccountRankingRow} from '../../../server/src/shared/account-metrics';
 import type {UsageResponse} from './ProviderUsageReport';
-import {usdPerQuotaPoint} from './usage-report-data';
+import {quotaDollars,usdPerQuotaPoint} from './usage-report-data';
 import {estimatedServerNow} from '../lib/display-clock';
 import {api,fetchJSON,type AgentWeeklyQuota} from '../lib/api';
 
@@ -63,5 +63,5 @@ export function useCyclePointAmount(id:string, userId:string|undefined, quota?:A
       cycle.used_percent!==quota.usedPercent || !row || usage.error || usage.report_pending) return;
   const rate = usdPerQuotaPoint(row);
   if (rate==null || !Number.isFinite(rate) || rate<=0) return;
-  return rate.toFixed(2);
+  return quotaDollars(rate,rate.toFixed(2));
 }

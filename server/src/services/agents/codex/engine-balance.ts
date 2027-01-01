@@ -260,8 +260,7 @@ export async function collectEngineBalance(id:string,round?:WalletRound):Promise
 }
 // Preserve the URL identity of collected history and pricing. Only wallet reports
 // partition an upstream by account. Never write the derived key into the cache.
-export function cachedEngineBalance(id:string,scope:'wallet'|'upstream'='wallet'):Cached{
- const environment=getCodexEnvironment(id);
+export function cachedEngineBalance(id:string,scope:'wallet'|'upstream'='wallet',environment=getCodexEnvironment(id)):Cached{
  const provider=sourceProvider(environment);
  initEngineBalance();
  const row=getDb().prepare('SELECT data FROM codex_engine_balance WHERE id=? AND identity=?').get(id,sourceIdentity(id,environment,provider)) as {data:string}|undefined;

@@ -553,7 +553,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
 // Re-run after merging reused dates. Quota can advance even without new receipts.
-function applyReportQuota(report:{rows:(Metrics & {date:string;hour?:string|null;models:Metrics[]})[];
+export function applyReportQuota(report:{rows:(Metrics & {date:string;hour?:string|null;models:Metrics[]})[];
  quota_hours?:QuotaHour[];quota_range?:{identity_changes?:number;start:string|null}},hourly:boolean,truncated:boolean){
  const samples=truncated||report.quota_range?.identity_changes?[]:report.quota_hours??[];
  if(usageEngine&&report.rows.every(r=>r.models.length)){
@@ -665,6 +665,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
  const now=Date.now(),rateAt=new Date(now).toISOString();
  const pricing=codexApiPricing(id,id==='native'?cachedEngineBalance(id).auth_mode:null);
+ const subscription=id==='native'&&!pricing;
  const gateway=pricing&&!officialEndpoint(pricing.fields.baseUrl)&&!isOfficialDeepSeek(pricing.fields.baseUrl);
  const referenceModel=(model:string,at:string)=>gateway?deepseekReferenceId(officialModelId(model),Date.parse(at)):model;
  const key=(day:string,cwd:string,model:string|null)=>JSON.stringify([day,cwd,model]);
@@ -690,13 +691,15 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
  }
  if(tieredModels.size){
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
-  const query=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
+  const query=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? ${subscription?"AND provider IS NOT 'native'":''} AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
   const dates=new Set<string>(rows.map(r=>r.day));
   // Mixed flat and tiered speeds have a pre-priced daily subtotal. Keep
   // those, provider pricing and historical imports on the exact full pass.
-  const window=csv&&dates.size===1&&dates.has(csv.day)&&!pricing&&models.every(model=>officialApiCatalog(model)==='openai')&&
+  const candidate=csv&&dates.size===1&&dates.has(csv.day)&&!pricing&&models.every(model=>officialApiCatalog(model)==='openai')&&
    rows.every(row=>!tieredModels.has(row.model)||tieredModels.get(row.model)!.has(row.tier))
     ?csvPriceWindow(csv,id,liveMinuteRows):undefined;
+  // A filtered stream cannot reuse offsets from the unfiltered minute list.
+  const window=subscription&&candidate?.rows.some(row=>row[8]==='native')?undefined:candidate;
   const tariffs=window?JSON.stringify([...tieredModels].map(([model,tiers])=>
     [model,[...tiers].map(tier=>[tier,officialApiBands('openai',model,tier,now)])])):'';
   const last=window&&priceFolds.get(window.owner);
@@ -720,7 +723,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    priceFolds.set(window.owner,{token:window.token,closed:window.rows.slice(0,window.closed),
     tariffs,paths,daily:copy(daily),hourly:copy(hourly)});
   }
-  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows,position)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
+  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows,position,subscription)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
     day:string;hour:string|null;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>;
   for(const event of events){
    if(window&&position++===window.closed)seal();
@@ -767,9 +770,9 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
   }
   if(referenceDays.size){
    const sql=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
-    WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND (model IS NULL OR model='' OR model=?)`);
+    WHERE account=? ${subscription?"AND provider IS NOT 'native'":''} AND day IN (SELECT value FROM json_each(?)) AND (model IS NULL OR model='' OR model=?)`);
    const spark=apiTariffAt('openai',sparkModel,now)?'':sparkModel;
-   const events=csv&&csvPriceEvents(csv,id,referenceDays,liveMinuteRows)||sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{
+   const events=csv&&csvPriceEvents(csv,id,referenceDays,liveMinuteRows,0,subscription)||sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{
      day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>;
    for(const event of events){
     if(event.model&&event.model!==spark)continue;
@@ -841,9 +844,16 @@ const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
 
 export const usageResponseRowLimit = 5000;
 function readUsageInput(id: string,days?:ReadonlySet<string>,preview?:Manifest) {
- if(preview)return {csv:readDaily(preview,days,liveMinuteRows,days!==undefined),published:true};
- const projected = pendingUsageProjection(id);
- return { csv: projected === undefined ? safeUsageCsv(id,days) : projected, published: projected === undefined };
+ const projected=preview?undefined:pendingUsageProjection(id);
+ const csv=preview?readDaily(preview,days,liveMinuteRows,days!==undefined):
+   projected===undefined?safeUsageCsv(id,days):projected;
+ // The native home survives a switch from managed API credentials to ChatGPT.
+ // Keep API receipts in storage for historical key reconciliation only.
+ if(csv&&id==='native'&&cachedEngineBalance(id).auth_mode!=='api'){
+  csv.history=csv.history.filter(row=>row[8]!=='native');
+  csv.current=csv.current.filter(row=>row[8]!=='native');
+ }
+ return {csv,published:projected===undefined};
 }
 type UsageInput = ReturnType<typeof readUsageInput> & {deferQuota?:boolean};
 
@@ -862,7 +872,8 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const {csv,published}=input??readUsageInput(id);
  const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,csv):null;
  const directoryFor=usageDirectoryPresenter();
- const breakdown=(fileBreakdown??usageAggregates(id).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
+ const subscription=id==='native'&&cachedEngineBalance(id).auth_mode!=='api';
+ const breakdown=(fileBreakdown??usageAggregates(id,null,null,subscription).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
   .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
  const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor,fileBreakdown&&csv?csv:undefined);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
@@ -1023,6 +1034,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
   const route=environment.provider??id;
   for(const {event_key,...raw} of rows){
+   if(single&&id==='native'&&!apiProviders.get('native')&&raw.provider==='native')continue;
    if(sameKey&&environment.kind==='provider'&&apiProviders.get(route)&&raw.provider&&!apiProviders.has(raw.provider)){
     if(prepared)prepared.filtered=true;
     continue;
@@ -1257,7 +1269,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    if(reusable)quotaGaps.set(rows,gaps);
  }
  const source_tokens=day.initialized&&!day.partial&&getCodexEnvironment(id).kind!=='provider'
-   ?accountSources(id,total):null;
+   ?accountSources(id,total,id!=='native'||cachedEngineBalance(id).auth_mode!=='api'):null;
  return {day,hour,revisions:reusable?revisions:undefined,source_tokens};
 }
 

@@ -231,7 +231,7 @@ export function csvPriceWindow(snapshot:UsageCsvSnapshot,account:string,overlay:
  return {owner:currentProjection.prefix.owner,rows,closed:currentProjection.closed,
    token:manifest.digest,parent:manifest.preview.parent};
 }
-export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:Iterable<string>,overlay:Overlay,offset=0){
+export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:Iterable<string>,overlay:Overlay,offset=0,subscription=false){
  const manifest=sources.get(snapshot);
  if(!manifest||account!==manifest.account)return null;
  const days=[...dates];
@@ -240,6 +240,7 @@ export function csvPriceEvents(snapshot:UsageCsvSnapshot,account:string,dates:It
   for(const date of days){
    const rows=readMinuteRows(account,date,manifest,overlay);
    for(let i=offset;i<rows.length;i++){
+    if(subscription&&rows[i][8]==='native')continue;
     const [day,,cwd,model,tier,tokens,,,,hour,at]=rows[i];
     yield {day:day as string,hour:hour as string|null,cwd:cwd as string,model:model as string|null,
      tier:tier as string|null,at:at as string|null,tokens:tokens as Record<string,number|null>};

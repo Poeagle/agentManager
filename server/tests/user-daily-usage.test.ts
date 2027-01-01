@@ -1188,9 +1188,11 @@ it('uses one period USD denominator across jump, flat and pending intervals for 
     .run('native',usageRequestKey(id),day,id==='first'?'/one':'/test','gpt-6.1-sol',null,JSON.stringify(tokens),day+'T08:00:00+00:00',time(minute));
  }
  initModelPricing();
+ // The main thread uses the fixture clock while the reader worker uses wall time.
+ // Publish the same tariff before either thread reads the receipt.
  await refreshModelPricing(async url=>String(url)===pricingSources.openai
    ?new Response('### Standard pricing data\n| gpt-6.1-sol | $2 | $10 | $0.10 |')
-   :new Response(null,{status:404}));
+   :new Response(null,{status:404}),undefined,Date.parse(time('00')));
  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(end);
  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();

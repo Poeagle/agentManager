@@ -481,6 +481,12 @@ it('continues limited inventory pages without accelerating quota or account coll
 it('refreshes every enabled account while an earlier account is still scanning usage', async () => {
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
  const account = 'account:second';
+ const grok=await import('../src/services/agents/codex/grok-subscription.js');
+ updateAgentManagement('codex',state=>({...state,providers:[{id:'weekly',name:'Weekly',kind:'responses',enabled:true,
+  fields:{baseUrl:grok.grokCliBaseUrl,codexHome:join(fixture.dir,'weekly'),models:['grok-4.7']}}]}));
+ grok.saveGrokCredential('weekly',{email:'weekly@example.invalid',accessToken:'test',refreshToken:'test',expiresAt:Date.now()+86400000});
+ const read=vi.spyOn(grok,'readGrokAllowance').mockImplementation(async()=>({usedPercent,remainingPercent:100-usedPercent,
+  resetsAt:Date.parse('2026-01-07T00:00:00Z')/1000,checkedAt:new Date().toISOString()}));
  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex','Second','account',1,?,'[]')")
   .run(account, JSON.stringify({username:'second',port:22,codexCommand:'codex',codexHome:fixture.dir,identityFile:''}));
  vi.spyOn(environments, 'engineForEnvironment').mockImplementation(async environmentId => ({environmentId,socket:'/fixture/codex.sock'}));
@@ -515,6 +521,8 @@ it('refreshes every enabled account while an earlier account is still scanning u
  await stopAccountUsage();
  await vi.advanceTimersByTimeAsync(300_000);
  expect(quotaReads).toHaveBeenCalledTimes(4);
+ expect(read).toHaveBeenCalledTimes(2);
+ expect(cachedAccountStatus('provider:weekly').quota).toMatchObject({remainingPercent:66});
  expect(updates).toHaveBeenCalledTimes(2);
 });
 it('aborts the active file scan during shutdown and preserves the cache',async()=>{
