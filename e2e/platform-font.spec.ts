@@ -38,15 +38,28 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await client.send('DOM.enable');
  await client.send('CSS.enable');
  const {root} = await client.send('DOM.getDocument');
+ const renderedFonts = async (selector: string) => {
+   const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+   const {fonts} = await client.send('CSS.getPlatformFontsForNode',{nodeId});
+   return fonts.filter(font => font.isCustomFont).map(font => font.familyName).join(',');
+ };
+ const prose = '[aria-label="字体预览"]';
+ await choose(/人文阅读/);
+ await expect(dialog.getByText('下一步 · What’s next')).toBeVisible();
+ for (const [selector, families] of [
+   [`div:has(+ ${prose})`, ['Newsreader', 'Noto Serif SC']],
+   [prose, ['Source Serif 4', 'Noto Serif SC']],
+   [`${prose} + div`, ['Inter', 'Noto Sans SC']],
+   [`${prose} ~ code`, ['JetBrains Mono']],
+ ] as const) {
+   for (const family of families) await expect.poll(() => renderedFonts(selector)).toContain(family);
+ }
+ await dialog.getByLabel('字体预览').locator('..').screenshot({path:testInfo.outputPath('humanist.png')});
  for (const [option, family] of [['sans', 'Noto Sans SC'], ['serif', 'Noto Serif SC'],
    ['wenkai-screen', 'LXGW WenKai'], ['xiaowei', 'ZCOOL XiaoWei'], ['source-sans', 'Source Sans 3'], ['source-serif', 'Source Serif 4']]) {
    await choose(option === 'wenkai-screen' ? /霞鹜文楷 · 屏幕版/ : new RegExp(family));
    await expect(dialog.getByRole('status').filter({hasText:'内置字体'})).toBeVisible();
-   await expect.poll(async () => {
-     const {nodeId} = await client.send('DOM.querySelector',{nodeId:root.nodeId,selector:'[aria-label="字体预览"]'});
-     const {fonts} = await client.send('CSS.getPlatformFontsForNode',{nodeId});
-     return fonts.filter(font => font.isCustomFont).map(font => font.familyName).join(',');
-   }).toContain(family);
+   await expect.poll(() => renderedFonts(prose)).toContain(family);
    if (option === 'wenkai-screen') {
      await page.evaluate(() => document.fonts.ready);
      await page.screenshot({path:testInfo.outputPath('font-wenkai.png')});
@@ -59,7 +72,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await picker.click();
  await menu.getByLabel('字体来源').selectOption({label:'内置'});
  const comparison = page.getByRole('dialog',{name:'选择平台字体'}).locator('.font-picker-list');
- await expect(comparison.getByRole('button')).toHaveCount(7);
+ await expect(comparison.getByRole('button')).toHaveCount(8);
  for (const label of ['阅读默认', '内置黑体']) {
    const row = comparison.getByRole('button',{name:new RegExp(label)});
    await expect(row.getByText('阅读与排版 · Agents 123')).toHaveCSS('font-weight', '400');

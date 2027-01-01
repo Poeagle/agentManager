@@ -652,7 +652,14 @@ test('conversation controls share the project toolbar and rich content remains n
     const modulePath = '/src/lib/app-font.ts';
     (await import(modulePath)).applyAppFont(name);
   }, font);
+  const firstHeading = feed.locator('h2').first();
+  await setFont('人文阅读');
+  await expect(firstHeading).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
+  await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
+  await expect(editor).toHaveCSS('font-family', /Inter Variable.*, "Noto Sans SC Variable", sans-serif/);
+  await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /JetBrains Mono Variable/);
   await setFont('Arial');
+  await expect(firstHeading).toHaveCSS('font-family', /^"?Arial"?,/);
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
   await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
@@ -769,7 +776,9 @@ test('conversation controls share the project toolbar and rich content remains n
   await settings.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
   await settings.getByRole('button',{name:'外观',exact:true}).click();
   await settings.getByRole('button',{name:'平台字体',exact:true}).click();
-  await page.getByRole('dialog',{name:'选择平台字体'}).getByRole('button',{name:/Arial/}).click();
+  const fontMenu = page.getByRole('dialog',{name:'选择平台字体'});
+  await fontMenu.getByRole('searchbox',{name:'搜索字体'}).fill('Arial');
+  await fontMenu.getByRole('button',{name:/Arial/}).click();
   await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
   for (const [text, weight] of [

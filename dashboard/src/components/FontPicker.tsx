@@ -1,7 +1,7 @@
 import {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, RefreshCw} from 'lucide-react';
 import {Dialog} from './Dialog';
-import {appFontStack} from '../lib/app-font';
+import {appFontStack, HUMANIST_FONT} from '../lib/app-font';
 import {fontCatalog, fontKey, fontStyles, type LocalFace} from '../lib/font-catalog';
 
 const pageSize = 24;
@@ -122,7 +122,8 @@ export function FontPicker({family, onPick, onCustom}: {
               onClick={() => {onPick(font.family); close();}}>
               <span>{font.label}<small>{font.source}{font.family && !font.label.includes(font.family) && ' · ' + font.family}</small></span>
               <span style={{
-                fontFamily: font.family ? appFontStack(font.family) : 'var(--default-prose-font)',
+                fontFamily: font.family === HUMANIST_FONT ? 'var(--humanist-heading-font)'
+                  : font.family ? appFontStack(font.family) : 'var(--default-prose-font)',
                 fontWeight: 'var(--app-font-weight)',
               }}>
                 阅读与排版 · Agents 123

@@ -102,6 +102,10 @@ for (const shell of [false, true]) {
       await expect(preview).toHaveCSS('font-family', await question.evaluate(el => getComputedStyle(el).fontFamily));
       await expect(preview).toHaveCSS('font-weight', '400');
       await expect(preview).toHaveCSS('font-size', '16px');
+      await family.selectOption('人文阅读');
+      await expect(dialog.getByText('下一步 · What’s next')).toHaveCSS('font-family', /Newsreader Variable/);
+      await expect(preview).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
+      await expect(question).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
       await family.selectOption('Noto Serif SC');
       await expect(preview).toHaveCSS('font-family', /Noto Serif SC Variable/);
       await expect(question).toHaveCSS('font-family', await preview.evaluate(el => getComputedStyle(el).fontFamily));

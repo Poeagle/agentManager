@@ -901,7 +901,9 @@
   .workspace-project-toolbar .workspace-compact-session-switcher { display: grid; }
 }
 
+.workspace-login h1 { font-family: var(--humanist-heading-font); }
 .workspace-page-title {
+  font-family: var(--reading-heading-font, inherit);
   font-weight: 650;
   line-height: 1.5;
   letter-spacing: -.015em;

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
-import { APP_FONT_OPTIONS } from '../lib/app-font';
-import { FontStatus } from './FontPreview';
+import { APP_FONT_OPTIONS, HUMANIST_FONT } from '../lib/app-font';
+import { FontStatus, HumanistHeading } from './FontPreview';
 import { applyTheme } from '../lib/themes';
 
 const options = [
@@ -48,12 +48,12 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
     if (!handset) return;
     const style = document.documentElement.style;
     style.setProperty('--phone-font-size', fontSize + 'px');
-    style.setProperty('--default-prose-font', 'var(--app-font-family)');
+    if (!family) style.setProperty('--default-prose-font', 'var(--app-font-family)');
     return () => {
       style.removeProperty('--phone-font-size');
       style.removeProperty('--default-prose-font');
     };
-  }, [handset, fontSize]);
+  }, [handset, fontSize, family]);
 
   const mode = choice ?? (desktopTheme === 'light' ? 'light' : 'midnight');
   useLayoutEffect(() => {
@@ -111,6 +111,7 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
         <p className="phone-font-note">仅在本机当前账号生效，不影响电脑端。</p>
         <div className="phone-font-preview" role="group" aria-label="字体预览">
           <p>今天有哪些安排？</p>
+          {family === HUMANIST_FONT && <HumanistHeading/>}
           <p>上午整理 Agent 项目资料，下午 3 点开会。会后我会把讨论结果发给你。</p>
         </div>
       </section>

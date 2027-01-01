@@ -1788,7 +1788,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
           color: 'var(--text-primary)',
           border: '1px solid var(--border)',
           outline: 'none',
-          fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+          fontFamily: 'var(--code-font-family)',
         }}
         spellCheck={false}
       />

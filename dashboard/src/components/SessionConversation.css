@@ -18,6 +18,7 @@
   font-kerning: normal;
 }
 .session-chat .conversation-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--reading-heading-font, inherit);
   font-weight: var(--type-strong);
   line-height: var(--type-heading-leading);
   margin-bottom: 6px;

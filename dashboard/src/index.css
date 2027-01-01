@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource-variable/lora";
+@import "@fontsource-variable/newsreader";
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-serif-sc";
 @import "@fontsource-variable/source-sans-3";
@@ -43,7 +45,8 @@
   --type-medium: 500;
   --type-strong: 600;
   --app-font-family: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif;
-  --code-font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --humanist-heading-font: "Newsreader Variable", "Noto Serif SC Variable", serif;
+  --code-font-family: "JetBrains Mono Variable", "Noto Sans SC Variable", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --default-prose-font: "Source Serif 4 Variable", "Noto Serif SC Variable", "Songti SC", SimSun, serif;
   --prose-text: var(--app-font-weight) var(--phone-font-size, 1.0625rem)/var(--type-prose-leading) var(--default-prose-font);
   --user-message-text: var(--app-font-weight) 1rem/var(--type-input-leading) var(--app-font-family);
@@ -284,14 +287,13 @@ select:hover {
 .markdown-preview ul ul { list-style-type: circle; }
 .markdown-preview ul ul ul { list-style-type: square; }
 .markdown-preview code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: var(--code-font-family);
   font-size: 0.9em;
   background: var(--bg-tertiary);
   padding: 0.15em 0.4em;
   border-radius: 4px;
 }
 .markdown-preview :is(th, td) code {
-  font-family: var(--code-font-family);
   font-size: inherit;
   background: transparent;
   padding: 0;

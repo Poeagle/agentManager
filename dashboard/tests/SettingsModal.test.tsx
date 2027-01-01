@@ -35,8 +35,9 @@ describe('settings', () => {
   afterEach(() => { client.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
   async function mount(readOnly = false) {
-    render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
+    const view = render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
     await screen.findByLabelText('平台字体');
+    return view;
   }
   const openPrograms = () => fireEvent.click(screen.getByRole('tab',{name:'Agent 程序'}));
   it('starts platform settings on appearance and loads programs only from Agent configuration', async () => {
@@ -377,6 +378,7 @@ describe('settings', () => {
   });
   function chooseFont(name: RegExp) {
     fireEvent.click(screen.getByLabelText('平台字体'));
+    fireEvent.change(screen.getByRole('searchbox',{name:'搜索字体'}),{target:{value:name.source}});
     fireEvent.click(screen.getByRole('button',{name}));
   }
   it('merges styles and bilingual aliases, and ranks installed families above unverified names', () => {
@@ -404,6 +406,23 @@ describe('settings', () => {
     fireEvent.click(screen.getByText('自定义字体'));
     fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'朱雀仿宋（预览版）'}});
     expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();
+  });
+  it('restores the humanist reading preset after a temporary change without updating platform settings', async () => {
+    const view = await mount(true);
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
+    chooseFont(/人文阅读/);
+    expect(screen.getByText('下一步 · What’s next')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
+    await screen.findByText('已保存');
+    chooseFont(/内置黑体/);
+    expect(screen.queryByText('下一步 · What’s next')).toBeNull();
+    view.unmount();
+    sessionStorage.clear();
+    await mount(true);
+    fireEvent.click(screen.getByRole('button',{name:'外观'}));
+    await waitFor(() => expect(screen.getByLabelText('平台字体')).toHaveTextContent('人文阅读'));
+    expect(screen.getByText('下一步 · What’s next')).toBeVisible();
+    expect(api.settings.update).not.toHaveBeenCalled();
   });
   it('can save local fonts with read-only platform access', async () => {
     await mount(true);

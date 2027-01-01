@@ -1,4 +1,4 @@
-import {bundledFont} from '../lib/app-font';
+import {bundledFont, HUMANIST_FONT} from '../lib/app-font';
 import {useEffect, useState} from 'react';
 
 // A CSS family name and FontFaceSet.check() can both report success when a
@@ -52,10 +52,19 @@ export function FontStatus({family}: {family: string}) {
   </div>;
 }
 
+export function HumanistHeading() {
+  return <div style={{fontFamily:'var(--reading-heading-font)', fontSize:'var(--type-heading-2)',
+    fontWeight:'var(--type-strong)', letterSpacing:'var(--type-heading-tracking)', lineHeight:'var(--type-heading-leading)'}}>
+    下一步 · What’s next
+  </div>;
+}
+
 export function FontPreview({family}: {family: string}) {
   return <div className="rounded-xl border p-3" style={{overflowWrap:'anywhere', borderColor:'var(--border)',background:'var(--bg-secondary)'}}>
     <FontStatus key={family} family={family} />
+    {family === HUMANIST_FONT && <HumanistHeading/>}
     <div aria-label="字体预览" style={{font:'var(--prose-text)'}}>项目、对话与任务进展 · Agent 0123</div>
     <div style={{font:'var(--user-message-text)'}}>输入框 · Agent 0123</div>
+    <code style={{fontFamily:'var(--code-font-family)',fontSize:'var(--code-font-size)'}}>const count = 123</code>
   </div>;
 }

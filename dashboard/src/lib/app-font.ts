@@ -1,7 +1,10 @@
 export const DEFAULT_APP_FONT='"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC Variable", sans-serif';
+export const HUMANIST_FONT = '人文阅读';
+const sansStack = '"Inter Variable", "Noto Sans SC Variable", sans-serif';
 export const bundledFonts = [
   {label:'阅读默认 · 宋体正文与黑体界面', family:'', stack:DEFAULT_APP_FONT},
-  {label:'内置黑体 · Noto Sans SC', family:'Noto Sans SC', stack:'"Inter Variable", "Noto Sans SC Variable", sans-serif'},
+  {label:'人文阅读 · Newsreader', family:HUMANIST_FONT, stack:sansStack},
+  {label:'内置黑体 · Noto Sans SC', family:'Noto Sans SC', stack:sansStack},
   {label:'内置宋体 · Noto Serif SC', family:'Noto Serif SC', stack:'"Lora Variable", "Noto Serif SC Variable", serif'},
   {label:'霞鹜文楷 · 屏幕版', family:'LXGW WenKai Screen', stack:'"LXGW WenKai Screen", "Noto Serif SC Variable", serif'},
   {label:'站酷小薇体', family:'ZCOOL XiaoWei', stack:'"ZCOOL XiaoWei", "Noto Serif SC Variable", serif'},
@@ -52,8 +55,10 @@ export function applyAppFont(value:string|null|undefined):void {
   const style = document.documentElement.style;
   const font = appFontStack(value);
   style.setProperty('--app-font-family', font);
-  // A user-selected font also takes precedence over platform-specific reading defaults.
-  if (font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
+  const humanist = value?.trim() === HUMANIST_FONT;
+  if (humanist) style.setProperty('--reading-heading-font', 'var(--humanist-heading-font)');
+  else style.removeProperty('--reading-heading-font');
+  if (humanist || font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
   else style.setProperty('--prose-text', 'var(--app-font-weight) 1rem/var(--type-prose-leading) var(--app-font-family)');
 }
 

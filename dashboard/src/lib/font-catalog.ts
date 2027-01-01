@@ -1,4 +1,4 @@
-import {APP_FONT_OPTIONS, bundledFont, validAppFont} from './app-font';
+import {APP_FONT_OPTIONS, bundledFont, HUMANIST_FONT, validAppFont} from './app-font';
 
 export type LocalFace = {family: string; fullName?: string; postscriptName?: string};
 export const fontStyles = ['黑体', '宋体', '楷体', '仿宋', '等宽', '其他'] as const;
@@ -43,7 +43,7 @@ export function fontCatalog(faces: LocalFace[]) {
     const name = fontKey(family) + ' ' + fontKey(label);
     const aliases = installed ? [...installed.aliases].join(' ') : '';
     const names = name + ' ' + aliases;
-    const style = family ? category(names) : '宋体';
+    const style = !family || family === HUMANIST_FONT ? '宋体' : category(names);
     const search = [names, style, ...translations.filter(([zh, en]) =>
       names.includes(zh) || names.includes(en)).flat()].join(' ');
     return {family, label, style, source, search, installed: !!installed};
