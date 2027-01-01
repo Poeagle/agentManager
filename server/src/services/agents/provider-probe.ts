@@ -222,13 +222,15 @@ async function probeGenerationRoute(
   protocol: ProviderWireApi,
 ): Promise<ProbeRouteResult> {
   const chat = protocol === 'chat_completions';
-  let tokens = PROBE_OUTPUT_TOKENS;
+  // This endpoint returns a bare 400 below its Responses output floor.
+  const url = providerApiUrl(endpoint, chat ? 'chat/completions' : 'responses');
+  let tokens = url === 'https://xindu.xyz/v1/responses' ? 16 : PROBE_OUTPUT_TOKENS;
   let failure: ProbeFailure = { status: 0, code: null };
-  // Some providers reject 8 output tokens. Retry once at the stated floor, and never above the ceiling.
+  // Retry once at the stated floor, and never above the ceiling.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response: Response;
     try {
-      response = await fetch(providerApiUrl(endpoint, chat ? 'chat/completions' : 'responses'), {
+      response = await fetch(url, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${apiKey}`,

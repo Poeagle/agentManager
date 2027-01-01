@@ -78,6 +78,8 @@ Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和
 
 历史 `shared_api` 仅在用户要求转为独立配置时由有来源权限的管理员对原记录调用 `provider.update`，请求体仅传 `{"kind":"api"}`。一次复制当前连接、密钥、启用模型和使用权限，原 Provider 保留，之后分别维护。
 
+探测 xindu.xyz 的 /v1/responses 时，平台将首次验证的输出上限设为 16 Token。遇到 402 时停止探测，单独核对模型所在分组的调用额度。
+
 ## 协议与授权
 
 - `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。转 Chat Completions 时，桥接从会话头或 `prompt_cache_key` 派生按 Provider 和模型隔离的缓存标识。上游明确拒绝缓存键时，重试仍保留会话头。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。

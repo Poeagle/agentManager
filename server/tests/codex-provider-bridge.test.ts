@@ -56,6 +56,22 @@ it('reports a denied generation probe without claiming that the API key is inval
     .rejects.toThrow('模型请求被上游拒绝 (403: qq_bind_required)');
 });
 
+it('probes xindu Responses successfully when a small output limit returns an opaque 400', async () => {
+  const model = 'gpt-6.3-astra';
+  const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: model }] });
+    const body = JSON.parse(String(options?.body));
+    return url === 'https://xindu.xyz/v1/responses' && body.max_output_tokens === 16
+      ? Response.json({ output_text: 'OK' })
+      : new Response(null, { status: 400 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await detectProviderProtocol('https://xindu.xyz/v1/', 'fixture', 'responses', model);
+  expect(result.protocol).toBe('responses');
+  expect(result.models[0].model).toBe(model);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
 it('retries Responses once when the provider rejects an output token floor of 8', async () => {
   const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
     if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'gpt-6.3-astra' }] });
