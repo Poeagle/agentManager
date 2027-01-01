@@ -38,7 +38,7 @@ import {
 import { ConversationCompactionStatus } from "./ConversationCompactionStatus";
 import { ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
-import {currentUsageUpdate,mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
+import {currentUsageUpdate,pendingTurnUsage,mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
 import { ConversationSessionContext, type ContextEntry } from "./ConversationAutomaticContext";
 import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
@@ -2771,7 +2771,10 @@ export function SessionConversation({
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
   const savedUsage=controls?.native_id===nativeId?controls.usage:null;
   const contextUpdate=currentUsageUpdate(nativeId,controlsQuery,liveUsageQuery);
-  const contextUsage=contextUpdate?.usage??savedUsage;
+  const turnUsage=busy&&nativeId&&page?.native_id===nativeId&&controls?.native_id===nativeId&&
+    !contextUpdate&&!savedUsage&&!currentMetadata?.summary.totals
+    ? pendingTurnUsage(controls,liveTurn&&progressStatistics?.turn_id===liveTurn?progressStatistics:null) : null;
+  const contextUsage=contextUpdate?.usage??savedUsage??turnUsage;
   const contextWindow=contextUsage?.window??savedUsage?.window;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??
     contextUsage?.last.total_tokens??savedUsage?.last.total_tokens;
@@ -3628,6 +3631,7 @@ export function SessionConversation({
                 }:undefined}
                 briefDisabled={!canSend||!page?.session_active||ended||waiting||attachments.uploading||attachments.failed||!!composer.pending||!!composer.briefContext}
                 onNewConversation={onNewConversation?replace:undefined}
+                turnUsage={turnUsage}
                 metadata={currentMetadata?.summary}
               />
             )}

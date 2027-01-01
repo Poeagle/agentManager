@@ -83,6 +83,8 @@ async function startFixtureServer(testRoot, scratch) {
   // Substitute the ACP process for both host and sandbox execution in this fixture server.
   const { freehand, freehandCodec } = await import('../server/src/services/agents/freehand/driver.ts');
   freehand.command = () => managedEngine;
+  // The fixture has no native direct-client receipt pipe. Meter its HTTP calls in the gateway.
+  freehand.directClient = () => false;
   freehand.program = ({ env, gateway, contextWindow }) => ({
     command: managedEngine, args: ['acp'], codec: freehandCodec(),
     env: { ...env, FAKE_ACP_LOAD: JSON.stringify({

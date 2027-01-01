@@ -165,6 +165,30 @@ describe('conversation send transaction', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['deepseek','opencode','pi','freehand'])('shows the first %s turn before settlement without counting previous sessions',async cli_type=>{
+    const agent={...sessionAgent(session),id:cli_type};
+    vi.mocked(api.agent.controls).mockResolvedValue({...controls,agent,model:'fixture',models:[{
+      model:'fixture',name:'fixture',description:'',efforts:[],defaultEffort:'',context_window:256000,official_context_window:1050000,
+    }]});
+    await mount({...session,agent,cli_type,native_session_id:'native',created_by_user_id:'local'});
+    const footer=await screen.findByLabelText('Model and session status');
+    const progress={turn_id:'first',requests:2,complete:true,tool_calls:1,tool_rounds:1,last_total_tokens:64000,
+      tokens:{total_tokens:120000,input_tokens:100000,cached_input_tokens:80000,output_tokens:20000}};
+    const emit=(native_id:string,turn_id:string)=>Socket.latest.emit({type:'progress_statistics',native_id,progress:{...progress,turn_id}});
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[{id:'start',role:'user',text:'continue',turn_id:'first'}],turn_id:'first',busy:true,stage:'tools'}));
+    act(()=>{emit('old','first');emit('native','previous');});
+    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | —'));
+    expect(footer).not.toHaveTextContent('120K');
+    act(()=>{emit('native','first');emit('native','first');});
+    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 25%'));
+    expect(footer).toHaveTextContent('Cache 80%');
+    expect(footer).toHaveTextContent('120K');
+    act(()=>Socket.latest.emit({type:'usage',native_id:'native',observed_at:'2027-01-01T00:00:00Z',usage:{window:256000,last:{total_tokens:128000},total:{total_tokens:248000}}}));
+    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 50%'));
+    expect(footer).toHaveTextContent('248K');
+    expect(footer).not.toHaveTextContent('120K');
+  });
+
   it.each(['deepseek','opencode','pi','freehand'])('fills the %s brief without a separate statistics ledger',async agent=>{
     vi.spyOn(api.agent,'previousConversations').mockResolvedValue({
       state:'ready',before:null,rows:[{id:'end-1',kind:'brief',timestamp:null,before_tokens:45658}],
@@ -1787,6 +1811,26 @@ it.each(['claude','codex','opencode','deepseek','pi','freehand'])('keeps the ref
     expect(context).toHaveTextContent('100K (50%)');
     act(()=>Socket.latest.emit({...frame,usage:{...usage,window:500000}}));
     await waitFor(()=>expect(context).toHaveTextContent('500K (10%)'));
+  } finally {view.unmount();client.clear();phone.mockRestore();}
+});
+
+it('uses the latest request, not turn totals, on a phone before settlement',async()=>{
+  const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  vi.mocked(api.agent.controls).mockResolvedValue({...controls,model:'fixture',models:[{
+    model:'fixture',name:'fixture',description:'',efforts:[],defaultEffort:'',context_window:256000,
+  }]});
+  const target={...session,created_by_user_id:'local',native_session_id:'native'};
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
+  try {
+    await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[],turn_id:'first',busy:true,stage:'tools'}));
+    const context=await screen.findByLabelText('当前会话上下文窗口');
+    expect(context).toHaveTextContent('256K (—)');
+    act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{
+      turn_id:'first',requests:2,tokens:{total_tokens:120000},last_total_tokens:64000,
+    }}));
+    await waitFor(()=>expect(context).toHaveTextContent('256K (25%)'));
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });
 

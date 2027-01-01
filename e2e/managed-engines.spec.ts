@@ -224,7 +224,15 @@ test('freehand streams before completion and applies a resized window on the nex
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
-    windows.push(JSON.parse(body).fixtureWindow);
+    const request=JSON.parse(body);
+    windows.push(request.fixtureWindow);
+    if(request.test==='shell-meter') {
+      res.writeHead(200, {'Content-Type':'text/event-stream'});
+      if(windows.length===4) await new Promise<void>(resolve=>{proceed=resolve;res.once('close',resolve);});
+      const usage={input_tokens:40000,input_tokens_details:{cached_tokens:30000},output_tokens:8000,total_tokens:48000};
+      res.end('data: '+JSON.stringify({type:'response.completed',response:{usage}})+'\n\ndata: [DONE]\n\n');
+      return;
+    }
     res.writeHead(200, {'Content-Type':'text/event-stream'});
     const delta = (delta:string) => res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta})+'\n\n');
     delta('首段' + windows.length);
@@ -256,6 +264,9 @@ test('freehand streams before completion and applies a resized window on the nex
       await editor.press('Enter');
       await expect(chat.getByText('首段'+n,{exact:true})).toBeVisible();
       if (n === 1) {
+        await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
+        await page.reload();
+        await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
         expect((await page.request.put(path+'/'+id, {data:{fields:fields(192000)}})).ok()).toBeTruthy();
       }
       proceed!();
@@ -265,6 +276,23 @@ test('freehand streams before completion and applies a resized window on the nex
     expect(windows).toEqual([256000,192000]);
     await page.reload();
     for (const n of [1,2]) await expect(chat.getByText('首段'+n+'结束',{exact:true})).toHaveCount(1);
+    await chat.getByRole('button',{name:'新开',exact:true}).click();
+    await expect(chat.getByRole('separator',{name:'新开会话'})).toBeVisible();
+    await editor.fill('shell-meter');
+    await editor.press('Enter');
+    await expect.poll(()=>windows.length).toBe(4);
+    const footer=chat.locator('.conversation-status-metrics');
+    for(const reload of [false,true]) {
+      if(reload) await page.reload();
+      await expect(footer).toContainText('本轮 Tokens');
+      await expect(footer).toContainText('Cache 75%');
+      await expect(footer).toContainText('Context 192K | 25%');
+    }
+    proceed!();
+    await expect(chat.getByText('measured',{exact:true})).toBeVisible();
+    await expect(footer.getByLabel('Cumulative token usage')).toContainText('96K');
+    await expect(footer).toContainText('Context 192K | 25%');
+    await expect(footer).not.toContainText('本轮 Tokens');
   } finally {
     proceed?.();
     server.closeAllConnections();

@@ -42,7 +42,7 @@ function AgentToday({sessionId,userId,nativeId}:DailyScope & {sessionId:string})
   </span>;
 }
 
-export function ConversationControls({sessionId,active,dailyScope,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{dailyScope?:DailyScope;phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+export function ConversationControls({sessionId,active,dailyScope,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata,turnUsage}:{turnUsage?:ConversationControlsData['usage'];dailyScope?:DailyScope;phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
   const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
   const [transferring,setTransferring]=useState(false);
@@ -92,8 +92,9 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
     const other=environments.data?.environments.find(e=>e.provider===m.provider);
     return other?.name&&other.id!==environments.data?.current?`${other.name} · ${m.name}`:m.name;
   };
-  const model=data?.models.find(m=>m.model===selected.model&&(!m.provider||!selected.provider||m.provider===selected.provider)),usage=data?.usage;
-  const summary=metadata&&metadata.native_id===data?.native_id?metadata:null;
+  const model=data?.models.find(m=>m.model===selected.model&&(!m.provider||!selected.provider||m.provider===selected.provider)),usage=data?.usage??turnUsage;
+  const pending=!!turnUsage&&!data?.usage;
+  const summary=!pending&&metadata&&metadata.native_id===data?.native_id?metadata:null;
   const cumulative=summary?summary.totals?.tokens:usage?.total;
   const cost=summary?.totals?.cost;
   const receiptCost=!summary && costReadings(usage?.costs);
@@ -108,6 +109,7 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
       agent 累计 {tabEstimate??(tabTokens!=null?metricText(compact(tabTokens)+' tokens'+(tabUsage.complete?'':'*'),metricColor('tokens',tabTokens)):'—')}
     </span>}
   </>;
+  const metricDescription=(name:string)=>pending&&name==='Total'?'本轮累计 Token，包含重复上下文':tokenMetricDescriptions[name];
   const countersConsistent=!summary?.reasons.includes('counter_mismatch');
   const combinedInput=countersConsistent&&cumulative?.cached_input_tokens==null&&!!totalInputTokens(cumulative);
   const tokenMetrics=cumulative?([['Total',cumulative.total_tokens],combinedInput?['总输入',totalInputTokens(cumulative)]:['Input',countersConsistent?uncachedInputTokens(cumulative):null],['Cache',cumulative.cached_input_tokens],['Reasoning',cumulative.reasoning_output_tokens],['Output',cumulative.output_tokens]] as Array<[string,number|null|undefined]>).filter((entry):entry is [string,number]=>entry[1]!=null):[];
@@ -241,15 +243,16 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
       {data?<>
         {toolbarTarget?createPortal(toolbar,toolbarTarget):toolbar}
         <div className="conversation-status-metrics">
-          {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title="Cumulative cached input tokens divided by cumulative input tokens"><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}
+          {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title={pending?'本轮缓存命中量占输入量的比例':'Cumulative cached input tokens divided by cumulative input tokens'}><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}
+          {data.native_id&&pending&&context===null&&usage?.window!=null&&usage.window>0&&<span className="conversation-control-context" title="等待最近一次请求的用量回执">Context {compact(usage.window)} | —</span>}
           {data.native_id&&context!==null&&(canInspect
             ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
             : <span className="conversation-control-context">{occupancy}</span>)}
           {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {metricText(Math.round(100-shortLimit.used_percent), quotaColor(Math.round(100-shortLimit.used_percent)))}%</span>}
           <span className="conversation-control-environment" aria-label="Session information">
-            {tokenMetrics.length>0&&<span aria-label="Cumulative token usage">Tokens {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${tokenMetricDescriptions[name]}（${value.toLocaleString()}）`}>{metricText(compact(value),metricColor(name==='Reasoning'||name==='Output'?'output':'tokens',value))}</span></Fragment>)}</span>}
+            {tokenMetrics.length>0&&<span aria-label={pending?'本轮 Token 用量':'Cumulative token usage'}>{pending?'本轮 Tokens':'Tokens'} {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${metricDescription(name)}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${metricDescription(name)}（${value.toLocaleString()}）`}>{metricText(compact(value),metricColor(name==='Reasoning'||name==='Output'?'output':'tokens',value))}</span></Fragment>)}</span>}
             {cost?.amount!=null&&<span className="session-chat-estimated-cost conversation-total-credits" title={`${cost.unit==='credits'?'USD 等值参考金额，不代表实际账单。 ':''}按原生请求的模型和速度估算${cost.rate_date?` · 费率 ${cost.rate_date}`:''}${cost.complete?'':' · * 费率或用量覆盖不完整'}`}>Est. {metricText(formatConversationCost(cost), estimatedCostColor(cost.amount,cost.unit))}</span>}
-            {receiptCost&&<span className="session-chat-estimated-cost conversation-total-credits" title="当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价">本会话预估 {receiptCost}</span>}
+            {receiptCost&&<span className="session-chat-estimated-cost conversation-total-credits" title={pending?'本轮已收到的请求估算，未计入已结算用量':'当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价'}>{pending?'本轮预估':'本会话预估'} {receiptCost}</span>}
             {tabUsageLabel}
             {summary&&summary.status!=='complete'&&<span title={summary.reasons.map(reason=>coverageReason[reason]).join('、')||undefined}>{intervalCoverageText(summary.status,summary.reasons)}</span>}
           </span>
@@ -279,7 +282,7 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
       </dl>
     </div>,document.body)}
     {expanded&&data&&<ControlDetails key={JSON.stringify([sessionId,data.native_id])} sessionId={sessionId} metadata={summary} billingMode={currentEnvironment?.auth_mode} data={{...data,state:data.loaded?(busy||compacting?'active':'idle'):data.state}} onClose={()=>setExpanded(false)} onRefresh={refresh} refreshing={query.isFetching}/>}
-    {canInspect&&contextOpen&&active&&data?.native_id&&<ConversationContextUsage key={`${sessionId}:${data.native_id}`} sessionId={sessionId} nativeId={data.native_id} usage={data.usage} observedAt={data.usage_observed_at} model={data.model} onClose={()=>setContextOpen(false)}/>}
+    {canInspect&&contextOpen&&active&&data?.native_id&&<ConversationContextUsage key={`${sessionId}:${data.native_id}`} sessionId={sessionId} nativeId={data.native_id} usage={usage??null} observedAt={data.usage_observed_at} model={data.model} onClose={()=>setContextOpen(false)}/>}
   </div>;
 }
 

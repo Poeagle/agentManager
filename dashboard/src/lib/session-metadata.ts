@@ -1,5 +1,5 @@
 import {metricColor} from './usage-color';
-import type { ConversationControlsData, ConversationCostEstimate, ConversationInterval, ConversationUsageUpdate } from './api';
+import type { ConversationControlsData, ConversationCostEstimate, ConversationInterval, ConversationProgressStatistics, ConversationUsageUpdate } from './api';
 
 export type StatisticsCoverage = 'complete' | 'pending' | 'partial' | 'unavailable';
 export type StatisticsReason =
@@ -185,6 +185,20 @@ export function currentUsageUpdate(
   if (incoming !== current) return incoming > current ? update : null;
   // A configuration refresh can change the window without a new usage receipt.
   return live.dataUpdatedAt > controls.dataUpdatedAt ? update : null;
+}
+
+// A new native session may have progress receipts before its first settlement.
+// These are turn snapshots, not deltas or settled history. Never cache them as such.
+export function pendingTurnUsage(controls: ConversationControlsData, progress: ConversationProgressStatistics | null): ConversationControlsData['usage'] {
+  const model = controls.models.find(m => m.model === controls.model && (!m.provider || m.provider === controls.provider));
+  const window = model?.context_window ?? null;
+  if (!window && !progress?.tokens) return null;
+  return {
+    window, window_source: 'catalog',
+    last: {total_tokens: progress?.last_total_tokens ?? null},
+    total: progress?.tokens ?? {},
+    costs: progress?.cost ? [progress.cost] : undefined,
+  };
 }
 
 export function contextUsedPercent(usage: ConversationControlsData['usage'] | undefined) {
