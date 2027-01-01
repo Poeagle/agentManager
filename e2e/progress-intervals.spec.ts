@@ -78,6 +78,9 @@ test('progress badges and folding keep metadata separate from the message conten
   const sendActions = composer.locator('.session-chat-send-actions');
   const sendMode = composer.getByRole('combobox', { name: '发送模式' });
   await expect(sendMode).toBeVisible();
+  await expect(sendMode).toHaveCSS('font-size', '12px');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('line-height','26px');
+  await expect(chat.locator('.session-chat-editor')).toHaveCSS('letter-spacing','normal');
   await expect(sendActions).toBeVisible();
   // With short controls the send button shares their row and stays at the trailing edge.
   const toolsBox = (await composer.boundingBox())!;
@@ -114,14 +117,16 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(stepUsage).toHaveText('100 (—)',{useInnerText:true});
   const headings = chat.locator('.conversation-markdown').getByRole('heading');
   await expect(headings).toHaveCount(6);
-  const sizes = ['26px','23px','19px','14px','14px','14px'];
+  const sizes = ['26px','22px','19px','14px','14px','14px'];
   for (const [index,heading] of (await headings.all()).entries()) {
     await expect(heading).toHaveCSS('font-size',sizes[index]);
-    await expect(heading).toHaveCSS('font-weight', ['675','675','650'][index] ?? '600');
+    await expect(heading).toHaveCSS('font-weight', '600');
   }
+  await expect(headings.first()).toHaveCSS('letter-spacing','-0.26px');
+  await expect(headings.first()).toHaveCSS('line-height','36.4px');
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     await expect(article.locator('.conversation-markdown')).toHaveCSS('font-size','17px');
-    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','30.26px');
+    await expect(article.locator('.conversation-markdown')).toHaveCSS('line-height','29.75px');
     expect(await article.evaluate(node=>{
       const content=node.querySelector('.conversation-markdown')!.getBoundingClientRect();
       const footer=node.querySelector('footer');
@@ -145,8 +150,8 @@ test('progress badges and folding keep metadata separate from the message conten
   const savedSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
   await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
   await expect(finalHeading.locator('.session-chat-progress-count')).toHaveCSS('font-size','17.5px');
-  await expect(reply.locator('.session-chat-progress-entry time').first()).toHaveCSS('font-size','13.75px');
-  await expect(stepUsage).toHaveCSS('font-size','13.75px');
+  await expect(reply.locator('.session-chat-progress-entry time').first()).toHaveCSS('font-size','15px');
+  await expect(stepUsage).toHaveCSS('font-size','15px');
   await expect(statistics).toHaveCSS('font-size','15px');
   await page.screenshot({path:info.outputPath('reading-large.png')});
   await page.evaluate(size => document.documentElement.style.setProperty('--app-font-size', size), savedSize);

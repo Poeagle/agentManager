@@ -400,6 +400,7 @@ describe('settings', () => {
     fireEvent.click(screen.getByLabelText('平台字体'));
     expect(screen.getByText(/仍可手动输入字体名/)).toBeVisible();
     expect(screen.getByRole('button',{name:/阅读默认/})).toBeEnabled();
+    fireEvent.click(screen.getByRole('button',{name:'关闭选择平台字体'}));
     fireEvent.click(screen.getByText('自定义字体'));
     fireEvent.change(screen.getByLabelText('自定义字体名称'),{target:{value:'朱雀仿宋（预览版）'}});
     expect(screen.getByRole('button',{name:'保存设置'})).toBeEnabled();

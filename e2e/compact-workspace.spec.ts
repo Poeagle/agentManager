@@ -288,18 +288,18 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','13px');
   await expect(activeName).toHaveCSS('font-size','13px');
   await expect(inactiveName).toHaveCSS('font-size','13px');
-  await expect(activeName).toHaveCSS('font-weight','700');
-  await expect(inactiveName).toHaveCSS('font-weight','700');
+  await expect(activeName).toHaveCSS('font-weight','600');
+  await expect(inactiveName).toHaveCSS('font-weight','600');
   for (const name of ['jira', 'UI', '并行任务 16']) {
     await expect(sessions.getByText(name, {exact:true})).toHaveCSS('font-weight', '500', {timeout:1500});
   }
   await expect(scheduledRow.locator('.workspace-session-account')).toHaveCSS('font-weight', '400');
-  await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','10px');
+  await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','11px');
   const rootSize = await page.evaluate(() => document.documentElement.style.getPropertyValue('--app-font-size'));
   await page.evaluate(() => document.documentElement.style.setProperty('--app-font-size', '20px'));
   await expect(activeName).toHaveCSS('font-size','16.25px');
   await expect(sessions.getByText('jira',{exact:true})).toHaveCSS('font-size','16.25px');
-  await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','12.5px');
+  await expect(scheduledRow.getByText('界面审查账号',{exact:true})).toHaveCSS('font-size','13.75px');
   await page.screenshot({path:testInfo.outputPath('workspace-large.png')});
   await page.evaluate(size => document.documentElement.style.setProperty('--app-font-size', size), rootSize);
   await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
@@ -529,7 +529,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(projectsView).toHaveAttribute('aria-current', 'page');
   await expect(projectTabs.getByRole('button', { name:/^dolphindb_manager(?: \d+ 条未读通知)?$/ })).toBeVisible();
   await expect(activeName).toHaveCSS('color', lightProjectColor);
-  await expect(activeName).toHaveCSS('font-weight','700');
+  await expect(activeName).toHaveCSS('font-weight','600');
   await expect(activeName).toHaveCSS('font-size','15px');
   await expect(destination).toBeVisible();
   await expect(workspaceNav).toHaveCSS('background-color', 'rgb(251, 250, 247)');

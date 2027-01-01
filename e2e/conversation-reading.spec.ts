@@ -465,7 +465,7 @@ test('conversation controls share the project toolbar and rich content remains n
     }
     const report = area.locator('[data-chat-message-id="phone-table"]');
     await expect(report.locator('blockquote p')).toHaveCSS('color', 'rgb(116, 70, 50)');
-    await expect(report.locator('blockquote p')).toHaveCSS('font-weight', '430');
+    await expect(report.locator('blockquote p')).toHaveCSS('font-weight', '400');
     await expect(report.locator('p').first()).toHaveCSS('font-weight', '400');
     const tableFont = await report.locator('td').first().evaluate(el => getComputedStyle(el).fontFamily);
     for (const text of [
@@ -613,7 +613,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(chat).toHaveCSS('background-color', 'rgb(251, 250, 247)');
   await expect(form).toHaveCSS('background-color', 'rgb(255, 254, 250)');
   await expect(prose).toHaveCSS('font-size', '17px');
-  await expect(prose).toHaveCSS('line-height', '30.26px');
+  await expect(prose).toHaveCSS('line-height', '29.75px');
   await expect(prose).toHaveCSS('font-weight', '400');
   await expect(page.locator('body')).toHaveCSS('font-weight', '400');
   await expect(feed.locator('.session-chat-user-text').first()).toHaveCSS('font-weight', '400');
@@ -626,10 +626,10 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(tableCell).toHaveCSS('font-size', '14px');
   await expect(tableHeader).toHaveCSS('color','rgb(35, 36, 33)');
   await expect(tableHeader).toHaveCSS('font-size','15px');
-  await expect(tableHeader).toHaveCSS('font-weight','700');
+  await expect(tableHeader).toHaveCSS('font-weight','600');
   await expect(feed.locator('.conversation-table-scroll').first()).toHaveCSS('border-top-width','0px');
   await expect(tableHeader).toHaveCSS('padding-left','0px');
-  await expect(feed.locator('h2').first()).toHaveCSS('font-size','23px');
+  await expect(feed.locator('h2').first()).toHaveCSS('font-size','22px');
   const stripe = feed.locator('table tbody tr:nth-child(2)').first();
   // Read the mixed background as sRGB bytes regardless of CSS serialization.
   expect(await stripe.evaluate(row => {
@@ -658,7 +658,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable.*serif$/);
   await expect(quote).toHaveCSS('text-wrap-style', 'balance');
   await expect(quote).toHaveCSS('color', 'rgb(116, 70, 50)');
-  await expect(quote).toHaveCSS('font-weight', '430');
+  await expect(quote).toHaveCSS('font-weight', '400');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   const initial = await checkLayout();
   expect((await feed.locator('.conversation-code').first().boundingBox())!.width).toBeCloseTo(initial, 0);
@@ -697,7 +697,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(text).toHaveCSS('font-family', uiFont);
   }
   await expect(prose).toHaveCSS('font-size', '17px');
-  await expect(prose).toHaveCSS('line-height', '30.26px');
+  await expect(prose).toHaveCSS('line-height', '29.75px');
   await expect(prose).toHaveCSS('font-weight', '400');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /monospace/);
   await setFont('Arial');
@@ -769,7 +769,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await settings.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();
   await settings.getByRole('button',{name:'外观',exact:true}).click();
   await settings.getByRole('button',{name:'平台字体',exact:true}).click();
-  await settings.getByRole('button',{name:/Arial/}).click();
+  await page.getByRole('dialog',{name:'选择平台字体'}).getByRole('button',{name:/Arial/}).click();
   await settings.getByRole('slider',{name:'应用字体大小'}).fill('13');
   await page.screenshot({path:testInfo.outputPath('appearance-13.png')});
   for (const [text, weight] of [
@@ -793,7 +793,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(answer.locator('.tok-keyword').first()).toHaveCSS('font-size','13px');
   await setFontSize(20);
   await expect(codeLabel).toHaveCSS('font-size','15px');
-  await expect(answer.locator('h2')).toHaveCSS('font-size','28.75px');
+  await expect(answer.locator('h2')).toHaveCSS('font-size','27.5px');
   await expect(answer.locator('p').first()).toHaveCSS('font-size','21.25px');
   await checkMath();
   await expect(flow).toHaveCSS('font-size','16.25px');
@@ -822,7 +822,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await page.keyboard.press('ControlOrMeta+c');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(revision);
   await page.evaluate(() => window.getSelection()!.removeAllRanges());
-  await expect(revisionTable.locator('th').first()).toHaveCSS('font-weight','700');
+  await expect(revisionTable.locator('th').first()).toHaveCSS('font-weight','600');
   await revisionTable.screenshot({path:testInfo.outputPath('markdown-code-mobile.png')});
   await page.setViewportSize({width:1280,height:860});await expect(feed).toBeVisible();await checkLayout();
   await nav.getByRole('button',{name:/跳转到第 1 段对话/}).click();await chat.locator('.session-chat-message.assistant').first().getByRole('link',{name:'本地说明'}).click();
