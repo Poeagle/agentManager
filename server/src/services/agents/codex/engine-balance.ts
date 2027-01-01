@@ -181,6 +181,15 @@ export function walletRepresentatives(environments: Array<{id:string;enabled:boo
  return visible;
 }
 
+export function upstreamAddress(base:unknown):{origin?:string;groupKey?:string}{
+ if(typeof base!=='string')return {};
+ try{
+  const {origin,pathname}=new URL(base);
+  const path=pathname.replace(/\/+$/,'').replace(/\/v1$/,'');
+  return {origin,groupKey:createHash('sha256').update(origin+path).digest('hex')};
+ }catch{return {};}
+}
+
 export async function collectEngineBalance(id:string,round?:WalletRound):Promise<void>{
  if(pending.has(id))return pending.get(id)!;
  const task=(async()=>{
@@ -229,8 +238,7 @@ export async function collectEngineBalance(id:string,round?:WalletRound):Promise
    return result;
   }).catch(()=>undefined); // A failed rate update must not discard a successful wallet reading.
   const [result,rate]=await Promise.all([sample?.wallet??readWallet(cfg.base,cfg.key),billing]);
-  let groupKey:string|undefined,origin:string|undefined;
-  try{const url=new URL(cfg.base);origin=url.origin;const path=url.pathname.replace(/\/+$/,'').replace(/\/v1$/,'');groupKey=createHash('sha256').update(origin+path).digest('hex');}catch{/* No valid upstream URL. */}
+  const {origin,groupKey}=upstreamAddress(cfg.base);
   let next:Cached;
   if(result.status==='available'){
    next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};

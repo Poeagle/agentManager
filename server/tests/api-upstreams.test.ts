@@ -653,6 +653,56 @@ it('recovers from a listed but unavailable model and puts the working model firs
   expect(requests).toEqual(['blocked','blocked','usable']);
 });
 
+it.each(['responses','chat_completions','gemini'])('attributes %s validation usage to the exact saved Key without a project',async protocol=>{
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  initSubscriptionUsage(getDb());
+  const apiKey='fixture-'+protocol;
+  let calls=0;
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (_,init)=>{
+    if(!init?.body)return Response.json(protocol==='gemini'?{models:[{name:'models/m'}]}:{data:[{id:'m'}]});
+    calls++;
+    if(calls===3)return Response.json({});
+    if(protocol==='gemini')return Response.json({usageMetadata:{promptTokenCount:9692,candidatesTokenCount:2,cachedContentTokenCount:9216}});
+    return Response.json({id:'fixture-'+calls,usage:protocol==='responses'?
+      {input_tokens:9692,output_tokens:2,input_tokens_details:{cached_tokens:9216}}:
+      {prompt_tokens:9692,completion_tokens:2,prompt_tokens_details:{cached_tokens:9216}}});
+  });
+  const probe=()=>app.inject({method:'POST',url:'/api/agent-management/upstreams/detect',
+    headers:{cookie:'agentmanager_session='+createSession(admin)},payload:{baseUrl:upstream.baseUrl,apiKey,protocol}});
+  const save=(name:string,key:string,baseUrl=upstream.baseUrl)=>write({action:'save_key',name,baseUrl,apiKey:key,fields:{protocol,models:['m']}});
+  const receipts=()=>getDb().prepare(`SELECT account,cwd,requests,tokens->>'$.total_tokens' total,tokens->>'$.cached_input_tokens' cached
+    FROM subscription_receipts WHERE identity='api'`).all();
+  const response=await probe();
+  expect(response.statusCode).toBe(200);
+  expect(response.body).not.toMatch(/9692|9216|fixture-/);
+  await save('other','another-key');
+  await save('wrong endpoint',apiKey,'https://example.invalid/other');
+  expect(receipts()).toEqual([]);
+  const result=await save('actual',apiKey);
+  expect(result.statusCode).toBe(200);
+  const row={account:'provider:'+result.json().keyId,cwd:'上游探测',requests:1,total:9694,cached:9216};
+  expect(receipts()).toEqual([row]);
+  expect((await probe()).statusCode).toBe(200);
+  expect(receipts()).toEqual([row,row]);
+  expect((await probe()).statusCode).toBe(200);
+  expect(receipts()).toEqual([row,row]);
+});
+
+it.each(['codex','pi'])('counts generation through the %s provider settings route once', async agent => {
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  initSubscriptionUsage(getDb());
+  const apiKey='fixture-settings-'+agent;
+  const saved=await write({action:'save_key',name:'saved',baseUrl:upstream.baseUrl,apiKey,fields:{protocol:'responses',models:['m']}});
+  expect(saved.statusCode).toBe(200);
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (_,init)=>Response.json(init?.body?
+    {usage:{input_tokens:12,output_tokens:2}}:{data:[{id:'m'}]}));
+  const response=await app.inject({method:'POST',url:`/api/agent-management/${agent}/detect-provider`,
+    headers:{cookie:'agentmanager_session='+createSession(admin)},payload:{endpoint:upstream.baseUrl,apiKey}});
+  expect(response.statusCode).toBe(200);
+  expect(getDb().prepare(`SELECT account,requests FROM subscription_receipts WHERE identity='api'`).all())
+    .toEqual([{account:'provider:'+saved.json().keyId,requests:1}]);
+});
+
 it('retains the directory for a targeted retry without disclosing upstream errors or probing arbitrary IDs', async () => {
   const requests:string[]=[];
   const models=['one','two','three','four'];

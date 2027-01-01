@@ -1,6 +1,9 @@
+import { recordApiReceipt } from './gateway-receipts.js';
+import { keyInventory, walletIdentity } from './api-keys.js';
+import { modelReceipt } from './response-usage.js';
 import { isModelId } from './api-validation.js';
 import { detectedModelMetadata } from './provider-pricing.js';
-import { geminiCollectionUrl, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiModelId, isGeminiHost } from './gemini-bridge.js';
+import { geminiCollectionUrl, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiModelId, geminiUsage, isGeminiHost } from './gemini-bridge.js';
 import type {
   AgentModelMetadata,
   AgentProviderDetection,
@@ -67,6 +70,34 @@ async function readProviderErrorText(response: Response): Promise<string> {
     void reader.cancel().catch(() => {});
   }
   return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+// A successful generation may carry a bounded usage summary. Bodies past the
+// cap are dropped instead of buffered.
+async function readProbeJson(response: Response, limit: number): Promise<unknown> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { value, done } = await reader.read();
+      if (value?.byteLength) {
+        const chunk = value.subarray(0, limit - size);
+        chunks.push(chunk);
+        size += chunk.byteLength;
+        if (chunk.byteLength !== value.byteLength) return null;
+      }
+      if (done || !value?.byteLength) break;
+    }
+  } catch {
+    return null;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+  } catch { return null; }
 }
 
 export async function readProviderErrorFields(response: Response): Promise<ProviderErrorFields | null> {
@@ -184,6 +215,36 @@ const PROBE_OUTPUT_TOKEN_CEILING = 64;
 const OUTPUT_TOKEN_PARAM = /^(max_output_tokens|max_tokens|max_completion_tokens)$/;
 
 type ProbeFailure = { status: number; code: string | null; reason?: string };
+type ProbeReceipt = { model: string; at: number; tokens: NonNullable<ReturnType<typeof modelReceipt>> };
+// A new Key can be tested before it has a route. Keep only counters and a
+// process-local equality token, never the credential or the generation body.
+const pendingProbes = new Map<ProbeReceipt, string>();
+const probeIdentity = (url: string, key: string) => url + ' ' + walletIdentity(url, key);
+export function reconcileProbes(address: string, key: string, receipt?: ProbeReceipt) {
+  if (!receipt && !pendingProbes.size) return;
+  const parsed = new URL(address);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return;
+  const url = parsed.href.replace(/\/+$/, '');
+  const identity = probeIdentity(url, key);
+  const route = keyInventory().bySecret(url, key)?.[0]?.route;
+  const cutoff = Date.now() - 30 * 60_000;
+  if (receipt) pendingProbes.set(receipt, identity);
+  for (const [item, token] of pendingProbes) {
+    if (item.at < cutoff) pendingProbes.delete(item);
+    else if (route && identity === token) {
+      recordApiReceipt('provider:' + route, item.at, '上游探测', undefined, item.model, item.tokens);
+      pendingProbes.delete(item);
+    }
+  }
+  if (pendingProbes.size > 256) pendingProbes.delete(pendingProbes.keys().next().value!);
+}
+
+async function collectProbeUsage(response: Response, model: string, at: number, protocol: ProviderWireApi, endpoint: string, apiKey: string) {
+  const body = await readProbeJson(response, 64 * 1024) as { usage?: unknown; usageMetadata?: unknown } | null;
+  const tokens = modelReceipt(protocol === 'gemini' ? geminiUsage(body?.usageMetadata) : body?.usage);
+  if (tokens) reconcileProbes(endpoint, apiKey, { model, at, tokens });
+}
+
 type ProbeRouteResult = { ok: boolean; failure: ProbeFailure | null };
 
 function probeRequestBody(chat: boolean, model: string, tokens: number) {
@@ -229,6 +290,7 @@ async function probeGenerationRoute(
   // Retry once at the stated floor, and never above the ceiling.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response: Response;
+    const at = Date.now();
     try {
       response = await fetch(url, {
         method: 'POST',
@@ -244,7 +306,7 @@ async function probeGenerationRoute(
       return { ok: false, failure: { status: 0, code: null } };
     }
     if (response.ok) {
-      await response.body?.cancel().catch(() => {});
+      await collectProbeUsage(response, model, at, protocol, endpoint, apiKey);
       return { ok: true, failure: null };
     }
     if (STOP_PROBE_STATUSES.has(response.status)) {
@@ -324,6 +386,7 @@ async function probeGeminiGeneration(endpoint: string, apiKey: string, model: st
   let failure: ProbeFailure = { status: 0, code: null };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response: Response;
+    const at = Date.now();
     try {
       response = await fetch(geminiGenerateUrl(endpoint, model, false), {
         method: 'POST',
@@ -339,7 +402,7 @@ async function probeGeminiGeneration(endpoint: string, apiKey: string, model: st
       return { ok: false, failure: { status: 0, code: null } };
     }
     if (response.ok) {
-      await response.body?.cancel().catch(() => {});
+      await collectProbeUsage(response, model, at, 'gemini', endpoint, apiKey);
       return { ok: true, failure: null };
     }
     if (response.status === 401 || response.status === 403) {
