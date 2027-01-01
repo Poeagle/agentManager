@@ -605,3 +605,46 @@ it('keeps four independent wire protocols under one upstream across reload and e
   expect(read()).toHaveLength(4);
   for (const key of read()) expect(key.fields.find(f=>f.key==='protocol')?.value).toBe(key.name==='responses'?'gemini':key.name);
 });
+
+it('recovers from a listed but unavailable model and puts the working model first', async () => {
+  const requests: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (!init?.body) return Response.json({data:[{id:'blocked'}, {id:'usable'}]});
+    const {model} = JSON.parse(String(init.body));
+    requests.push(model);
+    return model === 'usable' ? Response.json({output_text:'OK'})
+      : Response.json({error:{code:'model_not_found'}}, {status:404});
+  });
+  const result = await app.inject({method:'POST',url:'/api/agent-management/upstreams/detect',
+    headers:{cookie:'agentmanager_session='+createSession(admin)},
+    payload:{baseUrl:upstream.baseUrl,apiKey:'fixture-only'}});
+  expect(result.statusCode).toBe(200);
+  expect(result.json().protocol).toBe('responses');
+  expect(result.json().models.map((m:{model:string})=>m.model)).toEqual(['usable','blocked']);
+  expect(requests).toEqual(['blocked','blocked','usable']);
+});
+
+it('retains the directory for a targeted retry without disclosing upstream errors or probing arbitrary IDs', async () => {
+  const requests:string[]=[];
+  const models=['one','two','three','four'];
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (url,init)=>{
+    if (!init?.body) return Response.json({data:models.map(id=>({id}))});
+    const {model}=JSON.parse(String(init.body));
+    requests.push(model);
+    return model==='four'?Response.json({output_text:'OK'}):
+      Response.json({error:{code:'fixture-only',message:'private text'}},{status: String(url).endsWith('responses')?404:400});
+  });
+  const probe=(probeModel?:string)=>app.inject({method:'POST',url:'/api/agent-management/upstreams/detect',
+    headers:{cookie:'agentmanager_session='+createSession(admin)},
+    payload:{baseUrl:upstream.baseUrl,apiKey:'fixture-only',probeModel}});
+  const result=await probe();
+  expect(result.statusCode).toBe(400);
+  expect(result.json()).toMatchObject({code:'generation_failed',modelIds:models});
+  expect(result.json().error).toMatch(/Responses 404.*Chat Completions 400/);
+  expect(result.body).not.toMatch(/private text|fixture-only/);
+  expect(requests).toHaveLength(6);
+  expect((await probe('missing')).statusCode).toBe(400);
+  expect(requests).toHaveLength(6);
+  expect((await probe('four')).json().models[0].model).toBe('four');
+  expect(requests.slice(6)).toEqual(['four']);
+});

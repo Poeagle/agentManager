@@ -1,3 +1,4 @@
+import { isModelId } from './api-validation.js';
 import { detectedModelMetadata } from './provider-pricing.js';
 import { geminiCollectionUrl, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiModelId, isGeminiHost } from './gemini-bridge.js';
 import type {
@@ -169,6 +170,7 @@ async function probeDirectory(endpoint:string,apiKey:string) {
   return {models,declared} as const;
 }
 
+const STOP_PROBE_STATUSES = new Set([401, 402, 403, 429]);
 const PROBE_OUTPUT_TOKENS = 8;
 const PROBE_OUTPUT_TOKEN_CEILING = 64;
 const OUTPUT_TOKEN_PARAM = /^(max_output_tokens|max_tokens|max_completion_tokens)$/;
@@ -235,12 +237,8 @@ async function probeGenerationRoute(
       await response.body?.cancel().catch(() => {});
       return { ok: true, failure: null };
     }
-    if (response.status === 401 || response.status === 403) {
-      const code = await providerErrorDetail(response);
-      throw Object.assign(
-        Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`),
-        { statusCode: 502 },
-      );
+    if (STOP_PROBE_STATUSES.has(response.status)) {
+      return { ok: false, failure: { status: response.status, code: await providerErrorDetail(response) } };
     }
     const errorBody = response.status === 400 || response.status === 422
       ? await readProviderErrorFields(response)
@@ -371,45 +369,80 @@ function canTryGemini(error: unknown): boolean {
   return error instanceof Error && /模型列表格式无效|模型探测失败 \(404\)/.test(error.message);
 }
 
-/** Verify the model directory and one generation route with a bounded request. */
+type ProbeAttempt = { route: 'Responses' | 'Chat Completions'; failure: ProbeFailure };
+
+export class GenerationProbeError extends Error {
+  constructor(message: string, readonly statusCode: number, readonly modelIds: string[], readonly hint: string) {
+    super(message);
+  }
+}
+
+function generationError(directory: string[], key: string, model: string, attempts: ProbeAttempt[], selected: boolean) {
+  const last = attempts[attempts.length - 1].failure;
+  const denied = STOP_PROBE_STATUSES.has(last.status);
+  const detail = attempts.map(({route, failure}) => describeProbeFailure(route, failure)).join('，');
+  const message = selected || denied
+    ? `模型请求被上游拒绝 (${last.status}${last.code ? ': ' + last.code : ''})`
+    : `模型 ${model} 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求（${detail}）`;
+  // Never include arbitrary provider error codes, messages or credentials in dashboard diagnostics.
+  const statuses = attempts.map(({route, failure}) => describeProbeFailure(route, {...failure, code:null})).join('，');
+  const advice = last.code === 'qq_bind_required' ? '上游要求先绑定 QQ'
+    : last.code === 'insufficient_quota' ? '上游报告额度不足'
+    : last.status === 401 ? '请核对生成接口的认证信息'
+    : last.status === 402 ? '请检查可用余额'
+    : last.status === 403 ? '请检查模型调用权限和账号限制'
+    : last.status === 429 ? '请检查速率限制和额度'
+    : '请核对协议或选择其他模型重试';
+  const ids = directory.filter(id => isModelId(id) && (!key || !id.includes(key))).slice(0, 4096);
+  const name = ids.includes(model) ? '，最后验证的模型为 ' + model : '';
+  return new GenerationProbeError(message, denied ? 502 : 409, ids,
+    `已读取模型列表，但生成验证失败${name}（${statuses}）。${advice}。`);
+}
+
+/** A directory may include non-chat models or models outside the key's group. */
 export async function detectProviderProtocol(
   endpoint: string,
   apiKey: string,
   selected?: ProviderWireApi,
+  probeModel?: string,
 ): Promise<AgentProviderDetection> {
+  if (probeModel && (selected === 'gemini' || (!selected && isGeminiHost(endpoint)))) throw Error('指定验证模型仅支持 Responses 和 Chat Completions');
   if (selected === 'gemini' || (!selected && isGeminiHost(endpoint))) return detectGeminiProtocol(endpoint, apiKey);
   let models: DetectedModel[];
   try {
     const directory=await probeDirectory(endpoint,apiKey);
     models=directory.models;
-    if(!selected && models.length && directory.declared)return {protocol:directory.declared,models};
+    if(!selected && models.length && directory.declared) {
+      if(probeModel && !models.some(m=>m.model===probeModel))throw Error('验证模型不在当前模型列表中');
+      return {protocol:directory.declared,models};
+    }
   } catch (error) {
-    if (!selected && canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
+    if (!selected && !probeModel && canTryGemini(error)) return detectGeminiProtocol(endpoint, apiKey);
     throw error;
   }
   if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
-  const model = models[0].model;
-  if (selected) {
-    const result = await probeGenerationRoute(endpoint, apiKey, model, selected);
-    if (!result.ok) throw Error('模型请求被上游拒绝 (' + result.failure?.status + ')');
-    return { protocol: selected, models };
+  const ids = [...new Set(models.map(m => m.model))];
+  if (probeModel && !ids.includes(probeModel)) throw Error('验证模型不在当前模型列表中');
+  const textModels = ids.filter(id => !/(?:^|[-_/:])(?:embeddings?|rerank|whisper|tts|image|moderation|dall-e)(?:[-_/:]|$)/i.test(id));
+  const candidates = probeModel ? [probeModel] : (textModels.length ? textModels : ids).slice(0, 3);
+  const routes = selected ? [selected] : ['responses', 'chat_completions'] as const;
+  for (const model of candidates) {
+    const attempts: ProbeAttempt[] = [];
+    for (const protocol of routes) {
+      const result = await probeGenerationRoute(endpoint, apiKey, model, protocol);
+      if (result.ok) {
+        // New keys default to the first model. Keep all other entries in directory order.
+        const first = models.find(m => m.model === model)!;
+        return { protocol, models: [first, ...models.filter(m => m.model !== model)] };
+      }
+      const failure = result.failure!;
+      attempts.push({route: protocol === 'responses' ? 'Responses' : 'Chat Completions', failure});
+      if (STOP_PROBE_STATUSES.has(failure.status)) break;
+    }
+    // Only try another model on a definite rejection. Never multiply timeouts or quota failures.
+    if (model === candidates.at(-1) || !attempts.every(a => [400, 404, 422, 503].includes(a.failure.status))) {
+      throw generationError(ids, apiKey, model, attempts, !!selected);
+    }
   }
-  let responses: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };
-  try {
-    responses = await probeGenerationRoute(endpoint, apiKey, model, 'responses');
-  } catch (error) {
-    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
-  }
-  if (responses.ok) return { protocol: 'responses', models };
-  let chatCompletions: ProbeRouteResult = { ok: false, failure: { status: 0, code: null } };
-  try {
-    chatCompletions = await probeGenerationRoute(endpoint, apiKey, model, 'chat_completions');
-  } catch (error) {
-    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
-  }
-  if (chatCompletions.ok) return { protocol: 'chat_completions', models };
-  throw Object.assign(
-    Error(`模型 ${model} 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求（${describeProbeFailure('Responses', responses.failure)}，${describeProbeFailure('Chat Completions', chatCompletions.failure)}）`),
-    { statusCode: 409 },
-  );
+  throw Error('Provider 未返回可用模型');
 }

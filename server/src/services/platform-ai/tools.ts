@@ -8,7 +8,7 @@ import { platformInvocationRoute } from './api-registry.js';
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
     public sendGuard?: {needs_confirmation: boolean; can_new: boolean; can_compact: boolean; native_id: string | null; required_action?: string; token?: string},
-    public response?: { fields?: string[]; error: string; code?: string; run?: unknown }) { super(message); }
+    public response?: { fields?: string[]; error: string; code?: string; modelIds?: string[]; run?: unknown }) { super(message); }
 }
 
 export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string, select?:readonly string[]): Promise<any> {
@@ -26,13 +26,15 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
   if (response.statusCode >= 400) {
     let detail = '', submission: string | undefined, code: string | undefined;
     let sendGuard: PlatformApiError['sendGuard'];
-    let receipt: unknown, fields: string[]|undefined;
+    let receipt: unknown, fields: string[]|undefined, modelIds: string[]|undefined;
     try {
       const body = response.json();
       if (Array.isArray(body.fields)) fields = body.fields.filter((f:unknown)=>typeof f==='string' && f.length<=160).slice(0,16);
       detail = typeof body.error === 'string' ? body.error : '';
       if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
       if (typeof body.code === 'string') code = body.code;
+      if (expectedEndpoint === 'POST /api/agent-management/upstreams/detect' && code === 'generation_failed' && Array.isArray(body.modelIds))
+        modelIds = body.modelIds;
       if (typeof body.submission === 'string') submission = body.submission;
       const guard = body.send_guard;
       if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
@@ -42,7 +44,7 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
           token: typeof guard.token === 'string' ? guard.token : undefined};
     } catch { /* avoid logging raw HTML/bodies */ }
     const reason = detail.slice(0, 300);
-    throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(fields && {fields}), ...(code && { code }), run: receipt });
+    throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(fields && {fields}), ...(code && { code }), ...(modelIds && {modelIds}), run: receipt });
   }
   return response.body ? response.json() : null;
 }

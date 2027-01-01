@@ -670,3 +670,24 @@ it('shows one independent row per legacy credential even if two keys share a nam
  fireEvent.click(within(rows[3]).getByRole('button',{name:/编辑 Key/}));
  expect(screen.getByRole('combobox',{name:'Key 协议'})).toHaveValue('gemini');
 });
+
+it('offers the listed models after failed generation and retries only the chosen model before saving',async()=>{
+ const upstream={id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[upstream]});
+ const request=vi.fn().mockResolvedValueOnce(Response.json({error:'生成验证失败（Responses 400）',code:'generation_failed',modelIds:['a','b']},{status:400}))
+   .mockResolvedValueOnce(Response.json({protocol:'responses',models:[{model:'b',name:'B'},{model:'a',name:'A'}]}));
+ vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>url.endsWith('/upstreams/detect')?request(url,init):Promise.resolve(Response.json({})));
+ mount();fireEvent.click(await screen.findByRole('button',{name:'添加 Key'}));
+ const dialog=within(screen.getByRole('dialog',{name:'添加 Key · Gateway'}));
+ fireEvent.change(dialog.getByLabelText('Key 名称'),{target:{value:'new'}});
+ fireEvent.change(dialog.getByLabelText('API Key'),{target:{value:'fixture'}});
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ expect(await dialog.findByText(/Responses 400/)).toBeVisible();
+ expect(dialog.getByRole('button',{name:'保存 Key'})).toBeDisabled();
+ fireEvent.change(dialog.getByLabelText('验证模型'),{target:{value:'b'}});
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ await waitFor(()=>expect(dialog.getByLabelText('默认模型')).toHaveValue('b'));
+ expect(JSON.parse(request.mock.calls.at(-1)![1].body)).toMatchObject({probeModel:'b'});
+ expect(dialog.queryByLabelText('验证模型')).toBeNull();
+ expect(dialog.getByRole('button',{name:'保存 Key'})).toBeEnabled();
+});

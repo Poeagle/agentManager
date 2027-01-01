@@ -72,6 +72,14 @@ export class ApiError extends Error {
   }
 }
 
+export class GenerationProbeError extends ApiError {
+  readonly modelIds: string[];
+  constructor(message: string, modelIds: string[]) {
+    super(message, 400, undefined, undefined, 'generation_failed');
+    this.modelIds = modelIds;
+  }
+}
+
 export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) headers['Content-Type'] = 'application/json';
@@ -81,6 +89,8 @@ export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> 
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
+    if (res.status === 400 && body?.code === 'generation_failed' && Array.isArray(body.modelIds))
+      throw new GenerationProbeError(body.error, body.modelIds);
     throw new ApiError(body?.error || `API error: ${res.status}`,res.status,body?.submission,body?.send_guard,body?.code);
   }
   bootstrapServerClock(res.headers);
@@ -899,7 +909,7 @@ export const api = {
   },
   agentManagement: {
     saveUpstream:(input:Record<string,unknown>)=>fetchJSON<UpstreamResult>('/agent-management/upstreams',{method:'PUT',body:JSON.stringify(input)}),
-    detectKey:(options:{upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'responses'|'chat_completions'|'gemini'|'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
+    detectKey:(options:{probeModel?:string;upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'responses'|'chat_completions'|'gemini'|'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
     list: () => fetchJSON<{ upstreams?:ApiUpstream[];apiEngines?:string[];agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>('/agent-management'),
     modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),

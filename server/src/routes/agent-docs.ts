@@ -1213,7 +1213,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         try { return { status: 'responded', ...result(await call()) }; }
         catch (error) {
           if (error instanceof PlatformApiError && (error.statusCode < 500 || error.submission === 'rejected'))
-            return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
+            return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message,
+              ...(error.response?.modelIds && {code:error.response.code,modelIds:error.response.modelIds}) };
           throw error;
         }
       });

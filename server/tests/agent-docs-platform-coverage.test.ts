@@ -442,15 +442,26 @@ it('discovers the upstream settings and restricts writes to settings managers',a
   const found=await app.inject({url:'/api/agent-docs/apis?resource=upstream&operation=detect',headers});
   expect(found.json().endpoints.find((item:{endpoint_id:string})=>item.endpoint_id===detectId)).toBeDefined();
   expect(found.body).toContain('chat_completions');
-  const probe={endpoint_id:detectId,request_id:'up-probe',body:{upstreamId:key.body.upstreamId,providerId:saved.json().result.data.keyId,protocol:'chat_completions'}};
+  expect(found.body).toContain('probeModel');
+  const retry=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'生成验证失败后指定模型重试',method:'POST',limit:'1'}),headers});
+  expect(retry.json().endpoints[0]?.endpoint_id).toBe(detectId);
+  const probe={endpoint_id:detectId,request_id:'up-probe',body:{upstreamId:key.body.upstreamId,providerId:saved.json().result.data.keyId,protocol:'chat_completions',probeModel:'fixture'}};
   const detect=vi.spyOn(apiKeyProbe,'detect').mockResolvedValue({protocol:'chat_completions',models:[{model:'fixture',name:'fixture'}]});
   try {
     expect((await invocation({...probe,request_id:'up-probe-denied'})).json().result.status_code).toBe(403);
     expect(detect).not.toHaveBeenCalled();
     const answer=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:probe});
     expect(answer.json().result.data.protocol).toBe('chat_completions');
+    expect(detect.mock.calls[0][3]).toBe('fixture');
     expect(answer.body).not.toContain('fixture-only');
   } finally {detect.mockRestore();}
+  const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({data:[{id:'fixture'}]}))
+    .mockResolvedValueOnce(Response.json({error:{message:'fixture-only'}},{status:403}));
+  try {
+    const failure=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload:{...probe,request_id:'up-probe-failed'}});
+    expect(failure.json().result).toMatchObject({status_code:400,code:'generation_failed',modelIds:['fixture']});
+    expect(failure.body).not.toContain('fixture-only');
+  } finally {fetch.mockRestore();}
   expect(saved.body).not.toContain('fixture-only');
   expect((await invocation({...key,request_id:'up-window-denied'})).json().result.status_code).toBe(403);
   expect((await invocation({...payload,request_id:'up-denied'})).json().result.status_code).toBe(403);

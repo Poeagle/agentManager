@@ -173,12 +173,13 @@ function probeCredentials(body: unknown) {
       providerId: id.optional(),
       apiKey: z.string().optional(),
       protocol: keyProtocol.optional(),
+      probeModel: id.optional(),
     })
     .safeParse(body);
   if (!parsed.success) fail('探测参数不正确');
-  const { upstreamId, providerId, apiKey } = parsed.data;
+  const { upstreamId, providerId, apiKey, probeModel } = parsed.data;
   if (!upstreamId && !providerId)
-    return { protocol: parsed.data.protocol, url: endpoint(parsed.data.baseUrl), key: credential(apiKey) };
+    return { protocol: parsed.data.protocol, probeModel, url: endpoint(parsed.data.baseUrl), key: credential(apiKey) };
   const upstream = upstreamRows().find((p) => p.id === upstreamId);
   const url = endpoint(upstream?.fields.baseUrl ?? (!upstreamId && parsed.data.baseUrl));
   if (upstreamId && parsed.data.baseUrl !== undefined) fail('已有上游请使用上游 ID');
@@ -189,22 +190,23 @@ function probeCredentials(body: unknown) {
     : undefined;
   if (providerId && !saved) fail('Key 不属于该上游');
   return {
-    protocol: parsed.data.protocol,
+    protocol: parsed.data.protocol, probeModel,
     url,
     key: credential(apiKey || (saved && apiSecret(saved.agent, saved.record.id))),
   };
 }
 export async function detectUpstream(body: unknown) {
-  const { url, key, protocol } = probeCredentials(body);
+  const { url, key, protocol, probeModel } = probeCredentials(body);
   let result;
   if (protocol === 'anthropic_messages') {
+    if (probeModel) fail('指定验证模型仅支持 Responses 和 Chat Completions');
     const probe = agentDescriptors()
       .map((a) => getAgent(a.id).management.apiKeyProbe)
       .find((p) => p?.mode === protocol);
     if (!probe) fail('不支持此协议');
     result = await probe.detect(url, key);
   } else {
-    result = await apiKeyProbe.detect(url, key, protocol);
+    result = await apiKeyProbe.detect(url, key, protocol, probeModel);
   }
   if (JSON.stringify(result).includes(key)) fail('探测失败');
   return result;

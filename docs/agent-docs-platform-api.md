@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.97.3 起，`upstream.detect` 在 Responses 和 Chat Completions 生成验证失败时保留 HTTP 400，返回 `code=generation_failed`、`modelIds` 和带协议与状态的提示。可用 `probeModel` 指定当前列表中的模型重试。成功时通过验证的模型排在首位。
+
 7.97.2 起，Codex 订阅直连可带 `x-codex-turn-metadata`，只传递隔离后的会话、线程和回合标识。
 
 7.97.1 起，客户模型 API 的 Codex 订阅直连支持语言与实验功能偏好，路由提示由网关按最终请求生成。授权范围和 SDK 转发不变。

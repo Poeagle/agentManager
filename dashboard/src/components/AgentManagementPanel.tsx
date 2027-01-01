@@ -14,7 +14,7 @@ import {DefaultModelSelect, ProviderRateInput, ProviderConnectionFields} from '.
 import {createElement, Fragment, useEffect, useRef, useState} from "react";
 import {useMutation, useQueries, useQuery, useQueryClient} from "@tanstack/react-query";
 import {CircleAlert, Pencil, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2} from "lucide-react";
-import {api, type AgentManagementField, type AgentManagementState, type AgentProviderState, type DetectedAgentModel} from "../lib/api";
+import {api, GenerationProbeError, type AgentManagementField, type AgentManagementState, type AgentProviderState, type DetectedAgentModel} from "../lib/api";
 import {AgentIcon} from "./AgentIcon";
 import {Dialog} from "./Dialog";
 import {DataTable, TableFrame, TableDetailRow, TableExpandButton} from './table/DataTable';
@@ -132,16 +132,23 @@ function ApiProviderForm({
   useEffect(()=>{onEditingChange(dirty);},[dirty,onEditingChange]);
   const probeVersion=useRef(0);
   const [probeError,setProbeError]=useState<Error>();
-  const invalidateProbe=()=>{probeVersion.current++;setProbeError(undefined);};
+  const [probeModel,setProbeModel]=useState('');
+  const retryIds=shared && probeError instanceof GenerationProbeError ? probeError.modelIds : [];
+  const invalidateProbe=()=>{probeVersion.current++;setProbeError(undefined);setProbeModel('');};
   const clearProbe=()=>{invalidateProbe();setModels([]);setProtocol(null);setSelectedModels([]);setDefaultModel('');};
   const detect = useMutation({
-    onError:(error,version)=>{if(version===probeVersion.current)setProbeError(error);},
+    onError:(error,version)=>{
+      if(version!==probeVersion.current)return;
+      setProbeError(error);
+      if(!(error instanceof GenerationProbeError) || !error.modelIds.includes(probeModel))setProbeModel('');
+    },
     mutationFn: async (version:number) => {
-      const result=shared?await api.agentManagement.detectKey({...parent,apiKey,protocol:requested==='auto'?undefined:requested,...(current&&{providerId:id})}):await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey, ...(current && {providerId:id}) });
+      const result=shared?await api.agentManagement.detectKey({...parent,apiKey,probeModel:probeModel||undefined,protocol:requested==='auto'?undefined:requested,...(current&&{providerId:id})}):await api.agentManagement.detectProvider(agentId, { endpoint: baseUrl, apiKey, ...(current && {providerId:id}) });
       return {...result,version};
     },
     onSuccess: (result) => {
       if(result.version!==probeVersion.current)return;
+      setProbeModel('');
       if(direct && result.protocol==='gemini'){
         setModels([]);setProtocol(result.protocol);setSelectedModels([]);setDefaultModel('');
         return;
@@ -258,10 +265,17 @@ function ApiProviderForm({
       {shared&&<EngineChoices engines={shared.engines} selected={initialize} disabled={readOnly||busy} models={selectedModels} defaults={defaults}
         onChange={ids=>{setInitialize(ids);setModelDirty(true);}} onDefault={(engine,model)=>{setDefaults({...defaults,[engine]:model});setModelDirty(true);}}/>}
       <section className="provider-models" aria-label="Provider 模型配置">
-        <ProviderModelActions selected={selectedModels.length} total={models.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||(!apiKey&&!configured)}
+        <ProviderModelActions selected={selectedModels.length} total={models.length||retryIds.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||(!apiKey&&!configured)}
           onDetect={()=>{setProbeError(undefined);detect.mutate(probeVersion.current);}}>
-          <DefaultModelSelect models={selectedModels} value={defaultModel} disabled={readOnly||busy} onChange={setDefaultModel}/>
+          {retryIds.length>0?<label className="provider-default-model">验证模型
+            <select disabled={readOnly||busy} value={probeModel} onChange={event=>setProbeModel(event.target.value)}>
+              <option value="">自动选择</option>
+              {retryIds.map(id=><option key={id} value={id}>{id}</option>)}
+            </select>
+          </label>:<DefaultModelSelect models={selectedModels} value={defaultModel} disabled={readOnly||busy} onChange={setDefaultModel}/>}
         </ProviderModelActions>
+        {!models.length&&retryIds.length>0?
+          <ModelCatalogTable rows={retryIds.map(model=>({model}))} locked/>:
         <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.windowOverride??model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
           selected={selectedModels} locked={readOnly||busy} loading={detect.isPending}
           onSelectedChange={selected=>{onEditingChange(true);setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
@@ -278,7 +292,7 @@ function ApiProviderForm({
           }}
           renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
             onChange={supportsImages=>{setModelDirty(true);setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model));}}/>}
-        />
+        />}
         {direct && protocol==='gemini'&&<p role="alert">当前 Agent 仅支持 Responses 或 Chat Completions，请更换 API 地址。</p>}
         {probeError&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={probeError}/>}
       </section>
@@ -295,7 +309,7 @@ function ApiProviderForm({
           <button className="agent-management-button agent-management-button-danger" type="button" disabled={busy}
             onClick={()=>confirmDelete?create.mutate('delete'):setConfirmDelete(true)}><Trash2 size={13}/>{confirmDelete?'确认删除':'删除'}</button>
         </div>}
-        {configDirty&&!canCreate&&!busy&&<span>{shared&&!name.trim()?'请填写 Key 名称':!baseUrl?'请填写 API 地址':!apiKey&&!configured?'请填写 API Key':models.length?'请至少启用一个模型':'请先探测模型'}</span>}
+        {configDirty&&!canCreate&&!busy&&<span>{shared&&!name.trim()?'请填写 Key 名称':!baseUrl?'请填写 API 地址':!apiKey&&!configured?'请填写 API Key':models.length?'请至少启用一个模型':retryIds.length?'请选择验证模型后重新探测':'请先探测模型'}</span>}
         <button
           type="submit"
           className="agent-management-button agent-management-button-primary"

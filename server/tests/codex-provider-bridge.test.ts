@@ -300,3 +300,24 @@ it.each(['responses','chat_completions'] as const)('never switches a forced %s p
   expect(request.mock.calls.map(([url])=>url)).toEqual(['https://gateway.example/v1/models',
     'https://gateway.example/v1/'+(protocol==='responses'?'responses':'chat/completions')]);
 });
+
+it.each([401,402,403,429])('stops probing other routes and models on HTTP %i',async status=>{
+  const request=vi.fn().mockResolvedValueOnce(Response.json({data:[{id:'one'},{id:'two'},{id:'fixture-only'}]}))
+    .mockResolvedValueOnce(Response.json({error:{code:'fixture-only',message:'private'}},{status}));
+  vi.stubGlobal('fetch',request);
+  await expect(detectProviderProtocol('https://gateway.example/v1','fixture-only')).rejects.toMatchObject({
+    hint:expect.stringContaining('Responses '+status),modelIds:['one','two'],
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('avoids non-chat entries and honors a forced protocol across model fallback',async()=>{
+  const request=vi.fn().mockResolvedValueOnce(Response.json({data:[{id:'text-embedding-3'},{id:'a'},{id:'a'},{id:'b'}]}))
+    .mockResolvedValueOnce(new Response(null,{status:404})).mockResolvedValueOnce(Response.json({choices:[]}));
+  vi.stubGlobal('fetch',request);
+  const result=await detectProviderProtocol('https://gateway.example/v1','fixture-only','chat_completions');
+  expect(result.models[0].model).toBe('b');
+  expect(request.mock.calls.slice(1).map(([url,init])=>[url,JSON.parse(init.body).model])).toEqual([
+    ['https://gateway.example/v1/chat/completions','a'],['https://gateway.example/v1/chat/completions','b'],
+  ]);
+});

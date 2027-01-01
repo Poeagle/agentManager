@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 
 test('starts an enabled offline API Engine with bound agent usage unavailable', async ({page}) => {
@@ -575,4 +576,49 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await rows.first().getByRole('button',{name:'展开上游 xindu.xyz'}).click();
   await table.getByRole('button',{name:'编辑 Key sonnet'}).click();
   await expect(page.getByLabel('Key 协议')).toHaveValue('anthropic_messages');
+});
+
+test('retries a selected upstream model on mobile after desktop generation is denied',async({page})=>{
+  const auth=await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+  const requests:string[]=[];
+  const upstream=createServer(async(req,res)=>{
+    res.setHeader('content-type','application/json');
+    if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'restricted'},{id:'usable'}]}));
+    let body='';
+    for await(const chunk of req)body+=chunk;
+    const {model}=JSON.parse(body);
+    requests.push(model);
+    if(model==='usable')return res.end(JSON.stringify({output_text:'OK'}));
+    res.writeHead(403).end(JSON.stringify({error:{message:'private upstream error'}}));
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+  try {
+    const addr=upstream.address();
+    if(!addr||typeof addr==='string')throw Error('Missing test address');
+    const catalog=await (await page.request.get('/api/agent-management')).json();
+    catalog.upstreams=[{id:'',name:'Fixture',baseUrl:`http://127.0.0.1:${addr.port}/v1`,initialize:[],keys:[]}];
+    await page.route('**/api/agent-management',route=>route.fulfill({json:catalog}));
+    await page.goto('/');
+    await page.getByTitle('My account').click();
+    await page.getByRole('button',{name:'Agent 配置'}).click();
+    await page.getByRole('button',{name:'添加 Key'}).click();
+    const dialog=page.getByRole('dialog',{name:'添加 Key · Fixture'});
+    await dialog.getByLabel('Key 名称').fill('probe');
+    await dialog.getByLabel('API Key',{exact:true}).fill('fixture-only');
+    const detect=dialog.getByRole('button',{name:'探测模型'});
+    await detect.click();
+    await expect(dialog.getByRole('alert')).toContainText('Responses 403');
+    await expect(dialog.getByRole('button',{name:'保存 Key'})).toBeDisabled();
+    await expect(dialog.getByRole('table',{name:'Provider 模型'})).toContainText('usable');
+    await page.setViewportSize({width:390,height:844});
+    await dialog.getByLabel('验证模型').selectOption('usable');
+    await expect(detect).toBeInViewport();
+    await detect.click();
+    await expect(dialog.getByLabel('默认模型',{exact:true})).toHaveValue('usable');
+    await expect(dialog.getByRole('button',{name:'保存 Key'})).toBeEnabled();
+    expect(requests).toEqual(['restricted','usable']);
+  } finally {
+    await new Promise<void>(resolve=>upstream.close(()=>resolve()));
+  }
 });

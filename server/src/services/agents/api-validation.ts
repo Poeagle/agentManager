@@ -8,12 +8,15 @@ export function endpoint(raw: unknown) {
     fail('API 地址须为不带凭据和查询参数的 HTTP(S) 地址');
   return url.href.replace(/\/+$/, '');
 }
+export function isModelId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(value);
+}
 export function modelList(value: unknown): string[] {
   if (
     !Array.isArray(value) ||
     !value.length ||
     value.length > 4096 ||
-    value.some((m) => typeof m !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(m))
+    !value.every(isModelId)
   )
     fail('请选择有效模型');
   return [...new Set<string>(value)];

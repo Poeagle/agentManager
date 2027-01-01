@@ -20,6 +20,7 @@ import {AgentSubmissionError} from '../services/agents/submission.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
+import { GenerationProbeError } from '../services/agents/provider-probe.js';
 import {listUpstreams,detectUpstream,changeUpstreams} from '../services/agents/api-upstreams.js';
 import {agentForSession,agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
@@ -98,7 +99,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.97.2',
+    version:'7.97.3',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1304,6 +1305,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
     try{return await detectUpstream(req.body);}
     catch(error){
+      if(error instanceof GenerationProbeError)
+        return reply.code(400).send({error:error.hint,code:'generation_failed',modelIds:error.modelIds});
+      if(error instanceof Error && ['验证模型不在当前模型列表中','指定验证模型仅支持 Responses 和 Chat Completions'].includes(error.message))
+        return reply.code(400).send({error:error.message});
       const cause=error instanceof Error?error.cause:undefined;
       const code=cause&&typeof cause==='object'&&'code' in cause?cause.code:undefined;
       const message=error instanceof Error?error.message:'';

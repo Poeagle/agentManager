@@ -51,8 +51,8 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields:['upstreams','initialization','keyId'],
   },
   'POST /api/agent-management/upstreams/detect': {
-    input:{upstreamId:body(),baseUrl:body(),providerId:body(),apiKey:body(),protocol:body()},
-    fields:['protocol','models'],
+    input:{upstreamId:body(),baseUrl:body(),providerId:body(),apiKey:body(),protocol:body(),probeModel:body()},
+    fields:['protocol','models','error','code','modelIds'],
   },
   'GET /api/agent-management/:agentId': {
     input: {},
