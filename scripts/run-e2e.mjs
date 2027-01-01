@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { constants, tmpdir } from 'node:os';
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkDependencyDirs } from './check-dependency-dirs.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const playwright = 'node_modules/@playwright/test/cli.js';
@@ -42,20 +43,15 @@ export async function runE2e(args, { directory = root, execute = run } = {}) {
     : execute(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--include=dev'], cwd);
 
   const listOnly = args.includes('--list') || args.includes('--help') || args.includes('-h');
-  const dashboardModules = join(directory, 'dashboard', 'node_modules');
-  if (!listOnly && existsSync(dashboardModules)) {
-    const resolved = relative(realpathSync(directory), realpathSync(dashboardModules));
-    if (resolved === '..' || resolved.startsWith('..' + sep) || isAbsolute(resolved)) {
-      throw new Error('dashboard/node_modules resolves outside the worktree. '
-        + 'If it is a symlink you created, remove only the link, then run '
-        + 'npm --prefix dashboard ci --include=dev from this worktree. See docs/testing.md.');
-    }
-  }
   const required = [['', playwright]];
   if (!listOnly) required.push(['server','node_modules/tsx/dist/cli.mjs'], ['dashboard','node_modules/vite/bin/vite.js']);
-  for (const [workspace, entry] of required) {
+  const pending = required.filter(([workspace, entry]) => !existsSync(join(directory, workspace, entry)));
+  const targets = new Set(pending.map(([workspace]) => workspace));
+  // Vite also needs local dashboard dependencies when no installation is necessary.
+  if (!listOnly) targets.add('dashboard');
+  checkDependencyDirs(directory, targets);
+  for (const [workspace, entry] of pending) {
     const cwd = join(directory, workspace);
-    if (existsSync(join(cwd, entry))) continue;
     const status = await install(cwd);
     if (status) return status;
     if (!existsSync(join(cwd, entry))) throw new Error(`Installation did not provide ${join(cwd, entry)}`);

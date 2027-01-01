@@ -43,12 +43,16 @@ Run browser tests from the task worktree with its own lockfile installs. A
 when the page and the optimized imports load. Vite's separate optimizer cache
 does not change file access.
 
+Use the project install commands. They check for linked directories before
+cleaning dependencies. Direct `npm ci` (including `--prefix`) bypasses the
+check and can empty the link target before running any lifecycle scripts.
+
 From the task worktree, inspect the existing directory with
 `ls -ld dashboard/node_modules`. If you created it as a link, remove only the
 link with `unlink dashboard/node_modules`. Then install and verify the local copy:
 
 ```bash
-npm --prefix dashboard ci --include=dev
+npm run install:dashboard
 node -p "require('node:fs').realpathSync('dashboard/node_modules/mermaid/dist/mermaid.min.js')"
 npm run test:e2e -- e2e/mermaid-rendering.spec.ts
 ```

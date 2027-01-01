@@ -23,6 +23,8 @@ git status --short --branch
 
 共享开发机上，由仓库所有者运行需要写入 worktree 的构建和浏览器测试。账号切换使用本机已授权的项目专用 SSH 身份。先以 `id -un` 和 `git status --short --branch` 核对账号、工作区及当前分支。
 
+在任务 worktree 根目录运行 `npm run install:all` 或 `npm run install:dashboard`。安装入口会在调用 npm 前检查目标目录。直接执行 `npm ci`（包括 `--prefix`）会绕过检查，且清理早于 `preinstall`。如果检测到软链接，先确认归属。仅对本任务创建的链接使用 `unlink` 移除链接本身，例如 `unlink dashboard/node_modules`，再运行安装入口。保留其他任务的链接和目标内容。
+
 已有未提交改动必须保留，并确认它们属于当前 worktree 的任务。发现不同任务混在同一工作区时，先拆分或说明冲突，不能通过覆盖、丢弃或混入无关改动继续。
 
 ## 实现与验证

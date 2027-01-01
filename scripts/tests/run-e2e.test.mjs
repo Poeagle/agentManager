@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
@@ -66,7 +66,7 @@ test('explains how to replace dashboard dependencies linked outside the worktree
   await assert.rejects(runE2e(['e2e/mermaid-rendering.spec.ts'], {
     directory,
     execute() { assert.fail('must check dashboard dependencies before running Playwright'); },
-  }), /dashboard\/node_modules resolves outside the worktree.*npm --prefix dashboard ci --include=dev/s);
+  }), /dashboard\/node_modules is a symbolic link.*npm run install:dashboard/s);
 });
 
 test('returns dependency installation failures before running Playwright',async t=>{
@@ -181,4 +181,54 @@ test('fails a passing browser run when supervisor cleanup is incomplete', async 
   }});
   assert.equal(result, 1);
   assert.ok(marker && !existsSync(dirname(marker)));
+});
+
+test('install commands refuse linked dashboard dependencies before cleaning any tree', {
+  skip: process.platform === 'win32',
+}, async t => {
+  const { directory, install } = fixture(t);
+  const live = fixture(t);
+  live.install('dashboard');
+  install('');
+  const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  mkdirSync(join(directory, 'scripts'));
+  copyFileSync(new URL('../check-dependency-dirs.mjs', import.meta.url), join(directory, 'scripts/check-dependency-dirs.mjs'));
+  for (const workspace of ['', 'server', 'dashboard']) {
+    const cwd = join(directory, workspace);
+    mkdirSync(cwd, { recursive: true });
+    const pkg = { name: workspace || 'root', version: '1.0.0' };
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify(workspace ? pkg : { ...pkg, scripts }));
+    writeFileSync(join(cwd, 'package-lock.json'), JSON.stringify({ ...pkg, lockfileVersion: 3, packages: { '': pkg } }));
+  }
+  symlinkSync(join(live.directory, 'dashboard/node_modules'), join(directory, 'dashboard/node_modules'), 'dir');
+  for (const command of ['install:all', 'install:dashboard']) {
+    const child = spawn('npm', ['run', command], {
+      cwd: directory, stdio: ['ignore', 'ignore', 'pipe'],
+      env: { ...process.env, npm_config_offline: 'true', npm_config_cache: join(directory, 'cache') },
+    });
+    let error = '';
+    child.stderr.on('data', chunk => { error += chunk; });
+    const [code] = await once(child, 'close');
+    assert.ok(existsSync(join(live.directory, 'dashboard', modules.dashboard)), 'live Vite was deleted');
+    assert.ok(existsSync(join(directory, modules[''])), 'root was cleaned before dashboard was checked');
+    assert.equal(code, 1);
+    assert.match(error, /dashboard\/node_modules.*link/i);
+  }
+});
+
+test('E2E never auto-installs into linked or dangling dependency directories', {
+  skip: process.platform === 'win32',
+}, async t => {
+  for (const workspace of ['', 'server', 'dashboard']) {
+    const { directory } = fixture(t);
+    const live = fixture(t);
+    const cwd = join(directory, workspace);
+    mkdirSync(cwd, { recursive: true });
+    if (workspace !== 'dashboard') mkdirSync(join(live.directory, 'node_modules'));
+    symlinkSync(join(live.directory, 'node_modules'), join(cwd, 'node_modules'), 'dir');
+    await assert.rejects(runE2e(workspace ? [] : ['--list'], {
+      directory,
+      execute() { assert.fail('installation started before checking all dependency paths'); },
+    }), /node_modules.*link/i);
+  }
 });

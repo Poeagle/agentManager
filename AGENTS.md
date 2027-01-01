@@ -16,6 +16,8 @@ AgentManager 是管理多个 AI Agent 的本地协作平台，由 React/Vite das
 
 每个新功能、修复或独立验证任务必须从最新 `main` 创建独立 worktree 和功能分支。主工作区与 `main` worktree 只用于同步和合并，不能承载多个任务的并行开发。已有未提交改动必须保留；发现任务混在同一工作区时，先拆分或说明冲突。
 
+任务 worktree 使用独立依赖，禁止将根目录、server 或 dashboard 的 `node_modules` 链接到运行实例。使用 `npm run install:all`，仅安装前端时使用 `npm run install:dashboard`。直接运行 `npm ci` 可能沿软链接清空运行中的依赖。已有链接按[开发流程](docs/development-workflow.md#工作区隔离)处理。
+
 **功能分支合入 `main` 后，必须在同一轮立即清理。** 通过 merge、cherry-pick 或将 worktree 改动迁回 `main` 时均适用。确认本次改动已合入且 worktree 中没有需要保留的内容后，先用 `git worktree remove <path>` 移除任务 worktree，再删除本地功能分支。远程同名分支存在且已获授权时，同一轮一并删除。保留 `main` 和主工作区。典型 worktree 目录为 `/Users/ymchen/sources/agentManager-worktrees/`。
 
 交付以本机运行实例生效为准。运行实例支持动态加载的改动，验证生效即可。需要构建、替换静态产物或重启的改动，在实现与测试通过后，同一轮完成本机部署，并验证服务健康和改动生效。

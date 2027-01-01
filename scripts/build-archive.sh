@@ -11,6 +11,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+cd "$ROOT_DIR"
+node scripts/check-dependency-dirs.mjs server dashboard
+
 # Get version
 if [ -z "${VERSION:-}" ]; then
   VERSION=$(node -e "console.log(require('$ROOT_DIR/server/package.json').version)")
