@@ -7,7 +7,7 @@ import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
 import { subscriptionReport } from './subscription-report.js';
 import { usageStoredTimezone } from './usage-time-migration.js';
-import { buildAccountUsageReports, cachedGroupUsage, usageIdentity } from './account-usage.js';
+import { buildAccountUsageReports, cachedGroupUsage, unavailableUsage, usageIdentity } from './account-usage.js';
 import { applyProjectActivity, buildRankingIndex } from './account-cycle.js';
 import { getCodexEnvironment } from './environments.js';
 import { cachedEngineBalance } from './engine-balance.js';
@@ -59,24 +59,26 @@ async function build(targets:ReportTarget[]) {
         const id=target.ids[0];
         const identity=combined?undefined:usageIdentity(getCodexEnvironment(id));
         const preview=identity===undefined?undefined:reportPreview(id,identity);
-        // Collection and publication can straddle an account change. Never
-        // merge the previous source's receipts into this generation.
-        if(preview===null)return undefined;
+        // A stale native projection cannot authorize reuse, but independent API
+        // receipts still belong to this route. Never mix in previous native rows.
+        const apiOnly=preview===null;
+        if(apiOnly&&getCodexEnvironment(id).kind!=='provider')return undefined;
         if(preview)binding={token:preview.digest,rules:reportRules()};
-        const context=combined||preview?undefined:restoreContext(target.ids[0],reportRules());
-        if(previous?.packed)expandReport(previous);
+        const context=combined||preview!==undefined?undefined:restoreContext(target.ids[0],reportRules());
+        if(!apiOnly&&previous?.packed)expandReport(previous);
         restored=performance.now();
-        const shared=identity===undefined?undefined:subscriptionReport(id,identity,
+        const shared=apiOnly||identity===undefined?undefined:subscriptionReport(id,identity,
           usageStoredTimezone(id),getDb().prepare('SELECT checked_at FROM codex_usage_status WHERE account=?').pluck().get(id) as string|null,previous?.revisions?.subscription);
         const next:Omit<ReportResult,'bytes'>={
           key: target.key,
           generatedAt: new Date().toISOString(),
-          ...(combined ? {
+          ...(apiOnly ? {day:unavailableUsage(),hour:unavailableUsage()} : combined ? {
             day: cachedGroupUsage(target.ids, 'day', !target.group, {}, reportSnapshotRowLimit),
             hour: cachedGroupUsage(target.ids, 'hour', !target.group, {}, reportSnapshotRowLimit),
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
         next.partialHours=appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit);
+        if(apiOnly&&!next.day.initialized)return undefined;
         if(preview&&(next.day.checked_at!==preview.checkpoint||next.hour.checked_at!==preview.checkpoint))
           throw Error('Stale usage checkpoint');
         if(context&&next.day.initialized&&next.hour.initialized&&next.day.storage.kind==='csv'&&

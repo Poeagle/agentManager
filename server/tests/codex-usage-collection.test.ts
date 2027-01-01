@@ -101,6 +101,56 @@ it('skips worker startup for completed or absent hour ledgers and retries unfini
   }
 }, 15_000);
 
+it('refreshes API receipts while a previous provider source is still staged',async()=>{
+ const fixture=createTestDatabase();
+ const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
+ const {updateAgentManagement}=await import('../src/services/agents/management-store.js');
+ const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+ const {refreshUsageReports,readUsageReport,usageReportTarget,stopUsageReports}=await import('../src/services/agents/codex/usage-reports.js');
+ const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+ try{
+  vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  startUsageArchive();
+  updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'meter',name:'Meter',kind:'responses',enabled:true,
+   fields:{baseUrl:'https://fixture.invalid/v1',models:['m'],authMode:'api'}}]}));
+  const account='provider:meter',db=getDb(),timezone=usageTimezone(),now=Date.now(),day=usageDay(now,timezone);
+  const target=usageReportTarget([account],false);
+  const old=['provider',join(fixture.dir,'old-provider'),'previous'];
+  db.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(account,JSON.stringify(old));
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,timezone);
+  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,new Date(now-60000).toISOString());
+  db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run(account,USAGE_RULE_VERSION);
+  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(account);
+  db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(account);
+  db.prepare('INSERT INTO codex_usage_dedup_events VALUES(?,?,?,?,?,?,?,?,?,?)').run(account,Buffer.alloc(32,1).toString('hex'),day,
+   '/old-project','m',null,null,JSON.stringify({_timezone:timezone,input_tokens:100,cached_input_tokens:0,
+    output_tokens:1,reasoning_output_tokens:0,total_tokens:101}),day+'T00:00:00Z',new Date(now).toISOString());
+  await runUsageJob({kind:'publish',account});
+  const add=(id:number)=>recordApiReceipt(account,now,id%2?'/project':'/another',undefined,'m',
+   {input_tokens:10,cached_input_tokens:5,output_tokens:2,total_tokens:12},String(id),{unit:'USD',amount:0.01});
+  add(0);
+  await refreshUsageReports();
+  expect(await readUsageReport(target,'day')).toMatchObject({rows:[{api_cost:{coverage:{total:1}}}]});
+  for(let i=1;i<68;i++)add(i);
+  await runUsageJob({kind:'prepare',account});
+  expect(db.prepare('SELECT body IS NOT NULL FROM account_ram.report_preview WHERE account=?').pluck().get(account)).toBe(1);
+  add(67); // duplicate delivery
+  for(let pass=0;pass<2;pass++){
+   await refreshUsageReports();
+   for(const unit of ['day','hour'] as const){
+    const report=await readUsageReport(target,unit,{from:day,to:day});
+    const project={tokens:{total_tokens:408},api_cost:{coverage:{total:34}}};
+    expect(report).toMatchObject({partial:true,rows:[project,project]});
+    expect(await readUsageReport(target,unit,{view:'periods'})).toMatchObject({
+     rows:[{tokens:{total_tokens:816},api_cost:{coverage:{total:68}}}]});
+   }
+  }
+ }finally{
+  await stopUsageReports();await stopUsageJobs();fixture.cleanup();vi.unstubAllEnvs();
+ }
+},30000);
+
 it('serves an appended receipt and its ranking before the archive advances, then restores the same totals',async()=>{
  const fixture=createTestDatabase();
  const {startUsageArchive,restoreUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');

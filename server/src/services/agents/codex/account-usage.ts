@@ -9,7 +9,7 @@ import {needsUsageHourBackfill} from './usage-storage.js';
 import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
-import {usageCsvDirectory,USAGE_RULE_VERSION} from './usage-csv.js';
+import {dailyManifest,usageCsvDirectory,USAGE_RULE_VERSION} from './usage-csv.js';
 import {getDb} from '../../../db/index.js';
 import {openUsageReplay,ReplayFailure} from './usage-replay.js';
 import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './usage-rule-guard.js';
@@ -39,7 +39,7 @@ import {workspaceAgentId} from '../../super-agent-usage.js';
 import {homedir,userInfo} from 'os';
 import {providerRemoved, runtimeProviders} from '../provider-interop.js';
 import {providerCodexHome} from './management.js';
-import {cachedEngineBalance} from './engine-balance.js';
+import {cachedEngineBalance,upstreamAddress} from './engine-balance.js';
 import {usageTimezone,usageDay} from './usage-time.js';
 import {initUsageTimeStorage,usageStoredTimezone,planUnassignedUsage,unassignedUsage,type MatchedUsage} from './usage-time-migration.js';
 const pending=new Map<string,Promise<void>>();
@@ -103,7 +103,14 @@ export function accountUsageSources(account:string|ReturnType<typeof getCodexEnv
  return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usageCsvDirectory(id)};
 }
 const balanceGroup=(id:string)=>{try{return cachedEngineBalance(id,'upstream').groupKey??null;}catch{return null;}};
-export const usageIdentity=(e:ReturnType<typeof getCodexEnvironment>)=>JSON.stringify(e.kind==='account'?[e.connection?.username,e.connection?.codexHome]:e.kind==='provider'?[e.kind,usageHome(e),balanceGroup(e.id)]:[e.kind,usageHome(e)]);
+export function usageIdentity(e:ReturnType<typeof getCodexEnvironment>){
+ if(e.kind==='account')return JSON.stringify([e.connection?.username,e.connection?.codexHome]);
+ if(e.kind!=='provider')return JSON.stringify([e.kind,usageHome(e)]);
+ // A wallet sample may arrive after the first scan or expire after a settings edit.
+ // Its availability must not change the identity of a configured history.
+ const provider=runtimeProviders('codex').find(item=>item.id===e.provider);
+ return JSON.stringify([e.kind,provider?providerCodexHome(provider):'',upstreamAddress(provider?.fields.baseUrl).groupKey??null]);
+}
 function providerHistoryIsShared(id:string,home:string):boolean {
  const canonical=(path:string)=>{try{return realpathSync(path);}catch{return resolve(path);}};
  const target=canonical(home);
@@ -167,8 +174,18 @@ export function initCollectorTables(db:ReturnType<typeof getDb>){
 function matchesLegacyProviderSource(id:string,stored:string,identity:string):boolean {
  try {
   const old=JSON.parse(stored),current=JSON.parse(identity);
-  return Array.isArray(old[2]) && old[0]===current[0] && old[1]===current[1]
-   && old[2].some((row:unknown)=>Array.isArray(row) && row[0]===id && row[1]===current[1] && row[2]===current[2]);
+  if(old[0]!==current[0]||!current[1]||old[1]!==current[1])return false;
+  if(Array.isArray(old[2])){
+   const entry=old[2].find((row:unknown)=>Array.isArray(row)&&row[0]===id&&row[1]===current[1]);
+   // A verified publication can disambiguate the old multi-engine signature.
+   return !!entry&&(entry[2]===current[2]||entry[2]===null&&dailyManifest(id)?.source===identity);
+  }
+  if(old[2]!==null||!current[2])return false;
+  // Before wallet discovery a provider could publish an empty ledger with
+  // no endpoint. Without native directories a full replay can never rotate it.
+  const db=getDb();
+  return !['records','events','archived_aggregates','unassigned','file_checkpoints','origins','conflicts','intervals']
+   .some(table=>db.prepare(`SELECT 1 FROM codex_usage_${table} WHERE account=? LIMIT 1`).get(id));
  } catch {return false;}
 }
 
@@ -829,11 +846,14 @@ function readUsageInput(id: string,days?:ReadonlySet<string>,preview?:Manifest) 
 }
 type UsageInput = ReturnType<typeof readUsageInput> & {deferQuota?:boolean};
 
+export function unavailableUsage(timezone=usageTimezone()){
+ return {storage:databaseStorage(),initialized:false,checked_at:null,error:null,partial:true,progress:null,timezone,credit_rate_date:creditRateDate(),rows:[]};
+}
 export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRange={},rowLimit=usageResponseRowLimit){
  const db=getDb(),timezone=usageStoredTimezone(id),timezone_pending=timezone!==usageTimezone()?usageTimezone():null;
  const environment=getCodexEnvironment(id),basis=environment.kind==='provider'?'credits':'subscription',unassigned=unassignedUsage(id,basis);
  const source=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(id) as {identity:string}|undefined;
- if(source&&source.identity!==usageIdentity(getCodexEnvironment(id)))return {storage:databaseStorage(),initialized:false,checked_at:null,error:null,partial:true,progress:null,timezone,credit_rate_date:creditRateDate(),rows:[]};
+ if(source&&source.identity!==usageIdentity(environment))return unavailableUsage(timezone);
  if(environment.kind==='provider'&&(!usageHome(environment)||providerHistoryIsShared(id,usageHome(environment))))return {storage:databaseStorage(),initialized:false,checked_at:null,error:'历史目录与其他 Engine 共用或无法确认，未统计以避免重复',partial:true,progress:null,timezone,credit_rate_date:creditRateDate(),rows:[]};
  const status=db.prepare('SELECT checked_at,error,partial FROM codex_usage_status WHERE account=?').get(id) as {checked_at:string|null;error:string|null;partial:number}|undefined;
  const rule=db.prepare('SELECT version,state,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;reason:string|null}|undefined;

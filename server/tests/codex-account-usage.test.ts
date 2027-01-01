@@ -211,6 +211,24 @@ it('keeps existing account usage when a targeted flush sees a different history 
  expect(cachedAccountUsage('native').rows).toEqual(original);
 });
 
+it('repairs only an empty unsampled provider baseline without requiring native sessions',async()=>{
+ const account='provider:empty',home=join(fixture.dir,'unused');
+ updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'empty',name:'Empty',kind:'responses',enabled:true,
+  fields:{baseUrl:'https://fixture.invalid/v1',models:['m'],codexHome:home}}]}));
+ const db=getDb(),old=JSON.stringify(['provider',home,null]);
+ db.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(account,old);
+ db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,'2026-01-01','UTC');
+ respond([],{progress:{roots_available:0}});
+ await collectAccountUsage(account);
+ const source=()=>db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
+ expect(source()).not.toBe(old);
+ expect(readUsageCsv(account)?.source).toBe(source());
+ db.prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(old,account);
+ db.prepare('INSERT INTO codex_usage_unassigned VALUES(?,?,?,?,?,?,?,?)').run(account,'item','UTC','2026-01-01','/project',null,null,JSON.stringify({...tokens,requests:1}));
+ await expect(collectAccountUsage(account,{nativeId:'target'})).rejects.toThrow('账号历史来源已变化');
+ expect(source()).toBe(old);
+});
+
 it('keeps an existing ledger when a shared provider has an empty legacy source', async () => {
  vi.stubEnv('HOME', fixture.dir);
  updateAgentManagement('claude', () => ({ defaults: {}, providers: [{

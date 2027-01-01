@@ -1,6 +1,6 @@
 import { wireProtocols } from './model-routing.js';
 import { legacyBinding } from './legacy-provider-bindings.js';
-import { apiKeyProbe } from './provider-probe.js';
+import { apiKeyProbe, reconcileProbes } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb, mainWrite } from '../../db/index.js';
@@ -320,6 +320,7 @@ export async function changeUpstreams(body: unknown, user: string) {
   let keyId = '',
     initialize: string[] = [];
   const release: string[] = [];
+  let savedUrl: string | undefined;
   getDb().transaction(() => {
     const inventory = keyInventory('editable');
     if (data.action === 'save_upstream' || data.action === 'delete_upstream') {
@@ -391,6 +392,7 @@ export async function changeUpstreams(body: unknown, user: string) {
     const upstream = parentFor(data);
     if (!upstream) fail('上游不存在', 404);
     const url = String(upstream.fields.baseUrl);
+    savedUrl = url;
     if (members && members[0].url !== url) fail('Key 不能转移到其他上游');
     if (
       inventory.all.some(
@@ -495,6 +497,8 @@ export async function changeUpstreams(body: unknown, user: string) {
       });
     }
   })();
+  if (savedUrl && data.action === 'save_key' && data.apiKey)
+    reconcileProbes(savedUrl, credential(data.apiKey));
   environmentAccessChanged();
   const ports = agentDescriptors().map((a) => getAgent(a.id).management);
   for (const removed of release) await Promise.all(ports.map((p) => p.releaseApiKey?.(removed)));

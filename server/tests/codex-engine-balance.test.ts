@@ -17,6 +17,22 @@ describe('engine balance snapshots',()=>{
  let home:string,oldHome:string|undefined;
  beforeEach(()=>{oldHome=process.env.CODEX_HOME;home=mkdtempSync(join(tmpdir(),'engine-balance-'));process.env.CODEX_HOME=home;db=createTestDatabase();initEngineBalance();updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'one',name:'One',kind:'responses',enabled:true,fields:{baseUrl:'https://sub.wanzhao.top/v1',models:['m'],envKey:'FIXTURE_WALLET_KEY'}},{id:'two',name:'Two',kind:'responses',enabled:true,fields:{baseUrl:'https://xindu.xyz/v1',models:['m'],envKey:'FIXTURE_WALLET_KEY'}}]}));process.env.FIXTURE_WALLET_KEY=randomUUID();vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(vi.fn(async()=>({account:{type:'apiKey'}})) as any));});
  afterEach(()=>{delete process.env.FIXTURE_WALLET_KEY;if(oldHome===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=oldHome;rmSync(home,{recursive:true,force:true});vi.unstubAllGlobals();vi.restoreAllMocks();db.cleanup();});
+ it('keeps the usage source stable before sampling and across cache misses but isolates an endpoint change',async()=>{
+  const {usageReportTarget}=await import('../src/services/agents/codex/usage-reports.js');
+  const source=()=>usageReportTarget(['provider:two'],false).key;
+  const before=source();
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response('{}',{status:503})));
+  await collectEngineBalance('provider:two');
+  expect(cachedEngineBalance('provider:two','upstream').groupKey).toBeTruthy();
+  expect(source()).toBe(before);
+  getDb().prepare('DELETE FROM codex_engine_balance WHERE id=?').run('provider:two');
+  const endpoint=(baseUrl:string)=>updateAgentManagement('codex',state=>({...state,providers:state.providers.map(p=>
+   p.id==='two'?{...p,fields:{...p.fields,baseUrl}}:p)}));
+  endpoint('https://xindu.xyz/');
+  expect(source()).toBe(before);
+  endpoint('https://fixture.invalid/v1');
+  expect(source()).not.toBe(before);
+ });
  it('samples each upstream credential once every 30 seconds across bindings and versions the rate for new requests',async()=>{
   vi.useFakeTimers();
   try{
