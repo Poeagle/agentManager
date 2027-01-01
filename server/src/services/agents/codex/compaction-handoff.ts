@@ -1,4 +1,5 @@
 import {open,stat} from 'node:fs/promises';
+import {automaticConversationContext} from '../../../shared/conversation-context.js';
 import type {AgentContext} from '../types.js';
 import type {AgentCompaction} from '../events.js';
 import {currentCodexEngine, runInCodexEngine} from './engine-context.js';
@@ -16,6 +17,15 @@ const regenerated=new Set([
 ]);
 const failed=()=>Error('无法确认原生压缩记录完整，原会话已保留');
 const signature=(s:import('node:fs').Stats)=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs].join('/');
+
+// The host delivers pending knowledge changes at idle, after task_complete.
+// Carry only this complete developer notice across the boundary.
+function idleKnowledgeNotice(item:any) {
+  if(item.type!=='message'||item.role!=='developer'||!Array.isArray(item.content)||item.content.length!==1)return false;
+  const part=item.content[0];
+  return part?.type==='input_text'&&typeof part.text==='string'&&
+    automaticConversationContext(part.text)?.kind==='knowledge_update';
+}
 
 // Stop at the newest checkpoint. Reading the whole journal on every rotation
 // would make the cutover depend on the length of the pre-compaction history.
@@ -51,6 +61,7 @@ async function checkpoint(path:string,id:string,event:AgentCompaction) {
         if(!p||typeof p!=='object'||(p.thread_id&&p.thread_id!==id))throw failed();
         if(record.type==='event_msg'){
           if(p.type==='thread_rolled_back'||p.type==='turn_aborted')throw failed();
+          if(!ended&&(p.type==='task_started'||p.type==='user_message'))throw failed();
           if(p.type==='task_complete')ended=true;
           if(p.type==='item_completed'&&p.item?.type==='ContextCompaction'){
             if(p.item.id!==event.id||!ended)throw failed();
@@ -58,7 +69,7 @@ async function checkpoint(path:string,id:string,event:AgentCompaction) {
           }
         }
         if(record.type==='response_item'){
-          if(!ended||tail.length>=8192)throw failed();
+          if(tail.length>=8192||(!ended&&!idleKnowledgeNotice(p)))throw failed();
           tail.push(p);
         }
         if(record.type!=='compacted')continue;

@@ -1118,6 +1118,22 @@ describe('fresh conversation in the same agent',()=>{
   },{userAgent:null}));
   return {compaction,queue,deleted};
  }
+ function knowledgeNotice(text='<agents_knowledge_update>\n{"changes":[]}\n</agents_knowledge_update>',role='developer'){
+  return codexRecord('response_item',{type:'message',role,content:[{type:'input_text',text}]});
+ }
+ it('retains idle knowledge updates after task_complete during compaction without another submission',async()=>{
+  const {compaction}=compactionFixture();
+  const notice='<agents_knowledge_update>\n{"changes":[{"id":"one"}]}\n</agents_knowledge_update>';
+  appendFileSync(rollout(native),knowledgeNotice(notice)+knowledgeNotice());
+  const result=await newSessionConversation('new-test',undefined,undefined,native,undefined,{compaction});
+  expect(result).toMatchObject({ok:true});
+  expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
+  expect(prepareFreshCodexConversation).toHaveBeenCalledOnce();
+  expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][7]?.items).toMatchObject([
+   {type:'compaction'},{id:'later'},{role:'developer',content:[{text:notice}]},{role:'developer'},
+  ]);
+  expect(submitStreamingCodexInput).not.toHaveBeenCalled();
+ });
  it('rotates after live native compaction only at idle, retaining the tail and archiving before purge',async()=>{
   let done!:()=>void;
   const switched=new Promise<void>(resolve=>{done=resolve;});
@@ -1303,8 +1319,17 @@ describe('fresh conversation in the same agent',()=>{
    expect(getDb().prepare("SELECT session_id FROM conversation_attachments").pluck().get()).toBe('new-test');
   }finally{interrupt.mockRestore();}
  });
- it.each(['queue','incomplete','changed','permission','stale','mismatch','rollback','missing','newer'])('preserves original on unsafe native compaction handoff (%s)',async reason=>{
+ it.each([
+  'queue','incomplete','changed','permission','stale','mismatch','rollback','missing','newer',
+  'user','pending-user','unclosed','unrelated','unfinished','missing-end',
+ ])('preserves original on unsafe native compaction handoff (%s)',async reason=>{
   const {compaction,queue,deleted}=compactionFixture();
+  if(reason==='user')appendFileSync(rollout(native),knowledgeNotice(undefined,'user')+knowledgeNotice());
+  if(reason==='pending-user')appendFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'next'})+knowledgeNotice());
+  if(reason==='unclosed')appendFileSync(rollout(native),knowledgeNotice('<agents_knowledge_update>\npartial'));
+  if(reason==='unrelated')appendFileSync(rollout(native),knowledgeNotice('unrelated instructions'));
+  if(reason==='unfinished')appendFileSync(rollout(native),codexRecord('event_msg',{type:'task_started',turn_id:'next'})+knowledgeNotice());
+  if(reason==='missing-end')writeFileSync(rollout(native),readFileSync(rollout(native),'utf8').replace(/^.*"task_complete".*$/m,'')+knowledgeNotice());
   if(reason==='mismatch')compaction.id='different';
   if(reason==='rollback')appendFileSync(rollout(native),codexRecord('event_msg',{type:'thread_rolled_back'}));
   if(reason==='missing')writeFileSync(rollout(native),readFileSync(rollout(native),'utf8').replace('replacement_history','other'));
