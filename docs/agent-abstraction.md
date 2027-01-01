@@ -49,7 +49,7 @@ Codex 官方订阅从已有的账号采样和模型快照生成临时选项，�
 
 Codex 订阅转发统一使用官方 Codex CLI 出站身份：`User-Agent` 为 `codex_cli_rs/<版本> (Ubuntu 22.4.0; x86_64) xterm-256color`，`originator` 为 `codex_cli_rs`，`version` 与 UA 版本段一致。上游会按客户端身份风控分层，`codex-tui` 身份会被降载，因此统一用 CLI 身份。版本取本次授权所用账号引擎 `initialize.userAgent` 的版本段，缺失、格式异常或低于上游最低版本 0.144.0 时用 0.177.3。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
 
-上游设备指纹按账号收敛。同一订阅账号及登录的 `installation_id` 与 `session_id` 恒定；隔离会话键派生 `thread_id` 和 `window_id`（`<thread_id>:0`）；每次请求生成新的 `turn_id` 和 `turn_started_at_unix_ms`。它们同时写入 `x-codex-installation-id`、`session-id`、`session_id`、`thread-id`、`x-client-request-id`、`x-codex-window-id`、`x-codex-turn-metadata` 和请求体 `client_metadata`。`conversation_id` 继续使用隔离会话键，`prompt_cache_key` 不变。
+上游设备指纹按账号收敛。同一订阅账号及登录的 `installation_id` 恒定，`session_id`、`thread_id` 与 `window_id`（`<thread_id>:0`）按隔离会话派生，每次请求生成新的 `turn_id` 和 `turn_started_at_unix_ms`。请求只带 `x-codex-installation-id`、`x-codex-window-id`、`x-codex-turn-metadata` 与下划线的 `session_id`、`conversation_id`，不发送上游不接受的 `session-id`、`thread-id`、`x-client-request-id`，也不发送 `OpenAI-Beta: responses=experimental`。`session_id`、`conversation_id` 和请求体 `prompt_cache_key` 使用同一个 16 位十六进制隔离值；请求体 `client_metadata` 携带与头部同源的身份。
 
 Codex 订阅支持按 Key 选择直连或 SDK。旧 Key 继续直连。共享网关先按原规则校验账号授权、模型、Key 和限额，只有声明 `acceptsSdk` 的适配器可以启用 SDK。SDK 仅接受以用户消息结束的完整文本历史，支持 instructions、reasoning.effort、Responses 和 Chat 的 JSON 或 SSE 输出。图片、工具调用、输出上限、结构化输出等不兼容参数在手动 Key 计次前返回 400。需要这些能力的客户端请使用直连。SDK 会加入原生上下文，计费 Token 和请求延迟可能发生变化。
 
