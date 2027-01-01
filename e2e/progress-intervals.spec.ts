@@ -69,7 +69,13 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.locator('.session-chat-editor')).toHaveCSS('font-size', '16px');
   await expect(chat.locator('.conversation-user-card .session-chat-user-text').first()).toHaveCSS('font-size','16px');
   await expect(chat.locator('.session-chat-message.user time')).toHaveCount(0);
-  await expect(chat.locator('.session-chat-message.user').first().getByRole('button',{name:'引用这条消息'})).toBeVisible();
+  const sentCard=chat.locator('.session-chat-message.user').first();
+  await expect(sentCard.getByRole('button',{name:'引用这条消息'})).toHaveCount(0);
+  await expect(sentCard.locator('.session-chat-message-meta svg')).toHaveCount(0);
+  await expect(sentCard.locator('.session-chat-message-meta')).toHaveCSS('position','absolute');
+  await sentCard.getByRole('button',{name:'查看消息全文'}).click();
+  await expect(page.getByRole('dialog',{name:'消息详情'}).getByRole('button',{name:'引用这条消息'})).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.screenshot({path:info.outputPath('workspace-light.png')});
   await expect(chat.locator('.session-chat-feed')).toHaveCSS('margin-left','46px');
   await header.screenshot({path:info.outputPath('compact-header.png')});

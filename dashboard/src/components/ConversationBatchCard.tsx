@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Layers} from 'lucide-react';
@@ -8,7 +9,8 @@ import {ConversationQuote} from './ConversationQuote';
 import {splitQuotedInput} from '../lib/conversation-quote';
 import type {ConversationMessage} from '../lib/api';
 
-export function ConversationBatchCard({parts,sentAt,projectId,projectPath,onOpenFile,agentName,onQuoteJump}:{
+export function ConversationBatchCard({parts,sentAt,renderQuote,projectId,projectPath,onOpenFile,agentName,onQuoteJump}:{
+  renderQuote:(close:()=>void)=>ReactNode;
   sentAt?:string|null;parts:NonNullable<ConversationMessage['batch']>;projectId:string|null;projectPath?:string;
   onOpenFile?:(path:string)=>void;agentName:string;onQuoteJump:(messageId:string)=>void;
 }) {
@@ -24,7 +26,7 @@ export function ConversationBatchCard({parts,sentAt,projectId,projectPath,onOpen
   const title=`批量消息 · ${parts.length} 条`;
   return <ConversationDialogCard title={title} summary={{icon:<Layers size={14}/>,label:`批量消息 ${parts.length} 条`,title:preview}}
     renderDialog={close=><Dialog title={title} size="lg" className="conversation-message-dialog" onClose={close}
-      actions={<time dateTime={sentAt||undefined} title="发送时间">{formatDisplayTimestamp(sentAt)}</time>}>
+      actions={<><time dateTime={sentAt||undefined} title="发送时间">{formatDisplayTimestamp(sentAt)}</time>{renderQuote(close)}</>}>
       {details(close)}
     </Dialog>}/>
 }

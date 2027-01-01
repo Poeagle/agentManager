@@ -174,10 +174,9 @@ function InputDeliveryStatus({message}:{message:TimelineMessage}) {
   else if (pending?.uncertain||channel?.status==='native_pending') label='发送结果待确认';
   else if (pending?.accepted) label='等待 Agent 接收';
   else if (pending||channel?.status==='processing') label='提交中';
-  const delivered=label==='已发送';
-  return <span className={`session-chat-input-delivery${delivered?' delivered':''}`} role="status" aria-label={label}
-    title={delivered?'Agent 已接收':label}>
-    {delivered?<Check size={13} aria-hidden="true"/>:<><Clock3 size={13} aria-hidden="true"/>{label}</>}
+  if (label==='已发送') return <span className="sr-only" role="status" aria-label={label}/>;
+  return <span className="session-chat-input-delivery" role="status" aria-label={label} title={label}>
+    <Clock3 size={13} aria-hidden="true"/>{label}
   </span>;
 }
 
@@ -189,7 +188,7 @@ function ActiveQuote({children}: {children: ReactNode}) {
   return useConversationPreviewActive() && enabled ? children : null;
 }
 
-function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null}) {
+function UserMessageCard({sentAt, qqQuote, renderQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null;renderQuote:(close:()=>void)=>ReactNode}) {
   const active = useConversationPreviewActive();
   const [open,setOpen] = useState(false);
   if(!active && open)setOpen(false);
@@ -202,7 +201,10 @@ function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof Co
         aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}><ChevronRight size={14} aria-hidden="true"/></button>
     </div>
     {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
-      actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
+      actions={<>
+        {sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}
+        {renderQuote(()=>setOpen(false))}
+      </>}>
       <div className="conversation-batch-details"><section className="conversation-text">
         {qqQuote && <div className="session-chat-quote session-chat-user-text" role="group" aria-label="QQ 引用">
           <div><strong>QQ 引用</strong>{'\n'}{qqQuote}</div>
@@ -288,17 +290,21 @@ export const ConversationBubble = memo(function ConversationBubble({
   const parsed = remote ? {...split,text:remote.body} : split;
   const displayBatch = message.batch?.map((part,index) => brief && index === 0 ? {...part,
     text: part.text.slice(brief.prefixLength), attachments: shiftInputOffsets(part.attachments, -brief.prefixLength)} : part);
-  const quoteButton = onQuote && !streaming && !message.streaming && !message.queued && !waitingInput &&
+  const renderQuote = (close?:()=>void) => onQuote && !streaming && !message.streaming && !message.queued && !waitingInput &&
     message.phase !== 'error' && !message.presentation && !message.input_source &&
     (parsed.text.trim() || parsed.attachments.length || message.content_blocks?.some(block => block.type === 'text' && block.text.trim()))
-    ? <button type="button" className="session-chat-quote-action" aria-label="引用这条消息" title="引用" onClick={() => {
+    ? <ActiveQuote><button type="button" className="session-chat-quote-action" aria-label="引用这条消息" title="引用" onClick={() => {
         const source = displayBatch?.length ? displayBatch.map(part =>
           part.text.slice(parseConversationQuote(part.text)?.prefixLength ?? 0) || part.attachments.map(item => item.name).join('、'),
         ).join('\n\n') : parsed.text.trim() || parsed.attachments.map(item => item.name).join('、') ||
           message.content_blocks?.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
         const quote = source && makeConversationQuote(message.id, message.role, source);
-        if (quote) onQuote(quote);
-      }}><Quote size={13}/></button>
+        if (!quote) return;
+        if (!close) return onQuote(quote);
+        close();
+        // Wait for the dialog to restore focus before focusing the composer.
+        queueMicrotask(()=>onQuote(quote));
+      }}>{close ? "引用" : <Quote size={13}/>}</button></ActiveQuote>
     : null;
   const quoteCard = parsed.quote && <ConversationQuote quote={parsed.quote} agentName={agentName} onJump={onQuoteJump}/>;
   async function copy() {
@@ -398,7 +404,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     ) : (
       <span className="session-chat-message-meta">
         {isFinal ? <span className="session-chat-final-info">{metadataFields}</span> : metadataFields}
-        {quoteButton && <ActiveQuote>{quoteButton}</ActiveQuote>}
+        {(message.role!=='user'||phone) && renderQuote()}
         {!compact && message.role==='assistant' && (
           <button
             type="button"
@@ -612,9 +618,9 @@ export const ConversationBubble = memo(function ConversationBubble({
           <AiMessageImages attachments={channelQuote.images} quoted/>
         </div>
       </div>}
-      {displayBatch?.length ? <ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
+      {displayBatch?.length ? <ConversationBatchCard renderQuote={renderQuote} sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard sentAt={observedAt} qqQuote={message.channel_record?.channel_time_ms != null ? channelQuote?.text : undefined}
+        <UserMessageCard renderQuote={renderQuote} sentAt={observedAt} qqQuote={message.channel_record?.channel_time_ms != null ? channelQuote?.text : undefined}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>

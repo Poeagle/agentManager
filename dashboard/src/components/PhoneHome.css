@@ -1056,13 +1056,6 @@
 .workspace-root[data-handset='true'] .session-chat-body > :not(.conversation-markdown):has(+ .session-chat-final-meta) {
   max-width: calc(100% - var(--copy-space));
 }
-/* Keep the receipt outside the bubble without adding a line. */
-.workspace-root[data-handset='true'] .session-chat-message.user .session-chat-input-delivery.delivered {
-  position: absolute;
-  right: 100%;
-  bottom: 4px;
-  margin-right: 4px;
-}
 .workspace-root[data-handset='true'] .session-chat-message.user .session-chat-message-meta {
   justify-content: flex-end;
   min-height: 0;

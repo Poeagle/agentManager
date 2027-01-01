@@ -246,7 +246,7 @@ describe('managed conversations',()=>{
     const view=render(pane(true));
     const answer=await screen.findByText('检查已完成。');
     const quotes=()=>screen.queryAllByRole('button',{name:'引用这条消息'});
-    expect(quotes()).toHaveLength(2);
+    expect(quotes()).toHaveLength(1);
     const openMessage = screen.getByRole('button',{name:'查看消息全文'});
     const card = openMessage.closest('.conversation-user-card')!;
     expect(card.firstElementChild).toHaveClass('session-chat-user-text');
@@ -257,7 +257,7 @@ describe('managed conversations',()=>{
     view.rerender(pane(true));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('检查已完成。')).toBe(answer);
-    expect(quotes()).toHaveLength(2);
+    expect(quotes()).toHaveLength(1);
   });
   it('opens the complete ordinary message while keeping the attachment independently accessible',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'查看结果\n第二行',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset:0}]}];

@@ -650,7 +650,7 @@ describe('conversation send transaction', () => {
     expect(screen.getByRole('status',{name:'未投递'})).toBeVisible();
     expect(screen.getByRole('status',{name:'排队中'})).toBeVisible();
     expect(screen.getByRole('status',{name:'发送结果待确认'})).toBeVisible();
-    expect(screen.getAllByTitle('Agent 已接收')).toHaveLength(1);
+    expect(screen.getAllByRole('status',{name:'已发送'})).toHaveLength(1);
   });
 
   it.each(['claude','codex'] as const)('keeps the %s child composer and settings available while blocking user sends', async agent => {
@@ -738,8 +738,12 @@ describe('conversation send transaction', () => {
     const ownNode=screen.getByText(own.text).closest('article')!;
     expect(ownNode.querySelector('time')).toBeNull();
     input('这部分展开说一下。');
-    fireEvent.click(within(ownNode).getByRole('button',{name:'引用这条消息'}));
-    expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(own.text);
+    expect(within(ownNode).queryByRole('button',{name:'引用这条消息'})).toBeNull();
+    expect(within(ownNode).getByRole('status',{name:'已发送'}).querySelector('svg')).toBeNull();
+    fireEvent.click(within(ownNode).getByRole('button',{name:'查看消息全文'}));
+    fireEvent.click(within(screen.getByRole('dialog',{name:'消息详情'})).getByRole('button',{name:'引用这条消息'}));
+    expect(screen.queryByRole('dialog',{name:'消息详情'})).toBeNull();
+    expect(await screen.findByRole('group',{name:'待发送引用'})).toHaveTextContent(own.text);
     fireEvent.click(screen.getByRole('button',{name:'移除引用'}));
     expect(screen.queryByRole('group',{name:'待发送引用'})).not.toBeInTheDocument();
     fireEvent.click(within(originalNode).getByRole('button',{name:'引用这条消息'}));
@@ -787,13 +791,17 @@ describe('conversation send transaction', () => {
       .mockReturnValueOnce(receipt.promise)
       .mockResolvedValue({status:'submitted'} as SendResult);
     await mount();
+    fireEvent.click(await screen.findByRole('button',{name:'查看消息全文'}));
     fireEvent.click(await screen.findByRole('button',{name:'引用这条消息'}));
+    await screen.findByRole('group',{name:'待发送引用'});
     input('调整这个检查。');
     fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
     await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
     expect(screen.queryByRole('button',{name:'引用这条消息'})).toBeNull();
     await act(async()=>receipt.reject(new ApiError('请重新提交',409,'rejected')));
+    fireEvent.click(await screen.findByRole('button',{name:'查看消息全文'}));
     expect(await screen.findByRole('button',{name:'引用这条消息'})).toBeVisible();
+    fireEvent.click(within(screen.getByRole('dialog',{name:'消息详情'})).getByRole('button',{name:/关闭/}));
     expect(await screen.findByRole('alert')).toHaveTextContent('请重新提交');
     expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(source.text);
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('调整这个检查。');
@@ -1910,8 +1918,10 @@ it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('open
     const draft=input('我的草稿');
     for (const text of ['更早的问题','更早的归档']) {
       const message=screen.getByText(text).closest<HTMLElement>('article')!;
-      fireEvent.click(within(message).getByRole('button',{name:'引用这条消息',hidden:true}));
-      expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(text);
+      const full=within(message).queryByRole('button',{name:'查看消息全文',hidden:true});
+      if(full) fireEvent.click(full);
+      fireEvent.click(within(full?screen.getByRole('dialog',{name:'消息详情'}):message).getByRole('button',{name:'引用这条消息',hidden:true}));
+      expect(await screen.findByRole('group',{name:'待发送引用'})).toHaveTextContent(text);
       expect(draft).toHaveFocus();
       fireEvent.click(screen.getByRole('button',{name:'移除引用'}));
       expect(draft).toHaveTextContent('我的草稿');

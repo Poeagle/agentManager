@@ -555,7 +555,7 @@ test('Native Channels displays persisted channel images through the authenticate
   await expect(quote.getByText('群里同事发来的排查现场')).toBeVisible();
   await expect.poll(() => quote.getByRole('img',{name:'企微引用图片 1'}).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await failed.screenshot({path:testInfo.outputPath('wecom-group-quote.png')});
-  await expect(failed.getByTitle('Agent 已接收')).toHaveCount(0);
+  await expect(failed.getByRole('status',{name:'已发送'})).toHaveCount(0);
   const original = await page.request.get('/api/platform-ai/attachments/image-fixture');
   expect(original.ok()).toBe(true); expect((await original.body()).equals(png)).toBe(true);
   await page.setViewportSize({width: 390, height: 844});

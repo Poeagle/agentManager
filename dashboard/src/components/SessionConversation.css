@@ -1123,7 +1123,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-compaction-status[data-state="failed"],.conversation-compaction-status[data-state="interrupted"] {color:var(--error,#dc2626);}
 
 .session-chat-input-delivery {display:inline-flex;align-items:center;gap:3px;color:var(--text-secondary);font-size:var(--type-caption);white-space:nowrap;}
-.session-chat-input-delivery.delivered {color:var(--success);}
+.session-chat-message.user .session-chat-message-meta:has(> .sr-only:only-child) {position:absolute;min-height:0;}
 .session-chat-input-delivery.failed {color:var(--error);}
 
 .session-chat-input-tools>span {margin-right:auto;}

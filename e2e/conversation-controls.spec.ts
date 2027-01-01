@@ -376,18 +376,12 @@ test('model controls use native capabilities and a docked file stays readable wh
     const timestamp=article.locator('.session-chat-message-meta time');
     const rightGap=await article.evaluate(row=>{
      const feed=row.closest('.session-chat-feed')!;
-     return feed.getBoundingClientRect().right-row.querySelector('.session-chat-message-meta')!.getBoundingClientRect().right;
+     return feed.getBoundingClientRect().right-row.querySelector('.conversation-card-trigger')!.getBoundingClientRect().right;
     });
     expect(Math.abs(rightGap)).toBeLessThan(1);
     await expect(timestamp).toHaveCount(0);
-    if(width>390){
-     const button=(await card.boundingBox())!;
-     const metadata=(await article.locator('.session-chat-message-meta').boundingBox())!;
-     const gap=metadata.x-button.x-button.width;
-     expect(gap).toBeGreaterThanOrEqual(0);
-     expect(gap).toBeLessThanOrEqual(12);
-     expect(Math.abs(metadata.y+metadata.height/2-button.y-button.height/2)).toBeLessThan(2);
-    }
+    await expect(article.locator('.session-chat-message-meta svg')).toHaveCount(0);
+    await expect(article.getByRole('button',{name:'引用这条消息'})).toHaveCount(0);
    }
    const title=(await sentBatch.getByText('批量消息',{exact:false}).boundingBox())!;
    const preview=(await sentBatch.getByText('请确认',{exact:true}).boundingBox())!;
@@ -405,6 +399,7 @@ test('model controls use native capabilities and a docked file stays readable wh
   await sentBatch.click();
   const sentDetails=page.getByRole('dialog',{name:'批量消息 · 1 条'});
   await expect(sentDetails).toContainText('请确认');
+  await expect(sentDetails.getByRole('button',{name:'引用这条消息'})).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
   await mode.selectOption('immediate');
