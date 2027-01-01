@@ -47,7 +47,7 @@ flowchart TB
 
 Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Freehand、Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
 
-Codex 订阅转发统一使用官方 Codex CLI 出站身份：`User-Agent` 为 `codex-tui/<版本> (Ubuntu 22.4.0; x86_64) xterm-256color`，`originator` 为 `codex-tui`，`version` 与 UA 版本段一致。版本取本次授权所用账号引擎 `initialize.userAgent` 的版本段，缺失、格式异常或低于上游最低版本 0.144.0 时用 0.146.0。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
+Codex 订阅转发统一使用官方 Codex CLI 出站身份：`User-Agent` 为 `codex_cli_rs/<版本> (Ubuntu 22.4.0; x86_64) xterm-256color`，`originator` 为 `codex_cli_rs`，`version` 与 UA 版本段一致。上游会按客户端身份风控分层，`codex-tui` 身份会被降载，因此统一用 CLI 身份。版本取本次授权所用账号引擎 `initialize.userAgent` 的版本段，缺失、格式异常或低于上游最低版本 0.144.0 时用 0.177.3。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
 
 上游设备指纹按账号收敛。同一订阅账号及登录的 `installation_id` 与 `session_id` 恒定；隔离会话键派生 `thread_id` 和 `window_id`（`<thread_id>:0`）；每次请求生成新的 `turn_id` 和 `turn_started_at_unix_ms`。它们同时写入 `x-codex-installation-id`、`session-id`、`session_id`、`thread-id`、`x-client-request-id`、`x-codex-window-id`、`x-codex-turn-metadata` 和请求体 `client_metadata`。`conversation_id` 继续使用隔离会话键，`prompt_cache_key` 不变。
 

@@ -272,8 +272,8 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       });
       expect(body.max_output_tokens).toBe(100);
       const identity = new Headers(init.headers);
-      expect(identity.get('user-agent')).toBe('codex-tui/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
-      expect(identity.get('originator')).toBe('codex-tui');
+      expect(identity.get('user-agent')).toBe('codex_cli_rs/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
+      expect(identity.get('originator')).toBe('codex_cli_rs');
       expect(identity.get('x-codex-routing-hint')).toBe(`model=${body.model}`);
       expect(identity.get('x-codex-beta-features')).toBe('remote_compaction_v2');
       expect(body.prompt_cache_key).not.toBe('random-client-value');
@@ -346,8 +346,8 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
     const result = await send(provider.authToken);
     expect(JSON.parse(upstream.mock.calls[0][1].body).max_output_tokens).toBe(321);
     const identity = new Headers(upstream.mock.calls[0][1].headers);
-    expect(identity.get('originator')).toBe('codex-tui');
-    expect(identity.get('user-agent')).toBe('codex-tui/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(identity.get('originator')).toBe('codex_cli_rs');
+    expect(identity.get('user-agent')).toBe('codex_cli_rs/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
     expect(result.statusCode).toBe(200);
     expect(result.json()).toMatchObject({
       content: [{ type: 'text', text: 'hello' }],
@@ -402,8 +402,8 @@ it('uses the selected local account socket and rechecks access while authorizati
       );
     expect((await send()).ok).toBe(true);
     const headers = new Headers(upstream.mock.calls[0][1].headers);
-    expect(headers.get('user-agent')).toBe('codex-tui/0.167.0-alpha.2 (Ubuntu 22.4.0; x86_64) xterm-256color');
-    expect(headers.get('originator')).toBe('codex-tui');
+    expect(headers.get('user-agent')).toBe('codex_cli_rs/0.167.0-alpha.2 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex_cli_rs');
     expect(headers.get('version')).toBe('0.167.0-alpha.2');
     expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
       instructions: 'instructions',

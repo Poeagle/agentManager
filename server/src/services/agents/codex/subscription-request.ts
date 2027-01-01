@@ -8,11 +8,12 @@ const engineVersion =
 
 // Upstream inference presents the official Codex CLI. The originator must pair
 // with the leading User-Agent product and the version must not fall below the
-// upstream minimum, so the whole identity follows one declared version.
-const codexOriginator = 'codex-tui';
+// upstream minimum, so the whole identity follows one declared version. The
+// TUI originator is risk-layered by upstream, so the CLI identity is used.
+const codexOriginator = 'codex_cli_rs';
 const codexAgentSuffix = ' (Ubuntu 22.4.0; x86_64) xterm-256color';
 const codexMinVersion = '0.144.0';
-const codexFallbackVersion = '0.146.0';
+const codexFallbackVersion = '0.177.3';
 
 function atLeast(version: string, minimum: string) {
   const left = version.split('-')[0].split('.').map(Number);
@@ -117,9 +118,9 @@ export function upstreamClientMetadata(fingerprint: UpstreamFingerprint) {
 export function routingHint(request: { model: string; service_tier?: unknown }) {
   const model = request.model.trim();
   if (!model || /[;=]|[^\x20-\x7e]/.test(model)) return;
-  const tier = typeof request.service_tier === 'string' ? request.service_tier.trim().toLowerCase() : '';
-  if (tier === 'fast' || tier === 'priority') return `model=${model};tier=priority`;
-  return tier === 'flex' ? `model=${model};tier=flex` : `model=${model}`;
+  const raw = typeof request.service_tier === 'string' ? request.service_tier.trim().toLowerCase() : '';
+  const tier = raw === 'fast' ? 'priority' : raw;
+  return tier === 'priority' || tier === 'flex' || tier === 'ultrafast' ? `model=${model};tier=${tier}` : `model=${model}`;
 }
 
 export const turnStateHeader = 'x-codex-turn-state';

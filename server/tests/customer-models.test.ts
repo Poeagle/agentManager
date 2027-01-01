@@ -539,8 +539,8 @@ it('scopes subscription turn state to a key and session, without relaying client
   ]);
   for (const [, init] of upstream.mock.calls) {
     const headers = new Headers(init.headers);
-    expect(headers.get('user-agent')).toBe('codex-tui/0.166.0 (Ubuntu 22.4.0; x86_64) xterm-256color');
-    expect(headers.get('originator')).toBe('codex-tui');
+    expect(headers.get('user-agent')).toBe('codex_cli_rs/0.166.0 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex_cli_rs');
     expect(headers.get('version')).toBe('0.166.0');
     expect(headers.has('x-client-version')).toBe(false);
     expect(headers.has('x-stainless-os')).toBe(false);
@@ -671,16 +671,17 @@ it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_r
     );
     expect((await send(key, question, { version: '9.9.9', originator: 'untrusted' })).statusCode).toBe(200);
     const headers = new Headers(upstream.mock.calls[0][1].headers);
-    expect(headers.get('user-agent')).toBe('codex-tui/0.146.0 (Ubuntu 22.4.0; x86_64) xterm-256color');
-    expect(headers.get('originator')).toBe('codex-tui');
-    expect(headers.get('version')).toBe('0.146.0');
+    expect(headers.get('user-agent')).toBe('codex_cli_rs/0.177.3 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex_cli_rs');
+    expect(headers.get('version')).toBe('0.177.3');
   },
 );
 
 it('derives routing only from valid final model and effective tier', () => {
   for (const model of ['', 'm;tier=priority', 'a=b', 'x\ny']) expect(routingHint({ model })).toBeUndefined();
-  for (const tier of ['fast', 'priority', 'flex', 'default', 'other']) {
-    const expected = { fast: ';tier=priority', priority: ';tier=priority', flex: ';tier=flex' }[tier] ?? '';
+  for (const tier of ['fast', 'priority', 'flex', 'ultrafast', 'default', 'other']) {
+    const expected =
+      { fast: ';tier=priority', priority: ';tier=priority', flex: ';tier=flex', ultrafast: ';tier=ultrafast' }[tier] ?? '';
     expect(routingHint({ model: ' m1 ', service_tier: tier })).toBe('model=m1' + expected);
   }
 });
@@ -900,7 +901,7 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(sent).toHaveLength(4);
     expect(fallback).toBeDefined();
     for (const handshake of handshakes) {
-      expect(handshake.originator).toBe('codex-tui');
+      expect(handshake.originator).toBe('codex_cli_rs');
       expect(handshake.version).toBe('0.166.0');
       expect(handshake['x-codex-routing-hint']).toBe('model=m1');
       expect(handshake['x-codex-beta-features']).toBe('remote_compaction_v2');
