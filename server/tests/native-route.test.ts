@@ -11,6 +11,145 @@ import { TurnUsage } from '../src/services/agents/stdio/usage.js';
 import { createTestDatabase } from './helpers/database.js';
 import type { ModelSource } from '../src/services/agents/model-source.js';
 import type { Duplex } from 'node:stream';
+import { directChannel } from '../src/services/agents/stdio/direct.js';
+
+it('recovers a transient Freehand connection failure without replaying a submitted POST', async () => {
+  const db = createTestDatabase();
+  const traces: unknown[] = [];
+  const failures: string[] = [];
+  const stop = routeDiagnostics((r) => traces.push(r.fields));
+  const key = randomUUID();
+  const turn = new TurnUsage();
+  const submissions: string[] = [];
+  let tunnels = 0;
+  const upstream = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { input } = JSON.parse(body);
+    submissions.push(input);
+    if (input === 'lost') return req.socket.destroy();
+    if (input === 'denied') return res.writeHead(403).end();
+    if (input === 'truncated') return res.writeHead(200, { 'content-length': 100 }).end('{');
+    res.end(JSON.stringify({ id: 'r', usage: { input_tokens: 10, output_tokens: 2 } }));
+  });
+  upstream.on('connect', (_, socket) => {
+    tunnels++;
+    socket.end('HTTP/1.1 503 Unavailable\r\n\r\n');
+  });
+  try {
+    (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const baseUrl = 'http://127.0.0.1:' + (upstream.address() as any).port + '/v1';
+    const route = directChannel({
+      agent: 'freehand',
+      binding: 'p',
+      key,
+      model: 'm',
+      protocol: 'responses',
+      url: baseUrl + '/responses',
+      cwd: db.dir,
+      effort: () => undefined,
+      receipt: () => ({
+        turn,
+        route: { baseUrl, key, chat: false },
+        events: { progress() {}, failed: (message) => failures.push(message) },
+      }),
+    });
+    const child = spawn(
+      'python3',
+      [
+        '-I',
+        '-B',
+        '-c',
+        `
+import http.client, runpy, socket, ssl, json, urllib.request
+from unittest.mock import patch
+channel = runpy.run_path('src/data/freehand_acp.py')['DirectChannel']()
+def check_cancel():
+    if scenario == 'cancel' and count:
+        raise OSError('cancelled')
+client = channel.opener(urllib.request.build_opener(urllib.request.ProxyHandler({})), check_cancel)
+original = socket.create_connection
+for scenario in ('recover', 'dns', 'certificate', 'lost', 'denied', 'proxy', 'truncated', 'cancel'):
+    count = 0
+    def connect(*args, **kwargs):
+        global count
+        count += 1
+        if scenario in ('recover', 'cancel') and count == 1:
+            raise ConnectionResetError(channel.launch['key'])
+        if scenario == 'dns':
+            raise socket.gaierror(socket.EAI_AGAIN, channel.launch['key'])
+        if scenario == 'certificate':
+            raise ssl.SSLCertVerificationError(channel.launch['key'])
+        return original(*args, **kwargs)
+    req = urllib.request.Request(channel.launch['url'], data=json.dumps(dict(model='m', input=scenario)).encode())
+    if scenario == 'proxy':
+        req._tunnel_host = 'example.invalid:443'
+    with patch.object(socket, 'create_connection', connect):
+        try:
+            with client.open(req, timeout=2) as response:
+                response.read()
+            print(scenario, 'ok', count)
+        except (OSError, http.client.IncompleteRead) as exc:
+            assert channel.launch['key'] not in str(exc)
+            print(scenario, 'error', count)
+    assert not req.has_header('Authorization')
+`,
+      ],
+      { env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] },
+    );
+    const exit = once(child, 'close');
+    let result = '';
+    try {
+      child.stdout.on('data', (chunk) => (result += chunk));
+      child.stderr.resume();
+      route.direct(child.stdio[3] as Duplex);
+      expect((await exit)[0]).toBe(0);
+    } finally {
+      child.kill();
+      await exit;
+      await route.close();
+    }
+    expect(result.trim().split('\n')).toEqual([
+      'recover ok 2',
+      'dns error 2',
+      'certificate error 1',
+      'lost error 1',
+      'denied error 1',
+      'proxy error 2',
+      'truncated error 1',
+      'cancel error 1',
+    ]);
+    expect(tunnels).toBe(2);
+    expect(submissions).toEqual(['recover', 'lost', 'denied', 'truncated']);
+    expect(traces).toMatchObject([
+      { finished: true, status: 200, connectRetries: 1, retryReason: 'reset' },
+      { finished: false, failurePhase: 'connect', failureReason: 'dns', connectRetries: 1 },
+      { finished: false, failureReason: 'certificate' },
+      { finished: false, failurePhase: 'headers', failureReason: 'closed' },
+      { finished: false, status: 403 },
+      { finished: false, failurePhase: 'proxy', failureReason: 'proxy_unavailable', connectRetries: 1 },
+      { finished: false, failurePhase: 'stream', failureReason: 'closed' },
+      { finished: false, failurePhase: 'connect' },
+    ]);
+    expect(failures).toEqual([
+      expect.stringMatching(/域名解析.*未发送/),
+      expect.stringMatching(/证书.*未发送/),
+      expect.stringMatching(/响应头.*结果未知/),
+      'Provider 请求失败（HTTP 403）',
+      expect.stringMatching(/代理隧道.*未发送/),
+      expect.stringMatching(/接收响应.*结果未知/),
+      expect.stringMatching(/未发送/),
+    ]);
+    expect(turn.progress('turn', null)).toMatchObject({ requests: 8, complete: false });
+    expect(JSON.stringify({ traces, failures })).not.toContain(key);
+  } finally {
+    stop();
+    if (upstream.listening) await new Promise<void>((done) => upstream.close(() => done()));
+    db.cleanup();
+  }
+});
 
 it('sends host SDK requests to the bound upstream across reuse and recovery, never to the model gateway', async () => {
   const db = createTestDatabase();

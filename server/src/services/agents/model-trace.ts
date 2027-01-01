@@ -40,7 +40,11 @@ export function traceRoute(res: ServerResponse | undefined, route: {
     prefixHash: typeof prefix === 'string' ? digest(prefix.slice(0,2048)) : undefined,
     inputProtocol: route.input, outputProtocol: route.output, converted: route.input !== route.output,
   };
-  function finish(status?:number, finished = false) {
+  function finish(status?:number, finished = false, transport?: {
+    failurePhase?: string; failureReason?: string;
+    connectRetries?: number; retryReason?: string; retryPhase?: string;
+  }) {
+    if (transport) Object.assign(fields, transport);
     fields.status = status;
     fields.finished = finished;
     if (!res) fields.upstreamStatus = status;

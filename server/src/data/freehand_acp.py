@@ -1,12 +1,18 @@
 """Freehand 0.2.1 entry point. Managed by the platform on Linux and macOS."""
 import asyncio
+import errno
+from functools import partial
 import http.client
 import json
 import os
 import re
 import socket
+import ssl
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
 
 
 class BridgeConnection(http.client.HTTPConnection):
@@ -49,6 +55,78 @@ def socket_messages_client(api_key, base_url, max_retries=0, timeout=300, google
     client = httpx2.Client(transport=transport, trust_env=False, follow_redirects=False, timeout=timeout)
     return anthropic.Anthropic(api_key=api_key, base_url=base_url, max_retries=0,
                                timeout=timeout, http_client=client)
+
+
+def connection_reason(error):
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, socket.gaierror):
+        return "dns"
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return "certificate"
+    if isinstance(error, (http.client.RemoteDisconnected, http.client.IncompleteRead, ssl.SSLEOFError, BrokenPipeError)):
+        return "closed"
+    if isinstance(error, ssl.SSLError):
+        return "tls"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, ConnectionRefusedError):
+        return "refused"
+    if isinstance(error, (ConnectionResetError, ConnectionAbortedError)):
+        return "reset"
+    if isinstance(error, OSError) and error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        return "unreachable"
+    if isinstance(error, OSError) and re.match(r"Tunnel connection failed: (502|503|504)\b", str(error)):
+        return "proxy_unavailable"
+    return "unknown"
+
+
+def direct_open(do_open, check_cancel, connection, req, **kwargs):
+    """Keep Freehand's socket tracking, TLS settings and urllib proxy handling."""
+    receipt = req.model_receipt
+
+    class Connection(connection):
+        def _tunnel(self):
+            receipt.phase = "proxy"
+            super()._tunnel()
+            receipt.phase = "tls"
+
+        def request(self, *args, **kwargs):
+            # Connect explicitly before http.client can write any part of the POST.
+            started = time.monotonic()
+            timeout = self.timeout
+            for attempt in range(2):
+                if check_cancel:
+                    check_cancel()
+                if attempt:
+                    self.timeout = min(timeout, 10)
+                    receipt.transport["connectRetries"] = 1
+                receipt.phase = "connect"
+                try:
+                    self.connect()
+                    break
+                except OSError as exc:
+                    if isinstance(exc, ssl.SSLError) or (self.sock is not None and receipt.phase == "connect"):
+                        receipt.phase = "tls"
+                    self.close()
+                    reason = connection_reason(exc)
+                    transient = reason in ("timeout", "refused", "reset", "closed", "unreachable", "proxy_unavailable")
+                    if isinstance(exc, socket.gaierror):
+                        transient = exc.errno == socket.EAI_AGAIN
+                    if attempt or not transient or time.monotonic() - started >= 10:
+                        raise
+                    receipt.transport.update(retryReason=reason, retryPhase=receipt.phase)
+                    time.sleep(0.25)
+            if attempt:
+                self.timeout = timeout
+                self.sock.settimeout(timeout)
+            if check_cancel:
+                check_cancel()
+            receipt.phase = "upload"
+            super().request(*args, **kwargs)
+            receipt.phase = "headers"
+
+    return do_open(Connection, req, **kwargs)
 
 
 class DirectChannel:
@@ -125,15 +203,18 @@ class DirectChannel:
                 changed = True
         return DirectReceipt(self, rid), headers, json.dumps(body).encode() if changed else raw
 
-    def opener(self, native):
+    def opener(self, native, check_cancel=None):
         channel = self
+        for handler in native.handlers:
+            if isinstance(handler, urllib.request.AbstractHTTPHandler):
+                handler.do_open = partial(direct_open, handler.do_open, check_cancel)
 
         class Client:
             def open(self, req, timeout):
-                import urllib.error
                 if req.get_method() != "POST":
                     raise OSError("Invalid model request")
                 receipt, headers, req.data = channel.start(req.full_url, req.data)
+                req.model_receipt = receipt
                 for name, value in headers.items():
                     req.add_unredirected_header(name, value)
                 try:
@@ -142,10 +223,12 @@ class DirectChannel:
                     receipt.close(exc.code, False)
                     exc.close()
                     raise OSError("Model HTTP " + str(exc.code)) from None
-                except Exception:
+                except Exception as exc:
+                    receipt.transport.update(failurePhase=receipt.phase, failureReason=connection_reason(exc))
                     receipt.close(None, False)
                     raise OSError("Model connection failed") from None
                 finally:
+                    del req.model_receipt
                     req.remove_header("Authorization")
                 return DirectResponse(response, receipt)
         return Client()
@@ -200,6 +283,8 @@ class DirectChannel:
 class DirectReceipt:
     def __init__(self, channel, rid):
         self.channel, self.rid = channel, rid
+        self.phase = "setup"
+        self.transport = {}
         self.pending = b""
         self.closed = self.finished = False
 
@@ -251,7 +336,7 @@ class DirectReceipt:
     def close(self, status, complete):
         if not self.closed:
             self.closed = True
-            self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete), True)
+            self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete, **self.transport), True)
 
 
 class DirectResponse:
@@ -262,7 +347,9 @@ class DirectResponse:
     def __enter__(self):
         return self
 
-    def __exit__(self, exc, *args):
+    def __exit__(self, exc, error, traceback):
+        if isinstance(error, (OSError, http.client.HTTPException)):
+            self.receipt.transport.update(failurePhase="stream", failureReason=connection_reason(error))
         self.response.close()
         self.receipt.close(self.response.status, exc is None)
 
@@ -302,7 +389,7 @@ def socket_run(acp, options):
         channel = DirectChannel()
         native = auth.api_opener
         providers.anthropic_client = channel.messages_client
-        auth.api_opener = lambda **kw: channel.opener(native(**kw))
+        auth.api_opener = lambda **kw: channel.opener(native(**kw), kw.get("check_cancel"))
     else:
         providers.anthropic_client = socket_messages_client
         auth.api_opener = bridge_opener

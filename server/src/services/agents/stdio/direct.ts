@@ -10,6 +10,32 @@ import { refreshGatewayPricing } from '../model-pricing.js';
 
 type Route = ReturnType<ModelSource['route']>;
 
+const phases = {
+  connect: '建立连接',
+  proxy: '建立代理隧道',
+  tls: 'TLS 握手',
+  upload: '发送请求',
+  headers: '等待响应头',
+  stream: '接收响应',
+};
+const reasons = {
+  dns: '域名解析失败',
+  certificate: '证书校验失败',
+  tls: 'TLS 协议错误',
+  timeout: '超时',
+  refused: '连接被拒绝',
+  reset: '连接被重置',
+  closed: '连接提前关闭',
+  unreachable: '网络不可达',
+  proxy_unavailable: '代理服务暂时不可用',
+  unknown: '连接异常',
+};
+
+// Only accept known diagnostic codes from the engine. Never log arbitrary exception text.
+function diagnosticCode<T extends object>(labels: T, value: unknown) {
+  return typeof value === 'string' && Object.hasOwn(labels, value) ? (value as keyof T) : undefined;
+}
+
 // Only the trusted engine process gets this anonymous duplex pipe. It sends a
 // bounded request description, then usage and tool events. Neither the prompt
 // nor the generated response travels through a platform HTTP listener.
@@ -78,16 +104,29 @@ export function directChannel(options: {
         meter.write(bytes);
         progress?.write(bytes);
       },
-      finish(status?: number, complete = false) {
+      finish(status?: number, complete = false, frame?: Record<string, unknown>) {
         progress?.end();
         meter.end();
-        if (!complete)
-          events?.failed(
-            status && status >= 400
-              ? 'Provider 请求失败（HTTP ' + status + '）'
-              : 'Provider 响应中断，执行结果未知，请先核对本轮记录',
-          );
-        trace?.finish(status, complete);
+        const phase = diagnosticCode(phases, frame?.failurePhase);
+        const reason = diagnosticCode(reasons, frame?.failureReason);
+        const retried = frame?.connectRetries === 1;
+        if (!complete) {
+          if (status && status >= 400) events?.failed('Provider 请求失败（HTTP ' + status + '）');
+          else if (phase && reason) {
+            const unsent = phase === 'connect' || phase === 'proxy' || phase === 'tls';
+            const outcome = unsent ? '模型请求未发送' : '执行结果未知，请先核对本轮记录';
+            const retry = retried ? '，已重连 1 次' : '';
+            events?.failed(`Provider ${phases[phase]}时${reasons[reason]}${retry}，${outcome}`);
+          } else events?.failed('Provider 响应中断，执行结果未知，请先核对本轮记录');
+        }
+        trace?.finish(status, complete, {
+          ...(phase && reason && { failurePhase: phase, failureReason: reason }),
+          ...(retried && {
+            connectRetries: 1,
+            retryReason: diagnosticCode(reasons, frame.retryReason),
+            retryPhase: diagnosticCode(phases, frame.retryPhase),
+          }),
+        });
       },
     };
   }
@@ -135,7 +174,7 @@ export function directChannel(options: {
           } else if (request && frame.event) request.observe(frame.event);
           else if (request && frame.end) {
             pending.delete(id);
-            request.finish(frame.status, frame.complete === true);
+            request.finish(frame.status, frame.complete === true, frame);
             // Drain the receipt before ACP can settle the turn.
             socket.write('{}\n');
           } else return socket.destroy();
