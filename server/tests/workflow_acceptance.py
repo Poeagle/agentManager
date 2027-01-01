@@ -1,5 +1,6 @@
 """Exercise the acceptance tool from a clean project with only the distributed files."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -170,7 +171,7 @@ class Acceptance(unittest.TestCase):
     def test_evidence_cannot_be_the_plan_or_report_even_by_alias(self):
         self.check(ok=True)
         (self.root / "alias").symlink_to("report.json")
-        (self.root / "copy").hardlink_to(self.root / "plan.json")
+        os.link(self.root / "plan.json", self.root / "copy")
         for record in (self.report["results"][0], self.report["delivery"]):
             for name in ("report.json", "plan.json", "alias", "copy"):
                 with self.subTest(name=name):
