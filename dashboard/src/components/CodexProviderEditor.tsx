@@ -1,3 +1,4 @@
+import {quotaColor} from '../lib/quota-color';
 import {queryOptions} from '@tanstack/react-query';
 import {valueText, statusLabel, statusTone, OperationStatus, liveProviderQuery, refreshProviderCatalog, refreshRateQueries, recognizedProtocol} from './ProviderEditorFields';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
@@ -1033,7 +1034,7 @@ function CodexQuotaSummary({id}:{id:string}) {
   if(!quota) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
   const stale=quota.stale||query.isError||(quota.resetsAt!=null&&quota.resetsAt*1000<=estimatedServerNow());
   const reset=quota.resetsAt?formatDisplayTimestamp(quota.resetsAt*1000):null;
-  return <span title={`周额度剩余${reset?` · 重置于 ${reset}`:''}`}>
+  return <span style={{color:quotaColor(quota.remainingPercent)}} title={`周额度剩余${reset?` · 重置于 ${reset}`:''}`}>
     {quota.remainingPercent}%{stale?'（上次）':''}
   </span>;
 }
@@ -1050,7 +1051,7 @@ function GrokAllowanceSummary({id}:{id:string}) {
   if(!allowance) return <span>{query.isPending?'读取中…':'暂不可用'}</span>;
   const stale=query.isError||allowance.resetsAt*1000<=estimatedServerNow();
   const reset=formatDisplayTimestamp(allowance.resetsAt*1000);
-  return <span title={`Grok 每周额度剩余 · 已用 ${allowance.usedPercent}% · 重置于 ${reset}`}>
+  return <span style={{color:quotaColor(allowance.remainingPercent)}} title={`Grok 每周额度剩余 · 已用 ${allowance.usedPercent}% · 重置于 ${reset}`}>
     {allowance.remainingPercent}%{stale?'（上次）':''}
   </span>;
 }

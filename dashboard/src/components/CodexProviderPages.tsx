@@ -1,3 +1,4 @@
+import {quotaColor} from '../lib/quota-color';
 import type {UseQueryResult} from '@tanstack/react-query';
 import type {AgentQuotaResponse, CodexEnvironment, GrokAllowanceResponse} from '../lib/api';
 import {formatDisplayTimestamp, estimatedServerNow} from '../lib/display-clock';
@@ -42,8 +43,8 @@ function GrokAllowancePage({provider, providers, allowances}: {
     const allowance = query?.data?.allowance;
     if (!allowance) return query?.isPending ? '读取中…' : '暂不可用';
     const stale = query.isError || allowance.resetsAt * 1000 <= estimatedServerNow();
-    return allowance.remainingPercent + '%' + (stale ? ' · 已过期' : '');
+    return <span style={{color:quotaColor(allowance.remainingPercent)}}>{allowance.remainingPercent}%{stale && ' · 已过期'}</span>;
   };
   return <CodexEngineBalanceGroupPage group={provider.balance_group ?? provider.id} provider={provider} members={selected}
-    allowance={selected.map((_, index) => value(queries[index])).join('、')} />;
+    allowance={selected.map((item, index) => <span key={item.id}>{index>0&&'、'}{value(queries[index])}</span>)} />;
 }

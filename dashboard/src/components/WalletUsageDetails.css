@@ -32,7 +32,6 @@
 .wallet-usage .wallet-method[open] { flex-basis: 100%; line-height: 1.6; }
 .wallet-usage .wallet-method summary { padding: 0; width: fit-content; }
 .wallet-cost { font-size: var(--text-ui-11); font-weight: 400; }
-.wallet-usage td:is([data-metric=totalTokens],[data-metric=actualCost]) { font-weight: 650; }
 .wallet-usage .wallet-periods { max-height: none; }
 @container (max-width: 1120px) {
   .wallet-cost { display: block; line-height: 1.1rem; }
@@ -98,7 +97,7 @@
 .wallet-dialog .wallet-fields:empty { display: none; }
 .wallet-dialog .wallet-fields { gap: 8px 20px; }
 .wallet-dialog .wallet-fields dl { gap: 8px 20px; }
-.wallet-dialog .wallet-fields dd { font-weight: 500; }
+.wallet-dialog .wallet-fields dd { font-weight: 400; }
 .wallet-dialog .wallet-cost { margin-inline-start: 3px; }
 .wallet-usage .wallet-usage-table:not(.wallet-periods) tr > :first-child {
   position: sticky;

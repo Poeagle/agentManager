@@ -1,7 +1,8 @@
+import {metricColor} from '../lib/usage-color';
 import {useId,useRef,useState,type CSSProperties} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type CodexEngineBalance} from '../lib/api';
-import {cacheHitColor} from '../lib/session-metadata';
+import {quotaColor} from '../lib/quota-color';
 import {formatUsageTokens} from './usage-report-data';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 import {walletRates,walletRow,type WalletRow} from './wallet-usage';
@@ -39,8 +40,9 @@ export function WalletUsageButton({name,data,compact=false}: UsageProps & {compa
 function usageContent(data:Usage) {
   const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
   const money = (value:number) => currency + fullMoney.format(value);
-  const fields = [
-    ['钱包余额',data.amount!=null ? money(data.amount) : null],
+  const balance = (value:number) => <span style={{color:metricColor('amount',value)}}>{money(value)}</span>;
+  const fields = ([
+    ['钱包余额',data.amount!=null ? balance(data.amount) : null],
     ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
     ['分组倍率',data.groupRate != null ? data.groupRate+'×' : null],
     ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
@@ -48,9 +50,9 @@ function usageContent(data:Usage) {
     ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
     ['平均耗时',data.averageDurationMs != null ? (data.averageDurationMs/1000).toFixed(2)+' 秒' : null],
     ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
-    ['赠送余额',data.grantedBalance != null ? money(data.grantedBalance) : null],
-    ['充值余额',data.toppedUpBalance != null ? money(data.toppedUpBalance) : null],
-  ].filter(([,value])=>value != null);
+    ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
+    ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
+  ] as [string, React.ReactNode][]).filter(([,value])=>value != null);
   const periods:WalletRow[] = [
     {label:'今日',requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
       cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},
@@ -114,16 +116,16 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
   function cell(row:WalletRow,key:Column) {
     const value = row[key];
     if (value == null) return '—';
-    if (key === 'cacheRate') return <span style={{color:cacheHitColor(value)}}>{value.toFixed(1)}%</span>;
-    if (key === 'requests') return fullCount.format(value);
+    if (key === 'cacheRate') return <span style={{color:quotaColor(value)}}>{value.toFixed(1)}%</span>;
+    if (key === 'requests') return <span style={{color:metricColor('requests',value)}}>{fullCount.format(value)}</span>;
     if (key === 'cost' || key === 'actualCost' || key === 'accountCost') {
       const compact = value > 0 && value < 0.01 ? `<${currency}0.01` : currency + formatEstimatedTokenCost(value,'',false);
-      return <span title={money(value)}>{exact ? money(value) : compact}</span>;
+      return <span style={{color:metricColor('amount',value)}} title={money(value)}>{exact ? money(value) : compact}</span>;
     }
     const cost = key === 'totalTokens' ? undefined : row.estimates?.[key];
     const full = fullCount.format(value);
-    return <span title={full+' Token'}>{exact ? full : formatUsageTokens(value)}{cost != null &&
-      <span className="wallet-cost" title={'预估分项费用 '+money(cost)}> ({exact ? fullMoney.format(cost) : formatEstimatedTokenCost(cost,'',false)})</span>}</span>;
+    return <span style={{color:metricColor(key==='outputTokens'?'output':'tokens',value)}} title={full+' Token'}>{exact ? full : formatUsageTokens(value)}{cost != null &&
+      <span style={{color:metricColor('amount',cost)}} className="wallet-cost" title={'预估分项费用 '+money(cost)}> ({exact ? fullMoney.format(cost) : formatEstimatedTokenCost(cost,'',false)})</span>}</span>;
   }
   function table(title:string,dimension:string,rows:WalletRow[]) {
     const visible = columns.filter(([key]) => rows.some(row => row[key] != null));

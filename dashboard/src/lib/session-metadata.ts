@@ -1,3 +1,4 @@
+import {quotaColor} from './quota-color';
 import type { ConversationControlsData, ConversationCostEstimate, ConversationInterval, ConversationUsageUpdate } from './api';
 
 export type StatisticsCoverage = 'complete' | 'pending' | 'partial' | 'unavailable';
@@ -168,7 +169,7 @@ export function totalInputTokens(tokens: Record<string, number | null> | null | 
 }
 
 export function cacheHitColor(percent: number | null): string {
-  return percent === null ? 'var(--text-muted)' : `hsl(${Math.round(percent * 1.4)} 60% var(--cache-hit-lightness, 32%))`;
+  return percent === null ? 'var(--text-muted)' : quotaColor(percent) ?? 'var(--text-muted)';
 }
 
 export function currentUsageUpdate(

@@ -53,8 +53,7 @@
 .ci-table{width:100%;table-layout:fixed;min-width:720px;}
 /* Keep counters and prices intact. Names and directories can ellipsize. */
 .ci-usage-table-scroll{overflow:auto;scroll-padding-left:var(--label-width);--label-width:204px;}
-.ci-usage-table{table-layout:auto;min-width:1190px;--cache-hit-lightness:65%;}
-:root[data-theme=light] .ci-usage-table{--cache-hit-lightness:27%;}
+.ci-usage-table{table-layout:auto;min-width:1190px;--amount-width:4.25rem;}
 .ci-usage-table-api{min-width:970px;}
 .ci-usage-table .ci-usage-col-label{width:var(--label-width);}
 .ci-usage-table .ci-usage-col-cwd{width:23%;}
@@ -76,17 +75,21 @@
  font-size:0.71875rem;padding-inline:3px;
 }
 .ci-provider-dialog .codex-insights>.ci-section{display:flow-root;}
-.ci-usage-table .ci-day .ci-group-title,.ci-usage-table .ci-day .ci-total{font-weight:650;}
+.ci-usage-table .ci-day .ci-group-title{font-weight:650;}
 .ci-usage-table .ci-project .ci-group-title{font-weight:500;}
 .ci-spend-share{display:grid;grid-template-columns:minmax(36px,1fr) 46px;align-items:center;gap:6px;}
 .ci-spend-share span{height:5px;border-radius:3px;background:var(--bg-tertiary);overflow:hidden;}
 .ci-spend-share i{display:block;height:100%;border-radius:inherit;background:var(--accent);}
 .ci-day .ci-spend-share[data-full=true] span{visibility:hidden;}
-.ci-usage-cost>div{display:flex;justify-content:flex-end;align-items:baseline;gap:5px;}
-.ci-usage-cost strong{color:var(--text-primary);font-weight:600;}
-.ci-usage-cost span:first-of-type{color:var(--text-secondary);}
-.ci-usage-cost span:nth-of-type(2){min-width:6.5ch;color:light-dark(#08746c,#58d2c4);}
-.ci-usage-cost span:last-child{min-width:6.5ch;font-size:var(--text-ui-11);color:var(--text-secondary);}
+.ci-usage-cost>div{
+ display:grid;grid-template-columns:minmax(var(--amount-width),max-content) auto auto 1fr;
+ align-items:baseline;gap:3px;text-align:left;font-weight:400;
+}
+.ci-usage-cost>div>:first-child{text-align:right;}
+.ci-usage-cost>div>:nth-child(2){color:var(--text-secondary);}
+.manager-ui .ci-usage-table th[aria-label="预估金额 | 额度"] .smart-table-heading{
+ justify-content:flex-start;padding-left:calc(var(--amount-width) - 4em);
+}
 @media(max-width:1000px){
  .ci-usage-table-scroll{--label-width:clamp(132px,44vw,210px);}
  .ci-usage-table .ci-usage-col-cwd{width:160px;}
@@ -118,7 +121,6 @@
 .ci-api-overview .ci-table:has(.ci-wallet-key) th:first-child{width:clamp(190px,22%,300px);}
 .ci-api-overview .ci-table td{font-variant-numeric:tabular-nums;}
 .ci-api-overview .ci-table :is(th,td)[data-number]{text-align:center;}
-.ci-api-overview .ci-table td[data-balance]{font-weight:600;}
 .ci-api-overview .ci-table .ci-provider-url{color:var(--text-secondary);}
 .ci-api-overview .ci-table .ci-provider-url:hover{text-decoration:underline;color:var(--text-primary);}
 .ci-api-overview .ci-wallet-key{color:var(--text-primary);}
@@ -153,7 +155,7 @@
 .ci-usage-table th:is(:hover,:focus-within) svg{opacity:1;}
 .manager-ui .ci-header-details{font-size:var(--text-ui-11);line-height:1.125rem;}
 .ci-header-summary{gap:12px;padding:4px 0;font-variant-numeric:tabular-nums;}
-.ci-header-summary strong{font-weight:600;}
+.ci-header-summary strong{font-weight:400;}
 .ci-header-summary .ci-summary-label,.ci-header-summary small{font-size:var(--text-ui-11);color:var(--text-secondary);}
 .ci-header-summary .ci-divider{color:var(--border);}
 .ci-header-details .ci-tag{border:0;background:var(--bg-secondary);}
@@ -177,7 +179,7 @@
 .ci-pagination .ci-status-toggle{margin-right:auto;}
 .ci-pagination>span:has(+.ci-status-toggle){margin:0;}
 .ci-usage-cost,.ci-token-cost{white-space:nowrap;}
-.ci-token-cost{color:var(--text-secondary);font-weight:400;font-size:var(--text-ui-11);}
+.ci-point-price,.ci-token-cost{color:var(--text-secondary);font-weight:400;font-size:var(--text-ui-11);}
 .ci-provider-tabs{gap:12px;overflow-x:auto;scrollbar-width:thin;}
 .ci-provider-tabs button{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ci-provider-tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
@@ -220,7 +222,7 @@
 .ci-account-table button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
 .manager-ui .ci-account-table>tbody>tr[data-selected=true]:not(.table-detail-row)>td{background:color-mix(in srgb,var(--accent) 9%,var(--ops-surface));}
 .ci-account-table tr[data-selected=true] td:first-child{box-shadow:inset 3px 0 var(--accent);}
-.ci-provider-tab-value{font-size:13px;font-weight:500;flex:none;font-variant-numeric:tabular-nums;}
+.ci-provider-tab-value{font-size:13px;font-weight:400;flex:none;font-variant-numeric:tabular-nums;}
 
 .ci-provider-dialog [role=tabpanel]>.codex-insights:has(.ci-usage-table-scroll){
  display:flex;flex-direction:column;height:100%;

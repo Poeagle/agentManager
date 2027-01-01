@@ -38,11 +38,10 @@
  background:color-mix(in srgb,var(--series) 6%,transparent);
  border-color:var(--series);
 }
-.ci-metrics strong {font-size:1rem; font-weight:600; line-height:1.35; color:var(--text-primary); overflow-wrap:anywhere;}
-.ci-metrics button[aria-pressed=true] strong {color:var(--series);}
+.ci-metrics strong {font-size:1rem; font-weight:400; line-height:1.35; color:var(--text-primary); overflow-wrap:anywhere;}
 .ci-analysis header { display:flex; align-items:center; gap:4px 18px; flex-wrap:wrap; color:var(--text-secondary); }
 .ci-analysis header h4 {margin:0; color:var(--text-primary);}
-.ci-analysis header strong { margin-left:auto; font-weight:600; color:var(--series); }
+.ci-analysis header strong { margin-left:auto; font-weight:400; color:var(--text-secondary); }
 .ci-analysis .ci-muted {font-size:var(--text-ui-11); line-height:1.125rem; margin-top:7px;}
 .ci-trend {padding:13px 8px 0;}
 .ci-average {display:flex; align-items:center; gap:6px;}

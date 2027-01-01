@@ -1270,8 +1270,10 @@ test.describe('mobile workspace', () => {
       for (const name of [projects.locator('strong'),agents.locator('strong')]) {
         await expect(name).toHaveCSS('font-weight','400',{timeout:1800});
       }
-      for (const value of [tokens,amount,daily.getByText('10.61%'),notices.locator('b'),remaining,
-        projects.locator('.phone-project-counts > span').first()]) {
+      for (const value of [tokens,amount,daily.getByText('10.61%'),remaining]) {
+        await expect(value).toHaveCSS('font-weight','400',{timeout:1800});
+      }
+      for (const value of [notices.locator('b'),projects.locator('.phone-project-counts > span').first()]) {
         await expect(value).toHaveCSS('font-weight','600',{timeout:1800});
       }
       await expect(daily.getByText('10.61%')).toBeInViewport({ratio:1});

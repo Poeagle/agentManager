@@ -1,3 +1,4 @@
+import {estimatedCostColor} from './estimated-token-cost';
 import {queryOptions,useQuery} from '@tanstack/react-query';
 import {useEffect,useReducer} from 'react';
 import type {AccountRankingRow} from '../../../server/src/shared/account-metrics';
@@ -7,6 +8,10 @@ import {estimatedServerNow} from '../lib/display-clock';
 import {api,fetchJSON,type AgentWeeklyQuota} from '../lib/api';
 
 export type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
+export function creditBalanceColor(status?:AccountStatus) {
+ const credits=status?.usageCredits;
+ return credits?.unlimited || !credits?.balance?.trim() ? undefined : estimatedCostColor(Number(credits.balance),'credits');
+}
 export function creditBalanceText(query: {data?: AccountStatus; isError: boolean; isPending: boolean}) {
   const credits = query.data?.usageCredits;
   const value = credits?.unlimited ? '不限量' : credits?.balance == null ? null : Number(credits.balance).toFixed(2);

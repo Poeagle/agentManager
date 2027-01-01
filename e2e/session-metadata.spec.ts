@@ -171,7 +171,8 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(incident).toContainText('2026-11-20');
   const estimatedAmount=session.chat.locator('.conversation-total-credits');
   await expect(estimatedAmount).toHaveText(/^Est\. [\d,]+\.\d\d(?:\*)?$/);
-  await expect(estimatedAmount).toHaveCSS('color','rgb(126, 34, 206)');
+  await expect(estimatedAmount).toHaveCSS('font-weight','400');
+  expect(await estimatedAmount.evaluate(el=>getComputedStyle(el).color!==getComputedStyle(el.parentElement!).color)).toBe(true);
   const final=session.chat.locator('[data-phase=final]').filter({hasText:'第二问答复'});
   await expect(final.locator('.session-chat-message-statistics')).toContainText('1 round | 0 calls');
   await expect(incident.locator('button')).toHaveCount(0);
@@ -903,7 +904,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
     .getByLabel('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
-  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
+  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','400');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
@@ -1072,8 +1073,10 @@ test('shows dated cache drops with active progress and completed answer usage',a
     await expect(firstNotice.locator('time').last()).toHaveCSS('color', 'rgb(220, 38, 38)');
     await expect(firstNotice).toContainText(/预估多耗 \d+(?:\.\d+)?/);
     const cacheRates=firstNotice.locator('.session-chat-cache-hit');
-    await expect(cacheRates.first()).toHaveCSS('color','rgb(131, 55, 33)');
-    await expect(cacheRates.last()).toHaveCSS('color','rgb(33, 131, 60)');
+    await expect(cacheRates.first()).toHaveAttribute('style',/--usage-low/);
+    await expect(cacheRates.last()).toHaveAttribute('style',/--usage-high/);
+    const colors=await cacheRates.evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).color));
+    expect(colors[0]).not.toBe(colors.at(-1));
     await expect(firstNotice).toHaveCSS('font-size', '11px');
     await expect(firstNotice).toHaveCSS('white-space', 'nowrap');
   };

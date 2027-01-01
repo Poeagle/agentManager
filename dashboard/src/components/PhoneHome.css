@@ -310,12 +310,11 @@
   font-size: var(--text-ui-12);
   color: var(--text-primary);
 }
-.phone-daily b, .phone-agent-usage b {
-  color: color-mix(in srgb, var(--error) 80%, var(--text-primary));
-}
+
 .workspace-root[data-handset='true'] .workspace-mobile-bar strong { font-weight: 400; }
-.workspace-root[data-handset='true'] .workspace-mobile-bar :is(.phone-token-counts, b, em) {
-  font-weight: 600;
+.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-notice-trigger b { font-weight: 600; }
+.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-daily :is(.phone-token-counts, b, em) {
+  font-weight: 400;
 }
 .phone-daily em {
   font-style: normal;
@@ -386,7 +385,7 @@
 .ranking-account .ranking-range, .ranking-account p, .ranking-segments {
   color: var(--text-secondary);
 }
-.ranking-account b, .ranking-summary b { font-weight: 600; }
+.ranking-account b, .ranking-summary b { font-weight: 400; }
 .ranking-toolbar { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .ranking-toolbar .ranking-period button { padding-inline: 8px; }
 .ranking-switches { display: flex; gap: 8px; }
@@ -453,7 +452,7 @@
 }
 .ranking-summary > div { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; }
 .ranking-estimate { display: inline-flex; align-items: center; gap: 4px; }
-.ranking-summary .ranking-amount { font-weight: 700; }
+
 .phone-ranking .table-wrap { max-height: 51dvh; overflow: auto; }
 .account-ranking .table-wrap { max-height: 57dvh; border-color: var(--ranking-divider, var(--border)); }
 .ranking-info {
@@ -591,7 +590,7 @@
   min-height: 28px;
   padding: 0 2px;
   font-size: var(--text-ui-12);
-  font-weight: 600;
+  font-weight: 400;
 }
 .phone-account-slot:empty,
 .phone-account-slot:not(:empty) + .phone-account-name {
@@ -644,15 +643,11 @@
   max-width: 40%;
   text-wrap: balance;
 }
-.phone-agent-usage strong {
-  color: var(--accent-ink);
-}
 .phone-agent-usage em {
-  color: color-mix(in srgb, var(--success) 77%, var(--text-primary));
   font-style: normal;
 }
 .phone-agent-usage :is(strong, b, em), .phone-usage-footer .phone-context-usage {
-  font-weight: 600;
+  font-weight: 400;
 }
 .phone-agent-usage, .phone-context-usage {
   text-align: center;
@@ -1563,14 +1558,14 @@
 .api-ranking .api-totals [rowspan]:first-of-type,
 .api-ranking .api-totals thead th:nth-child(2) { text-align: left; }
 .api-ranking .api-totals [rowspan]:first-of-type { white-space: normal; overflow-wrap: anywhere; }
-.api-ranking .api-totals tbody th, .api-ranking .api-totals td:last-child { font-weight: 600; }
+.api-ranking .api-totals tbody th { font-weight: 600; }
 .api-origin { display: flex; align-items: baseline; gap: 5px; color: var(--text-secondary); }
 .api-origin span { color: var(--text-primary); font-weight: 400; }
 .api-origin span:first-child { white-space: normal; overflow-wrap: anywhere; margin-right: auto; text-align: left; }
 .api-ranking .api-projects tr > :first-child { position: sticky; left: 0; width: auto; min-width: 105px; max-width: 16em; }
 .api-ranking .api-projects tbody th { background: var(--bg-primary); font-weight: 500; box-shadow: 1px 0 var(--border); }
 .api-ranking .api-projects thead th:first-child { z-index: 2; }
-.api-ranking .api-projects td:last-child { font-weight: 600; }
+
 .api-ranking .api-projects .ranking-cost { font-weight: 400; }
 @media (max-width: 1199px) {
   .api-ranking .api-projects .ranking-cost { display: block; }

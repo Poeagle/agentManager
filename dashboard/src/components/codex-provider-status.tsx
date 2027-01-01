@@ -1,6 +1,7 @@
+import {metricColor} from '../lib/usage-color';
 import {useQueries, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
-import {codexAccountStatusOptions, creditBalanceText, type AccountStatus} from './codex-account-status';
+import {codexAccountStatusOptions, creditBalanceText, creditBalanceColor, type AccountStatus} from './codex-account-status';
 import {estimatedServerNow, formatDisplayTimestamp} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
@@ -26,7 +27,7 @@ export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<Ag
     const stale = balance.status === 'stale' || balanceQuery?.isError;
     const value = formatWalletBalance(balance.amount, balance.currency) + (stale ? ' · 过期' : '');
     const title = name + ' · API 余额' + (stale ? ' · 显示上次成功读取的余额' : '');
-    return {value, checkedAt: balance.checkedAt, title};
+    return {value, color:metricColor('amount',balance.amount), checkedAt: balance.checkedAt, title};
   }
   if (balance?.status==='available' && !balanceQuery?.isError) return {value:'未提供',title:name+' · 上游未提供余额'};
   return {title: balanceQuery ? name + (balanceQuery.isPending ? ' · 正在读取余额' : ' · API 余额暂不可用') : name};
@@ -131,12 +132,13 @@ function accountOverview(group: string, provider: CodexEnvironment, status: UseQ
         : (quota ? remaining : remaining.toFixed(2)) + '%' + (stale ? '（上次）' : '')}
     </span>,
     '重置时间': reset == null || reset <= 0 ? fallback : formatDisplayTimestamp(reset * 1000),
-    'Credits 余额': creditBalanceText(status),
+    'Credits 余额': <span style={{color:creditBalanceColor(data)}}>{creditBalanceText(status)}</span>,
   };
   for (const window of data?.windows ?? []) {
     if (window === week) continue;
     const label = window.windowDurationMins ? window.windowDurationMins / 60 + ' 小时' : '其他额度';
-    cells[label + '剩余'] = Math.max(0, 100 - window.usedPercent).toFixed(2) + '%';
+    const left = Math.max(0, 100 - window.usedPercent);
+    cells[label + '剩余'] = <span style={{color:quotaColor(left)}}>{left.toFixed(2)}%</span>;
     cells[label + '重置'] = window.resetsAt == null || window.resetsAt <= 0 ? '—' : formatDisplayTimestamp(window.resetsAt * 1000);
   }
   return {group, cells};

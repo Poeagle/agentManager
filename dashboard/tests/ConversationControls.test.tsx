@@ -354,7 +354,7 @@ describe('compact conversation controls',()=>{
  });
  it('shows the cumulative cache hit rate before context and updates it live',async()=>{
   data={...data,usage:{...data.usage!,total:{total_tokens:400000,input_tokens:1000,cached_input_tokens:974}}};
-  mount();const cache=await screen.findByLabelText('Cache hit rate 97.4%');expect(cache.querySelector('i')).toHaveStyle({background:'conic-gradient(var(--success) 97.4%, var(--border) 0)'});expect(cache.compareDocumentPosition(screen.getByText('Context 40K | 30%'))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  mount();const cache=await screen.findByLabelText('Cache hit rate 97.4%');expect(cache.querySelector('i')?.style.background).toMatch(/conic-gradient.*--usage-high.*97.4%/);expect(cache.compareDocumentPosition(screen.getByText('Context 40K | 30%'))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-02T03:20:55Z',usage:{last:{total_tokens:1000,input_tokens:1000,cached_input_tokens:1000},total:{input_tokens:2000,cached_input_tokens:500},window:40000}});});
   expect(await screen.findByLabelText('Cache hit rate 25%')).toBeVisible();
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-02T03:20:56Z',usage:{last:{input_tokens:1000,cached_input_tokens:1000},total:{input_tokens:0,cached_input_tokens:0},window:40000}});});

@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {Dialog} from './Dialog';
 import {BranchTools} from './table/BranchTools';
 import {tablePageRows,useTablePagination} from './table/TablePagination';
@@ -407,7 +408,7 @@ function UserTree({ user, projects, collapsed, onToggle, expandedProjects, onTog
       <td title={`${user.display_name||user.username} @${user.username}`}><div className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate font-medium">{user.display_name || user.username}</span><span className="min-w-0 truncate text-ui-11" style={{ color: 'var(--text-secondary)' }}>@{user.username}</span></div></td>
       <td title={user.presence?`网页连接 ${user.presence.connections} 个；最后心跳：${absoluteTime(user.presence.last_heartbeat_at)}。浏览器连接状态与后台任务分开统计。`:'尚未取得连接状态'}><span className="inline-flex items-center gap-1.5 whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full" style={{ background: user.disabled ? 'var(--error)' : user.presence?.state==='online' ? 'var(--success)' : user.presence?.state==='unresponsive'?'var(--warning,#d97706)':'var(--text-muted)' }} />{presenceLabel(user)}</span></td>
       <td>{user.open_projects}</td><td>{tabCount}</td>
-      <td>{user.active_sessions}{user.role === 'member' && user.tab_quota_used != null && <span className="ml-1 text-ui-10" title="该账号已占用的会话配额 / 上限">配额 {user.tab_quota_used} / {user.max_tabs}</span>}</td>
+      <td>{user.active_sessions}{user.role === 'member' && user.tab_quota_used != null && <span className="ml-1 text-ui-10" style={{color:user.max_tabs?metricColor('quota',100*user.tab_quota_used/user.max_tabs):undefined}} title="该账号已占用的会话配额 / 上限">配额 {user.tab_quota_used} / {user.max_tabs}</span>}</td>
       <td className="whitespace-nowrap"><MemoryTotal bytes={user.memory_bytes} sampled={user.memory_sampled_sessions} active={user.active_sessions} /></td>
       <td className="whitespace-nowrap font-mono text-xs">{user.login_sessions?.[0]?.last_ip||'未记录'}</td>
       <td className="whitespace-nowrap" title={user.login_sessions?.[0]?.user_agent||'未记录客户端信息'}>{loginDevice(user.login_sessions?.[0]?.user_agent)}{onlineLogins>0&&<span className="ml-1 text-xs" style={{color:'var(--text-secondary)'}}>（{onlineLogins} 个在线登录）</span>}</td>

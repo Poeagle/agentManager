@@ -120,7 +120,7 @@ it('keeps personal totals separate on a phone and leaves missing estimates unkno
   const show = (id:string) => <QueryClientProvider client={client}><PhoneDailyUsage userId={id}/></QueryClientProvider>;
   const view = render(show('first'));
   try {
-    await screen.findByText('447.3M (92%)');
+    expect(await screen.findByLabelText('总量 447.3M，缓存率 92%')).toHaveTextContent('447.3M (92%)');
     expect(screen.getByRole('group',{name:'当前用户今日用量'})).not.toHaveTextContent('今日');
     expect(screen.getByRole('button',{name:'查看我的今日项目排名'})).toHaveTextContent('229.95 | 10.61%');
     view.rerender(show('second'));

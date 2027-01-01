@@ -1,8 +1,9 @@
+import {metricColor} from '../lib/usage-color';
 import {Fragment,memo} from 'react';
 import {UsagePriceDetail} from './UsagePriceDetail';
 import type {ConversationCostEstimate,ConversationInterval,ConversationStatistics} from '../lib/api';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
-import {dailyQuotaText,compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
+import {estimatedCostColor,dailyQuotaText,compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
 const number=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format;
 const percent=new Intl.NumberFormat('en',{maximumFractionDigits:2}).format;
 const integer=new Intl.NumberFormat('en').format;
@@ -34,11 +35,19 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const hitText=hit===null?'—':percent(hit)+'%';
  const partialPrefix=!coverage&&!complete?'≥':'';
  const count=(n:number|null|undefined)=>valid(n)===null||!complete&&!value?.requests&&n===0?'—':partialPrefix+n;
- const formatted=(value:number|null|undefined)=>{const n=valid(value);return n===null?'—':partialPrefix+number(n);};
+ const formatted=(value:number|null|undefined,metric:'tokens'|'output'='tokens')=>{
+  const n=valid(value);
+  return n===null?'—':<span style={{color:metricColor(metric,n)}}>{partialPrefix+number(n)}</span>;
+ };
  const estimates=value?.costs?.length?value.costs:value?.cost!==null?[value?.cost]:[];
  const costs=value?.costs?.length?compactUsageCosts(value.costs):estimates;
  const quotaText = dailyQuotaText(quotaPercent,quotaByEngine);
  const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':integer(value!);
+ const quotaTitle='今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊）';
+ const quotaLabel=quotaByEngine?.length?quotaByEngine.map((account,i)=>
+  <Fragment key={account.environment_id}>{i>0&&' · '}<span title={quotaTitle} style={{color:metricColor('quota',account.estimated_quota_percent)}}>
+   {account.name} {dailyQuotaText(account.estimated_quota_percent)??'—'}
+  </span></Fragment>):<span title={quotaTitle} style={{color:metricColor('quota',quotaPercent)}}>{quotaText}</span>;
  const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
   description,
@@ -55,16 +64,16 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const estimate=(field:'amount'|'input'|'cache'|'reasoning'|'output',label:string)=>costs.map((cost,index)=>{
   const amount=field==='amount'?cost?.amount:cost?.breakdown?.[field];
   const total=field==='amount'&&amount!=null;
-  return <Fragment key={index}>{index>0&&' / '}<span className={total?'session-chat-estimated-cost session-chat-estimated-cost--total':'session-chat-estimated-cost'}
+  return <Fragment key={index}>{index>0&&' / '}<span style={{color:estimatedCostColor(amount,cost?.unit??'USD')}} className={total?'session-chat-estimated-cost session-chat-estimated-cost--total':'session-chat-estimated-cost'}
     {...hint(cost?.unit===''?`Estimated ${label}`:`Estimated ${label} (${currency(cost)})`)}>{formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete)}</span></Fragment>;
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
  const fields=[
-  ['total',tokens?.total_tokens,undefined,<>{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊）">{quotaText}</span></>})</>}</>],
+  ['total',tokens?.total_tokens,undefined,<>{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | {quotaLabel}</>})</>}</>],
   ['input',combinedInput?totalInput:input,combinedInput?'上游未返回缓存明细。':undefined,<>{combinedInput?<>总输入 {formatted(totalInput)}</>:formatted(input)}{!combinedInput&&fieldEstimates&&<> ({estimate('input','uncached input')})</>}</>],
   ['cache',cached,`缓存命中率 ${hitText} · 总输入 ${totalInput==null?'—':integer(totalInput)} Token`,<>{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" {...hint(`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`)} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</>],
-  ['reasoning',tokens?.reasoning_output_tokens,'已含在输出中，不重复计费。',<>{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</>],
-  ['output',output,'输出已含推理。',<>{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</>],
+  ['reasoning',tokens?.reasoning_output_tokens,'已含在输出中，不重复计费。',<>{formatted(tokens?.reasoning_output_tokens,'output')}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</>],
+  ['output',output,'输出已含推理。',<>{formatted(output,'output')}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</>],
  ] as const;
  const recordedCosts=estimates.filter((cost):cost is ConversationCostEstimate=>!!cost);
  const values=fields.map(([field,n,note,content])=>collapsible?

@@ -56,7 +56,7 @@ function AccountOverview({members, selected, onSelect}: {
         <td><button type="button" title={name} aria-pressed={active}>{name}</button></td>
         {columns.map(column => <td key={column}>{page.overview
           ? page.overview.cells[column] ?? '—'
-          : <span title={page.status?.title}>{page.status?.value ?? '—'}</span>}</td>)}
+          : <span title={page.status?.title} style={{color:page.status?.color}}>{page.status?.value ?? '—'}</span>}</td>)}
       </tr>;
     })}
   </TableFrame>;

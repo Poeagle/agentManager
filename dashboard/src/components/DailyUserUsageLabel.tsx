@@ -1,3 +1,5 @@
+import {metricColor,tokenMetric} from '../lib/usage-color';
+import {quotaColor} from '../lib/quota-color';
 import { dailyBreakdown, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,7 +10,7 @@ import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metada
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './codex-provider-status';
-import { compactUsageCosts, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
+import { compactUsageCosts, estimatedCostColor, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { TableFrame, TableHeaders, TableStateRow, TableSpanningCell } from './table/DataTable';
 import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -63,7 +65,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
         value = `余额 ${value}`;
       } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
     }
-    const color = status.color && `color-mix(in srgb, ${status.color} 72%, var(--text-primary))`;
+    const color = status.color;
     return [provider.id,{type,value,color,title:status.title}] as const;
   }));
   const {data, isError, refetch} = useQuery({
@@ -147,11 +149,17 @@ function usageFee(row: DailyUsageGroup) {
   const estimates = estimated_api_costs.length || estimated_credits != null ? estimated_api_costs
     : usage.costs ?? (usage.cost ? [usage.cost] : []);
   const costs = compactUsageCosts(estimates);
-  const fees = costs.map(({amount, unit, complete}) => formatEstimatedTokenCost(amount, unit, !complete));
   const quota = estimated_quota_percent == null ? '' : ` (${estimated_quota_percent > 0 && estimated_quota_percent < 0.01 ? '<0.01%' : formatPercent(estimated_quota_percent)})`;
-  if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete)+quota);
+  const fees=costs.map(({amount,unit,complete})=>({
+    text:formatEstimatedTokenCost(amount,unit,!complete),amount,unit,
+  }));
+  if(estimated_credits!=null)fees.push({
+    text:formatEstimatedTokenCost(estimated_credits,'credits',!estimated_credits_complete),
+    amount:estimated_credits,unit:'credits',
+  });
+  const share=estimated_credits!=null?quota:'';
   const priced = new Map<string, number>();
-  for (const cost of [...costs, {unit:'credits',amount:estimated_credits}]) {
+  for (const cost of fees) {
     const value = estimatedTokenAmount(cost.amount,cost.unit);
     if (value) {
       const key = value.unit === 'CNY' || !value.unit ? 'USD' : value.unit;
@@ -160,7 +168,10 @@ function usageFee(row: DailyUsageGroup) {
   }
   const unit = priced.has('USD') ? 'USD' : [...priced.keys()].sort()[0];
   return {
-    text:fees.join(' · '),
+    text:fees.map(fee=>fee.text).join(' · ')+share,
+    display:<>{fees.map(({text,amount,unit},i)=><Fragment key={i}>
+      {i>0&&' · '}<span style={{color:estimatedCostColor(amount,unit)}}>{text}</span>
+    </Fragment>)}{share&&<span style={{color:metricColor('quota',estimated_quota_percent)}}>{share}</span>}</>,
     unit,
     amount:priced.get(unit) ?? 0,
     title:[
@@ -260,15 +271,17 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           {metrics.map(({key}) => {
             const value = row.metrics[key];
             const counter = key !== 'requests' && key !== 'tool_calls';
-            return <td key={key}>{value == null ? '—' : key==='hit' ? formatPercent(value)
+            const color=key==='hit' ? value==null?undefined:quotaColor(value)
+              : metricColor(counter?tokenMetric(key):'requests',value);
+            return <td key={key} style={{color}}>{value == null ? '—' : key==='hit' ? formatPercent(value)
               : (counter && !row.complete ? '≥' : '') + count.format(value)}</td>;
           })}
-          <td title={row.fee.title || undefined}>{row.fee.text || '—'}</td>
+          <td title={row.fee.title || undefined}>{row.fee.text ? row.fee.display : '—'}</td>
         </tr>
         {row.external && <tr className="daily-usage-external">
           <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
-              平台外用量（按目录） · <b>{count.format(row.external.requests)} 次</b> · <strong>{row.external.estimated_usd.toFixed(2)} USD</strong>
+              平台外用量（按目录） · <b style={{color:metricColor('requests',row.external.requests)}}>{count.format(row.external.requests)} 次</b> · <strong style={{color:metricColor('amount',row.external.estimated_usd)}}>{row.external.estimated_usd.toFixed(2)} USD</strong>
             </span>
           </TableSpanningCell>
         </tr>}

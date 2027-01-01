@@ -2,7 +2,7 @@ import type {ReactNode} from 'react';
 import type {UseQueryResult} from '@tanstack/react-query';
 import {WalletUsageButton} from './WalletUsageDetails';
 import {formatDisplayTimestamp} from '../lib/display-clock';
-import {walletFields, formatWalletBalance, ProviderUrl, WalletOverview} from './CodexEngineBalance';
+import {walletFields, WalletValue, ProviderUrl, WalletOverview} from './CodexEngineBalance';
 import {useProviderUsage} from './ProviderUsageReport';
 import type {Wallet} from './claude-provider-status';
 
@@ -12,8 +12,8 @@ export function ClaudeReport({id,name,wallet,actions,url}: {id:string;url:string
   return <div className="codex-insights ci-claude-report">
     <section className="ci-section ci-api-overview">
       <WalletOverview minWidth={750} fields={[
-        ['钱包余额',wallet.isPending ? '读取中…' : formatWalletBalance(data?.amount,undefined)],
-        ['今日实际扣费',formatWalletBalance(data?.todayActualCost,undefined)],
+        ['钱包余额',wallet.isPending ? '读取中…' : data?.amount==null ? '未提供' : <WalletValue amount={data.amount}/>],
+        ['今日实际扣费',data?.todayActualCost==null ? '未提供' : <WalletValue amount={data.todayActualCost}/>],
         ['今日预估费用',report.estimate],
         ...walletFields(wallet),
         ['读取时间',data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供'],

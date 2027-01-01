@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import type { ConversationCostEstimate } from '../lib/api';
 const money = new Intl.NumberFormat('en', {minimumFractionDigits:2,maximumFractionDigits:2});
 const CREDITS_PER_USD=25;
@@ -26,6 +27,10 @@ export function compactUsageCosts(costs: ConversationCostEstimate[]): Conversati
   } : undefined;
   return [{unit: '', amount: sum(cost => cost.amount), breakdown,
     complete: combined.every(cost => cost.complete && cost.amount != null)}, ...costs.filter(cost => !combined.includes(cost))];
+}
+
+export function estimatedCostColor(amount:number|null|undefined, unit:string) {
+ return metricColor('amount',estimatedTokenAmount(amount,unit)?.amount);
 }
 
 export function formatEstimatedTokenCost(amount:number|null|undefined,unit:string,partial:boolean){

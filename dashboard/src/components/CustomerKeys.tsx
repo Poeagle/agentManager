@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -85,10 +86,13 @@ const button = 'agent-management-button';
 const primary = button + ' agent-management-button--primary';
 const count = (n: number | null) => n?.toLocaleString() ?? '—';
 
+const usageCount = (value: number | null, metric: 'requests' | 'tokens' | 'output' = 'requests') =>
+  <span style={{color:metricColor(metric,value)}}>{count(value)}</span>;
+
 const usd = (amount?: number | null) =>
   amount == null
     ? '—'
-    : amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    : <span style={{color:metricColor('amount',amount)}}>{amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}</span>;
 function budgetStatus(k: Key) {
   if (k.daily_limit && k.today >= k.daily_limit) return '已达日限';
   if ((k.daily_token_limit && k.today_tokens == null) || (k.daily_usd_limit && k.today_usd == null))
@@ -412,7 +416,7 @@ function KeyDetails({
           <div>
             <dt>今日调用 / 日限</dt>
             <dd>
-              {count(item.today)} / {item.daily_limit ? count(item.daily_limit) : '不限'}
+              {usageCount(item.today)} / {item.daily_limit ? usageCount(item.daily_limit) : '不限'}
             </dd>
           </div>
           <div>
@@ -427,7 +431,7 @@ function KeyDetails({
           </div>
           <div>
             <dt>输入 / 缓存 / 输出 Token</dt>
-            <dd>{[item.input_tokens, item.cached_tokens, item.output_tokens].map(count).join(' / ')}</dd>
+            <dd>{usageCount(item.input_tokens, 'tokens')} / {usageCount(item.cached_tokens, 'tokens')} / {usageCount(item.output_tokens, 'output')}</dd>
           </div>
           <div>
             <dt>缓存率</dt>
@@ -438,8 +442,8 @@ function KeyDetails({
               <div>
                 <dt>今日 Token / 上限</dt>
                 <dd>
-                  {count(item.today_tokens ?? null)} /{' '}
-                  {item.daily_token_limit ? count(item.daily_token_limit) : '不限'}
+                  {usageCount(item.today_tokens ?? null, 'tokens')} /{' '}
+                  {item.daily_token_limit ? usageCount(item.daily_token_limit, 'tokens') : '不限'}
                 </dd>
               </div>
               <div>
@@ -736,7 +740,7 @@ function KeyLimits({ item }: { item?: Key }) {
       )}
       {item && (
         <p className="ck-muted">
-          今日已用 {count(item.today)} 次 · {count(item.today_tokens ?? null)} Token · 预估{' '}
+          今日已用 {usageCount(item.today)} 次 · {usageCount(item.today_tokens ?? null, 'tokens')} Token · 预估{' '}
           {usd(item.today_usd)} USD
         </p>
       )}
@@ -1095,10 +1099,10 @@ export function CustomerKeys() {
                   </td>
                   <td>
                     <span className="ck-caption">今日请求 </span>
-                    {count(k.today)}{' '}
+                    {usageCount(k.today)}{' '}
                     {k.daily_limit ? (
                       <>
-                        <span className="ck-muted">/ {count(k.daily_limit)}</span>
+                        <span className="ck-muted">/ {usageCount(k.daily_limit)}</span>
                         <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
                       </>
                     ) : k.agents ? (
@@ -1108,7 +1112,7 @@ export function CustomerKeys() {
                     )}
                     {k.daily_token_limit != null && (
                       <small>
-                        Token {count(k.today_tokens ?? null)} / {count(k.daily_token_limit)}
+                        Token {usageCount(k.today_tokens ?? null, 'tokens')} / {usageCount(k.daily_token_limit, 'tokens')}
                       </small>
                     )}
                     {k.daily_usd_limit != null && (
@@ -1118,12 +1122,12 @@ export function CustomerKeys() {
                     )}
                   </td>
                   <td>
-                    输入 {count(k.input_tokens)}{' '}
+                    输入 {usageCount(k.input_tokens, 'tokens')}{' '}
                     <span className="ck-muted" title="累计缓存命中 Token ÷ 累计输入 Token">
                       缓存率 {cacheRate(k)}
                     </span>
                     <small title={'缓存 ' + count(k.cached_tokens) + ' · 输出 ' + count(k.output_tokens)}>
-                      缓存 {count(k.cached_tokens)} · 输出 {count(k.output_tokens)}
+                      缓存 {usageCount(k.cached_tokens, 'tokens')} · 输出 {usageCount(k.output_tokens, 'output')}
                     </small>
                   </td>
                   <td>

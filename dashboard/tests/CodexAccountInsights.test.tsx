@@ -102,6 +102,9 @@ it.each([
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture"/></QueryClientProvider>);
  const weekly=(await screen.findByText('周额度')).closest('section')!;
  expect(within(weekly).getByText('剩余 61.00%')).toBeVisible();
+ const color=within(weekly).getByText(display).style.color;
+ if(usageCredits?.balance!=null) expect(color).toContain(display==='1250.08'?'--usage-high':'--usage-low');
+ else expect(color).toBe('');
  expect(within(weekly).getByTitle('Codex 消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
 });
 it('shows the initial background report state until a memory snapshot is available',async()=>{
@@ -153,9 +156,9 @@ it('renders long token counts compactly while retaining exact counts in titles',
  expect(row).toHaveTextContent('397.67M');
  expect(within(row).getByTitle('423,195,205 Token')).toBeVisible();
  const summary=screen.getByRole('group',{name:'Token 用量'});
- expect(within(summary).getByText('424.22M (—)')).toHaveAttribute('title', expect.stringContaining('总量'));
- expect(within(summary).getByText('423.20M (—)')).toHaveAttribute('title', expect.stringContaining('输入'));
- expect(within(summary).getByText('340.92K (—)')).toHaveAttribute('title', expect.stringContaining('推理'));
+ expect(within(summary).getByText('424.22M')).toHaveAttribute('title', expect.stringContaining('总量'));
+ expect(within(summary).getByText('423.20M')).toHaveAttribute('title', expect.stringContaining('输入'));
+ expect(within(summary).getByText('340.92K')).toHaveAttribute('title', expect.stringContaining('推理'));
  expect(within(summary).getByText('总量')).not.toHaveClass('sr-only');
 });
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
@@ -173,7 +176,9 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  expect(screen.queryByText(/用量报表采集：/)).toBeNull();
  fireEvent.click(screen.getByText('采集详情'));
  expect(screen.getByText('原始计数不一致 93 · 累计变化与本次用量不符 64 · 解析失败 2')).toBeVisible();
- expect(screen.getByText('采样时未分摊（百分点） · 缺少回执 7.00 · 估价依据不足 17.00 · 等待补采 <0.01')).toBeVisible();
+ const unallocated=screen.getByText(/采样时未分摊（百分点）/);
+ expect(unallocated).toBeVisible();
+ expect(unallocated).toHaveTextContent('采样时未分摊（百分点） · 缺少回执 7.00 · 估价依据不足 17.00 · 等待补采 <0.01');
  expect(screen.queryByText(/零读数重置时间后移|读数回退/)).toBeNull();
  expect(screen.getByText(/采样超时 32 · 窗口变化 73/)).toBeVisible();
  expect(screen.getByText(/已采集 · 历史校验受阻/)).toBeVisible();
@@ -182,7 +187,7 @@ it('shows local-day usage, formats collection time in the same zone and explicit
  expect(screen.getByText(/Asia\/Taipei/)).toBeVisible();
  expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();fireEvent.click(screen.getByRole('button',{name:'关闭采集详情'}));
  fireEvent.click(screen.getByRole('button',{name:'统计说明'}));
- expect(within(screen.getByRole('dialog',{name:'统计说明'})).getByText(/金额按/)).toBeVisible();
+ expect(within(screen.getByRole('dialog',{name:'统计说明'})).getByText(/^金额按/)).toBeVisible();
 });
 it('orders dollar estimates before spend share and uses amounts rather than Token ratios at each level',async()=>{
  const item=(cwd:string,model:string,n:number,amount:number)=>({date:'2026-11-11',cwd,project_name:cwd.slice(1),estimated_usd:amount,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model,estimated_usd:amount,usd_coverage:{covered:1,total:1},actual_quota:0.25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});

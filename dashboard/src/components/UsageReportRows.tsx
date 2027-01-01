@@ -5,7 +5,8 @@ import {rankingOrder,type RankingDimension,type AccountRankingRow} from '../../.
 import {ChevronRight} from 'lucide-react';
 import {UsageTreeLabel} from './UsageTreeLabel';
 import {Dialog} from './Dialog';
-import {cacheHitColor} from '../lib/session-metadata';
+import {metricColor,tokenMetric} from '../lib/usage-color';
+import {quotaColor} from '../lib/quota-color';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
 import {TablePagination,tablePageCount,useTablePagination} from './table/TablePagination';
 import {groupUsage,usageUserTitle,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
@@ -36,9 +37,9 @@ function UsageCostCell({row}:{row:Metrics}){
  return <td className="ci-usage-cost" data-field-description={usageFieldDescriptions.cost}
   title={row.usd_references?.map(r=>(r.reason==='spark'?'Spark':'缺少模型名')+' 参考 '+r.model+' · '+r.requests+' 笔').join('，')||(partialMoney(row)?'部分请求无法估价，额度按已知金额分摊。括号内为同期每百分点的参考金额。':usageFieldDescriptions.cost)}>
   {(amount!==null||quota!==null)&&<div>
-   {amount===null?'—':<strong>{formatApiCost(amount,'USD')}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</strong>}
-   <span> | </span><span>{quota===null?'—':quotaNumber(quota)}</span>
-   <span> ({ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})</span>
+   <span style={{color:metricColor('amount',amount)}}>{amount===null?'—':<>{formatApiCost(amount,'USD')}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</>}</span>
+   <span> | </span><span style={{color:metricColor('quota',quota)}}>{quota===null?'—':quotaNumber(quota)}</span>
+   <span className="ci-point-price" style={{color:metricColor('amount',ratio)}}> ({ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})</span>
   </div>}
  </td>;
 }
@@ -55,20 +56,20 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
   const description=usageFieldDescriptions[key];
   if (key==='cwd') return <td key={key} data-field-description={description} className="ci-directory-cell"
    title={node.kind==='project'||node.kind==='agent'?node.detail:undefined}>{node.kind==='project'||node.kind==='agent'?node.detail||'':null}</td>;
-  if (key==='hit') return <td key={key} data-field-description={description} style={{color:cacheHitColor(hit)}}>
+  if (key==='hit') return <td key={key} data-field-description={description} style={{color:hit==null?undefined:quotaColor(hit)}}>
    {hit!==null&&hit.toFixed(1)+'%'}
   </td>;
   if (key==='cost') return <UsageCostCell key={key} row={row}/>;
   if (key==='share') return <td key={key} data-field-description={description}>
-   {share!==null&&<div className="ci-spend-share" data-full={share===100}>
+   {share!==null&&<div className="ci-spend-share" style={{color:metricColor('quota',share)}} data-full={share===100}>
     <span aria-hidden="true"><i style={{width:share+'%'}}/></span>
     {share.toFixed(1)}%
    </div>}
   </td>;
-  const {count,cost}=metrics.find(metric=>metric.key===key)!;
-  return <td key={key} data-field-description={description} className={key==='total'?'ci-total':undefined}
+  const {count,cost,amount:price}=metrics.find(metric=>metric.key===key)!;
+  return <td key={key} data-field-description={description} className={key==='total'?'ci-total':undefined} style={{color:metricColor(tokenMetric(key),count)}}
    title={count==null?undefined:`${countFormatter.format(count)} Token`}>
-   {count==null?'':formatUsageTokens(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span>
+   {count==null?'':formatUsageTokens(count)}<span className="ci-token-cost" style={{color:metricColor('amount',price)}} title={costTitle}> ({cost})</span>
   </td>;
  });
 }

@@ -1,4 +1,4 @@
-import {tokenColor} from '../lib/usage-color';
+import {metricColor,tokenColor,tokenMetric} from '../lib/usage-color';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import {createPortal} from 'react-dom';
 import {TableFrame} from './table/DataTable';
@@ -7,7 +7,7 @@ import type {BoundaryUsage} from '../lib/api';
 import {estimatedServerNow} from '../lib/display-clock';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {cacheHitColor,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
-import {formatConversationCost,formatEstimatedTokenCost} from './estimated-token-cost';
+import {estimatedCostColor,formatConversationCost,formatEstimatedTokenCost} from './estimated-token-cost';
 
 const labels={new:'新开会话',brief:'简要压缩',compact:'压缩',switch:'会话切换'};
 const count=new Intl.NumberFormat('en').format;
@@ -71,10 +71,10 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:RefObject<
         {costs.map((cost,i)=><th key={i}>预计 {cost.unit==='credits'?'USD 等值':cost.unit}</th>)}
     </>}>
       {rows.map(([name,value,field])=><tr key={field}>
-        <th scope="row">{name}</th><td>{value==null?'—':count(value)}</td>
+        <th scope="row">{name}</th><td style={{color:metricColor(tokenMetric(field),value)}}>{value==null?'—':count(value)}</td>
         {costs.map((cost,i)=>{
           const amount=field==='amount'?cost.amount:cost.breakdown?.[field];
-          return <td key={i} className={'session-chat-estimated-cost'+(field==='amount'?' session-chat-estimated-cost--total':'')}>
+          return <td key={i} style={{color:estimatedCostColor(amount,cost.unit)}} className={'session-chat-estimated-cost'+(field==='amount'?' session-chat-estimated-cost--total':'')}>
             {formatEstimatedTokenCost(amount,cost.unit,!cost.complete||!usage.complete)}
           </td>;
         })}
@@ -150,11 +150,11 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
       {open&&details&&<SegmentDetails usage={details} anchor={anchor} id={id}/>}
       {usage?.costs.map(cost=>cost.amount!=null&&<span key={cost.unit+cost.basis}
         title={details?undefined:cost.unit==='credits'?'按 25 Credits 折算 1 USD，星号表示估算不完整':'星号表示估算不完整'}>
-        预计 <strong className="session-chat-estimated-cost session-chat-estimated-cost--total">
+        预计 <strong style={{color:estimatedCostColor(cost.amount,cost.unit)}} className="session-chat-estimated-cost session-chat-estimated-cost--total">
           {formatConversationCost({...cost,complete:cost.complete&&usage.complete})}
         </strong> {cost.unit==='credits'?'USD 等值':cost.unit}
       </span>)}
-      {quota!=null&&<span title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
+      {quota!=null&&<span style={{color:metricColor('quota',quota)}} title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
         预计周额度 {quota>0&&quota<0.01?'<0.01':decimal(quota)}%
       </span>}
       {timestamp&&<time dateTime={timestamp}>{formatConversationTimestamp(timestamp)}</time>}

@@ -1,7 +1,6 @@
-/** Remaining quota: healthy green through warning amber to critical red. */
-export function quotaColor(remaining:number):string {
-  if(remaining<=10)return 'var(--error)';
-  if(remaining<=25)return '#e57b18';
-  if(remaining<60)return '#b7790b';
-  return 'var(--success)';
+import {metricColor} from './usage-color';
+
+/** The color encodes the displayed value, including remaining percentages. */
+export function quotaColor(percent:number|null|undefined) {
+  return metricColor('quota',percent);
 }

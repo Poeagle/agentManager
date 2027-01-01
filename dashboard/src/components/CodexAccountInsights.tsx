@@ -1,3 +1,5 @@
+import {metricColor,tokenMetric} from '../lib/usage-color';
+import {quotaColor} from '../lib/quota-color';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Fragment,useState} from 'react';
 import {useMutation,useQuery,useQueryClient,type UseQueryResult} from '@tanstack/react-query';
@@ -8,7 +10,7 @@ import {TableFrame} from './table/DataTable';
 import {numeric} from './usage-report-data';
 import {useProviderUsage,type Usage,type UsageRebuild} from './ProviderUsageReport';
 import {usageFieldDescriptions} from './use-usage-table';
-import {creditBalanceText,codexAccountStatusOptions,type AccountStatus} from './codex-account-status';
+import {creditBalanceColor,creditBalanceText,codexAccountStatusOptions,type AccountStatus} from './codex-account-status';
 
 type ResetResult={
  outcome:'reset'|'alreadyRedeemed'|'nothingToReset'|'noCredit'|'unknown';
@@ -109,26 +111,26 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
     {resets.data?.windows?.length?resets.data.windows.map((window,i)=><div className="ci-quota" key={i}>
      {!(window.windowDurationMins===10080&&weeklyQuota)&&<>
       <span>{window.windowDurationMins===10080?'周额度':window.windowDurationMins?`${numeric(window.windowDurationMins/60)} 小时`:'额度'}</span>
-      <strong>剩余 {summaryNumber.format(Math.max(0,100-window.usedPercent))}%</strong>
+      <strong style={{color:quotaColor(Math.max(0,100-window.usedPercent))}}>剩余 {summaryNumber.format(Math.max(0,100-window.usedPercent))}%</strong>
      </>}
      <small title="当前额度窗口的下次重置时刻；不是采样统计的起止时间">重置 {time(window.resetsAt)}</small>
     </div>):weeklyQuota?<small>周额度重置 {time(weeklyQuota.resetsAt ?? null)}</small>
     :<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
     <span className="ci-credit-balance" title="Codex 消费 Credits 余额">
-     Credits 余额 <strong>{creditBalanceText(resets)}</strong>
+     Credits 余额 <strong style={{color:creditBalanceColor(resets.data)}}>{creditBalanceText(resets)}</strong>
     </span>
    </section></>}
    <section>
     <span className="ci-token-summary" role="group" aria-label="Token 用量">
-     {summaryMetrics.map(({label,key,count,cost},index)=><Fragment key={key}>
+     {summaryMetrics.map(({label,key,count,cost,amount},index)=><Fragment key={key}>
       {index>0&&<span className="ci-divider" aria-hidden="true"> ｜ </span>}
-      <span title={`${label} · ${usageFieldDescriptions[key]} ${numeric(count)} Token · 预估金额 ${cost}`}>
-       <span className="ci-summary-label">{label} </span>{count==null?'—':summaryTokenCount.format(count)} ({cost})
+      <span style={{color:metricColor(tokenMetric(key),count)}} title={`${label} · ${usageFieldDescriptions[key]} ${numeric(count)} Token · 预估金额 ${cost}`}>
+       <span className="ci-summary-label">{label} </span>{count==null?'—':summaryTokenCount.format(count)} <span style={{color:metricColor('amount',amount)??'var(--text-secondary)'}}>({cost})</span>
       </span>
      </Fragment>)}
     </span>
     <span className="ci-cache-rate" title="筛选范围内缓存输入除以输入 Token；输入为零或数据缺失时未知" aria-label={`缓存率 ${cacheRateText??'未知'}`}>
-     <span aria-hidden="true"/>缓存率 <strong>{cacheRateText??'—'}</strong>
+     <span aria-hidden="true"/>缓存率 <strong style={{color:cacheRate==null?undefined:quotaColor(cacheRate)}}>{cacheRateText??'—'}</strong>
     </span>
    </section>
   </div>

@@ -1,3 +1,4 @@
+import {quotaColor} from '../lib/quota-color';
 import { useMemo, useState } from 'react';
 import { useTableModel, type TableColumn, type TableModel } from './table/use-table-model';
 import { formatDisplayTimestamp } from '../lib/display-clock';
@@ -60,7 +61,7 @@ function percentage({ input_tokens: input, cached_tokens: cached }: Usage) {
 }
 export function cacheRate(row: Usage) {
   const rate = percentage(row);
-  return rate == null ? '—' : rate.toFixed(2) + '%';
+  return rate == null ? '—' : <span style={{color:quotaColor(rate),fontWeight:400}}>{rate.toFixed(2)}%</span>;
 }
 
 export const clientAgent = (r: Call) => r.client_agent ?? '未知';

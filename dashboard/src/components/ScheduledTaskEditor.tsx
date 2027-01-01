@@ -1,3 +1,4 @@
+import {quotaColor} from '../lib/quota-color';
 import {useLaunchModels,useLaunchEnvironments,launchCatalog} from './launch-queries';
 import {localScheduleTime, scheduleInstant} from '../../../server/src/shared/schedule';
 import {outcomeText,scheduleDescription} from '../lib/scheduled-tasks';
@@ -660,7 +661,7 @@ export function ScheduledTaskEditor({
                 {editor.stopConditions.some((condition) => condition.type === 'quota_floor') && usesAgentQuota && (
                   <div className="mt-2 flex items-center gap-3 rounded-lg border px-3 py-2" style={{ borderColor: 'color-mix(in srgb, var(--accent) 25%, var(--border))', background: 'var(--bg-secondary)' }}>
                     <Gauge className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
-                    {quotaQuery.isLoading ? <span className="text-ui-10" style={{ color: 'var(--text-muted)' }}>正在读取周额度…</span> : quotaQuery.data?.quota ? <><span className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><strong className="font-mono text-xs tabular-nums" style={{ color: quotaQuery.data.quota.remainingPercent < 20 ? 'var(--error)' : 'var(--accent)' }}>{quotaQuery.data.quota.remainingPercent}%</strong><span className="ml-auto text-ui-9" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-ui-10" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
+                    {quotaQuery.isLoading ? <span className="text-ui-10" style={{ color: 'var(--text-muted)' }}>正在读取周额度…</span> : quotaQuery.data?.quota ? <><span className="text-ui-10" style={{ color: 'var(--text-secondary)' }}>当前剩余</span><span className="font-mono text-xs tabular-nums" style={{ color: quotaColor(quotaQuery.data.quota.remainingPercent) }}>{quotaQuery.data.quota.remainingPercent}%</span><span className="ml-auto text-ui-9" style={{ color: 'var(--text-muted)' }}>重置 {formatEpochSeconds(quotaQuery.data.quota.resetsAt)}</span></> : <span className="text-ui-10" style={{ color: 'var(--error)' }}>{quotaQuery.data?.reason === 'not_applicable' ? '当前认证方式不提供账号额度' : quotaQuery.error instanceof Error ? quotaQuery.error.message : '无法读取额度'}</span>}
                   </div>
                 )}
 

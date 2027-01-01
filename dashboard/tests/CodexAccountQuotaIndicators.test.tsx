@@ -433,7 +433,8 @@ it('shows the cycle USD per point beside the phone quota only while authorized a
   await act(async()=>{client.setQueryData(key,{quota:{...weekly,stale:true}});});
   await waitFor(()=>expect(button.textContent).toBe('96%'));
   await act(async()=>{client.setQueryData(key,{quota:weekly});});
-  expect(await screen.findByText('96% (22.56)')).toBeVisible();
+  expect(await screen.findByText('22.56')).toBeVisible();
+  expect(button).toHaveTextContent('96% (22.56)');
   await act(async()=>{client.setQueryData(['auth-status'],{user:{id:'member',role:'member'}});});
   expect(await screen.findByText('96%')).toBeVisible();
   expect(screen.getByRole('button')).not.toHaveAccessibleName(/本轮每点额度/);
@@ -454,7 +455,7 @@ it('shows USD per point from the matching Codex cycle only and clears it on rese
   const path = '/codex/environments/account%3Aa/insights?view=cycle&limit=1';
   vi.mocked(fetchJSON).mockImplementation(async url => url===path ? {usage:report} : {});
   const view = render(codexHeader('account:a'));
-  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
   expect(screen.getByTitle(/本轮每点额度.*22.56 USD/)).toHaveTextContent('22.56');
   expect(vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes('insights'))).toHaveLength(1);
   const refresh = () => act(async () => {await client.invalidateQueries({queryKey:['codex-insights']});});
@@ -469,16 +470,16 @@ it('shows USD per point from the matching Codex cycle only and clears it on rese
     expect(await screen.findByText('(96%)')).toBeVisible();
   }
   await refresh();
-  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
   await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],
     {quota:{...weekly,resetsAt:resetsAt+604800}});});
   expect(await screen.findByText('(96%)')).toBeVisible();
   await act(async () => {client.setQueryData(['agent-weekly-quota','codex','account:a'],{quota:weekly});});
-  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
   view.rerender(codexHeader('b'));
   expect(screen.queryByText(/22.56/)).toBeNull();
   view.rerender(codexHeader('account:a'));
-  expect(await screen.findByText('(96% | 22.56)')).toBeVisible();
+  expect((await screen.findByText('22.56')).parentElement).toHaveTextContent('(96% | 22.56)');
   await act(async () => {client.setQueryData(['rbac-me'],{permissions:{}});});
   expect(await screen.findByText('(96%)')).toBeVisible();
   await act(async () => {
@@ -748,7 +749,7 @@ it('colors account ranking numbers by magnitude, including costs, zero and expan
   client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[provider('a')]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(90));
-  const row=(name:string,n:number)=>({name,requests:n*100,actual_quota:n/2,estimated_usd:n*10,
+  const row=(name:string,n:number)=>({name,requests:n*100,actual_quota:n*6,estimated_usd:n*10,
     usd_coverage:{covered:n*100,total:n*100},usd_breakdown:{input:n,cache:5*n,output:4*n,reasoning:null},
     tokens:{input_tokens:n*10_000_000,cached_input_tokens:n*n*1_000_000,output_tokens:n*50_000,total_tokens:n*10_050_000}});
   const small=row('小',1);
@@ -767,7 +768,7 @@ it('colors account ranking numbers by magnitude, including costs, zero and expan
   expect(low).toHaveLength(13);
   for(const [i,color] of low.entries()){
     expect(color).toContain('color-mix');
-    expect(high[i]).toContain('--usage-high');
+    expect(high[i]).toContain('color-mix');
     expect(new Set([color,middle[i],high[i]]).size).toBe(3);
   }
   expect(entry('零').querySelector<HTMLElement>('td:nth-child(3)')?.style.color).toContain('--usage-low');

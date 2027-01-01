@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import { upstreamName } from '../lib/upstream-name';
 import { WalletUsageDetails } from './WalletUsageDetails';
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -538,9 +539,9 @@ function keyData(p: UpstreamKey, columnCount: number, info?: CodexEngineBalance,
   const money = (n?: number | null) =>
     n == null
       ? '—'
-      : (info?.currency === 'USD' ? '$' : (info?.currency ?? '')) +
-        n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-  const count = (n?: number | null) => (n == null ? '—' : n.toLocaleString('en-US'));
+      : <span style={{color:metricColor('amount',n)}}>{info?.currency === 'USD' ? '$' : info?.currency}
+          {n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</span>;
+  const count = (n?: number | null) => (n == null ? '—' : <span style={{color:metricColor('requests',n)}}>{n.toLocaleString('en-US')}</span>);
   const wire = field(p, 'protocol') || p.kind;
   const protocol =
     wire === 'anthropic_messages' || wire === 'messages'
@@ -790,7 +791,7 @@ function KeyRow({
     onSuccess: (data, id) => client.setQueryData(['codex-engine-balance', id], data),
   });
   const aliases = p.aliases?.filter((v) => v !== p.name);
-  const detail = [
+  const detail: [string, ReactNode][] = [
     ['上游 Key 名称', info?.keyName !== p.name ? info?.keyName : null],
     ['上游账号', info?.accountName !== account ? info?.accountName : null],
     ['上游分组', info?.groupName !== group ? info?.groupName : null],

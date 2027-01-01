@@ -1,3 +1,5 @@
+import {quotaColor} from '../lib/quota-color';
+import {metricColor,tokenMetric} from '../lib/usage-color';
 import {displayTimeZone as timezone} from '../lib/display-clock';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -7,7 +9,7 @@ import {
   type SessionCacheDrop, type SessionMetadataDetails,
   type SessionUsageIntervalPage, type UsageReportQuery, type UsageReportRow, type UsageView,
 } from '../lib/session-metadata';
-import { compactUsageCosts, conversationCostHeading, formatConversationCost, formatEstimatedTokenCost } from './estimated-token-cost';
+import { estimatedCostColor, compactUsageCosts, conversationCostHeading, formatConversationCost, formatEstimatedTokenCost } from './estimated-token-cost';
 import { CacheDropTable, MetadataTime } from './ConversationCacheDrop';
 import { formatSessionNumber as number } from './ConversationDetailsPanel';
 import { TableDetailRow, TableExpandButton, TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
@@ -146,7 +148,7 @@ function UsageMoney({usage}:{usage:UsageReportRow['usage']}) {
   const costs=usage.costs??(usage.cost?.amount!=null?[usage.cost]:[]);
   if (!costs.length) return '—';
   return compactUsageCosts(costs).map((cost,index)=><Fragment key={cost.unit}>
-    {index>0&&' / '}<span className="session-chat-estimated-cost" title={cost.unit==='credits'?'USD 等值':cost.unit}>
+    {index>0&&' / '}<span style={{color:estimatedCostColor(cost.amount,cost.unit)}} className="session-chat-estimated-cost" title={cost.unit==='credits'?'USD 等值':cost.unit}>
       {formatConversationCost(cost)}
     </span>
   </Fragment>);
@@ -163,12 +165,12 @@ function TokenAmount({value, metric, usage}: {
     const amount = metric === 'total' ? cost.amount : !breakdown ? null
       : metric === 'input' ? breakdown.input + breakdown.cache
       : metric === 'uncached' ? breakdown.input : breakdown[metric];
-    return formatEstimatedTokenCost(amount, cost.unit, !cost.complete);
+    return {text:formatEstimatedTokenCost(amount,cost.unit,!cost.complete),color:estimatedCostColor(amount,cost.unit)};
   });
-  const estimated = amounts.some(amount => amount !== '—');
-  return <>{number(value)}{value != null && costs.length > 0 && <span className="conversation-token-cost"
+  const estimated = amounts.some(amount => amount.text !== '—');
+  return <><span style={{color:metricColor(tokenMetric(metric),value)}}>{number(value)}</span>{value != null && costs.length > 0 && <span className="conversation-token-cost"
     title={estimated ? `预估金额（${costs.map(cost => cost.unit === 'credits' ? 'USD 等值' : cost.unit).join(' / ')}）` : '该项预估金额未知'}>
-    {' '}({estimated ? amounts.join(' / ') : '—'})
+    {' '}({estimated ? amounts.map(({text,color},i)=><Fragment key={i}>{i>0&&' / '}<span style={{color}}>{text}</span></Fragment>) : '—'})
   </span>}</>;
 }
 
@@ -281,14 +283,14 @@ function UsageRow({scope,row,depth}: {
       <td><TokenAmount value={tokens?.input_tokens} metric="input" usage={usage}/></td>
       <td><TokenAmount value={tokens?.cached_input_tokens} metric="cache" usage={usage}/></td>
       <td><TokenAmount value={uncached} metric="uncached" usage={usage}/></td>
-      <td>{usage&&(cacheRate===null?'—':cacheRate.toFixed(2)+'%')}</td>
+      <td style={{color:cacheRate==null?undefined:quotaColor(cacheRate)}}>{usage&&(cacheRate===null?'—':cacheRate.toFixed(2)+'%')}</td>
       <td><TokenAmount value={tokens?.reasoning_output_tokens} metric="reasoning" usage={usage}/></td>
       <td><span title={tokens?.reasoning_output_tokens==null?undefined:`含推理输出 ${number(tokens.reasoning_output_tokens)} Token`}>
         <TokenAmount value={tokens?.output_tokens} metric="output" usage={usage}/>
       </span></td>
       <td><TokenAmount value={tokens?.total_tokens} metric="total" usage={usage}/><CoverageMark usage={usage}/></td>
-      <td>{usage&&count(usage.requests)}</td>
-      <td>{usage&&count(usage.tool_calls)}</td>
+      <td style={{color:metricColor('requests',usage?.requests)}}>{usage&&count(usage.requests)}</td>
+      <td style={{color:metricColor('requests',usage?.tool_calls)}}>{usage&&count(usage.tool_calls)}</td>
       <td><UsageMoney usage={usage}/></td>
     </tr>
     {expanded&&<UsageLevel scope={scope} parent={row} depth={depth+1}/>}

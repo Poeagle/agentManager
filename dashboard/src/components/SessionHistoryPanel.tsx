@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {sessionAgent} from '../lib/agents';
 import { tableTime, useTableModel } from './table/use-table-model';
@@ -10,7 +11,7 @@ import { Clock, RefreshCw, Trash2 } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { Dialog } from './Dialog';
-import { compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
+import { estimatedCostColor, compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 
 const DELETABLE = new Set(['completed', 'failed', 'cancelled']);
@@ -65,25 +66,25 @@ function ProjectSessionRow({
   const usage = session.recorded_usage;
   const tokens = usage?.tokens;
   const partial = usage && !usage.complete;
-  const formatNumber = (value: number | null | undefined) => value == null ? '—'
-    : `${partial ? '≥' : ''}${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}`;
+  const formatNumber = (value: number | null | undefined, metric:'tokens'|'requests'|'output'='tokens') => value == null ? '—'
+    : <span style={{color:metricColor(metric,value)}}>{partial ? '≥' : ''}{new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}</span>;
   const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
   const amount = (field: 'amount' | 'input' | 'cache' | 'reasoning' | 'output') => {
     const values = costs.flatMap(cost => {
       const value = field === 'amount' ? cost.amount : cost.breakdown?.[field];
-      return value == null ? [] : [formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial)];
+      return value == null ? [] : [{text:formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial),color:estimatedCostColor(value,cost.unit)}];
     });
-    return values.length ? <span className="session-chat-estimated-cost"> ({values.join(' / ')})</span> : null;
+    return values.length ? <span className="session-chat-estimated-cost"> ({values.map(({text,color},i)=><span key={i} style={{color}}>{i>0&&' / '}{text}</span>)})</span> : null;
   };
   const values = [
     <>{formatNumber(tokens?.total_tokens)}{amount('amount')}</>,
     <>{formatNumber(uncachedInputTokens(tokens))}{amount('input')}</>,
     <>{formatNumber(tokens?.cached_input_tokens)}{amount('cache')}</>,
     <>{recordedCachePercent(tokens) == null ? '—' : `${recordedCachePercent(tokens)!.toFixed(2)}%`}</>,
-    <>{formatNumber(tokens?.reasoning_output_tokens)}{amount('reasoning')}</>,
-    <>{formatNumber(tokens?.output_tokens)}{amount('output')}</>,
-    <>{formatNumber(usage?.requests)}</>,
-    <>{formatNumber(usage?.tool_calls)}</>,
+    <>{formatNumber(tokens?.reasoning_output_tokens, 'output')}{amount('reasoning')}</>,
+    <>{formatNumber(tokens?.output_tokens, 'output')}{amount('output')}</>,
+    <>{formatNumber(usage?.requests, 'requests')}</>,
+    <>{formatNumber(usage?.tool_calls, 'requests')}</>,
   ];
 
   return (

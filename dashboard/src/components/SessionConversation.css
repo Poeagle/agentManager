@@ -684,7 +684,6 @@
 }
 .daily-usage-table tbody th {font-weight:500;}
 .daily-usage-table tbody tr:hover :is(th,td) {background:var(--bg-secondary);}
-.daily-usage-table tbody td:is(:nth-child(2),:last-child) {font-weight:600;}
 .daily-usage-table tbody .daily-usage-external td {
   padding-block:4px;
   text-align:start;
@@ -693,8 +692,7 @@
   color:var(--text-secondary);
 }
 .daily-usage-external span {position:sticky;inset-inline-start:5px;display:inline-block;}
-.daily-usage-external b {color:var(--usage-count);}
-.daily-usage-external strong {color:var(--error);}
+.daily-usage-external :is(b,strong) {font-weight:400;}
 .daily-usage-table tbody .daily-usage-idle td {color:var(--text-secondary);font-weight:400;}
 .daily-usage-row-name {display:flex;align-items:center;gap:6px;max-width:clamp(150px,36vw,280px);}
 .daily-usage-row-name button,.daily-usage-row-spacer {display:grid;place-items:center;flex:0 0 16px;height:20px;border-radius:3px;color:var(--text-secondary);}
@@ -1123,7 +1121,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-status-metrics > button:focus-visible {outline-offset:-2px;}
 .conversation-control-environment {display:contents;}
 .conversation-control-environment>span {white-space:nowrap;font:inherit;color:var(--text-secondary);}
-.conversation-control-environment .conversation-tab-usage {color:var(--text-secondary);font-weight:500;}
+.conversation-control-environment .conversation-tab-usage {color:var(--text-secondary);}
 .conversation-controls-note {color:var(--text-muted);font-size:var(--text-ui-11);line-height:1.6;margin:8px 0;}
 @media(max-width:700px){.conversation-controls {gap:5px 8px;}.conversation-control-select select {max-width:115px;}}
 
@@ -1362,10 +1360,8 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-brief-section code {overflow-wrap:anywhere;}
 @media (max-width: 480px) {.conversation-brief-section {grid-template-columns:minmax(0,1fr);gap:.2rem;}}
 :root[data-theme="light"] .session-chat-cache-hit {--cache-hit-lightness:32%;}
-.session-chat-estimated-cost {color:#c4a1ff;font-variant-numeric:tabular-nums;}
+.session-chat-estimated-cost {font-weight:400;font-variant-numeric:tabular-nums;}
 .session-chat-tool-counts {color:var(--usage-count);font-variant-numeric:tabular-nums;}
-:root[data-theme="light"] .session-chat-estimated-cost:not(.session-chat-estimated-cost--total) {color:#7e22ce;}
-.session-chat-estimated-cost--total {color:var(--error);font-weight:700;}
 
 /* Notifications share submission behavior but use a compact reading/reply view. */
 .session-chat[data-presentation=notification] .session-chat-feed{padding-block:16px}
@@ -1395,7 +1391,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-boundary {flex-wrap:nowrap;min-height:20px;line-height:1.25rem;transition:color .18s ease;}
 .session-chat-boundary-info {display:flex;align-items:center;justify-content:center;gap:0 12px;flex-wrap:wrap;min-width:0;max-width:calc(100% - 40px);font-variant-numeric:tabular-nums;}
 .session-chat-boundary-info>span,.session-chat-boundary-info>time {max-width:100%;overflow-wrap:anywhere;}
-.session-boundary-tokens {font-weight:600;white-space:nowrap;}
+.session-boundary-tokens {font-weight:400;white-space:nowrap;}
 .session-chat-boundary-info time {font-size:var(--text-ui-10);}
 .session-chat-boundary-title {display:inline-flex;align-items:center;gap:5px;font-weight:500;color:var(--text-secondary);transition:color .18s ease;}
 .session-chat-boundary[data-pending] .session-chat-boundary-title {color:var(--accent);}
@@ -1436,7 +1432,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-segment-details th:first-child {text-align:left;padding-left:0;}
 .session-segment-details thead,.session-segment-details .segment-usage tbody tr:last-child {color:var(--text-secondary);}
 .session-segment-details thead {border-bottom:1px solid var(--border);}
-.session-segment-details .segment-usage tbody tr:first-child>* {font-weight:600;padding-top:5px;}
+.session-segment-details .segment-usage tbody tr:first-child>* {padding-top:5px;}
 .session-segment-details .segment-usage tbody tr:last-child th {padding-left:10px;}
 .session-segment-cache {padding-top:6px;border-top:1px solid var(--border);}
 .session-segment-note {margin-top:4px;color:var(--text-secondary);font-size:var(--text-ui-11);}

@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {WalletUsageButton} from './WalletUsageDetails';
 import {useState} from 'react';
 import {useTouchPhone} from '../lib/phone-workspace';
@@ -11,6 +12,10 @@ import './CodexAccountInsights.css';
 const errors:Record<string,string>={missing_key:'未配置 API Key',unauthorized:'API Key 无效或没有余额查询权限',unsupported:'该 Provider 未声明余额接口',invalid_response:'余额接口响应无法识别',timeout:'余额查询超时',network:'余额服务连接失败',too_large:'余额接口响应过大',auth_unknown:'认证方式尚未确认'};
 export const balanceError=(error:string)=>errors[error]||'余额暂不可用';
 export const formatWalletBalance=(amount:number|undefined|null,currency:string|undefined)=>amount==null?'未提供':`${currency&&currency!=='USD'&&currency!=='CNY'?`${currency} `:''}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+export function WalletValue({amount,currency,stale}:{amount?:number|null;currency?:string;stale?:boolean}){
+ if(amount==null)return '未提供';
+ return <span style={{color:metricColor('amount',amount)}}>{formatWalletBalance(amount,currency)}{stale?' · 已过期':''}</span>;
+}
 export function ProviderUrl({value}:{value?:string}){
  try{const url=new URL(value||'');if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return <>未提供</>;return <a className="ci-provider-url" href={url.href} target="_blank" rel="noopener noreferrer" title={value}>{value}</a>;}catch{return <>未提供</>;}
 }
@@ -46,8 +51,9 @@ function walletReadStatus(query: WalletQuery) {
 
 const windowLabels = {'5h':'5 小时','1d':'1 天','7d':'7 天'};
 function walletRateLimits(data?: WalletReading) {
- return data?.rateLimits?.map(({window,remaining,limit}) =>
-  `${windowLabels[window]} ${formatWalletBalance(remaining, data.currency)} / ${formatWalletBalance(limit, data.currency)}`).join(' · ');
+ if(!data?.rateLimits?.length)return;
+ return data.rateLimits.map(({window,remaining,limit},i) =>
+  <span key={window}>{i>0 && ' · '}{windowLabels[window]} <WalletValue amount={remaining} currency={data.currency}/> / <WalletValue amount={limit} currency={data.currency}/></span>);
 }
 
 function walletAmountText(data?: Balance) {
@@ -69,7 +75,7 @@ function walletCallStatus(data?: WalletReading) {
  return '未验证';
 }
 
-type WalletField = [string,string,string?];
+type WalletField = [string,React.ReactNode,string?];
 export function walletFields(query:WalletQuery):WalletField[]{
   const data=query.isError?undefined:query.data;
   const limits=walletRateLimits(data);
@@ -97,9 +103,9 @@ export function BalanceSummary({id,phone}:{id:string;phone?:boolean}){
    if(balance.isError) return <>余额读取失败</>;
    if(data?.amount==null) return <>{data?.error==='unsupported'?'不支持余额查询':walletAmountText(data)}</>;
    const unit=data.currency==='USD'?'$':data.currency==='CNY'?'¥':'';
-   return <>余额 {unit}{formatWalletBalance(data.amount,data.currency)}{data.status==='stale'?' · 已过期':''}</>;
+   return <span style={{color:metricColor('amount',data.amount)}}>余额 {unit}{formatWalletBalance(data.amount,data.currency)}{data.status==='stale'?' · 已过期':''}</span>;
  }
- return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:walletAmountText(data)}</span>;
+ return <span style={{color:balance.isError?undefined:metricColor('amount',data?.amount)}}>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:walletAmountText(data)}</span>;
 }
 type Provider = {id: string; name: string};
 
@@ -126,7 +132,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
   const data = query.data;
   const overview=()=> <section className="ci-api-overview">
     <p className="ci-observation">
-      <span>当前上游余额 <strong>{formatWalletBalance(data?.amount, data?.currency)}</strong></span>
+      <span>当前上游余额 <WalletValue amount={data?.amount} currency={data?.currency}/></span>
       <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
         : data?.status === 'stale' ? '上次成功数据 · 已过期'
         : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
@@ -135,7 +141,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
       <WalletOverview minWidth={850} fields={[
         ['Provider',<WalletUsageButton name={name} data={data}/>],
         ['URL',<ProviderUrl value={data?.origin}/>],
-        ['今日实际扣费',formatWalletBalance(data?.todayActualCost,data?.currency)],
+        ['今日实际扣费',data?.todayActualCost==null ? '未提供' : <WalletValue amount={data.todayActualCost} currency={data.currency}/>],
         ...walletFields(query),
         ['读取时间',balanceTime(data)],
       ]}/>
@@ -145,7 +151,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
 }
 
 export function CodexEngineBalanceGroupPage({group, provider, members, allowance}: {
-  group: string; provider: Provider; members: Provider[]; allowance?: string;
+  group: string; provider: Provider; members: Provider[]; allowance?: React.ReactNode;
 }) {
   const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
   const [selected, setSelected] = useState('');
@@ -167,9 +173,9 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
       ['调用状态',[...new Set(calls)].join(' · '),calls.map((v,i)=>members[i].name+' · '+v).join('\n')]];
     const limits=snapshots.flatMap((q,i)=>{
       const text=q.isError?undefined:walletRateLimits(q.data);
-      return text?[members[i].name+' · '+text]:[];
+      return text?[<span key={members[i].id}>{members[i].name} · {text}</span>]:[];
     });
-    if(limits.length)fields.push(['滚动额度（剩余 / 上限）',limits.join('；')]);
+    if(limits.length)fields.push(['滚动额度（剩余 / 上限）',limits.map((entry,i)=><span key={entry.key}>{i>0 && '；'}{entry}</span>)]);
   }
   const selector = multiple ? <div className="ci-wallet-picker"><select className="ci-wallet-key" aria-label="按 Key 查看用量"
     value={key?.id ?? ''} title={key?.name ?? title} onChange={event => setSelected(event.target.value)}>
@@ -182,9 +188,8 @@ export function CodexEngineBalanceGroupPage({group, provider, members, allowance
     <WalletOverview minWidth={960} fields={[
       [multiple ? '统计范围' : 'Provider',selector,title],
       ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
-      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : formatWalletBalance(data.amount,data.currency)
-        + (wallet.isError || data.status === 'stale' ? ' · 已过期' : ''))],
-      ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : formatWalletBalance(data?.todayActualCost,data?.currency)],
+      [allowance === undefined ? '钱包余额' : '每周剩余',allowance ?? (perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : <WalletValue amount={data.amount} currency={data.currency} stale={wallet.isError || data.status === 'stale'}/>)],
+      ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : data?.todayActualCost==null ? '未提供' : <WalletValue amount={data.todayActualCost} currency={data.currency}/>],
       ['今日预估费用',estimate],
       ...fields,
       ['读取时间',balanceTime(data)],

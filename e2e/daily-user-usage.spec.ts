@@ -143,8 +143,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.mouse.move(0,0);
   for (const usage of [statistics, finalUsage]) {
     const total = usage.locator('.session-chat-estimated-cost--total');
-    await expect(total).toHaveCSS('color', 'rgb(220, 38, 38)');
-    await expect(total).toHaveCSS('font-weight', '700');
+    await expect(total).toHaveAttribute('style',/--usage-low/);
+    await expect(total).toHaveCSS('font-weight', '400');
   }
   await expect(finalUsage.locator('.session-chat-cache-hit')).toBeVisible();
   await expect(finalUsage.locator('.session-chat-tool-counts')).toBeVisible();

@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {useTouchPhone} from '../lib/phone-workspace';
 import type {UsageRank,AccountCycle,AccountRankingRow,QuotaSegment,RankingDimension} from '../../../server/src/shared/account-metrics';
 import {displayTimeZone,eventTimeMs} from '../lib/display-clock';
@@ -294,7 +295,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const fields=displayTable.columns.slice(1).map(column=>column.key);
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
- const estimate = pricing ? <span title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
+ const estimate = pricing ? <span style={{color:metricColor('amount',pricing.today.amount)}} title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
    {live&&!pricing.today.coverage.total?(data?.initialized?'今日无请求':'待采集'):live&&pricing.today.amount==null?'缺少估价':formatApiCost(pricing.today.amount,currency??'')}{pricing.today.partial&&pricing.today.amount!=null&&' · 部分统计'}
  </span> : usage.isPending ? '读取中…' : '未提供';
  const records=<>
@@ -302,8 +303,8 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       {data?.progress?.issues&&<span>{Object.entries(data.progress.issues).filter(([,count])=>count>0)
        .map(([key,count])=>`${issueLabels[key]??'其他异常'} ${count}`).join(' · ')}</span>}
       {!apiMode&&data?.source_tokens&&<span>全部历史 Token · 已确认平台内 {data.source_tokens.platform.toLocaleString()} · 待确认 {data.source_tokens.pending.toLocaleString()} · 平台外 {data.source_tokens.external?.toLocaleString()??'未知'}</span>}
-      {!apiMode&&data?.quota_basis&&data.quota_range?.start&&<span>全部历史观测 {data.quota_range.observed?.toFixed(2)} 个百分点 · 采样时未分摊 {data.quota_range.unallocated?.toFixed(2)} · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
-      {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 {data.quota_range.legacy.toFixed(2)} 个百分点，缺少区间依据</span>}
+      {!apiMode&&data?.quota_basis&&data.quota_range?.start&&<span>全部历史观测 <span style={{color:metricColor('quota',data.quota_range.observed)}}>{data.quota_range.observed?.toFixed(2)}</span> 个百分点 · 采样时未分摊 <span style={{color:metricColor('quota',data.quota_range.unallocated)}}>{data.quota_range.unallocated?.toFixed(2)}</span> · 有效覆盖 {Math.round((data.quota_range.seconds??0)/60)} 分钟</span>}
+      {!apiMode&&!!data?.quota_range?.legacy&&<span>历史小时观测 <span style={{color:metricColor('quota',data.quota_range.legacy)}}>{data.quota_range.legacy.toFixed(2)}</span> 个百分点，缺少区间依据</span>}
       {!apiMode&&data?.quota_range&&<QuotaDiagnostics range={data.quota_range}/>}
  </>;
  function tableContent({tabs,actions,refresh=usage.refetch}: {
@@ -383,6 +384,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       footer={<div className="ci-pagination"><span>{data?.view==='periods'?`${data.rows.length} 个${hourly?'小时':'日期'}`:live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
+         <p>各项数字按大小分档，低值为绿，中间为黄，高值为红。剩余额度和缓存率也按显示值着色。</p>
          <p>带 * 的金额只覆盖可估价的请求。无法估价时显示 —。</p>
          <p>分摊额度 = 同期账号耗用 × 该项预估金额 ÷ 同期账号预估总额。按所选周期分别计算，项目排名使用整个选区。单位为百分点，括号内是每个百分点对应的美元金额。缺少依据时显示 —。</p>
          <p>占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目的预估金额为分母。搜索与字段筛选不改变分母。</p>

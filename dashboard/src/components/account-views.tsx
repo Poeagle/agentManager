@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {createElement} from 'react';
 import {AccountRankingButton, type AccountReport} from './PhoneUsage';
 import { skipToken, useQuery } from '@tanstack/react-query';
@@ -87,17 +88,18 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
   const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
   const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
   const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount + ' USD';
+  const point = status?.pointAmount && <span style={{color:metricColor('amount',Number(status.pointAmount))}}>{status.pointAmount}</span>;
   const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-11 tabular-nums"
     title={[status?.title ?? name, pointLabel].filter(Boolean).join('\n')}>
     <span className="truncate font-medium">{name}</span>
     {status?.plan && <span className="daily-usage-account-type">{status.plan}</span>}
-    {status?.value && <span className="whitespace-nowrap font-medium" style={{color:status.color}}>({status.value}{status.pointAmount && ' | ' + status.pointAmount})</span>}
+    {status?.value && <span className="whitespace-nowrap font-normal" style={{color:status.color}}>({status.value}{point && <> | {point}</>})</span>}
     {children}
     <AccountQuotaTime checkedAt={status?.checkedAt} />
   </span>;
   if (restricted || !name || !report || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
   return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name} color={status?.color}
-    amount={status?.pointAmount ? `${amount} (${status.pointAmount})` : amount}
+    amount={point ? <>{amount} ({point})</> : amount}
     amountLabel={pointLabel ? amount+'，'+pointLabel : amount}
     account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
 }

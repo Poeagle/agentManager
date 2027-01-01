@@ -14,6 +14,8 @@ it('shows a wallet with actual cost, stale status and a clear error',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="native" name="Engine"/></QueryClientProvider>);
  expect(await screen.findByText('42.00')).toBeVisible();
+ expect(screen.getByText('42.00').style.color).toContain('color-mix');
+ expect(screen.getByText('1.25').style.color).toContain('--usage-low');
  expect(screen.getByText('1.25')).toBeVisible();expect(screen.getByText('上次成功值 · 余额查询超时')).toBeVisible();expect(screen.getByText('上次成功数据 · 已过期')).toBeVisible();
  view.unmount();client.clear();
 });
@@ -257,7 +259,12 @@ it.each([
    expect(await wallet.findByText('读取成功')).toBeVisible();
    expect(wallet.getByText(status)).toBeVisible();
    expect(wallet.queryByText('有效')).toBeNull();
-   if(scenario==='rolling')expect(wallet.getByText(/5 小时 0.00 \/ 12.00/)).toBeVisible();
+   if(scenario==='rolling'){
+    const limit=wallet.getByText('12.00');
+    expect(limit.parentElement).toHaveTextContent('5 小时 0.00 / 12.00');
+    expect(limit.style.color).toContain('color-mix');
+    expect(within(limit.parentElement!).getByText('0.00').style.color).not.toBe(limit.style.color);
+   }
   }finally{view.unmount();client.clear();}
  }
 });

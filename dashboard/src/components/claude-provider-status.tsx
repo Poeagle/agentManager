@@ -1,3 +1,4 @@
+import {metricColor} from '../lib/usage-color';
 import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
 import {useEffect} from 'react';
@@ -46,6 +47,7 @@ export function useClaudeSessionStatus(id: string) {
     keyWallet: wallet.isError ? undefined : wallet.data,
     plan: 'API',
     value: '余额 ' + (amount ?? (wallet.isPending ? '…' : !wallet.isError && wallet.data?.status==='available' ? '未提供' : '暂不可用')),
+    color: amount ? metricColor('amount',wallet.data?.amount) : undefined,
     checkedAt: amount ? wallet.data?.checkedAt : undefined,
     title: provider.name + ' · API 余额',
   };
@@ -92,7 +94,7 @@ export function useMessagePages(list: ReturnType<typeof useClaudeProviderList>, 
     const {id,name} = row;
     const wallet = wallets.get(id);
     const url=row.provider?.fields?.find(field=>field.key==='baseUrl')?.value;
-    return {id, name, origin:wallet?.data?.origin??(typeof url==='string'?url:undefined), account:wallet?.data?.accountName, summary:summary(row), status:{title:name, value:walletAmount(wallet)},
+    return {id, name, origin:wallet?.data?.origin??(typeof url==='string'?url:undefined), account:wallet?.data?.accountName, summary:summary(row), status:{title:name, value:walletAmount(wallet),color:wallet?.isError?undefined:metricColor('amount',wallet?.data?.amount)},
       content: wallet ? <ClaudeReport id={id} url={base(id)+'/insights'} name={name} wallet={wallet} actions={refreshButton(id)}/>
         : <p className="ci-observation">余额与用量仅管理员可查看。</p>};
   });
