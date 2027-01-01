@@ -1,3 +1,5 @@
+import Database from 'better-sqlite3';
+import {agentDescriptors,getAgent} from '../src/services/agents/index.js';
 import {Journal, homeFor} from '../src/services/agents/stdio/history.js';
 import {splitStatistics,statisticsSchema} from '../src/db/statistics-database.js';
 import {registerStatisticsCodec} from '../src/db/statistics-storage.js';
@@ -67,6 +69,40 @@ it.each(['codex','claude'])('totals %s forks without expanding compressed reques
   getDb().function('decode_receipt',{varargs:true},()=>{throw new Error('decoded request body');});
   expect(readTabUsage(session)).toEqual({total_tokens:25,costs:[{unit:'credits',amount:2,complete:true}],complete:true});
 });
+
+it.each(agentDescriptors().filter(agent=>agent.capabilities.newConversation).map(agent=>agent.id))(
+  'switches %s without locking unrelated usage shards or losing the old binding',agent=>{
+    const db=getDb();
+    const session=tab('work','original',null,'own',agent);
+    splitStatistics(db,2);
+    const source=getAgent(agent).statistics.facts?factId(agent,'native','original'):'';
+    const shard=statisticsSchema(db,source);
+    const other=db.prepare("SELECT file FROM pragma_database_list WHERE name LIKE 'usage%' AND name<>?")
+      .pluck().get(shard) as string;
+    const writer=new Database(other,{fileMustExist:true});
+    const rival=new Database(db.name,{fileMustExist:true,timeout:0});
+    try{
+      writer.exec('BEGIN IMMEDIATE');
+      db.pragma('busy_timeout = 0');
+      // Try to commit to main while the old binding is being retained in its own WAL.
+      let attempted=false;
+      db.function('compete',()=>{
+        attempted=true;
+        try{rival.prepare("UPDATE projects SET name='Changed' WHERE id='own'").run();}
+        catch(error){if(!(error instanceof Database.SqliteError && error.code==='SQLITE_BUSY'))throw error;}
+        return null;
+      });
+      db.exec(`CREATE TEMP TRIGGER compete BEFORE INSERT ON ${shard}.session_tab_usage_sources
+        BEGIN SELECT compete(); END`);
+      const archive=snapshotConversation(session.id);
+      activateFreshConversation(session.id,archive,'fresh');
+      expect(attempted).toBe(true);
+      expect(getSession(session.id)).toMatchObject({agent_id:agent,native_session_id:'fresh'});
+      expect(getSession(archive)).toMatchObject({agent_id:agent,native_session_id:'original'});
+      expect(db.prepare('SELECT source FROM session_tab_usage_sources WHERE tab_id=?').pluck().all(session.id)).toEqual([source]);
+    }finally{rival.close();writer.close();}
+  },
+);
 
 it('keeps lifetime usage through a native restart, account fork, transcript cleanup and database reopen',async()=>{
   tab('work','original');

@@ -1,3 +1,5 @@
+import Database from 'better-sqlite3';
+import {splitStatistics} from '../src/db/statistics-database.js';
 import {factId} from '../src/services/agents/session-fact-values.js';
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async()=>({socket:'/fake-target',home:'/fake-home'})),closeAccountTransport:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readModelPreference:vi.fn(()=>null),prepareCodexModelRecovery:vi.fn().mockResolvedValue(undefined),readConversationControls:vi.fn(),validateModelPreference:vi.fn(async(value:unknown)=>value)}));
@@ -92,6 +94,46 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(prepareCodexModelRecovery).mockReset().mockResolvedValue(undefined);vi.mocked(withCodexConnection).mockReset();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
+ it.each([0,1,2].flatMap(shards=>['snapshot','activation'].map(phase=>({shards,phase}))))(
+  'opens once under a competing WAL write during $phase ($shards statistics files)',async({shards,phase})=>{
+   const db=getDb();
+   if(shards)splitStatistics(db,shards);
+   const owner=createUser({username:'switch-owner',password:'password1',role:'admin'});
+   db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);
+   const cookie='agentmanager_session='+createAuthSession(owner.id);
+   const app=Fastify();
+   app.addHook('onRequest',authHook);
+   await app.register(sessionRoutes,{prefix:'/api'});
+   const writer=new Database(db.name,{fileMustExist:true,timeout:0});
+   const update=writer.prepare("UPDATE projects SET name='Concurrent' WHERE id='new-project'");
+   // Schedule a real second connection between the read and the first write.
+   // If the switch already owns the writer, the competing job can run afterwards.
+   const match=phase==='snapshot'?/INSERT INTO sessions /:/INSERT INTO .*session_tab_usage_sources/;
+   let attempted=false;
+   const prepare=db.prepare.bind(db);
+   const hook=vi.spyOn(db,'prepare').mockImplementation(sql=>{
+    if(!attempted && db.inTransaction && match.test(sql)){
+     attempted=true;
+     try{update.run();}catch(error){
+      if(!(error instanceof Database.SqliteError && error.code==='SQLITE_BUSY'))throw error;
+     }
+    }
+    return prepare(sql);
+   });
+   try{
+    const response=await app.inject({method:'POST',url:'/api/sessions/new-test/new-conversation',payload:{},headers:{cookie}});
+    expect(attempted).toBe(true);
+    expect(response.statusCode,response.body).toBe(200);
+    const result=response.json();
+    expect(result).toMatchObject({ok:true,session:{id:'new-test',codex_session_id:defaultFresh,status:'running'}});
+    expect(getSession(result.history_id)?.codex_session_id).toBe(native);
+    expect(db.prepare("SELECT session_id FROM conversation_attachments").pluck().all()).toEqual([result.history_id]);
+    expect(db.prepare("SELECT count(*) FROM events WHERE type='conversation_new'").pluck().get()).toBe(1);
+    expect(prepareFreshCodexConversation).toHaveBeenCalledTimes(1);
+    expect(update.run().changes).toBe(1);
+   }finally{hook.mockRestore();writer.close();await app.close();}
+  });
+
  it('publishes a switch only after both statistics records and the boundary commit',async()=>{
   const db=getDb(),owner=createUser({username:'receipt-owner',password:'password1',role:'admin'});
   db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner.id);

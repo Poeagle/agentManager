@@ -1,7 +1,7 @@
 import {storeAgentNativeId} from './agents/identity-store.js';
 import type {AgentSession} from './agents/types.js';
 import {nanoid} from 'nanoid';
-import {getDb} from '../db/index.js';
+import {getDb,mainWrite} from '../db/index.js';
 import {retainTabUsage} from './session-tab-usage.js';
 
 function moveHistoricalLinks(from:string,to:string) {
@@ -16,16 +16,19 @@ function moveHistoricalLinks(from:string,to:string) {
 /** Preserve a recoverable history row before the old runtime is stopped. */
 export function snapshotConversation(sessionId:string) {
   const db=getDb(),id=nanoid(12);
-  db.transaction(()=>{
+  mainWrite(db,()=>{
     const columns=(db.prepare('PRAGMA table_info(sessions)').all() as {name:string}[]).map(c=>`"${c.name}"`);
     db.prepare(`INSERT INTO sessions (${columns.join(',')}) SELECT ${columns.map(c=>c==='"id"'?'?':c).join(',')} FROM sessions WHERE id=?`).run(id,sessionId);
     db.prepare("UPDATE sessions SET status='cancelled',pid=NULL,external_socket=NULL,completed_at=datetime('now'),updated_at=datetime('now') WHERE id=?").run(id);
-  })();
+  });
   return id;
 }
 
 export function activateFreshConversation(sessionId:string,historyId:string,nativeId:string,target?:AgentSession & {id:string}) {
-  const db=getDb();db.transaction(()=>{
+  const db=getDb();
+  // Reserve main before reading the binding. Usage can live in a separate
+  // WAL, so retaining it first would still leave the main snapshot stale.
+  mainWrite(db,()=>{
     const session=db.prepare('SELECT * FROM sessions WHERE id=?').get(sessionId) as AgentSession&{id:string};
     retainTabUsage(session);
     // The account can still change and launch can roll back. Only the
@@ -42,7 +45,7 @@ export function activateFreshConversation(sessionId:string,historyId:string,nati
     db.prepare('UPDATE user_ui_state SET key=? WHERE key=?').run(`session-control:${historyId}`,`session-control:${sessionId}`);
     db.prepare(`UPDATE sessions SET task='',status='cancelled',pid=NULL,external_socket=NULL,started_at=NULL,
       completed_at=NULL,exit_code=NULL,created_at=strftime('%Y-%m-%d %H:%M:%f','now'),updated_at=datetime('now') WHERE id=?`).run(sessionId);
-  })();
+  });
 }
 
 export function restoreConversationSnapshot(sessionId:string,historyId:string) {
