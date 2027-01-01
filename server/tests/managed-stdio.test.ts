@@ -506,6 +506,38 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await gateway.close();
     }
   });
+  it('records the same zero-hit xindu estimate on the reply and the shared API receipt', async () => {
+    (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+    const model = 'claude-haiku-5-5';
+    const saved = await app.inject({
+      url: '/api/agent-management/upstreams', method: 'PUT', headers: write,
+      payload: { action: 'save_key', name: 'Haiku', baseUrl: 'https://xindu.xyz/v1', apiKey: randomUUID(),
+        initialize: [agent], fields: { protocol: 'responses', models: [model], providerRateMultiplier: '0.85' } },
+    });
+    expect(saved.statusCode).toBe(200);
+    const account = 'provider:' + saved.json().keyId;
+    const context = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: account });
+    const send = globalThis.fetch;
+    const meter = new TurnUsage();
+    const gateway = await openGateway(managedProviders(agent, modelAccounts).source, context, model, () => meter);
+    const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      id: 'haiku', usage: { input_tokens: 170437, output_tokens: 143 },
+    }));
+    try {
+      const response = await send(gateway.url + '/responses', { method: 'POST',
+        headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token }, body: JSON.stringify({ model }) });
+      await response.text();
+      expect(response.status).toBe(200);
+      const turn = meter.snapshot('turn', 'answer', null, new Date().toISOString())!;
+      expect(turn.tokens?.cached_input_tokens).toBe(0);
+      expect(turn.cost?.amount).toBeCloseTo(0.0727396, 10);
+      const rows = getDb().prepare("SELECT tokens->>'$.cached_input_tokens' cached, estimate->>'$.amount' amount FROM subscription_receipts WHERE account=? AND identity='api'").all(account);
+      expect(rows).toEqual([{ cached: 0, amount: turn.cost?.amount }]);
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+    }
+  });
   it('validates Provider rates and prices each gateway request at its own rate', async () => {
     (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
     const url = path + '/fixture';
@@ -2346,6 +2378,50 @@ describe('managed model receipts', () => {
     expect(useChatCompletions(route,'gpt-6.2-sol')).toBe(false);
     expect(useChatCompletions({...route,baseUrl:'https://xindu.xyz.example.org/v1'},'deepseek-v4.1-flash')).toBe(false);
     expect(useChatCompletions({...route,chat:true},'gpt-6.2-sol')).toBe(true);
+  });
+  it('prices xindu Responses without cache details as misses and charges reported cache writes once', async () => {
+    const at = '2027-01-01T00:00:00Z';
+    const meter = new TurnUsage();
+    const receipt = vi.fn();
+    const send = async (usage: object, stream = true, endpoint = 'https://xindu.xyz/v1/') => {
+      const tap = meter.request(endpoint, 'claude-haiku-5-5', stream, { providerRateMultiplier: '0.85' }, at, receipt);
+      const data = JSON.stringify({ type: 'response.completed', response: { usage } });
+      const bytes = Buffer.from(stream ? 'data: ' + data + '\n\n' : data);
+      tap.write(bytes.subarray(0, 34));
+      tap.end(bytes.subarray(34));
+      const chunks: Buffer[] = [];
+      for await (const chunk of tap) chunks.push(chunk);
+      expect(Buffer.concat(chunks)).toEqual(bytes);
+    };
+    await send({ input_tokens: 173225, output_tokens: 124 });
+    const first = meter.snapshot('turn', 'answer', at, at)!;
+    expect(first.tokens).toMatchObject({ input_tokens: 173225, cached_input_tokens: 0, reasoning_output_tokens: null });
+    expect(first.cost?.amount).toBeCloseTo(0.073884125, 10);
+    expect(receipt.mock.lastCall![2].amount).toBe(first.cost?.amount);
+    await send({ input_tokens: 111396, output_tokens: 4, cache_creation_input_tokens: 111392 }, false);
+    await send({ input_tokens: 111409, output_tokens: 4, cache_creation_input_tokens: 13,
+      input_tokens_details: { cached_tokens: 111392 } });
+    const result = meter.snapshot('turn', 'answer', at, at)!;
+    expect(result.cost?.complete).toBe(true);
+    expect(result.cost!.amount! - first.cost!.amount!).toBeCloseTo(0.06393846625, 10);
+    expect(result.cost?.tariffs?.[0].tokens).toMatchObject({ input: 173233, cache: 111392, write5: 111405 });
+    expect(result.tokens?.cached_input_tokens).toBe(111392);
+    await send({ input_tokens: 100, output_tokens: 1, input_tokens_details: { cached_tokens: 120 } });
+    expect(meter.last?.cached_input_tokens).toBeNull();
+    expect(receipt.mock.lastCall![2]).toBeUndefined();
+    await send({ input_tokens: 100, output_tokens: 1, cache_creation_input_tokens: 120 });
+    expect(receipt.mock.lastCall![2]).toBeUndefined();
+    await send({ input_tokens: 100, output_tokens: 1 }, false, 'https://xindu.xyz.example.org/v1');
+    expect(meter.last?.cached_input_tokens).toBeNull();
+    expect(receipt.mock.lastCall![2]).toBeUndefined();
+    const split = { ephemeral_5m_input_tokens: 20, ephemeral_1h_input_tokens: 80 };
+    await send({ input_tokens: 100, output_tokens: 1, cache_creation: split, cache_creation_input_tokens: 100 });
+    expect(receipt.mock.lastCall![2].amount).toBeCloseTo((20 * 0.125 + 80 * 0.2 + 0.5) * 0.85 / 1e6, 10);
+    await send({ input_tokens: 100, output_tokens: 1, cache_creation: split, cache_creation_input_tokens: 50 });
+    expect(receipt.mock.lastCall![2]).toBeUndefined();
+    await send({ input_tokens: 100 });
+    expect(meter.last).toBeUndefined();
+    expect(receipt).toHaveBeenCalledTimes(8);
   });
   it('reads DeepSeek hit/miss and thinking counts without inventing zero', async () => {
     for (const [hit,miss,thinking,cache,reasoning] of [[14,20,7,14,7],[0,34,0,0,0],[35,0,19,null,null],[5,20,1,null,1]]) {

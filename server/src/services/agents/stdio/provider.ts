@@ -241,14 +241,17 @@ export async function openGateway(
       const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost)=>{
         recordModelUsage('internal',accountId,tokens);
         if(account.kind==='API'&&selected.api_key_id){
-          if(!accounting)estimate=estimateProviderApiCost(route.baseUrl,route.billing,model,requestedAt,tokens)??undefined;
           recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
             context.projectPath??'',sender,model,tokens,id,estimate);
         }
       };
       const meter=accounting?.request(route.baseUrl,model,stream,route.billing,requestedAt,record,
         events ? countRequest(payload, chat, bytes) : undefined)
-        ?? monitorModelUsage(stream,record);
+        ?? monitorModelUsage(stream, (tokens, id, writes) => {
+          const estimate = account.kind === 'API' && selected.api_key_id && writes !== null
+            ? estimateProviderApiCost(route.baseUrl, route.billing, model, requestedAt, tokens, writes) : null;
+          record(tokens, id, estimate ?? undefined);
+        }, undefined, route.baseUrl);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
       else await pipeline(upstream,meter,res);
     } catch (error) {

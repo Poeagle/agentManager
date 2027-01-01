@@ -1,4 +1,5 @@
 import {addTariff,pricedGroup,intervalTariffs} from '../usage-tariffs.js';
+import type {CacheWrites} from '../response-usage.js';
 import type {ReceiptCost} from '../gateway-receipts.js';
 import type { StoredProvider } from '../management-store.js';
 import type { AgentCostEstimate, AgentStatistics, TokenCostBreakdown, UsageTariff } from '../types.js';
@@ -16,7 +17,7 @@ class UsageCounters {
   private cost?: AgentCostEstimate;
   private priced = 0;
 
-  record(tokens: Tokens, estimate?: { tariff: UsageTariff; unit: string; amount: number; breakdown: TokenCostBreakdown }) {
+  record(tokens: Tokens, estimate?: { tariff: UsageTariff; unit: string; amount: number; breakdown: TokenCostBreakdown }, writes?: CacheWrites) {
     this.receipts++;
     if (!this.totals) this.totals = { ...tokens };
     else
@@ -28,7 +29,7 @@ class UsageCounters {
     this.priced++;
     const a = this.cost?.breakdown, b = estimate.breakdown;
     this.cost = {
-      tariffs:addTariff(this.cost?.tariffs,pricedGroup(estimate.tariff,tokens)),
+      tariffs:addTariff(this.cost?.tariffs,pricedGroup(estimate.tariff,tokens,writes)),
       unit: estimate.unit,
       amount: (this.cost?.amount ?? 0) + estimate.amount,
       complete: true,
@@ -94,16 +95,16 @@ export class TurnUsage {
     item.requests++;
     this.last = undefined;
     this.visible = undefined;
-    return monitorModelUsage(stream, (tokens, id) => {
+    return monitorModelUsage(stream, (tokens, id, writes) => {
       if (request === 1) this.firstInput = tokens.input_tokens ?? null;
       if (request === this.turn.requests) { this.last = tokens; this.visible = visible; }
-      const estimate =
-        estimateProviderApiCost(baseUrl, fields, model, at, tokens) ?? referenceRate(model, at, tokens, fields);
-      this.turn.record(tokens, estimate);
-      item.record(tokens, estimate);
+      const estimate = writes === null ? undefined :
+        estimateProviderApiCost(baseUrl, fields, model, at, tokens, writes) ?? referenceRate(model, at, tokens, fields, writes);
+      this.turn.record(tokens, estimate, writes ?? undefined);
+      item.record(tokens, estimate, writes ?? undefined);
       this.onReceipt?.();
       record?.(tokens,id,estimate);
-    });
+    }, undefined, baseUrl);
   }
 
   interval() {

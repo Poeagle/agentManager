@@ -1,11 +1,11 @@
 import { Transform } from 'node:stream';
-import { responseUsage } from './response-usage.js';
+import { responseUsage, type UsageRecorder, type CacheWrites } from './response-usage.js';
 import type { StoredProvider } from './management-store.js';
 import { applyProviderRate, officialModelId, modelApiCatalog } from './provider-pricing.js';
-import { bundledModelRecords, tokenPriceBreakdown } from './model-pricing.js';
+import { bundledModelRecords, estimateBandCost } from './model-pricing.js';
 type Tokens = Record<string, number | null>;
 // Fresh installations can have a bundled rate before the first pricing sync.
-export function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields']) {
+export function referenceRate(model: string, at: string, tokens: Tokens, fields?: StoredProvider['fields'], writes?: CacheWrites) {
   const id = officialModelId(model);
   const catalog = modelApiCatalog(id);
   if (!catalog) return;
@@ -21,15 +21,15 @@ export function referenceRate(model: string, at: string, tokens: Tokens, fields?
   );
   const band = bands?.at(-1);
   if (!band || (bands!.length > 1 && band.min_input_tokens == null)) return;
-  const breakdown = tokenPriceBreakdown(tokens, band.rates);
+  const breakdown = estimateBandCost([band], tokens, writes)?.breakdown;
   if (breakdown) {
     const scaled=applyProviderRate(fields,model,Date.parse(at),breakdown);
     return {unit:pricing.currency,...scaled,tariff:{model,rates:band.rates,multiplier:scaled.multiplier}};
   }
 }
 
-export function monitorModelUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void, observe?: (event: any) => void) {
-  const usage = responseUsage(stream, record, observe);
+export function monitorModelUsage(stream: boolean, record: UsageRecorder, observe?: (event: any) => void, baseUrl?: string) {
+  const usage = responseUsage(stream, record, observe, baseUrl);
   return new Transform({
     transform(bytes, _encoding, next) {
       usage.write(bytes);

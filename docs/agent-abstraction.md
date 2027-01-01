@@ -750,6 +750,8 @@ agent 凭据可通过 Agent Docs 读取并修改用户有权控制的会话模�
 
 会话详情首次读取时可在 `GET /api/sessions/:id/conversation?include_context=true` 中请求 `startup_context`。文件型历史通过既有的公开消息解析器从开头至多读取 2 MiB，按原生顺序返回可展示的上下文注入。该字段复用对话读取权限，不参与消息分页。支持该字段的首屏客户端可将其与后续加载或收到的上下文按消息身份合并。执行通知与压缩摘要跟随各自的时间线位置。
 
+Freehand、Pi、OpenCode 和 dsh 直连 xindu.xyz 的 Responses 时，完整用量回执缺省缓存读取数按零命中计。输入总量已含缓存写入，先按总输入选择价档，再分开计算普通输入、缓存读取、写入和输出。只有写入总数时采用 5 分钟写入价格，有时长明细时按各自价格计算。整张回执缺失或计数矛盾时不补金额，历史回执不改写。
+
 会话统计的 `cost.breakdown` 可按 `cost.unit` 返回未命中输入、缓存命中、输出和推理的预估耗费，支持 Credits 和官方 API 币种。推理费用是输出费用的子集，未单独记录推理用量时为 `null`。
 
 会话悬停和 Engine 模型表共用模型资料。`release_date` 和 `official_context_window` 来自已确认的官方模型资料，官方快照缺少字段时使用随构建发布的目录。Engine 提供的运行窗口与输入类型单独展示。`canonical_model` 表示官方目录确认的当前模型 ID； Provider 配置中的旧别名可继续用于请求和计费，但模型资料按该 ID 合并并展示当前名称。`api_pricing.reference_only` 标识第三方连接上的官方参考价，`provider_pricing` 表示已读取的第三方目录费率。目录与节假日规则每小时同步一次，保留已校验的版本。Gemini 标准价含公布切换日期时，同步按 UTC 日期选取报价并保留历史费率快照。

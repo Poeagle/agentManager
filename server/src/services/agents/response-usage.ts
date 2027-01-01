@@ -3,12 +3,13 @@ import { StringDecoder } from 'node:string_decoder';
 type Tokens = Record<string, number | null>;
 const count = (n: unknown) => (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null);
 
-export function modelReceipt(usage: any): Tokens | null {
+export function modelReceipt(usage: any, omittedCacheIsZero = false): Tokens | null {
   const input = count(usage?.input_tokens ?? usage?.prompt_tokens);
   const output = count(usage?.output_tokens ?? usage?.completion_tokens);
   if (input === null || output === null) return null;
-  const cached = count(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens
-    ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens);
+  const read = usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens
+    ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cache_read_input_tokens;
+  const cached = read == null && omittedCacheIsZero && usage.prompt_cache_miss_tokens == null ? 0 : count(read);
   const missed = count(usage.prompt_cache_miss_tokens);
   const reasoning = count(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens
     ?? usage.completion_thinking_tokens);
@@ -21,9 +22,26 @@ export function modelReceipt(usage: any): Tokens | null {
   };
 }
 
+export type CacheWrites = readonly [number, number];
+export type UsageRecorder = (tokens: Tokens, id?: string, writes?: CacheWrites | null) => void;
+
+// xindu includes writes in input_tokens and bills an unsplit write at the 5m rate.
+// An inconsistent split must not silently fall back to ordinary input pricing.
+function cacheWrites(usage: any): CacheWrites | null | undefined {
+  const split = usage.cache_creation;
+  const total = usage.cache_creation_input_tokens;
+  if (split == null && total == null) return;
+  if (split == null) return count(total) === null ? null : [total, 0];
+  const short = count(split.ephemeral_5m_input_tokens);
+  const long = count(split.ephemeral_1h_input_tokens);
+  if (short === null || long === null || (total != null && short + long !== total)) return null;
+  return [short, long];
+}
+
 // Observe only bounded accounting records. Forward the original bytes even
 // for an unknown event, malformed JSON or an oversized line.
-export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: string) => void, observe?: (event: any) => void) {
+export function responseUsage(stream: boolean, record: UsageRecorder, observe?: (event: any) => void, baseUrl?: string) {
+  const xindu = /^https:\/\/xindu\.xyz\/v1(?:\/responses)?\/?$/.test(baseUrl ?? '');
   const decoder = new StringDecoder('utf8');
   let pending = '',
     skip = false,
@@ -35,11 +53,13 @@ export function responseUsage(stream: boolean, record: (tokens: Tokens, id?: str
       const event = JSON.parse(stream ? line.slice(5) : line);
       observe?.(event);
       if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
-      const tokens = modelReceipt(event.response?.usage ?? event.usage);
+      const usage = event.response?.usage ?? event.usage;
+      const responses = xindu && usage?.input_tokens != null && usage?.output_tokens != null;
+      const tokens = modelReceipt(usage, responses);
       if (tokens) {
         done = true;
         const id = event.response?.id ?? event.id;
-        record(tokens, typeof id === 'string' ? id : undefined);
+        record(tokens, typeof id === 'string' ? id : undefined, responses ? cacheWrites(usage) : undefined);
       }
     } catch {
       /* Non-JSON frames have no usage receipt. */

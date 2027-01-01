@@ -82,7 +82,7 @@ Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和
 
 ## 协议与授权
 
-Freehand、Pi、OpenCode 和 dsh 通过 API Key 直连 xindu.xyz 的 Responses 时，恢复同一会话后会复用会话头和缓存键。缓存写入与读取要分开核对，读数缺失时需核对上游用量明细。
+Freehand、Pi、OpenCode 和 dsh 通过 API Key 直连 xindu.xyz 的 Responses 时，恢复同一会话后会复用会话头和缓存键。完整回执省略缓存读取数时按零命中计，写入另按写入价格计算。整张回执缺失或计数矛盾时不要推断金额。
 
 - `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。转 Chat Completions 时，桥接从会话头或 `prompt_cache_key` 派生按 Provider 和模型隔离的缓存标识。上游明确拒绝缓存键时，重试仍保留会话头。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。
 - `POST /api/claude-providers/:providerId/v1/messages` 仅供本机 Claude Code 运行时使用。顶层 `system` 与 `messages` 内的系统消息（如 `{"role":"system","content":[{"type":"text","text":"提示"}]}`）可使用字符串或文本块，按顺序合并为 Responses 的 `developer` 或 Chat Completions 的 `system` 提示。未知角色或非文本系统块返回 400。共享的 xAI Responses Provider 通过 Codex 本机桥接处理 Grok 订阅。共享账号的 Claude Code 会话使用账号内部 Key 和运行会话标识，Responses 桥使用来源凭据鉴权，并继承来源 Provider 的启用状态和用户访问授权，不能作为 Agent 或浏览器调用的通用上游代理。
