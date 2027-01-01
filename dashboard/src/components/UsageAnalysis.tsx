@@ -26,7 +26,6 @@ function format(key:Metric, value:number|null, currency?:string) {
   const prefix=currency==='USD'?'$':currency==='CNY'?'¥':currency?currency+' ':'';
   return value>0 && value<0.01 ? '<'+prefix+'0.01' : prefix+money.format(value);
  }
- if (key==='requests') return value.toLocaleString('en-US',{maximumFractionDigits:2});
  if (key==='quota') return (value>0 && value<0.0001 ? '<0.0001' : quotaPoints.format(value))+' 点';
  return compact.format(value);
 }

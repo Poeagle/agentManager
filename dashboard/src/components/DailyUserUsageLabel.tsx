@@ -1,3 +1,4 @@
+import { formatUsageTokens } from './usage-report-data';
 import {metricText} from './metric-text';
 import {metricColor,tokenMetric} from '../lib/usage-color';
 import { dailyBreakdown, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
@@ -16,7 +17,6 @@ import { TablePagination, tablePageRows, useTablePagination } from './table/Tabl
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
 const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
-const count = new Intl.NumberFormat('en');
 type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
 
@@ -274,14 +274,14 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
             const color=key==='hit' ? value==null?undefined:metricColor('cacheRate',value)
               : metricColor(counter?tokenMetric(key):'requests',value);
             return <td key={key}>{metricText(value == null ? '—' : key==='hit' ? formatPercent(value)
-              : (counter && !row.complete ? '≥' : '') + count.format(value), color)}</td>;
+              : (counter && !row.complete ? '≥' : '') + formatUsageTokens(value), color)}</td>;
           })}
           <td title={row.fee.title || undefined}>{row.fee.text ? row.fee.display : '—'}</td>
         </tr>
         {row.external && <tr className="daily-usage-external">
           <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
-              平台外用量（按目录） · <b>{metricText(count.format(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))} USD</strong>
+              平台外用量（按目录） · <b>{metricText(formatUsageTokens(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))} USD</strong>
             </span>
           </TableSpanningCell>
         </tr>}

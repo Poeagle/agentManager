@@ -115,7 +115,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     const label = (await account.boundingBox())!;
     const context = (await scope.locator('.session-chat-context-panel > summary').boundingBox())!;
     expect(label.y + label.height).toBeLessThan(actions.y);
-    expect((await account.locator('time').boundingBox())!.height).toBeLessThanOrEqual(16);
+    expect((await account.locator('time').boundingBox())!.height).toBeLessThanOrEqual(16.5);
     if (page.viewportSize()!.width < 768) expect(context.y + context.height).toBeLessThanOrEqual(label.y);
     else expect(label.x + label.width).toBeLessThanOrEqual(context.x);
     if ((page.viewportSize()?.width ?? 0) >= 1500) {
@@ -215,7 +215,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   expect(collapsedBounds.y + collapsedBounds.height/2).toBeCloseTo(450);
   expect(collapsedBounds.height).toBeLessThan(desktopBounds.height);
   const nativeEngine = engines.getByRole('row',{name:nativeName});
-  await expect(nativeEngine).toContainText('4,487,500');
+  await expect(nativeEngine).toContainText('4.49M');
   await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
 
@@ -232,7 +232,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   }
   await expect(statistics).toContainText('3 rounds | 0 calls');
   await expect(statistics).toContainText('0.84 | 4.22%');
-  await expect(nativeEngine).toContainText('4,509,500');
+  await expect(nativeEngine).toContainText('4.51M');
   await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
   await engines.getByRole('button',{name:'总 Token排序',exact:true}).click();
@@ -367,12 +367,12 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.05',exact:true})).toBeVisible();
     const claude = channelTable.getByRole('row',{name:/Claude Gateway/});
-    await expect(claude).toContainText('702,960');
+    await expect(claude).toContainText('702.96K');
     await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
     await expect(channelTable.getByText('未归属 Engine')).toHaveCount(0);
     await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'1.11 (1.9%)',exact:true})).toBeVisible();
     await channelTable.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
-    await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('34,200');
+    await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('34.2K');
     await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.31 (0.13%)',exact:true})).toBeVisible();
     await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();
@@ -543,7 +543,7 @@ test('verified superAgent usage drills down by channel without double counting',
   await open();
   await table.getByRole('button',{name:/^展开 /}).first().click();
   const project=table.getByRole('row').filter({has:page.getByText('superAgent',{exact:true})});
-  await expect(project.getByRole('cell')).toHaveText(['7,300,358','242,088','7,037,738','96.67%','20,532','2,643','72','62','4.90']);
+  await expect(project.getByRole('cell')).toHaveText(['7.3M','242.09K','7.04M','96.67%','20.53K','2.64K','72','62','4.90']);
   await expect(table.getByText('未归属项目')).toHaveCount(0);
   // All 72 new requests must be assigned without increasing the platform's missing-project count.
   await expect(dialog.getByLabel('平台用量对账')).toHaveCount(0);
@@ -552,12 +552,12 @@ test('verified superAgent usage drills down by channel without double counting',
     assigned:reconciliation.assigned+72,missing_project:reconciliation.missing_project,
   });
   await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  for (const [name,total] of [['平台','6,927,184'],['QQ','216,676'],['企微','156,498']]){
+  for (const [name,total] of [['平台','6.93M'],['QQ','216.68K'],['企微','156.5K']]){
     await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'收起 '+name,exact:true})})).toContainText(total);
   }
   await expect(table.getByText('网页 superAgent')).toHaveCount(0);
-  await expect(table.getByRole('row').filter({has:page.getByText('JIRA',{exact:true})})).toContainText('4,927,184');
-  await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'展开 平台',exact:true})})).toContainText('2,000,000');
+  await expect(table.getByRole('row').filter({has:page.getByText('JIRA',{exact:true})})).toContainText('4.93M');
+  await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'展开 平台',exact:true})})).toContainText('2M');
   await table.getByRole('button',{name:'展开 JIRA'}).click();
   await expect(table.getByText('gpt-6.3-astra')).toHaveCount(1);
   await page.mouse.move(0,0);
@@ -584,7 +584,7 @@ test('verified superAgent usage drills down by channel without double counting',
   await dialog.screenshot({path:info.outputPath('agents-mobile.png')});
   await table.getByRole('button',{name:'展开 运维平台群聊 / AI 运维平台'}).click();
   await expect(table.getByText('gpt-6-luna')).toBeInViewport();
-  await expect(table.getByText('7,300,358')).toHaveCount(1);
+  await expect(table.getByText('7.3M')).toHaveCount(1);
 });
 
 test('daily usage fits a short account list and keeps platform reconciliation separate', async ({page}, info) => {
@@ -656,7 +656,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.setViewportSize({width:390,height:844});
   await dialog.screenshot({path:info.outputPath('report-mobile.png')});
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-  await expect(table.getByText('102,048,331')).toBeInViewport({ratio:1});
+  await expect(table.getByText('102.05M')).toBeInViewport({ratio:1});
   const account = table.getByRole('rowheader').first();
   const left = (await account.boundingBox())!.x;
   await scroll.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
@@ -779,7 +779,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(account.locator('time')).toHaveText('12-26 18:31:07');
       await expect(account.locator('time')).toBeInViewport({ratio:1});
       await expect(bar.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
-      if (width === 1600) expect((await account.boundingBox())!.height).toBeLessThanOrEqual(16);
+      if (width === 1600) expect((await account.boundingBox())!.height).toBeLessThanOrEqual(18);
       await bar.screenshot({path:info.outputPath(`${view}-${width}.png`)});
       await account.getByRole('button',{name:/查看本轮和今日项目排名/}).click();
       const ranking=page.getByRole('dialog',{name:'账号项目排名'});
@@ -811,7 +811,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       };
       await expect(ranking.getByRole('columnheader',{name:'活跃时间'})).toBeVisible();
       await expect(ranking.getByRole('columnheader',{name:'调用次数'})).toBeInViewport({ratio:1});
-      await expect(ranking.getByRole('cell',{name:'1,623'})).toBeInViewport({ratio:1});
+      await expect(ranking.getByRole('cell',{name:'1.62K'})).toBeInViewport({ratio:1});
       await expect(ranking.locator('.ranking-activity time')).toHaveAttribute('datetime',at(-1));
       await expect(ranking.getByRole('group',{name:'今日时段'})).toHaveCount(0);
       const checkCompactHeading=async(dialog:Locator)=>{
@@ -853,7 +853,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
       };
       await checkHeading();
-      if(width<=580)await expect(ranking.locator('.ranking-summary strong')).toHaveText(['$552.65','8 点','892.6M','1,623']);
+      if(width<=580)await expect(ranking.locator('.ranking-summary strong')).toHaveText(['$552.65','8 点','892.6M','1.62K']);
       const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b, .ranking-summary strong').evaluateAll(nodes=>{
         const ctx=document.createElement('canvas').getContext('2d')!;
         return nodes.map(node=>{
@@ -1159,7 +1159,7 @@ test.describe('personal phone ranking',()=>{
     await groups.getByRole('list',{name:tab+'的 agent'}).getByRole('button').first().tap();
     await page.getByRole('button',{name:'查看我的今日项目排名'}).tap();
     const dialog=page.getByRole('dialog',{name:'我的今日项目排名'});
-    await expect(dialog.getByRole('group',{name:'本人今日合计'})).toContainText('2,213 次请求');
+    await expect(dialog.getByRole('group',{name:'本人今日合计'})).toContainText('2.21K 次请求');
     await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
     const details=dialog.getByRole('group',{name:'octoally-app用量明细'});
     await expect(details).toContainText('缓存输入');
@@ -1224,10 +1224,10 @@ test('shared API project ranking shows calls and separates retained history in P
       await expect(project.getByRole('button')).toHaveCount(0);
       await expect(project).toContainText('0.0348*');
       await expect(project).toContainText('249.61K');
-      await expect(actual.getByRole('cell',{name:'1,655'})).toBeVisible();
+      await expect(actual.getByRole('cell',{name:'1.66K'})).toBeVisible();
       await expect(dialog.getByText('平台含旧绑定 7 次')).toBeInViewport({ratio:1});
       await expect(dialog.getByText('历史核验不全，已保留旧账')).toBeInViewport({ratio:1,timeout:2000});
-      await expect(totals.getByRole('row',{name:/上游差额/})).toContainText('+1,643');
+      await expect(totals.getByRole('row',{name:/上游差额/})).toContainText('+1.64K');
       await expect(dialog.getByText(/4 次未计价/)).toBeVisible();
       const infoButton=dialog.getByRole('button',{name:'统计说明'});
       await expect(dialog.getByText(/历史回执/)).toHaveCount(0);

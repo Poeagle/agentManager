@@ -93,7 +93,7 @@ function PersonalSummary({usage}:{usage:Usage}) {
   return <div className="ranking-summary" aria-label="本人今日合计" role="group">
     <div>
       <span title={exact(sum)}><b>{metricText(formatUsageTokens(sum), metricColor('tokens',sum))}</b> Token</span>
-      <span><b>{metricText(exact(usage.requests), metricColor('requests',usage.requests))}</b> 次请求</span>
+      <span><b>{metricText(formatUsageTokens(usage.requests), metricColor('requests',usage.requests))}</b> 次请求</span>
       <span>预估 <b>{amounts(usage)??'—'}</b></span>
     </div>
   </div>;
@@ -109,7 +109,7 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
     const price=cost && estimatedTokenAmount(amount,cost.unit);
     return <div title={exact(count)}>
       <dt>{label}</dt>
-      <dd>{metricText(kind==='requests'?exact(count):formatUsageTokens(count), metricColor(kind,count))}
+      <dd>{metricText(formatUsageTokens(count), metricColor(kind,count))}
         {price && <span> ({metricText(formatEstimatedTokenCost(price.amount,price.unit,!!row.partial), metricColor('amount',price.amount))})</span>}
       </dd>
     </div>;
@@ -124,7 +124,7 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
           <span className="ci-group-title" title={row.name}>{row.name}</span>
         </button>
       </th>
-      <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
+      <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
       <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
       <td title={exact(row.tokens)}>{metricText(formatUsageTokens(row.tokens), metricColor('tokens',row.tokens))}</td>
       <td>{metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
@@ -408,7 +408,7 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
     {discrepancy}
     <div>{rows.length>0 && <>
       <span title={exact(sum)}><b>{metricText(formatUsageTokens(sum), metricColor('tokens',sum))}</b> Token</span>
-      {requests!=null && <span className="ranking-detail"><b>{metricText(exact(requests), metricColor('requests',requests))}</b> 次请求</span>}
+      {requests!=null && <span className="ranking-detail"><b>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</b> 次请求</span>}
     </>}
       <span className="ranking-estimate">
         {rows.length>0 && <span>预估 <b>{metricText(estimate, metricColor('amount',amount))} {currency}</b></span>}
@@ -453,7 +453,7 @@ function RankingNumbers({metrics,requests,partial}:{metrics:Metrics;requests?:nu
     <span className="ranking-cost">({metricText(cost, metricColor('amount',amount))})</span>
   </td>;
   return <>
-    <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
+    <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
     {cell(input)}{cell(cache)}
     <td className="ranking-detail">{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
     {cell(output)}{cell(total)}
@@ -496,7 +496,7 @@ function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:A
       };
       return <tr key={name+index}>
         <th scope="row">{name}</th>
-        <td>{showCoverage&&coverage?<span title="已计价 / 调用次数">{metricText(exact(coverage.covered),metricColor('requests',coverage.covered))} / {metricText(exact(coverage.total),metricColor('requests',coverage.total))}</span>:metricText(exact(requests),metricColor('requests',requests))}</td>
+        <td>{showCoverage&&coverage?<span title="已计价 / 调用次数">{metricText(formatUsageTokens(coverage.covered),metricColor('requests',coverage.covered))} / {metricText(formatUsageTokens(coverage.total),metricColor('requests',coverage.total))}</span>:metricText(formatUsageTokens(requests),metricColor('requests',requests))}</td>
         {cell(input)}{cell(cache)}{cell(uncached)}
         <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
         {cell(reasoning)}{cell(output)}{cell(total)}
@@ -528,7 +528,7 @@ function ApiCells({requests,hit,tokens,amount,partial,unit}:{
   requests?:number|null;hit?:number|null;tokens?:number|null;amount?:number|null;partial?:boolean;unit?:string;
 }){
   return <>
-    <td>{metricText(exact(requests), metricColor('requests',requests))}</td>
+    <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
     <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
     <td title={exact(tokens)}>{metricText(tokens==null?'—':formatUsageTokens(tokens), metricColor('tokens',tokens))}</td>
     <td title={amount==null?undefined:String(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}{unit&&' '+unit}</td>
@@ -573,7 +573,7 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
           cacheWriteTokens:upstream.todayCacheWriteTokens,outputTokens:upstream.todayOutputTokens,totalTokens:upstream.todayTokens},'今日').cacheRate}/>
     </tr>}
     {compare&&<tr><th scope="row" title="上游实扣减平台统计">上游差额</th>
-      {difference(upstream.todayRequests,requests,exact)}
+      {difference(upstream.todayRequests,requests,formatUsageTokens)}
       <td>—</td>
       {difference(upstream.todayTokens,tokens,formatUsageTokens)}
       {difference(upstream.todayActualCost,comparableAmount?amount:null,apiAmount)}
@@ -702,11 +702,11 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
   else if(cycle && (!report?.cycle || Date.parse(report.cycle.reset_at)<=estimatedServerNow()))
     body=<p role="status">本轮重置时间或用量尚未确认，可切换到今日。{retry}</p>;
   else body=<>
-    {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
+    {unplaced>0 && <p role="status">{formatUsageTokens(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
     {apiRanking&&walletFailed&&<p role="status">上游余额读取失败</p>}
     {apiRanking&&(report?.retained||!!report?.recovered)&&<div className="api-history" role="status">
-      {!!report.recovered&&<span>平台含旧绑定 {exact(report.recovered)} 次</span>}
+      {!!report.recovered&&<span>平台含旧绑定 {formatUsageTokens(report.recovered)} 次</span>}
       {report.retained&&<span>历史核验不全，已保留旧账</span>}
     </div>}
     {report?.pricing&&rows&&<ApiTotals wallet={wallet} pricing={report.pricing} rows={rows}/>}
@@ -733,7 +733,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
   const dialogClass=['phone-ranking', (personal||accountRanking)&&'account-ranking', personal&&'personal-ranking',
     apiRanking&&'api-ranking', apiRanking&&!hourlyDay&&'api-today', narrow&&accountRanking&&'compact-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
   const rangeActions=apiRanking&&!hourlyDay&&report&&!query.isError?<>
-    {partial&&!unknownProjects&&(!report.retained||!!missing)&&<span className="api-status">{missing?`${exact(missing)} 次未计价`:'部分数据待确认'}</span>}
+    {partial&&!unknownProjects&&(!report.retained||!!missing)&&<span className="api-status">{missing?`${formatUsageTokens(missing)} 次未计价`:'部分数据待确认'}</span>}
     <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={showNotes}
       onClick={()=>setShowNotes(value=>!value)}><Info size={15}/></button>
   </>:narrow && (dimensions||selection) && <>

@@ -7,7 +7,7 @@ import {useEffect,useEffectEvent,useMemo,useState,useSyncExternalStore,type Reac
 import {skipToken,useQuery,useQueryClient} from '@tanstack/react-query';
 import {Search} from 'lucide-react';
 import {RankingDetails,Group,ReportDetails,PeriodDetails} from './UsageReportRows';
-import {formatApiCost,numeric,readAccountPages,readAccountPeriods,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import {formatApiCost,formatUsageTokens,readAccountPages,readAccountPeriods,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 import type {AuthStatus,MyPermissions} from '../lib/api';
 import {channelTabsKey,type ChannelTab} from '../lib/platform-ai';
 import {CHANNEL_DIRECTORIES,channelDirectoryFor} from '../lib/channel-directories';
@@ -383,7 +383,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
        apiMode={apiMode} currency={apiMode?currency:'USD'} rows={rows} hourly={hourly} timezone={hourly?displayTimeZone:timezone} gaps={data?.quota_range?.gaps} empty={empty}/>
     </>:<>
     <TableFrame label="用量统计" fitWidth={compact} className={compact?"ci-table-scroll ci-usage-table-scroll ci-phone-summary":"ci-table-scroll ci-usage-table-scroll"} tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={compact?displayTable.columns.map(column=><th key={column.key}>{column.key==='total'?'Token 总量':column.title}</th>):<TableHeaders model={displayTable}/>} pagination={false}
-      footer={<div className="ci-pagination"><span>{data?.view==='periods'?`${data.rows.length} 个${hourly?'小时':'日期'}`:live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
+      footer={<div className="ci-pagination"><span>{data?.view==='periods'?`${data.rows.length} 个${hourly?'小时':'日期'}`:live?`${formatUsageTokens(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,usageProjectKey(row)]))).size} 条日期｜项目记录`}</span>
         {!apiMode&&<ReportDetails title="统计说明">
          <p>金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为美元等值，实际账单以服务商为准。Codex Credits 另行统计。</p>
          <p>剩余额度、余额和缓存命中率越高越绿。消耗量、费用和占用率越高越红。</p>

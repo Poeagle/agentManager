@@ -484,7 +484,7 @@
   .account-ranking .phone-ranking-table .ranking-activity { font-size: var(--text-ui-10); }
   .account-ranking .ci-group-label { gap: 2px; font-size: clamp(var(--text-ui-10), 2.6vw, var(--text-ui-11)); letter-spacing: -.15px; }
   .account-ranking .ci-group-label > svg, .account-ranking .ci-count-unit { display: none; }
-  .account-ranking .ci-count { margin-inline-start: auto; padding-inline: 2px; }
+  .account-ranking .ci-count { margin-inline-start: auto; padding-inline: 1px; }
   .account-ranking [data-kind="project"] .ci-count::after { content: "人"; }
   .account-ranking [data-kind="user"] .ci-count::after { content: "项"; }
   .account-ranking :is(.ci-model-toggle, .ci-model-toggle-spacer) { width: 12px; }

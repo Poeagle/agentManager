@@ -117,7 +117,7 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
     const value = row[key];
     if (value == null) return '—';
     if (key === 'cacheRate') return <span>{metricText(value.toFixed(1), metricColor('cacheRate',value))}%</span>;
-    if (key === 'requests') return <span>{metricText(fullCount.format(value), metricColor('requests',value))}</span>;
+    if (key === 'requests') return <span>{metricText(exact ? fullCount.format(value) : formatUsageTokens(value), metricColor('requests',value))}</span>;
     if (key === 'cost' || key === 'actualCost' || key === 'accountCost') {
       const compact = value > 0 && value < 0.01 ? `<${currency}0.01` : currency + formatEstimatedTokenCost(value,'',false);
       return <span title={money(value)}>{metricText(exact ? money(value) : compact, metricColor('amount',value))}</span>;

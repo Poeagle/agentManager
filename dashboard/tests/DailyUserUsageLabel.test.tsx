@@ -298,3 +298,29 @@ it('reads phone totals and the project ranking together without a second fetch o
     expect(projectReads()).toHaveLength(1);
   } finally {panel.unmount();client.clear();}
 });
+
+it('uses compact counts for all daily dimensions including partial totals and expanded rows', async () => {
+  const child = {...group('detail','detail',1),usage:{...apiEngine.usage,requests:999,tool_calls:0,tokens:{total_tokens:281920544}}};
+  const parent = {...apiEngine,children:[child],usage:{...apiEngine.usage,complete:false,requests:12000,tool_calls:1000000,
+    tokens:{total_tokens:3230000000,input_tokens:3229000000,cached_input_tokens:3200000000,output_tokens:1000000}}};
+  vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone,_signal,dimension='engine')=>({
+    ...report,breakdown:{dimensions:[dimension,dimension==='project'?'model':'project'],rows:[parent]},
+  }));
+  const client=new QueryClient();
+  const user=userEvent.setup();
+  const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/></QueryClientProvider>);
+  try {
+    await user.click(screen.getByRole('button',{name:'查看今日 Token 用量'}));
+    for (const name of ['按 Engine','按项目','按模型']) {
+      await user.click(screen.getByRole('button',{name,exact:true}));
+      const table=within(await screen.findByRole('table',{name:'今日用量明细'}));
+      const toggle=await table.findByRole('button',{name:'展开 gpt'});
+      expect(table.getByRole('row',{name:/gpt/}).textContent).toContain('≥3.23B');
+      expect(table.getByRole('row',{name:/gpt/}).textContent).toContain('12K1M');
+      await user.click(toggle);
+      const row=await table.findByRole('row',{name:/detail/});
+      expect(row).toHaveTextContent('281.92M');
+      expect(row).toHaveTextContent('999');
+    }
+  } finally {view.unmount();client.clear();}
+});
