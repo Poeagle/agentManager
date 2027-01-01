@@ -4,3 +4,8 @@
   .resource-dialog-header>.resource-dialog-header-actions {order:3;flex-basis:100%;}
   .resource-dialog-header>button {order:2;}
 }
+
+.disk-usage-table > .data-table {width:100%;min-width:0;table-layout:fixed;}
+.disk-usage-table .data-table :is(th,td):last-child:not([colspan]) {width:7rem;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;}
+.disk-usage-table td:first-child button {max-width:100%;white-space:normal;overflow-wrap:anywhere;color:var(--accent-ink);}
+.disk-usage-table td:first-child button:disabled {opacity:1;color:var(--text-secondary);}

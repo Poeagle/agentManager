@@ -4,11 +4,7 @@
 
 ## 查找和调用平台 API
 
-查看用户与会话监控需要监控读权限。先取概况，再把 `details` 换成要查看的会话 ID，多个用逗号分隔，每次最多 100 个。返回的用户、项目和会话范围不变，未采样的运行状态、最近输出和活动时间为空。省略参数会采样全部会话。
-
-```json
-{"action":"call","resource":"monitor","operation":"read","query":{"details":"none"},"select":["users.username","users.active_sessions","users.projects.sessions.id"]}
-```
+[用户与会话监控、磁盘用量](monitor.md)需要监控读权限。
 
 查询平台用户用 `user.list`。用户管理（`users`）或项目授权（`project_access`）任一具备读取权限即可满足角色要求，仍须通过功能权限和调用身份校验。
 

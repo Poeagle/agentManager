@@ -38,6 +38,7 @@ import {startDreamScheduler} from './services/knowledge-dreams.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
 import {initializePlatformSkills, watchBuiltinSkills} from './services/platform-skills.js';
 import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
+import {stopDirectoryScan} from './services/resource-breakdown.js';
 import {serverResourceSampler} from './services/server-resources.js';
 import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
 import {migrateTabStorage,prepareSuperAgentWorkspaces} from './services/tab-storage.js';
@@ -298,6 +299,7 @@ async function shutdown(exitCode = 0): Promise<void> {
 
   identityRecovery.abort();
   const closeServer = server?.close().catch((error) => recordFailure('server close', error));
+  try { await stopDirectoryScan(); } catch (error) { recordFailure('directory scan stop', error); }
   try { await serverResourceSampler.stop(); } catch (error) { recordFailure('resource sampler stop', error); }
   try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]); } catch (error) { recordFailure('scheduler stop', error); }
   try { await stopSdkPool(); } catch (error) { recordFailure('SDK shutdown', error); }

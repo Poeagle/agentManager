@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.108.0 监控读权限可通过 `monitor.resources` 查询磁盘总量、已用和可用字节。macOS 的 `used_bytes` 按总量减可用空间计算，`volume_used_bytes` 保留挂载卷占用。监控页和资源推送使用同一采样。`monitor.breakdown` 新增可选的 `progressive=true`，仅适用于 `kind=disk`。扫描中返回 `scanning=true`、`partial=true` 和已完成的目录。完成后 `scanning` 缺省，`partial` 表示读取受限或超时。详见[磁盘占用](../server/src/data/agent-skills/agent-docs/references/monitor.md#磁盘占用)。
+
 7.107.0 明确 `session.input` 在 Codex 共享引擎准备阶段失败时返回 409 和 `submission=rejected`。提交后回执不确定时返回 503 和 `submission=unknown`，通过原生记录核对。
 
 7.106.0 新增 `agent_config.refresh_catalog`，设置写权限可立即同步官方价目。`agent_config.catalog` 供设置读权限查询本地目录，查询返回 `models` 和 `sources`，同步返回 `sources`，按厂商核对成功时间、过期和失败原因。见[模型资料](../server/src/data/agent-skills/agent-docs/references/sessions.md)。

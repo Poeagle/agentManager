@@ -1,11 +1,11 @@
 import Fastify from 'fastify';
 import {afterEach,expect,it,vi} from 'vitest';
-import {parseDirectoryUsage,parseProcessList,parseProcessTicks,readDirectoryBreakdown} from '../src/services/resource-breakdown.js';
+import {parseDirectoryUsage,parseProcessList,parseProcessTicks,readDirectoryBreakdown,stopDirectoryScan} from '../src/services/resource-breakdown.js';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {userRoutes} from '../src/routes/users.js';
 import {serverResourceSampler} from '../src/services/server-resources.js';
-import {mkdtempSync,mkdirSync,writeFileSync,realpathSync,rmSync} from 'fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,realpathSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 
@@ -26,6 +26,8 @@ it('requires monitor permission and validates the resource kind and path',async(
  try{
   const memberCookie=`agentmanager_session=${createSession(member.id)}`,adminCookie=`agentmanager_session=${createSession(admin.id)}`;
   expect((await app.inject({url:'/api/admin/resource-breakdown?kind=cpu',headers:{cookie:memberCookie}})).statusCode).toBe(403);
+  expect((await app.inject({url:'/api/admin/resource-breakdown?kind=disk&progressive=true',headers:{cookie:memberCookie}})).statusCode).toBe(403);
+  expect((await app.inject({url:'/api/admin/resource-breakdown?kind=cpu&progressive=true',headers:{cookie:adminCookie}})).statusCode).toBe(400);
   expect((await app.inject({url:'/api/admin/resource-breakdown?kind=unknown',headers:{cookie:adminCookie}})).statusCode).toBe(400);
   expect((await app.inject({url:'/api/admin/resource-breakdown?kind=disk&path=relative',headers:{cookie:adminCookie}})).statusCode).toBe(400);
  }finally{await app.close();}
@@ -42,7 +44,7 @@ it('scans only the selected filesystem directory and prevents escaping the mount
   mkdirSync(join(root,'later'));const cached=await readDirectoryBreakdown(root);expect(cached.cached).toBe(true);expect(cached.rows.some(row=>row.path===join(root,'later'))).toBe(false);
   const refreshed=await readDirectoryBreakdown(root,true);expect(refreshed.rows.some(row=>row.path===join(root,'later'))).toBe(true);
   await expect(readDirectoryBreakdown('/')).rejects.toThrow('outside the server disk');
- }finally{rmSync(root,{recursive:true,force:true});}
+ }finally{await stopDirectoryScan();rmSync(root,{recursive:true,force:true});}
 });
 
 it('reuses one short process sample across CPU and memory and coalesces refreshes',async()=>{
@@ -65,4 +67,56 @@ it('reuses one short process sample across CPU and memory and coalesces refreshe
   await read('cpu');
   expect(collect).toHaveBeenCalledTimes(4);
  }finally{vi.useRealTimers();}
+});
+
+it('returns a pending snapshot promptly, joins one scan and caches only its final result',async()=>{
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'resource-progress-')));
+ try {
+  mkdirSync(join(root,'a'));mkdirSync(join(root,'b'));
+  vi.spyOn(serverResourceSampler,'read').mockResolvedValue({disk:{mount:root}} as never);
+  const first=await readDirectoryBreakdown(root,false,true);
+  expect(first).toMatchObject({scanning:true,partial:true,rows:[]});
+  const final=await readDirectoryBreakdown(root);
+  expect(final.partial).toBe(false);
+  expect(final.rows.map(r=>r.path).sort()).toEqual([join(root,'a'),join(root,'b')]);
+  expect(first.rows).toEqual([]);
+  expect(await readDirectoryBreakdown(root,false,true)).toMatchObject({cached:true,rows:final.rows});
+ }finally{await stopDirectoryScan();rmSync(root,{recursive:true,force:true});}
+});
+
+it('reports a failed blocking scan and does not cache it as a completed empty directory',async()=>{
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'resource-failure-')));
+ try{
+  vi.spyOn(serverResourceSampler,'read').mockResolvedValue({disk:{mount:root}} as never);
+  vi.stubEnv('PATH',root);
+  await expect(readDirectoryBreakdown(root)).rejects.toThrow('Directory scan did not finish');
+  vi.unstubAllEnvs();
+  expect(await readDirectoryBreakdown(root,false,true)).toMatchObject({scanning:true});
+ }finally{vi.unstubAllEnvs();await stopDirectoryScan();rmSync(root,{recursive:true,force:true});}
+});
+
+it('lists finished siblings during a slow scan, shares the scan and waits for cancellation',async()=>{
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'resource-slow-')));
+ const pidFile=join(root,'slow.pid');
+ try{
+  mkdirSync(join(root,'fast'));mkdirSync(join(root,'slow'));
+  writeFileSync(join(root,'du'),`#!/bin/sh
+case "$4" in
+ */slow) echo $$ > "$4/../slow.pid"; exec /bin/sleep 30 ;;
+ *) printf '12\\t%s\\n' "$4" ;;
+esac
+`,{mode:0o700});
+  vi.spyOn(serverResourceSampler,'read').mockResolvedValue({disk:{mount:root}} as never);
+  vi.stubEnv('PATH',root);
+  await readDirectoryBreakdown(root,false,true);
+  await vi.waitFor(async()=>{
+   expect(await readDirectoryBreakdown(root,true,true)).toMatchObject({scanning:true,rows:[{path:join(root,'fast'),bytes:12288}]});
+   expect(Number(readFileSync(pidFile,'utf8'))).toBeGreaterThan(0);
+  });
+  const pid=Number(readFileSync(pidFile,'utf8'));
+  await expect(readDirectoryBreakdown(join(root,'fast'),false,true)).rejects.toThrow('Another directory scan');
+  await stopDirectoryScan();
+  expect(()=>process.kill(pid,0)).toThrow();
+  expect(await readDirectoryBreakdown(root,false,true)).toMatchObject({cached:true,partial:true,rows:[{bytes:12288}]});
+ }finally{vi.unstubAllEnvs();await stopDirectoryScan();rmSync(root,{recursive:true,force:true});}
 });

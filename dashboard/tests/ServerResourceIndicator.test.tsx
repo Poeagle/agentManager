@@ -123,3 +123,41 @@ it('keeps the disk table visible when reopening and while a refresh fails', asyn
   vi.mocked(api.admin.resourceBreakdown).mockRejectedValueOnce(new Error('timeout'));fireEvent.click(within(dialog).getByRole('button',{name:'Refresh'}));await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
   expect(within(dialog).getByText('Refresh failed; showing the previous sample.')).toBeVisible();expect(within(dialog).getByRole('table',{name:'Directory usage'})).toHaveTextContent('/home');
 });
+
+it('shows disk capacity immediately, renders completed directories and stops refreshing once finished',async()=>{
+  vi.mocked(api.admin.serverResources).mockResolvedValue({server_resources:{...resources,disk:{...resources.disk,volume_used_bytes:80*1024**3}}});
+  const scan={kind:'disk' as const,path:'/',mount:'/',sampled_at:resources.sampled_at,partial:true,scanning:true,rows:[{path:'/first',bytes:1024}]};
+  vi.mocked(api.admin.resourceBreakdown).mockResolvedValueOnce(scan);
+  await mount();
+  fireEvent.click(screen.getByRole('button',{name:'Disk usage 40%'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Disk usage'}));
+  expect(dialog.getByText(/可用 150.0 GiB/)).toBeVisible();
+  expect(dialog.getByText(/当前卷 80.0 GiB/)).toBeVisible();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(dialog.getByText('/first')).toBeVisible();
+  expect(dialog.getByText(/扫描中/)).toBeVisible();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(2100);});
+  expect(dialog.getByText('/home')).toBeVisible();
+  expect(dialog.queryByText(/扫描中/)).toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(8000);});
+  expect(api.admin.resourceBreakdown).toHaveBeenCalledTimes(2);
+});
+
+it('retains the previous disk sample while restarting and lets users return from an inaccessible directory',async()=>{
+  await mount();
+  fireEvent.click(screen.getByRole('button',{name:'Disk usage 40%'}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  const dialog=within(screen.getByRole('dialog',{name:'Disk usage'}));
+  vi.mocked(api.admin.resourceBreakdown).mockResolvedValueOnce({kind:'disk',path:'/',mount:'/',partial:true,scanning:true,sampled_at:resources.sampled_at,rows:[]});
+  fireEvent.click(dialog.getByRole('button',{name:'Refresh'}));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(dialog.getByText('/home')).toBeVisible();
+  expect(dialog.getByText(/上次结果/)).toBeVisible();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(800);});
+  vi.mocked(api.admin.resourceBreakdown).mockRejectedValueOnce(new Error('Directory unavailable'));
+  fireEvent.click(dialog.getByText('/home'));
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  expect(dialog.getByRole('alert')).toHaveTextContent('Directory unavailable');
+  fireEvent.click(dialog.getByRole('button',{name:'Up'}));
+  expect(dialog.getByText('/home')).toBeVisible();
+});

@@ -585,3 +585,54 @@ test('hides Usage on desktop for a signed-in member with a visible Provider', as
   await expect(header.getByRole('button',{name:'Usage',exact:true})).toHaveCount(0);
   expect((await page.request.get('/api/claude/environments/anthropic/insights')).status()).toBe(403);
 });
+
+test('shows disk capacity and progressive directory sizes, and stops polling on close',async({page},testInfo)=>{
+  const status=await (await page.request.get('/api/auth/status')).json();
+  const login=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  const queries:URLSearchParams[]=[];
+  let finish=false;
+  const child='/volume/'+'example'.repeat(16);
+  await page.route('**/api/admin/resource-breakdown?*',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    queries.push(query);
+    const path=query.get('path')||'/volume';
+    const scanning=!finish;
+    return route.fulfill({json:{kind:'disk',mount:'/volume',path,sampled_at:new Date().toISOString(),
+      scanning,partial:scanning,cached:finish,rows:path===child?[]:[{path:child,bytes:3*1024**3}]}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:/^Disk usage/}).click();
+  const dialog=page.getByRole('dialog',{name:'Disk usage'});
+  await expect(dialog.getByText(/已用 .*总量 .*可用/)).toBeVisible();
+  await expect(dialog.getByText(/扫描中/)).toBeVisible();
+  await expect(dialog.getByText('3.0 GiB')).toBeVisible();
+  await page.setViewportSize({width:820,height:720});
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('.disk-usage-table').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+  expect(await dialog.locator('.disk-usage-table').evaluate(node=>{
+    const used=node.querySelector('tbody td:last-child')!;
+    return used.scrollWidth<=used.clientWidth+1&&used.getBoundingClientRect().right<=node.closest('[role=dialog]')!.getBoundingClientRect().right;
+  })).toBe(true);
+  await dialog.screenshot({path:testInfo.outputPath('disk-scan.png')});
+  finish=true;
+  await expect(dialog.getByText(/Cached/)).toBeVisible();
+  await dialog.getByRole('button',{name:child}).click();
+  await expect(dialog.getByText('未找到可读取的子目录')).toBeVisible();
+  expect(queries.at(-1)?.get('path')).toBe(child);
+  await dialog.getByRole('button',{name:'Up'}).click();
+  await expect(dialog.getByText('3.0 GiB')).toBeVisible();
+  finish=false;
+  await dialog.getByRole('button',{name:'Refresh'}).click();
+  await expect(dialog.getByText(/扫描中/)).toBeVisible();
+  expect(queries.at(-1)?.get('refresh')).toBe('true');
+  expect(queries.every(q=>q.get('progressive')==='true'&&q.get('kind')==='disk')).toBe(true);
+  await dialog.getByRole('button',{name:'关闭Disk usage'}).click();
+  await expect(dialog).toHaveCount(0);
+  const count=queries.length;
+  await page.waitForTimeout(2200);
+  expect(queries).toHaveLength(count);
+});

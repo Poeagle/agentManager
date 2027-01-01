@@ -47,3 +47,14 @@ it('serves a shared host-only sample to administrators and enforces login and ro
     }
   } finally { await app.close(); }
 });
+
+it('measures occupied Mac capacity across shared volumes while keeping the mounted volume distinct',async()=>{
+  const {parseDiskUsage}=await import('../src/services/server-resources.js');
+  const df='Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/test 1000 440 500 47% /Volumes/Shared Data\n';
+  expect(parseDiskUsage(df,'darwin')).toEqual({mount:'/Volumes/Shared Data',total_bytes:1024000,
+    used_bytes:512000,available_bytes:512000,usage_percent:50,volume_used_bytes:450560});
+  expect(parseDiskUsage(df,'linux')).toEqual({mount:'/Volumes/Shared Data',total_bytes:1024000,
+    used_bytes:450560,available_bytes:512000,usage_percent:44});
+  expect(parseDiskUsage(df.replace('500','1200'),'darwin')).toBeNull();
+  expect(parseDiskUsage('','darwin')).toBeNull();
+});

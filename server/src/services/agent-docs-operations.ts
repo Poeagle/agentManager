@@ -86,7 +86,7 @@ const entries = [
   ]),
   ...operations('系统监控', [
     ['GET /api/admin/monitor', 'monitor.read', '查看全平台用户与会话监控、项目和 agent 概况', 'Query: details=none for overview or comma-separated session IDs (up to 100) for native state and output. Omit for all details.'],
-    ['GET /api/admin/resource-breakdown', 'monitor.breakdown', '查看 CPU 内存或磁盘占用明细', 'Query: kind=cpu|memory|disk, path?, refresh=true bypasses the last sample (5 seconds for CPU/memory)'],
+    ['GET /api/admin/resource-breakdown', 'monitor.breakdown', '查看 CPU 内存或磁盘占用明细，按目录查看磁盘空间、分批扫描目录', 'Monitor read. Query: kind=cpu|memory|disk. Disk only: absolute path? on the server mount, progressive=true returns completed directories while scanning=true. Repeat without refresh until scanning clears. partial=true means incomplete. refresh=true bypasses cached results (disk 60s, CPU/memory 5s)'],
     ['PATCH /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', 'monitor.update_agent', '从监控页重命名 agent', 'Body: name'],
     ['DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', 'monitor.delete_agent', '从监控页移除指定 agent'],
     ['GET /api/events', 'event.list', '查询项目或会话历史事件', 'Query: session_id?, project_id?, project_path?, type?, since?, limit?'],

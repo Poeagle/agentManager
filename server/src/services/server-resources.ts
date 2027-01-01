@@ -30,20 +30,25 @@ async function readCpuUsagePercent(): Promise<number> {
   return totalDelta <= 0 ? 0 : Math.min(100, Math.max(0, ((totalDelta - idleDelta) / totalDelta) * 100));
 }
 
+export function parseDiskUsage(stdout:string, platform:NodeJS.Platform) {
+  const columns = stdout.trim().split('\n').at(-1)?.trim().split(/\s+/) ?? [];
+  if (columns.length < 6) return null;
+  const [total, volume, available] = columns.slice(1, 4).map(n => Number(n) * 1024);
+  if (![total, volume, available].every(n => Number.isSafeInteger(n) && n >= 0) || !total || available > total) return null;
+  // On macOS APFS, df's Used is volume-local but capacity and free space are shared.
+  const mac = platform === 'darwin';
+  const used = mac ? total - available : volume;
+  return {
+    total_bytes: total, used_bytes: used, available_bytes: available,
+    ...(mac ? {volume_used_bytes: volume} : {}),
+    usage_percent: Math.min(100, used / total * 100), mount: columns.slice(5).join(' '),
+  };
+}
+
 async function readDiskUsage() {
   try {
     const { stdout } = await execFileAsync('df', ['-Pk', process.cwd()], { encoding: 'utf8', timeout: 3000 });
-    const columns = stdout.trim().split('\n').at(-1)?.trim().split(/\s+/) ?? [];
-    if (columns.length < 6) return null;
-    const totalBytes = Number(columns[1]) * 1024;
-    const usedBytes = Number(columns[2]) * 1024;
-    const availableBytes = Number(columns[3]) * 1024;
-    if (![totalBytes, usedBytes, availableBytes].every(Number.isFinite) || totalBytes <= 0) return null;
-    return {
-      total_bytes: totalBytes, used_bytes: usedBytes, available_bytes: availableBytes,
-      usage_percent: Math.min(100, Math.max(0, (usedBytes / totalBytes) * 100)),
-      mount: columns.slice(5).join(' '),
-    };
+    return parseDiskUsage(stdout, process.platform);
   } catch { return null; }
 }
 

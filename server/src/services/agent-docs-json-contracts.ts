@@ -27,8 +27,8 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['ok', 'tab'],
   },
   'GET /api/admin/resource-breakdown': {
-    input: {kind: query('cpu|memory|disk',true), path: query(), refresh: query('boolean')},
-    fields: ['rows', 'partial', 'mount', 'path', 'sampled_at', 'kind', 'cached', 'cpu_method'],
+    input: {kind: query('cpu|memory|disk',true), path: query(), refresh: query('boolean'), progressive: query('boolean')},
+    fields: ['rows', 'partial', 'scanning', 'mount', 'path', 'sampled_at', 'kind', 'cached', 'cpu_method'],
   },
   'GET /api/admin/server-resources': {
     input: {},

@@ -2425,6 +2425,7 @@ it('routes platform tasks to a focused guide with evidence and recovery steps', 
     ['QQ 私聊', 'channels', '投递回执', 'GET /api/platform-ai/deliveries'],
     ['权限与分享', 'access', '有效权限', 'requires_review'],
     ['余额', 'credits', '采集状态', 'usageCredits.balance'],
+    ['磁盘使用率', 'monitor', '部分结果', 'progressive'],
     ['平台配置', 'api', '生效状态', 'request_id'],
     ['记忆和 Skill', 'knowledge', '读者权限', 'memory.defer'],
   ];
@@ -5211,6 +5212,30 @@ it('projects only authorized identities without reading configuration, account r
   // The capability catalog hides administrator-only resources from members.
   expect((await hourly()).statusCode).toBe(404);
   expect((await call('agent_config','list',['agents.agent.id'])).statusCode).toBeGreaterThanOrEqual(400);
+});
+
+it('discovers disk directory scans and checks monitor grants for each request',async()=>{
+  const root=join(dirname(config.dbPath),'test-disk-root');
+  await mkdir(join(root,'example'),{recursive:true});
+  const sampler=(await import('../src/services/server-resources.js')).serverResourceSampler;
+  const {stopDirectoryScan}=await import('../src/services/resource-breakdown.js');
+  const {realpath}=await import('node:fs/promises');
+  const mount=await realpath(root);
+  vi.spyOn(sampler,'read').mockResolvedValue({disk:{mount,used_bytes:50,volume_used_bytes:44}} as never);
+  const headers=header('dev-one');
+  const find=await app.inject({url:base+'/apis',headers,query:{q:'磁盘占用明细'}});
+  expect(find.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id:'GET /api/admin/resource-breakdown'}));
+  const call=(operation:string,query={})=>app.inject({method:'POST',url:base+'/invoke',headers,payload:{resource:'monitor',operation,query}});
+  try{
+    expect((await call('resources')).json().data.server_resources.disk).toMatchObject({used_bytes:50,volume_used_bytes:44});
+    expect((await call('breakdown',{kind:'disk',progressive:true})).json()).toMatchObject({data:{scanning:true,partial:true}});
+    expect((await call('breakdown',{kind:'disk'})).json().data.rows).toMatchObject([{path:join(mount,'example')}]);
+    getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+    getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('disk-reader','Reader')").run();
+    setRoleGrants('disk-reader',{agent_api:'read'});
+    setUserRoles(owner,['disk-reader']);
+    expect([403,404]).toContain((await call('breakdown',{kind:'disk',progressive:true})).statusCode);
+  }finally{await stopDirectoryScan();}
 });
 
 it('reads monitor counts without collecting unrelated process or conversation details',async()=>{

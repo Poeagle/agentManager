@@ -1,6 +1,6 @@
 import {execFile} from 'child_process';
-import {readFile,realpath,stat} from 'fs/promises';
-import {relative,isAbsolute,resolve} from 'path';
+import {lstat,opendir,readFile,realpath,stat} from 'fs/promises';
+import {join,relative,isAbsolute} from 'path';
 import {cpus} from 'os';
 import {promisify} from 'util';
 import {serverResourceSampler} from './server-resources.js';
@@ -71,19 +71,106 @@ export function parseDirectoryUsage(text:string,mount:string):DirectoryRow[] {
   const kb=Number(match[1]);return Number.isSafeInteger(kb)&&kb>=0?[{path:clean(match[2]),bytes:kb*1024}]:[];
  }).sort((a,b)=>b.bytes-a.bytes).slice(0,MAX_ROWS);
 }
-let diskInFlight:{path:string;promise:Promise<{rows:DirectoryRow[];partial:boolean;mount:string;path:string;sampled_at:string}>}|null=null;
-const diskCache=new Map<string,{until:number;data:{rows:DirectoryRow[];partial:boolean;mount:string;path:string;sampled_at:string}}>();
-export async function readDirectoryBreakdown(requestedPath?:string,force=false) {
+interface DirectorySample {
+ rows:DirectoryRow[]; partial:boolean; mount:string; path:string; sampled_at:string; scanning?:boolean; cached?:boolean;
+}
+interface DirectoryScan {
+ path:string; rows:DirectoryRow[]; controller:AbortController; progressive:boolean; done:Promise<DirectorySample|null>;
+}
+let diskInFlight:DirectoryScan|null=null;
+const diskCache=new Map<string,{until:number;data:DirectorySample}>();
+
+// Split small directory lists so one slow subtree cannot block every other result.
+// For high fan-out, keep one bounded du invocation instead of spawning per entry.
+async function scanDirectories(scan:Omit<DirectoryScan,'done'>,dev:number) {
+ const {path,rows,progressive,controller:{signal}}=scan;
+ let partial=false;
+ async function measure(target:string,summary:boolean){
+  if(signal.aborted)return;
+  const args=summary?['-x','-k','-s',target]:['-x','-k','-d','1',target];
+  let output='';
+  // Wait for the process to close even after cancellation before freeing its slot.
+  const task=exec('du',args,{encoding:'utf8',maxBuffer:2*1024*1024,env:{...process.env,LC_ALL:'C'}});
+  const cancel=()=>task.child.kill('SIGKILL');
+  signal.addEventListener('abort',cancel,{once:true});
+  try{
+   const result=await task;
+   output=result.stdout;
+   if(result.stderr.trim())partial=true;
+  }catch(error){
+   partial=true;
+   output=(error as {stdout?:string}).stdout||'';
+   if(!output&&!progressive)throw error;
+  }finally{signal.removeEventListener('abort',cancel);}
+  const parsed=parseDirectoryUsage(output,path);
+  if(summary&&(!parsed.length||parsed[0].path!==target)){partial=true;return;}
+  rows.push(...parsed);
+ }
+ const children:string[]=[];
+ let entries=0,split=progressive;
+ if(split){
+  for await(const entry of await opendir(path)){
+   if(signal.aborted)return true;
+   if(++entries>4096||children.length>MAX_ROWS){split=false;break;}
+   if(entry.isDirectory())children.push(join(path,entry.name));
+  }
+ }
+ if(!split||children.length>MAX_ROWS)await measure(path,false);
+ else {
+  async function worker(){
+   while(!signal.aborted&&children.length){
+    const child=children.pop()!;
+    try{
+     const info=await lstat(child);
+     if(info.dev!==dev||!info.isDirectory())continue;
+     if(clean(child)!==child){partial=true;continue;}
+     await measure(child,true);
+    }catch{partial=true;}
+   }
+  }
+  await Promise.all([worker(),worker()]);
+ }
+ return partial||signal.aborted;
+}
+
+export async function stopDirectoryScan(){
+ const scan=diskInFlight;
+ scan?.controller.abort();
+ await scan?.done;
+}
+
+export async function readDirectoryBreakdown(requestedPath?:string,force=false,progressive=false):Promise<DirectorySample> {
  const sample=await serverResourceSampler.read(),mount=sample.disk?.mount;if(!mount||!mount.startsWith('/'))throw Error('Cannot determine the server disk mount');
  const root=await realpath(mount),path=await realpath(requestedPath||root),inside=relative(root,path);
  if(isAbsolute(inside)||inside==='..'||inside.startsWith('../'))throw Error('Directory is outside the server disk');
  const [rootInfo,info]=await Promise.all([stat(root),stat(path)]);if(!info.isDirectory()||rootInfo.dev!==info.dev)throw Error('Directory is outside the server disk');
- const key=JSON.stringify([root,path]),cached=diskCache.get(key);if(!force&&cached&&cached.until>Date.now())return {...cached.data,cached:true};
- if(diskInFlight){if(diskInFlight.path!==path)throw Error('Another directory scan is running; try again shortly');return diskInFlight.promise;}
- const promise=(async()=>{
-  let output='',partial=false;
-  try{const result=await exec('du',['-x','-k','-d','1',path],{encoding:'utf8',timeout:8000,maxBuffer:2*1024*1024,env:{...process.env,LC_ALL:'C'}});output=result.stdout;partial=!!result.stderr.trim();}
-  catch(error){const failure=error as {stdout?:string};output=failure.stdout||'';partial=true;if(!output)throw Error('Directory scan did not finish; access may be restricted or the scan timed out');}
-  const data={rows:parseDirectoryUsage(output,resolve(path)),partial,mount:root,path,sampled_at:new Date().toISOString()};diskCache.delete(key);diskCache.set(key,{data,until:Date.now()+60000});if(diskCache.size>32)diskCache.delete(diskCache.keys().next().value!);return data;
- })().finally(()=>{diskInFlight=null;});diskInFlight={path,promise};return promise;
+ const key=JSON.stringify([root,path]),cached=diskCache.get(key);
+ if(diskInFlight?.path!==path&&!force&&cached&&cached.until>Date.now())return {...cached.data,cached:true};
+ if(diskInFlight&&diskInFlight.path!==path)throw Error('Another directory scan is running; try again shortly');
+ const snapshot=(rows:DirectoryRow[],partial:boolean):DirectorySample=>({
+  rows:[...rows].sort((a,b)=>b.bytes-a.bytes).slice(0,MAX_ROWS),partial,mount:root,path,sampled_at:new Date().toISOString(),
+ });
+ if(!diskInFlight){
+  const controller=new AbortController(),rows:DirectoryRow[]=[];
+  const timer=setTimeout(()=>controller.abort(),progressive?60000:8000);
+  const scan={path,rows,controller,progressive};
+  const done=scanDirectories(scan,info.dev).catch(()=>progressive?true:null).then(partial=>{
+   if(partial===null)return null;
+   const data=snapshot(rows,partial);
+   diskCache.delete(key);diskCache.set(key,{data,until:Date.now()+60000});
+   if(diskCache.size>32)diskCache.delete(diskCache.keys().next().value!);
+   return data;
+  }).finally(()=>{clearTimeout(timer);diskInFlight=null;});
+  diskInFlight={...scan,done};
+ }
+ if(progressive)return {...snapshot(diskInFlight.rows,true),scanning:true};
+ // A blocking reader joining a background scan still has the original eight-second budget.
+ const scan=diskInFlight;
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ try{
+  const result=scan.progressive?await Promise.race([scan.done,new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),8000);})]):await scan.done;
+  if(result)return result;
+  if(scan.rows.length)return snapshot(scan.rows,true);
+  throw Error('Directory scan did not finish; access may be restricted or the scan timed out');
+ }finally{clearTimeout(timer);}
 }
