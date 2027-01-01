@@ -1,4 +1,4 @@
-import { modelEffortChoices, modelAccount, useChatCompletions, type ModelSource } from '../model-source.js';
+import { modelEffortChoices, modelAccount, type ModelSource } from '../model-source.js';
 import { refreshStoredProviderBilling } from '../provider-billing.js';
 import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
 import { getDb } from '../../../db/index.js';
@@ -18,7 +18,7 @@ import type {
 } from '../types.js';
 import type { Driver } from './protocol.js';
 
-import {apiAlias,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName,sealed as sealedCredential} from '../api-keys.js';
+import {apiAlias,apiSourceById,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName,sealed as sealedCredential} from '../api-keys.js';
 import { fail, endpoint, modelList, credential } from '../api-validation.js';
 export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
@@ -35,8 +35,6 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
   function describe(p: StoredProvider): AgentProviderState {
     const { id, name, enabled, kind, fields } = p;
     const models = Array.isArray(fields.models) ? fields.models : [];
-    const detailedChat = kind === 'api' && typeof fields.baseUrl === 'string' && URL.canParse(fields.baseUrl)
-      && models.length > 0 && models.every(model => useChatCompletions({baseUrl:String(fields.baseUrl), chat:false}, model));
     const configured = !!sealed(id) && kind === 'api';
     return {
       id,
@@ -65,7 +63,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
           key,
           label: key,
           type: 'text' as const,
-          value: key === 'protocol' && detailedChat ? 'chat_completions' : fields[key],
+          value: fields[key],
         })),
       ],
     };
@@ -121,7 +119,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (id?.startsWith(owner.bindingFor(''))) {
         const choice = owner.choices(user,id,agent).find(item=>item.id===id);
         if(!choice)return [];
-        const key=id.startsWith(owner.bindingFor('_key_')) ? apiSources().find(p=>owner.bindingFor(p.id)===id) : undefined;
+        const key=id.startsWith(owner.bindingFor('_key_')) ? apiSourceById(sharedKey(id)) : undefined;
         if(key?.fields.sourceAgent===agent)return [];
         return [{...choice,api_key_id:sharedKey(id),defaultModel:key?String(forEngine(key,agent).fields.defaultModel||choice.defaultModel):choice.defaultModel}];
       }

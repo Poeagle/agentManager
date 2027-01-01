@@ -1,3 +1,6 @@
+import { geminiGenerateUrl, geminiHeaders, geminiModelId } from '../gemini-bridge.js';
+import { directChannel } from './direct.js';
+import type { PrivateChannel } from './rpc.js';
 import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
 import { ensureMessagesCache, messagesUrl } from '../model-routing.js';
 import { traceRoute } from '../model-trace.js';
@@ -5,7 +8,7 @@ import type { CacheWrites } from '../response-usage.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, keyDigest, upstreamSessionHeaders, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
-import { reasoningEfforts, ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
+import { reasoningEfforts, ModelSetupError, retryAfter, type ModelSource } from '../model-source.js';
 import type {TurnUsage} from './usage.js';
 import {estimateProviderApiCost} from '../provider-pricing.js';
 import {monitorModelUsage} from '../model-usage.js';
@@ -97,23 +100,77 @@ export async function openGateway(
   turnEffort?: () => string,
   actor?: () => string | undefined,
   nativeMessages = false,
+  { directClient, active, proxyReason, nativeGemini }: {
+    directClient?: () => boolean; active?: () => boolean; proxyReason?: string; nativeGemini?: boolean;
+  } = {},
 ) {
-  const binding = provider(source, context).id;
-  const resolve = () => source.route(binding, {model, nativeMessages});
+  const choice = provider(source, context);
+  if (!choice.models.includes(model)) throw Error('模型不可用');
+  const binding = choice.id;
+  const resolve = () => source.route(binding, {model, nativeMessages, nativeGemini});
   const initial = resolve();
   const messages = !!initial.messages;
-  const chat = !messages && useChatCompletions(initial, model);
+  const gemini = !!initial.gemini;
+  const chat = !messages && initial.chat;
   const compatible = (route: typeof initial) =>
-    messages === !!route.messages && (messages || chat === useChatCompletions(route, model));
+    gemini === !!route.gemini && messages === !!route.messages && (messages || chat === route.chat);
   const sessionKey = context.nativeId ? keyDigest(JSON.stringify([
     context.session.created_by_user_id,binding,context.session.agent_id,context.session.id,context.nativeId,model,
   ])) : undefined;
   const owner = context.session.created_by_user_id!;
+  const {id:tab,project_id:project} = context.session;
+  const native = context.nativeId;
+  const sameSession = () => context.session.id === tab && context.session.project_id === project &&
+    context.session.created_by_user_id === owner && context.session.agent_environment_id === binding &&
+    context.nativeId === native;
   const account = source.account(owner, binding);
-  const matchesProtocol = () => source.account(owner,binding).id === account.id && compatible(resolve());
-  const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
-  const protocol = messages ? 'messages' : chat ? 'chat/completions' : 'responses';
+
+  const protocol = gemini ? 'models/'+geminiModelId(model)+':streamGenerateContent' : messages ? 'messages' : chat ? 'chat/completions' : 'responses';
   const suffix = '/' + protocol;
+  const input = gemini ? 'gemini' : messages ? 'anthropic_messages' : chat ? 'chat_completions' : 'responses';
+  function target(route: typeof initial) {
+    if (gemini) return new URL(geminiGenerateUrl(route.baseUrl,model,true));
+    const url = messages ? messagesUrl(route.baseUrl) : new URL(route.baseUrl);
+    if (!messages) url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models|messages)$/i, '') + suffix;
+    return url;
+  }
+  const endpoint = target(initial);
+  const canConnect = (route: typeof initial) => !!directClient?.() && !!sessionKey && account.kind === 'API' &&
+    !gemini && !route.delegated && !route.send && !route.normalizeResponses && !!route.key &&
+    !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash &&
+    (endpoint.protocol === 'https:' || endpoint.origin.startsWith('http://127.0.0.1:')) &&
+    (!messages || endpoint.pathname.endsWith('/v1/messages'));
+  const direct = canConnect(initial);
+  const currentRoute = () => {
+    if (!sameSession()) return;
+    const current = provider(source,context);
+    if (current.id !== binding || !current.models.includes(model) ||
+        source.account(owner,binding).id !== account.id) return;
+    const route = resolve();
+    return compatible(route) && direct === canConnect(route) && target(route).href === endpoint.href ? route : undefined;
+  };
+  const matchesProtocol = () => !!currentRoute();
+  if (direct) {
+    const channel = directChannel({
+      url:endpoint.href,protocol:input,agent:context.session.agent_id ?? 'managed',binding,
+      model,session:context.session.id,affinity:sessionKey,cwd:context.projectPath ?? '',
+      effort:()=> {
+        const effort = turnEffort?.();
+        if (!messages && !chat && effort && effort !== 'default' &&
+            (choice.reasoning_efforts?.[model] ?? reasoningEfforts(model,chat)).includes(effort)) return effort;
+      },
+      authorize() {
+        const turn = usage?.(), sender = actor?.();
+        const route = turn && sender === owner && (!active || active()) && currentRoute();
+        if (!route) throw Error('模型授权已失效');
+        return {route,turn,events:observe?.(),actor:sender,
+          account:choice.api_key_id ? source.bindingFor(choice.api_key_id) : undefined};
+      },
+    });
+    return {chat,gemini,messages,matchesProtocol,model,...channel,token:'',headers:{'x-octo-runtime':''},
+      url:endpoint.href.slice(0,-(messages ? '/v1/messages' : suffix).length)};
+  }
+  const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
   const grant = bindModelGateway(accountId, protocol, context.session,model, async (req, res, cancelled) => {
     const accounting = usage?.();
     const sender = actor?.();
@@ -134,23 +191,22 @@ export async function openGateway(
       cancelled.throwIfAborted();
       // Revalidate the binding once, after the last byte arrives and before reading credentials.
       const selected = source.choices(context.session.created_by_user_id!, binding).find(p=>p.id===binding);
-      if (payload.model !== model || !selected?.models.includes(model) ||
+      if (!sameSession() || (gemini ? 'model' in payload : payload.model !== model) || !selected?.models.includes(model) ||
           source.account(owner,binding).id !== account.id ||
           (context.environmentAccess && !context.environmentAccess(binding))) {
         res.writeHead(403).end();
         return;
       }
       const route = resolve();
-      if (!compatible(route)) {
+      const url = target(route);
+      if (!compatible(route) || url.href !== endpoint.href) {
         res.writeHead(409).end();
         return;
       }
-      if (!messages && !chat) route.normalizeResponses?.(payload);
+      if (!gemini && !messages && !chat) route.normalizeResponses?.(payload);
       // Title and other auxiliary requests must never enter the public reply.
       if (Array.isArray(payload.tools) && payload.tools.length && accounting && usage?.() === accounting)
         events = observe?.();
-      const url = messages ? messagesUrl(route.baseUrl) : new URL(route.baseUrl);
-      if (!messages) url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
       let changed = messages && ensureMessagesCache(url, payload);
       const efforts = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
       // A reconnect can rotate or omit the SDK key. Bind both routing signals
@@ -166,7 +222,7 @@ export async function openGateway(
         changed = true;
       }
       const effort = turnEffort?.();
-      if (!messages && (events || route.send) && effort && effort !== 'default' && efforts.includes(effort)) {
+      if (!gemini && !messages && (events || route.send) && effort && effort !== 'default' && efforts.includes(effort)) {
         payload.reasoning = { ...payload.reasoning, effort };
         changed = true;
       }
@@ -178,7 +234,7 @@ export async function openGateway(
           const spec = chat ? tool?.function : tool;
           if (typeof spec?.name === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(spec.name))
             toolNames.add(spec.name);
-          if (messages) continue;
+          if (messages || gemini) continue;
           const schema = spec?.parameters;
           if (
             tool?.type === 'function' &&
@@ -198,7 +254,8 @@ export async function openGateway(
       if (changed) body = Buffer.from(JSON.stringify(payload));
       const key = route.key;
       if (events?.startup) {
-        let text = startupInstructions(payload, chat);
+        let text = gemini ? startupInstructions({system:Array.isArray(payload.systemInstruction?.parts) && payload.systemInstruction.parts.map((part:any) =>
+          ({type:'text',text:part?.text}))},false) : startupInstructions(payload, chat);
         for (const secret of [grant.token, grant.headers['x-octo-runtime'], key, context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION]) {
           if (secret) text = text.replaceAll(secret, '[隐藏]');
         }
@@ -217,8 +274,9 @@ export async function openGateway(
         return;
       }
       internalRequest(accountId);
-      const input = messages ? 'anthropic_messages' : chat ? 'chat_completions' : 'responses';
+
       const trace = traceRoute(res, {
+        reason: account.kind !== 'API' ? 'subscription-custody' : proxyReason ?? 'runtime-authorization',
         input, output:route.delegated ? route.billing?.protocol : input,
         provider:binding,agent:context.session.agent_id ?? 'managed',session:context.session.id,
         affinity,model,payload,
@@ -231,9 +289,12 @@ export async function openGateway(
         method: 'POST',
         headers: {
           ...(trace && route.delegated ? {'x-octo-model-request':trace.modelRequestId} : {}),
-          ...(messages ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { authorization: 'Bearer ' + key }),
+          ...(gemini ? geminiHeaders(route.baseUrl,key,'text/event-stream') : messages ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { authorization: 'Bearer ' + key }),
+          ...(messages && typeof req.headers['anthropic-beta'] === 'string' &&
+            /^[a-zA-Z0-9.,_ -]{1,2048}$/.test(req.headers['anthropic-beta']) &&
+            {'anthropic-beta':req.headers['anthropic-beta']}),
           'content-type': 'application/json',
-          accept: payload.stream ? 'text/event-stream' : 'application/json',
+          accept: gemini || payload.stream ? 'text/event-stream' : 'application/json',
           'accept-encoding': 'identity',
           ...(scoped ? upstreamSessionHeaders(scoped) : affinity ? { 'session-id': affinity, session_id: affinity } : {}),
         },
@@ -273,7 +334,7 @@ export async function openGateway(
       };
       const billingUrl = route.delegated && typeof route.billing?.baseUrl === 'string' ? route.billing.baseUrl : route.baseUrl;
       const meter=accounting?.request(billingUrl,model,stream,route.billing,requestedAt,record,
-        events ? countRequest(payload, messages || chat, bytes) : undefined)
+        events && !gemini ? countRequest(payload, messages || chat, bytes) : undefined)
         ?? monitorModelUsage(stream, (tokens, id, writes) => {
           const estimate = account.kind === 'API' && selected.api_key_id && writes !== null
             ? estimateProviderApiCost(billingUrl, route.billing, model, requestedAt, tokens, writes) : null;
@@ -287,6 +348,6 @@ export async function openGateway(
       res.end();
     }
   });
-  return {chat, messages, matchesProtocol, model, ...grant};
+  return {chat, gemini, messages, matchesProtocol, model, direct:undefined as PrivateChannel | undefined, ...grant};
 }
 export type Gateway = Awaited<ReturnType<typeof openGateway>>;

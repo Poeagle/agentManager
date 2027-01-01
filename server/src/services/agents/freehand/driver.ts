@@ -112,7 +112,7 @@ async function route(setup: Setup, req: IncomingMessage, res: ServerResponse) {
   if (!setup.active()) return res.writeHead(req.url === '/approve' ? 410 : 403).end();
   const { gateway, context } = setup;
   const protocol = gateway.messages ? 'messages' : gateway.chat ? 'chat/completions' : 'responses';
-  if (req.url?.split('?')[0] === '/v1/' + protocol) {
+  if (!gateway.direct && req.url?.split('?')[0] === '/v1/' + protocol) {
     req.headers = { ...gateway.headers };
     return dispatchAgentRequest(gateway.token, protocol, req, res);
   }
@@ -267,6 +267,8 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
 
 export const freehand: Driver = {
   nativeMessages: true,
+  proxyReason: 'unverified-runtime',
+  directClient: mode => mode === 'host' && root() === defaultRoot(),
   command,
   executable: {
     ...executable,
@@ -373,7 +375,7 @@ export const freehand: Driver = {
       const launch = [
         remote ?? '',
         JSON.stringify({
-          api_base: gateway.messages ? origin : origin + '/v1',
+          api_base: gateway.direct ? gateway.url : gateway.messages ? origin : origin + '/v1',
           model: gateway.model,
           context_window: setup.contextWindow ?? null,
           auth: gateway.messages ? 'api_key' : 'none',
@@ -402,8 +404,9 @@ export const freehand: Driver = {
         copyFileSync(script, entry);
         const user = userInfo();
         return {
-          command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(mac ? 'host' : undefined), dispose,
+          control: gateway.direct, command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(mac ? 'host' : undefined), dispose,
           env: {
+            ...(gateway.direct && { OCTO_MODEL_FD: '3' }),
             HOME: user.homedir, USER: user.username, LOGNAME: user.username,
             SHELL: '/bin/bash', LANG: setup.env.LANG || 'C.UTF-8',
             PATH: join(venv, 'bin') + ':' + setup.env.PATH,

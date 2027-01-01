@@ -194,14 +194,14 @@ export class Runtime implements Events {
     if (this.starting) return this.starting;
     if (this.rpc) return;
     this.executionMode = this.driver.executionMode?.(this.context, actor, executionInput);
-    this.starting = this.connect(signal);
+    this.starting = this.connect(signal, actor, executionInput);
     try {
       await this.starting;
     } finally {
       this.starting = undefined;
     }
   }
-  private async connect(signal?: AbortSignal) {
+  private async connect(signal?: AbortSignal, actor?: string, input?: VerifiedExecutionInput) {
     const home = this.journal.home;
     const env = {
       HOME: home,
@@ -268,6 +268,13 @@ export class Runtime implements Events {
       () => this.turnEffort,
       () => this.actor,
       this.driver.nativeMessages,
+      {
+        directClient: this.driver.directClient && (() => !this.retired &&
+          this.driver.directClient!(this.executionMode) && this.executionMode === this.driver.executionMode?.(this.context,actor,input)),
+        active: () => !!this.turn && !this.interrupted,
+        proxyReason: this.executionMode?.startsWith('sandbox') ? 'sandbox-network' : this.driver.proxyReason,
+        nativeGemini: this.driver.nativeGemini,
+      },
     ));
     try {
       this.contextWindow = this.resolveWindow?.(gateway.model);
@@ -551,6 +558,7 @@ export class Runtime implements Events {
     if (!turn || !rpc || !this.driver.steer || this.interrupted || this.interactions.size ||
         this.actor !== actor || this.executionMode !== this.driver.executionMode?.(this.context, actor, executionInput) ||
         this.steering || this.retired) return false;
+    if (!this.gateway?.matchesProtocol()) return false;
     message.turn_id = turn;
     this.journal.reserveInput(message);
     this.steering = true;
@@ -612,7 +620,7 @@ export class Runtime implements Events {
         await this.disconnect();
         throw Error('执行权限已变化，请重新发送');
       }
-      if (this.gateway?.model !== this.model) throw Error('模型设置已变化，请重新发送');
+      if (this.gateway?.model !== this.model || !this.gateway.matchesProtocol()) throw Error('模型设置已变化，请重新发送');
     } catch (e) {
       throw submissionFailure(e, false);
     }

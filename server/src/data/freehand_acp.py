@@ -51,6 +51,235 @@ def socket_messages_client(api_key, base_url, max_retries=0, timeout=300, google
                                timeout=timeout, http_client=client)
 
 
+class DirectChannel:
+    """Private engine descriptor. Never put upstream credentials in ACP, config or env."""
+
+    def __init__(self):
+        fd = int(os.environ.pop("OCTO_MODEL_FD", "3"))
+        os.set_inheritable(fd, False)
+        self.sock = socket.socket(fileno=fd)
+        self.sock.settimeout(15)
+        self.reader = self.sock.makefile("rb")
+        self.lock = threading.Lock()
+        self.serial = 0
+
+    def send(self, frame, reply=False):
+        with self.lock:
+            self.sock.sendall(json.dumps(frame, ensure_ascii=False).encode() + b"\n")
+            if reply:
+                return json.loads(self.reader.readline(65536))
+
+    def start(self, url, raw):
+        body = json.loads(raw)
+        with self.lock:
+            self.serial += 1
+            rid = self.serial
+        tools = body.get("tools") or []
+        names = [(tool.get("function") or tool).get("name", "")[:128] for tool in tools[:512]]
+        info = dict(model=body.get("model"), url=url, stream=bool(body.get("stream")), bytes=len(raw), tools=names)
+        if rid == 1:
+            system = body.get("system", body.get("instructions", ""))
+            if isinstance(system, list):
+                system = "\n\n".join(block.get("text", "") for block in system if isinstance(block, dict))
+            if url.endswith("/chat/completions"):
+                system = "\n\n".join(m["content"] for m in body["messages"][:32]
+                                    if m.get("role") in ("system", "developer") and isinstance(m.get("content"), str))
+            if isinstance(system, str) and len(system) <= 65536:
+                info["instructions"] = system
+        changed = False
+        if url.endswith("/messages"):
+            if url == "https://xindu.xyz/v1/messages" and "cache_control" not in body and body.get("messages"):
+                parts = [body.get("system"), tools] + [msg.get("content") for msg in body["messages"]]
+                if not any(isinstance(b, dict) and b.get("cache_control") is not None
+                           for blocks in parts if isinstance(blocks, list) for b in blocks):
+                    body["cache_control"] = {"type": "ephemeral"}
+                    changed = True
+        else:
+            if url.endswith("/chat/completions") and info["stream"]:
+                body.setdefault("stream_options", {})["include_usage"] = True
+                changed = True
+            for entry in tools:
+                tool = entry.get("function") or entry
+                deps = tool.get("parameters", {}).get("dependencies", {})
+                if (tool.get("name", "").startswith(("mcp__agent_manager__", "agent_manager_"))
+                        and isinstance(deps.get("action"), dict) and isinstance(deps["action"].get("oneOf"), list)):
+                    del deps["action"]
+                    if not deps:
+                        del tool["parameters"]["dependencies"]
+                    changed = True
+        grant = self.send(dict(id=rid, start=info), True)
+        if not grant.get("key"):
+            raise OSError("Model authorization denied")
+        headers = grant["headers"]
+        if url.endswith("/messages"):
+            headers["x-api-key"] = grant["key"]
+        else:
+            headers["Authorization"] = "Bearer " + grant["key"]
+            if url == "https://xindu.xyz/v1/responses":
+                body["prompt_cache_key"] = headers["session_id"]
+                changed = True
+            if grant.get("effort"):
+                body.setdefault("reasoning", {})["effort"] = grant["effort"]
+                changed = True
+        return DirectReceipt(self, rid), headers, json.dumps(body).encode() if changed else raw
+
+    def opener(self, native):
+        channel = self
+
+        class Client:
+            def open(self, req, timeout):
+                import urllib.error
+                if req.get_method() != "POST":
+                    raise OSError("Invalid model request")
+                receipt, headers, req.data = channel.start(req.full_url, req.data)
+                for name, value in headers.items():
+                    req.add_unredirected_header(name, value)
+                try:
+                    response = native.open(req, timeout=timeout)
+                except urllib.error.HTTPError as exc:
+                    receipt.close(exc.code, False)
+                    exc.close()
+                    raise OSError("Model HTTP " + str(exc.code)) from None
+                except Exception:
+                    receipt.close(None, False)
+                    raise OSError("Model connection failed") from None
+                finally:
+                    req.remove_header("Authorization")
+                return DirectResponse(response, receipt)
+        return Client()
+
+    def messages_client(self, api_key, base_url, max_retries=0, timeout=300, google=False):
+        import anthropic
+        import httpx2
+        channel = self
+
+        class Transport(httpx2.HTTPTransport):
+            def handle_request(self, request):
+                if request.method != "POST" or request.url.query not in (b"", b"beta=true"):
+                    raise OSError("Invalid model request")
+                receipt, headers, raw = channel.start(str(request.url).split("?")[0], request.content)
+                values = request.headers.copy()
+                values.update(headers)
+                values["accept-encoding"] = "identity"
+                values["content-length"] = str(len(raw))
+                wire = httpx2.Request("POST", request.url, headers=values, content=raw, extensions=request.extensions)
+                try:
+                    result = super().handle_request(wire)
+                except Exception:
+                    receipt.close(None, False)
+                    raise OSError("Model connection failed") from None
+                finally:
+                    del wire.headers["x-api-key"]
+                if not result.is_success:
+                    result.close()
+                    receipt.close(result.status_code, False)
+                    return httpx2.Response(result.status_code, json={"error": {"message": "Model HTTP error"}})
+                source = result.stream
+
+                class Stream(httpx2.SyncByteStream):
+                    def __iter__(self):
+                        for chunk in source:
+                            receipt.feed(chunk)
+                            yield chunk
+                        receipt.close(result.status_code, True)
+
+                    def close(self):
+                        source.close()
+                        receipt.close(result.status_code, receipt.finished)
+                result.stream = Stream()
+                return result
+
+        client = httpx2.Client(transport=Transport(trust_env=False), trust_env=False,
+                               follow_redirects=False, timeout=timeout)
+        return anthropic.Anthropic(api_key=api_key, base_url=base_url, max_retries=0,
+                                   timeout=timeout, http_client=client)
+
+
+class DirectReceipt:
+    def __init__(self, channel, rid):
+        self.channel, self.rid = channel, rid
+        self.pending = b""
+        self.closed = self.finished = False
+
+    def feed(self, chunk):
+        lines = (self.pending + chunk).split(b"\n")
+        self.pending = lines.pop()
+        if len(self.pending) > 2097152:
+            self.pending = b""
+        for line in lines:
+            if line.startswith(b"data:"):
+                self.observe(line[5:])
+
+    def observe(self, raw):
+        if len(raw) > 2097152:
+            return
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind in ("message_stop", "response.completed", "response.incomplete") or event.get("usage"):
+            self.finished = True
+        # ACP carries assistant text. Only report accounting and progress events.
+        delta = event.get("delta")
+        if kind == "response.output_text.delta" or (isinstance(delta, dict) and delta.get("type") == "text_delta"):
+            return
+        if kind in ("response.completed", "response.incomplete"):
+            response = event.get("response") or {}
+            event = dict(type=kind, response=dict(id=response.get("id"), usage=response.get("usage")))
+        elif kind in ("message", "message_start"):
+            msg = event.get("message", event)
+            record = dict(id=msg.get("id"), usage=msg.get("usage"))
+            event = dict(type=kind, message=record) if kind == "message_start" else dict(type=kind, **record)
+        elif event.get("choices") and not event.get("usage"):
+            delta = event["choices"][0].get("delta") or {}
+            if not delta.get("tool_calls") and not delta.get("reasoning_content"):
+                return
+        elif not kind and event.get("usage"):
+            event = dict(id=event.get("id"), usage=event["usage"])
+        elif kind not in ("content_block_start", "content_block_delta", "message_delta", "message_stop",
+                          "ping", "error", "response.output_item.added", "response.function_call_arguments.delta",
+                          "response.custom_tool_call_input.delta", "response.reasoning_summary_text.delta"):
+            return
+        if len(json.dumps(event)) <= 262144:
+            self.channel.send(dict(id=self.rid, event=event))
+
+    def close(self, status, complete):
+        if not self.closed:
+            self.closed = True
+            self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete), True)
+
+
+class DirectResponse:
+    def __init__(self, response, receipt):
+        self.response, self.receipt = response, receipt
+        self.headers = response.headers
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc, *args):
+        self.response.close()
+        self.receipt.close(self.response.status, exc is None)
+
+    def close(self):
+        self.response.close()
+
+    def __iter__(self):
+        for line in self.response:
+            if line.startswith(b"data:"):
+                self.receipt.observe(line[5:])
+            yield line
+
+    def read(self):
+        raw = self.response.read()
+        self.receipt.observe(raw)
+        return raw
+
+
+
 def socket_run(acp, options):
     import tempfile
     from types import SimpleNamespace
@@ -67,8 +296,14 @@ def socket_run(acp, options):
         module_command=lambda module: [sys.executable, "-I", "-B", __file__, "mcp"],
     )
     from freehand.runtime import providers
-    providers.anthropic_client = socket_messages_client
-    auth.api_opener = bridge_opener
+    if "OCTO_MODEL_FD" in os.environ:
+        channel = DirectChannel()
+        native = auth.api_opener
+        providers.anthropic_client = channel.messages_client
+        auth.api_opener = lambda **kw: channel.opener(native(**kw))
+    else:
+        providers.anthropic_client = socket_messages_client
+        auth.api_opener = bridge_opener
     return acp.run(options)
 
 

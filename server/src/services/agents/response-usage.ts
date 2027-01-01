@@ -81,6 +81,20 @@ export function responseUsage(stream: boolean, record: UsageRecorder, observe?: 
         return;
       }
       if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
+      const metadata = event.usageMetadata;
+      if (metadata && Array.isArray(event.candidates)) {
+        if (!event.candidates.some((item: any) => item?.finishReason)) return;
+        const tokens = modelReceipt({
+          input_tokens: metadata.promptTokenCount, output_tokens: metadata.candidatesTokenCount,
+          total_tokens: metadata.totalTokenCount, cached_tokens: metadata.cachedContentTokenCount,
+          output_tokens_details: {reasoning_tokens:metadata.thoughtsTokenCount},
+        });
+        if (tokens) {
+          done = true;
+          record(tokens,typeof event.responseId === 'string' ? event.responseId : undefined);
+        }
+        return;
+      }
       const usage = event.response?.usage ?? event.usage;
       const responses = xindu && usage?.input_tokens != null && usage?.output_tokens != null;
       const tokens = modelReceipt(usage, responses);

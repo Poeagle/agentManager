@@ -84,9 +84,9 @@ export interface ModelSource {
   choices(user: string, binding?: string | null, engine?: string): ModelChoice[];
   metadata?(binding: string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;
-  route(binding: string, options?: { model: string; nativeMessages?: boolean; customer?: boolean }): {
+  route(binding: string, options?: { model: string; nativeMessages?: boolean; nativeGemini?: boolean; customer?: boolean }): {
     messages?: boolean;
-    explicitProtocol?: boolean;
+    gemini?: boolean;
     delegated?: boolean;
     // SDK requests must be representable without losing client controls.
     sdkPool?: SdkPool;
@@ -111,17 +111,6 @@ export interface ModelSource {
     billing?: StoredProvider['fields'];
   };
 }
-// This gateway's Responses translation drops the cache and reasoning
-// counters. Select the native protocol before opening the client, never
-// resubmit a turn to recover missing usage.
-export function useChatCompletions(route: { baseUrl: string; chat: boolean; explicitProtocol?: boolean }, model: string) {
-  if (route.chat) return true;
-  if (route.explicitProtocol) return false;
-  if (!/^deepseek-v4(?:\.1-flash|-flash|-pro)$/i.test(model)) return false;
-  const url = new URL(route.baseUrl);
-  return url.origin === 'https://xindu.xyz' && /^\/v1\/?$/.test(url.pathname);
-}
-
 export interface AccountSource extends Pick<
   ModelSource,
   'choices' | 'account' | 'route' | 'removed' | 'metadata'

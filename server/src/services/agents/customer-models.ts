@@ -12,7 +12,7 @@ import { providerApiUrl } from './provider-probe.js';
 import { estimateProviderApiCost } from './provider-pricing.js';
 import { referenceRate } from './model-usage.js';
 import { protocolSelector } from './model-routing.js';
-import { useChatCompletions, type ModelRequestTiming } from './model-source.js';
+import { type ModelRequestTiming } from './model-source.js';
 
 export function privateIPv4(address: string) {
   return isIPv4(address) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address);
@@ -52,7 +52,7 @@ export function customerSources(
       const route = modelAccounts.route(choice.id);
       const select = route.billing?.modelProtocols ? protocolSelector(route.billing,'customer') : undefined;
       const models = choice.models.map((model) => {
-        const fallback = useChatCompletions(route,model) ? 'chat_completions' : 'responses';
+        const fallback = route.chat ? 'chat_completions' : 'responses';
         const protocol = select?.(model, fallback) ?? fallback;
         return {model, protocol:protocol === 'chat_completions' ? 'chat/completions' : 'responses'};
       });

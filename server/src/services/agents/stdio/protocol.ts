@@ -48,6 +48,10 @@ export type Setup = {
 };
 export interface Driver {
   nativeMessages?: boolean;
+  nativeGemini?: boolean;
+  /** Only isolated model clients with a non-inherited request authorization channel. */
+  directClient?(mode?: ExecutionMode): boolean;
+  proxyReason?: string;
   /** A change of execution privileges requires a fresh process before the next input. */
   supportsProjectAutomation?: boolean;
   executionMode?(context: AgentContext, actor?: string, executionInput?: VerifiedExecutionInput): ExecutionMode;

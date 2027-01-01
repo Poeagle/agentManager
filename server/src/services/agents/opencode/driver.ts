@@ -6,11 +6,13 @@ import type { Driver } from '../stdio/protocol.js';
 const { command, executable } = sessionExecutable('opencode', () => process.env.AGENTMANAGER_OPENCODE_BIN || 'opencode');
 export const openCode: Driver = {
   nativeMessages: true,
+  nativeGemini: true,
+  proxyReason: 'inherited-provider-config',
   command, executable,
   installation: { registry: 'npm', packageName: 'opencode-ai', binary: 'opencode' },
   supportsAttachments: true,
   ...acp({modelId: (id) => 'octo/' + id, elicitation: true}),
-  program({ env, gateway: { messages, chat, model, url, token, headers } }) {
+  program({ env, gateway: { gemini, messages, chat, model, url, token, headers } }) {
     // OpenCode also runs a background plugin install when default plugins
     // are disabled. Scope offline mode to its private config, never the project.
     const dir = join(env.XDG_CONFIG_HOME, 'opencode');
@@ -30,14 +32,14 @@ export const openCode: Driver = {
       provider: {
         octo: {
           name: 'OctoAlly',
-          npm: messages ? '@ai-sdk/anthropic' : chat ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
+          npm: gemini ? '@ai-sdk/google' : messages ? '@ai-sdk/anthropic' : chat ? '@ai-sdk/openai-compatible' : '@ai-sdk/openai',
           options: { baseURL: url, apiKey: token, headers },
           models: {
             [model]: {
               name: model,
               attachment: true,
               modalities: { input: ['text', 'image'], output: ['text'] },
-              ...(!messages && !chat && { options: { store: false } }),
+              ...(!gemini && !messages && !chat && { options: { store: false } }),
             },
           },
         },

@@ -306,6 +306,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const identity = modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '');
     const scoped = identity ? keyDigest(JSON.stringify([providerId, request.body?.model, identity])) : undefined;
     const trace = traceRoute(reply.raw,{agent:'responses',provider:'provider:'+providerId,model:request.body?.model,
+      reason:isXaiResponsesHost(String(provider?.fields.baseUrl)) ? 'tool-schema' : 'shared-engine-credential',
       session:identity,affinity:scoped,parent:request.headers['x-octo-model-request'],input:'responses',output:selectedProtocol ?? 'responses',payload:request.body ?? {}},
       (fields,message)=>request.log.info(fields,message));
     if (provider && selectedProtocol==='anthropic_messages') {

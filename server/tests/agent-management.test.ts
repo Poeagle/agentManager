@@ -298,6 +298,14 @@ describe('codex provider catalog migration', () => {
         model:'fixture-model',contextWindow:160000,maxContextWindow:160000,effectiveContextWindowPercent:100,
       }]);
       expect(existsSync(join(database.dir, `.codex-${provider.id}`))).toBe(false);
+      const file = join(home, 'config.toml');
+      const expected = readFileSync(file, 'utf8');
+      expect(expected).toContain('shell_environment_policy.exclude = ["AGENTMANAGER_PROVIDER_API_KEY","AGENTMANAGER_CODEX_API_KEY"]');
+      writeFileSync(file, expected.replace(/base_url = .*/, 'base_url = "http://127.0.0.1:1/stale"'));
+      const current = {...provider,fields:{...provider.fields,contextWindow:'160000'}};
+      expect(await ensureManagedProviderCatalog(current)).toBe(true);
+      expect(readFileSync(file,'utf8')).toBe(expected);
+      expect(await ensureManagedProviderCatalog(current)).toBe(false);
     } finally { database.cleanup(); }
   });
 

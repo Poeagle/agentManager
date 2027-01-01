@@ -708,6 +708,9 @@ function rejectsHostedTools(baseUrl: string, models: string[]): boolean {
   } catch { return false; }
 }
 
+// Keep the credential reference usable by app-server without passing it to Bash.
+const shellPolicy = 'shell_environment_policy.exclude = ["AGENTMANAGER_PROVIDER_API_KEY","AGENTMANAGER_CODEX_API_KEY"]';
+
 function providerLaunch(provider: StoredProvider): { command: string; args: string[] } {
   const socket = managedCodexSocket(provider.id);
   const defaultModel = stringField(provider, 'defaultModel') || listField(provider, 'models')[0];
@@ -716,6 +719,7 @@ function providerLaunch(provider: StoredProvider): { command: string; args: stri
   const base = [
     'app-server', '--listen', `unix://${socket}`,
     '-c', `model_provider=${JSON.stringify(provider.id)}`,
+    ...(provider.kind === 'shared' ? ['-c',shellPolicy] : []),
     '-c', `model_providers.${provider.id}.name=${JSON.stringify(provider.name)}`,
     '-c', `model_providers.${provider.id}.base_url=${JSON.stringify(baseUrl)}`,
     '-c', `model_providers.${provider.id}.wire_api="responses"`,
@@ -926,17 +930,15 @@ async function launchProvider(provider: StoredProvider, report: AgentOperationRe
   const defaultModel = stringField(provider, 'defaultModel') || listField(provider, 'models')[0];
   const envKey = 'AGENTMANAGER_PROVIDER_API_KEY';
   const credentialName = stringField(provider, 'envKey');
-  const apiKey = providerApiKey(provider.id)
-    || (credentialName && process.env[credentialName])
-    || '';
   const engineCredential = codexEngineUsesLocalBridge(provider.fields)
     ? deriveAgentSecret(`codex-responses-bridge:${provider.id}`)
-    : apiKey;
+    : providerApiKey(provider.id) || (credentialName && process.env[credentialName]) || '';
   const configFile = join(codexHome, 'config.toml');
   if (!existsSync(configFile)) {
     await writeFile(configFile, [
       `model_provider = ${JSON.stringify(provider.id)}`,
       `model = ${JSON.stringify(defaultModel)}`,
+      shellPolicy,
       `[model_providers.${provider.id}]`,
       `name = ${JSON.stringify(provider.name)}`,
       `base_url = ${JSON.stringify(codexEngineBaseUrl(provider.id, provider.fields, config.port))}`,
@@ -1074,6 +1076,7 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
     `model_provider = ${JSON.stringify(provider.id)}`,
     `model = ${JSON.stringify(defaultModel)}`,
     `model_catalog_json = ${JSON.stringify(catalogPath)}`,
+    shellPolicy,
     ...(webSearch ? [`web_search = ${JSON.stringify(webSearch)}`] : []),
     `[model_providers.${provider.id}]`,
     `name = ${JSON.stringify(provider.name)}`,
@@ -1090,12 +1093,20 @@ async function sharedCatalogConfigured(provider: StoredProvider): Promise<boolea
   const home = providerCodexHome(provider);
   const catalog = join(home, 'model-catalog.json');
   const file = join(home, 'config.toml');
-  if (!existsSync(catalog) || !existsSync(file) || catalogPathFromConfig(await readFile(file, 'utf8')) !== catalog) return false;
+  if (!existsSync(catalog) || !existsSync(file)) return false;
+  const saved = await readFile(file, 'utf8');
+  if (catalogPathFromConfig(saved) !== catalog) return false;
+  const lines = saved.split(/\r?\n/);
+  const section = lines.indexOf(`[model_providers.${provider.id}]`);
+  const end = lines.findIndex((line,index) => index > section && line.startsWith('['));
+  const fields = lines.slice(section+1,end < 0 ? undefined : end);
+  const url = codexEngineBaseUrl(provider.id,provider.fields,config.port);
+  if (section < 0 || !lines.slice(0,section).includes(shellPolicy) || !lines.includes('model_provider = '+JSON.stringify(provider.id)) ||
+      !fields.includes('base_url = '+JSON.stringify(url)) || !fields.includes('wire_api = "responses"') ||
+      !fields.includes('env_key = "AGENTMANAGER_PROVIDER_API_KEY"')) return false;
   const rows = await readFile(catalog, 'utf8').then(value => modelConfigsFromCatalog(value, catalog)).catch(() => []);
   if (provider.id.startsWith('_key_')||provider.fields.upstreamId) {
-    const config = await readFile(file, 'utf8');
-    if(provider.fields.upstreamId && !config.includes('/api/codex-providers/'+encodeURIComponent(provider.id)+'/v1'))return false;
-    if (!config.split('\n').includes('model = ' + JSON.stringify(provider.fields.defaultModel)) ||
+    if (!lines.includes('model = ' + JSON.stringify(provider.fields.defaultModel)) ||
         rows.length !== listField(provider,'models').length) return false;
   }
   return listField(provider, 'models').every(model => {

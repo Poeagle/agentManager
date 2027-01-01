@@ -6,7 +6,6 @@ vi.mock('../src/services/agents/environment-store.js', async original => ({
   ...await original<typeof import('../src/services/agents/environment-store.js')>(),
   readManagedEnvironment: () => ({}),
 }));
-import { useChatCompletions } from '../src/services/agents/model-source.js';
 import { listenModelGateway } from './helpers/model-gateway.js';
 import { readActivityCommand, redactText } from '../src/services/conversation-activity.js';
 import { Rpc } from '../src/services/agents/stdio/rpc.js';
@@ -830,6 +829,53 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(JSON.stringify(traces)).not.toContain(apiKey);
       expect(JSON.stringify(traces)).not.toContain('system');
       expect(turn.last).toMatchObject({input_tokens:4536, cached_input_tokens:4500, output_tokens:12,total_tokens:4548});
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+      await runner.close();
+      Object.assign(config,previous);
+    }
+  });
+  if (agent !== 'freehand') it('uses native Gemini with a runtime-bound key and the selected model only',async()=>{
+    (await import("../src/services/agents/model-pricing.js")).initModelPricing();
+    (await import("../src/services/agents/codex/subscription-usage.js")).initSubscriptionUsage(getDb());
+    const model='gemini-test';
+    const apiKey=randomUUID();
+    const saved=await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers:write,
+      payload:{action:'save_key',name:'Gem',baseUrl:'https://example.org/v1beta',apiKey,initialize:[agent],
+        fields:{protocol:'responses',models:[model],modelProtocols:JSON.stringify({[model]:['gemini','responses']})}}});
+    expect(saved.statusCode).toBe(200);
+    const source=managedProviders(agent,modelAccounts).source;
+    const session=agentContext({id:'tab',agent_id:agent,created_by_user_id:user,agent_environment_id:'provider:'+saved.json().keyId});
+    const previous={port:config.port,host:config.host};
+    const runner=await runnerGateway();
+    const turn=new TurnUsage();
+    const driver=agent==='pi'?pi:agent==='opencode'?openCode:deepSeek;
+    const gateway=await openGateway(source,session,model,()=>turn,undefined,undefined,undefined,true,driver);
+    const send=globalThis.fetch;
+    const wire='data: '+JSON.stringify({responseId:'g1',candidates:[{finishReason:'STOP',content:{parts:[{text:'answer'}]}}],
+      usageMetadata:{promptTokenCount:52,cachedContentTokenCount:40,candidatesTokenCount:8,totalTokenCount:60}})+'\n\n';
+    const upstream=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(wire,{headers:{'content-type':'text/event-stream'}}));
+    try {
+      expect(gateway.gemini).toBe(true);
+      const program = await driver.program({gateway,home:db.dir,context:session,
+        env:{XDG_CONFIG_HOME:db.dir}} as Parameters<typeof driver.program>[0]);
+      const settings = agent === 'opencode' ? program.env.OPENCODE_CONFIG_CONTENT :
+        readFileSync(join(db.dir,agent === 'pi' ? '.pi/agent/models.json' : 'cordis.patch.yml'),'utf8');
+      expect(settings.includes(apiKey) || JSON.stringify(program).includes(apiKey)).toBe(false);
+      expect(settings).toContain(agent === 'opencode' ? '@ai-sdk/google' : 'google-generative-ai');
+      const body=JSON.stringify({contents:[{role:'user',parts:[{text:'hello'}]}]});
+      const ask=(name:string,token=gateway.token)=>send(gateway.url+'/models/'+name+':streamGenerateContent?alt=sse',
+        {method:'POST',headers:{...gateway.headers,'x-goog-api-key':token,'content-type':'application/json'},body});
+      expect((await ask('other')).status).toBe(403);
+      expect((await ask(model,'invalid')).status).toBe(401);
+      expect(upstream).not.toHaveBeenCalled();
+      expect(await (await ask(model)).text()).toBe(wire);
+      expect(upstream).toHaveBeenCalledOnce();
+      const [url,init]=upstream.mock.lastCall!;
+      expect(String(url)).toBe('https://example.org/v1beta/models/gemini-test:streamGenerateContent?alt=sse');
+      expect(String(init?.body)).toBe(body);
+      expect(turn.last).toMatchObject({input_tokens:52,cached_input_tokens:40,output_tokens:8});
     } finally {
       upstream.mockRestore();
       await gateway.close();
@@ -2445,14 +2491,6 @@ describe('managed model receipts', () => {
     for await (const chunk of tap) chunks.push(chunk);
     expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
   }
-  it('uses detailed DeepSeek receipts only for the verified endpoint and models', () => {
-    const route = {baseUrl:'https://xindu.xyz/v1/',chat:false};
-    expect(useChatCompletions(route,'DeepSeek-V4.1-Flash')).toBe(true);
-    expect(useChatCompletions({...route,explicitProtocol:true},'DeepSeek-V4.1-Flash')).toBe(false);
-    expect(useChatCompletions(route,'gpt-6.2-sol')).toBe(false);
-    expect(useChatCompletions({...route,baseUrl:'https://xindu.xyz.example.org/v1'},'deepseek-v4.1-flash')).toBe(false);
-    expect(useChatCompletions({...route,chat:true},'gpt-6.2-sol')).toBe(true);
-  });
   it('prices xindu Responses without cache details as misses and charges reported cache writes once', async () => {
     const at = '2027-01-01T00:00:00Z';
     const meter = new TurnUsage();

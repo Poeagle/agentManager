@@ -118,7 +118,11 @@ function buildAliases() {
 export const configuredAccounts: AccountSource & { probe: typeof detectProviderProtocol } = {
   accepts: (binding) => binding.startsWith('provider:') && !binding.startsWith('provider:_sub_'),
   probe: detectProviderProtocol,
-  choices: providers,
+  choices(user,binding,agent) {
+    if (!binding) return providers(user,binding,agent);
+    const bound = enabledSource(binding);
+    return bound ? providers(user,binding,agent,[bound]) : [];
+  },
   account(user, binding) {
     const provider = enabledSource(binding);
     if (!provider) throw Error('账号不可用');
@@ -128,23 +132,24 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
   metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
   route(binding, options) {
     const id = binding.slice(9);
-    const provider = apiProviders().find((p) => p.id === id && p.enabled);
+    const provider = enabledSource(binding);
     if (!provider || typeof provider.fields.baseUrl !== 'string') throw Error('Provider 不可用');
     const login = loginFor(id, provider.fields);
     if (provider.fields.authMode && provider.fields.authMode !== 'api' && !login?.configured(id))
       throw Error('订阅未登录');
     const selected = protocolSelector(provider.fields, options?.nativeMessages ? 'managed' :
-      options?.customer ? 'customer' : 'responses')(options?.model, '');
+      options?.customer ? 'customer' : 'responses', options?.nativeGemini)(options?.model, '');
     const protocol = selected || provider.fields.protocol;
     const messages = !!options?.nativeMessages && !login && protocol === 'anthropic_messages';
-    const bridge = !!login || protocol === 'gemini' ||
+    const gemini = !!options?.nativeGemini && !login && protocol === 'gemini';
+    const bridge = !!login || (!gemini && protocol === 'gemini') ||
       (!messages && protocol === 'anthropic_messages');
     const key = bridge ? responsesBridgeKey(id) : routeSecret(id);
     if (!key) throw Error('Provider 未配置 API Key');
     return {
       delegated: bridge,
+      ...(gemini && {gemini}),
       ...(messages && { messages }),
-      ...(selected && {explicitProtocol:true}),
       promptCacheKey: login?.promptCacheKey,
       billing: {...provider.fields, protocol},
       baseUrl: bridge

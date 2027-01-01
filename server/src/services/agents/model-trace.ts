@@ -16,8 +16,9 @@ function digest(value?: string) {
   return value ? createHmac('sha256',salt).update(value).digest('hex').slice(0,20) : undefined;
 }
 
-export function traceRoute(res: ServerResponse, route: {
+export function traceRoute(res: ServerResponse | undefined, route: {
   agent: string; provider: string; model: unknown; session?: string; affinity?: string;
+  reason?: string;
   parent?: string | string[];
   input: string; output: unknown; payload: Record<string, any>;
 }, fallback?: (fields: Record<string,unknown>, message:string)=>void) {
@@ -31,23 +32,27 @@ export function traceRoute(res: ServerResponse, route: {
   const modelRequestId = typeof route.parent === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(route.parent)
     ? route.parent : randomUUID();
   const fields: Record<string,unknown> = {
+    path: !res ? 'direct' : route.input !== route.output ? 'conversion' : 'proxy',
+    reason: !res ? undefined : route.input !== route.output ? 'protocol-mismatch' : route.reason ?? 'runtime-authorization',
     modelRequestId, agent: route.agent, providerHash: digest(route.provider),
     model: typeof route.model === 'string' && /^[a-zA-Z0-9._:/+-]{1,160}$/.test(route.model) ? route.model : undefined,
     sessionHash: digest(route.session), cacheHash: digest(route.affinity),
     prefixHash: typeof prefix === 'string' ? digest(prefix.slice(0,2048)) : undefined,
     inputProtocol: route.input, outputProtocol: route.output, converted: route.input !== route.output,
   };
-  res.once('close', () => {
-    fields.status = res.statusCode;
-    fields.finished = res.writableFinished;
-    const message = 'Model gateway route';
+  function finish(status?:number, finished = false) {
+    fields.status = status;
+    fields.finished = finished;
+    if (!res) fields.upstreamStatus = status;
+    const message = res ? 'Model gateway route' : 'Native model route';
     try {
       if (report) report({message,fields});
       else fallback?.(fields,message);
     } catch { /* Diagnostics never change delivery. */ }
-  });
+  }
+  res?.once('close', () => finish(res.statusCode, res.writableFinished));
   return {
-    modelRequestId,
+    finish, modelRequestId,
     response(response: Response) {
       fields.upstreamStatus = response.status;
       const id = response.headers.get('request-id') ?? response.headers.get('x-request-id');

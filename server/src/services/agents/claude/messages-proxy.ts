@@ -141,7 +141,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     }
     const model = String(request.body.model);
     const trace = traceRoute(reply.raw, {agent:'claude',provider:'provider:'+id,session:runtime?.agent.session_id,
-      model,affinity:sessionKey,input:'anthropic_messages',output:protocol,payload:body},logTiming);
+      reason:ticket ? 'subscription-custody' : 'sdk-runtime-authorization',model,affinity:sessionKey,input:'anthropic_messages',output:protocol,payload:body},logTiming);
     const record: UsageRecorder = (tokens,messageId,writes) => {
       const writeAt = performance.now();
       try {

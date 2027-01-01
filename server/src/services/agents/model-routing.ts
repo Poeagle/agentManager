@@ -6,10 +6,10 @@ type Client = 'managed' | 'responses' | 'messages' | 'customer';
 
 // Only explicit declarations expand a Key's capabilities. Never infer
 // compatibility from a model name or replay a failed generation to discover it.
-export function protocolSelector(fields: StoredProvider['fields'], client: Client) {
+export function protocolSelector(fields: StoredProvider['fields'], client: Client, nativeGemini = false) {
   const rules: Record<string, Protocol[]> = typeof fields.modelProtocols === 'string'
     ? JSON.parse(fields.modelProtocols) : {};
-  const native: readonly Protocol[] = client === 'managed' ? ['responses','chat_completions','anthropic_messages']
+  const native: readonly Protocol[] = client === 'managed' ? nativeGemini ? wireProtocols : ['responses','chat_completions','anthropic_messages']
     : client === 'customer' ? ['responses','chat_completions']
     : client === 'messages' ? ['anthropic_messages'] : ['responses'];
   return (model?: string, fallback = fields.protocol) => {

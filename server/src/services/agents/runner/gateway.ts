@@ -81,6 +81,13 @@ export async function runnerGateway(reportTiming?: (record: import('./protocol.j
       return reply.code(403).send();
     if (req.method === 'POST' && (path.startsWith('/api/v1/') || path.startsWith('/api/claude-providers/')))
       refreshGatewayPricing();
+    // Match the exact model in the runtime binding before reading the body.
+    if (req.method === 'POST' && /^\/api\/v1\/models\/[a-zA-Z0-9._+-]+:streamGenerateContent$/.test(path)) {
+      reply.hijack();
+      const key = req.headers['x-goog-api-key'];
+      await dispatchAgentRequest(typeof key === 'string' ? key : '',path.slice('/api/v1/'.length),req.raw,reply.raw);
+      return reply;
+    }
     if (req.method === 'POST' && (path === '/api/v1/responses' || path === '/api/v1/chat/completions' || path === '/api/v1/messages')) {
       reply.hijack();
       const key = path === '/api/v1/messages' ? req.headers['x-api-key'] : undefined;

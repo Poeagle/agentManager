@@ -94,6 +94,11 @@ export function providerStream(events?: ProviderEvents, toolNames?: ReadonlySet<
     }
   }
   function observe(event: any) {
+    const parts = event.candidates?.[0]?.content?.parts;
+    if (Array.isArray(parts)) for (const part of parts) {
+      if (part?.functionCall) beginArguments(part.functionCall.name);
+      else if (!part?.thought && typeof part?.text === 'string') events?.preview?.(part.text);
+    }
     const delta = event.choices?.[0]?.delta;
     const type = event.type;
     if (type === 'response.failed' || type === 'error' || event.error) {

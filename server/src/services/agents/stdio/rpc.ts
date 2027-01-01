@@ -7,7 +7,8 @@ export interface RpcCodec {
   encode(request: Json): Json;
   decode(record: Json): Json | undefined;
 }
-export type Program = { command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec; dispose?(): Promise<void> };
+export type PrivateChannel = (pipe: import('node:stream').Duplex) => void;
+export type Program = { control?: PrivateChannel; command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec; dispose?(): Promise<void> };
 export class Rpc {
   private codec?: RpcCodec;
   private child: ChildProcessWithoutNullStreams;
@@ -28,9 +29,10 @@ export class Rpc {
     this.child = spawn(program.command, program.args, {
       env: program.env,
       cwd,
-      stdio: 'pipe',
+      stdio: program.control ? ['pipe','pipe','pipe','pipe'] : 'pipe',
       detached: process.platform !== 'win32',
     });
+    if (program.control) program.control(this.child.stdio[3] as import('node:stream').Duplex);
     this.child.stderr.resume();
     const fail = () => {
       if (this.closed) return;

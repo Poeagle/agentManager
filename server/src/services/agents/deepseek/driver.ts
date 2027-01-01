@@ -14,12 +14,14 @@ const modelLimits = { contextWindow: 128000, maxTokens: 8192 };
 const { command, executable } = sessionExecutable('deepseek', () => process.env.AGENTMANAGER_DSH_BIN || 'dsh');
 export const deepSeek: Driver = {
   nativeMessages: true,
+  nativeGemini: true,
+  proxyReason: 'inherited-credential-env',
   command, executable,
   installation: { registry: 'npm', packageName: '@deepseek-ai/dsh', binary: 'dsh', nodeMajor: 24 },
   supportsAttachments: true,
   modelLimits,
   completedMessagesOnly: true,
-  program({ env, home, context, gateway: { messages, model, chat, url, token, headers } }) {
+  program({ env, home, context, gateway: { gemini, messages, model, chat, url, token, headers } }) {
     const mcp = agentDocsMcpConnection(context.platformToolEnvironment);
     const servers = mcp
       ? {
@@ -53,7 +55,7 @@ export const deepSeek: Driver = {
           providers: {
             octo: {
               apiKeyEnv: 'OCTO_KEY',
-              api: messages ? 'anthropic-messages' : chat ? 'openai-completions' : 'openai-responses',
+              api: gemini ? 'google-generative-ai' : messages ? 'anthropic-messages' : chat ? 'openai-completions' : 'openai-responses',
               baseURL: messages ? url.replace(/\/v1$/, '') : url,
               headers,
               models: [{ id: model, input: ['text', 'image'], ...modelLimits }],
